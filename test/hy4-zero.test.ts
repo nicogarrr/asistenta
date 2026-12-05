@@ -20,6 +20,9 @@ function completion() {
 beforeEach(() => {
   vi.restoreAllMocks();
   vi.resetModules();
+  // La promoción acaba el 2026-11-30T10:56Z: los tests no dependen del reloj real,
+  // que hoy ya está después del corte y bloquearía todo.
+  vi.spyOn(Date, 'now').mockReturnValue(Date.parse('2026-11-29T12:00:00Z'));
 });
 async function setup(doc = completion(), cat = catalog(), sse = false) {
   const mod = await import('../src/core/hy4-zero.js');
