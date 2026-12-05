@@ -1,11 +1,16 @@
-import { afterEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { loadConfig, resetConfigForTests } from '../src/config.js';
 import { createProviderHandle } from '../src/core/provider.js';
 
 const env = { ...process.env };
+beforeEach(() => {
+  // La promoción Hy4 acaba el 2026-11-30T10:56Z: el test no depende del reloj real.
+  vi.spyOn(Date, 'now').mockReturnValue(Date.parse('2026-11-29T12:00:00Z'));
+});
 afterEach(() => {
   process.env = { ...env };
   vi.unstubAllGlobals();
+  vi.restoreAllMocks();
   resetConfigForTests();
 });
 it('guards direct SDK summaries and streams, overriding caller fetch', async () => {
