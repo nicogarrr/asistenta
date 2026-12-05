@@ -14,11 +14,21 @@ afterEach(() => {
 
 function romperNativo() {
   const Real = globalThis.TextDecoder;
+  // latin1 ESTRICTO: cada byte es su code point (0x80-0x9F = controles C1), sea cual sea el Node.
   vi.stubGlobal(
     'TextDecoder',
     class extends Real {
+      private readonly roto: boolean;
       constructor(label?: string, opts?: TextDecoderOptions) {
-        super(label?.toLowerCase() === 'windows-1252' ? 'latin1' : label, opts);
+        super(label?.toLowerCase() === 'windows-1252' ? 'utf-8' : label, opts);
+        this.roto = label?.toLowerCase() === 'windows-1252';
+      }
+      override decode(input?: AllowSharedBufferSource, o?: TextDecodeOptions): string {
+        if (!this.roto) return super.decode(input, o);
+        const u8 = ArrayBuffer.isView(input)
+          ? new Uint8Array(input.buffer, input.byteOffset, input.byteLength)
+          : new Uint8Array(input as ArrayBuffer);
+        return Array.from(u8, (x) => String.fromCharCode(x)).join('');
       }
     },
   );
@@ -28,12 +38,21 @@ describe('decodeTextFile con windows-1252 nativo roto', () => {
   it('decodifica 80 20 E9 93 94 como «€ é“”» con la tabla propia', async () => {
     romperNativo();
     vi.resetModules();
-    vi.doMock('../src/win1252.js', async (orig) => ({
-      ...(await orig<typeof import('../src/win1252.js')>()),
-      win1252NativeOk: () => false,
-    }));
+    const decodeWin1252 = vi.fn((b: Uint8Array) => `TABLA:${b.length}`);
+    vi.doMock('../src/win1252.js', async (orig) => {
+      const real = await orig<typeof import('../src/win1252.js')>();
+      return {
+        ...real,
+        win1252NativeOk: () => false,
+        decodeWin1252: (b: Uint8Array) => {
+          decodeWin1252(b);
+          return real.decodeWin1252(b);
+        },
+      };
+    });
     const { decodeTextFile } = await import('../src/text-decode.js');
     expect(decodeTextFile(BYTES)).toEqual({ text: '€ é“”', encoding: 'Windows-1252' });
+    expect(decodeWin1252).toHaveBeenCalledTimes(1);
   });
 
   it('con el nativo sano sigue usando el TextDecoder nativo', async () => {
