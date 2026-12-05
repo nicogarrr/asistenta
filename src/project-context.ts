@@ -21,6 +21,7 @@ import {
 } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, isAbsolute, join, relative } from 'node:path';
+import { escapesRoot } from './path-escape.js';
 import { screenUntrustedText } from './skills/import.js';
 import { sliceSafe } from './text.js';
 
@@ -52,7 +53,7 @@ function norm(path: string): string {
 
 function inside(child: string, root: string): boolean {
   const rel = relative(norm(root), norm(child));
-  return rel === '' || (!rel.startsWith('..') && !isAbsolute(rel));
+  return rel === '' || !escapesRoot(rel);
 }
 
 export type ProjectContext =

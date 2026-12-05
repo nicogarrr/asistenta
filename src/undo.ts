@@ -8,8 +8,9 @@ import {
   statSync,
   writeFileSync,
 } from 'node:fs';
-import { dirname, isAbsolute, join, relative } from 'node:path';
+import { dirname, join, relative } from 'node:path';
 import { wallDateMinute } from './datecontext.js';
+import { escapesRoot } from './path-escape.js';
 
 /**
  * Deshacer: antes de que la herramienta `write` toque un fichero, guarda cómo estaba.
@@ -36,7 +37,7 @@ const sha = (b: Buffer | string): string => createHash('sha256').update(b).diges
 /** Misma frontera que la herramienta write: nada fuera del directorio de trabajo. */
 function insideCwd(path: string): boolean {
   const rel = relative(process.cwd(), path);
-  return !(rel.startsWith('..') || isAbsolute(rel));
+  return !escapesRoot(rel);
 }
 
 export function setUndoDir(dir: string | undefined): void {

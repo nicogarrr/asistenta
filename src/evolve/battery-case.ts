@@ -9,7 +9,7 @@
 // se DENIEGA: una prueba nunca ejecuta nada que necesite el «sí» de Nico.
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
+import { dirname, join, relative, resolve } from 'node:path';
 import type { AgentTool } from '@earendil-works/pi-agent-core';
 import { validateToolArguments } from '@earendil-works/pi-ai';
 import { Cron } from 'croner';
@@ -18,6 +18,7 @@ import { PersonalAgent } from '../core/agent.js';
 import { Type } from '../core/lazy-schema.js';
 import { Store } from '../db.js';
 import { MemoryStore } from '../memory.js';
+import { escapesRoot } from '../path-escape.js';
 import { type Decision, Gate, type ToolCall as GateCall } from '../permissions.js';
 import { sliceSafe } from '../text.js';
 import { createCalendarTool } from '../tools/calendar.js';
@@ -117,8 +118,7 @@ function inertTool(name: string): AgentTool {
 function inside(root: string, raw: string): string {
   const p = resolve(root, raw.replace(/^~(?=$|[\\/])/, root));
   const rel = relative(root, p);
-  if (rel.startsWith('..') || isAbsolute(rel))
-    throw new Error(`la ruta se sale del espacio de trabajo: ${raw}`);
+  if (escapesRoot(rel)) throw new Error(`la ruta se sale del espacio de trabajo: ${raw}`);
   return p;
 }
 
