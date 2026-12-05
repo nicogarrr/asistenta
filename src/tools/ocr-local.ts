@@ -5,9 +5,10 @@
  */
 import { type ChildProcess, spawn } from 'node:child_process';
 import { realpath, stat } from 'node:fs/promises';
-import { extname, isAbsolute, relative, resolve } from 'node:path';
+import { extname, relative, resolve } from 'node:path';
 import { childEnv } from '../child-env.js';
 import { log } from '../log.js';
+import { escapesRoot } from '../path-escape.js';
 
 export type OcrModel = 'ppocr' | 'glm';
 
@@ -21,7 +22,7 @@ export const OCR_TIMEOUT_MS = 300_000;
 function inside(child: string, root: string): boolean {
   const norm = (p: string) => (process.platform === 'win32' ? p.toLowerCase() : p);
   const rel = relative(norm(root), norm(child));
-  return rel === '' || (!rel.startsWith('..') && !isAbsolute(rel));
+  return rel === '' || !escapesRoot(rel);
 }
 
 /** Siguiendo enlaces, la ruta debe caer dentro de una carpeta permitida (`../` y symlinks fuera, no). */
