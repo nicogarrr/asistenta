@@ -1,3 +1,5 @@
+import { decodeWin1252, win1252NativeOk } from './win1252.js';
+
 /**
  * El texto de un fichero tal como lo deja Windows. Antes se leía siempre como UTF-8: un CSV
  * exportado de Excel o un .txt del Bloc de notas antiguo (ANSI, Windows-1252) llegaba con
@@ -28,6 +30,10 @@ export function decodeTextFile(buf: Buffer): { text: string; encoding: string } 
     return { text: new TextDecoder('utf-8', { fatal: true }).decode(buf), encoding: 'UTF-8' };
   } catch {
     // No es UTF-8 válido: en un Windows en español es casi siempre ANSI (Windows-1252).
+    // Con el TextDecoder nativo roto (ver win1252.ts) el € salía como control C1.
+    if (!win1252NativeOk()) {
+      return { text: decodeWin1252(buf), encoding: 'Windows-1252' };
+    }
     try {
       return { text: new TextDecoder('windows-1252').decode(buf), encoding: 'Windows-1252' };
     } catch {
