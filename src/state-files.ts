@@ -279,6 +279,13 @@ export const STATE_ENTRIES: readonly StateEntry[] = [
     growth: 'no crece: un solo fichero que se reescribe',
   },
   {
+    name: 'subtareas-fondo.json',
+    what: 'diario de subtareas en segundo plano en curso (core/background-journal.ts)',
+    backup: 'file',
+    retention:
+      'se vacía al terminar cada subtarea; tope de 20 entradas y ninguna se retoma pasadas 24 h',
+  },
+  {
     name: 'panel-token',
     what: 'token del panel web cuando no hay PA_WEB_TOKEN (se crea solo, solo lo lee el usuario)',
     backup: false,
