@@ -344,6 +344,15 @@ describe('yt-dlp redirecciones: la cadena pasa la puerta antes de llamar a yt-dl
     expect(r.reason).toMatch(/redirecciones/);
   });
 
+  it('refuses a probe answered 401 without redirect (yt-dlp would go with cookies)', async () => {
+    const { downloadAudio } = await import('../src/media/download.js');
+    const unauthorized: typeof fetch = async () => new Response('login required', { status: 401 });
+    const r = await downloadAudio(URL, 'yt-dlp-falso', { fetchImpl: unauthorized }, never);
+    expect(r.ok).toBe(false);
+    if (r.ok) return;
+    expect(r.reason).toMatch(/redirecciones/);
+  });
+
   it('rejects a redirect whose public-looking name resolves private (per-hop gate)', async () => {
     const { downloadAudio } = await import('../src/media/download.js');
     const guard = async (u: string) => !u.includes('cdn-publico.example.com');

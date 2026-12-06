@@ -250,6 +250,10 @@ export async function resolveFinalPublicUrl(
       current = next;
       continue;
     }
+    // La sonda va sin cookies: un 401/403 (o cualquier no-2xx) significa que no
+    // vio lo que vería yt-dlp autenticado, y ESE salto no ha pasado la puerta.
+    // Fallo cerrado: solo un 2xx confirma la URL como destino final.
+    if (!res.ok) return null;
     return current;
   }
   return null;
