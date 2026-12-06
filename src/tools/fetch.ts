@@ -195,8 +195,12 @@ for (const [net, bits] of [
   ['169.254.0.0', 16],
   ['172.16.0.0', 12],
   ['192.0.0.0', 24],
+  ['192.0.2.0', 24], // TEST-NET-1
   ['192.168.0.0', 16],
+  ['192.88.99.0', 24], // 6to4 relay anycast (obsoleto)
   ['198.18.0.0', 15],
+  ['198.51.100.0', 24], // TEST-NET-2
+  ['203.0.113.0', 24], // TEST-NET-3
   ['224.0.0.0', 4],
   ['240.0.0.0', 4],
 ] as const) {
@@ -208,6 +212,10 @@ for (const [net, bits] of [
   ['fc00::', 7],
   ['fe80::', 10],
   ['fec0::', 10], // site-local (obsoleto, RFC 3879): no es Internet público
+  ['100::', 64], // discard-only (RFC 6666)
+  ['2001::', 32], // Teredo: lleva incrustada la IPv4 del servidor y la del cliente
+  ['2001:db8::', 32], // documentación
+  ['64:ff9b:1::', 48], // NAT64 de uso local (RFC 8215): puede llevar una IPv4 privada
   ['ff00::', 8],
 ] as const) {
   PRIVATE_RANGES.addSubnet(net, bits, 'ipv6');
