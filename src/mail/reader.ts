@@ -16,6 +16,8 @@ export interface ReplyMessage extends MailMessage {
   references: string[];
   replyTo: string[];
   authenticationResults: string;
+  /** Las Authentication-Results en crudo y en orden (la primera es la de nuestro servidor). */
+  authenticationResultsList: string[];
   threadDigest: string;
   threadCount: number;
   /** Names and sizes only (from BODYSTRUCTURE); the bytes are never downloaded here. */
@@ -38,6 +40,9 @@ export function parseHeaderMetadata(headers: Buffer | undefined) {
         ? (mid[0] ?? null)
         : null,
     references: [...new Set(ids((fields.get('references') ?? []).join(' ')))].slice(-20),
+    // La lista entera, sin cortar ni plegar: de ella sale el dkim=pass que decide si un
+    // correo vale para un código de registro; el resumen plegado es solo para enseñar.
+    authenticationResultsList: fields.get('authentication-results') ?? [],
     authenticationResults: (fields.get('authentication-results') ?? [])
       .join(' | ')
       .replace(/\s+/g, ' ')

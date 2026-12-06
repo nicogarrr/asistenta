@@ -23,12 +23,18 @@ async function altaAprobada(site: string) {
   return v;
 }
 
-const correo = (from: string, code = '482913') => ({
-  from,
-  subject: 'Verifica tu cuenta',
-  at: Date.now(),
-  text: `Tu código es ${code}.`,
-});
+const correo = (from: string, code = '482913', auth?: string[]) => {
+  const host = /@([^\s,<>]+)/.exec(from)?.[1] ?? '';
+  // DKIM válido del propio host del remitente: así un suplantado solo lo rechaza el filtro
+  // de dominio (que es lo que se prueba), no la falta de firma.
+  return {
+    from,
+    subject: 'Verifica tu cuenta',
+    at: Date.now(),
+    text: `Tu código es ${code}.`,
+    auth: auth ?? (host ? [`mx.google.com; dkim=pass header.i=@${host}`] : []),
+  };
+};
 
 describe('brand: cada segundo nivel del conjunto', () => {
   it.each([
@@ -74,9 +80,10 @@ describe('senderMatches: el host del remitente, no la marca suelta', () => {
     expect(senderMatches('x@ab.com.evil.com', 'ab.com')).toBe(false);
     expect(senderMatches('cab@fooab.com', 'ab.com')).toBe(false);
   });
-  it('con varias direcciones basta una del servicio', () => {
-    expect(senderMatches('a@evil.com, b@ab.com', 'ab.com')).toBe(true);
-    expect(senderMatches('a@evil.com, b@otroevil.es', 'ab.com')).toBe(false);
+  it('un From con dos direcciones se rechaza entero, aunque una sea del servicio', () => {
+    expect(senderMatches('a@evil.com, b@ab.com', 'ab.com')).toBe(false);
+    expect(senderMatches('b@ab.com, a@evil.com', 'ab.com')).toBe(false);
+    expect(senderMatches('a@ab.com, b@mail.ab.com', 'ab.com')).toBe(false);
   });
   it('dominios de envío conocidos: solo los del servicio que los necesita', () => {
     expect(senderMatches('x@facebookmail.com', 'facebook.com')).toBe(true);
@@ -125,6 +132,52 @@ describe('findSignupCode: suplantación de remitente', () => {
     const r = await findSignupCode(
       'facebook.com',
       async () => [correo('security@facebookmail.com')],
+      v,
+    );
+    expect(r).toMatch(/482913/);
+  });
+
+  it('un From con dos direcciones no canjea aunque una sea del servicio y firme bien', async () => {
+    const v = await altaAprobada('paypal.es');
+    const r = await findSignupCode(
+      'paypal.es',
+      async () => [
+        correo('attacker@evil.example, forged@paypal.com', '482913', [
+          'mx.google.com; dkim=pass header.i=@paypal.com',
+        ]),
+      ],
+      v,
+    );
+    expect(r).not.toMatch(/482913/);
+    expect(r).toMatch(/Todavía no ha llegado/);
+  });
+
+  it('sin dkim=pass de nuestro servidor no hay código (ausente, fail, desalineado o de otro authserv)', async () => {
+    for (const auth of [
+      [],
+      ['mx.google.com; dkim=fail header.d=ab.com'],
+      ['mx.google.com; dkim=pass header.d=evil.example'],
+      ['evil-relay.example; dkim=pass header.d=ab.com'],
+      ['mx.google.com; spf=pass smtp.mailfrom=ab.com'],
+    ]) {
+      const v = await altaAprobada('ab.com');
+      const r = await findSignupCode(
+        'ab.com',
+        async () => [correo('info@ab.com', '482913', auth)],
+        v,
+      );
+      expect(r).not.toMatch(/482913/);
+      expect(r).toMatch(/Todavía no ha llegado/);
+    }
+  });
+
+  it('subdominio firmado por el dominio padre sí vale (alineación hacia arriba)', async () => {
+    const v = await altaAprobada('ab.com');
+    const r = await findSignupCode(
+      'ab.com',
+      async () => [
+        correo('noreply@email.ab.com', '482913', ['mx.google.com; dkim=pass header.d=ab.com']),
+      ],
       v,
     );
     expect(r).toMatch(/482913/);
