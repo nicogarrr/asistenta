@@ -24,6 +24,13 @@
  *   aviso, sin tildes: «github rojo», «github PR», «github nicogarrr/asistenta». La rutina
  *   recibe el aviso marcado como contenido de terceros.
  *
+ * - 'evento': un evento del calendario que está a punto de empezar (calendar-trigger.ts).
+ *   Global igual. La coincidencia es «[antes:N] [texto]»: salta N minutos antes del
+ *   inicio (15 por defecto, de 1 a 1440; «antes:2h» también vale) si el título contiene el
+ *   texto, sin tildes; sin texto salta con todos los eventos con hora. Una vez por evento.
+ *   La rutina recibe el título y la hora marcados como contenido de terceros (el título
+ *   puede venir de una invitación).
+ *
  * Seguridad heredada: el prompt disparado es el de la rutina guardada
  * (procedurePrompt o buildMacroPrompt con sus args fijos validados); las
  * reglas de la rutina (no teclear credenciales, parar en pagos, pedir
@@ -36,13 +43,14 @@ import { log } from './log.js';
 import { buildMacroPrompt, isMacroName, procedurePrompt } from './routines.js';
 import { foldAccents } from './text.js';
 
-export type TriggerEventType = 'archivo' | 'precio' | 'mensaje' | 'correo' | 'github';
+export type TriggerEventType = 'archivo' | 'precio' | 'mensaje' | 'correo' | 'github' | 'evento';
 export const TRIGGER_EVENTS: readonly TriggerEventType[] = [
   'archivo',
   'precio',
   'mensaje',
   'correo',
   'github',
+  'evento',
 ];
 
 export interface TriggerEvent {
@@ -56,6 +64,8 @@ export interface TriggerEvent {
   text: string;
   /** 'correo': remitente y asunto, por separado (el cuerpo nunca entra). */
   mail?: { from: string; subject: string };
+  /** 'evento': el evento del calendario y con cuántos minutos de antelación se ofrece. */
+  cal?: { title: string; leadMin: number };
   /**
    * Nota que acompaña al prompt de la rutina (va DETRÁS, marcada por quien la
    * construye como contenido de terceros). Nunca sustituye al prompt guardado.
@@ -230,10 +240,53 @@ export function triggerScopeMatches(triggerScope: string, eventScope: string): b
   return triggerScope === eventScope || triggerScope.startsWith(`${eventScope}#`);
 }
 
+export const EVENTO_ANTES_DEFECTO_MIN = 15;
+export const EVENTO_ANTES_MAX_MIN = 1440;
+
+/**
+ * «antes:30 reunión» → { leadMin: 30, text: 'reunión' }. Sin «antes:» son 15 min. «antes:2h»
+ * = 120. Un valor fuera de 1..1440 o ilegible no se acepta (error), no se cambia por otro.
+ */
+export function parseEventoMatch(
+  match: string,
+): { ok: true; leadMin: number; text: string } | { ok: false; error: string } {
+  let leadMin = EVENTO_ANTES_DEFECTO_MIN;
+  const words: string[] = [];
+  let seen = false;
+  for (const w of match.trim().split(/\s+/).filter(Boolean)) {
+    const m = /^antes:(\d{1,4})(m|min|h)?$/i.exec(w);
+    if (!m) {
+      if (/^antes:/i.test(w)) {
+        return { ok: false, error: `No entiendo «${w}». Usa «antes:30» (minutos) o «antes:2h».` };
+      }
+      words.push(w);
+      continue;
+    }
+    if (seen) return { ok: false, error: 'Solo un «antes:» por disparador.' };
+    seen = true;
+    leadMin = Number(m[1]) * (m[2]?.toLowerCase() === 'h' ? 60 : 1);
+    if (leadMin < 1 || leadMin > EVENTO_ANTES_MAX_MIN) {
+      return {
+        ok: false,
+        error: `«antes:» va de 1 minuto a 24 horas (${EVENTO_ANTES_MAX_MIN} min).`,
+      };
+    }
+  }
+  return { ok: true, leadMin, text: words.join(' ') };
+}
+
 export function matchesTrigger(t: RoutineTrigger, e: TriggerEvent): boolean {
   if (!t.enabled || t.event !== e.type) return false;
   if (!triggerScopeMatches(t.scope, e.scope)) return false;
   if (e.type === 'correo') return e.mail ? mailMatches(t.match, e.mail) : false;
+  if (e.type === 'evento') {
+    const m = parseEventoMatch(t.match);
+    if (!e.cal || !m.ok || m.leadMin !== e.cal.leadMin) return false;
+    // Sin texto (solo «antes:N») includes('') es verdadero: casa con todos los eventos.
+    return foldAccents(e.cal.title.toLocaleLowerCase('es')).includes(
+      foldAccents(m.text.toLocaleLowerCase('es')),
+    );
+  }
   // «mensaje facturación» también salta con «facturacion» escrito sin tilde (y al revés).
   return foldAccents(e.text.toLocaleLowerCase('es')).includes(
     foldAccents(t.match.toLocaleLowerCase('es')),
@@ -362,7 +415,8 @@ export function parseTriggerAdd(
   const USAGE =
     'Dime qué lo dispara y qué rutina hago, separados por una barra. Por ejemplo: ' +
     '«archivo .pdf | macro/archiva fichero=documentos», «mensaje factura | macro/archiva» ' +
-    '«correo de:renfe asunto:billete | guarda-billete» o «github rojo | revisa-ci».';
+    '«correo de:renfe asunto:billete | guarda-billete», «github rojo | revisa-ci» o ' +
+    '«evento antes:30 dentista | prepara-salida».';
   const [left, ...rightParts] = rest.split('|');
   const right = rightParts.join('|').trim();
   const leftTrim = (left ?? '').trim();
@@ -376,6 +430,17 @@ export function parseTriggerAdd(
     };
   }
   const match = matchParts.join(' ').trim();
+  if (event === 'evento') {
+    // Sin texto vale («antes:30» solo = todos los eventos), pero el «antes:» tiene que ser legible.
+    const m = parseEventoMatch(match);
+    if (!m.ok) return { ok: false, error: m.error };
+  }
+  if (!match && event === 'evento') {
+    return {
+      ok: false,
+      error: 'Dime qué evento (un trozo del título) o «antes:30» para todos los eventos.',
+    };
+  }
   if (!match)
     return { ok: false, error: 'Falta la coincidencia (el texto que tiene que aparecer).' };
   const [routineRaw, ...argParts] = right.split(/\s+/).filter(Boolean);

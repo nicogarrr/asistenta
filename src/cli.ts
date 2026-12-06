@@ -1,6 +1,7 @@
 // FIRST import, always: loads the optional .env before any module that
 // captures process.env at evaluation time (paths.ts, log.ts). See envfile.ts.
 
+import { createCalendarTriggerTick, startCalendarTriggers } from './calendar-trigger.js';
 import {
   BOOKS_USAGE,
   OPENGYM_PAIR_USAGE,
@@ -495,6 +496,7 @@ import { WebDemoRecorder, webDemoFollowUp } from './teach-demo-web.js';
 import {
   buildTriggerPrompt,
   formatTriggerList,
+  parseEventoMatch,
   parseTriggerAdd,
   TriggerEngine,
 } from './triggers.js';
@@ -4449,6 +4451,36 @@ async function serveCommand(control?: ControlStartup): Promise<number> {
     active: hasMailTrigger,
     onError: (err) => log.warn('trigger correo falló', { err: String(err) }),
   });
+  // Disparador «evento» (token-cero): un evento del calendario a punto de empezar dispara
+  // una rutina guardada. Sin disparadores «evento» no se lee el calendario.
+  startCalendarTriggers(
+    createCalendarTriggerTick({
+      leads: () =>
+        store
+          .listTriggers()
+          .filter((t) => t.enabled && t.event === 'evento')
+          .flatMap((t) => {
+            const m = parseEventoMatch(t.match);
+            return m.ok ? [m.leadMin] : [];
+          }),
+      load: async () =>
+        (
+          await loadCalendar({
+            readLocal: () => readLocalCalendar(join(paths.state, 'calendar', 'local.ics')),
+            getUrl: () => vaultGet('calendar:icsUrl'),
+            fetchText: (url) => fetchIcsText(url),
+            readGoogle: googleCalendarReader(),
+            days: 2,
+          })
+        ).events,
+      emit: (event) => triggerEngine.emit(event),
+      seen: kvSeenIds(
+        { get: (k) => store.kvGet(k), set: (k, v) => store.kvSet(k, v) },
+        'trigger:evento:seen',
+      ),
+      onError: (err) => log.warn('trigger evento falló', { err: String(err) }),
+    }),
+  );
   /**
    * Las invitaciones de calendario de verdad (METHOD:REQUEST, futuras) que llegan al correo:
    * una tarjeta al privado del dueño con «✅ Sí, apúntala» y «📲 .ics (iPhone)». Sin modelo.
@@ -5908,6 +5940,9 @@ async function serveCommand(control?: ControlStartup): Promise<number> {
       event,
       match,
       args: macroArgs,
+      // «evento» ya dispara una sola vez por evento (calendar-trigger.ts): con el enfriamiento
+      // de 5 min, dos reuniones seguidas no avisarían la segunda.
+      ...(event === 'evento' ? { cooldownSeconds: 0 } : {}),
     });
     // Un disparador de correo necesita la conexión IDLE: arranca ya, sin reiniciar
     // (start() no hace nada si ya estaba en marcha).
