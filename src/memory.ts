@@ -139,7 +139,7 @@ export const MAX_MEMORY_BYTES = 64 * 1024;
  * learned-rules.ts's LEARNED_TAG (not imported: that module imports this one).
  */
 export const PINNED_MEMORY_TAGS: readonly string[] = ['aprendido'];
-const MAX_ENTRY_CHARS = 2_000;
+export const MAX_ENTRY_CHARS = 2_000;
 const DEFAULT_RECALL = 10;
 const MAX_RECALL = 50;
 /** Windows allows 255 chars per component; the stem is kept well under it. */
@@ -590,6 +590,13 @@ export function memoryScopesFor(scope: string): MemoryScopes {
   return { write, read: write === scope ? [write] : [write, scope] };
 }
 
+/** Ámbito que lee y edita el panel sin `scope`: el privado del dueño (o `local` sin dueño). */
+export function panelMemoryScopeDefault(ownerId: string | number | undefined | null): string {
+  return ownerId === undefined || ownerId === null
+    ? 'local'
+    : `telegram:dm:${String(ownerId)}#main`;
+}
+
 /**
  * Lo que enseña la pestaña Memoria del panel. Sin ámbito elegido muestra el chat
  * privado del dueño (`telegram:dm:<id>#main`, donde escriben Telegram y el chat del
@@ -602,7 +609,7 @@ export function panelMemoryEntries(
   ownerId: string | number | undefined,
 ): MemoryEntry[] {
   const chosen = scope?.trim();
-  const fallback = ownerId === undefined ? 'local' : `telegram:dm:${String(ownerId)}#main`;
+  const fallback = panelMemoryScopeDefault(ownerId);
   return memory.allIn(memoryScopesFor(chosen ? chosen : fallback).read);
 }
 

@@ -3,6 +3,7 @@ import type { IncomingMessage, ServerResponse } from 'node:http';
 import { gzipSync } from 'node:zlib';
 import { leerLugar } from '../iphone/atajos.js';
 import { log } from '../log.js';
+import { idMemoriaValido } from '../memoria-panel.js';
 import { createServer } from '../node-http.js';
 import { ATAJO_FALLO, ATAJO_MAX_TEXTO, atajoModo, responderAtajo } from './atajo.js';
 import { panelFunciones } from './funciones-view.js';
@@ -24,6 +25,14 @@ const PANEL_FILE_URL =
 /** Decisiones que acepta una aprobacion del panel. */
 export type ApprovalDecision = 'once' | 'session' | 'always' | 'deny';
 
+/** Lo que devuelven olvidar/corregir un recuerdo desde el panel. */
+export interface MemoriaPanelResultado {
+  ok: boolean;
+  mensaje: string;
+  estado?: 400 | 404 | 409;
+  id?: string;
+}
+
 export interface WebUiDeps {
   token: string;
   status(): unknown | Promise<unknown>;
@@ -31,6 +40,14 @@ export interface WebUiDeps {
   memory(scope?: string): unknown | Promise<unknown>;
   /** Ámbitos de memoria existentes, para el selector del panel. Si falta, la ruta responde 503. */
   memoryScopes?(): unknown | Promise<unknown>;
+  /** `POST /api/memory/forget`: borra un recuerdo por id (memoria-panel.ts). Si falta, 503. */
+  memoryForget?(id: string, scope?: string): MemoriaPanelResultado | Promise<MemoriaPanelResultado>;
+  /** `POST /api/memory/edit`: corrige un recuerdo (el viejo queda sustituido). Si falta, 503. */
+  memoryEdit?(
+    id: string,
+    text: string,
+    scope?: string,
+  ): MemoriaPanelResultado | Promise<MemoriaPanelResultado>;
   /**
    * Ámbito que lee /api/memory sin `scope` (p. ej. el privado del dueño). Si está,
    * /api/memory/scopes responde `{ ambitos, porDefecto }` en vez de la lista sola.
@@ -285,6 +302,8 @@ type ApiRoute =
   | { method: 'POST'; kind: 'miniapp' }
   | { method: 'POST'; kind: 'voz' }
   | { method: 'POST'; kind: 'fijarCreado' }
+  | { method: 'POST'; kind: 'memoryForget' }
+  | { method: 'POST'; kind: 'memoryEdit' }
   | { method: 'GET'; kind: 'vozResto' }
   | { method: 'GET'; kind: 'vozCalentar' }
   | { method: 'POST'; kind: 'approval'; id: string };
@@ -457,6 +476,10 @@ function matchApiRoute(pathname: string): ApiRoute | null {
       return { method: 'GET', kind: 'vozResto' };
     case '/api/creados/fijar':
       return { method: 'POST', kind: 'fijarCreado' };
+    case '/api/memory/forget':
+      return { method: 'POST', kind: 'memoryForget' };
+    case '/api/memory/edit':
+      return { method: 'POST', kind: 'memoryEdit' };
     case '/api/voz/calentar':
       return { method: 'GET', kind: 'vozCalentar' };
     default:
@@ -764,6 +787,24 @@ async function respondApi(
         if (!deps.fijarCreado) throw new HttpError(503, 'Fijar archivos no disponible');
         const r = await deps.fijarCreado(id, body.fijar);
         if (!r.ok) throw new HttpError(404, r.mensaje);
+        payload = r;
+        break;
+      }
+      case 'memoryForget':
+      case 'memoryEdit': {
+        const id = body.id;
+        if (!idMemoriaValido(id)) throw new HttpError(400, 'Falta el id del recuerdo');
+        const scope = typeof body.scope === 'string' && body.scope.trim() ? body.scope : undefined;
+        let r: MemoriaPanelResultado;
+        if (route.kind === 'memoryForget') {
+          if (!deps.memoryForget) throw new HttpError(503, 'Olvidar recuerdos no disponible');
+          r = await deps.memoryForget(id, scope);
+        } else {
+          if (typeof body.text !== 'string') throw new HttpError(400, 'Falta el texto');
+          if (!deps.memoryEdit) throw new HttpError(503, 'Corregir recuerdos no disponible');
+          r = await deps.memoryEdit(id, body.text, scope);
+        }
+        if (!r.ok) throw new HttpError(r.estado ?? 400, r.mensaje);
         payload = r;
         break;
       }

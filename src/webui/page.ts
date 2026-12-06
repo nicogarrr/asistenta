@@ -8,6 +8,7 @@
  */
 
 import {
+  agruparMemoria,
   anuncioPendientes,
   desfaseReloj,
   etiquetaAmbito,
@@ -55,6 +56,7 @@ export function renderFormatScript(): string {
   var formatearCampo = ${formatearCampo.toString()};
   var mensajeDeError = ${mensajeDeError.toString()};
   var resumenMemoria = ${resumenMemoria.toString()};
+  var agruparMemoria = ${agruparMemoria.toString()};
   var progresoPlan = ${progresoPlan.toString()};
   var textoEspera = ${textoEspera.toString()};
   var tituloPestana = ${tituloPestana.toString()};
@@ -70,6 +72,7 @@ export function renderFormatScript(): string {
     tituloPestana: tituloPestana,
     textoEspera: textoEspera,
     resumenMemoria: resumenMemoria,
+    agruparMemoria: agruparMemoria,
     progresoPlan: progresoPlan,
     mensajeDeError: mensajeDeError,
     resumenAprobacion: resumenAprobacion,
@@ -2051,7 +2054,32 @@ ${renderMiniAppScript()}
           });
           return ul;
         }
-        if (memoria.vigentes.length) contenedor.appendChild(lista(memoria.vigentes));
+        var grupos = formato.agruparMemoria(datos);
+        if (grupos.length) {
+          grupos.forEach(function (grupo) {
+            contenedor.appendChild(nodo('h3', '', grupo.tema + ' · ' + grupo.entradas.length));
+            var ul = nodo('ul', 'recuerdos');
+            grupo.entradas.forEach(function (entrada) {
+              var li = nodo('li', 'recuerdo');
+              li.appendChild(nodo('p', 'texto', entrada.texto));
+              if (entrada.meta) li.appendChild(nodo('p', 'muted', entrada.meta));
+              var acciones = nodo('p', 'acciones');
+              var editar = nodo('button', 'mini', 'Editar');
+              editar.type = 'button';
+              editar.setAttribute('aria-label', 'Editar el recuerdo: ' + entrada.texto);
+              editar.addEventListener('click', function () { corregirRecuerdo(entrada, editar); });
+              var olvidar = nodo('button', 'mini', 'Olvidar');
+              olvidar.type = 'button';
+              olvidar.setAttribute('aria-label', 'Olvidar el recuerdo: ' + entrada.texto);
+              olvidar.addEventListener('click', function () { olvidarRecuerdo(entrada, olvidar); });
+              acciones.appendChild(editar);
+              acciones.appendChild(olvidar);
+              li.appendChild(acciones);
+              ul.appendChild(li);
+            });
+            contenedor.appendChild(ul);
+          });
+        } else if (memoria.vigentes.length) contenedor.appendChild(lista(memoria.vigentes));
         if (memoria.sustituidas.length) {
           var historial = document.createElement('details');
           historial.appendChild(
@@ -2059,6 +2087,37 @@ ${renderMiniAppScript()}
           );
           historial.appendChild(lista(memoria.sustituidas));
           contenedor.appendChild(historial);
+        }
+      }
+
+      function ambitoMemoriaElegido() {
+        return document.getElementById('ambito-memoria').value.trim();
+      }
+
+      async function olvidarRecuerdo(entrada, boton) {
+        if (!window.confirm('¿Olvidar este recuerdo?\\n\\n' + entrada.texto)) return;
+        boton.disabled = true;
+        try {
+          var r = await enviar('/api/memory/forget', { id: entrada.id, scope: ambitoMemoriaElegido() });
+          if (r && r.mensaje) mostrarAviso(r.mensaje);
+          await cargarMemoria();
+        } catch (error) {
+          mostrarAviso(error && error.message ? error.message : 'No se pudo olvidar el recuerdo.');
+          boton.disabled = false;
+        }
+      }
+
+      async function corregirRecuerdo(entrada, boton) {
+        var nuevo = window.prompt('Corregir el recuerdo (el anterior queda en el historial):', entrada.texto);
+        if (nuevo === null) return;
+        boton.disabled = true;
+        try {
+          var r = await enviar('/api/memory/edit', { id: entrada.id, text: nuevo, scope: ambitoMemoriaElegido() });
+          if (r && r.mensaje) mostrarAviso(r.mensaje);
+          await cargarMemoria();
+        } catch (error) {
+          mostrarAviso(error && error.message ? error.message : 'No se pudo corregir el recuerdo.');
+          boton.disabled = false;
         }
       }
 

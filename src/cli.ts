@@ -36,6 +36,7 @@ import {
   githubTriggerNote,
   startGithubAvisos,
 } from './github-avisos.js';
+import { corregirRecuerdoPanel, olvidarRecuerdoPanel } from './memoria-panel.js';
 import {
   formatModelos,
   ModelChoiceStore,
@@ -358,6 +359,7 @@ import {
   type MemoryStore,
   memoryScopesFor,
   panelMemoryEntries,
+  panelMemoryScopeDefault,
 } from './memory.js';
 import { browserTransport, buscarProductos } from './mercadona/api.js';
 import {
@@ -2671,6 +2673,20 @@ async function serveCommand(control?: ControlStartup): Promise<number> {
           memory: (scope?: string) =>
             panelMemoryEntries(memory, scope, vigilanteOwnerId ?? undefined),
           memoryScopes: () => memory.scopes(),
+          // Memoria editable desde el panel: olvidar y corregir con un toque (memoria-panel.ts).
+          memoryForget: (id: string, scope?: string) =>
+            olvidarRecuerdoPanel(
+              memory,
+              memoryScopesFor(scope?.trim() || panelMemoryScopeDefault(vigilanteOwnerId)).read,
+              id,
+            ),
+          memoryEdit: (id: string, text: string, scope?: string) =>
+            corregirRecuerdoPanel(
+              memory,
+              memoryScopesFor(scope?.trim() || panelMemoryScopeDefault(vigilanteOwnerId)).read,
+              id,
+              text,
+            ),
           // Tarjeta Mapa de memoria: los mismos recuerdos que Memoria, como grafo (solo lectura).
           mapaMemoria: (scope?: string) =>
             mapaMemoria(panelMemoryEntries(memory, scope, vigilanteOwnerId ?? undefined)),
