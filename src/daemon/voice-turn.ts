@@ -7,7 +7,7 @@
  * que pida el turno se siguen preguntando con botones en ese chat y nada dicho en voz
  * alta cuenta como un «sí».
  */
-import type { Inbound } from '../channels/types.js';
+import { chatKey, type Inbound } from '../channels/types.js';
 
 export const VOICE_PREFIX = '[dicho en voz alta ante el microfono]';
 
@@ -30,6 +30,19 @@ export function voiceInbound(
     messageId: `voz-${n}`,
     receivedAt: now.toISOString(),
   };
+}
+
+/**
+ * Lo dicho mientras el agente piensa: el inbound sintético (para /stop) y la clave de
+ * chat y el texto (para steer). Se construye aquí para que cli.ts no fabrique inbounds.
+ */
+export function voiceSideInbound(
+  account: string,
+  chat: { chatId: Inbound['chatId']; threadId?: Inbound['threadId'] },
+  heard: string,
+): { inbound: Inbound; chatKey: string; text: string } {
+  const inbound = voiceInbound(account, chat, heard, 0);
+  return { inbound, chatKey: chatKey(inbound), text: inbound.text };
 }
 
 /** Lo que necesita un turno de voz del daemon (inyectado desde cli.ts). */
