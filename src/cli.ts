@@ -934,6 +934,7 @@ import {
   watchValueText,
 } from './watch/pages.js';
 import { WebRouter } from './web/router.js';
+import { panelActividad } from './webui/actividad.js';
 import { textoPlano } from './webui/atajo.js';
 import { panelContextoDeHilos } from './webui/contexto.js';
 import { createOwnerGoalsReader } from './webui/goals.js';
@@ -2699,6 +2700,8 @@ async function serveCommand(control?: ControlStartup): Promise<number> {
               ? 'local'
               : `telegram:dm:${String(vigilanteOwnerId)}#main`,
           auditVerify: () => verifyCallAudit(),
+          // Vista Actividad: lo que hizo el agente, leído del registro encadenado de llamadas.
+          actividad: (q) => panelActividad(undefined, q),
           // Chat del panel: corre en el hilo principal del propietario, con el
           // mismo agente, contexto y Gate que Telegram (sin enviar nada al chat).
           chat: async (
