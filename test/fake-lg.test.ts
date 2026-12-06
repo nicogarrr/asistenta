@@ -6,6 +6,7 @@
  */
 import { describe, expect, it } from 'vitest';
 import WebSocket from 'ws';
+// @ts-expect-error TS7016: módulo .mjs ejecutable, sin declaración de tipos.
 import { startFakeLg } from '../scripts/e2e/fake-lg.mjs';
 
 const KEY = '0123456789abcdef0123456789abcdef';
@@ -75,7 +76,7 @@ describe('fake-lg: disciplina de registro SSAP', () => {
 
   it('con register_0 y la clave de la batería, el createToast se anota y responde', async () => {
     const toasts: string[] = [];
-    const falsa = await startFakeLg({ key: KEY, onToast: (m) => toasts.push(m) });
+    const falsa = await startFakeLg({ key: KEY, onToast: (m: string) => toasts.push(m) });
     try {
       const ws = await conecta();
       const reg = await pide(ws, {
