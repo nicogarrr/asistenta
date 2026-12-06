@@ -17,6 +17,7 @@ serve.out
 serve.err
 daemon.err
 *.png
+!scripts/e2e/fixtures/*.png
 wa*.ps1
 cuahelper.ps1
 scale.ps1
