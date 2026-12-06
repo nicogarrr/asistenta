@@ -1170,7 +1170,11 @@ export class Gate {
         id: 'allow-tools',
         verdict: 'allow',
         reason: 'tool is on the allow list',
-        match: (c) => (options.allow ?? []).includes(c.tool),
+        // `varias` (src/tools/multi.ts) no hace nada por sí sola: cada paso vuelve a esta
+        // misma puerta con su herramienta y sus argumentos. Preguntar por el envoltorio
+        // sería preguntar dos veces; los deny de arriba (incluido uno puesto a `varias`)
+        // siguen ganando.
+        match: (c) => c.tool === 'varias' || (options.allow ?? []).includes(c.tool),
       },
       {
         id: 'allow-actions',

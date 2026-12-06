@@ -11,6 +11,7 @@ import type { Gate, ToolCall as GateCall } from '../permissions.js';
 import { desktopEnabled } from '../platform.js';
 import { actionLabel, type RunStep } from '../skills/lessons.js';
 import { extractDoneSummary, isTerminalToolName } from '../tools/done.js';
+import { createMultiTool, MULTI_TOOL_NAME } from '../tools/multi.js';
 import { stableStringify } from '../utils.js';
 import { IterationBudget } from './budget.js';
 import { FileWriteTracker } from './filewrites.js';
@@ -760,7 +761,7 @@ export class PersonalAgent {
 
   static async create(
     config: Config,
-    tools: AgentTool[],
+    baseTools: AgentTool[],
     gate: Gate,
     actor: string,
     opts: {
@@ -814,6 +815,23 @@ export class PersonalAgent {
     // hablan con el modelo (ayuda, vault, stop…) no lo pagan al arrancar.
     const { Agent } = await import('@earendil-works/pi-agent-core');
     const stream = opts.stream ?? false;
+    // `varias` (PA_MULTI=1): varias herramientas en un turno, cada paso por la misma puerta.
+    // Se añade aquí, y no en cli.ts, porque necesita la puerta y el presupuesto del agente.
+    const multiOn =
+      process.env.PA_MULTI === '1' && !baseTools.some((t) => t.name === MULTI_TOOL_NAME);
+    const multiSession = opts.sessionId ?? 'default';
+    const tools: AgentTool[] = multiOn
+      ? [
+          ...baseTools,
+          createMultiTool({
+            tools: () => tools,
+            check: (c) => gate.check(multiSession, c),
+            settle: (c, isError, text) => gate.settle(multiSession, c, isError, text),
+            actor,
+            consume: () => personal.budget.consume(1),
+          }),
+        ]
+      : baseTools;
     const loadout = opts.deferTools ? new ToolLoadout(tools) : undefined;
     let seenVersion = 0;
     // The session id is captured per instance, never read from a module global: a
