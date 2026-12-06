@@ -390,6 +390,8 @@ export const TOOL_ABILITIES: Readonly<
   },
   done: null,
   preguntar: null,
+  // Agrupa pasos de otras herramientas (PA_MULTI=1): no es una funcion para el usuario.
+  varias: null,
   cargar_herramienta: null,
 };
 
