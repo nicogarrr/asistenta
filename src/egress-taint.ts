@@ -164,11 +164,14 @@ export function egressUrlOf(tool: string, args: Record<string, unknown>): string
   return null;
 }
 
+/** Todas las URL http(s) escritas en un texto, en orden de aparición. */
+export function textEgressUrls(text: string): string[] {
+  return (text.match(/https?:\/\/[^\s"'`<>()]+/gi) ?? []).map((u) => u.replace(/[.,;]+$/, ''));
+}
+
 /** Las URL http(s) escritas en un texto; si hay varias, primero la que lleva datos. */
 function textEgressUrl(text: string): string | null {
-  const urls = (text.match(/https?:\/\/[^\s"'`<>()]+/gi) ?? []).map((u) =>
-    u.replace(/[.,;]+$/, ''),
-  );
+  const urls = textEgressUrls(text);
   return urls.find((u) => urlCarriesData(u)) ?? urls[0] ?? null;
 }
 
