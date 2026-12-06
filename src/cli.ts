@@ -37,6 +37,7 @@ import {
   githubTriggerNote,
   startGithubAvisos,
 } from './github-avisos.js';
+import { metasComando } from './goals/metas.js';
 import { corregirRecuerdoPanel, olvidarRecuerdoPanel } from './memoria-panel.js';
 import {
   formatModelos,
@@ -8428,6 +8429,38 @@ async function serveCommand(control?: ControlStartup): Promise<number> {
     }
     await say(inbound, noticiasOrden(args, temasStore, temasDeNico()), { quote: true });
   };
+  /** /metas: las metas con su avance y botones (activar y cancelar piden un segundo toque). */
+  const cmdMetas = async (inbound: Inbound, args: string): Promise<void> => {
+    if (!isOwnerDm(inbound, vigilanteOwnerId)) {
+      await say(inbound, 'Este comando solo funciona en el chat privado del dueño.', {
+        quote: true,
+      });
+      return;
+    }
+    const r = await metasComando(args, chatKey(inbound), {
+      list: () => goalStore.list(),
+      run: async (goal, action) => {
+        // La MISMA herramienta que usa el modelo (sus reglas, su cadena de efectos), fijada
+        // al ámbito de esa meta.
+        const tool = createGoalTool({
+          goals: goalStore,
+          scopeOf: () => goal.scope,
+          store,
+          sync: () => routineRunner.sync(),
+          workstreams,
+          humanRepliedAfter: () => false,
+        });
+        try {
+          const out = await tool.execute('metas', { action, id: goal.id });
+          const text = out.content.map((c) => (c.type === 'text' ? c.text : '')).join('\n');
+          return { text, error: out.isError === true };
+        } catch (err) {
+          return { text: err instanceof Error ? err.message : String(err), error: true };
+        }
+      },
+    });
+    await say(inbound, r.text, { quote: true, buttons: r.buttons });
+  };
   /** /spotify: estado, conectar (permiso en el navegador del PC), desconectar, pausa… */
   const cmdSpotify = async (inbound: Inbound, args: string): Promise<void> => {
     if (!isOwnerDm(inbound, vigilanteOwnerId)) {
@@ -11635,6 +11668,7 @@ async function serveCommand(control?: ControlStartup): Promise<number> {
     { names: ['previsto', 'planes'], run: (inbound, args) => cmdPrevisto(inbound, args) },
     { names: ['intenciones', 'temas'], run: (inbound, args) => cmdIntenciones(inbound, args) },
     { names: ['noticias'], run: (inbound, args) => cmdNoticias(inbound, args) },
+    { names: ['metas'], run: (inbound, args) => cmdMetas(inbound, args) },
     { names: ['invitacion', 'invitaciones'], run: (inbound, args) => cmdInvitacion(inbound, args) },
     {
       names: ['routine'],

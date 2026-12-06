@@ -167,6 +167,7 @@ export const OWNER_ONLY_COMMANDS: ReadonlySet<string> = new Set([
   'biblioteca',
   'intenciones',
   'noticias',
+  'metas',
   'invitacion',
   'tailscale',
   'panel',
