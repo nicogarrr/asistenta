@@ -5,7 +5,10 @@
  * si el bot no responde, se fuerza re-descubrimiento.
  */
 
+import { isFetchableResolved } from '../tools/fetch.js';
+
 const SOURCE_URL = 'https://bibliotecasecreta.nl';
+const MAX_REDIRECTS = 5;
 const CACHE_TTL_MS = 15 * 60 * 1000;
 
 const HANDLE_RE = /(?:t\.me|telegram\.me)\/([A-Za-z0-9_]{5,64})\b/g;
@@ -54,18 +57,44 @@ export async function discoverBotHandle(options?: {
   fetchImpl?: typeof fetch;
   force?: boolean;
   now?: number;
+  /** Puerta de cada salto (por defecto: dirección pública resuelta por DNS). */
+  guard?: (url: string) => Promise<boolean>;
 }): Promise<string> {
   const now = options?.now ?? Date.now();
   if (!options?.force && cache && now - cache.at < CACHE_TTL_MS) {
     return cache.handle;
   }
   const fetchImpl = options?.fetchImpl ?? fetch;
-  // La home redirige a telegra.ph; fetch sigue redirecciones solo. Timeout
-  // duro: una pagina colgada nunca deja el pipeline esperando.
-  const res = await fetchImpl(SOURCE_URL, {
-    redirect: 'follow',
-    signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
-  });
+  const guard = options?.guard ?? isFetchableResolved;
+  // La home redirige a telegra.ph. Las redirecciones se siguen a mano: cada salto
+  // debe ser https y una dirección pública. Con `redirect: 'follow'` una respuesta
+  // manipulada podía mandar la petición a la red local, o bajar a http, donde alguien
+  // en medio cambiaría el bot al que la cuenta personal de Nico escribe.
+  // Timeout duro: una pagina colgada nunca deja el pipeline esperando.
+  const signal = AbortSignal.timeout(FETCH_TIMEOUT_MS);
+  let current = SOURCE_URL;
+  let res: Response | undefined;
+  for (let hop = 0; hop <= MAX_REDIRECTS; hop++) {
+    const target = new URL(current);
+    if (target.protocol !== 'https:' || !(await guard(target.toString()))) {
+      throw new Error('bibliotecasecreta.nl redirige a una dirección no permitida');
+    }
+    const r = await fetchImpl(current, { redirect: 'manual', signal });
+    if (r.status >= 300 && r.status < 400) {
+      await r.body?.cancel().catch(() => {});
+      const loc = r.headers.get('location');
+      if (!loc) throw new Error('bibliotecasecreta.nl redirige sin destino');
+      try {
+        current = new URL(loc, current).toString();
+      } catch {
+        throw new Error('bibliotecasecreta.nl redirige a una dirección que no entiendo');
+      }
+      continue;
+    }
+    res = r;
+    break;
+  }
+  if (!res) throw new Error('bibliotecasecreta.nl: demasiadas redirecciones');
   if (!res.ok) throw new Error(`bibliotecasecreta.nl responde ${res.status}`);
   const html = await readCapped(res);
   const handles = extractBotHandles(html);
