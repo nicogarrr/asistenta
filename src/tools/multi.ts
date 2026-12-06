@@ -12,7 +12,6 @@
  * `preguntar`, `delegate`): ahí el modelo tiene que decidir con el resultado en la mano.
  */
 import type { AgentTool } from '@earendil-works/pi-agent-core';
-import { validateToolArguments } from '@earendil-works/pi-ai';
 import { lazySchema, Type } from '../core/lazy-schema.js';
 import type { Decision, ToolCall } from '../permissions.js';
 
@@ -74,6 +73,8 @@ export function createMultiTool(deps: MultiDeps): AgentTool<ReturnType<typeof Mu
     parameters: MultiParams(),
     executionMode: 'sequential',
     execute: async (id, args, signal) => {
+      // Perezoso: pi-ai arrastra typebox y `pa ayuda` no debe cargarlo (#1777).
+      const { validateToolArguments } = await import('@earendil-works/pi-ai');
       const out: string[] = [];
       let stopped: string | null = null;
       const tools = deps.tools();
