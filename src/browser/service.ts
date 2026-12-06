@@ -755,6 +755,8 @@ const RESCUE_ROLES = [
   'checkbox',
   'menuitem',
   'switch',
+  'gridcell',
+  'radio',
 ] as const;
 
 /**
@@ -805,6 +807,37 @@ function childFrames(page: Page): Frame[] {
   if (typeof page.frames !== 'function') return [];
   const main = typeof page.mainFrame === 'function' ? page.mainFrame() : null;
   return page.frames().filter((f) => f !== main && !f.isDetached());
+}
+
+/** Pause between passes while waiting for a strategy to find something visible. */
+const RESCUE_POLL_MS = 100;
+
+/**
+ * The first strategy, in order, whose locator shows a visible element. Every strategy is
+ * checked on each pass with no wait of its own, until the deadline.
+ *
+ * It used to wait up to RESCUE_SLICE_MS on EACH strategy in turn: the role strategies ate
+ * the whole stage (9 x 250 ms against ~2 s) and text, label and placeholder never ran, so
+ * anything that is not a button, link or field (a calendar day, a card) could not be
+ * clicked by its text.
+ */
+async function firstVisible(attempts: RescueAttempt[], deadline: number): Promise<Resolved | null> {
+  for (;;) {
+    for (const attempt of attempts) {
+      let locator: Locator;
+      try {
+        locator = attempt.make();
+      } catch {
+        continue;
+      }
+      if (await locator.isVisible().catch(() => false)) {
+        return { locator, how: attempt.how, js: attempt.js, selector: attempt.selector };
+      }
+    }
+    const left = deadline - Date.now();
+    if (left <= 0) return null;
+    await new Promise((r) => setTimeout(r, Math.min(RESCUE_POLL_MS, left)));
+  }
 }
 
 interface RescueAttempt {
@@ -2013,23 +2046,8 @@ export class BrowserService {
     attempts.push(...rescueAttempts(page, 'page', target, ''));
 
     const stageDeadline = Date.now() + Math.max(RESCUE_SLICE_MS, budgetMs - budgetMs / 3);
-    for (const attempt of attempts) {
-      const left = stageDeadline - Date.now();
-      if (left <= 0) break;
-      let locator: Locator;
-      try {
-        locator = attempt.make();
-      } catch {
-        // An unparseable selector is not a crash, it is just a strategy that did not
-        // apply. The chain keeps going.
-        continue;
-      }
-      const found = await locator
-        .waitFor({ state: 'visible', timeout: Math.min(left, RESCUE_SLICE_MS) })
-        .then(() => true)
-        .catch(() => false);
-      if (found) return { locator, how: attempt.how, js: attempt.js, selector: attempt.selector };
-    }
+    const hit = await firstVisible(attempts, stageDeadline);
+    if (hit) return hit;
 
     // Nothing in the main document: look inside the child frames before the fuzzy stage.
     // Only after the main document failed, so a page without frames behaves as before and
@@ -2045,24 +2063,11 @@ export class BrowserService {
     const frames = childFrames(page);
     for (let i = 0; i < frames.length && i < MAX_SCANNED_FRAMES; i++) {
       const frame = frames[i] as Frame;
-      for (const attempt of rescueAttempts(
-        frame,
-        `page.frames()[${i + 1}]`,
-        target,
-        `iframe ${i + 1}: `,
-      )) {
-        let locator: Locator;
-        try {
-          locator = attempt.make();
-        } catch {
-          continue;
-        }
-        const found = await locator
-          .waitFor({ state: 'visible', timeout: RESCUE_SLICE_MS })
-          .then(() => true)
-          .catch(() => false);
-        if (found) return { locator, how: attempt.how, js: attempt.js, selector: attempt.selector };
-      }
+      const hit = await firstVisible(
+        rescueAttempts(frame, `page.frames()[${i + 1}]`, target, `iframe ${i + 1}: `),
+        Date.now() + RESCUE_SLICE_MS,
+      );
+      if (hit) return hit;
     }
     return null;
   }
