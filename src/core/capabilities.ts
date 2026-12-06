@@ -57,6 +57,11 @@ export const CAPABILITIES: readonly Capability[] = [
     threadAllow: true,
     note: 'Resumen de un vídeo de YouTube o X: solo lee (subtítulos o audio transcrito en el PC).',
   },
+  {
+    name: 'resumen_pdf',
+    threadAllow: true,
+    note: 'Resumen de un PDF por enlace: descarga y lee el texto, no envía nada.',
+  },
   { name: 'done', threadAllow: true },
   { name: 'preguntar', threadAllow: true },
   { name: 'memory', threadAllow: true },

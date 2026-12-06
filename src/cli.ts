@@ -811,6 +811,7 @@ import {
   snoozeReminder,
   snoozeWhen,
 } from './tools/reminder.js';
+import { createResumenPdfTool } from './tools/resumen-pdf.js';
 import { createResumenVideoTool } from './tools/resumen-video.js';
 import { createServiceTool } from './tools/service.js';
 // Renfe stays unregistered on purpose: a tool that only knows one site lets the agent
@@ -3074,6 +3075,29 @@ async function serveCommand(control?: ControlStartup): Promise<number> {
       createFetchTool(),
       // «Resume este vídeo» de YouTube o X: solo lee, el modelo normal del agente resume
       // y un aviso «🎧 Transcribiendo…» en el chat mientras se transcribe el audio.
+      // «Resume este PDF» (enlace): descarga con la puerta pública, lee el texto y resume.
+      createResumenPdfTool({
+        complete: async () => {
+          const handle = await createProviderHandle(config);
+          const model = handle.modelFor('pa-resumen-pdf');
+          return async (systemPrompt, user, opts) => {
+            const reply = await handle.models.completeSimple(
+              model,
+              {
+                systemPrompt,
+                messages: [
+                  { role: 'user', content: [{ type: 'text', text: user }], timestamp: Date.now() },
+                ],
+              },
+              { maxTokens: opts.maxTokens, sessionId: 'pa-resumen-pdf', signal: opts.signal },
+            );
+            return reply.content
+              .map((b) => (b.type === 'text' ? b.text : ''))
+              .join('')
+              .trim();
+          };
+        },
+      }),
       createResumenVideoTool({
         cookiesFromBrowser: config.downloadCookiesBrowser,
         complete: async () => {
