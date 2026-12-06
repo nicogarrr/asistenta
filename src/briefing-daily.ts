@@ -19,7 +19,7 @@ import { localDay, wallClock, zonedTime } from './datecontext.js';
 import { skipsHolidays } from './festivos-rutinas.js';
 import { looksLikePhishing, phishingSignals } from './mail/triage.js';
 import type { MailMessage } from './mail/types.js';
-import { temasBotones } from './noticias-temas.js';
+import { temasBotones, temasFeedbackBotones } from './noticias-temas.js';
 import { isReminder, reminderText } from './tools/reminder.js';
 
 export const DEFAULT_BRIEFING_HOUR = 8;
@@ -189,7 +189,8 @@ export async function composeDailyBriefing(
     // por sí solos; un bloqueo (espera decisión) o un precio ya bajo el objetivo, sí.
     !(input.goals ?? []).some((g) => g.status === 'blocked') &&
     !(input.watches ?? []).some(watchHit);
-  const buttons = temasBotones(input.temas ?? []);
+  // Primero los 👍/👎 (de dos en dos, una fila por tema) y luego los enlaces.
+  const buttons = [...temasFeedbackBotones(input.temas ?? []), ...temasBotones(input.temas ?? [])];
   return { text: buildBriefing(input), empty, ...(buttons.length ? { buttons } : {}) };
 }
 

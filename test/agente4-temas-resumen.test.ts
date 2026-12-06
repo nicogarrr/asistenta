@@ -116,7 +116,9 @@ describe('«Tus temas» resumidos y con botones', () => {
 
   it('el resumen de la mañana lleva los botones de sus noticias', async () => {
     const got = await composeDailyBriefing(briefingDeps(cards));
-    expect(got.buttons?.map((b) => b.action)).toEqual([
+    // Los enlaces siguen siendo los mismos (ahora van detrás de los 👍/👎 de cada tema).
+    const links = (got.buttons ?? []).map((b) => b.action).filter((a) => a.startsWith('url:'));
+    expect(links).toEqual([
       'url:https://news.google.com/a1',
       'url:https://news.google.com/a2',
       'url:https://news.google.com/b1',

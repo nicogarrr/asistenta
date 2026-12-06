@@ -8,8 +8,10 @@
  * Los temas son los que él pide («sígueme el tema de la F1») y el equipo que tiene apuntado
  * («Soy del Sporting»). Antes el resumen no tenía ninguna sección de noticias.
  */
+import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import type { AgentTool, AgentToolResult } from '@earendil-works/pi-agent-core';
+import { commandButton } from './channels/telegram-shared.js';
 import { lazySchema, Type } from './core/lazy-schema.js';
 import { writeFileReplacing } from './fs-tmp.js';
 import { log } from './log.js';
@@ -37,6 +39,46 @@ export interface Tarjeta {
 interface TemasFile {
   temas: string[];
   vistos: string[];
+  /** Pulgares por tema (clave = temaKey): + 👍, - 👎, acotado a ±VOTO_MAX. */
+  votos: Record<string, number>;
+}
+
+/** Un tema con este saldo o menos se deja de lado en el resumen (hasta que le des 👍). */
+export const SILENCIAR_EN = -2;
+const VOTO_MAX = 3;
+
+/** Clave corta y estable de un tema (cabe en un botón de Telegram; sin tildes ni mayúsculas). */
+export function temaKey(tema: string): string {
+  return createHash('sha1')
+    .update(foldAccents(tema).toLowerCase().trim())
+    .digest('hex')
+    .slice(0, 8);
+}
+
+function cleanVotos(raw: unknown): Record<string, number> {
+  const out: Record<string, number> = {};
+  if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) return out;
+  for (const [k, v] of Object.entries(raw)) {
+    if (/^[0-9a-f]{8}$/.test(k) && typeof v === 'number' && Number.isInteger(v) && v !== 0)
+      out[k] = Math.max(-VOTO_MAX, Math.min(VOTO_MAX, v));
+  }
+  return out;
+}
+
+/**
+ * Los temas del resumen: sin los silenciados y con los de más 👍 primero (el orden de la
+ * lista decide los empates). Así un tema que le gusta nunca se queda fuera del corte de
+ * TEMAS_POR_RESUMEN y uno que descarta deja su sitio a otro.
+ */
+export function temasOrdenados(
+  temas: readonly string[],
+  store: Partial<Pick<TemasStore, 'net' | 'muted'>>,
+): string[] {
+  return temas
+    .map((tema, i) => ({ tema, i, net: store.net?.(tema) ?? 0 }))
+    .filter((x) => !store.muted?.(x.tema))
+    .sort((a, b) => b.net - a.net || a.i - b.i)
+    .map((x) => x.tema);
 }
 
 /** Los temas que sigue y los titulares que ya se le enseñaron, en un JSON. */
@@ -46,13 +88,14 @@ export class TemasStore {
 
   constructor(file?: string) {
     this.#file = file;
-    this.#data = { temas: [], vistos: [] };
+    this.#data = { temas: [], vistos: [], votos: {} };
     if (!file) return;
     try {
       const raw = JSON.parse(readFileSync(file, 'utf8')) as Partial<TemasFile>;
       this.#data = {
         temas: Array.isArray(raw.temas) ? raw.temas.filter((t) => typeof t === 'string') : [],
         vistos: Array.isArray(raw.vistos) ? raw.vistos.filter((t) => typeof t === 'string') : [],
+        votos: cleanVotos(raw.votos),
       };
     } catch {
       // sin fichero todavía
@@ -63,6 +106,38 @@ export class TemasStore {
     return [...this.#data.temas];
   }
 
+  /** Saldo de pulgares de un tema (0 si nunca votó). */
+  net(tema: string): number {
+    return this.#data.votos[temaKey(tema)] ?? 0;
+  }
+
+  /** ¿Lo ha ido descartando con 👎? Entonces no entra en el resumen. */
+  muted(tema: string): boolean {
+    return this.net(tema) <= SILENCIAR_EN;
+  }
+
+  /**
+   * 👍/👎 sobre el tema cuya clave es `key` (de entre `temas`, los que sigue ahora).
+   * Un 👍 a un tema silenciado lo recupera desde cero. Devuelve null si ya no lo sigue.
+   */
+  vote(
+    key: string,
+    delta: 1 | -1,
+    temas: readonly string[],
+  ): { tema: string; net: number; muted: boolean } | null {
+    const tema = temas.find((t) => temaKey(t) === key);
+    if (!tema) return null;
+    const before = this.net(tema);
+    const next =
+      delta > 0 && before <= SILENCIAR_EN
+        ? 0
+        : Math.max(-VOTO_MAX, Math.min(VOTO_MAX, before + delta));
+    if (next === 0) delete this.#data.votos[key];
+    else this.#data.votos[key] = next;
+    this.#save();
+    return { tema, net: next, muted: next <= SILENCIAR_EN };
+  }
+
   /** Añade un tema; devuelve un error en llano o null. */
   add(tema: string): string | null {
     const t = tema
@@ -71,10 +146,19 @@ export class TemasStore {
       .replace(/[.!]+$/, '');
     if (t.length < 2) return 'Dime qué tema.';
     if (t.length > 60) return 'Dímelo más corto (60 caracteres como mucho).';
-    if (this.#data.temas.some((x) => foldAccents(x) === foldAccents(t))) return null;
+    if (this.#data.temas.some((x) => foldAccents(x) === foldAccents(t))) {
+      // Volver a pedir un tema que sigo también lo recupera si estaba silenciado.
+      if (this.#data.votos[temaKey(t)] !== undefined) {
+        delete this.#data.votos[temaKey(t)];
+        this.#save();
+      }
+      return null;
+    }
     if (this.#data.temas.length >= MAX_TEMAS)
       return `Ya sigo ${MAX_TEMAS} temas: quita alguno antes.`;
     this.#data.temas.push(t);
+    // Pedirlo de nuevo («sígueme el tema de X») borra el descarte anterior.
+    delete this.#data.votos[temaKey(t)];
     this.#save();
     return null;
   }
@@ -189,20 +273,22 @@ export function parseRss(xml: string): Array<Omit<Tarjeta, 'tema'>> {
 export async function tarjetasDeTemas(
   temas: readonly string[],
   fetchText: (url: string) => Promise<string>,
-  store: Pick<TemasStore, 'seen'>,
+  store: Pick<TemasStore, 'seen'> & Partial<Pick<TemasStore, 'net' | 'muted'>>,
   now: number,
 ): Promise<Tarjeta[]> {
   const out: Tarjeta[] = [];
   const titles = new Set<string>();
   const lists = await Promise.all(
-    temas.slice(0, TEMAS_POR_RESUMEN).map(async (tema) => {
-      try {
-        return { tema, items: parseRss(await fetchText(noticiasUrl(tema))) };
-      } catch (err) {
-        log.warn('temas: noticias no disponibles', { tema, err: String(err) });
-        return { tema, items: [] };
-      }
-    }),
+    temasOrdenados(temas, store)
+      .slice(0, TEMAS_POR_RESUMEN)
+      .map(async (tema) => {
+        try {
+          return { tema, items: parseRss(await fetchText(noticiasUrl(tema))) };
+        } catch (err) {
+          log.warn('temas: noticias no disponibles', { tema, err: String(err) });
+          return { tema, items: [] };
+        }
+      }),
   );
   for (const { tema, items } of lists) {
     let n = 0;
@@ -339,6 +425,43 @@ export function temasBotones(
         Array.from(label).length > 40 ? `${Array.from(label).slice(0, 39).join('')}…` : label;
       return { label: short, action: `${URL_BUTTON_PREFIX}${t.url}` };
     });
+}
+
+/**
+ * «👍 Sporting» / «👎 Sporting» por cada tema que sale en el resumen (una vez por tema):
+ * equivalen a /noticias mas|menos <clave>. Con el tiempo curan qué temas entran.
+ */
+export function temasFeedbackBotones(
+  tarjetas: readonly Tarjeta[],
+): Array<{ label: string; action: string }> {
+  const out: Array<{ label: string; action: string }> = [];
+  const vistos = new Set<string>();
+  for (const t of tarjetas) {
+    const key = temaKey(t.tema);
+    if (vistos.has(key)) continue;
+    vistos.add(key);
+    const up = commandButton(`👍 ${t.tema}`, 'noticias', key, 'mas');
+    const down = commandButton(`👎 ${t.tema}`, 'noticias', key, 'menos');
+    if (up && down) out.push(up, down);
+  }
+  return out;
+}
+
+/** `/noticias mas|menos <clave>` (los botones 👍/👎 del resumen): aplica el voto y contesta. */
+export function noticiasOrden(
+  args: string,
+  store: Pick<TemasStore, 'vote'>,
+  temas: readonly string[],
+): string {
+  const m = /^(mas|menos)\s+([0-9a-f]{8})$/.exec(args.trim());
+  if (!m) return 'Se usa con los botones 👍/👎 de «Tus temas» del resumen.';
+  const up = m[1] === 'mas';
+  const r = store.vote(m[2] as string, up ? 1 : -1, temas);
+  if (!r) return 'Ese tema ya no lo sigo.';
+  if (up) return `👍 Vale, más de «${r.tema}».`;
+  return r.muted
+    ? `👎 Dejo «${r.tema}» fuera del resumen. Un 👍 o «sígueme el tema de ${r.tema}» lo recupera.`
+    : `👎 Anotado: menos de «${r.tema}». Si me lo dices otra vez lo dejo fuera.`;
 }
 
 /** Las tarjetas con su enlace, para «¿qué hay de mis temas?» fuera del resumen. */

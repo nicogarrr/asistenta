@@ -91,6 +91,10 @@ export const HELP_SECTIONS: HelpSection[] = [
         description: 'recordatorios por tema: «cuando hable de X, recuérdame Y»',
       },
       {
+        command: 'noticias',
+        description: 'los 👍/👎 de «Tus temas» del resumen (salen como botones)',
+      },
+      {
         command: 'invitacion',
         args: '[off|on]',
         description: 'avisos de invitaciones de calendario que te llegan al correo',

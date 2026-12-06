@@ -374,6 +374,7 @@ import {
 import { aplicarModeloPanel, MODELOS_PANEL } from './modelos-panel.js';
 import {
   createTemasTool,
+  noticiasOrden,
   type Resumidor,
   resumirTemas,
   TemasStore,
@@ -8366,6 +8367,16 @@ async function serveCommand(control?: ControlStartup): Promise<number> {
       quote: true,
     });
   };
+  /** /noticias mas|menos <clave>: los 👍/👎 de «Tus temas» curan qué temas entran en el resumen. */
+  const cmdNoticias = async (inbound: Inbound, args: string): Promise<void> => {
+    if (!isOwnerDm(inbound, vigilanteOwnerId)) {
+      await say(inbound, 'Este comando solo funciona en el chat privado del dueño.', {
+        quote: true,
+      });
+      return;
+    }
+    await say(inbound, noticiasOrden(args, temasStore, temasDeNico()), { quote: true });
+  };
   /** /spotify: estado, conectar (permiso en el navegador del PC), desconectar, pausa… */
   const cmdSpotify = async (inbound: Inbound, args: string): Promise<void> => {
     if (!isOwnerDm(inbound, vigilanteOwnerId)) {
@@ -11572,6 +11583,7 @@ async function serveCommand(control?: ControlStartup): Promise<number> {
     { names: ['routines'], run: (inbound) => cmdRoutines(inbound) },
     { names: ['previsto', 'planes'], run: (inbound, args) => cmdPrevisto(inbound, args) },
     { names: ['intenciones', 'temas'], run: (inbound, args) => cmdIntenciones(inbound, args) },
+    { names: ['noticias'], run: (inbound, args) => cmdNoticias(inbound, args) },
     { names: ['invitacion', 'invitaciones'], run: (inbound, args) => cmdInvitacion(inbound, args) },
     {
       names: ['routine'],
