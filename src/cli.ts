@@ -2179,8 +2179,10 @@ async function serveCommand(control?: ControlStartup): Promise<number> {
     );
   // Las horas en que el dueño dijo que no le escriban («no me escribas antes de las 9»).
   const ownerQuiet = (): QuietHours => ownerQuietHours(snapshot.load().split(ENTRY_SEPARATOR));
-  // S5 (opt-in PA_SEMANTIC_RECALL=1): embeddings locales para recall híbrido.
+  // S5 (encendido; PA_SEMANTIC_RECALL=0 lo apaga): embeddings locales para recall híbrido.
+  // El modelo se descarga en segundo plano al arrancar; hasta entonces el recall es léxico.
   const semanticRecall = semanticFromEnv(paths.models);
+  semanticRecall?.warm?.();
   // Modelo de usuario que se enriquece solo: cuenta repeticiones de nudges.
   const nudgeTracker = new NudgeTracker(join(paths.state, 'snapshot'));
   const skills = new SkillStore({ dir: paths.procedimientos });

@@ -13,9 +13,11 @@
  *   lexico sigue mandando en coincidencias exactas y el coseno solo rescata lo
  *   parafraseado. Si el embedder falla (modelo sin descargar, nativo roto),
  *   el llamador cae a lexico y el recall nunca se rompe.
- * - Opt-in por PA_SEMANTIC_RECALL=1: la primera descarga del modelo tarda y
- *   no debe bloquear un chat que hoy es instantaneo. Activado, el embedder se
- *   carga perezoso en el primer recall y se memoiza para todo el proceso.
+ * - Encendido por defecto (PA_SEMANTIC_RECALL=0 lo apaga). La descarga del
+ *   modelo nunca bloquea un chat: `createWarmEmbedder` la hace en segundo
+ *   plano al arrancar y, hasta que termina, embed() falla al instante y el
+ *   recall usa el lexico de siempre. Si la descarga falla (sin red) reintenta
+ *   pasado un rato; mientras, lexico. Listo el modelo, se memoiza en el proceso.
  * - Cache LRU en memoria por hash del texto: releer lo ya embebido es gratis
  *   y el vector nunca se escribe a disco junto al texto (los vectores no son
  *   secretos, pero no hace falta otra copia de nada).
@@ -48,6 +50,8 @@ export const SEMANTIC_MIN_COSINE = 0.35;
 
 export interface Embedder {
   embed(texts: readonly string[]): Promise<number[][]>;
+  /** Solo el embedder «caliente»: empieza la descarga/carga en segundo plano (no espera). */
+  warm?(): void;
 }
 
 export function cosine(a: readonly number[], b: readonly number[]): number {
@@ -205,10 +209,60 @@ export function createLocalEmbedder(modelsDir: string, model = SEMANTIC_MODEL): 
   };
 }
 
+/** Espera antes de reintentar una descarga que fallo (sin red, disco lleno...). */
+export const WARM_RETRY_MS = 10 * 60_000;
+
+export interface WarmOptions {
+  now?: () => number;
+  retryMs?: number;
+}
+
 /**
- * Embedder activado por entorno: sin PA_SEMANTIC_RECALL=1 (o sí/true/on) devuelve
- * undefined y el recall queda exactamente como estaba (lexico puro).
+ * Envuelve un embedder para que NUNCA espere a la descarga: el primer embed()
+ * (o warm()) lanza la carga en segundo plano y rechaza al instante mientras no
+ * este lista; los llamadores ya caen a lexico ante un rechazo. Tras un fallo no
+ * reintenta hasta pasado `retryMs`, para no martillear la red en cada recall.
+ */
+export function createWarmEmbedder(inner: Embedder, opts: WarmOptions = {}): Embedder {
+  const now = opts.now ?? Date.now;
+  const retryMs = opts.retryMs ?? WARM_RETRY_MS;
+  let state: 'idle' | 'loading' | 'ready' = 'idle';
+  let failedAt = Number.NEGATIVE_INFINITY;
+  const start = (): void => {
+    if (state !== 'idle' || now() - failedAt < retryMs) return;
+    state = 'loading';
+    inner.embed(['calentamiento']).then(
+      () => {
+        state = 'ready';
+        log.info('semantic recall: modelo listo');
+      },
+      (err: unknown) => {
+        state = 'idle';
+        failedAt = now();
+        log.warn('semantic recall: no se pudo cargar el modelo, sigo con lexico', {
+          err: String(err),
+        });
+      },
+    );
+  };
+  return {
+    warm: start,
+    embed: async (texts) => {
+      if (state !== 'ready') {
+        start();
+        throw new Error('modelo semantico aun no disponible (lexico mientras tanto)');
+      }
+      return inner.embed(texts);
+    },
+  };
+}
+
+/**
+ * Embedder por entorno: encendido salvo PA_SEMANTIC_RECALL=0/no/off (valor raro =
+ * por defecto, encendido). Apagado devuelve undefined: lexico puro como antes.
  */
 export function semanticFromEnv(modelsDir: string, env = process.env): Embedder | undefined {
-  return envSwitch(env.PA_SEMANTIC_RECALL, false) ? createLocalEmbedder(modelsDir) : undefined;
+  return envSwitch(env.PA_SEMANTIC_RECALL, true)
+    ? createWarmEmbedder(createLocalEmbedder(modelsDir))
+    : undefined;
 }

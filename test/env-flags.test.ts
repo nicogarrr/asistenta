@@ -11,11 +11,17 @@ describe('interruptores del .env escritos como una persona', () => {
     }
   });
 
-  it('PA_SEMANTIC_RECALL sigue apagado con 0, no, vacío o algo raro', () => {
-    for (const v of ['0', 'no', 'false', 'off', '', 'quizá']) {
+  it('PA_SEMANTIC_RECALL se apaga solo con 0, no, false u off', () => {
+    for (const v of ['0', 'no', 'false', 'off', ' NO ']) {
       expect(semanticFromEnv('/tmp/models', env({ PA_SEMANTIC_RECALL: v }))).toBeUndefined();
     }
-    expect(semanticFromEnv('/tmp/models', env({}))).toBeUndefined();
+  });
+
+  it('PA_SEMANTIC_RECALL está encendido por defecto: sin definir, vacío o algo raro', () => {
+    for (const v of ['', 'quizá']) {
+      expect(semanticFromEnv('/tmp/models', env({ PA_SEMANTIC_RECALL: v }))).toBeDefined();
+    }
+    expect(semanticFromEnv('/tmp/models', env({}))).toBeDefined();
   });
 
   it('envSwitch respeta el valor por defecto cuando no se entiende', () => {

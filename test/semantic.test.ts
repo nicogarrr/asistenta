@@ -7,6 +7,7 @@ import {
   clearEmbedCache,
   cosine,
   createLocalEmbedder,
+  createWarmEmbedder,
   type Embedder,
   hybridRank,
   semanticFromEnv,
@@ -120,8 +121,11 @@ describe('hybridRank', () => {
 });
 
 describe('createLocalEmbedder / semanticFromEnv', () => {
-  it('stays disabled without PA_SEMANTIC_RECALL=1', () => {
-    expect(semanticFromEnv('/tmp/models', {} as NodeJS.ProcessEnv)).toBeUndefined();
+  it('is on by default and off with PA_SEMANTIC_RECALL=0', () => {
+    expect(semanticFromEnv('/tmp/models', {} as NodeJS.ProcessEnv)).toBeDefined();
+    expect(
+      semanticFromEnv('/tmp/models', { PA_SEMANTIC_RECALL: '0' } as NodeJS.ProcessEnv),
+    ).toBeUndefined();
     expect(
       semanticFromEnv('/tmp/models', { PA_SEMANTIC_RECALL: '1' } as NodeJS.ProcessEnv),
     ).toBeDefined();
@@ -130,5 +134,79 @@ describe('createLocalEmbedder / semanticFromEnv', () => {
   it('createLocalEmbedder defers the heavy import until first embed', () => {
     const emb = createLocalEmbedder('/tmp/models');
     expect(typeof emb.embed).toBe('function');
+  });
+});
+
+describe('createWarmEmbedder: la descarga nunca bloquea', () => {
+  const deferred = () => {
+    let resolve!: () => void;
+    let reject!: (e: Error) => void;
+    const p = new Promise<void>((res, rej) => {
+      resolve = res;
+      reject = rej;
+    });
+    return { p, resolve, reject };
+  };
+  /** Las dos primeras llamadas (cargas) las controla el test; las siguientes responden ya. */
+  const make = () => {
+    const d = [deferred(), deferred()];
+    let calls = 0;
+    const inner = {
+      embed: async (t: readonly string[]) => {
+        const cur = d[calls++];
+        if (cur) await cur.p;
+        return t.map(() => [1, 0]);
+      },
+    };
+    return { inner, d, calls: () => calls };
+  };
+  const tick = () => new Promise((r) => setTimeout(r, 0));
+
+  it('mientras carga, embed rechaza al instante y solo lanza una carga', async () => {
+    const { inner, calls } = make();
+    const w = createWarmEmbedder(inner);
+    w.warm?.();
+    await expect(w.embed(['a'])).rejects.toThrow(/aun no disponible/);
+    await expect(w.embed(['b'])).rejects.toThrow(/aun no disponible/);
+    expect(calls()).toBe(1);
+  });
+
+  it('listo el modelo, embed delega', async () => {
+    const { inner, d } = make();
+    const w = createWarmEmbedder(inner);
+    w.warm?.();
+    d[0]?.resolve();
+    await tick();
+    d[1]?.resolve();
+    expect(await w.embed(['a', 'b'])).toEqual([
+      [1, 0],
+      [1, 0],
+    ]);
+  });
+
+  it('sin warm() previo, el primer embed arranca la carga sin esperarla', async () => {
+    const { inner, calls } = make();
+    const w = createWarmEmbedder(inner);
+    await expect(w.embed(['a'])).rejects.toThrow();
+    expect(calls()).toBe(1);
+  });
+
+  it('tras un fallo no reintenta hasta pasado retryMs, y luego sí', async () => {
+    const { inner, d, calls } = make();
+    let t = 1000;
+    const w = createWarmEmbedder(inner, { now: () => t, retryMs: 600 });
+    w.warm?.();
+    d[0]?.reject(new Error('sin red'));
+    await tick();
+    await expect(w.embed(['a'])).rejects.toThrow();
+    t += 599;
+    await expect(w.embed(['a'])).rejects.toThrow();
+    expect(calls()).toBe(1);
+    t += 2;
+    await expect(w.embed(['a'])).rejects.toThrow();
+    expect(calls()).toBe(2);
+    d[1]?.resolve();
+    await tick();
+    expect(await w.embed(['a'])).toEqual([[1, 0]]);
   });
 });
