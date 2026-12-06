@@ -48,8 +48,13 @@ export interface DownloadOptions {
 }
 
 // parsePublicUrl es solo léxico; antes de descargar, cada URL pasa además por
-// isFetchableResolved (DNS: todas las IP deben ser públicas). Límite conocido: yt-dlp sigue
-// sus propias redirecciones sin revalidar y el cliente vuelve a resolver al conectar.
+// isFetchableResolved (DNS: todas las IP deben ser públicas). yt-dlp sigue sus
+// propias redirecciones sin revalidar, así que antes de llamarlo la cadena se
+// resuelve aquí salto a salto con la misma puerta (resolveFinalPublicUrl) y se
+// le pasa la URL final. Límite conocido: las URLs que el extractor descubre
+// dentro de la página (manifiestos HLS y sus segmentos) las descarga yt-dlp
+// sin puerta, y el cliente vuelve a resolver el nombre al conectar (DNS
+// rebinding queda fuera).
 export function parsePublicUrl(raw: string): URL | null {
   let url: URL;
   try {
@@ -205,6 +210,55 @@ async function impersonateTarget(ytdlp: string, runImpl: typeof run = run): Prom
 }
 
 /** Test hook: forget what was detected. */
+const CHAIN_TIMEOUT_MS = 15_000;
+
+/**
+ * La cadena de redirecciones de una URL de vídeo/audio, resuelta AQUÍ y no por
+ * yt-dlp: cada salto vuelve a pasar la puerta pública (isFetchableResolved),
+ * igual que pdfAttempt, porque yt-dlp sigue redirecciones por su cuenta y una
+ * URL pública puede acabar pidiendo algo a la red de casa. Devuelve la URL
+ * final para pasársela a yt-dlp, o null si un salto no es público, si hay
+ * demasiados o si la sonda falla (fallo cerrado: mejor un reintento que una
+ * descarga a ciegas). La sonda no conserva cookies entre saltos: un sitio que
+ * las exija en la redirección fallará aquí en vez de descargar sin verificar.
+ * El cuerpo se cancela en cuanto llegan las cabeceras: solo interesa el salto.
+ */
+export async function resolveFinalPublicUrl(
+  url: URL,
+  fetchImpl: typeof fetch = fetch,
+  guard: (url: string) => Promise<boolean> = isFetchableResolved,
+): Promise<URL | null> {
+  const signal = AbortSignal.timeout(CHAIN_TIMEOUT_MS);
+  let current = url;
+  for (let hop = 0; hop <= MAX_REDIRECTS; hop++) {
+    let res: Response;
+    try {
+      res = await fetchImpl(current.toString(), {
+        redirect: 'manual',
+        signal,
+        headers: { 'user-agent': 'Mozilla/5.0 (compatible; Asistenta/1.0)' },
+      });
+    } catch {
+      return null;
+    }
+    await res.body?.cancel().catch(() => {});
+    if (res.status >= 300 && res.status < 400) {
+      const loc = res.headers.get('location');
+      if (!loc) return null;
+      const next = parsePublicUrl(new URL(loc, current).toString());
+      if (!next || !(await guard(next.toString()))) return null;
+      current = next;
+      continue;
+    }
+    // La sonda va sin cookies: un 401/403 (o cualquier no-2xx) significa que no
+    // vio lo que vería yt-dlp autenticado, y ESE salto no ha pasado la puerta.
+    // Fallo cerrado: solo un 2xx confirma la URL como destino final.
+    if (!res.ok) return null;
+    return current;
+  }
+  return null;
+}
+
 export function resetDownloadCachesForTests(): void {
   impersonateCache.clear();
   denoCache = null;
@@ -229,11 +283,24 @@ export function isYoutubeHost(hostname: string): boolean {
 export async function downloadVideo(
   rawUrl: string,
   ytdlp = process.env.ASISTENTA_YTDLP || 'yt-dlp',
-  opts: { cookiesFromBrowser?: string } = {},
+  opts: {
+    cookiesFromBrowser?: string;
+    fetchImpl?: typeof fetch;
+    guard?: (url: string) => Promise<boolean>;
+  } = {},
 ): Promise<DownloadResult> {
   const url = parsePublicUrl(rawUrl);
   if (!url || !(await isFetchableResolved(url.toString()))) {
     return { ok: false, reason: 'solo puedo descargar enlaces públicos http(s)' };
+  }
+  // yt-dlp seguiría las redirecciones sin volver a pasar la puerta: se
+  // resuelven aquí salto a salto y se le pasa solo la URL final verificada.
+  const finalUrl = await resolveFinalPublicUrl(url, opts.fetchImpl, opts.guard);
+  if (!finalUrl) {
+    return {
+      ok: false,
+      reason: 'no pude verificar que el enlace sigue siendo público en sus redirecciones',
+    };
   }
   const cookies = (COOKIE_BROWSERS as readonly string[]).includes(opts.cookiesFromBrowser ?? '')
     ? (opts.cookiesFromBrowser as string)
@@ -267,7 +334,7 @@ export async function downloadVideo(
         '--print',
         'duration',
         '--',
-        url.toString(),
+        finalUrl.toString(),
       ];
       let res = await run(ytdlp, args(impersonate), VIDEO_TIMEOUT_MS);
       if (
@@ -358,12 +425,25 @@ export function audioFilename(title: string): string {
 export async function downloadAudio(
   rawUrl: string,
   ytdlp = process.env.ASISTENTA_YTDLP || 'yt-dlp',
-  opts: { cookiesFromBrowser?: string } = {},
+  opts: {
+    cookiesFromBrowser?: string;
+    fetchImpl?: typeof fetch;
+    guard?: (url: string) => Promise<boolean>;
+  } = {},
   runImpl: typeof run = run,
 ): Promise<DownloadResult> {
   const url = parsePublicUrl(rawUrl);
   if (!url || !(await isFetchableResolved(url.toString()))) {
     return { ok: false, reason: 'solo puedo descargar enlaces públicos http(s)' };
+  }
+  // yt-dlp seguiría las redirecciones sin volver a pasar la puerta: se
+  // resuelven aquí salto a salto y se le pasa solo la URL final verificada.
+  const finalUrl = await resolveFinalPublicUrl(url, opts.fetchImpl, opts.guard);
+  if (!finalUrl) {
+    return {
+      ok: false,
+      reason: 'no pude verificar que el enlace sigue siendo público en sus redirecciones',
+    };
   }
   if (!FFMPEG) {
     return {
@@ -403,7 +483,7 @@ export async function downloadAudio(
       '--print',
       'duration',
       '--',
-      url.toString(),
+      finalUrl.toString(),
     ];
     let res = await runImpl(ytdlp, args(impersonate), VIDEO_TIMEOUT_MS);
     if (impersonate && res.code !== 0 && res.code !== 'ENOENT' && /impersonat/i.test(res.stderr)) {
