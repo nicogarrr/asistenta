@@ -11,6 +11,7 @@ import {
   MemoryStore,
   parseMemory,
   scopeToFilename,
+  scoreEntry,
   serializeMemory,
 } from '../src/memory.js';
 
@@ -334,5 +335,29 @@ describe('MemoryStore', () => {
     expect(() => store.remember('s', '   ')).toThrow(/empty/);
     expect(() => store.remember('s', 'line one\nline two')).toThrow(/single line/);
     expect(() => store.remember('s', 'x'.repeat(5_000))).toThrow(/limit is/);
+  });
+});
+
+describe('scoreEntry y palabras vacías', () => {
+  const entry = (text: string) =>
+    ({ id: 'x', date: '2026-01-01', text, tags: [], supersedes: [], supersededBy: null }) as never;
+
+  it('«de», «el», «la», «the» no puntúan solos', () => {
+    expect(scoreEntry(entry('Vive en la casa de el pueblo'), 'de el la')).toBe(0);
+    expect(scoreEntry(entry('the cat of the house'), 'the of')).toBe(0);
+  });
+
+  it('las vacías con tilde o mayúsculas también se ignoran', () => {
+    expect(scoreEntry(entry('qué día es hoy, él lo sabe'), '¿Qué? ÉL Cuál')).toBe(0);
+  });
+
+  it('el contenido sigue puntuando aunque la consulta lleve vacías', () => {
+    expect(scoreEntry(entry('Es alérgico a la penicilina'), '¿a qué es alérgico?')).toBe(1);
+    expect(scoreEntry(entry('Alquiler 950 euros'), 'el alquiler de 950')).toBe(2);
+  });
+
+  it('la frase exacta sigue valiendo 4 aunque sean todo vacías', () => {
+    expect(scoreEntry(entry('no sé por qué'), 'por qué')).toBe(4);
+    expect(scoreEntry(entry('vive de renta'), 'de')).toBe(4);
   });
 });
