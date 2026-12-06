@@ -112,6 +112,12 @@ const BUTTON_COMMANDS: ReadonlyMap<string, ReadonlySet<string>> = new Map([
   // «👍 Sporting» / «👎 Sporting» bajo «Tus temas» del resumen de la mañana (arg = la clave
   // de 8 hex del tema): solo ajustan qué temas entran; el daemon exige dueño en privado.
   ['noticias', new Set(['mas', 'menos'])],
+  // /metas: los botones de cada meta. «activar» y «cancelar» solo piden confirmación; lo que
+  // cambia algo es «activarsi» / «cancelarsi» (segundo toque). arg = prefijo de 8 del id.
+  [
+    'metas',
+    new Set(['ver', 'activar', 'activarsi', 'pausar', 'reanudar', 'cancelar', 'cancelarsi']),
+  ],
 ]);
 const BUTTON_ARG = /^[A-Za-z0-9_-]{1,40}$/;
 

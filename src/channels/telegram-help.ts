@@ -91,6 +91,10 @@ export const HELP_SECTIONS: HelpSection[] = [
         description: 'recordatorios por tema: «cuando hable de X, recuérdame Y»',
       },
       {
+        command: 'metas',
+        description: 'tus metas con su avance, y botones para activarlas, pausarlas o cancelarlas',
+      },
+      {
         command: 'noticias',
         description: 'los 👍/👎 de «Tus temas» del resumen (salen como botones)',
       },
