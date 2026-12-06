@@ -2442,6 +2442,10 @@ async function serveCommand(control?: ControlStartup): Promise<number> {
         // approve youtube.com, because domain consent was a second, separate prompt
         // the agent could not talk past. Same decision, both layers.
         autoApprove: fullControl,
+        // En la sandbox de QA (PA_QA_CHANNEL=1, nunca en el Windows real) el navegador
+        // puede abrir fixtures loopback: la bateria e2e ejercita el gestor web contra
+        // una web local de mentira. Fuera de la sandbox la guardia SSRF sigue intacta.
+        allowPrivateHosts: process.env.PA_QA_CHANNEL === '1',
         // Approval for a domain goes to the chat that asked for it, through the same
         // inline buttons as any other gated action.
         approve: async (scope, domain, reason) => {

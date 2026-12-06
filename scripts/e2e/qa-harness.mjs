@@ -1,0 +1,265 @@
+/**
+ * Harness para la batería E2E del canal QA: arranca el daemon REAL (serve) con el
+ * canal de ficheros (PA_QA_CHANNEL=1), un modelo falso local (fakellm) y estado
+ * temporal aislado, como scripts/qa-daemon/run.sh pero desde JS y por caso.
+ *
+ * - Entrada: dist/cli.js si existe (PC de Nico: tras `npm run build`); si no, las
+ *   fuentes con tsx (desarrollo). PA_E2E_ENTRY=dist|src lo fuerza.
+ * - El estado vive en un directorio temporal por caso (umask seguro: el daemon
+ *   rechaza un state dir con permisos abiertos) y se borra al parar si el caso pasó;
+ *   si falló se conserva y el error lo nombra (artefactos para depurar).
+ * - Los procesos quedan registrados y se matan en SIGTERM/SIGINT/exit del proceso
+ *   que corre el caso (el runner los manda cuando un caso se pasa de tiempo).
+ *
+ * Nada sale a Telegram ni a un proveedor real: preload.mjs deja grammy sin red y
+ * fakellm sirve la API de chat completions en 127.0.0.1.
+ */
+
+import { spawn } from 'node:child_process';
+import {
+  appendFileSync,
+  chmodSync,
+  closeSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  openSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
+import { fileURLToPath } from 'node:url';
+import { argsFuentesTs } from './node-ts.mjs';
+
+export const REPO = resolve(fileURLToPath(new URL('../..', import.meta.url)));
+const FAKELLM = join(REPO, 'scripts', 'qa-daemon', 'fakellm.mjs');
+const PRELOAD = join(REPO, 'scripts', 'qa-daemon', 'preload.mjs');
+
+/** Procesos vivos lanzados por el harness en ESTE proceso; se recogen al salir. */
+const vivos = new Set();
+let hooksPuestos = false;
+function registraHooks() {
+  if (hooksPuestos) return;
+  hooksPuestos = true;
+  const mata = () => {
+    for (const p of vivos) {
+      try {
+        p.kill('SIGKILL');
+      } catch {
+        // ya muerto
+      }
+    }
+  };
+  process.on('exit', mata);
+  process.on('SIGTERM', () => {
+    mata();
+    process.exit(143);
+  });
+  process.on('SIGINT', () => {
+    mata();
+    process.exit(130);
+  });
+}
+
+function entryArgs() {
+  const forced = process.env.PA_E2E_ENTRY?.trim();
+  const useDist = forced ? forced === 'dist' : existsSync(join(REPO, 'dist', 'cli.js'));
+  return useDist
+    ? ['--import', PRELOAD, join(REPO, 'dist', 'cli.js'), 'serve']
+    : [...argsFuentesTs(REPO), '--import', PRELOAD, join(REPO, 'src', 'cli.ts'), 'serve'];
+}
+
+const dormir = (ms) => new Promise((r) => setTimeout(r, ms));
+
+function leeJsonl(file) {
+  if (!existsSync(file)) return [];
+  return readFileSync(file, 'utf8')
+    .split('\n')
+    .filter((l) => l.trim())
+    .map((l) => {
+      try {
+        return JSON.parse(l);
+      } catch {
+        return { kind: 'mal-formada', raw: l };
+      }
+    });
+}
+
+/**
+ * Arranca daemon + fakellm. Devuelve el manejador del caso:
+ * { workDir, stateDir, say, waitOutbox, outbox, dbRoutines, stop }.
+ */
+export async function startQaDaemon(opts = {}) {
+  registraHooks();
+  const workDir = opts.workDir ?? mkdtempSync(join(tmpdir(), 'pa-e2e-qa-'));
+  mkdirSync(workDir, { recursive: true });
+  chmodSync(workDir, 0o700);
+  const stateDir = join(workDir, 'state');
+  mkdirSync(join(stateDir, 'qa'), { recursive: true });
+  chmodSync(stateDir, 0o700);
+  writeFileSync(join(stateDir, 'qa', 'SANDBOX'), '');
+  const home = join(workDir, 'home');
+  mkdirSync(home, { recursive: true });
+  const scriptFile = join(workDir, 'script.json');
+  writeFileSync(scriptFile, JSON.stringify(opts.script ?? []));
+  const requestsLog = join(workDir, 'requests.jsonl');
+  const port = 20_000 + Math.floor(Math.random() * 20_000);
+
+  const fakellmLog = openSync(join(workDir, 'fakellm.log'), 'a');
+  const fakellm = spawn(process.execPath, [FAKELLM, String(port), scriptFile, requestsLog], {
+    stdio: ['ignore', 'ignore', fakellmLog],
+  });
+  closeSync(fakellmLog);
+  vivos.add(fakellm);
+  fakellm.on('close', () => vivos.delete(fakellm));
+
+  const daemonLog = openSync(join(workDir, 'daemon.log'), 'a');
+  const daemon = spawn(process.execPath, entryArgs(), {
+    cwd: REPO,
+    stdio: ['ignore', daemonLog, daemonLog],
+    env: {
+      ...process.env,
+      PA_STATE_DIR: stateDir,
+      PA_QA_CHANNEL: '1',
+      PA_QA_OWNER_DM: '1',
+      PA_VAULT_BACKEND: 'portable',
+      PA_DESKTOP: '0',
+      PA_WEB_PORT: '0',
+      TZ: 'Europe/Madrid',
+      PA_SECRET_TELEGRAM_BOTTOKEN: '123456:fake-token-never-used',
+      PA_SECRET_TELEGRAM_ALLOWEDUSERIDS: '4242',
+      PA_SECRET_TELEGRAM_OWNERID: '4242',
+      PA_SECRET_PROVIDER_APIKEY: 'fake',
+      PA_API_KEY: 'fake',
+      PA_PROVIDER_PRESET: 'openrouter',
+      PA_BASE_URL: `http://127.0.0.1:${port}/v1`,
+      PA_MODEL: 'test/model',
+      HOME: home,
+      // La cache de modelos (whisper del STT) se comparte entre casos de la máquina:
+      // una descarga la primera vez y la batería no depende de la red después.
+      HF_HOME: process.env.HF_HOME ?? join(tmpdir(), 'pa-e2e-hf-cache'),
+      ...(opts.env ?? {}),
+    },
+  });
+  closeSync(daemonLog);
+  vivos.add(daemon);
+  daemon.on('close', () => vivos.delete(daemon));
+
+  const inbox = join(stateDir, 'qa', 'inbox.jsonl');
+  const outbox = join(stateDir, 'qa', 'outbox.jsonl');
+  const daemonLogPath = join(workDir, 'daemon.log');
+
+  const logTail = () => {
+    try {
+      return readFileSync(daemonLogPath, 'utf8').trim().split('\n').slice(-8).join('\n');
+    } catch {
+      return '(sin daemon.log)';
+    }
+  };
+
+  const t0 = Date.now();
+  while (!existsSync(inbox)) {
+    if (daemon.exitCode !== null) {
+      throw new Error(`el daemon murió al arrancar (exit ${daemon.exitCode}):\n${logTail()}`);
+    }
+    if (Date.now() - t0 > (opts.bootTimeoutMs ?? 60_000)) {
+      throw new Error(
+        `el daemon no creó el inbox en ${opts.bootTimeoutMs ?? 60_000} ms:\n${logTail()}`,
+      );
+    }
+    await dormir(250);
+  }
+  await dormir(500);
+
+  let parado = false;
+  const api = {
+    workDir,
+    stateDir,
+    /** Mete una línea en el buzón del canal QA. */
+    say(caseName, text, extra = {}) {
+      appendFileSync(inbox, `${JSON.stringify({ case: caseName, text, ...extra })}\n`);
+    },
+    /** Registros del outbox hasta ahora (parseados). */
+    outbox() {
+      return leeJsonl(outbox);
+    },
+    /** Espera un registro del outbox que cumpla el predicado o lanza con contexto. */
+    async waitOutbox(pred, timeoutMs = 60_000, que = 'un registro del outbox') {
+      const t1 = Date.now();
+      for (;;) {
+        const hit = api.outbox().find(pred);
+        if (hit) return hit;
+        if (daemon.exitCode !== null) {
+          throw new Error(
+            `el daemon murió esperando ${que} (exit ${daemon.exitCode}):\n${logTail()}`,
+          );
+        }
+        if (Date.now() - t1 > timeoutMs) {
+          const vistos = api
+            .outbox()
+            .map((r) => `${r.kind}:${String(r.text ?? r.question ?? '').slice(0, 80)}`)
+            .join(' | ');
+          throw new Error(
+            `no llegó ${que} en ${timeoutMs} ms. Outbox: ${vistos || '(vacío)'}\n${logTail()}`,
+          );
+        }
+        await dormir(250);
+      }
+    },
+    /** Filas de la tabla de rutinas de agent.db (como objetos). */
+    dbRoutines() {
+      const dbPath = join(stateDir, 'agent.db');
+      if (!existsSync(dbPath)) return [];
+      const db = new DatabaseSync(dbPath, { readOnly: true });
+      try {
+        const tables = db
+          .prepare("select name from sqlite_master where type='table'")
+          .all()
+          .map((x) => x.name);
+        const t = tables.find((n) => /routine/i.test(n));
+        return t ? db.prepare(`select * from ${t}`).all() : [];
+      } finally {
+        db.close();
+      }
+    },
+    /** Para daemon y fakellm. remove=false conserva el estado (caso de reinicio). */
+    async stop({ remove = true } = {}) {
+      if (parado) return;
+      parado = true;
+      for (const p of [daemon, fakellm]) {
+        if (p.exitCode === null) p.kill('SIGTERM');
+      }
+      const t2 = Date.now();
+      while (Date.now() - t2 < 5_000) {
+        if (daemon.exitCode !== null && fakellm.exitCode !== null) break;
+        await dormir(100);
+      }
+      for (const p of [daemon, fakellm]) {
+        if (p.exitCode === null) p.kill('SIGKILL');
+      }
+      if (remove) rmSync(workDir, { recursive: true, force: true });
+    },
+  };
+  return api;
+}
+
+/** Formatea un Date como YYYY-MM-DDTHH:MM en Europe/Madrid (lo que pide reminder.create). */
+export function horaMadrid(date) {
+  const p = Object.fromEntries(
+    new Intl.DateTimeFormat('es-ES', {
+      timeZone: 'Europe/Madrid',
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+      hour: '2-digit',
+      minute: '2-digit',
+      hour12: false,
+    })
+      .formatToParts(date)
+      .map((x) => [x.type, x.value]),
+  );
+  return `${p.year}-${p.month}-${p.day}T${p.hour === '24' ? '00' : p.hour}:${p.minute}`;
+}

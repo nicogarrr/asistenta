@@ -52,6 +52,13 @@ const PAYMENT_STRICT =
  * reconocido nunca se aprueba. `shell`, `computer` y similares quedan fuera a proposito. `write` entra porque la sandbox es un
  * contenedor aislado y la herramienta ya queda contenida al directorio de trabajo (guardPath);
  * en produccion sigue pidiendo permiso, esto solo cambia al aprobador de pruebas.
+ * `ocr_local` entra por la misma regla que `read`/`list`: es lectura local (sidecar en el
+ * propio PC, sin red tras instalarlo), acotada a las carpetas permitidas (cwd + PA_OCR_WATCH_DIR)
+ * y con salida limitada; si no, el flujo de OCR no se podria ejercitar desatendido.
+ * `gestion` entra para que la bateria pueda ejercitar el gestor web: su `ejecutar` es
+ * always-ask en la Gate, y en la sandbox la aprobacion la da este aprobador; los efectos de
+ * cada paso (browser, write, checkout...) siguen pasando por su propia puerta, esta entrada
+ * no los salta.
  */
 export const QA_SAFE_TOOLS: ReadonlySet<string> = new Set([
   'download',
@@ -64,6 +71,8 @@ export const QA_SAFE_TOOLS: ReadonlySet<string> = new Set([
   'opengym',
   'browser',
   'skills',
+  'ocr_local',
+  'gestion',
   'done',
 ]);
 
