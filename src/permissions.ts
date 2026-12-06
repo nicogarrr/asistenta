@@ -1122,7 +1122,14 @@ export class Gate {
     this.#autoApproveReads = options.autoApproveReads ?? false;
     // Standing grants from an earlier run are part of the policy, so they are
     // loaded before anything can be checked against them.
-    this.#loadPersistedAlways();
+    // Si la base está cogida por otro proceso más allá de la espera, el hilo arranca
+    // igual y sin permisos guardados: pregunta de nuevo (cerrado por defecto) en vez de
+    // no poder atender el mensaje. `#hasAlways` ya relee el fichero en cada comprobación.
+    try {
+      this.#loadPersistedAlways();
+    } catch {
+      /* sin permisos guardados por ahora */
+    }
     this.#rules = [
       {
         id: 'deny-tools',
