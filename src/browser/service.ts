@@ -99,11 +99,35 @@ export type ChallengeKind = 'cloudflare' | 'recaptcha' | 'hcaptcha' | 'verify_hu
 // "Un momento...", "Attention Required! | Cloudflare". An article or product called
 // "Un momento para recordar" or "Security check-in tips" is not one.
 const CHALLENGE_TITLE =
-  /^\s*(?:just a moment|un momento|un instante|attention required|verifying you are human|checking your browser|security check|comprobaci[oó]n de seguridad)\s*(?:\.{2,}|…|!)?\s*(?:\|\s*cloudflare)?\s*$/i;
+  /^\s*(?:just\s+a\s+moment|un\s+momento|un\s+instante|attention\s+required|verifying\s+you\s+are\s+human|checking\s+your\s+browser|security\s+check|comprobaci[oó]n\s+de\s+seguridad)\s*(?:\.{2,}|…|!)?\s*(?:\|\s*cloudflare)?\s*$/i;
 /** A challenge page is nearly empty; a long page that merely mentions captchas is content. */
 const CHALLENGE_TEXT_MAX_LEN = 800;
 const CHALLENGE_TEXT =
   /verify you are human|verifying you are human|verifica que eres (?:un )?humano|are you a robot|i'?m not a robot|no soy un robot|press (?:&|and) hold|unusual traffic|tr[aá]fico inusual|complete the security check|checking if the site connection is secure/i;
+
+/** Host of a URL in lowercase, or '' when it does not parse. */
+function lowerHost(raw: string): string {
+  try {
+    return new URL(raw).hostname.toLowerCase().replace(/\.$/, '');
+  } catch {
+    return '';
+  }
+}
+const isHostOrSub = (host: string, base: string): boolean =>
+  host === base || host.endsWith(`.${base}`);
+
+/** Google's "unusual traffic" wall: google.<tld>/sorry/..., judged by host and path, not by substring. */
+function isGoogleSorry(raw: string): boolean {
+  try {
+    const u = new URL(raw);
+    return (
+      /^(?:[a-z0-9-]+\.)*google\.[a-z.]+$/i.test(u.hostname.replace(/\.$/, '')) &&
+      /^\/sorry\//.test(u.pathname)
+    );
+  } catch {
+    return false;
+  }
+}
 
 /**
  * Decide from what a page shows whether a person has to step in. Pure, so it is tested
@@ -117,21 +141,36 @@ const CHALLENGE_TEXT =
 export function classifyChallenge(sig: ChallengeSignals): ChallengeKind | null {
   const text = sig.text.slice(0, 3000);
   const frames = sig.frames.map((f) => f.toLowerCase());
+  const hosts = frames.map(lowerHost);
   // A title with a site suffix ("Un momento - Mi blog") is a page, not an interstitial.
   const titled = CHALLENGE_TITLE.test(sig.title);
-  const captchaFrame = frames.some((f) =>
-    /challenges\.cloudflare\.com|recaptcha|hcaptcha\.com/.test(f),
-  );
+  const captchaFrame =
+    hosts.some(
+      (h) =>
+        isHostOrSub(h, 'challenges.cloudflare.com') ||
+        isHostOrSub(h, 'hcaptcha.com') ||
+        isHostOrSub(h, 'recaptcha.net') ||
+        isHostOrSub(h, 'google.com'),
+    ) &&
+    frames.some(
+      (f) => f.includes('recaptcha') || /challenges\.cloudflare\.com|hcaptcha\.com/.test(f),
+    );
   const worded =
     CHALLENGE_TEXT.test(text) && (sig.text.length <= CHALLENGE_TEXT_MAX_LEN || captchaFrame);
-  const cloudflareFrame = frames.some((f) => f.includes('challenges.cloudflare.com'));
+  const cloudflareFrame = hosts.some((h) => isHostOrSub(h, 'challenges.cloudflare.com'));
   if (cloudflareFrame && (titled || worded)) return 'cloudflare';
   if (titled && /cloudflare|cf-chl|ray id/i.test(text)) return 'cloudflare';
-  if (/google\.[a-z.]+\/sorry\//.test(sig.url)) return 'recaptcha';
-  if (frames.some((f) => f.includes('google.com/recaptcha') || f.includes('recaptcha.net'))) {
+  if (isGoogleSorry(sig.url)) return 'recaptcha';
+  if (
+    frames.some(
+      (f, i) =>
+        (isHostOrSub(hosts[i] ?? '', 'google.com') && f.includes('/recaptcha')) ||
+        isHostOrSub(hosts[i] ?? '', 'recaptcha.net'),
+    )
+  ) {
     if (worded || titled) return 'recaptcha';
   }
-  if (frames.some((f) => f.includes('hcaptcha.com')) && (worded || titled)) return 'hcaptcha';
+  if (hosts.some((h) => isHostOrSub(h, 'hcaptcha.com')) && (worded || titled)) return 'hcaptcha';
   if (titled || worded) return 'verify_human';
   return null;
 }
