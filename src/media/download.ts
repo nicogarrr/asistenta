@@ -5,7 +5,12 @@ import { delimiter, join } from 'node:path';
 import ffmpegStatic from 'ffmpeg-static';
 import { log } from '../log.js';
 import { normalizeHostname, sliceSafe } from '../text.js';
-import { isFetchable, isFetchableResolved } from '../tools/fetch.js';
+import {
+  isFetchable,
+  isFetchableResolved,
+  isHostAllowed,
+  parseAllowedHosts,
+} from '../tools/fetch.js';
 
 /** Same narrowing as voice/decode.ts: typed as a module, a string at runtime. */
 const FFMPEG: string | null =
@@ -39,6 +44,8 @@ export type DownloadResult =
 
 /** Optional anti-bot helpers. Everything here is off or auto-detected; see config.ts. */
 export interface DownloadOptions {
+  /** Test/uso interno: sustituye la lista PA_FETCH_ALLOWED_HOSTS. */
+  allowHost?: (hostname: string) => boolean;
   /** Path to yt-dlp; defaults to ASISTENTA_YTDLP or `yt-dlp` on PATH. */
   ytdlp?: string;
   /** Browser to read cookies from for yt-dlp (firefox, chrome, edge...). Empty = off. */
@@ -223,6 +230,22 @@ const CHAIN_TIMEOUT_MS = 15_000;
  * las exija en la redirección fallará aquí en vez de descargar sin verificar.
  * El cuerpo se cancela en cuanto llegan las cabeceras: solo interesa el salto.
  */
+/** La puerta pública de cada salto, más la lista de hosts permitidos si la hay. */
+export function guardWithAllowHost(
+  guard: ((url: string) => Promise<boolean>) | undefined,
+  allowHost: ((hostname: string) => boolean) | undefined,
+): ((url: string) => Promise<boolean>) | undefined {
+  if (!allowHost) return guard;
+  return async (u) => {
+    if (!(await (guard ?? isFetchableResolved)(u))) return false;
+    try {
+      return allowHost(new URL(u).hostname);
+    } catch {
+      return false;
+    }
+  };
+}
+
 export async function resolveFinalPublicUrl(
   url: URL,
   fetchImpl: typeof fetch = fetch,
@@ -287,15 +310,25 @@ export async function downloadVideo(
     cookiesFromBrowser?: string;
     fetchImpl?: typeof fetch;
     guard?: (url: string) => Promise<boolean>;
+    /** Hosts permitidos (PA_FETCH_ALLOWED_HOSTS): enlace inicial y cada redirección. */
+    allowHost?: (hostname: string) => boolean;
   } = {},
 ): Promise<DownloadResult> {
   const url = parsePublicUrl(rawUrl);
-  if (!url || !(await isFetchableResolved(url.toString()))) {
+  if (
+    !url ||
+    !(await isFetchableResolved(url.toString())) ||
+    (opts.allowHost && !opts.allowHost(url.hostname))
+  ) {
     return { ok: false, reason: 'solo puedo descargar enlaces públicos http(s)' };
   }
   // yt-dlp seguiría las redirecciones sin volver a pasar la puerta: se
   // resuelven aquí salto a salto y se le pasa solo la URL final verificada.
-  const finalUrl = await resolveFinalPublicUrl(url, opts.fetchImpl, opts.guard);
+  const finalUrl = await resolveFinalPublicUrl(
+    url,
+    opts.fetchImpl,
+    guardWithAllowHost(opts.guard, opts.allowHost),
+  );
   if (!finalUrl) {
     return {
       ok: false,
@@ -429,16 +462,26 @@ export async function downloadAudio(
     cookiesFromBrowser?: string;
     fetchImpl?: typeof fetch;
     guard?: (url: string) => Promise<boolean>;
+    /** Hosts permitidos (PA_FETCH_ALLOWED_HOSTS): enlace inicial y cada redirección. */
+    allowHost?: (hostname: string) => boolean;
   } = {},
   runImpl: typeof run = run,
 ): Promise<DownloadResult> {
   const url = parsePublicUrl(rawUrl);
-  if (!url || !(await isFetchableResolved(url.toString()))) {
+  if (
+    !url ||
+    !(await isFetchableResolved(url.toString())) ||
+    (opts.allowHost && !opts.allowHost(url.hostname))
+  ) {
     return { ok: false, reason: 'solo puedo descargar enlaces públicos http(s)' };
   }
   // yt-dlp seguiría las redirecciones sin volver a pasar la puerta: se
   // resuelven aquí salto a salto y se le pasa solo la URL final verificada.
-  const finalUrl = await resolveFinalPublicUrl(url, opts.fetchImpl, opts.guard);
+  const finalUrl = await resolveFinalPublicUrl(
+    url,
+    opts.fetchImpl,
+    guardWithAllowHost(opts.guard, opts.allowHost),
+  );
   if (!finalUrl) {
     return {
       ok: false,
@@ -860,14 +903,22 @@ export async function downloadFromLink(
   kind: 'auto' | 'video' | 'pdf' | 'audio' = 'auto',
   opts: DownloadOptions = {},
 ): Promise<DownloadResult> {
+  // Con PA_FETCH_ALLOWED_HOSTS puesta, solo esos hosts reciben peticiones: el enlace
+  // inicial y cada redirección. (Lo que yt-dlp descubre dentro de la página sigue
+  // fuera de esta puerta, ver nota en parsePublicUrl.)
+  const allowed = parseAllowedHosts(process.env.PA_FETCH_ALLOWED_HOSTS);
+  const allowHost = opts.allowHost ?? ((h: string) => isHostAllowed(h, allowed));
   const pdf = () =>
-    downloadPdf(rawUrl, fetch, { curlImpersonatePath: opts.curlImpersonatePath ?? '' });
+    downloadPdf(rawUrl, fetch, { curlImpersonatePath: opts.curlImpersonatePath ?? '', allowHost });
   const video = () =>
-    downloadVideo(rawUrl, opts.ytdlp, { cookiesFromBrowser: opts.cookiesFromBrowser });
+    downloadVideo(rawUrl, opts.ytdlp, { cookiesFromBrowser: opts.cookiesFromBrowser, allowHost });
   if (kind === 'pdf') return pdf();
   if (kind === 'video') return video();
   if (kind === 'audio') {
-    return downloadAudio(rawUrl, opts.ytdlp, { cookiesFromBrowser: opts.cookiesFromBrowser });
+    return downloadAudio(rawUrl, opts.ytdlp, {
+      cookiesFromBrowser: opts.cookiesFromBrowser,
+      allowHost,
+    });
   }
   if (PDF_URL.test(rawUrl)) {
     // A .pdf link is a PDF: if it fails, say why instead of asking yt-dlp for a video.
