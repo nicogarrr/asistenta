@@ -456,6 +456,9 @@ export async function downloadAudio(
   }
 }
 
+const WINDOWS_RESERVED =
+  /^(?:con|prn|aux|nul|com[0-9\u00b9\u00b2\u00b3]|lpt[0-9\u00b9\u00b2\u00b3])\s*(?:\..*)?$/i;
+
 /**
  * Nombre de fichero seguro para mandar a Telegram: sin controles, separadores ni
  * caracteres de Windows, sin marcas de dirección (U+202E y familia hacen que
@@ -474,6 +477,9 @@ export function safeFilename(raw: string, max = 120): string {
     .trim()
     .replace(/^[.\s]+|[.\s]+$/g, '');
   if (!/[\p{L}\p{N}]/u.test(name)) return '';
+  // Windows reserva estos nombres con cualquier extensión («CON.pdf», «nul.tar.pdf»): no se
+  // pueden crear y algunos programas los abren como dispositivo. Se les antepone «_».
+  if (WINDOWS_RESERVED.test(name)) name = `_${name}`;
   if (name.length > max) {
     name = Array.from(name)
       .slice(0, max)
