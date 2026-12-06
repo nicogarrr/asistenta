@@ -160,6 +160,66 @@ export interface RunHooks {
  * Describe a started tool call in public-safe terms. No raw arguments: commands can
  * contain credentials and URLs can contain tokens, so they never leave this file.
  */
+/** Frase de progreso por herramienta sin lógica propia (nunca el identificador interno). */
+const TOOL_PHRASES: Readonly<Record<string, string>> = {
+  google: 'mirando tu Google (calendario, contactos o Drive)',
+  spotify: 'manejando Spotify',
+  tv: 'hablando con la tele',
+  actualizarme: 'comprobando mi actualización',
+  iphone: 'hablando con tu iPhone',
+  iphone_pantalla: 'mirando la pantalla de tu iPhone',
+  iphone_orden: 'preparando una orden para tu iPhone',
+  ocr_local: 'leyendo el texto de una imagen',
+  media: 'trabajando con audio o cámara',
+  download: 'descargando un enlace',
+  reminder: 'apuntando un recordatorio',
+  rutina: 'mirando tus rutinas',
+  latido: 'mirando tus vigilancias',
+  aviso_llegada: 'mirando tus avisos de llegada',
+  agenda: 'mirando tu agenda',
+  gasolineras: 'buscando gasolineras',
+  temas: 'mirando tus temas',
+  correo: 'mirando tu correo',
+  tareas: 'mirando tus tareas',
+  compra: 'mirando tu lista de la compra',
+  repartos: 'mirando tus repartos',
+  festivos: 'consultando los festivos',
+  tiempo: 'consultando el tiempo',
+  aire: 'consultando la calidad del aire',
+  entregable: 'preparando un documento',
+  gastos: 'mirando tus gastos',
+  expertos: 'consultando a un experto',
+  divisas: 'consultando el cambio de divisas',
+  pagina_viva: 'vigilando una página',
+  github_avisos: 'mirando tus avisos de GitHub',
+  trafico: 'consultando el tráfico',
+  luz: 'consultando el precio de la luz',
+  cuentas: 'mirando tus cuentas',
+  correo_reglas: 'mirando tus reglas de correo',
+  objetivo: 'mirando tu objetivo',
+  gestion: 'preparando un trámite',
+  web: 'buscando en la web',
+  resumen_video: 'resumiendo un vídeo',
+  resumen_pdf: 'resumiendo un PDF',
+  boe: 'consultando el BOE',
+  delegate: 'encargando una parte a un ayudante',
+  book: 'leyendo un libro',
+  documents: 'mirando tus documentos',
+  renfe: 'consultando trenes',
+  casa: 'mirando la casa',
+  vigilar_precio: 'vigilando un precio',
+  mercadona: 'mirando la compra online',
+  checkout: 'preparando un pago (no pago sin tu permiso)',
+  enlace_pago: 'preparando un enlace de pago',
+  decision: 'apuntando una decisión',
+  skills: 'mirando mis habilidades',
+  fabrica: 'preparando una nueva función',
+  servicio: 'mirando un servicio',
+  preguntar: 'preparando una pregunta para ti',
+  varias: 'encadenando varios pasos',
+  cargar_herramienta: 'preparando una herramienta',
+};
+
 /**
  * Describe a started tool call the way a person would narrate it.
  *
@@ -248,7 +308,7 @@ export function describeToolStart(tool: string, args: unknown): string {
   if (tool === 'ocr') return 'leyendo el texto de la pantalla';
   if (tool === 'system') return 'ajustando el ordenador';
   if (tool === 'camera') return 'mirando por la camara';
-  return `usando ${tool}`;
+  return TOOL_PHRASES[tool] ?? 'trabajando en tu petición';
 }
 
 /**
