@@ -45,6 +45,11 @@ export interface MultiDeps {
   actor: string;
   /** Cada paso gasta una iteración del presupuesto, como una llamada suelta. */
   consume?: () => void;
+  /**
+   * Guardas de bucle del run (misma cuenta que una llamada suelta): devuelve el motivo si hay
+   * que parar. Se llama una vez por paso, ya validado y antes de la puerta.
+   */
+  guard?: (tool: string, args: Record<string, unknown>) => string | null;
 }
 
 function textOf(result: unknown): string {
@@ -108,14 +113,34 @@ export function createMultiTool(deps: MultiDeps): AgentTool<ReturnType<typeof Mu
           const hint = await hinter.gateHint(call.args).catch(() => '[destino ilegible]');
           if (hint) call.args = { ...call.args, _target: hint };
         }
+        const stop = deps.guard?.(paso.tool, callArgs) ?? null;
+        if (stop) {
+          stopped = `${tag}: parado por la guarda de bucles (${stop.split('.')[0]})`;
+          break;
+        }
         const decision = await deps.check(call);
         if (decision.verdict !== 'allow') {
           stopped = `${tag}: bloqueado (${decision.reason})`;
           break;
         }
+        // El turno pudo abortarse mientras la puerta esperaba (aprobación del dueño, /stop).
+        // El bucle normal lo mira antes de ejecutar; aquí también.
+        if (signal?.aborted) {
+          deps.settle(call, true, '');
+          stopped = `${tag}: cancelado mientras se esperaba el permiso`;
+          break;
+        }
         try {
           const result = await tool.execute(`${id}:${i}`, callArgs as never, signal);
           const text = textOf(result);
+          // Una herramienta puede devolver el fallo como resultado (isError) sin lanzar:
+          // es un fallo igual, no un éxito para la puerta ni para los pasos siguientes.
+          if ((result as { isError?: unknown } | undefined)?.isError === true) {
+            deps.settle(call, true, '');
+            out.push(`[${tag}] ERROR: ${cap(text) || '(sin texto)'}`);
+            stopped = `${tag}: devolvió un error`;
+            break;
+          }
           deps.settle(call, false, text);
           out.push(`[${tag}] ${cap(text) || '(sin texto)'}`);
         } catch (err) {
