@@ -231,6 +231,13 @@ export interface InboundLog {
   warn(msg: string, meta?: Record<string, unknown>): void;
 }
 
+/** Pie de un audio que se recuerda 2 h en disco; un `/link` (código de un solo uso) no. */
+export function audioCaption(text: string): string | undefined {
+  const t = text.trim();
+  if (!t || /^\/link(?:@\w+)?(?:\s|$)/i.test(t)) return undefined;
+  return t;
+}
+
 export interface ReceivedAudioEntry {
   fileId: string;
   mimeType: string;
@@ -297,7 +304,8 @@ export function beginInbound(
       mimeType: inbound.audioMimeType ?? 'audio/ogg',
       messageId: inbound.messageId,
       durationSeconds: inbound.audioDurationSeconds,
-      caption: inbound.text.trim() || undefined,
+      // «/link <código>» lleva un secreto de un solo uso: nunca se guarda en disco.
+      caption: audioCaption(inbound.text),
     });
     // El resto de audios de un álbum, cada uno con su message_id: «/play» respondiendo
     // al 2.º soltaba el último (solo se recordaba el primero).

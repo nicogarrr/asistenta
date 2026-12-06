@@ -552,6 +552,7 @@ import { respuestaCalendarioPasado } from './agenda/calendario-respuesta.js';
 import { parseFechaCalendarioDicha, parseTramoCalendario } from './agenda/fecha-natural.js';
 import { appendEvent, localUidHash } from './agenda/write.js';
 import { type AlertInbox, startAlertInbox } from './alerts/inbox.js';
+import { handleLinkCommand } from './alerts/link-gerarai.js';
 import { approvals } from './approvals/broker.js';
 import {
   ALTAVOZ_USAGE,
@@ -4893,6 +4894,26 @@ async function serveCommand(control?: ControlStartup): Promise<number> {
     await vaultSet('ojo:downloadsDir', dir);
     const st = getDownloadsEnabled(memoryDb) ? await downloadsCtl.apply() : null;
     await say(inbound, downloadsDirSavedText(dir, st), { quote: true });
+  };
+  /**
+   * `/link <código>`: prueba firmada de que este chat privado es el del dueño para las
+   * alertas salientes de GerarAI. El mensaje con el código se borra tras usarlo.
+   */
+  const cmdLink = async (inbound: Inbound, args: string): Promise<void> => {
+    const res = await handleLinkCommand({
+      args,
+      chatId: inbound.chatId,
+      userId: inbound.userId,
+      isGroup: inbound.isGroup,
+      isOwnerDm: isOwnerDm(inbound, vigilanteOwnerId),
+      secret: await vaultGet('gerarai:link-secret'),
+      baseUrl: await vaultGet('gerarai:url'),
+      fetch: (url, init) => fetch(url, init),
+    });
+    await say(inbound, res.reply, { quote: false });
+    if (res.deleteOriginal) {
+      await telegram.deleteMessage(inbound.chatId, inbound.messageId).catch(() => {});
+    }
   };
   const cmdOjo = async (inbound: Inbound, args: string): Promise<void> => {
     const arg = args.trim().toLowerCase();
@@ -11703,6 +11724,7 @@ async function serveCommand(control?: ControlStartup): Promise<number> {
     { names: ['correo'], run: (inbound, args) => cmdCorreo(inbound, args) },
     { names: ['ocr'], run: (inbound, args) => cmdOcr(inbound, args) },
     { names: ['ojo'], run: (inbound, args) => cmdOjo(inbound, args) },
+    { names: ['link'], run: (inbound, args) => cmdLink(inbound, args) },
     { names: ['permisos'], run: (inbound, args) => cmdPermisos(inbound, args) },
     { names: ['ignora'], run: (inbound, args) => cmdIgnora(inbound, args) },
     { names: ['ignorados'], run: (inbound, args) => cmdIgnorados(inbound, args) },
