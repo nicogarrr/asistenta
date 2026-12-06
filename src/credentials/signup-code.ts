@@ -77,15 +77,31 @@ export const brand = (domain: string): string => {
   return parts.length >= 2 ? sld : domain;
 };
 
-/** ¿El remitente es de esa web? Una marca corta («x» de x.com) exige el dominio entero. */
+/**
+ * Dominios de envío conocidos: el alta es en la clave y el correo de verificación
+ * llega desde otro dominio del mismo servicio. Corta a propósito: solo los servicios
+ * que de verdad mandan desde un dominio distinto.
+ */
+const KNOWN_SENDERS: Record<string, readonly string[]> = {
+  'facebook.com': ['facebookmail.com'],
+  'paypal.es': ['paypal.com'],
+};
+
+/** Los hosts de las direcciones que trae un From, en minúsculas. */
+const hostsOf = (from: string): string[] =>
+  [...from.toLowerCase().matchAll(/[^\s,<>()"']+@([^\s,<>()"']+)/g)].map((m) => m[1] ?? '');
+
+const isHostOf = (host: string, domain: string): boolean =>
+  host === domain || host.endsWith(`.${domain}`);
+
+/**
+ * ¿El remitente es de esa web? El host de su dirección tiene que ser el dominio del alta
+ * o un subdominio suyo (o uno de sus dominios de envío conocidos). «Contener la marca»
+ * aceptaba x@evil-amazon.com, x@amazon.com.evil.example o x@notgoogle.com.
+ */
 export const senderMatches = (from: string, domain: string): boolean => {
-  const f = from.toLowerCase();
-  const b = brand(domain);
-  if (b.length >= 3) return f.includes(b);
-  // Con límite de dirección: «x.com» no encaja en «xbox.com».
-  return new RegExp(
-    `(?:^|[@.\\s<"'])${domain.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![a-z0-9-])`,
-  ).test(f);
+  const wanted = [domain, ...(KNOWN_SENDERS[domain] ?? [])];
+  return hostsOf(from).some((h) => wanted.some((d) => isHostOf(h, d)));
 };
 
 export async function findSignupCode(
