@@ -1,0 +1,208 @@
+import { describe, expect, it } from 'vitest';
+import { detectSignal, groupSubscriptions, type Signal } from '../../src/ahorro/detector.js';
+import type { MailMessage } from '../../src/mail/types.js';
+
+const DAY = 86_400_000;
+const T0 = Date.UTC(2026, 0, 5);
+const mail = (o: Partial<MailMessage> & { subject: string; text: string }): MailMessage => ({
+  id: o.id ?? `m${Math.random()}`,
+  from: o.from ?? 'Netflix <info@mailer.netflix.com>',
+  to: ['yo@example.com'],
+  subject: o.subject,
+  text: o.text,
+  at: o.at ?? T0,
+  seen: true,
+  folder: 'INBOX',
+});
+
+describe('detectSignal: un correo -> señal de suscripción', () => {
+  it('cargo mensual con importe', () => {
+    const s = detectSignal(
+      mail({
+        subject: 'Recibo de tu suscripción',
+        text: 'Te hemos cobrado 12,99 € de tu suscripción mensual.',
+      }),
+    );
+    expect(s).toMatchObject({
+      kind: 'charge',
+      merchant: 'netflix.com',
+      cents: 1299,
+      period: 'mensual',
+    });
+  });
+
+  it('aviso de renovación anual con fecha explícita', () => {
+    const s = detectSignal(
+      mail({
+        from: 'Dropbox <no-reply@dropbox.com>',
+        subject: 'Tu plan se renovará',
+        text: 'Tu suscripción anual se renovará automáticamente el 15/03/2027 por 119,88 EUR.',
+      }),
+    );
+    expect(s).toMatchObject({
+      kind: 'renewal_notice',
+      cents: 11988,
+      period: 'anual',
+      renewsAt: Date.UTC(2027, 2, 15),
+    });
+  });
+
+  it('fin de prueba gratuita', () => {
+    const s = detectSignal(
+      mail({
+        subject: 'Tu prueba gratuita termina pronto',
+        text: 'Tu prueba gratuita termina el 2 de febrero de 2026; después pagarás 9,99 € al mes.',
+      }),
+    );
+    expect(s).toMatchObject({
+      kind: 'trial_end',
+      cents: 999,
+      period: 'mensual',
+      renewsAt: Date.UTC(2026, 1, 2),
+    });
+  });
+
+  it('inglés: monthly receipt', () => {
+    const s = detectSignal(
+      mail({
+        from: 'Spotify <no-reply@spotify.com>',
+        subject: 'Your receipt',
+        text: 'Payment received. Monthly plan: 10,99 EUR.',
+      }),
+    );
+    expect(s).toMatchObject({
+      kind: 'charge',
+      merchant: 'spotify.com',
+      cents: 1099,
+      period: 'mensual',
+    });
+  });
+
+  it('promoción: nada', () => {
+    expect(
+      detectSignal(
+        mail({
+          subject: 'Oferta: suscripción a mitad de precio',
+          text: 'Suscríbete por 4,99 € al mes, descuento solo hoy.',
+        }),
+      ),
+    ).toBeNull();
+  });
+
+  it('un pedido suelto sin palabra de suscripción ni periodo no es suscripción', () => {
+    expect(
+      detectSignal(
+        mail({ from: 'Amazon <a@amazon.es>', subject: 'Tu factura', text: 'Importe: 23,40 €' }),
+      ),
+    ).toBeNull();
+  });
+
+  it('varios importes o importe ilegible: no se inventa el importe', () => {
+    const s = detectSignal(
+      mail({
+        subject: 'Recibo suscripción',
+        text: 'Suscripción mensual: 9,99 € más 2,00 € de gastos.',
+      }),
+    );
+    expect(s?.cents ?? null).toBeNull();
+  });
+
+  it('abono o reembolso se marca aparte y nunca como cargo', () => {
+    const s = detectSignal(
+      mail({
+        subject: 'Reembolso de tu suscripción',
+        text: 'Te hemos reembolsado 12,99 € de tu suscripción mensual.',
+      }),
+    );
+    expect(s?.kind).toBe('refund');
+  });
+});
+
+describe('groupSubscriptions: señales -> suscripciones recurrentes', () => {
+  const ch = (merchant: string, cents: number, at: number): Signal => ({
+    kind: 'charge',
+    merchant,
+    cents,
+    period: null,
+    at,
+    msgId: `${merchant}-${at}`,
+  });
+
+  it('tres cargos iguales cada ~30 días: mensual, confianza alta, próximo estimado', () => {
+    const subs = groupSubscriptions([
+      ch('netflix.com', 1299, T0),
+      ch('netflix.com', 1299, T0 + 30 * DAY),
+      ch('netflix.com', 1299, T0 + 61 * DAY),
+    ]);
+    expect(subs).toHaveLength(1);
+    expect(subs[0]).toMatchObject({
+      merchant: 'netflix.com',
+      cents: 1299,
+      period: 'mensual',
+      confidence: 'alta',
+      charges: 3,
+    });
+    expect(subs[0]?.nextEstimatedAt).toBeGreaterThan(T0 + 61 * DAY);
+    expect(subs[0]?.estimated).toBe(true);
+  });
+
+  it('importes distintos o intervalos irregulares: no es recurrente', () => {
+    expect(
+      groupSubscriptions([ch('tienda.es', 1000, T0), ch('tienda.es', 2500, T0 + 30 * DAY)]),
+    ).toEqual([]);
+    expect(
+      groupSubscriptions([
+        ch('tienda.es', 1000, T0),
+        ch('tienda.es', 1000, T0 + 4 * DAY),
+        ch('tienda.es', 1000, T0 + 90 * DAY),
+      ]),
+    ).toEqual([]);
+  });
+
+  it('un solo cargo con periodo declarado en el correo: confianza media', () => {
+    const s: Signal = {
+      kind: 'charge',
+      merchant: 'spotify.com',
+      cents: 1099,
+      period: 'mensual',
+      at: T0,
+      msgId: 'a',
+    };
+    expect(groupSubscriptions([s])[0]).toMatchObject({
+      merchant: 'spotify.com',
+      period: 'mensual',
+      confidence: 'media',
+      charges: 1,
+    });
+  });
+
+  it('un aviso de renovación anual aporta la fecha exacta, sin marcarla como estimada', () => {
+    const n: Signal = {
+      kind: 'renewal_notice',
+      merchant: 'dropbox.com',
+      cents: 11988,
+      period: 'anual',
+      at: T0,
+      msgId: 'n',
+      renewsAt: Date.UTC(2027, 2, 15),
+    };
+    expect(groupSubscriptions([n])[0]).toMatchObject({
+      nextEstimatedAt: Date.UTC(2027, 2, 15),
+      estimated: false,
+      confidence: 'media',
+    });
+  });
+
+  it('un reembolso no cuenta como cargo', () => {
+    const r: Signal = {
+      kind: 'refund',
+      merchant: 'netflix.com',
+      cents: 1299,
+      period: null,
+      at: T0 + 31 * DAY,
+      msgId: 'r',
+    };
+    const subs = groupSubscriptions([ch('netflix.com', 1299, T0), r]);
+    expect(subs.every((x) => x.charges <= 1)).toBe(true);
+  });
+});
