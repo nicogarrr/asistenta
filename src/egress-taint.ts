@@ -164,11 +164,14 @@ export function egressUrlOf(tool: string, args: Record<string, unknown>): string
   return null;
 }
 
+/** Todas las URL http(s) escritas en un texto, en orden de aparición. */
+export function textEgressUrls(text: string): string[] {
+  return (text.match(/https?:\/\/[^\s"'`<>()]+/gi) ?? []).map((u) => u.replace(/[.,;]+$/, ''));
+}
+
 /** Las URL http(s) escritas en un texto; si hay varias, primero la que lleva datos. */
 function textEgressUrl(text: string): string | null {
-  const urls = (text.match(/https?:\/\/[^\s"'`<>()]+/gi) ?? []).map((u) =>
-    u.replace(/[.,;]+$/, ''),
-  );
+  const urls = textEgressUrls(text);
   return urls.find((u) => urlCarriesData(u)) ?? urls[0] ?? null;
 }
 
@@ -257,6 +260,20 @@ function decodeSafe(s: string): string {
   } catch {
     return s;
   }
+}
+
+/**
+ * Un shell o un texto tecleado que SUBE datos con una URL http(s): curl -T/-d/-F,
+ * wget --post-file, Invoke-RestMethod -InFile/-Body o un -Method Post/Put/Patch.
+ * El cuerpo viaja aunque la URL no lleve nada, así que tras leer algo privado esa
+ * salida pregunta igual que una URL con query. Formas unidas al flag (-d@fichero
+ * sin espacio) quedan fuera: heurística, no parser; la puerta de eco las cubre
+ * si repiten contenido del turno.
+ */
+export function textUploadsData(text: string): boolean {
+  return /\b(curl(\.exe)?|wget|Invoke-WebRequest|iwr|Invoke-RestMethod|irm)\b[^;|&]*\s(-T|-d|-F|--upload-file|--data|--data-binary|--data-raw|--form|--post-file|--post-data|-InFile|-Body|-Method\s+(Post|Put|Patch))(\s|=|@|$)/i.test(
+    text,
+  );
 }
 
 /** El motivo que se enseña en la pregunta (la URL completa la añade el formateador). */

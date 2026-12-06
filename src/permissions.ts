@@ -13,6 +13,8 @@ import {
   searchQueryOf,
   taintSourceOf,
   taintSourceOfPage,
+  textEgressUrls,
+  textUploadsData,
   urlCarriesData,
 } from './egress-taint.js';
 import type { EffectClass } from './gestor/effects.js';
@@ -2062,6 +2064,26 @@ export class Gate {
     const url = egressUrlOf(call.tool, call.args);
     if (!url) return null;
     const host = egressHost(url);
+    // Un curl -T/-d, wget --post-file o Invoke-RestMethod -InFile/-Body sube el
+    // cuerpo aunque la URL no lleve nada. ANTES de la salida por host conocido:
+    // la primera URL del comando puede ser de un host ya contactado y esconder
+    // la segunda, así que con bandera de subida pregunta si CUALQUIER destino
+    // es un host que este turno aún no ha contactado (o que no parsea).
+    const typedText =
+      call.tool === 'shell' && typeof call.args.command === 'string'
+        ? call.args.command
+        : call.tool === 'computer' &&
+            call.args.action === 'type' &&
+            typeof call.args.text === 'string'
+          ? call.args.text
+          : null;
+    if (typedText !== null && textUploadsData(typedText)) {
+      const contacted = this.#contactedHosts.get(sessionId);
+      for (const u of textEgressUrls(typedText)) {
+        const h = egressHost(u);
+        if (!h || !contacted?.has(h)) return egressTaintReason(source, h ?? u);
+      }
+    }
     if (host && this.#contactedHosts.get(sessionId)?.has(host)) {
       // Un dominio ya contactado no pregunta… salvo que la URL lleve, tal cual, un
       // trozo del contenido privado leído (una página inyectada que vive en ese mismo
@@ -2069,7 +2091,9 @@ export class Gate {
       if (!this.#urlEchoesPrivate(sessionId, url)) return null;
       return egressEchoReason(source, host);
     }
-    if (host && !urlCarriesData(url)) return null;
+    if (host && !urlCarriesData(url) && !(typedText !== null && textUploadsData(typedText))) {
+      return null;
+    }
     return egressTaintReason(source, host ?? url);
   }
 
