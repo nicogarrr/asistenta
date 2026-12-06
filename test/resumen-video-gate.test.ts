@@ -56,3 +56,21 @@ describe('resumen_video no pide permiso', () => {
     expect(asked).toEqual(['resumen_video']);
   });
 });
+
+describe('resumen_pdf no pide permiso', () => {
+  it('un PDF por enlace público se lee sin preguntar', async () => {
+    const gate = createDaemonGate({
+      threadKey: OWNER,
+      dbPath: approvalsDbPath(dir),
+      ask,
+      ownerChat: true,
+    });
+    const d = await gate.check(OWNER, {
+      tool: 'resumen_pdf',
+      args: { url: 'https://example.com/informe-2026.pdf' },
+      actor: 'asistenta',
+    });
+    expect(d.verdict).toBe('allow');
+    expect(asked).toEqual([]);
+  });
+});

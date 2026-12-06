@@ -346,6 +346,10 @@ export const TOOL_ABILITIES: Readonly<
     area: 'investigar',
     text: 'te resumo un vídeo de YouTube o X: TL;DR, puntos clave con minuto, cifras y nombres',
   },
+  resumen_pdf: {
+    area: 'investigar',
+    text: 'te resumo un PDF que me pases por enlace: TL;DR, puntos clave, cifras y nombres',
+  },
   boe: { area: 'investigar', text: 'miro el BOE y te aviso si sale algo de un tema' },
   browser: { area: 'investigar', text: 'navego por webs y relleno formularios' },
   delegate: {

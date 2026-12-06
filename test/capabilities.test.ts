@@ -23,6 +23,7 @@ const BEFORE = {
     'list',
     'fetch',
     'resumen_video',
+    'resumen_pdf',
     'done',
     'preguntar',
     'memory',
