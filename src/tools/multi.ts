@@ -14,6 +14,7 @@
 import type { AgentTool } from '@earendil-works/pi-agent-core';
 import { lazySchema, Type } from '../core/lazy-schema.js';
 import type { Decision, ToolCall } from '../permissions.js';
+import { sliceSafe } from '../text.js';
 
 export const MULTI_TOOL_NAME = 'varias';
 export const MULTI_MAX_STEPS = 8;
@@ -62,7 +63,9 @@ function textOf(result: unknown): string {
 }
 
 function cap(text: string): string {
-  return text.length > MULTI_STEP_CHARS ? `${text.slice(0, MULTI_STEP_CHARS)}… [recortado]` : text;
+  return text.length > MULTI_STEP_CHARS
+    ? `${sliceSafe(text, MULTI_STEP_CHARS)}… [recortado]`
+    : text;
 }
 
 export function createMultiTool(deps: MultiDeps): AgentTool<ReturnType<typeof MultiParams>> {
