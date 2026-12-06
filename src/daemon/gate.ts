@@ -134,6 +134,7 @@ export function createDaemonGate(options: DaemonGateOptions): Gate {
   // The approver closes over `gate`, which is the line being executed here, so the
   // reference is live before any tool call can reach it. An approver cannot run before
   // the agent that owns this gate exists, so a holder indirection would be noise.
+  let notSavedNotified = false;
   const gate = new Gate({
     // «Siempre» vale solo en el chat donde se dio (no en un grupo ni en otro chat).
     approvalChat: approvalChatOf(options.threadKey),
@@ -202,6 +203,7 @@ export function createDaemonGate(options: DaemonGateOptions): Gate {
         if (choice.approved && choice.scope !== 'once') {
           try {
             gate.setScope(options.threadKey, approvalScopeKey(call), choice.scope);
+            notSavedNotified = false;
           } catch (err) {
             // A grant that could not be written is a nuisance; losing the call the
             // user just approved because of it would be a bug. Carry on, and say so:
@@ -212,10 +214,15 @@ export function createDaemonGate(options: DaemonGateOptions): Gate {
               dbPath: options.dbPath,
               ...redact({ err }),
             });
-            try {
-              options.onScopeNotSaved?.();
-            } catch {
-              /* el aviso no puede tumbar la acción aprobada */
+            // Un solo aviso mientras los fallos sigan: dos «Siempre» seguidos con la base
+            // bloqueada no son dos mensajes. Un guardado correcto rearma el aviso.
+            if (!notSavedNotified) {
+              notSavedNotified = true;
+              try {
+                options.onScopeNotSaved?.();
+              } catch {
+                /* el aviso no puede tumbar la acción aprobada */
+              }
             }
           }
         }

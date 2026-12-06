@@ -48,6 +48,44 @@ describe('«Siempre» que no se pudo guardar', () => {
     expect(notice).toHaveBeenCalledTimes(1);
   }, 40_000);
 
+  it('si el aviso mismo falla (send rechazado, excepción), la acción sigue aprobada', async () => {
+    const gate = make('always', () => {
+      throw new Error('telegram caído');
+    });
+    hold();
+    const d = await gate.check('telegram:dm:1#main', shell);
+    expect(d.verdict).toBe('allow');
+  }, 40_000);
+
+  it('varios «Siempre» fallidos en paralelo: un solo aviso', async () => {
+    const notice = vi.fn();
+    const gate = make('always', notice);
+    hold();
+    const calls = [
+      { tool: 'shell', args: { command: 'Get-Date' }, actor: 'local' },
+      { tool: 'shell', args: { command: 'Get-Location' }, actor: 'local' },
+    ] as never[];
+    const out = await Promise.all(calls.map((c) => gate.check('telegram:dm:1#main', c)));
+    expect(out.every((d) => d.verdict === 'allow')).toBe(true);
+    expect(notice.mock.calls.length).toBeLessThanOrEqual(1);
+    expect(notice).toHaveBeenCalledTimes(1);
+  }, 60_000);
+
+  it('tras un guardado correcto, un fallo posterior vuelve a avisar', async () => {
+    const notice = vi.fn();
+    const gate = make('always', notice);
+    const other = { tool: 'iphone', args: { action: 'status' }, actor: 'local' } as never;
+    hold();
+    await gate.check('telegram:dm:1#main', shell);
+    expect(notice).toHaveBeenCalledTimes(1);
+    lock?.close();
+    lock = null;
+    await gate.check('telegram:dm:1#x', shell);
+    hold();
+    await gate.check('telegram:dm:1#y', other);
+    expect(notice).toHaveBeenCalledTimes(2);
+  }, 60_000);
+
   it('no avisa si se guarda bien ni con «Una vez»', async () => {
     const notice = vi.fn();
     expect((await make('always', notice).check('telegram:dm:1#main', shell)).verdict).toBe('allow');
