@@ -135,4 +135,39 @@ describe('fetchIcsText: redirecciones y DNS', () => {
       fetchIcsText('https://a.example/x.ics', { ...f, resolve: PUBLICA }),
     ).rejects.toThrow('ha respondido 404');
   });
+
+  it.each([301, 302, 303, 307, 308])('sigue una redirección %i', async (status) => {
+    const f = fake({
+      'https://a.example/x.ics': redirect('https://b.example/y.ics', status),
+      'https://b.example/y.ics': ok(),
+    });
+    await expect(fetchIcsText('https://a.example/x.ics', { ...f, resolve: PUBLICA })).resolves.toBe(
+      ICS,
+    );
+    expect(f.pedidas).toHaveLength(2);
+  });
+
+  it.each([303, 307, 308])('un %i hacia la red local también se corta', async (status) => {
+    const f = fake({ 'https://a.example/x.ics': redirect('http://127.0.0.1/x.ics', status) });
+    await expect(
+      fetchIcsText('https://a.example/x.ics', { ...f, resolve: PUBLICA }),
+    ).rejects.toThrow();
+    expect(f.pedidas).toEqual(['https://a.example/x.ics']);
+  });
+
+  it('una Location relativa en el segundo salto se resuelve contra el salto actual, no contra la URL inicial', async () => {
+    const f = fake({
+      'https://a.example/uno/x.ics': redirect('https://b.example/dos/y.ics'),
+      'https://b.example/dos/y.ics': redirect('z.ics', 307),
+      'https://b.example/dos/z.ics': ok(),
+    });
+    await expect(
+      fetchIcsText('https://a.example/uno/x.ics', { ...f, resolve: PUBLICA }),
+    ).resolves.toBe(ICS);
+    expect(f.pedidas).toEqual([
+      'https://a.example/uno/x.ics',
+      'https://b.example/dos/y.ics',
+      'https://b.example/dos/z.ics',
+    ]);
+  });
 });
