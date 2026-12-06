@@ -231,6 +231,11 @@ export const HELP_SECTIONS: HelpSection[] = [
     entries: [
       { command: 'ojo', args: '[on|off]', description: 'avisos proactivos' },
       {
+        command: 'link',
+        args: '<código>',
+        description: 'vincula este chat con las alertas de GerarAI (código de su panel)',
+      },
+      {
         command: 'avisos',
         args: '[menos|minimo|normal]',
         description: 'ritmo de avisos del filtro',
