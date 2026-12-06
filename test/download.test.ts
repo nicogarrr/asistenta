@@ -16,6 +16,9 @@ function resp(body: Buffer | string, init: ResponseInit = {}): Response {
   });
 }
 
+// Sonda sin red: 200 directo, así la URL verificada no cambia.
+const okFetch: typeof fetch = async () => new Response('ok', { status: 200 });
+
 describe('parsePublicUrl', () => {
   it('accepts public http(s) and rejects local, private and other schemes', () => {
     expect(parsePublicUrl('https://youtu.be/abc')).not.toBeNull();
@@ -213,7 +216,7 @@ describe('downloadAudio', () => {
     const { downloadAudio, resetDownloadCachesForTests } = await import('../src/media/download.js');
     resetDownloadCachesForTests();
     const bytes = Buffer.from('ID3-fake-mp3-bytes');
-    const r = await downloadAudio(URL, 'yt-dlp-falso', {}, fakeRun(bytes));
+    const r = await downloadAudio(URL, 'yt-dlp-falso', { fetchImpl: okFetch }, fakeRun(bytes));
     expect(r.ok).toBe(true);
     if (!r.ok) return;
     expect(r.kind).toBe('audio');
@@ -238,7 +241,7 @@ describe('downloadAudio', () => {
       await import('node:fs/promises').then((fs) => fs.writeFile(out, Buffer.from('x')));
       return { stdout: `${out}\nT\n1\n`, stderr: '', code: 0 };
     };
-    await downloadAudio(URL, 'yt-dlp-falso', {}, spy);
+    await downloadAudio(URL, 'yt-dlp-falso', { fetchImpl: okFetch }, spy);
     expect(seen).toContain('-x');
     expect(seen).toContain('mp3');
     expect(seen).toContain('--ffmpeg-location');
@@ -252,7 +255,7 @@ describe('downloadAudio', () => {
     );
     resetDownloadCachesForTests();
     const big = Buffer.alloc(MAX_UPLOAD_BYTES + 1, 0);
-    const r = await downloadAudio(URL, 'yt-dlp-falso', {}, fakeRun(big));
+    const r = await downloadAudio(URL, 'yt-dlp-falso', { fetchImpl: okFetch }, fakeRun(big));
     expect(r.ok).toBe(false);
     if (r.ok) return;
     expect(r.reason).toMatch(/50 MB/);
@@ -262,7 +265,7 @@ describe('downloadAudio', () => {
     const { downloadAudio, resetDownloadCachesForTests } = await import('../src/media/download.js');
     resetDownloadCachesForTests();
     const missing: RunFn = async () => ({ stdout: '', stderr: '', code: 'ENOENT' });
-    const r = await downloadAudio(URL, 'yt-dlp-que-no-existe', {}, missing);
+    const r = await downloadAudio(URL, 'yt-dlp-que-no-existe', { fetchImpl: okFetch }, missing);
     expect(r.ok).toBe(false);
     if (r.ok) return;
     expect(r.reason).toMatch(/no tengo yt-dlp instalado/);
@@ -275,7 +278,7 @@ describe('downloadAudio', () => {
       args[0] === '--list-impersonate-targets'
         ? { stdout: '', stderr: '', code: 0 }
         : { stdout: '', stderr: 'ERROR: Unsupported URL: https://x', code: 1 };
-    const r = await downloadAudio(URL, 'yt-dlp-falso', {}, failing);
+    const r = await downloadAudio(URL, 'yt-dlp-falso', { fetchImpl: okFetch }, failing);
     expect(r.ok).toBe(false);
     if (r.ok) return;
     expect(r.reason).toMatch(/ningún vídeo ni audio/);
@@ -286,9 +289,94 @@ describe('downloadAudio', () => {
     const never: RunFn = async () => {
       throw new Error('yt-dlp must not run for a blocked URL');
     };
-    const r = await downloadAudio('http://192.168.0.1/track.mp3', 'yt-dlp-falso', {}, never);
+    const r = await downloadAudio(
+      'http://192.168.0.1/track.mp3',
+      'yt-dlp-falso',
+      { fetchImpl: okFetch },
+      never,
+    );
     expect(r.ok).toBe(false);
     if (r.ok) return;
     expect(r.reason).toMatch(/enlaces públicos/);
+  });
+});
+
+describe('yt-dlp redirecciones: la cadena pasa la puerta antes de llamar a yt-dlp', () => {
+  const URL = 'https://1.1.1.1/media/track';
+  type RunResult = { stdout: string; stderr: string; code: number | 'ENOENT' };
+  type RunFn = (file: string, args: string[], timeoutMs: number) => Promise<RunResult>;
+  const never: RunFn = async () => {
+    throw new Error('yt-dlp must not run for a blocked redirect');
+  };
+  /** 302 al destino dado en el primer salto; 200 después. */
+  const redirectFetch = (location: string): typeof fetch => {
+    let hops = 0;
+    return async () => {
+      hops += 1;
+      if (hops === 1) return new Response(null, { status: 302, headers: { location } });
+      return new Response(null, { status: 200 });
+    };
+  };
+
+  it('refuses a redirect to a private address before yt-dlp runs', async () => {
+    const { downloadAudio } = await import('../src/media/download.js');
+    const r = await downloadAudio(
+      URL,
+      'yt-dlp-falso',
+      {
+        fetchImpl: redirectFetch('http://192.168.0.2/internal'),
+      },
+      never,
+    );
+    expect(r.ok).toBe(false);
+    if (r.ok) return;
+    expect(r.reason).toMatch(/redirecciones/);
+  });
+
+  it('fails closed when the redirect chain cannot be probed', async () => {
+    const { downloadAudio } = await import('../src/media/download.js');
+    const boom: typeof fetch = async () => {
+      throw new Error('sin red');
+    };
+    const r = await downloadAudio(URL, 'yt-dlp-falso', { fetchImpl: boom }, never);
+    expect(r.ok).toBe(false);
+    if (r.ok) return;
+    expect(r.reason).toMatch(/redirecciones/);
+  });
+
+  it('rejects a redirect whose public-looking name resolves private (per-hop gate)', async () => {
+    const { downloadAudio } = await import('../src/media/download.js');
+    const guard = async (u: string) => !u.includes('cdn-publico.example.com');
+    const r = await downloadAudio(
+      URL,
+      'yt-dlp-falso',
+      { fetchImpl: redirectFetch('https://cdn-publico.example.com/interno'), guard },
+      never,
+    );
+    expect(r.ok).toBe(false);
+    if (r.ok) return;
+    expect(r.reason).toMatch(/redirecciones/);
+  });
+
+  it('hands yt-dlp the final verified URL of a public chain', async () => {
+    const { downloadAudio, resetDownloadCachesForTests } = await import('../src/media/download.js');
+    resetDownloadCachesForTests();
+    let seen: string[] = [];
+    const spy: RunFn = async (_file, args) => {
+      if (args[0] === '--list-impersonate-targets') return { stdout: '', stderr: '', code: 0 };
+      seen = args;
+      const out = args[args.indexOf('-o') + 1];
+      const path = out.replace('%(ext)s', 'mp3');
+      await import('node:fs/promises').then((fs) => fs.writeFile(path, Buffer.from('ID3')));
+      return { stdout: `${path}\nTítulo\n60\n`, stderr: '', code: 0 };
+    };
+    const r = await downloadAudio(
+      URL,
+      'yt-dlp-falso',
+      { fetchImpl: redirectFetch('https://1.1.1.1/final/track') },
+      spy,
+    );
+    expect(r.ok).toBe(true);
+    expect(seen[seen.length - 1]).toBe('https://1.1.1.1/final/track');
   });
 });

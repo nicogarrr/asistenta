@@ -24,7 +24,12 @@ describe('descargar audio: título largo sin medio emoji', () => {
   it('emoji justo en el carácter 200', async () => {
     const { downloadAudio, resetDownloadCachesForTests } = await import('../src/media/download.js');
     resetDownloadCachesForTests();
-    const r = await downloadAudio(URL, 'yt-dlp-falso', {}, fakeRun(`${'a'.repeat(199)}🎵 más`));
+    const r = await downloadAudio(
+      URL,
+      'yt-dlp-falso',
+      { fetchImpl: async () => new Response('ok', { status: 200 }) },
+      fakeRun(`${'a'.repeat(199)}🎵 más`),
+    );
     expect(r.ok).toBe(true);
     if (!r.ok) return;
     expect(r.title).toBe('a'.repeat(199));

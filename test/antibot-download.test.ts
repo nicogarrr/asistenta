@@ -131,6 +131,7 @@ printf '%s\\n' "Titulo" "12" "$f"
     install({ impersonate: true });
     const r = await downloadVideo('https://example.org/v', script, {
       cookiesFromBrowser: 'firefox',
+      fetchImpl: async () => new Response('ok', { status: 200 }),
     });
     expect(r.ok).toBe(true);
     const calls = readFileSync(log, 'utf8');
@@ -140,7 +141,9 @@ printf '%s\\n' "Titulo" "12" "$f"
 
   it('leaves both out by default and when impersonation is unavailable', async () => {
     install({ impersonate: false });
-    const r = await downloadVideo('https://example.org/v', script);
+    const r = await downloadVideo('https://example.org/v', script, {
+      fetchImpl: async () => new Response('ok', { status: 200 }),
+    });
     expect(r.ok).toBe(true);
     const calls = readFileSync(log, 'utf8');
     expect(calls).not.toMatch(/--impersonate chrome/);
@@ -149,13 +152,18 @@ printf '%s\\n' "Titulo" "12" "$f"
 
   it('ignores a cookie browser that is not on the allowed list', async () => {
     install({ impersonate: false });
-    await downloadVideo('https://example.org/v', script, { cookiesFromBrowser: 'rm -rf /' });
+    await downloadVideo('https://example.org/v', script, {
+      cookiesFromBrowser: 'rm -rf /',
+      fetchImpl: async () => new Response('ok', { status: 200 }),
+    });
     expect(readFileSync(log, 'utf8')).not.toMatch(/--cookies-from-browser/);
   });
 
   it('retries without impersonation when the backend breaks', async () => {
     install({ impersonate: true, failFirstImpersonated: true });
-    const r = await downloadVideo('https://example.org/v', script);
+    const r = await downloadVideo('https://example.org/v', script, {
+      fetchImpl: async () => new Response('ok', { status: 200 }),
+    });
     expect(r.ok).toBe(true);
     const downloads = readFileSync(log, 'utf8')
       .split('\n')
@@ -182,5 +190,62 @@ describe('config: download cookies', () => {
     process.env.PA_DOWNLOAD_COOKIES_BROWSER = 'firefx';
     resetConfigForTests();
     expect(() => loadConfig()).toThrow(/PA_DOWNLOAD_COOKIES_BROWSER/);
+  });
+});
+
+describe.skipIf(!posix)('downloadVideo pasa a yt-dlp solo la URL final verificada', () => {
+  const root = mkdtempSync(join(tmpdir(), 'pa-fakeyt-chain-'));
+  const log = join(root, 'args.log');
+  const script = join(root, 'yt-dlp');
+  writeFileSync(
+    script,
+    `#!/bin/bash
+echo "$@" >> "${log}"
+if [ "$1" = "--list-impersonate-targets" ]; then exit 0; fi
+out=""
+while [ $# -gt 0 ]; do if [ "$1" = "-o" ]; then out="$2"; fi; shift; done
+f="\${out/%.%(ext)s/.mp4}"
+printf 'x' > "$f"
+printf '%s\\n' "Titulo" "12" "$f"
+`,
+  );
+  chmodSync(script, 0o755);
+  afterAll(() => rmSync(root, { recursive: true, force: true }));
+
+  it('una redirección a una IP privada se rechaza antes de lanzar yt-dlp', async () => {
+    writeFileSync(log, '');
+    resetDownloadCachesForTests();
+    const r = await downloadVideo('https://example.org/v', script, {
+      fetchImpl: async () =>
+        new Response(null, { status: 302, headers: { location: 'http://10.0.0.9/interno' } }),
+    });
+    expect(r.ok).toBe(false);
+    if (r.ok) return;
+    expect(r.reason).toMatch(/redirecciones/);
+    expect(readFileSync(log, 'utf8')).toBe('');
+  });
+
+  it('una cadena pública llega a yt-dlp como su URL final', async () => {
+    writeFileSync(log, '');
+    resetDownloadCachesForTests();
+    let hops = 0;
+    const r = await downloadVideo('https://example.org/v', script, {
+      fetchImpl: async () => {
+        hops += 1;
+        if (hops === 1) {
+          return new Response(null, {
+            status: 302,
+            headers: { location: 'https://example.org/final' },
+          });
+        }
+        return new Response(null, { status: 200 });
+      },
+    });
+    expect(r.ok).toBe(true);
+    const downloads = readFileSync(log, 'utf8')
+      .split('\n')
+      .filter((l) => l.includes('--no-playlist'));
+    expect(downloads[0]).toContain('https://example.org/final');
+    expect(downloads[0]).not.toContain('https://example.org/v ');
   });
 });
