@@ -212,7 +212,15 @@ describe('movePathsAside', () => {
   });
 });
 
-describe('planUpdate con git de verdad (repo temporal)', () => {
+// merge-tree --write-tree (localAlreadyUpstream) existe desde git 2.38: con un git más
+// viejo el describe daría «refuse» por entorno, no por producto.
+const gitVersion = (() => {
+  const m = /git version (\d+)\.(\d+)/.exec(
+    execFileSync('git', ['--version'], { encoding: 'utf8' }),
+  );
+  return m ? Number(m[1]) * 1000 + Number(m[2]) : 0;
+})();
+describe.skipIf(gitVersion < 2038)('planUpdate con git de verdad (repo temporal)', () => {
   const sh = (cwd: string, ...args: string[]) =>
     execFileSync('git', args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
   const runner =
