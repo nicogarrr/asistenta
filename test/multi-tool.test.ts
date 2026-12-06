@@ -21,8 +21,29 @@ const mk = (name: string, fail = false): AgentTool =>
     },
   }) as unknown as AgentTool;
 
-function build(opts: { deny?: string; settled?: Array<[string, boolean]> } = {}) {
+interface BuildOpts {
+  deny?: string;
+  settled?: Array<[string, boolean]>;
+  guard?: (tool: string) => string | null;
+  /** Aborta la señal mientras la puerta decide. */
+  abortDuringCheck?: AbortController;
+  /** Herramienta que devuelve isError sin lanzar. */
+  softError?: string;
+}
+
+function build(opts: BuildOpts = {}) {
+  const soft = {
+    name: 'blando',
+    label: 'blando',
+    description: 'devuelve isError sin lanzar',
+    parameters: Type.Object({ q: Type.String() }),
+    execute: async (_id: string, a: { q: string }) => {
+      ran.push(`blando:${a.q}`);
+      return { content: [{ type: 'text', text: 'fallo suave' }], details: {}, isError: true };
+    },
+  } as unknown as AgentTool;
   const tools = [
+    soft,
     mk('uno'),
     mk('dos'),
     mk('malo', true),
@@ -36,8 +57,10 @@ function build(opts: { deny?: string; settled?: Array<[string, boolean]> } = {})
     checked,
     tool: createMultiTool({
       tools: () => tools,
+      guard: opts.guard ? (t) => (opts.guard as (t: string) => string | null)(t) : undefined,
       check: async (c) => {
         checked.push(c);
+        opts.abortDuringCheck?.abort();
         return c.tool === opts.deny
           ? { verdict: 'deny', reason: 'no permitido' }
           : { verdict: 'allow', reason: 'ok' };
@@ -47,8 +70,8 @@ function build(opts: { deny?: string; settled?: Array<[string, boolean]> } = {})
     }),
   };
 }
-const run = async (t: ReturnType<typeof build>['tool'], pasos: unknown[]) =>
-  ((await t.execute('x', { pasos } as never)).content[0] as { text: string }).text;
+const run = async (t: ReturnType<typeof build>['tool'], pasos: unknown[], signal?: AbortSignal) =>
+  ((await t.execute('x', { pasos } as never, signal)).content[0] as { text: string }).text;
 
 describe('varias', () => {
   it('ejecuta los pasos en orden y pasa cada uno por la puerta con su herramienta', async () => {
@@ -115,6 +138,65 @@ describe('varias', () => {
     const b = build();
     const params = b.tool.parameters as { properties: { pasos: { maxItems: number } } };
     expect(params.properties.pasos.maxItems).toBe(MULTI_MAX_STEPS);
+  });
+});
+
+describe('varias: control del turno', () => {
+  it('si el turno se aborta mientras la puerta decide, el paso permitido NO se ejecuta', async () => {
+    ran.length = 0;
+    const settled: Array<[string, boolean]> = [];
+    const ac = new AbortController();
+    const b = build({ abortDuringCheck: ac, settled });
+    const out = await run(
+      b.tool,
+      [
+        { tool: 'uno', args: { q: 'a' } },
+        { tool: 'dos', args: { q: 'b' } },
+      ],
+      ac.signal,
+    );
+    expect(ran).toEqual([]);
+    expect(settled).toEqual([['uno', true]]);
+    expect(out).toContain('cancelado');
+  });
+
+  it('un resultado con isError (sin lanzar) para la secuencia y la puerta lo cuenta como fallo', async () => {
+    ran.length = 0;
+    const settled: Array<[string, boolean]> = [];
+    const b = build({ settled });
+    const out = await run(b.tool, [
+      { tool: 'uno', args: { q: 'a' } },
+      { tool: 'blando', args: { q: 'b' } },
+      { tool: 'dos', args: { q: 'c' } },
+    ]);
+    expect(ran).toEqual(['uno:a', 'blando:b']);
+    expect(settled).toEqual([
+      ['uno', false],
+      ['blando', true],
+    ]);
+    expect(out).toContain('devolvió un error');
+    expect(out).toContain('NO se ejecutaron');
+  });
+
+  it('cada paso pasa por la guarda de bucles; si ordena parar, ese paso ni llega a la puerta', async () => {
+    ran.length = 0;
+    const seen: string[] = [];
+    const b = build({
+      guard: (t) => {
+        seen.push(t);
+        return seen.length >= 3 ? 'Te detuve por bucle. Más texto' : null;
+      },
+    });
+    const out = await run(b.tool, [
+      { tool: 'uno', args: { q: 'a' } },
+      { tool: 'uno', args: { q: 'a' } },
+      { tool: 'uno', args: { q: 'a' } },
+      { tool: 'uno', args: { q: 'a' } },
+    ]);
+    expect(seen).toEqual(['uno', 'uno', 'uno']);
+    expect(ran).toEqual(['uno:a', 'uno:a']);
+    expect(b.checked).toHaveLength(2);
+    expect(out).toContain('guarda de bucles');
   });
 });
 

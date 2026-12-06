@@ -205,4 +205,42 @@ describe('varias dentro del agente real', () => {
     const last = JSON.stringify(contexts[1]?.messages ?? []);
     expect(last).toContain('NO se ejecutaron');
   });
+
+  it('ocho acciones iguales dentro de una llamada ven el detector de bucles del run', async () => {
+    process.env.PA_MULTI = '1';
+    const ran: string[] = [];
+    const igual = { tool: 'lookup', args: { query: 'x' } };
+    faux.setResponses([
+      scripted(() =>
+        varias(
+          'c1',
+          Array.from({ length: 8 }, () => igual),
+        ),
+      ),
+      scripted(() => fauxAssistantMessage('informe del guard')),
+      scripted(() => fauxAssistantMessage('informe del guard')),
+    ]);
+    const agent = await agentWith(ran);
+    const result = await agent.run('repite');
+    expect(ran.length).toBeLessThan(8);
+    expect(ran.length).toBeLessThanOrEqual(2);
+    expect(result.toolCalls).toBeGreaterThan(ran.length);
+  });
+
+  it('la misma llamada varias repetida en turnos seguidos también se detiene', async () => {
+    process.env.PA_MULTI = '1';
+    const ran: string[] = [];
+    const paso = [{ tool: 'lookup', args: { query: 'x' } }];
+    faux.setResponses([
+      scripted(() => varias('c1', paso)),
+      scripted(() => varias('c2', paso)),
+      scripted(() => varias('c3', paso)),
+      scripted(() => varias('c4', paso)),
+      scripted(() => fauxAssistantMessage('informe')),
+      scripted(() => fauxAssistantMessage('informe')),
+    ]);
+    const agent = await agentWith(ran);
+    await agent.run('repite');
+    expect(ran.length).toBeLessThanOrEqual(2);
+  });
 });
