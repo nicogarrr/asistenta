@@ -1,0 +1,298 @@
+{
+  "facts": [
+    { "id": "f01", "text": "Nico vive en Madrid, en el barrio de Chamberí", "tags": ["casa"] },
+    {
+      "id": "f02",
+      "text": "El médico de cabecera de Nico es la doctora Ramírez, cita los martes por la tarde",
+      "tags": ["salud"]
+    },
+    { "id": "f03", "text": "Nico es alérgico a la penicilina", "tags": ["salud"] },
+    {
+      "id": "f04",
+      "text": "La contraseña del wifi de casa está apuntada en la nevera",
+      "tags": ["casa"]
+    },
+    { "id": "f05", "text": "Su hermana María cumple años el 14 de marzo", "tags": ["familia"] },
+    {
+      "id": "f06",
+      "text": "Nico prefiere el tren al avión para ir a Barcelona",
+      "tags": ["viajes"]
+    },
+    {
+      "id": "f07",
+      "text": "El coche es un Seat León gris, la ITV vence en octubre",
+      "tags": ["coche"]
+    },
+    {
+      "id": "f08",
+      "text": "Paga el alquiler de 950 euros el día 1 de cada mes",
+      "tags": ["dinero"]
+    },
+    { "id": "f09", "text": "Nico no come marisco ni cerdo", "tags": ["comida"] },
+    {
+      "id": "f10",
+      "text": "Su banco principal es BBVA y la tarjeta de crédito es de Openbank",
+      "tags": ["dinero"]
+    },
+    {
+      "id": "f11",
+      "text": "Trabaja de lunes a jueves en remoto y los viernes va a la oficina",
+      "tags": ["trabajo"]
+    },
+    { "id": "f12", "text": "El jefe de Nico se llama Álvaro Torres", "tags": ["trabajo"] },
+    {
+      "id": "f13",
+      "text": "Nico juega a pádel los sábados a las diez con Dani",
+      "tags": ["deporte"]
+    },
+    {
+      "id": "f14",
+      "text": "El veterinario de la perra Luna está en la calle Alcalá",
+      "tags": ["mascotas"]
+    },
+    { "id": "f15", "text": "A Luna le toca la vacuna anual en mayo", "tags": ["mascotas"] },
+    {
+      "id": "f16",
+      "text": "Nico se despierta a las siete menos cuarto entre semana",
+      "tags": ["rutina"]
+    },
+    {
+      "id": "f17",
+      "text": "Prefiere que los recordatorios lleguen por Telegram y no por correo",
+      "tags": ["asistente"]
+    },
+    {
+      "id": "f18",
+      "text": "Su número de la seguridad social está en el cajón del escritorio",
+      "tags": ["documentos"]
+    },
+    { "id": "f19", "text": "El pasaporte caduca en 2029", "tags": ["documentos"] },
+    {
+      "id": "f20",
+      "text": "Nico toma café solo sin azúcar, nunca después de las cuatro",
+      "tags": ["comida"]
+    },
+    {
+      "id": "f21",
+      "text": "Su madre vive en Valencia y la llama los domingos",
+      "tags": ["familia"]
+    },
+    {
+      "id": "f22",
+      "text": "Tiene suscripción a Netflix y Spotify, ambas se renuevan a mediados de mes",
+      "tags": ["dinero"]
+    },
+    { "id": "f23", "text": "Nico usa un portátil Lenovo con Windows 11", "tags": ["tecnologia"] },
+    {
+      "id": "f24",
+      "text": "La caldera de gas se revisa cada dos años, la última revisión fue en 2025",
+      "tags": ["casa"]
+    },
+    {
+      "id": "f25",
+      "text": "El dentista es el doctor Pardo, hay que ir a limpieza cada seis meses",
+      "tags": ["salud"]
+    },
+    {
+      "id": "f26",
+      "text": "A Nico le gusta la música de los años ochenta, sobre todo Depeche Mode",
+      "tags": ["ocio"]
+    },
+    {
+      "id": "f27",
+      "text": "Va a la compra al Mercadona de su calle los jueves por la noche",
+      "tags": ["comida"]
+    },
+    {
+      "id": "f28",
+      "text": "Su declaración de la renta la presenta con la gestoría de Lucía",
+      "tags": ["dinero"]
+    },
+    {
+      "id": "f29",
+      "text": "Nico quiere aprender italiano antes del verano",
+      "tags": ["objetivos"]
+    },
+    {
+      "id": "f30",
+      "text": "El seguro del hogar es de Mapfre y se paga en enero",
+      "tags": ["casa"]
+    },
+    {
+      "id": "f31",
+      "text": "Nico corre cinco kilómetros los martes y los jueves por el Retiro",
+      "tags": ["deporte"]
+    },
+    { "id": "f32", "text": "Su mejor amigo Pablo vive en Berlín", "tags": ["amigos"] },
+    {
+      "id": "f33",
+      "text": "En las reuniones de trabajo quiere que le resuma las actas en tres líneas",
+      "tags": ["asistente"]
+    },
+    {
+      "id": "f34",
+      "text": "Nico duerme mal si cena tarde, intenta cenar antes de las nueve",
+      "tags": ["salud"]
+    },
+    { "id": "f35", "text": "La talla de zapatos de Nico es la 43", "tags": ["ropa"] },
+    { "id": "f36", "text": "Para ir al aeropuerto prefiere el metro, línea 8", "tags": ["viajes"] },
+    {
+      "id": "f37",
+      "text": "El contrato del móvil con Movistar tiene permanencia hasta diciembre",
+      "tags": ["dinero"]
+    },
+    {
+      "id": "f38",
+      "text": "Nico no quiere que se compre nada sin preguntarle antes",
+      "tags": ["asistente"]
+    },
+    {
+      "id": "f39",
+      "text": "Su restaurante favorito es un japonés de la calle Fuencarral",
+      "tags": ["comida"]
+    },
+    {
+      "id": "f40",
+      "text": "Tiene una bicicleta plegable guardada en el trastero",
+      "tags": ["casa"]
+    }
+  ],
+  "queries": [
+    { "id": "q01", "class": "literal", "q": "alérgico penicilina", "target": "f03" },
+    { "id": "q02", "class": "literal", "q": "cumpleaños de María", "target": "f05" },
+    { "id": "q03", "class": "literal", "q": "alquiler 950", "target": "f08" },
+    { "id": "q04", "class": "literal", "q": "veterinario de Luna", "target": "f14" },
+    { "id": "q05", "class": "literal", "q": "pasaporte caduca", "target": "f19" },
+    { "id": "q06", "class": "literal", "q": "seguro del hogar Mapfre", "target": "f30" },
+    { "id": "q07", "class": "literal", "q": "talla de zapatos", "target": "f35" },
+    { "id": "q08", "class": "literal", "q": "padel sábados", "target": "f13" },
+    { "id": "q09", "class": "literal", "q": "jefe Álvaro", "target": "f12" },
+    { "id": "q10", "class": "literal", "q": "Movistar permanencia", "target": "f37" },
+    { "id": "q11", "class": "literal", "q": "caldera revisión", "target": "f24" },
+    { "id": "q12", "class": "literal", "q": "Mercadona jueves", "target": "f27" },
+    {
+      "id": "q13",
+      "class": "parafrasis",
+      "q": "¿qué medicamentos le sientan mal?",
+      "target": "f03"
+    },
+    { "id": "q14", "class": "parafrasis", "q": "¿dónde queda su domicilio?", "target": "f01" },
+    {
+      "id": "q15",
+      "class": "parafrasis",
+      "q": "¿cómo se conecta a internet en su piso?",
+      "target": "f04"
+    },
+    {
+      "id": "q16",
+      "class": "parafrasis",
+      "q": "¿cuánto paga por la vivienda cada mes?",
+      "target": "f08"
+    },
+    { "id": "q17", "class": "parafrasis", "q": "¿qué alimentos evita?", "target": "f09" },
+    { "id": "q18", "class": "parafrasis", "q": "¿qué días teletrabaja?", "target": "f11" },
+    {
+      "id": "q19",
+      "class": "parafrasis",
+      "q": "¿con quién hace deporte de raqueta?",
+      "target": "f13"
+    },
+    { "id": "q20", "class": "parafrasis", "q": "¿a qué hora se levanta?", "target": "f16" },
+    {
+      "id": "q21",
+      "class": "parafrasis",
+      "q": "¿por qué canal quiere los avisos?",
+      "target": "f17"
+    },
+    {
+      "id": "q22",
+      "class": "parafrasis",
+      "q": "¿cuándo expira su documento de viaje?",
+      "target": "f19"
+    },
+    {
+      "id": "q23",
+      "class": "parafrasis",
+      "q": "¿a quién llama los fines de semana?",
+      "target": "f21"
+    },
+    {
+      "id": "q24",
+      "class": "parafrasis",
+      "q": "¿qué plataformas de streaming paga?",
+      "target": "f22"
+    },
+    { "id": "q25", "class": "parafrasis", "q": "¿qué ordenador utiliza?", "target": "f23" },
+    {
+      "id": "q26",
+      "class": "parafrasis",
+      "q": "¿cada cuánto revisa la salud bucal?",
+      "target": "f25"
+    },
+    { "id": "q27", "class": "parafrasis", "q": "¿qué grupo musical le encanta?", "target": "f26" },
+    { "id": "q28", "class": "parafrasis", "q": "¿quién le hace los impuestos?", "target": "f28" },
+    { "id": "q29", "class": "parafrasis", "q": "¿qué idioma quiere estudiar?", "target": "f29" },
+    { "id": "q30", "class": "parafrasis", "q": "¿dónde sale a trotar?", "target": "f31" },
+    {
+      "id": "q31",
+      "class": "parafrasis",
+      "q": "¿qué amigo vive en el extranjero?",
+      "target": "f32"
+    },
+    {
+      "id": "q32",
+      "class": "parafrasis",
+      "q": "¿cómo quiere los resúmenes de las juntas?",
+      "target": "f33"
+    },
+    {
+      "id": "q33",
+      "class": "parafrasis",
+      "q": "¿a qué hora debería comer por la noche?",
+      "target": "f34"
+    },
+    {
+      "id": "q34",
+      "class": "parafrasis",
+      "q": "¿cómo va a la terminal de vuelos?",
+      "target": "f36"
+    },
+    {
+      "id": "q35",
+      "class": "parafrasis",
+      "q": "¿puedo comprarle algo sin consultarle?",
+      "target": "f38"
+    },
+    {
+      "id": "q36",
+      "class": "parafrasis",
+      "q": "¿a dónde le gusta ir a cenar sushi?",
+      "target": "f39"
+    },
+    {
+      "id": "q37",
+      "class": "parafrasis",
+      "q": "¿dónde está su vehículo de dos ruedas?",
+      "target": "f40"
+    },
+    { "id": "q38", "class": "parafrasis", "q": "¿qué entidad bancaria usa?", "target": "f10" },
+    { "id": "q39", "class": "parafrasis", "q": "¿cómo toma la cafeína?", "target": "f20" },
+    {
+      "id": "q40",
+      "class": "parafrasis",
+      "q": "¿cuándo hay que vacunar a la mascota?",
+      "target": "f15"
+    },
+    {
+      "id": "q41",
+      "class": "sin_respuesta",
+      "q": "¿cuál es el color favorito de su abuelo?",
+      "target": null
+    },
+    { "id": "q42", "class": "sin_respuesta", "q": "¿cuántos hijos tiene?", "target": null },
+    { "id": "q43", "class": "sin_respuesta", "q": "¿qué talla de pantalón usa?", "target": null },
+    { "id": "q44", "class": "sin_respuesta", "q": "horóscopo de hoy", "target": null },
+    { "id": "q45", "class": "sin_respuesta", "q": "capital de Mongolia", "target": null },
+    { "id": "q46", "class": "sin_respuesta", "q": "receta de paella", "target": null }
+  ]
+}
