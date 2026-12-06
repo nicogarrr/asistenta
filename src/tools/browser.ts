@@ -253,7 +253,7 @@ const norm = (t) => String(t ?? '').trim().toLowerCase();
 let tag = '';
 try { tag = await loc.evaluate((el) => el.tagName); } catch { tag = ''; }
 if (tag === 'SELECT') {
-  const opts = await loc.evaluate((el) => Array.from(el.options).map((o) => ({ t: o.text.trim(), v: o.value, d: o.disabled })));
+  const opts = await loc.evaluate((el) => Array.from(el.options).map((o) => ({ t: o.text.trim(), v: o.value, d: o.disabled || (!!o.parentElement && o.parentElement.tagName === 'OPTGROUP' && o.parentElement.disabled) })));
   const w = norm(want);
   const live = opts.filter((o) => !o.d);
   let hit = live.find((o) => norm(o.t) === w) || live.find((o) => norm(o.v) === w);

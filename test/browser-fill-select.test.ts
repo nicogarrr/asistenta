@@ -8,7 +8,7 @@ import { BrowserService } from '../src/browser/service.js';
 import { buildFillScript, createBrowserTool } from '../src/tools/browser.js';
 import { describeBrowser } from './helpers/real-browser.js';
 
-type Opt = { text: string; value: string; disabled?: boolean };
+type Opt = { text: string; value: string; disabled?: boolean; groupDisabled?: boolean };
 
 /** Un <select> falso con la API mínima que usa el script: evaluate, selectOption, fill. */
 function fakeSelect(options: Opt[], opts: { ignoreSelect?: boolean } = {}) {
@@ -17,7 +17,13 @@ function fakeSelect(options: Opt[], opts: { ignoreSelect?: boolean } = {}) {
   const el = {
     tagName: 'SELECT',
     get options() {
-      return options.map((o) => ({ text: ` ${o.text} `, value: o.value, disabled: !!o.disabled }));
+      return options.map((o) => ({
+        text: ` ${o.text} `,
+        value: o.value,
+        // Como el DOM real: el atributo propio no cambia por estar en un optgroup desactivado.
+        disabled: !!o.disabled,
+        parentElement: o.groupDisabled ? { tagName: 'OPTGROUP', disabled: true } : null,
+      }));
     },
     get selectedIndex() {
       return selected;
@@ -92,6 +98,17 @@ describe('buildFillScript con <select> nativo', () => {
     expect(b.calls).toEqual([]);
   });
 
+  it('una opción dentro de un optgroup desactivado tampoco se elige', async () => {
+    const { page, calls } = fakeSelect([
+      ...CLASES.slice(0, 2),
+      { text: 'Cabina VIP', value: 'vip', groupDisabled: true },
+    ]);
+    const out = await run(buildFillScript('#c', 'Cabina VIP'), page);
+    expect(out).toContain('no tiene la opción');
+    expect(out).not.toContain('Cabina VIP",');
+    expect(calls).toEqual([]);
+  });
+
   it('si la página no deja cambiar la lista, avisa en vez de decir filled', async () => {
     const { page } = fakeSelect(CLASES, { ignoreSelect: true });
     const out = await run(buildFillScript('#c', 'Preferente'), page);
@@ -123,7 +140,7 @@ describeBrowser('fill sobre <select> en un navegador real', () => {
   const server = createServer((_q, r) => {
     r.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
     r.end(
-      '<!doctype html><meta charset=utf-8><label for=clase>Clase</label><select id=clase><option value="">Elige</option><option value=t>Turista</option><option value=p>Preferente</option></select><select id=fijo disabled><option>Uno</option></select>',
+      '<!doctype html><meta charset=utf-8><label for=clase>Clase</label><select id=clase><option value="">Elige</option><option value=t>Turista</option><option value=p>Preferente</option><optgroup label=Cerrado disabled><option value=vip>Cabina VIP</option></optgroup></select><select id=fijo disabled><option>Uno</option></select>',
     );
   });
   let base = '';
@@ -149,6 +166,13 @@ describeBrowser('fill sobre <select> en un navegador real', () => {
     expect(await call({ action: 'fill', selector: 'Clase', text: 'Turista' })).toContain('filled');
     v = await service.execJs('sel#main', 'return await page.locator("#clase").inputValue();');
     expect(v.text).toBe('t');
+  });
+
+  it('una opción de un optgroup desactivado no se elige (el atributo de la opción no lo dice)', async () => {
+    const out = await call({ action: 'fill', selector: '#clase', text: 'Cabina VIP' });
+    expect(out).toContain('no tiene la opción');
+    const v = await service.execJs('sel#main', 'return await page.locator("#clase").inputValue();');
+    expect(v.text).not.toBe('vip');
   });
 
   it('una opción que no existe deja el valor como estaba y lista las opciones', async () => {
