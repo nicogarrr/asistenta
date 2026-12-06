@@ -26,6 +26,7 @@ function base(over: Partial<Parameters<typeof handleLinkCommand>[0]> = {}) {
       chatId: ME,
       userId: ME,
       isGroup: false,
+      isOwnerDm: true,
       secret: SECRET,
       baseUrl: 'https://gerar.example.com',
       fetch: f,
@@ -102,6 +103,17 @@ describe('/link de GerarAI', () => {
       expect(calls).toHaveLength(0);
       expect(r.reply).toContain('chat privado');
       expect(r.deleteOriginal).toBe(true);
+    }
+  });
+
+  it('solo el dueño: cualquier otro (o sin dato) no firma ni llama a la red', async () => {
+    for (const isOwnerDm of [false, undefined as unknown as boolean]) {
+      const { calls, input } = base({ isOwnerDm });
+      const r = await handleLinkCommand(input);
+      expect(calls).toHaveLength(0);
+      expect(r.reply).toContain('dueño');
+      expect(r.deleteOriginal).toBe(true);
+      expect(r.reply).not.toContain(CODE);
     }
   });
 

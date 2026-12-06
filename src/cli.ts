@@ -4905,6 +4905,7 @@ async function serveCommand(control?: ControlStartup): Promise<number> {
       chatId: inbound.chatId,
       userId: inbound.userId,
       isGroup: inbound.isGroup,
+      isOwnerDm: isOwnerDm(inbound, vigilanteOwnerId),
       secret: await vaultGet('gerarai:link-secret'),
       baseUrl: await vaultGet('gerarai:url'),
       fetch: (url, init) => fetch(url, init),

@@ -84,6 +84,8 @@ export type LinkFetch = (
 ) => Promise<{ status: number }>;
 
 export interface LinkCommandInput {
+  /** El dueño en su DM (vigilante:ownerUserId). Obligatorio: sin él no se firma nada. */
+  isOwnerDm: boolean;
   /** Texto tras `/link`. */
   args: string;
   chatId: string;
@@ -104,6 +106,14 @@ export interface LinkCommandResult {
 }
 
 export async function handleLinkCommand(input: LinkCommandInput): Promise<LinkCommandResult> {
+  if (input.isOwnerDm !== true) {
+    // Con varios usuarios permitidos, solo el dueño puede vincular su chat: cualquier
+    // otro generaría una prueba firmada por Asistenta para su propio DM.
+    return {
+      reply: 'Solo el dueño de Asistenta puede vincular alertas de GerarAI.',
+      deleteOriginal: true,
+    };
+  }
   if (input.isGroup || input.chatId !== input.userId) {
     return {
       reply:
