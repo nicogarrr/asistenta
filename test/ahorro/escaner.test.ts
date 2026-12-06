@@ -33,14 +33,18 @@ const other: MailMessage = {
 };
 
 /** Lector de mentira: guarda las llamadas y solo sabe leer. */
-function source(all: MailMessage[], fail = false): MailSource & { calls: Array<number | null> } {
+function source(
+  all: MailMessage[],
+  fail = false,
+  ignoreSince = false,
+): MailSource & { calls: Array<number | null> } {
   const calls: Array<number | null> = [];
   return {
     calls,
     async fetchSince(since) {
       calls.push(since);
       if (fail) throw new Error('imap caído');
-      return all.filter((m) => since === null || m.at >= since);
+      return all.filter((m) => ignoreSince || since === null || m.at >= since);
     },
   };
 }
@@ -70,9 +74,9 @@ describe('escáner de correo (solo lectura)', () => {
   it('después de sembrar, una suscripción nueva se devuelve como nueva una sola vez', async () => {
     await scanMail(db, source([rec(0), rec(1), rec(2)]), NOW);
     const hbo = [rec(0, 'HBO <a@hbo.com>', '8,99'), rec(1, 'HBO <a@hbo.com>', '8,99')];
-    const r2 = await scanMail(db, source([...hbo]), NOW + DAY);
+    const r2 = await scanMail(db, source([...hbo], false, true), NOW + DAY);
     expect(r2.nuevas.map((s) => s.merchant)).toEqual(['hbo.com']);
-    const r3 = await scanMail(db, source([...hbo]), NOW + 2 * DAY);
+    const r3 = await scanMail(db, source([...hbo], false, true), NOW + 2 * DAY);
     expect(r3.nuevas).toEqual([]);
     expect(r3.newSignals).toBe(0);
   });

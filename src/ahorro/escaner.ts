@@ -1,0 +1,91 @@
+/**
+ * Ahorro, pieza 3: escáner de correo de SOLO LECTURA.
+ *
+ * Recibe un lector inyectable (`MailSource`, una sola operación: leer mensajes desde una
+ * fecha), pasa cada correo por `detectSignal`, guarda las señales en el registro y devuelve
+ * las suscripciones que han aparecido desde la pasada anterior. No envía, mueve, borra ni
+ * marca nada en el correo, y no cancela ni propone nada: proponer es de otra pieza.
+ *
+ * - La primera pasada solo siembra el historial (marca de siembra): lo anterior no se avisa.
+ * - Si el lector falla, la marca de la última pasada no se mueve y no se siembra: nada se pierde.
+ *   El error que se devuelve es fijo: el del lector puede llevar datos de la cuenta.
+ * - Se vuelve a leer desde un día antes de la última pasada; el registro es idempotente por
+ *   `msgId`, así que el solape no duplica.
+ */
+
+import type { DatabaseSync } from 'node:sqlite';
+import type { MailMessage } from '../mail/types.js';
+import { detectSignal, type Signal } from './detector.js';
+import {
+  baselineAt,
+  initAhorroStore,
+  listSubscriptions,
+  markBaseline,
+  saveSignals,
+  type TrackedSubscription,
+} from './registro.js';
+
+export interface MailSource {
+  /** Mensajes con fecha >= `since` (todos si es null). Solo lectura. */
+  fetchSince(since: number | null): Promise<MailMessage[]>;
+}
+
+export interface ScanResult {
+  ok: boolean;
+  seeded: boolean;
+  scanned: number;
+  newSignals: number;
+  /** Suscripciones que no existían antes de esta pasada (vacío al sembrar). */
+  nuevas: TrackedSubscription[];
+  error?: string;
+}
+
+export const MAX_SCAN_MESSAGES = 2000;
+const OVERLAP_MS = 86_400_000;
+const LAST_SCAN_KEY = 'ahorro_last_scan_at';
+
+function lastScanAt(db: DatabaseSync): number | null {
+  const row = db.prepare('SELECT value FROM ahorro_settings WHERE key = ?').get(LAST_SCAN_KEY) as
+    | { value: string }
+    | undefined;
+  const n = Number(row?.value);
+  return row && Number.isFinite(n) ? n : null;
+}
+
+function setLastScan(db: DatabaseSync, now: number): void {
+  db.prepare('INSERT OR REPLACE INTO ahorro_settings (key, value) VALUES (?, ?)').run(
+    LAST_SCAN_KEY,
+    String(now),
+  );
+}
+
+export async function scanMail(
+  db: DatabaseSync,
+  source: MailSource,
+  now = Date.now(),
+): Promise<ScanResult> {
+  initAhorroStore(db);
+  const seeding = baselineAt(db) === null;
+  const last = lastScanAt(db);
+  const since = seeding || last === null ? null : last - OVERLAP_MS;
+  let messages: MailMessage[];
+  try {
+    messages = (await source.fetchSince(since)).slice(0, MAX_SCAN_MESSAGES);
+  } catch {
+    return {
+      ok: false,
+      seeded: false,
+      scanned: 0,
+      newSignals: 0,
+      nuevas: [],
+      error: 'no se pudo leer el correo',
+    };
+  }
+  const before = new Set(listSubscriptions(db).map((s) => s.merchant));
+  const signals = messages.map(detectSignal).filter((s): s is Signal => s !== null);
+  const newSignals = saveSignals(db, signals, now);
+  setLastScan(db, now);
+  if (seeding) markBaseline(db, now);
+  const nuevas = seeding ? [] : listSubscriptions(db).filter((s) => !before.has(s.merchant));
+  return { ok: true, seeded: seeding, scanned: messages.length, newSignals, nuevas };
+}
