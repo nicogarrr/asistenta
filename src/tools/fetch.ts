@@ -156,6 +156,10 @@ export function isFetchable(url: string): boolean {
   // Hostname evasion forms: decimal/octal/hex IPv4, trailing dots, mapped IPv6.
   // Best-effort lexical check (DNS rebinding is out of scope for a lexical gate).
   const numeric = host.replace(/^\[(.*)\]$/, '$1');
+  // Un literal IP (v4 o v6) se juzga con la misma tabla que usa la fase de DNS: las formas
+  // IPv6 que alcanzan una IPv4 privada (::, ::ffff:7f00:1, ::7f00:1, 64:ff9b::7f00:1, 2002:…)
+  // no empiezan por «127.» ni por «fc», y el filtro léxico las dejaba pasar.
+  if (isIP(numeric) !== 0 && !isPublicIp(numeric)) return false;
   return !(
     host === 'localhost' ||
     host === '::1' ||
