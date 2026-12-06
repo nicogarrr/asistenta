@@ -22,6 +22,8 @@ describe('classifyChallenge: el host decide, no la subcadena', () => {
     'https://ipv6.google.com/sorry/index',
     'https://consent.google.com/sorry/index',
     'https://www.google.co.uk/sorry/index?continue=x',
+    'https://www.google.com.mx/sorry/index',
+    'https://www.google.de/sorry/index',
   ])('subdominios reales de Google: %s', (url) => {
     expect(classifyChallenge(sig({ url }))).toBe('recaptcha');
   });
@@ -42,6 +44,10 @@ describe('classifyChallenge: el host decide, no la subcadena', () => {
     'https://evil.example/google.com/sorry/',
     'https://notgoogle.com/sorry/x',
     'https://www.google.com/sorrynot',
+    'https://google.com.evil.example/sorry/x',
+    'https://www.google.com.evil.example/sorry/x',
+    'https://sites.google.com/sorry/index',
+    'https://google.evil/sorry/x',
   ])('%s no lo es', (url) => {
     expect(classifyChallenge(sig({ url }))).toBeNull();
   });
