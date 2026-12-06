@@ -53,7 +53,40 @@ export function extractSignupCode(subject: string, text: string): CodeFound {
 }
 
 /** «wallapop» de wallapop.es: lo que suele salir en el remitente de esa web. */
-const brand = (domain: string): string => domain.split('.').slice(-2, -1)[0] ?? domain;
+// Segundo nivel que acompaña a un TLD de dos letras (amazon.co.uk, bbc.co.uk, foo.com.mx).
+const SECOND_LEVEL = new Set([
+  'co',
+  'com',
+  'org',
+  'net',
+  'gov',
+  'gob',
+  'edu',
+  'ac',
+  'or',
+  'ne',
+  'go',
+]);
+export const brand = (domain: string): string => {
+  const parts = domain.split('.');
+  const tld = parts[parts.length - 1] ?? '';
+  const sld = parts[parts.length - 2] ?? '';
+  // Sin esto «amazon.co.uk» daba la marca «co» y cualquier remitente con «co» valía.
+  if (parts.length >= 3 && tld.length === 2 && SECOND_LEVEL.has(sld))
+    return parts[parts.length - 3] ?? domain;
+  return parts.length >= 2 ? sld : domain;
+};
+
+/** ¿El remitente es de esa web? Una marca corta («x» de x.com) exige el dominio entero. */
+export const senderMatches = (from: string, domain: string): boolean => {
+  const f = from.toLowerCase();
+  const b = brand(domain);
+  if (b.length >= 3) return f.includes(b);
+  // Con límite de dirección: «x.com» no encaja en «xbox.com».
+  return new RegExp(
+    `(?:^|[@.\\s<"'])${domain.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![a-z0-9-])`,
+  ).test(f);
+};
 
 export async function findSignupCode(
   site: string,
@@ -85,7 +118,7 @@ export async function findSignupCode(
   if (!found)
     return 'No puedo leer tu correo ahora (no está configurado o no responde): pídele al dueño el código.';
   const mails = found
-    .filter((m) => m.at >= approvedAt - 2 * 60_000 && m.from.toLowerCase().includes(b))
+    .filter((m) => m.at >= approvedAt - 2 * 60_000 && senderMatches(m.from, domain))
     .sort((x, y) => y.at - x.at);
   let link = false;
   for (const m of mails) {
