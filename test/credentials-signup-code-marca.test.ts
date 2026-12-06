@@ -64,12 +64,15 @@ describe('findSignupCode con dominio de dos niveles', () => {
           subject: 'Código de verificación',
           at: Date.now(),
           text: 'Tu código de verificación es 111222',
+          // DKIM válido de Google: lo rechaza el filtro de dominio, no la falta de firma.
+          auth: ['mx.google.com; dkim=pass header.i=@accounts.google.com'],
         },
         {
           from: 'Amazon <no-reply@amazon.co.uk>',
           subject: 'Verifica',
           at: Date.now(),
           text: 'Tu código es 482913',
+          auth: ['mx.google.com; dkim=pass header.i=@amazon.co.uk'],
         },
       ],
       v,
@@ -90,6 +93,7 @@ describe('findSignupCode con dominio de dos niveles', () => {
           subject: 'Código',
           at: Date.now(),
           text: 'código 111222',
+          auth: ['mx.google.com; dkim=pass header.i=@accounts.google.com'],
         },
       ],
       v,

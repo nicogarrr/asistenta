@@ -1,3 +1,4 @@
+import { dkimPassFor, emailChannelConfig } from '../channels/email.js';
 import { loadReadMailAccount } from '../mail/idle.js';
 import { readReplyThread, searchInbox } from '../mail/reader.js';
 import { pendingOf } from './signup.js';
@@ -16,6 +17,8 @@ export interface CodeMail {
   subject: string;
   at: number;
   text: string;
+  /** Authentication-Results en crudo y en orden (la primera la puso nuestro servidor). */
+  auth: string[];
 }
 /** Correos de `from` desde `since`, o null si no hay correo configurado. */
 export type MailSearch = (query: { from: string; since: number }) => Promise<CodeMail[] | null>;
@@ -27,7 +30,14 @@ export const realSignupMail: MailSearch = async (q) => {
   const out: CodeMail[] = [];
   for (const row of await searchInbox(account, q, 5)) {
     const m = await readReplyThread(account, row.ref).catch(() => null);
-    if (m) out.push({ from: row.from, subject: row.subject, at: row.at, text: m.text });
+    if (m)
+      out.push({
+        from: row.from,
+        subject: row.subject,
+        at: row.at,
+        text: m.text,
+        auth: m.authenticationResultsList,
+      });
   }
   return out;
 };
@@ -77,15 +87,40 @@ export const brand = (domain: string): string => {
   return parts.length >= 2 ? sld : domain;
 };
 
-/** ¿El remitente es de esa web? Una marca corta («x» de x.com) exige el dominio entero. */
+/**
+ * Dominios de envío conocidos: el alta es en la clave y el correo de verificación
+ * llega desde otro dominio del mismo servicio. Corta a propósito: solo los servicios
+ * que de verdad mandan desde un dominio distinto.
+ */
+const KNOWN_SENDERS: Record<string, readonly string[]> = {
+  'facebook.com': ['facebookmail.com'],
+  'paypal.es': ['paypal.com'],
+};
+
+/** Los hosts de las direcciones que trae un From, en minúsculas. */
+const hostsOf = (from: string): string[] =>
+  [...from.toLowerCase().matchAll(/[^\s,<>()"']+@([^\s,<>()"']+)/g)].map((m) => m[1] ?? '');
+
+const isHostOf = (host: string, domain: string): boolean =>
+  host === domain || host.endsWith(`.${domain}`);
+
+/** El host del remitente si el From trae exactamente UNA dirección; si trae más, null. */
+const senderHost = (from: string): string | null => {
+  const hosts = hostsOf(from);
+  return hosts.length === 1 ? (hosts[0] ?? null) : null;
+};
+
+/**
+ * ¿El remitente es de esa web? Un From con varias direcciones se rechaza entero (con que
+ * una casara bastaba: «attacker@evil.example, forged@paypal.com» pasaba por la segunda).
+ * El host de su única dirección tiene que ser el dominio del alta o un subdominio suyo
+ * (o uno de sus dominios de envío conocidos). «Contener la marca» aceptaba además
+ * x@evil-amazon.com, x@amazon.com.evil.example o x@notgoogle.com.
+ */
 export const senderMatches = (from: string, domain: string): boolean => {
-  const f = from.toLowerCase();
-  const b = brand(domain);
-  if (b.length >= 3) return f.includes(b);
-  // Con límite de dirección: «x.com» no encaja en «xbox.com».
-  return new RegExp(
-    `(?:^|[@.\\s<"'])${domain.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![a-z0-9-])`,
-  ).test(f);
+  const h = senderHost(from);
+  if (!h) return false;
+  return [domain, ...(KNOWN_SENDERS[domain] ?? [])].some((d) => isHostOf(h, d));
 };
 
 export async function findSignupCode(
@@ -117,8 +152,23 @@ export async function findSignupCode(
   const found = await search({ from: b, since: approvedAt - 2 * 60_000 }).catch(() => null);
   if (!found)
     return 'No puedo leer tu correo ahora (no está configurado o no responde): pídele al dueño el código.';
+  const authserv = emailChannelConfig().authserv;
   const mails = found
-    .filter((m) => m.at >= approvedAt - 2 * 60_000 && senderMatches(m.from, domain))
+    .filter((m) => {
+      if (m.at < approvedAt - 2 * 60_000) return false;
+      const host = senderHost(m.from);
+      // DKIM de nuestro servidor alineado con el host del remitente (que ya pasó el filtro
+      // de dominio): sin esa prueba, cualquiera puede escribir «de» amazon.com.
+      if (!host || !senderMatches(m.from, domain)) return false;
+      // Fail-closed: sin Authentication-Results no hay prueba de autenticación, no código.
+      const auth = m.auth ?? [];
+      if (auth.length === 0) return false;
+      return dkimPassFor(
+        auth.map((v) => ({ name: 'authentication-results', value: v })),
+        host,
+        authserv,
+      );
+    })
     .sort((x, y) => y.at - x.at);
   let link = false;
   for (const m of mails) {

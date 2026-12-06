@@ -30,13 +30,20 @@ async function approved() {
   await approveSignup('wallapop.es', ME.email, v);
   return v;
 }
-const mail = (over: Partial<CodeMail>): CodeMail => ({
-  from: 'no-reply@wallapop.es',
-  subject: 'Verifica tu cuenta',
-  at: Date.now(),
-  text: '',
-  ...over,
-});
+const mail = (over: Partial<CodeMail>): CodeMail => {
+  const from = over.from ?? 'no-reply@wallapop.es';
+  // DKIM válido del propio host del remitente por defecto: así lo que se prueba es la
+  // extracción del código, no la falta de firma. `over.auth` puede dar otro caso.
+  const host = /@([^\s,<>]+)/.exec(from)?.[1] ?? '';
+  return {
+    from,
+    subject: 'Verifica tu cuenta',
+    at: Date.now(),
+    text: '',
+    auth: host ? [`mx.google.com; dkim=pass header.i=@${host}`] : [],
+    ...over,
+  };
+};
 
 describe('extractSignupCode', () => {
   it('saca el código junto a «código» o en el asunto', () => {
@@ -113,6 +120,17 @@ describe('cuentas codigo_registro: el código del alta desde el correo', () => {
     expect(await findSignupCode('wallapop.es', async () => null, v)).toMatch(
       /pídele al dueño el código/,
     );
+  });
+
+  it('un correo sin Authentication-Results (o sin el campo) no da código (fail-closed)', async () => {
+    const v = await approved();
+    const r = await findSignupCode(
+      'wallapop.es',
+      async () => [mail({ text: 'Tu código es 482913.', auth: undefined as never })],
+      v,
+    );
+    expect(r).toMatch(/Todavía no ha llegado/);
+    expect(r).not.toMatch(/482913/);
   });
 
   it('la herramienta acepta la acción y usa el lector inyectado', async () => {

@@ -20,6 +20,7 @@ const mail = (over: Partial<CodeMail>): CodeMail => ({
   subject: 'Verifica tu cuenta',
   at: Date.now(),
   text: 'Tu código es 482913.',
+  auth: ['mx.google.com; dkim=pass header.i=@wallapop.es'],
   ...over,
 });
 

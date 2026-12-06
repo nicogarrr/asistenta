@@ -11,6 +11,7 @@ it('extracts exact RFC ids, unfolded references, auth only informative', () => {
   ).toEqual({
     messageId: '<a@example.test>',
     references: ['<b@example.test>', '<c@example.test>'],
+    authenticationResultsList: ['mx.google.com; dkim=pass'],
     authenticationResults: 'mx.google.com; dkim=pass',
   });
 });
