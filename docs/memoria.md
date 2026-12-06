@@ -32,3 +32,12 @@ Sigue el artículo «The components of agent memory» (Anthropic, nov. 2026): la
 ## Privacidad del diario (`episodios/`)
 
 Por defecto solo se apunta tu chat privado con Asistenta (y el panel). Lo que se dice en un grupo no va al diario. `PA_MEMORY_EPISODIOS_GRUPOS=1` incluye los grupos.
+
+## Memoria visible y editable en el panel
+
+La tarjeta **Memoria** del panel agrupa los recuerdos vigentes por tema (los sustituidos siguen en «Historial») y cada uno lleva dos botones:
+
+- **Editar**: corrige el texto. No reescribe: crea un recuerdo nuevo que sustituye al viejo (conserva tema, etiquetas y caducidad) y el viejo queda en «Historial». Se rechaza el texto vacío, de varias líneas, de más de 2000 caracteres o con pinta de contraseña o clave. Un recuerdo ya sustituido no se corrige otra vez (409).
+- **Olvidar**: borra ese recuerdo, previa confirmación.
+
+API (con el token del panel): `POST /api/memory/edit {id, text, scope?}` y `POST /api/memory/forget {id, scope?}`. Solo tocan los ámbitos que lee el panel para ese `scope` (por defecto el chat privado del dueño); un id de otro chat da 404.

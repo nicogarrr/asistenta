@@ -274,6 +274,73 @@ export function resumenMemoria(
   return { vigentes, sustituidas };
 }
 
+/** Recuerdos vigentes de un tema, con el id para olvidarlos o corregirlos. */
+export interface GrupoMemoria {
+  tema: string;
+  entradas: Array<{ id: string; texto: string; meta: string }>;
+}
+
+/**
+ * Los recuerdos vigentes (no sustituidos) agrupados por tema, en orden alfabético sin
+ * tildes y con «Sin tema» al final; dentro del tema, lo más reciente primero. Solo
+ * entran los que traen id (sin él no se podrían olvidar ni corregir).
+ */
+export function agruparMemoria(datos: unknown): GrupoMemoria[] {
+  let lista: unknown = datos;
+  if (lista && typeof lista === 'object' && !Array.isArray(lista)) {
+    const registro = lista as Record<string, unknown>;
+    lista = Array.isArray(registro.entries) ? registro.entries : registro.items;
+  }
+  if (!Array.isArray(lista)) return [];
+  const SIN_TEMA = 'Sin tema';
+  const porTema = new Map<
+    string,
+    Array<{ id: string; texto: string; meta: string; fecha: string }>
+  >();
+  for (const item of lista) {
+    if (!item || typeof item !== 'object') continue;
+    const e = item as Record<string, unknown>;
+    if (typeof e.supersededBy === 'string' && e.supersededBy) continue;
+    if (typeof e.id !== 'string' || !e.id || typeof e.text !== 'string' || !e.text) continue;
+    const fecha = typeof e.date === 'string' ? e.date : '';
+    const partes: string[] = [];
+    if (/^\d{4}-\d{2}-\d{2}$/.test(fecha)) {
+      const [a, m, d] = fecha.split('-');
+      partes.push(`${d}/${m}/${a}`);
+    }
+    if (Array.isArray(e.tags) && e.tags.length) {
+      partes.push(
+        e.tags
+          .filter((t) => typeof t === 'string' && t)
+          .map((t) => `#${t}`)
+          .join(' '),
+      );
+    }
+    const tema = typeof e.tema === 'string' && e.tema.trim() ? e.tema.trim() : SIN_TEMA;
+    const fila = porTema.get(tema) ?? [];
+    fila.push({ id: e.id, texto: e.text, meta: partes.filter(Boolean).join(' · '), fecha });
+    porTema.set(tema, fila);
+  }
+  const clave = (t: string): string =>
+    t
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .toLowerCase();
+  return [...porTema.entries()]
+    .sort(([a], [b]) => {
+      if (a === SIN_TEMA) return b === SIN_TEMA ? 0 : 1;
+      if (b === SIN_TEMA) return -1;
+      return clave(a) < clave(b) ? -1 : clave(a) > clave(b) ? 1 : 0;
+    })
+    .map(([tema, filas]) => ({
+      tema,
+      entradas: filas
+        .map((f, i) => ({ f, i }))
+        .sort((x, y) => (x.f.fecha < y.f.fecha ? 1 : x.f.fecha > y.f.fecha ? -1 : x.i - y.i))
+        .map(({ f }) => ({ id: f.id, texto: f.texto, meta: f.meta })),
+    }));
+}
+
 /** «2 de 3 pasos hechos», o '' si no hay plan. */
 export function progresoPlan(plan: unknown): string {
   if (!Array.isArray(plan) || plan.length === 0) return '';
