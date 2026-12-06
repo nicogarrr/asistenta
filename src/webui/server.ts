@@ -60,6 +60,12 @@ export interface WebUiDeps {
   routines?(): unknown | Promise<unknown>;
   /** Tablero de tareas de la semana del dueño (solo lectura). Si falta o devuelve null, 503. */
   tareas?(): unknown | Promise<unknown>;
+  /** Actividad del agente (llamadas a herramientas, solo lectura). Filtros: tool, verdict (allow|deny), limit. Si falta, 503. */
+  actividad?(q: {
+    tool?: string;
+    verdict?: 'allow' | 'deny';
+    limit?: number;
+  }): unknown | Promise<unknown>;
   /** Paquetes en camino según los correos de envío (solo lectura). Si falta o devuelve null, 503. */
   repartos?(): unknown | Promise<unknown>;
   /** Tarjeta «Páginas»: páginas vivas y salidas de rutinas (paginas-vivas.ts). Si falta, 503. */
@@ -275,6 +281,7 @@ type ApiRoute =
   | { method: 'GET'; kind: 'goals' }
   | { method: 'GET'; kind: 'routines' }
   | { method: 'GET'; kind: 'tareas' }
+  | { method: 'GET'; kind: 'actividad' }
   | { method: 'GET'; kind: 'repartos' }
   | { method: 'GET'; kind: 'paginas' }
   | { method: 'GET'; kind: 'pagina'; id: string }
@@ -422,6 +429,8 @@ function matchApiRoute(pathname: string): ApiRoute | null {
       return { method: 'GET', kind: 'goals' };
     case '/api/routines':
       return { method: 'GET', kind: 'routines' };
+    case '/api/actividad':
+      return { method: 'GET', kind: 'actividad' };
     case '/api/tareas':
       return { method: 'GET', kind: 'tareas' };
     case '/api/repartos':
@@ -542,6 +551,27 @@ async function respondApi(
         if (payload === null || payload === undefined)
           throw new HttpError(503, 'Rutinas aún no disponibles');
         break;
+      case 'actividad': {
+        if (!deps.actividad) throw new HttpError(503, 'Actividad aún no disponible');
+        const verdict = queryParam(url, 'verdict');
+        if (verdict !== undefined && verdict !== 'allow' && verdict !== 'deny') {
+          throw new HttpError(400, 'verdict debe ser allow o deny');
+        }
+        const tool = queryParam(url, 'tool');
+        if (tool !== undefined && !/^[\w.:-]{1,64}$/.test(tool)) {
+          throw new HttpError(400, 'tool no válida');
+        }
+        const limitRaw = queryParam(url, 'limit');
+        if (limitRaw !== undefined && !/^\d{1,3}$/.test(limitRaw)) {
+          throw new HttpError(400, 'limit no válido');
+        }
+        payload = await deps.actividad({
+          ...(tool ? { tool } : {}),
+          ...(verdict ? { verdict } : {}),
+          ...(limitRaw ? { limit: Number(limitRaw) } : {}),
+        });
+        break;
+      }
       case 'tareas':
         payload = deps.tareas ? await deps.tareas() : null;
         if (payload === null || payload === undefined)

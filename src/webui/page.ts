@@ -697,6 +697,20 @@ export function renderPage(): string {
         </div>
       </article>
 
+      <article class="tarjeta" aria-labelledby="titulo-actividad">
+        <header class="tarjeta-cabecera">
+          <h2 id="titulo-actividad">Actividad</h2>
+          <label class="buscador" for="filtro-actividad">
+            <span>Mostrar</span>
+            <select id="filtro-actividad"><option value="">Todo</option><option value="deny">Solo lo frenado</option></select>
+          </label>
+          <button class="mini" type="button" data-refrescar="actividad" aria-label="Refrescar Actividad">Refrescar</button>
+        </header>
+        <div id="panel-actividad" class="tarjeta-cuerpo">
+          <p class="muted">Cargando…</p>
+        </div>
+      </article>
+
       <article class="tarjeta" aria-labelledby="titulo-auditoria">
         <header class="tarjeta-cabecera">
           <h2 id="titulo-auditoria">Auditoría</h2>
@@ -2421,6 +2435,50 @@ ${renderMiniAppScript()}
         return true;
       }
 
+      var consultaActividad = 0;
+      async function cargarActividad() {
+        var contenedor = document.getElementById('panel-actividad');
+        var filtro = document.getElementById('filtro-actividad').value;
+        var esta = ++consultaActividad;
+        pintarCarga(contenedor);
+        try {
+          var datos = await pedir('/api/actividad' + (filtro === 'deny' ? '?verdict=deny' : ''));
+          if (esta !== consultaActividad) return true;
+          contenedor.replaceChildren();
+          if (!datos || typeof datos !== 'object') throw new Error('Respuesta de actividad inválida');
+          if (datos.ok === false) {
+            contenedor.appendChild(nodo('p', 'error', 'El registro de llamadas no es fiable: ' + datos.error));
+            finCarga(contenedor, false);
+            return false;
+          }
+          if (!Array.isArray(datos.llamadas)) throw new Error('Respuesta de actividad inválida');
+          contenedor.appendChild(nodo('p', 'muted',
+            'Últimas 24 h: ' + datos.ultimas24h.total + ' llamadas, ' + datos.ultimas24h.denegadas + ' frenadas, ' + datos.ultimas24h.fallos + ' con fallo. Total del registro: ' + datos.total + '. Solo lectura.'));
+          if (!datos.llamadas.length) {
+            contenedor.appendChild(nodo('p', 'muted', filtro === 'deny' ? 'Nada frenado todavía.' : 'Aún no hay actividad registrada.'));
+          } else {
+            var lista = nodo('ul', 'tareas');
+            datos.llamadas.forEach(function (l) {
+              var fila = nodo('li');
+              var cuando = new Date(l.ts);
+              var hora = isNaN(cuando.getTime()) ? l.ts : cuando.toLocaleString();
+              fila.appendChild(nodo('span', null, hora + ' · ' + l.herramienta + (l.ms !== undefined ? ' (' + l.ms + ' ms)' : '') + (l.motivo ? ' · ' + l.motivo : '')));
+              fila.appendChild(insignia(l.veredicto === 'denegada' ? 'mal' : (l.fallo ? 'mal' : 'ok'), l.veredicto === 'denegada' ? 'frenada' : (l.fallo ? 'falló' : 'hecha')));
+              lista.appendChild(fila);
+            });
+            contenedor.appendChild(lista);
+            if (datos.coinciden > datos.llamadas.length) {
+              contenedor.appendChild(nodo('p', 'muted', 'Se enseñan las ' + datos.llamadas.length + ' más recientes de ' + datos.coinciden + '.'));
+            }
+          }
+          finCarga(contenedor, true);
+        } catch (error) {
+          if (esta !== consultaActividad) return true;
+          pintarError(contenedor, error, cargarActividad); return false;
+        }
+        return true;
+      }
+
       async function cargarAuditoria() {
         var contenedor = document.getElementById('panel-auditoria');
         pintarCarga(contenedor);
@@ -2851,6 +2909,7 @@ ${renderMiniAppScript()}
         sesiones: cargarSesiones,
         memoria: cargarMemoria,
         mapa: cargarMapa,
+        actividad: cargarActividad,
         auditoria: cargarAuditoria,
         aprobaciones: cargarAprobaciones
       };
@@ -2872,6 +2931,7 @@ ${renderMiniAppScript()}
           cargarMemoria(),
           cargarMapa(),
           cargarAmbitos(),
+          cargarActividad(),
           cargarAuditoria(),
           cargarAprobaciones(),
           cargarRepartos(),
@@ -2923,6 +2983,8 @@ ${renderMiniAppScript()}
         cargarMemoria();
         cargarMapa();
       });
+
+      document.getElementById('filtro-actividad').addEventListener('change', cargarActividad);
 
       // Buscar en el mapa no vuelve a pedir nada: resalta lo que ya está dibujado.
       document.getElementById('buscar-mapa').addEventListener('input', filtrarMapa);
