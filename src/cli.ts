@@ -226,7 +226,7 @@ import { evictIdleThreads as evictThreads } from './daemon/thread-evict.js';
 import { TurnAck, TurnSetbacks } from './daemon/turn-ack.js';
 import { parseVerdict, TurnWatchdog, turnWatchdogScan } from './daemon/turn-watchdog.js';
 import { pideVoz } from './daemon/voice-ask.js';
-import { voiceUtteranceTurn } from './daemon/voice-turn.js';
+import { voiceSideInbound, voiceUtteranceTurn } from './daemon/voice-turn.js';
 import { applyConfiguredTimeZone, localDay, localTimeZone, wallHourMinute } from './datecontext.js';
 import { Store } from './db.js';
 import { announceDropped, DROPPED_NOTICE_EVERY_MS } from './dropped-notice.js';
@@ -11093,6 +11093,14 @@ async function serveCommand(control?: ControlStartup): Promise<number> {
         log.info('voz no enrolada rechazada en la conversación', { total: speakerRejected });
       },
       transcriber: (samples) => defaultTranscriber(samples),
+      // Hablar mientras piensa: corrige el turno en curso (como /steer) o, con una
+      // orden exacta de parar, lo aborta (como /stop). Nada en marcha: se descarta.
+      onSteer: (heard): boolean => {
+        const side = voiceSideInbound(telegram.account, chat, heard);
+        return steerChat(threads.values(), side.chatKey, side.text).sent > 0;
+      },
+      onStop: (): Promise<void> =>
+        cmdStop(voiceSideInbound(telegram.account, chat, '/stop').inbound),
       onUtterance: (heard): Promise<void> =>
         voiceUtteranceTurn(chat, heard, {
           account: telegram.account,

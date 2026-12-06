@@ -53,6 +53,16 @@ export interface ConversationOptions {
   onUtterance: (text: string) => Promise<void>;
   onClose: (reason: CloseReason, detail?: string) => void;
   /**
+   * Speech while the agent is still thinking (state 'respondiendo', not yet talking).
+   * Without it that audio is dropped, as before. With it the same VAD and filters
+   * (speaker gate, noise, self-echo) segment the phrase, and what is said goes here
+   * to correct the running turn. Returns true when a turn took it; false means
+   * nothing was running and the phrase is dropped (never queued as a new request).
+   */
+  onSteer?: (text: string) => boolean | Promise<boolean>;
+  /** An explicit stop phrase ("para", "cancela") while thinking: abort the running turn. */
+  onStop?: () => void | Promise<void>;
+  /**
    * Interrupt the agent while it talks. Default `true`: the echo-safe
    * 'altavoces' mode, which measures the room echo before accepting a voice.
    * `false` disables it. Passing a level keeps the old explicit API.
@@ -206,6 +216,28 @@ export function isClosingPhrase(text: string): boolean {
   return CLOSERS.has(n);
 }
 
+const STOP_THINKING = new Set([
+  'para',
+  'para ya',
+  'para eso',
+  'detente',
+  'alto',
+  'stop',
+  'cancela',
+  'cancelalo',
+  'cancela eso',
+  'olvidalo',
+  'deja eso',
+  'espera',
+  'espera un momento',
+]);
+
+/** Exact stop phrases while the agent is thinking. "Para" inside a sentence is a correction, not a stop. */
+export function isStopThinkingPhrase(text: string): boolean {
+  const n = normaliseSpeech(text).replace(/^(vale |bueno |ok |asistenta |por favor )+/, '');
+  return STOP_THINKING.has(n);
+}
+
 /** True for transcripts that carry no request: empty, filler or a known whisper hallucination. */
 export function isNoise(text: string): boolean {
   const n = normaliseSpeech(text);
@@ -237,11 +269,15 @@ export class ConversationSession {
       | 'bargeVadTimeoutMs'
       | 'speakerGate'
       | 'onSpeakerRejected'
+      | 'onSteer'
+      | 'onStop'
     >
   >;
   #transcriber: ConversationOptions['transcriber'];
   #onUtterance: ConversationOptions['onUtterance'];
   #onClose: ConversationOptions['onClose'];
+  #onSteer: ConversationOptions['onSteer'];
+  #onStop: ConversationOptions['onStop'];
 
   #state: ConversationState = 'escuchando';
   /** Audio clock: samples of listening time since the session (or the last answer) began. */
@@ -339,6 +375,8 @@ export class ConversationSession {
     this.#transcriber = opts.transcriber;
     this.#onUtterance = opts.onUtterance;
     this.#onClose = opts.onClose;
+    this.#onSteer = opts.onSteer;
+    this.#onStop = opts.onStop;
     this.#speakerGate = opts.speakerGate;
     this.#onSpeakerRejected = opts.onSpeakerRejected;
   }
@@ -427,7 +465,8 @@ export class ConversationSession {
       this.#feedWhileSpeaking(pcm);
       return;
     }
-    if (this.#state !== 'escuchando' || pcm.length === 0) return;
+    const thinking = this.#state === 'respondiendo' && this.#onSteer !== undefined;
+    if ((this.#state !== 'escuchando' && !thinking) || pcm.length === 0) return;
     if (this.#skipSamples > 0) {
       this.#skipSamples = Math.max(0, this.#skipSamples - pcm.length);
       return;
@@ -435,8 +474,8 @@ export class ConversationSession {
     // Every listened sample counts, voiced or not: only a REAL turn resets the clock
     // (see #resumeListening), so a room that keeps making noise cannot hold the
     // microphone open by feeding whisper discarded transcripts.
-    this.#idleSamples += pcm.length;
-    if (this.#idleSamples >= msToSamples(this.#o.idleMs)) {
+    if (!thinking) this.#idleSamples += pcm.length;
+    if (!thinking && this.#idleSamples >= msToSamples(this.#o.idleMs)) {
       this.close('inactividad');
       return;
     }
@@ -470,7 +509,7 @@ export class ConversationSession {
     }
     const ended = this.#silentSamples >= msToSamples(this.#o.endSilenceMs);
     const tooLong = this.#speechSamples >= msToSamples(this.#o.maxUtteranceMs);
-    if (ended || tooLong) void this.#finishUtterance();
+    if (ended || tooLong) void (thinking ? this.#finishSteer() : this.#finishUtterance());
   }
 
   #pushPreRoll(pcm: Float32Array): void {
@@ -583,6 +622,75 @@ export class ConversationSession {
     // close() or /conversacion off during the transcription: the result is stale.
     if (generation !== this.#generation) return;
     await this.#handleText(text, generation);
+  }
+
+  /**
+   * A phrase spoken while the agent thinks. Same gates as a normal utterance (click
+   * length, one whisper at a time, enrolled voice), but it never changes the state:
+   * the running turn keeps owning it. Stop phrase aborts; anything else steers.
+   */
+  async #finishSteer(): Promise<void> {
+    const generation = this.#generation;
+    const turn = this.#turnSeq;
+    const voiced = this.#voicedSamples;
+    const joined = new Float32Array(this.#speechSamples);
+    let at = 0;
+    for (const part of this.#speech) {
+      joined.set(part, at);
+      at += part.length;
+    }
+    this.#resetUtterance();
+    if (voiced < msToSamples(this.#o.minVoicedMs)) return;
+    if (this.#transcribing || this.#gating) return;
+    const stale = (): boolean =>
+      generation !== this.#generation || turn !== this.#turnSeq || this.#state === 'cerrada';
+    if (this.#speakerGate) {
+      this.#gating = true;
+      let allowed = false;
+      try {
+        allowed = await this.#speakerGate(joined);
+      } catch (err) {
+        log.warn('voice speaker check failed', { err });
+      } finally {
+        this.#gating = false;
+      }
+      if (stale()) return;
+      if (!allowed) {
+        this.#onSpeakerRejected?.();
+        return;
+      }
+    }
+    let text: string;
+    try {
+      this.#transcribing = true;
+      const pending = this.#transcriber(joined);
+      void pending.then(
+        () => {
+          this.#transcribing = false;
+        },
+        () => {
+          this.#transcribing = false;
+        },
+      );
+      text = (await this.#withTimeout(pending)).trim();
+    } catch (err) {
+      // A failed side phrase never counts toward closing the session.
+      this.#lastError = this.#noteError(err);
+      return;
+    }
+    if (stale() || this.#state !== 'respondiendo') return;
+    if (isNoise(text) || this.#isSelfEcho(text)) return;
+    try {
+      if (isStopThinkingPhrase(text)) {
+        await this.#onStop?.();
+        return;
+      }
+      if (isClosingPhrase(text)) return;
+      const taken = await this.#onSteer?.(text);
+      if (taken) this.#lastHeard = text;
+    } catch (err) {
+      this.#lastError = this.#noteError(err);
+    }
   }
 
   /**
@@ -706,6 +814,11 @@ export class ConversationSession {
     if (this.#state === 'hablando' && turn === this.#turnSeq) {
       this.#state = returnTo;
       if (fromListening) this.#resumeListening();
+      else if (this.#onSteer) {
+        // Back to thinking after speaking: drop the room echo tail and any half phrase.
+        this.#resetUtterance();
+        this.#skipSamples = msToSamples(this.#o.tailMs);
+      }
     }
     return 'fin';
   }
