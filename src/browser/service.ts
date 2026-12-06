@@ -116,14 +116,15 @@ function lowerHost(raw: string): string {
 const isHostOrSub = (host: string, base: string): boolean =>
   host === base || host.endsWith(`.${base}`);
 
+// google.<tld> with a real TLD shape (com, es, co.uk, com.mx), any subdomain except sites.google.*
+// (user-made pages, which can sit on any path).
+const GOOGLE_HOST = /^(?!sites\.)(?:[a-z0-9-]+\.)*google\.(?:[a-z]{2,3}|(?:com|co)\.[a-z]{2})$/i;
+
 /** Google's "unusual traffic" wall: google.<tld>/sorry/..., judged by host and path, not by substring. */
 function isGoogleSorry(raw: string): boolean {
   try {
     const u = new URL(raw);
-    return (
-      /^(?:[a-z0-9-]+\.)*google\.[a-z.]+$/i.test(u.hostname.replace(/\.$/, '')) &&
-      /^\/sorry\//.test(u.pathname)
-    );
+    return GOOGLE_HOST.test(u.hostname.replace(/\.$/, '')) && /^\/sorry\//.test(u.pathname);
   } catch {
     return false;
   }
