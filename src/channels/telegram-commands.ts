@@ -123,7 +123,7 @@ export const TELEGRAM_COMMANDS = [
   },
   {
     command: 'deshacer',
-    description: 'Reponer el último fichero escrito',
+    description: 'Reponer ficheros escritos (lista, turno, N)',
   },
   // El PC: cámara, grabaciones y avisos de pantalla.
   {

@@ -176,7 +176,7 @@ export const HELP_SECTIONS: HelpSection[] = [
         description: 'tus notas de voz suenan solas al llegar',
       },
       { command: 'spotify', args: '[conectar]', description: 'tu Spotify; o «pon …»' },
-      { command: 'deshacer', description: 'repone el último fichero que escribí' },
+      { command: 'deshacer', description: 'repone lo que escribí (lista, turno, N)' },
     ],
   },
   {

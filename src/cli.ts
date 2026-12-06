@@ -849,7 +849,7 @@ import {
   tvButtons,
   tvChatCommand,
 } from './tv/tv-chat-command.js';
-import { setUndoDir, undoLast } from './undo.js';
+import { setUndoDir, undoCommand, withCheckpoint } from './undo.js';
 import {
   archivarText,
   fijarText,
@@ -10022,7 +10022,7 @@ async function serveCommand(control?: ControlStartup): Promise<number> {
     return next;
   };
 
-  const runTurn = async (
+  const runTurnInner = async (
     thread: Thread,
     inbound: Inbound,
     text: string,
@@ -10980,6 +10980,10 @@ async function serveCommand(control?: ControlStartup): Promise<number> {
     }
   };
 
+  /** Cada turno es un punto de control: lo que `write` toque en él se puede deshacer junto (`/deshacer turno`). */
+  const runTurn: typeof runTurnInner = (thread, inbound, text, opts) =>
+    withCheckpoint(text, () => runTurnInner(thread, inbound, text, opts));
+
   // ---- wake word -----------------------------------------------------------
 
   /** Monotonic id so every wake turn is traceable in the log and in /topics. */
@@ -11710,7 +11714,7 @@ async function serveCommand(control?: ControlStartup): Promise<number> {
     { names: ['memory'], run: (inbound) => cmdMemory(inbound) },
     {
       names: ['deshacer', 'undo'],
-      run: (inbound) => say(inbound, undoLast(), { quote: true }).then(() => {}),
+      run: (inbound, args) => say(inbound, undoCommand(args), { quote: true }).then(() => {}),
     },
     { names: ['steer', 'corrige'], run: (inbound, args) => cmdSteer(inbound, args) },
     { names: ['btw', 'almargen'], run: (inbound, args) => cmdBtw(inbound, args) },
