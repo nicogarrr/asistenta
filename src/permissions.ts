@@ -2885,8 +2885,22 @@ const SHELL_INSTALL =
  * web. Nada de esto es «un shell de diagnóstico»: fuera de la ventana y, tras leer
  * contenido externo, pregunta aunque haya «Siempre» o control total. Solo endurece.
  */
+/**
+ * PowerShell quita las comillas y las tildes graves que PARTEN un token antes de
+ * ejecutarlo: r"m", d'el', Remove-Ite`m o i"ex" corren como rm, del, Remove-Item
+ * e iex, pero ninguna tabla las ve escritas así. Letra-comilla-letra en un
+ * comando es ofuscación de nombre: se trata como arriesgado y pregunta (un
+ * falso positivo, p. ej. echo it's, solo pregunta una vez de más).
+ */
+const SHELL_TOKEN_SPLIT = /[A-Za-z]["'`][A-Za-z]/;
+
 function isRiskyShell(command: string): boolean {
-  return DESTRUCTIVE.test(command) || SHELL_INSTALL.test(command) || SHELL_NO_WINDOW.test(command);
+  return (
+    SHELL_TOKEN_SPLIT.test(command) ||
+    DESTRUCTIVE.test(command) ||
+    SHELL_INSTALL.test(command) ||
+    SHELL_NO_WINDOW.test(command)
+  );
 }
 
 /** Primeras palabras de una orden que solo mira (PowerShell, cmd y Unix). */
