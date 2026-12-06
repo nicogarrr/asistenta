@@ -1,4 +1,4 @@
-import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -114,6 +114,26 @@ describe('/deshacer por turno', () => {
     expect(undoCommand('0')).toContain('1 a 30');
     expect(undoCommand('999')).toContain('1 a 30');
     expect(readFileSync(a, 'utf8')).toBe('v1');
+  });
+});
+
+describe('fichero borrado después de escribir', () => {
+  it('no se resucita: /deshacer se niega y el fichero sigue borrado', () => {
+    const a = join(work, 'a.txt');
+    writeFileSync(a, 'v0');
+    escribe(a, 'v1');
+    rmSync(a);
+    const r = undoCommand('');
+    expect(r).toContain('No toco');
+    expect(existsSync(a)).toBe(false);
+  });
+  it('en un turno, el borrado también para y no recrea nada', () => {
+    const a = join(work, 'a.txt');
+    writeFileSync(a, 'v0');
+    withCheckpoint('t', () => escribe(a, 'v1'));
+    rmSync(a);
+    expect(undoCommand('turno')).toContain('No toco');
+    expect(existsSync(a)).toBe(false);
   });
 });
 

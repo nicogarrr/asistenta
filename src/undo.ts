@@ -186,7 +186,10 @@ function undoOne(onlyCp?: string): Resultado {
   const now =
     existsSync(meta.path) && statSync(meta.path).isFile() ? readFileSync(meta.path) : null;
   const expected = meta.writtenSha;
-  const changed = expected === undefined ? true : now !== null && sha(now) !== expected;
+  // Borrado a mano después de `write`: reponerlo resucitaría algo que el usuario quitó.
+  const borrado = now === null && meta.existed;
+  const changed =
+    expected === undefined ? true : borrado || (now !== null && sha(now) !== expected);
   if (changed) {
     return {
       ...NO(
