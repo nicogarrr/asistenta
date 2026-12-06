@@ -136,7 +136,7 @@ describe('varias', () => {
 
   it('el esquema limita el número de pasos', () => {
     const b = build();
-    const params = b.tool.parameters as { properties: { pasos: { maxItems: number } } };
+    const params = b.tool.parameters as unknown as { properties: { pasos: { maxItems: number } } };
     expect(params.properties.pasos.maxItems).toBe(MULTI_MAX_STEPS);
   });
 });
