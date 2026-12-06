@@ -109,6 +109,9 @@ const BUTTON_COMMANDS: ReadonlyMap<string, ReadonlySet<string>> = new Map([
   // «🔕 No me lo recuerdes más» del aviso de un recordatorio por tema: quita ESA intención
   // (arg = su id). Solo borra un recordatorio suyo; el daemon exige dueño en privado.
   ['intenciones', new Set(['olvidar'])],
+  // «👍 Sporting» / «👎 Sporting» bajo «Tus temas» del resumen de la mañana (arg = la clave
+  // de 8 hex del tema): solo ajustan qué temas entran; el daemon exige dueño en privado.
+  ['noticias', new Set(['mas', 'menos'])],
 ]);
 const BUTTON_ARG = /^[A-Za-z0-9_-]{1,40}$/;
 

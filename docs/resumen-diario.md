@@ -30,3 +30,7 @@ El resumen incluye también tus **objetivos** activos (con el siguiente paso) y 
 ## Resumen en voz
 
 `PA_BRIEFING_VOZ=1` (apagado por defecto, solo en el PC con voz) manda además el resumen como nota de voz justo después del texto. La voz nunca retrasa el texto: tiene un tope de 20 s y, si falla, solo se pierde el audio.
+
+## «Tus temas» curados con 👍/👎
+
+Bajo el resumen, cada tema con noticias lleva «👍 Tema» y «👎 Tema». Un 👍 pone el tema por delante (siempre entra en el corte de 3 temas por resumen); dos 👎 lo dejan fuera hasta que le des un 👍 o digas «sígueme el tema de X». Los votos viven en `temas.json` (saldo por tema, de −3 a 3, guardado por una clave corta, no por el nombre). Solo el dueño en el chat privado: el botón equivale a `/noticias mas|menos <clave>`.
