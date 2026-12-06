@@ -15,6 +15,7 @@ import {
   winChordVirtualKeys,
 } from './keys.js';
 import { PsHost, PsHostLost, PsScriptError, recordPsLatency } from './ps-host.js';
+import { psString } from './ps-string.js';
 import {
   type ElementLookup,
   elementScript,
@@ -294,7 +295,7 @@ try {
             await this.#ps(`
 $ErrorActionPreference='Stop'
 Add-Type -AssemblyName System.Windows.Forms
-[System.Windows.Forms.SendKeys]::SendWait('${escaped.replace(/'/g, "''")}')
+[System.Windows.Forms.SendKeys]::SendWait(${psString(escaped)})
 `);
           } else {
             await this.#pasteText(piece);
@@ -346,7 +347,7 @@ Add-Type -AssemblyName System.Windows.Forms
       : `
 $ErrorActionPreference='Stop'
 Add-Type -AssemblyName System.Windows.Forms
-[System.Windows.Forms.SendKeys]::SendWait('${parseKeyChord(key).replace(/'/g, "''")}')
+[System.Windows.Forms.SendKeys]::SendWait(${psString(parseKeyChord(key))})
 `;
     try {
       await this.#ps(script);
@@ -510,7 +511,7 @@ export function captureScript(
   maxEdge: number,
   marks: readonly MarkBox[] = [],
 ): string {
-  const path = out.replace(/'/g, "''");
+  const path = psString(out);
   return `
 $ErrorActionPreference='Stop'
 Add-Type -AssemblyName System.Windows.Forms
@@ -538,7 +539,7 @@ ${marksScript(marks)}if ($scale -lt 1.0) {
   $bmp.Dispose()
   $bmp = $small
 }
-$bmp.Save('${path}', [System.Drawing.Imaging.ImageFormat]::Jpeg)
+$bmp.Save(${path}, [System.Drawing.Imaging.ImageFormat]::Jpeg)
 $bmp.Dispose()
 Write-Output ('PA_CAPTURE ' + (@{width=$tw;height=$th;nativeWidth=$w;nativeHeight=$h} | ConvertTo-Json -Compress))
 `;

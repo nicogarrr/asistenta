@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
 import { log } from '../log.js';
+import { psString } from './ps-string.js';
 import { clipRegion, type Region, scaleRegion } from './regions.js';
 import { powerShellError, type WindowsScreen } from './windows.js';
 
@@ -336,8 +337,8 @@ function Open-Frame([string]$p, [string]$label) {
     throw '${REFUSAL_PREFIX}: undecodable | la ' + $label + ' tiene ' + $len + ' bytes y cabecera ' + $head + ' pero System.Drawing no la decodifico: ' + $_.Exception.Message
   }
 }
-$probe = Open-Frame '${fileA.replace(/'/g, "''")}' 'captura anterior'
-$checkB = Open-Frame '${fileB.replace(/'/g, "''")}' 'captura posterior'
+$probe = Open-Frame ${psString(fileA)} 'captura anterior'
+$checkB = Open-Frame ${psString(fileB)} 'captura posterior'
 # The comparison grid is derived from the FIRST frame's aspect ratio rather than being
 # a fixed 320x180. Hardcoding the grid stretches every frame that is not exactly 16:9,
 # and a stretched frame puts the region of interest somewhere other than where the
@@ -374,8 +375,8 @@ function Load-Gray([string]$p) {
   $bmp.Dispose()
   return $out
 }
-$A = Load-Gray '${fileA.replace(/'/g, "''")}'
-$B = Load-Gray '${fileB.replace(/'/g, "''")}'
+$A = Load-Gray ${psString(fileA)}
+$B = Load-Gray ${psString(fileB)}
 ${
   roi
     ? `
@@ -810,13 +811,13 @@ export function buildCropScript(fileIn: string, fileOut: string, crop: Region): 
   return `
 $ErrorActionPreference='Stop'
 Add-Type -AssemblyName System.Drawing
-$src = [System.Drawing.Image]::FromFile('${fileIn.replace(/'/g, "''")}')
+$src = [System.Drawing.Image]::FromFile(${psString(fileIn)})
 $bmp = New-Object System.Drawing.Bitmap ${w}, ${h}
 $g = [System.Drawing.Graphics]::FromImage($bmp)
 $g.DrawImage($src, (New-Object System.Drawing.Rectangle(0, 0, ${w}, ${h})), (New-Object System.Drawing.Rectangle(${x}, ${y}, ${w}, ${h})), [System.Drawing.GraphicsUnit]::Pixel)
 $g.Dispose()
 $src.Dispose()
-$bmp.Save('${fileOut.replace(/'/g, "''")}', [System.Drawing.Imaging.ImageFormat]::Jpeg)
+$bmp.Save(${psString(fileOut)}, [System.Drawing.Imaging.ImageFormat]::Jpeg)
 $bmp.Dispose()
 Write-Output 'ok'
 `;
