@@ -41,3 +41,15 @@ Si el servidor tiene `allowedTools`, hay que añadir `"@recursos"` y/o `"@prompt
 ### Plantillas de recursos (opcional)
 
 Con `PA_MCP_RESOURCES=1` y además `PA_MCP_RESOURCE_TEMPLATES=1` (apagado por defecto), `mcp_<servidor>_leer_recurso` lista también las plantillas que anuncia el servidor (`resources/templates/list`) y acepta `plantilla` + `valores`. Solo se usan plantillas anunciadas y solo de la forma `{nombre}` (RFC 6570 nivel 1); cada valor se codifica entero (también `/`, `?` y `#`), `.` y `..` se rechazan, así que el modelo no puede salirse del hueco de la plantilla.
+
+## OAuth (servidores que piden «iniciar sesión»)
+
+Si un servidor remoto responde 401 y habla OAuth 2.1 (Notion, Linear, GitHub MCP…), se autoriza una vez desde el PC:
+
+```
+pa mcp conectar <nombre>
+```
+
+Imprime un enlace; ábrelo en el navegador y acepta. Asistenta descubre el servidor de autorización (RFC 9728 y 8414), se registra sola (RFC 7591), usa PKCE S256 con redirección a `127.0.0.1` y el parámetro `resource` (RFC 8707). Los tokens van a la bóveda (`mcp:<nombre>:token`, `:refresh`, `:oauth`). Cuando el acceso caduca, el cliente renueva una sola vez y repite la petición; si el refresh ya no vale, borra los tokens y te pide volver a conectar. Reinicia el bot tras conectar.
+
+Si el servidor no admite registro automático, guarda su `client_id` en `mcp:<nombre>:clientId` antes. Todos los endpoints deben ser https (o http a localhost); no se siguen redirecciones. Un token fijo en `mcp:<nombre>:token` sigue funcionando como antes.

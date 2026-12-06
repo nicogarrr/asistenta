@@ -16,7 +16,7 @@
  */
 import { log } from '../log.js';
 import { sliceSafe } from '../text.js';
-import { vaultGet } from '../vault.js';
+import { vaultDelete, vaultGet, vaultSet } from '../vault.js';
 import {
   type McpPromptInfo,
   type McpPromptResult,
@@ -33,6 +33,7 @@ import {
   parseToolCall,
   parseToolList,
 } from './client.js';
+import { NEEDS_CONNECT, refreshMcpToken } from './oauth.js';
 
 /** Configuracion de un servidor MCP remoto (entrada de PA_MCP_SERVERS con `url`). */
 export interface McpHttpServerConfig {
@@ -195,7 +196,10 @@ export async function mcpHttpDoctorLines(
       continue;
     }
     const token = await getSecret(`mcp:${server.name}:token`).catch(() => undefined);
-    const hasToken = typeof token === 'string' && token.trim().length > 0;
+    const refresh = await getSecret(`mcp:${server.name}:refresh`).catch(() => undefined);
+    const hasToken =
+      (typeof token === 'string' && token.trim().length > 0) ||
+      (typeof refresh === 'string' && refresh.trim().length > 0);
     lines.push(
       `  ${server.name}: configurado (${new URL(server.url).origin}; token ${hasToken ? 'guardado' : `sin guardar (mcp:${server.name}:token)`})`,
     );
@@ -237,10 +241,39 @@ export class McpHttpClient {
   #ready = false;
   #starting: Promise<void> | undefined;
   #closed = false;
+  readonly #setSecret: (key: string, value: string) => Promise<void>;
+  readonly #deleteSecret: (key: string) => Promise<unknown>;
+  /** Una sola renovación a la vez: con refresh tokens rotatorios, dos a la vez se invalidan. */
+  #refreshing: Promise<string | undefined> | undefined;
 
-  constructor(config: McpHttpServerConfig, getSecret: SecretGetter = vaultGet) {
+  constructor(
+    config: McpHttpServerConfig,
+    getSecret: SecretGetter = vaultGet,
+    store: {
+      set?: (key: string, value: string) => Promise<void>;
+      delete?: (key: string) => Promise<unknown>;
+    } = {},
+  ) {
     this.#config = config;
     this.#getSecret = getSecret;
+    this.#setSecret = store.set ?? ((k, v) => vaultSet(k, v));
+    this.#deleteSecret = store.delete ?? ((k) => vaultDelete(k));
+  }
+
+  /** Renueva el token OAuth (si el dueño autorizó con «pa mcp conectar»). */
+  #refreshToken(): Promise<string | undefined> {
+    this.#refreshing ??= refreshMcpToken(
+      this.#config.name,
+      {
+        get: (k) => this.#getSecret(k),
+        set: (k, v) => this.#setSecret(k, v),
+        delete: (k) => this.#deleteSecret(k),
+      },
+      fetch,
+    ).finally(() => {
+      this.#refreshing = undefined;
+    });
+    return this.#refreshing;
   }
 
   get name(): string {
@@ -354,7 +387,7 @@ export class McpHttpClient {
   }
 
   /** POST de un mensaje. Con `id` devuelve la respuesta; sin `id` (notificacion) nada. */
-  async #post(body: unknown, id: number | undefined): Promise<unknown> {
+  async #post(body: unknown, id: number | undefined, retried = false): Promise<unknown> {
     const name = this.#config.name;
     const timeoutMs = this.#config.timeoutMs ?? DEFAULT_TIMEOUT_MS;
     const headers: Record<string, string> = {
@@ -362,7 +395,8 @@ export class McpHttpClient {
       accept: 'application/json, text/event-stream',
       'mcp-protocol-version': PROTOCOL_VERSION,
     };
-    if (this.#token) headers.authorization = `Bearer ${this.#token}`;
+    const usedToken = this.#token;
+    if (usedToken) headers.authorization = `Bearer ${usedToken}`;
     if (this.#sessionId) headers['mcp-session-id'] = this.#sessionId;
     const method = isRecord(body) && typeof body.method === 'string' ? body.method : '?';
     let res: Response;
@@ -382,10 +416,23 @@ export class McpHttpClient {
           : `No se pudo conectar con el servidor MCP "${name}".`,
       );
     }
+    if (res.status === 401 && !retried) {
+      await res.body?.cancel();
+      // Token OAuth caducado: se renueva una vez y se repite la petición.
+      // Si otra llamada ya renovó mientras esta esperaba, basta repetir con el token nuevo.
+      const fresh =
+        this.#token !== undefined && this.#token !== usedToken
+          ? this.#token
+          : await this.#refreshToken();
+      if (fresh) {
+        this.#token = fresh;
+        return this.#post(body, id, true);
+      }
+    }
     if (res.status === 401 || res.status === 403) {
       await res.body?.cancel();
       throw new Error(
-        `El servidor MCP "${name}" rechazo la autorizacion (HTTP ${res.status}); revisa mcp:${name}:token en el almacen privado.`,
+        `El servidor MCP "${name}" rechazo la autorizacion (HTTP ${res.status}); revisa mcp:${name}:token en el almacen privado. ${NEEDS_CONNECT(name)}`,
       );
     }
     if (res.status >= 300 && res.status < 400) {
