@@ -25,7 +25,11 @@ export function siteKey(domain: string, field: LoginKeyField): string {
 export function normalizeDomain(input: string): string | null {
   let s = input.trim().toLowerCase();
   if (!s) return null;
-  if (s.includes('://') || s.includes('/')) {
+  // Cualquier cosa que un navegador leería como URL (esquema, ruta, `?`, `#`, `\`) o que lleve
+  // letras no ASCII (IDN: «bücher.de» → punycode) se interpreta como lo haría él. Antes
+  // «evil.com#@bank.com» daba bank.com (la `@` se leía como userinfo) cuando el navegador
+  // va a evil.com, y «bücher.de» sin esquema se rechazaba aunque con https:// valía.
+  if (s.includes('://') || /[/?#\\]|[\u0080-\u{10ffff}]/u.test(s)) {
     try {
       s = new URL(s.includes('://') ? s : `https://${s}`).hostname;
     } catch {
