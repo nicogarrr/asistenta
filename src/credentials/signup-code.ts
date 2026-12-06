@@ -160,8 +160,11 @@ export async function findSignupCode(
       // DKIM de nuestro servidor alineado con el host del remitente (que ya pasó el filtro
       // de dominio): sin esa prueba, cualquiera puede escribir «de» amazon.com.
       if (!host || !senderMatches(m.from, domain)) return false;
+      // Fail-closed: sin Authentication-Results no hay prueba de autenticación, no código.
+      const auth = m.auth ?? [];
+      if (auth.length === 0) return false;
       return dkimPassFor(
-        m.auth.map((v) => ({ name: 'authentication-results', value: v })),
+        auth.map((v) => ({ name: 'authentication-results', value: v })),
         host,
         authserv,
       );
