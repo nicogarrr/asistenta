@@ -16,7 +16,7 @@ Todo lo que Asistenta recuerda vive en **una carpeta de tu PC**, en ficheros que
 Sigue el artículo «The components of agent memory» (Anthropic, nov. 2026): las notas se escriben en el momento y una pasada nocturna («dreaming», `src/memory/consolidate.ts`) fusiona duplicados con copia previa y sin borrar hechos.
 
 - **Escrituras:** la herramienta `memory` guarda, sustituye y olvida; cada escritura va a disco al momento.
-- **Recuperación:** al empezar cada turno entran el perfil, el índice de notas relevantes (palabras clave y, con `PA_SEMANTIC_RECALL=1`, embeddings locales) y las habilidades. Todo local.
+- **Recuperación:** al empezar cada turno entran el perfil, el índice de notas relevantes (palabras clave y, salvo `PA_SEMANTIC_RECALL=0`, embeddings locales) y las habilidades. Todo local.
 - **Seguridad:** nada que parezca una clave se guarda; las rutas no salen de la carpeta.
 - **Migración:** la primera vez, `memory/`, `snapshot/PERFIL.md` y `skills/` se copian aquí verificados byte a byte; los originales quedan intactos en `memoria-copia/<fecha>/`. Si un fichero ya existía distinto, el viejo va a `memoria/_conflictos/`.
 - **Telegram:** `/memoria` dice la ruta y un resumen por tipo.

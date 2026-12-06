@@ -12,7 +12,7 @@ en `cli.ts` y `tools/memory.ts` con `action=timeline`). Este PR lo verifica con
 su batería (137 tests del grupo memory/skills verdes) y añade la pieza que el
 bench 9a marcaba como pendiente: el recall léxico fallaba en parafraseados.
 
-## 2. Recall semántico (S5) — opt-in `PA_SEMANTIC_RECALL=1`
+## 2. Recall semántico (S5) — encendido por defecto (`PA_SEMANTIC_RECALL=0` lo apaga)
 
 `src/memory/semantic.ts`: embeddings locales con
 `Xenova/paraphrase-multilingual-MiniLM-L12-v2` (q8, CPU, multilingüe es/en) vía
@@ -25,10 +25,11 @@ directorio de modelos en el primer uso, igual que Whisper.
   lecciones, que son skills de categoría `lecciones`).
 - Si el embedder falla (modelo sin descargar, nativo roto) el recall cae al
   léxico de siempre con un warn en el log. Nunca rompe un chat.
-- Apagado por defecto: la primera descarga (~50 MB) no debe pillar por
-  sorpresa en mitad de una conversación. Se activa con
-  `PA_SEMANTIC_RECALL=1` en `.env`. Verificado en sandbox solo con embedder
-  falso; el modelo real se verifica en el PC (pendiente, ver abajo).
+- Encendido por defecto. Al arrancar, el modelo se descarga en segundo plano
+  (sin bloquear el chat); hasta que termina, y si no hay red, el recall es
+  léxico. Un fallo de descarga se reintenta pasados 10 min. `PA_SEMANTIC_RECALL=0`
+  lo apaga del todo.
+- Medido con el modelo real: ver `qa/recall-bench` (#2459).
 
 ## 3. Mejora de skills durante el uso (bucle Hermes)
 
