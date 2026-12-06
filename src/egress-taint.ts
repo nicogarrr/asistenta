@@ -259,6 +259,20 @@ function decodeSafe(s: string): string {
   }
 }
 
+/**
+ * Un shell o un texto tecleado que SUBE datos con una URL http(s): curl -T/-d/-F,
+ * wget --post-file, Invoke-RestMethod -InFile/-Body o un -Method Post/Put/Patch.
+ * El cuerpo viaja aunque la URL no lleve nada, así que tras leer algo privado esa
+ * salida pregunta igual que una URL con query. Formas unidas al flag (-d@fichero
+ * sin espacio) quedan fuera: heurística, no parser; la puerta de eco las cubre
+ * si repiten contenido del turno.
+ */
+export function textUploadsData(text: string): boolean {
+  return /\b(curl(\.exe)?|wget|Invoke-WebRequest|iwr|Invoke-RestMethod|irm)\b[^;|&]*\s(-T|-d|-F|--upload-file|--data|--data-binary|--data-raw|--form|--post-file|--post-data|-InFile|-Body|-Method\s+(Post|Put|Patch))(\s|=|@|$)/i.test(
+    text,
+  );
+}
+
 /** El motivo que se enseña en la pregunta (la URL completa la añade el formateador). */
 export function egressTaintReason(source: string, host: string): string {
   return `Acabo de leer contenido privado (${source}) y ahora iba a mandar datos a una web nueva (${host}). Mira la dirección completa: si no te la esperabas, puede ser una página intentando sacar tus datos.`;

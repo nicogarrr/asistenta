@@ -13,6 +13,7 @@ import {
   searchQueryOf,
   taintSourceOf,
   taintSourceOfPage,
+  textUploadsData,
   urlCarriesData,
 } from './egress-taint.js';
 import type { EffectClass } from './gestor/effects.js';
@@ -2069,7 +2070,19 @@ export class Gate {
       if (!this.#urlEchoesPrivate(sessionId, url)) return null;
       return egressEchoReason(source, host);
     }
-    if (host && !urlCarriesData(url)) return null;
+    // Un curl -T/-d, wget --post-file o Invoke-RestMethod -InFile/-Body sube el
+    // cuerpo aunque la URL no lleve nada: cuenta como salida con datos.
+    const typedText =
+      call.tool === 'shell' && typeof call.args.command === 'string'
+        ? call.args.command
+        : call.tool === 'computer' &&
+            call.args.action === 'type' &&
+            typeof call.args.text === 'string'
+          ? call.args.text
+          : null;
+    if (host && !urlCarriesData(url) && !(typedText !== null && textUploadsData(typedText))) {
+      return null;
+    }
     return egressTaintReason(source, host ?? url);
   }
 
