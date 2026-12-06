@@ -81,6 +81,17 @@ describe('batería de recall: datos y métricas', () => {
   });
 });
 
+describe('batería de recall: léxico sin palabras vacías (offline)', () => {
+  it('una pregunta sin respuesta ya no arrastra notas por «de», «el» o «la»', () => {
+    const m = metricsByClass(data.queries, lexicalRanking());
+    // Antes: 8.8 de 10 notas devueltas de media y 100 % de preguntas con algo.
+    expect(m.sin_respuesta?.meanReturned ?? 99).toBeLessThanOrEqual(1);
+    expect(m.sin_respuesta?.shareWithAny ?? 1).toBeLessThanOrEqual(0.5);
+    // Lo literal no se pierde.
+    expect(m.literal?.recallAt3).toBe(1);
+  });
+});
+
 const real = process.env.PA_TEST_SEMANTIC === '1' ? describe : describe.skip;
 real('recall semántico REAL (modelo local, PA_TEST_SEMANTIC=1)', () => {
   it('mide léxico vs híbrido y exige que el híbrido no empeore lo literal y mejore las paráfrasis', async () => {

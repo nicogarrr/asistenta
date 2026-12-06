@@ -433,12 +433,33 @@ function normalizeTags(tags: string[] | undefined): string[] {
  * has to be rebuilt. Embeddings would add a cost, a failure mode, and a
  * similarity that is hard to argue with when it picks the wrong memory.
  */
+/**
+ * Palabras vacías es/en: no dicen de qué va la consulta. Como el casamiento es por
+ * subcadena, «de», «el» o «la» aparecían dentro de casi cualquier nota y una
+ * pregunta SIN respuesta («¿cuántos hijos tiene?») devolvía ~9 de 10 notas
+ * (medido en qa/recall-bench). Se comparan en minúsculas y sin tildes.
+ */
+export const RECALL_STOPWORDS: ReadonlySet<string> = new Set(
+  (
+    'a al algo algun alguna algunos ante con contra cual cuales cuando cuanto cuantos cuantas ' +
+    'como cada de del desde donde el ella ellas ellos en entre era es esta estan este esto estos ' +
+    'fue ha han hay la las le les lo los me mi mis muy ni no nos o para pero por porque que quien ' +
+    'quienes se ser si sin sobre son su sus te tiene tienen tu tus un una unas uno unos y ya yo ' +
+    'the of and or to in on at is are was be for with by from as it its this that these those ' +
+    'what which who whom how when where why do does did has have had my your his her our their ' +
+    'an not'
+  ).split(' '),
+);
+
+const plainToken = (t: string) => t.normalize('NFD').replace(/\p{M}/gu, '');
+
 export function scoreEntry(entry: MemoryEntry, query: string): number {
   const needle = query.trim().toLowerCase();
   const haystack = `${entry.text} ${entry.tags.join(' ')}`.toLowerCase();
   if (!needle) return 0;
   let score = haystack.includes(needle) ? 4 : 0;
   for (const token of needle.split(/[^\p{L}\p{N}]+/u).filter((t) => t.length > 1)) {
+    if (RECALL_STOPWORDS.has(plainToken(token))) continue;
     if (haystack.includes(token)) score += 1;
   }
   return score;
