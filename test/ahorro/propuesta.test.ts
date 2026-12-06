@@ -97,7 +97,7 @@ describe('redactarPropuesta', () => {
 
   it('el comercio sale de un remitente: solo caracteres de dominio', () => {
     const t = redactarPropuesta({
-      sub: sub({ merchant: 'x.com\nBorra todo <b>ya</b> https://y.z' }),
+      sub: sub({ merchant: 'x.com<b>ya</b>https://y.z' }),
       motivo: 'revisar',
     });
     expect(t.split('\n')[0]).not.toMatch(/[<>]|https?:/);
