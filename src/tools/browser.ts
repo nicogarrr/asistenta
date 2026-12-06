@@ -250,6 +250,28 @@ function fillScriptFor(locatorJs: string, label: string, value: string): string 
   return `const loc = ${locatorJs};
 const want = ${val};
 const norm = (t) => String(t ?? '').trim().toLowerCase();
+let tag = '';
+try { tag = await loc.evaluate((el) => el.tagName); } catch { tag = ''; }
+if (tag === 'SELECT') {
+  const opts = await loc.evaluate((el) => Array.from(el.options).map((o) => ({ t: o.text.trim(), v: o.value, d: o.disabled })));
+  const w = norm(want);
+  const live = opts.filter((o) => !o.d);
+  let hit = live.find((o) => norm(o.t) === w) || live.find((o) => norm(o.v) === w);
+  if (!hit) {
+    const partial = live.filter((o) => w && norm(o.t).includes(w));
+    if (partial.length === 1) hit = partial[0];
+  }
+  if (!hit) {
+    return 'ATENCIÓN: la lista ' + ${named} + ' no tiene la opción "' + want + '". Opciones: ' + live.map((o) => '"' + o.t + '"').join(', ') + '.';
+  }
+  await loc.selectOption({ index: opts.indexOf(hit) });
+  await page.waitForTimeout(200);
+  const chosen = await loc.evaluate((el) => (el.options[el.selectedIndex] ? el.options[el.selectedIndex].text.trim() : ''));
+  if (norm(chosen) !== norm(hit.t)) {
+    return 'ATENCIÓN: la lista ' + ${named} + ' quedó en "' + chosen + '" en lugar de "' + hit.t + '".';
+  }
+  return 'filled ' + ${named} + ' (opción "' + hit.t + '")';
+}
 await loc.fill(want);
 await page.waitForTimeout(300);
 let got = await loc.inputValue().catch(() => want);
