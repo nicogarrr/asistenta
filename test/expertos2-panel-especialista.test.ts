@@ -184,7 +184,7 @@ describe('la respuesta del panel nombra al especialista', () => {
 describe('cableado real en cli.ts', () => {
   it('el turno pasa el especialista al panel (solo si la salida es del panel)', () => {
     const source = readFileSync(new URL('../src/cli.ts', import.meta.url), 'utf8');
-    const start = source.indexOf('const runTurn = async (');
+    const start = source.indexOf('const runTurnInner = async (');
     const block = source.slice(start, start + 30_000);
     // Con salida del panel, al panel; sin ella (Telegram), a la línea del final (expertos-3).
     expect(block).toMatch(
