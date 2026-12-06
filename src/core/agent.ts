@@ -11,6 +11,7 @@ import type { Gate, ToolCall as GateCall } from '../permissions.js';
 import { desktopEnabled } from '../platform.js';
 import { actionLabel, type RunStep } from '../skills/lessons.js';
 import { extractDoneSummary, isTerminalToolName } from '../tools/done.js';
+import { createMultiTool, MULTI_TOOL_NAME } from '../tools/multi.js';
 import { stableStringify } from '../utils.js';
 import { IterationBudget } from './budget.js';
 import { FileWriteTracker } from './filewrites.js';
@@ -654,6 +655,8 @@ export class PersonalAgent {
   readonly #budget: IterationBudget;
   /** This run's tool-call ceiling, set by the request-level router. */
   #runToolCallCeiling: number;
+  /** Guardas de bucle para los pasos internos de `varias`; solo existe durante un run. */
+  #stepGuard: ((tool: string, args: unknown) => string | null) | null = null;
   /**
    * False means the budget is refilled at the start of every `run()`, which is the
    * default: a `PersonalAgent` outlives the conversation that created it, so one
@@ -758,9 +761,14 @@ export class PersonalAgent {
     }
   }
 
+  /** Paso interno de `varias`: cuenta como acción del run y devuelve por qué hay que parar, si procede. */
+  runStepGuard(tool: string, args: unknown): string | null {
+    return this.#stepGuard ? this.#stepGuard(tool, args) : null;
+  }
+
   static async create(
     config: Config,
-    tools: AgentTool[],
+    baseTools: AgentTool[],
     gate: Gate,
     actor: string,
     opts: {
@@ -814,6 +822,24 @@ export class PersonalAgent {
     // hablan con el modelo (ayuda, vault, stop…) no lo pagan al arrancar.
     const { Agent } = await import('@earendil-works/pi-agent-core');
     const stream = opts.stream ?? false;
+    // `varias` (PA_MULTI=1): varias herramientas en un turno, cada paso por la misma puerta.
+    // Se añade aquí, y no en cli.ts, porque necesita la puerta y el presupuesto del agente.
+    const multiOn =
+      process.env.PA_MULTI === '1' && !baseTools.some((t) => t.name === MULTI_TOOL_NAME);
+    const multiSession = opts.sessionId ?? 'default';
+    const tools: AgentTool[] = multiOn
+      ? [
+          ...baseTools,
+          createMultiTool({
+            tools: () => tools,
+            check: (c) => gate.check(multiSession, c),
+            settle: (c, isError, text) => gate.settle(multiSession, c, isError, text),
+            actor,
+            consume: () => personal.budget.consume(1),
+            guard: (tool, args) => personal.runStepGuard(tool, args),
+          }),
+        ]
+      : baseTools;
     const loadout = opts.deferTools ? new ToolLoadout(tools) : undefined;
     let seenVersion = 0;
     // The session id is captured per instance, never read from a module global: a
@@ -1542,6 +1568,62 @@ export class PersonalAgent {
       lastActivity = Date.now();
     };
 
+    // Guardas de bucle y presupuesto de UNA acción. La usan los eventos de herramienta del
+    // bucle y, por dentro, cada paso de `varias`: ocho acciones iguales dentro de una sola
+    // llamada deben ver las mismas guardas que ocho llamadas sueltas.
+    const guardStep = (toolName: string, args: unknown): void => {
+      // Loop and budget guard. Screenshots and pointer moves are excluded: a
+      // healthy computer-use run is screenshot, click, screenshot, click, and
+      // flagging that as a loop would abort every navigation task at step four.
+      // Aborting here stops the bleed; the finalizer below turns it into a
+      // user-facing report instead of a bare failure.
+      // A run that calls the same tool over and over is stuck even when every call
+      // has different arguments. This is the browser spiral: each exec_js payload is
+      // unique text, so the fingerprint guard can never see the repetition, and the
+      // user watched twenty near-identical browser calls before asking for help.
+      // Ten in a row is longer than any real flow with other tools. A browser form is
+      // one call per field plus the submit, so the browser gets a wider limit.
+      if (shared.sameTool === toolName) shared.sameToolCount++;
+      else {
+        shared.sameTool = toolName;
+        shared.sameToolCount = 1;
+      }
+      if (!guardReason && shared.sameToolCount > sameToolLimit(toolName)) {
+        guardReason =
+          'Te detuve porque llevas demasiadas acciones seguidas con la misma herramienta ' +
+          'sin avanzar. Describe al usuario lo que ves ahora mismo, que has intentado y ' +
+          'por que crees que no funciona, y pide ayuda o prueba un camino distinto.';
+        log.warn('same-tool spiral, aborting', {
+          tool: toolName,
+          count: shared.sameToolCount,
+        });
+        this.#agent.abort();
+      }
+
+      if (!guardReason && shouldGuardFingerprint(toolName, args)) {
+        shared.fingerprints.push(actionFingerprint(toolName, args));
+        const loop = detectLoop(shared.fingerprints);
+        if (loop) {
+          guardReason =
+            'Te detuve porque repetiste la misma secuencia de acciones sin avanzar ' +
+            '(bucle de clicks/tecleo). No lo intentes de nuevo por el mismo camino: ' +
+            'describe qué ves en pantalla y pide ayuda o prueba otra estrategia.';
+          log.warn('stuck loop detected, aborting', { kind: loop, toolCalls: shared.toolCalls });
+          this.#agent.abort();
+        } else if (shared.toolCalls >= this.#runToolCallCeiling) {
+          guardReason =
+            `Te detuve porque superaste el presupuesto de ${this.#runToolCallCeiling} acciones ` +
+            'sin terminar. Resume lo conseguido hasta ahora y qué falta.';
+          log.warn('tool budget exhausted, aborting', { toolCalls: shared.toolCalls });
+          this.#agent.abort();
+        }
+      }
+    };
+    this.#stepGuard = (tool, args) => {
+      shared.toolCalls++;
+      guardStep(tool, args);
+      return guardReason;
+    };
     const off = this.#agent.subscribe((event) => {
       touch();
       if (event.type === 'message_update' && event.assistantMessageEvent.type === 'text_delta') {
@@ -1577,52 +1659,7 @@ export class PersonalAgent {
           summary: describeToolStart(event.toolName, event.args),
           count: shared.toolCalls,
         });
-        // Loop and budget guard. Screenshots and pointer moves are excluded: a
-        // healthy computer-use run is screenshot, click, screenshot, click, and
-        // flagging that as a loop would abort every navigation task at step four.
-        // Aborting here stops the bleed; the finalizer below turns it into a
-        // user-facing report instead of a bare failure.
-        // A run that calls the same tool over and over is stuck even when every call
-        // has different arguments. This is the browser spiral: each exec_js payload is
-        // unique text, so the fingerprint guard can never see the repetition, and the
-        // user watched twenty near-identical browser calls before asking for help.
-        // Ten in a row is longer than any real flow with other tools. A browser form is
-        // one call per field plus the submit, so the browser gets a wider limit.
-        if (shared.sameTool === event.toolName) shared.sameToolCount++;
-        else {
-          shared.sameTool = event.toolName;
-          shared.sameToolCount = 1;
-        }
-        if (!guardReason && shared.sameToolCount > sameToolLimit(event.toolName)) {
-          guardReason =
-            'Te detuve porque llevas demasiadas acciones seguidas con la misma herramienta ' +
-            'sin avanzar. Describe al usuario lo que ves ahora mismo, que has intentado y ' +
-            'por que crees que no funciona, y pide ayuda o prueba un camino distinto.';
-          log.warn('same-tool spiral, aborting', {
-            tool: event.toolName,
-            count: shared.sameToolCount,
-          });
-          this.#agent.abort();
-        }
-
-        if (!guardReason && shouldGuardFingerprint(event.toolName, event.args)) {
-          shared.fingerprints.push(actionFingerprint(event.toolName, event.args));
-          const loop = detectLoop(shared.fingerprints);
-          if (loop) {
-            guardReason =
-              'Te detuve porque repetiste la misma secuencia de acciones sin avanzar ' +
-              '(bucle de clicks/tecleo). No lo intentes de nuevo por el mismo camino: ' +
-              'describe qué ves en pantalla y pide ayuda o prueba otra estrategia.';
-            log.warn('stuck loop detected, aborting', { kind: loop, toolCalls: shared.toolCalls });
-            this.#agent.abort();
-          } else if (shared.toolCalls >= this.#runToolCallCeiling) {
-            guardReason =
-              `Te detuve porque superaste el presupuesto de ${this.#runToolCallCeiling} acciones ` +
-              'sin terminar. Resume lo conseguido hasta ahora y qué falta.';
-            log.warn('tool budget exhausted, aborting', { toolCalls: shared.toolCalls });
-            this.#agent.abort();
-          }
-        }
+        guardStep(event.toolName, event.args);
       }
       if (event.type === 'tool_execution_end') {
         shared.fileWrites.end(event.toolCallId, event.isError);
@@ -1741,6 +1778,7 @@ export class PersonalAgent {
       clearInterval(watchdog);
       off();
     }
+    this.#stepGuard = null;
 
     // Cierre del flujo normal. Solo se anuncia un intento que termino bien: en
     // un error o aborto ya puede haber deltas sueltos, pero darlo por completo
