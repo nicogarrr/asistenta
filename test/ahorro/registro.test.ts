@@ -77,6 +77,7 @@ describe('registro de suscripciones (SQLite local)', () => {
   it('marcar un comercio que no existe no inventa suscripciones', () => {
     setSubscriptionState(db, 'nada.es', 'descartada');
     expect(listSubscriptions(db)).toEqual([]);
+    expect(db.prepare('SELECT COUNT(*) AS n FROM ahorro_subs').get()).toEqual({ n: 0 });
   });
 
   it('la marca de siembra: solo se fija la primera vez', () => {
