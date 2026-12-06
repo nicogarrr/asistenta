@@ -20,6 +20,7 @@ function streamOf(parts: Uint8Array[], hangAfter = false): ReadableStream<Uint8A
 describe('calendario: lectura de la dirección iCal con topes', () => {
   it('lee un calendario normal', async () => {
     const text = await fetchIcsText('https://cal.example/x.ics', {
+      resolve: async () => ['93.184.216.34'],
       fetchImpl: async () => ({
         ok: true,
         status: 200,
@@ -33,6 +34,7 @@ describe('calendario: lectura de la dirección iCal con topes', () => {
   it('un servidor que no contesta se corta y lo dice en castellano', async () => {
     const t0 = Date.now();
     const p = fetchIcsText('https://cal.example/x.ics', {
+      resolve: async () => ['93.184.216.34'],
       timeoutMs: 50,
       fetchImpl: () => new Promise(() => {}),
     });
@@ -42,6 +44,7 @@ describe('calendario: lectura de la dirección iCal con topes', () => {
 
   it('un cuerpo que se queda a medias también se corta', async () => {
     const p = fetchIcsText('https://cal.example/x.ics', {
+      resolve: async () => ['93.184.216.34'],
       timeoutMs: 1_000,
       fetchImpl: async () => ({
         ok: true,
@@ -56,6 +59,7 @@ describe('calendario: lectura de la dirección iCal con topes', () => {
   it('un fichero enorme no se lee entero', async () => {
     const big = new Uint8Array(64 * 1024);
     const p = fetchIcsText('https://cal.example/x.ics', {
+      resolve: async () => ['93.184.216.34'],
       maxBytes: 100 * 1024,
       fetchImpl: async () => ({
         ok: true,
@@ -69,6 +73,7 @@ describe('calendario: lectura de la dirección iCal con topes', () => {
 
   it('un estado de error se conserva para el aviso de siempre', async () => {
     const p = fetchIcsText('https://cal.example/x.ics', {
+      resolve: async () => ['93.184.216.34'],
       fetchImpl: async () => ({ ok: false, status: 404, body: null, text: async () => '' }),
     });
     await expect(p).rejects.toThrow('el calendario ha respondido 404');

@@ -9,16 +9,19 @@
  * aviso de siempre («No se ha podido leer el calendario: …»).
  */
 
+import { type HostResolver, isFetchableResolved } from '../tools/fetch.js';
+
 export const ICS_FETCH_TIMEOUT_MS = 15_000;
 /** Un calendario de años de eventos ronda 1–3 MB; 10 MB deja margen de sobra. */
 export const ICS_MAX_BYTES = 10 * 1024 * 1024;
 
 type FetchLike = (
   url: string,
-  init: { redirect: 'follow'; signal: AbortSignal },
+  init: { redirect: 'manual'; signal: AbortSignal },
 ) => Promise<{
   ok: boolean;
   status: number;
+  headers?: { get(name: string): string | null };
   body?: ReadableStream<Uint8Array> | null;
   text(): Promise<string>;
 }>;
@@ -27,7 +30,12 @@ export interface IcsFetchOptions {
   fetchImpl?: FetchLike;
   timeoutMs?: number;
   maxBytes?: number;
+  /** Resolutor DNS (solo tests); por defecto el del sistema. */
+  resolve?: HostResolver;
 }
+
+/** Tope de saltos: más es un bucle o un enlace mal puesto. */
+const ICS_MAX_REDIRECTS = 5;
 
 export async function fetchIcsText(url: string, opts: IcsFetchOptions = {}): Promise<string> {
   const fetchImpl = opts.fetchImpl ?? (fetch as unknown as FetchLike);
@@ -48,9 +56,29 @@ export async function fetchIcsText(url: string, opts: IcsFetchOptions = {}): Pro
     ctrl.signal.addEventListener('abort', () => reject(tooSlow()), { once: true });
   });
   deadline.catch(() => {});
+  const hop = async (target: string) => {
+    if (!(await isFetchableResolved(target, opts.resolve))) throw notPublic();
+    return fetchImpl(target, { redirect: 'manual', signal: ctrl.signal });
+  };
   try {
     const read = async (): Promise<string> => {
-      const res = await fetchImpl(url, { redirect: 'follow', signal: ctrl.signal });
+      // Los saltos se siguen a mano: cada destino (también el primero) debe ser público y
+      // resolver solo a IP públicas. Un 302 a 169.254.169.254 o a la red local se corta.
+      let current = url;
+      let res = await hop(current);
+      for (let n = 0; res.status >= 300 && res.status < 400; n++) {
+        const location = res.headers?.get('location');
+        if (!location) throw new Error(`el calendario ha respondido ${res.status} sin destino`);
+        if (n >= ICS_MAX_REDIRECTS) throw new Error('el calendario redirige demasiadas veces');
+        let next: URL;
+        try {
+          next = new URL(location, current);
+        } catch {
+          throw new Error('el calendario redirige a una dirección que no es válida');
+        }
+        current = next.toString();
+        res = await hop(current);
+      }
       if (!res.ok) throw new Error(`el calendario ha respondido ${res.status}`);
       if (!res.body) {
         const text = await res.text();
@@ -79,6 +107,12 @@ export async function fetchIcsText(url: string, opts: IcsFetchOptions = {}): Pro
   } finally {
     clearTimeout(timer);
   }
+}
+
+function notPublic(): Error {
+  return new Error(
+    'la dirección del calendario (o un salto de redirección) no es una dirección pública; revisa la dirección iCal',
+  );
 }
 
 function tooBig(maxBytes: number): Error {
