@@ -22,7 +22,7 @@
     "qa:daemon": "bash scripts/qa-daemon/smoke.sh",
     "test:e2e": "vitest run test/e2e-scenarios.test.ts test/e2e-agent-loop.test.ts test/e2e-memory-scopes.test.ts",
     "start": "node dist/pa.js",
-    "dev": "node --experimental-strip-types src/cli.ts"
+    "dev": "tsx src/cli.ts"
   },
   "dependencies": {
     "@earendil-works/pi-agent-core": "0.99.2",
