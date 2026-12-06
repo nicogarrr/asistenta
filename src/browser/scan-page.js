@@ -288,9 +288,29 @@
     var interesting =
       'a,button,input,textarea,select,summary,label,[role=button],[role=link],[role=tab],[role=option],' +
       '[role=menuitem],[role=checkbox],[role=switch],[role=combobox],[role=textbox],[role=searchbox],' +
-      '[onclick],[contenteditable]';
+      '[role=gridcell],[role=radio],[onclick],[contenteditable]';
 
     var nodes = Array.prototype.slice.call(global.document.querySelectorAll(interesting));
+    // Calendar days and similar picks are often a plain <td>/<li> with a click listener and
+    // nothing else to say so: no role, no onclick attribute. A listener cannot be seen from
+    // here, so the cursor is the signal (pointer). Only cells and list items, and never
+    // inside something that is already listed as clickable.
+    var extra = [];
+    var cells = global.document.querySelectorAll('td,li');
+    for (var c = 0; c < cells.length && extra.length < 80; c++) {
+      var cell = cells[c];
+      if (nodes.indexOf(cell) !== -1) continue;
+      if (cell.closest('a,button,[role=button],[role=link],[role=option],[role=menuitem],label')) continue;
+      var cs = global.getComputedStyle ? global.getComputedStyle(cell) : null;
+      if (cs && cs.cursor === 'pointer') extra.push(cell);
+    }
+    if (extra.length) {
+      nodes = nodes.concat(extra);
+      nodes.sort(function (x, y) {
+        if (x === y) return 0;
+        return x.compareDocumentPosition(y) & 4 ? -1 : 1;
+      });
+    }
     var elements = [];
     var dedupe = !!(args && args.dedupe);
     var seenLinks = {};
