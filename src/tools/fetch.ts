@@ -207,6 +207,7 @@ for (const [net, bits] of [
   ['::1', 128],
   ['fc00::', 7],
   ['fe80::', 10],
+  ['fec0::', 10], // site-local (obsoleto, RFC 3879): no es Internet público
   ['ff00::', 8],
 ] as const) {
   PRIVATE_RANGES.addSubnet(net, bits, 'ipv6');
@@ -254,6 +255,8 @@ function embeddedIpv4(ip: string): string | null {
     b.slice(4, 12).every((x) => x === 0)
   )
     return quad(12);
+  // ::ffff:0:a.b.c.d (IPv4-translated, SIIT RFC 2765): un traductor lo entrega a la IPv4
+  if (zeros(8) && b[8] === 0xff && b[9] === 0xff && b[10] === 0 && b[11] === 0) return quad(12);
   // 2002::/16 (6to4): the IPv4 sits in bytes 2-5
   if (b[0] === 0x20 && b[1] === 0x02) return quad(2);
   return null;
