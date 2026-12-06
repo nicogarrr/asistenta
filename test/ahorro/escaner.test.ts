@@ -108,9 +108,46 @@ describe('escáner de correo (solo lectura)', () => {
     expect(JSON.stringify(r)).not.toMatch(/hunter2|example\.com/);
   });
 
-  it('tope por pasada: no procesa más de 2000 correos', async () => {
-    const many = Array.from({ length: 2500 }, (_, i) => ({ ...other, id: `o${i}` }));
+  it('tope por pasada: no procesa más de 2000 correos y avisa de que quedan más', async () => {
+    const many = Array.from({ length: 2500 }, (_, i) => ({ ...other, id: `o${i}`, at: T0 + i }));
     const r = await scanMail(db, source(many), NOW);
     expect(r.scanned).toBe(2000);
+    expect(r.hasMore).toBe(true);
+  });
+
+  // Defecto reproducido por la auditora: con 2001 recibos válidos, el 2001 no se registraba nunca.
+  it('con más correos que el tope, las pasadas siguientes recuperan los que quedaron fuera', async () => {
+    const many = Array.from({ length: 2001 }, (_, i) =>
+      rec(0, `Tienda${i} <a@tienda${i}.com>`, '5,00'),
+    ).map((m, i) => ({ ...m, at: T0 + i * 1000, text: `${m.text} Plan mensual.` }));
+    const src = source(many);
+    const r1 = await scanMail(db, src, NOW);
+    expect(r1).toMatchObject({ scanned: 2000, hasMore: true, seeded: false });
+    expect(baselineAt(db)).toBeNull();
+    const r2 = await scanMail(db, src, NOW + 1);
+    expect(r2.hasMore).toBe(false);
+    expect(r2.seeded).toBe(true);
+    expect(db.prepare('SELECT COUNT(*) AS n FROM ahorro_signals').get()).toEqual({ n: 2001 });
+    expect(baselineAt(db)).not.toBeNull();
+  });
+
+  it('mientras la siembra no termina no se proponen suscripciones antiguas como nuevas', async () => {
+    const many = Array.from({ length: 2001 }, (_, i) => ({
+      ...rec(0, `Tienda${i} <a@tienda${i}.com>`, '5,00'),
+      at: T0 + i * 1000,
+    }));
+    const src = source(many);
+    const r1 = await scanMail(db, src, NOW);
+    const r2 = await scanMail(db, src, NOW + 1);
+    expect(r1.nuevas).toEqual([]);
+    expect(r2.nuevas).toEqual([]);
+  });
+
+  it('una pasada completa sigue avanzando la marca a «ahora»', async () => {
+    const src = source([rec(0)]);
+    await scanMail(db, src, NOW);
+    await scanMail(db, src, NOW + 10 * DAY);
+    await scanMail(db, src, NOW + 11 * DAY);
+    expect(src.calls[2]).toBe(NOW + 10 * DAY - DAY);
   });
 });
