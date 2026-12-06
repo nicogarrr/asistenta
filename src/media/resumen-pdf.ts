@@ -34,11 +34,13 @@ export type PdfText =
 
 export interface PdfTextDeps {
   download?: typeof downloadPdf;
+  /** Hosts permitidos: se aplica al enlace inicial y a cada redirección. */
+  allowHost?: (hostname: string) => boolean;
   extract?: (bytes: Buffer) => Promise<string>;
 }
 
 export async function getPdfText(rawUrl: string, deps: PdfTextDeps = {}): Promise<PdfText> {
-  const got = await (deps.download ?? downloadPdf)(rawUrl);
+  const got = await (deps.download ?? downloadPdf)(rawUrl, fetch, { allowHost: deps.allowHost });
   if (!got.ok) return { ok: false, reason: got.reason };
   let raw: string;
   try {

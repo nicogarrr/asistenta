@@ -58,14 +58,15 @@ export function createResumenPdfTool(
         return text('Ese enlace no es una URL http(s) válida.', { ok: false });
       }
       const publicUrl = await (deps.allowUrl ?? isFetchableResolved)(args.url.trim());
-      const allowedHost = isHostAllowed(
-        host,
-        parseAllowedHosts(process.env.PA_FETCH_ALLOWED_HOSTS),
-      );
+      const allowed = parseAllowedHosts(process.env.PA_FETCH_ALLOWED_HOSTS);
+      const allowedHost = isHostAllowed(host, allowed);
       if (!publicUrl || !allowedHost) {
         throw new Error(`refusing to read ${host}: not an allowed public URL`);
       }
-      const got = await (deps.getPdfText ?? getPdfText)(args.url.trim(), deps);
+      const got = await (deps.getPdfText ?? getPdfText)(args.url.trim(), {
+        ...deps,
+        allowHost: (h) => isHostAllowed(h, allowed),
+      });
       if (!got.ok) {
         log.info('resumen pdf sin texto', { host, reason: got.reason });
         return text(`No pude resumir el PDF: ${got.reason}.`, { ok: false, reason: got.reason });

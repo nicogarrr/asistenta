@@ -630,9 +630,17 @@ export function explainNonPdfBody(head: string): string {
 }
 
 /** One full attempt (redirects, size cap, %PDF- check) through the given fetch. */
-async function pdfAttempt(rawUrl: string, fetchImpl: typeof fetch): Promise<DownloadResult> {
+async function pdfAttempt(
+  rawUrl: string,
+  fetchImpl: typeof fetch,
+  allowHost?: (hostname: string) => boolean,
+): Promise<DownloadResult> {
   let url = parsePublicUrl(rawUrl);
-  if (!url || !(await isFetchableResolved(url.toString()))) {
+  if (
+    !url ||
+    !(await isFetchableResolved(url.toString())) ||
+    (allowHost && !allowHost(url.hostname))
+  ) {
     return { ok: false, reason: 'solo puedo descargar enlaces públicos http(s)' };
   }
   const signal = AbortSignal.timeout(PDF_TIMEOUT_MS);
@@ -651,7 +659,11 @@ async function pdfAttempt(rawUrl: string, fetchImpl: typeof fetch): Promise<Down
         const loc = res.headers.get('location');
         if (!loc) return { ok: false, reason: 'el sitio redirige sin dar destino' };
         const next = parsePublicUrl(new URL(loc, url).toString());
-        if (!next || !(await isFetchableResolved(next.toString())))
+        if (
+          !next ||
+          !(await isFetchableResolved(next.toString())) ||
+          (allowHost && !allowHost(next.hostname))
+        )
           return { ok: false, reason: 'el enlace redirige a una dirección no permitida' };
         url = next;
         res = null;
@@ -801,9 +813,14 @@ export function curlImpersonateFetch(bin: string): typeof fetch {
 export async function downloadPdf(
   rawUrl: string,
   fetchImpl: typeof fetch = fetch,
-  opts: { curlFetch?: typeof fetch | null; curlImpersonatePath?: string } = {},
+  opts: {
+    curlFetch?: typeof fetch | null;
+    curlImpersonatePath?: string;
+    /** Lista de hosts permitidos (PA_FETCH_ALLOWED_HOSTS): se comprueba en cada salto. */
+    allowHost?: (hostname: string) => boolean;
+  } = {},
 ): Promise<DownloadResult> {
-  const first = await pdfAttempt(rawUrl, fetchImpl);
+  const first = await pdfAttempt(rawUrl, fetchImpl, opts.allowHost);
   if (first.ok || !first.blocked) return first;
 
   // An anti-bot wall answered. Retry once as a real Chrome would, if the tool is here.
@@ -823,7 +840,7 @@ export async function downloadPdf(
         'si no, descárgalo tú y mándamelo',
     };
   }
-  const second = await pdfAttempt(rawUrl, viaCurl);
+  const second = await pdfAttempt(rawUrl, viaCurl, opts.allowHost);
   if (second.ok) return second;
   if (second.blocked) {
     return {
