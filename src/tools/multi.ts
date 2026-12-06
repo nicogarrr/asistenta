@@ -150,7 +150,7 @@ export function createMultiTool(deps: MultiDeps): AgentTool<ReturnType<typeof Mu
         } catch (err) {
           const msg = err instanceof Error ? err.message : String(err);
           deps.settle(call, true, '');
-          stopped = `${tag}: falló (${msg})`;
+          stopped = `${tag}: falló (${cap(msg)})`;
           break;
         }
       }
