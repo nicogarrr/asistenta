@@ -5,7 +5,7 @@ import type { AgentTool } from '@earendil-works/pi-agent-core';
 import { afterAll, describe, expect, it } from 'vitest';
 import { Type } from '../src/core/lazy-schema.js';
 import { Gate, type ToolCall } from '../src/permissions.js';
-import { createMultiTool, MULTI_MAX_STEPS } from '../src/tools/multi.js';
+import { createMultiTool, MULTI_MAX_STEPS, MULTI_STEP_CHARS } from '../src/tools/multi.js';
 
 const ran: string[] = [];
 const mk = (name: string, fail = false): AgentTool =>
@@ -223,5 +223,27 @@ describe('varias en la puerta real', () => {
     const inner = await gate.check('s1', { tool: 'fantasma', args: {}, actor: 'local' });
     expect(inner.verdict).toBe('deny');
     expect(asked).toEqual(['fantasma']);
+  });
+  it('el recorte de un paso largo no deja medio emoji (surrogate suelto) antes de «…»', async () => {
+    const largo = {
+      name: 'largo',
+      label: 'largo',
+      description: 'texto largo',
+      parameters: Type.Object({ q: Type.String() }),
+      // El emoji (2 unidades UTF-16) cae justo a caballo del limite de recorte.
+      execute: async () => ({
+        content: [{ type: 'text', text: `${'x'.repeat(MULTI_STEP_CHARS - 1)}🎤 y mas texto` }],
+        details: {},
+      }),
+    } as unknown as AgentTool;
+    const tool = createMultiTool({
+      tools: () => [largo],
+      check: async () => ({ verdict: 'allow', reason: 'ok' }),
+      settle: () => {},
+      actor: 'local',
+    });
+    const out = await run(tool as never, [{ tool: 'largo', args: { q: 'a' } }]);
+    expect(out).toContain('… [recortado]');
+    expect(/[\ud800-\udbff](?![\udc00-\udfff])/.test(out)).toBe(false);
   });
 });
