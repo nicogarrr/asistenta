@@ -108,7 +108,7 @@ const CHALLENGE_TEXT =
 /** Host of a URL in lowercase, or '' when it does not parse. */
 function lowerHost(raw: string): string {
   try {
-    return new URL(raw).hostname.toLowerCase();
+    return new URL(raw).hostname.toLowerCase().replace(/\.$/, '');
   } catch {
     return '';
   }
@@ -120,7 +120,10 @@ const isHostOrSub = (host: string, base: string): boolean =>
 function isGoogleSorry(raw: string): boolean {
   try {
     const u = new URL(raw);
-    return /^(?:www\.)?google\.[a-z.]+$/i.test(u.hostname) && /^\/sorry\//.test(u.pathname);
+    return (
+      /^(?:[a-z0-9-]+\.)*google\.[a-z.]+$/i.test(u.hostname.replace(/\.$/, '')) &&
+      /^\/sorry\//.test(u.pathname)
+    );
   } catch {
     return false;
   }

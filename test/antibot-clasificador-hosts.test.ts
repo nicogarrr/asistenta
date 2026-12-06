@@ -18,6 +18,26 @@ describe('classifyChallenge: el host decide, no la subcadena', () => {
   });
 
   it.each([
+    'https://ipv4.google.com/sorry/index',
+    'https://ipv6.google.com/sorry/index',
+    'https://consent.google.com/sorry/index',
+    'https://www.google.co.uk/sorry/index?continue=x',
+  ])('subdominios reales de Google: %s', (url) => {
+    expect(classifyChallenge(sig({ url }))).toBe('recaptcha');
+  });
+
+  it('el punto final del host no esconde el desafío', () => {
+    expect(classifyChallenge(sig({ url: 'https://www.google.com./sorry/index' }))).toBe(
+      'recaptcha',
+    );
+    expect(
+      classifyChallenge(
+        sig({ title: 'Just a moment...', frames: ['https://challenges.cloudflare.com./x'] }),
+      ),
+    ).toBe('cloudflare');
+  });
+
+  it.each([
     'https://blog.example/post?u=google.com/sorry/x',
     'https://evil.example/google.com/sorry/',
     'https://notgoogle.com/sorry/x',
