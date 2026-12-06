@@ -98,12 +98,16 @@ export function parseEuroCents(
   if (!intPart) return null;
   const euros = Number(intPart.replace(/[.,\u00a0\u202f\u2009 ]/g, ''));
   const cents = decPart ? Number(decPart.padEnd(2, '0')) : 0;
-  return euros * 100 + cents;
+  // Un 0 no es un precio: las fichas lo ponen cuando no hay oferta o está agotado, y leerlo
+  // como lectura válida dispararía «bajó a 0 €» y hundiría la mediana del histórico.
+  const total = euros * 100 + cents;
+  return total > 0 ? total : null;
 }
 
 /** Número de schema.org/metaetiquetas ("1299.99", 1299.99, "1,299.99" o "1.299,00") -> céntimos. */
 export function parseMachinePrice(v: unknown): number | null {
-  if (typeof v === 'number') return Number.isFinite(v) && v > 0 ? Math.round(v * 100) : null;
+  if (typeof v === 'number')
+    return Number.isFinite(v) && v > 0 ? Math.round(v * 100) || null : null;
   if (typeof v !== 'string') return null;
   const s = v.trim();
   if (/^\d+(\.\d{1,2})?$/.test(s)) return Math.round(Number(s) * 100) || null;
