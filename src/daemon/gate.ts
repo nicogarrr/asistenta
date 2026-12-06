@@ -101,6 +101,11 @@ export interface DaemonGateOptions {
    * ignore it.
    */
   onAwaiting?: (waiting: boolean) => void;
+  /**
+   * El «Siempre» que el usuario acaba de dar no se pudo guardar (base bloqueada o ilegible).
+   * La acción aprobada sigue; esto es para decírselo y que no vuelva a preguntar sin motivo.
+   */
+  onScopeNotSaved?: () => void;
 }
 
 /**
@@ -207,6 +212,11 @@ export function createDaemonGate(options: DaemonGateOptions): Gate {
               dbPath: options.dbPath,
               ...redact({ err }),
             });
+            try {
+              options.onScopeNotSaved?.();
+            } catch {
+              /* el aviso no puede tumbar la acción aprobada */
+            }
           }
         }
         return choice.approved;

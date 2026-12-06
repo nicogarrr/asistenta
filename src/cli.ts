@@ -3802,6 +3802,16 @@ async function serveCommand(control?: ControlStartup): Promise<number> {
       onAwaiting: (waiting) => {
         holder.agent?.setAwaitingApproval(waiting);
       },
+      onScopeNotSaved: () => {
+        void telegram
+          .send({
+            channel: 'telegram',
+            account: telegram.account,
+            chatId,
+            text: 'No he podido guardar el Siempre, te preguntaré de nuevo.',
+          })
+          .catch(() => {});
+      },
       ask: async (key, tool, reason, question, extra) => {
         log.info('approval requested', { thread: key, tool, reason });
         const choice = await telegram.offerApproval(
