@@ -11,6 +11,7 @@
  */
 import { looksLikeSecret } from '../memory/snapshot.js';
 import { foldAccents } from '../text.js';
+import { isFetchableResolved } from '../tools/fetch.js';
 import type { Skill, SkillDraft } from './types.js';
 
 export const SKILL_MAX_BYTES = 64 * 1024;
@@ -70,6 +71,13 @@ export interface FetchSkillOptions {
   maxBytes?: number;
   /** Inyectable en tests; por defecto, el fetch global. */
   fetchImpl?: typeof fetch;
+  /**
+   * Puerta anti-SSRF, inyectable en tests; por defecto, la misma regla que el
+   * resto del proyecto (fetch.ts): solo direcciones públicas, con DNS resuelto.
+   * Se consulta en el enlace inicial y de nuevo en cada salto de redirección,
+   * porque el enlace llega pegado desde un chat (igual que en books get_url).
+   */
+  guard?: (url: string) => Promise<boolean>;
 }
 
 export type SkillSave = (md: string, meta: SkillMeta) => Promise<void>;
@@ -353,6 +361,7 @@ export async function fetchSkillMarkdown(
   if (typeof doFetch !== 'function') {
     throw new Error('No hay fetch disponible para descargar el skill');
   }
+  const guard = opts.guard ?? isFetchableResolved;
   let current = parseHttpsUrl(url);
   const controller = new AbortController();
   let timedOut = false;
@@ -368,6 +377,15 @@ export async function fetchSkillMarkdown(
 
   const download = async (): Promise<string> => {
     for (let redirects = 0; ; redirects++) {
+      // Cada salto vuelve a pasar la puerta: una redirección a una IP privada,
+      // a localhost o a un nombre que no resuelve público corta la descarga.
+      if (!(await guard(current.toString()))) {
+        throw new Error(
+          redirects === 0
+            ? 'El enlace no es una dirección web pública; no lo descargo'
+            : 'El enlace redirige a una dirección que no es pública; no la sigo',
+        );
+      }
       const response = await doFetch(current.toString(), {
         redirect: 'manual',
         signal: controller.signal,

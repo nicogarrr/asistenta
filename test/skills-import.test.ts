@@ -130,6 +130,11 @@ describe('parseSkillMarkdown', () => {
 });
 
 describe('fetchSkillMarkdown', () => {
+  // Las descargas de prueba van a example.com con fetch falsificado: la puerta
+  // anti-SSRF real resolvería DNS de verdad, así que aquí se inyecta abierta y
+  // la puerta de verdad se prueba aparte con IPs literales (no resuelven DNS).
+  const publicGuard = async () => true;
+
   it('descarga un https con content-type permitido', async () => {
     const calls: string[] = [];
     const fetchImpl = fakeFetch((url) => {
@@ -137,9 +142,9 @@ describe('fetchSkillMarkdown', () => {
       return responseOf(VALID, { headers: { 'content-type': 'text/markdown; charset=utf-8' } });
     });
 
-    await expect(fetchSkillMarkdown('https://example.com/SKILL.md', { fetchImpl })).resolves.toBe(
-      VALID,
-    );
+    await expect(
+      fetchSkillMarkdown('https://example.com/SKILL.md', { fetchImpl, guard: publicGuard }),
+    ).resolves.toBe(VALID);
     expect(calls).toEqual(['https://example.com/SKILL.md']);
   });
 
@@ -163,7 +168,11 @@ describe('fetchSkillMarkdown', () => {
       })) as unknown as typeof fetch;
 
     await expect(
-      fetchSkillMarkdown('https://example.com/SKILL.md', { fetchImpl, timeoutMs: 25 }),
+      fetchSkillMarkdown('https://example.com/SKILL.md', {
+        fetchImpl,
+        timeoutMs: 25,
+        guard: publicGuard,
+      }),
     ).rejects.toThrow(/tardado demasiado/);
   });
 
@@ -173,7 +182,11 @@ describe('fetchSkillMarkdown', () => {
     );
 
     await expect(
-      fetchSkillMarkdown('https://example.com/SKILL.md', { fetchImpl, maxBytes: 100 }),
+      fetchSkillMarkdown('https://example.com/SKILL.md', {
+        fetchImpl,
+        maxBytes: 100,
+        guard: publicGuard,
+      }),
     ).rejects.toThrow(/máximo 100 bytes/);
   });
 
@@ -182,9 +195,9 @@ describe('fetchSkillMarkdown', () => {
       responseOf(VALID, { headers: { 'content-type': 'text/html' } }),
     );
 
-    await expect(fetchSkillMarkdown('https://example.com/SKILL.md', { fetchImpl })).rejects.toThrow(
-      /archivo de texto/,
-    );
+    await expect(
+      fetchSkillMarkdown('https://example.com/SKILL.md', { fetchImpl, guard: publicGuard }),
+    ).rejects.toThrow(/archivo de texto/);
   });
 
   it('sigue redirecciones https y rechaza un salto a http', async () => {
@@ -198,7 +211,10 @@ describe('fetchSkillMarkdown', () => {
     });
 
     await expect(
-      fetchSkillMarkdown('https://example.com/a/SKILL.md', { fetchImpl: okFetch }),
+      fetchSkillMarkdown('https://example.com/a/SKILL.md', {
+        fetchImpl: okFetch,
+        guard: publicGuard,
+      }),
     ).resolves.toBe(VALID);
     expect(calls).toEqual(['https://example.com/a/SKILL.md', 'https://example.com/otra']);
 
@@ -206,7 +222,10 @@ describe('fetchSkillMarkdown', () => {
       responseOf('', { status: 301, headers: { location: 'http://example.com/SKILL.md' } }),
     );
     await expect(
-      fetchSkillMarkdown('https://example.com/SKILL.md', { fetchImpl: badFetch }),
+      fetchSkillMarkdown('https://example.com/SKILL.md', {
+        fetchImpl: badFetch,
+        guard: publicGuard,
+      }),
     ).rejects.toThrow(/https/);
   });
 
@@ -214,9 +233,9 @@ describe('fetchSkillMarkdown', () => {
     const fetchImpl = fakeFetch(() =>
       responseOf('', { status: 302, headers: { location: 'http://[::1' } }),
     );
-    await expect(fetchSkillMarkdown('https://example.com/SKILL.md', { fetchImpl })).rejects.toThrow(
-      /no entiendo/,
-    );
+    await expect(
+      fetchSkillMarkdown('https://example.com/SKILL.md', { fetchImpl, guard: publicGuard }),
+    ).rejects.toThrow(/no entiendo/);
   });
 
   it('limita las redirecciones a tres', async () => {
@@ -226,9 +245,9 @@ describe('fetchSkillMarkdown', () => {
       return responseOf('', { status: 307, headers: { location: 'https://example.com/loop' } });
     });
 
-    await expect(fetchSkillMarkdown('https://example.com/SKILL.md', { fetchImpl })).rejects.toThrow(
-      /redirecciones/,
-    );
+    await expect(
+      fetchSkillMarkdown('https://example.com/SKILL.md', { fetchImpl, guard: publicGuard }),
+    ).rejects.toThrow(/redirecciones/);
     expect(calls).toBe(4);
   });
 
@@ -239,13 +258,62 @@ describe('fetchSkillMarkdown', () => {
       return response;
     });
     await expect(
-      fetchSkillMarkdown('https://example.com/SKILL.md', { fetchImpl: noType }),
+      fetchSkillMarkdown('https://example.com/SKILL.md', { fetchImpl: noType, guard: publicGuard }),
     ).resolves.toBe(VALID);
 
     const notFound = fakeFetch(() => responseOf('no', { status: 404 }));
     await expect(
-      fetchSkillMarkdown('https://example.com/SKILL.md', { fetchImpl: notFound }),
+      fetchSkillMarkdown('https://example.com/SKILL.md', {
+        fetchImpl: notFound,
+        guard: publicGuard,
+      }),
     ).rejects.toThrow(/404/);
+  });
+
+  it('rechaza una IP privada y la de metadatos sin llamar a fetch (puerta por defecto)', async () => {
+    // Sin guard inyectada: la de verdad (isFetchableResolved). Con IP literal no
+    // hay DNS de por medio, así que el resultado es determinista en cualquier CI.
+    let called = false;
+    const fetchImpl = fakeFetch(() => {
+      called = true;
+      return responseOf(VALID);
+    });
+
+    await expect(
+      fetchSkillMarkdown('https://192.168.1.10/SKILL.md', { fetchImpl }),
+    ).rejects.toThrow(/no es una dirección web pública/);
+    await expect(
+      fetchSkillMarkdown('https://169.254.169.254/latest/meta-data', { fetchImpl }),
+    ).rejects.toThrow(/no es una dirección web pública/);
+    expect(called).toBe(false);
+  });
+
+  it('vuelve a pasar la puerta en cada salto de redirección', async () => {
+    const seen: string[] = [];
+    const guard = async (u: string) => {
+      seen.push(u);
+      return !u.includes('10.0.0.9');
+    };
+    const fetchImpl = fakeFetch((url) => {
+      if (url.endsWith('/SKILL.md')) {
+        return responseOf('', { status: 302, headers: { location: 'https://10.0.0.9/SKILL.md' } });
+      }
+      return responseOf(VALID, { headers: { 'content-type': 'text/plain' } });
+    });
+
+    await expect(
+      fetchSkillMarkdown('https://example.com/SKILL.md', { fetchImpl, guard }),
+    ).rejects.toThrow(/no es pública/);
+    expect(seen).toEqual(['https://example.com/SKILL.md', 'https://10.0.0.9/SKILL.md']);
+  });
+
+  it('una IP pública literal pasa la puerta por defecto', async () => {
+    const fetchImpl = fakeFetch(() =>
+      responseOf(VALID, { headers: { 'content-type': 'text/markdown' } }),
+    );
+    await expect(fetchSkillMarkdown('https://8.8.8.8/SKILL.md', { fetchImpl })).resolves.toBe(
+      VALID,
+    );
   });
 });
 
