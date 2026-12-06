@@ -54,6 +54,21 @@ const MAX_BODY = 1024 * 1024;
 
 type FetchFn = typeof fetch;
 
+/** Misma URL ignorando una barra final y el fragmento (comparación de identificadores). */
+function sameId(a: unknown, b: unknown): boolean {
+  if (typeof a !== 'string' || typeof b !== 'string') return false;
+  const norm = (x: string) => {
+    try {
+      const u = new URL(x);
+      u.hash = '';
+      return u.toString().replace(/\/$/, '');
+    } catch {
+      return x;
+    }
+  };
+  return norm(a) === norm(b);
+}
+
 function isRecord(v: unknown): v is Record<string, unknown> {
   return typeof v === 'object' && v !== null && !Array.isArray(v);
 }
@@ -140,6 +155,13 @@ export async function discoverAuthServer(
   for (const c of candidates) {
     const r = await call(f, okUrl(c, 'metadatos del recurso')).catch(() => undefined);
     if (r?.status === 200 && isRecord(r.json) && Array.isArray(r.json.authorization_servers)) {
+      // RFC 9728 §3.3: el `resource` de los metadatos debe ser el recurso consultado;
+      // si no, esos metadatos son de otro recurso (mix-up) y no se usan.
+      if (!sameId(r.json.resource, serverUrl)) {
+        throw new Error(
+          'OAuth: los metadatos del recurso no corresponden a este servidor (campo resource); no continúo.',
+        );
+      }
       const first = r.json.authorization_servers.find((x) => typeof x === 'string');
       if (typeof first === 'string') {
         issuer = okUrl(first, 'servidor de autorización');
@@ -159,6 +181,12 @@ export async function discoverAuthServer(
     const r = await call(f, okUrl(u, 'metadatos del servidor')).catch(() => undefined);
     if (r?.status !== 200 || !isRecord(r.json)) continue;
     const j = r.json;
+    // RFC 8414 §3.3: el `issuer` devuelto debe ser idéntico al que originó la URL.
+    if (!sameId(j.issuer, issuer)) {
+      throw new Error(
+        'OAuth: el issuer de los metadatos del servidor no coincide con el esperado; no continúo.',
+      );
+    }
     const methods = j.code_challenge_methods_supported;
     if (Array.isArray(methods) && !methods.includes('S256')) {
       throw new Error('OAuth: el servidor no admite PKCE S256; no lo uso.');

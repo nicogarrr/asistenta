@@ -29,6 +29,9 @@ interface Knobs {
   needsAuth: boolean;
   tokenEndpointOverride?: string;
   tokenRedirects: boolean;
+  /** undefined = el correcto; null = ausente; texto = ese valor. */
+  resource?: string | null;
+  issuer?: string | null;
 }
 
 class RefServer {
@@ -82,14 +85,15 @@ class RefServer {
   private async handle(req: IncomingMessage, res: ServerResponse): Promise<void> {
     const u = new URL(req.url ?? '/', this.origin);
     if (u.pathname === '/.well-known/oauth-protected-resource') {
+      const k = this.knobs.resource;
       return this.json(res, 200, {
-        resource: `${this.origin}/mcp`,
+        ...(k === null ? {} : { resource: k ?? `${this.origin}/mcp` }),
         authorization_servers: [this.origin],
       });
     }
     if (u.pathname === '/.well-known/oauth-authorization-server') {
       return this.json(res, 200, {
-        issuer: this.origin,
+        ...(this.knobs.issuer === null ? {} : { issuer: this.knobs.issuer ?? this.origin }),
         authorization_endpoint: `${this.origin}/authorize`,
         token_endpoint: this.knobs.tokenEndpointOverride ?? `${this.origin}/token`,
         ...(this.knobs.registration ? { registration_endpoint: `${this.origin}/register` } : {}),
@@ -337,6 +341,43 @@ describe('seguridad del descubrimiento', () => {
   it('rechaza un token_endpoint que no es https ni localhost', async () => {
     await setup({ tokenEndpointOverride: 'http://evil.example/token' });
     await expect(discoverAuthServer(`${ref.origin}/mcp`, null)).rejects.toThrow(/no permitido/);
+  });
+
+  it('RFC 9728: metadatos del recurso con resource ausente o de otro recurso → falla cerrado', async () => {
+    for (const resource of [null, 'http://127.0.0.1:9/otro', 'http://127.0.0.1:1/mcp']) {
+      await setup({ resource });
+      await expect(discoverAuthServer(`${ref.origin}/mcp`, null)).rejects.toThrow(/campo resource/);
+      ref.stop();
+    }
+  });
+
+  it('RFC 9728: resource idéntico (con o sin barra final) sí vale', async () => {
+    await setup();
+    expect((await discoverAuthServer(`${ref.origin}/mcp/`, null)).tokenEndpoint).toBe(
+      `${ref.origin}/token`,
+    );
+  });
+
+  it('RFC 8414: issuer ausente o distinto del consultado → falla cerrado', async () => {
+    for (const issuer of [null, 'http://127.0.0.1:9', 'https://otro.example']) {
+      await setup({ issuer });
+      await expect(discoverAuthServer(`${ref.origin}/mcp`, null)).rejects.toThrow(/issuer/);
+      ref.stop();
+    }
+  });
+
+  it('un mix-up (resource o issuer ajenos) no llega a emitir el enlace de autorización', async () => {
+    for (const knobs of [
+      { resource: 'http://127.0.0.1:9/otro' },
+      { issuer: 'http://127.0.0.1:9' },
+    ]) {
+      await setup(knobs);
+      let urls = 0;
+      await expect(connect(fakeVault(), () => urls++)).rejects.toThrow(/no continúo/);
+      expect(urls).toBe(0);
+      expect(ref.counts.register).toBe(0);
+      ref.stop();
+    }
   });
 
   it('rechaza un servidor que no admite PKCE S256', async () => {
