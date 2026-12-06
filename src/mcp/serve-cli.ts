@@ -15,8 +15,10 @@ import { abrirMemoriaPrincipal } from '../memory.js';
 import { paths } from '../paths.js';
 import { nextScheduleRun } from '../routines.js';
 import { openSqlite } from '../sqlite.js';
-import { vaultGet } from '../vault.js';
+import { vaultDelete, vaultGet, vaultSet } from '../vault.js';
 import { resolveOwnerUserId } from '../vigilante.js';
+import { readMcpHttpServers } from './http-client.js';
+import { connectMcpOAuth } from './oauth.js';
 import { serveMcpStdio } from './server.js';
 
 export async function ownerChatKey(
@@ -34,9 +36,37 @@ export async function ownerChatKey(
   return owner == null ? null : `telegram:dm:${owner}`;
 }
 
+/** `pa mcp conectar <nombre>`: autoriza por OAuth un servidor remoto de PA_MCP_SERVERS. */
+async function mcpConnect(name: string | undefined): Promise<number> {
+  const report = readMcpHttpServers(process.env.PA_MCP_SERVERS);
+  const server = report.servers.find((s) => s.name === name);
+  if (!name || !server) {
+    const names = report.servers.map((s) => s.name).join(', ') || '(ninguno con "url")';
+    process.stderr.write(`uso: pa mcp conectar <nombre>   (servidores remotos: ${names})\n`);
+    return 2;
+  }
+  try {
+    await connectMcpOAuth({
+      name,
+      url: server.url,
+      vault: { get: vaultGet, set: vaultSet, delete: vaultDelete },
+      onUrl: (url) =>
+        process.stdout.write(`Abre este enlace en el navegador y acepta:\n${url}\nEsperando…\n`),
+    });
+  } catch (err) {
+    process.stderr.write(`${err instanceof Error ? err.message : 'No se pudo conectar.'}\n`);
+    return 1;
+  }
+  process.stdout.write(`Servidor MCP "${name}" conectado. Reinicia el bot para que lo use.\n`);
+  return 0;
+}
+
 export async function mcpCommand(args: string[]): Promise<number> {
+  if (args[0] === 'conectar') return mcpConnect(args[1]);
   if (args[0] !== 'serve') {
-    process.stderr.write('uso: pa mcp serve   (servidor MCP de solo lectura por stdio)\n');
+    process.stderr.write(
+      'uso: pa mcp serve   (servidor MCP de solo lectura por stdio)\n     pa mcp conectar <nombre>   (OAuth de un servidor MCP remoto)\n',
+    );
     return 2;
   }
   const chat = await ownerChatKey();
