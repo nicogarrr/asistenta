@@ -83,7 +83,7 @@ describe('detectSignal: un correo -> señal de suscripción', () => {
       detectSignal(
         mail({
           subject: 'Oferta: suscripción a mitad de precio',
-          text: 'Suscríbete por 4,99 € al mes, descuento solo hoy.',
+          text: 'Recibo de tu suscripción mensual: cargo de 4,99 €, descuento solo hoy.',
         }),
       ),
     ).toBeNull();
@@ -144,6 +144,17 @@ describe('groupSubscriptions: señales -> suscripciones recurrentes', () => {
     });
     expect(subs[0]?.nextEstimatedAt).toBeGreaterThan(T0 + 61 * DAY);
     expect(subs[0]?.estimated).toBe(true);
+  });
+
+  it('dos cargos iguales a ~30 días: mensual pero confianza media', () => {
+    const subs = groupSubscriptions([ch('hbo.com', 899, T0), ch('hbo.com', 899, T0 + 31 * DAY)]);
+    expect(subs[0]).toMatchObject({ period: 'mensual', confidence: 'media', charges: 2 });
+  });
+
+  it('el mismo correo leído dos veces (mismo id) cuenta una sola vez', () => {
+    const a = ch('hbo.com', 899, T0);
+    const b = { ...ch('hbo.com', 899, T0 + 30 * DAY), msgId: 'otro' };
+    expect(groupSubscriptions([a, a, b])[0]).toMatchObject({ period: 'mensual', charges: 2 });
   });
 
   it('importes distintos o intervalos irregulares: no es recurrente', () => {
