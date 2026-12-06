@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import vm from 'node:vm';
-import type { BrowserContext, Locator, Page } from 'playwright';
+import type { BrowserContext, Frame, Locator, Page } from 'playwright';
 import { modoAhorro } from '../ahorro.js';
 import { uniqueTmpPath } from '../fs-tmp.js';
 import { log } from '../log.js';
@@ -344,6 +344,12 @@ export interface PageScan {
   prices?: string[];
   /** Opening of the main text, capped (facts scans). */
   text?: string;
+  /**
+   * What is inside the visible iframes (payment forms, booking widgets, embedded
+   * logins). Their elements are addressed by visible name: the refs and selectors of a
+   * frame mean nothing in the main document.
+   */
+  frames?: Array<{ url: string; elements: PageElement[] }>;
 }
 
 /** Result of waiting for something to appear. */
@@ -790,6 +796,73 @@ const WAIT_CEILING_MS = 30_000;
 const WAIT_SLICE_MS = 120;
 /** Same idea for the rescue chain, where there are a dozen strategies to get through. */
 const RESCUE_SLICE_MS = 250;
+
+/** Child frames scanned and searched per page. */
+const MAX_SCANNED_FRAMES = 4;
+
+/** The page's child frames (not the main one, not detached). Tolerates a page without frames(). */
+function childFrames(page: Page): Frame[] {
+  if (typeof page.frames !== 'function') return [];
+  const main = typeof page.mainFrame === 'function' ? page.mainFrame() : null;
+  return page.frames().filter((f) => f !== main && !f.isDetached());
+}
+
+interface RescueAttempt {
+  how: string;
+  js: string;
+  selector: string | null;
+  make: () => Locator;
+}
+
+/**
+ * The strategies of the rescue chain on one root (the page, or one of its frames).
+ * `rootJs` is the expression that reproduces the root, so the resolved locator can be
+ * re-created later (fill resolves a field and types into it afterwards).
+ */
+function rescueAttempts(
+  root: Pick<Page, 'locator' | 'getByRole' | 'getByText' | 'getByLabel' | 'getByPlaceholder'>,
+  rootJs: string,
+  target: string,
+  prefix: string,
+): RescueAttempt[] {
+  const name = JSON.stringify(target);
+  const out: RescueAttempt[] = [];
+  if (looksLikeCssSelector(target)) {
+    out.push({
+      how: `${prefix}selector`,
+      js: `${rootJs}.locator(${name}).first()`,
+      selector: prefix ? null : target,
+      make: () => root.locator(target).first(),
+    });
+  }
+  for (const role of RESCUE_ROLES) {
+    out.push({
+      how: `${prefix}role:${role}`,
+      js: `${rootJs}.getByRole(${JSON.stringify(role)}, { name: ${name}, exact: false }).first()`,
+      selector: null,
+      make: () => root.getByRole(role, { name: target, exact: false }).first(),
+    });
+  }
+  out.push({
+    how: `${prefix}text`,
+    js: `${rootJs}.getByText(${name}, { exact: false }).first()`,
+    selector: null,
+    make: () => root.getByText(target, { exact: false }).first(),
+  });
+  out.push({
+    how: `${prefix}label`,
+    js: `${rootJs}.getByLabel(${name}).first()`,
+    selector: null,
+    make: () => root.getByLabel(target).first(),
+  });
+  out.push({
+    how: `${prefix}placeholder`,
+    js: `${rootJs}.getByPlaceholder(${name}).first()`,
+    selector: null,
+    make: () => root.getByPlaceholder(target).first(),
+  });
+  return out;
+}
 /** Actionability for the final click. */
 const CLICK_MS = 3000;
 /** How long a widget gets to write the picked value into its own field. */
@@ -962,6 +1035,23 @@ export function formatCompactSnapshot(
     const open = (el.openSuggestions ?? 0) > 0 ? ` ABIERTO:${el.openSuggestions} opciones` : '';
     const label = name === kind ? '' : ` "${name}"`;
     out.push(`${compactTarget(el)}[${kind}]${value}${label}${safe}${open}`);
+  }
+  for (const [i, frame] of (scan.frames ?? []).entries()) {
+    out.push(
+      `Dentro del iframe ${i + 1} (${clip(frame.url, 80)}): usa el nombre visible como selector, sin ref.`,
+    );
+    for (const el of frame.elements) {
+      const kind = el.role && el.role !== el.kind ? el.role : el.kind;
+      const value = el.value?.trim()
+        ? ` value="${clip(el.value.replace(/\s+/g, ' '), COMPACT_NAME_CHARS)}"`
+        : '';
+      const safe = el.sensitive ? ' [sensible]' : '';
+      const name = clip(
+        (el.name || el.value || '').replace(/\s+/g, ' ').trim(),
+        COMPACT_NAME_CHARS,
+      );
+      out.push(`  [${kind}]${value} "${name}"${safe}`);
+    }
   }
   const hidden = scan.elements.length - shown.length;
   if (hidden > 0) {
@@ -1838,6 +1928,8 @@ export class BrowserService {
       session.page,
       { max: capped, dedupe: true, facts: true },
     );
+    const inFrames = await this.#scanChildFrames(session.page);
+    if (inFrames.length) scan.frames = inFrames;
     return formatCompactSnapshot(scan, {
       full: opts.full,
       truncated: scan.elements.length >= capped,
@@ -1848,6 +1940,28 @@ export class BrowserService {
   async elements(scope: string, limit = 120): Promise<PageScan> {
     const session = await this.#session(scope);
     return this.#scan(session, limit);
+  }
+
+  /**
+   * The interactive elements inside the page's child frames. A page that embeds its form
+   * in an iframe (payment, booking widget, login) looked empty to the model: the scan only
+   * ran in the main document. Bounded (4 frames, 40 elements each) and best effort: a frame
+   * that is detached, hidden or refuses the scan is skipped, never an error.
+   */
+  async #scanChildFrames(page: Page): Promise<Array<{ url: string; elements: PageElement[] }>> {
+    const frames = childFrames(page);
+    const out: Array<{ url: string; elements: PageElement[] }> = [];
+    for (const frame of frames) {
+      if (out.length >= MAX_SCANNED_FRAMES) break;
+      try {
+        const scan = await callPageScan<{ max: number }, PageScan>(frame, { max: 40 });
+        const elements = scan.elements.filter((el) => el.name || el.value);
+        if (elements.length) out.push({ url: frame.url(), elements });
+      } catch {
+        // Frame went away or is not scannable.
+      }
+    }
+    return out;
   }
 
   /** One pass over the page. */
@@ -1896,41 +2010,7 @@ export class BrowserService {
     // field and then types into it. `Locator.toString()` is a debug rendering
     // ("locator('#a').first()"), not a selector, and feeding that back into
     // `page.locator(...)` fails; the expression below is what actually works.
-    const name = JSON.stringify(target);
-    if (looksLikeCssSelector(target)) {
-      attempts.push({
-        how: 'selector',
-        js: `page.locator(${name}).first()`,
-        selector: target,
-        make: () => page.locator(target).first(),
-      });
-    }
-    for (const role of RESCUE_ROLES) {
-      attempts.push({
-        how: `role:${role}`,
-        js: `page.getByRole(${JSON.stringify(role)}, { name: ${name}, exact: false }).first()`,
-        selector: null,
-        make: () => page.getByRole(role, { name: target, exact: false }).first(),
-      });
-    }
-    attempts.push({
-      how: 'text',
-      js: `page.getByText(${name}, { exact: false }).first()`,
-      selector: null,
-      make: () => page.getByText(target, { exact: false }).first(),
-    });
-    attempts.push({
-      how: 'label',
-      js: `page.getByLabel(${name}).first()`,
-      selector: null,
-      make: () => page.getByLabel(target).first(),
-    });
-    attempts.push({
-      how: 'placeholder',
-      js: `page.getByPlaceholder(${name}).first()`,
-      selector: null,
-      make: () => page.getByPlaceholder(target).first(),
-    });
+    attempts.push(...rescueAttempts(page, 'page', target, ''));
 
     const stageDeadline = Date.now() + Math.max(RESCUE_SLICE_MS, budgetMs - budgetMs / 3);
     for (const attempt of attempts) {
@@ -1951,7 +2031,40 @@ export class BrowserService {
       if (found) return { locator, how: attempt.how, js: attempt.js, selector: attempt.selector };
     }
 
+    // Nothing in the main document: look inside the child frames before the fuzzy stage.
+    // Only after the main document failed, so a page without frames behaves as before and
+    // an element of the main document always wins over a same-named one in a frame.
+    const inFrame = await this.#resolveInFrames(page, target);
+    if (inFrame) return inFrame;
+
     return this.#resolveBySimilarity(session, target);
+  }
+
+  /** The same rescue chain, per child frame, with a short wait: the frame is already loaded. */
+  async #resolveInFrames(page: Page, target: string): Promise<Resolved | null> {
+    const frames = childFrames(page);
+    for (let i = 0; i < frames.length && i < MAX_SCANNED_FRAMES; i++) {
+      const frame = frames[i] as Frame;
+      for (const attempt of rescueAttempts(
+        frame,
+        `page.frames()[${i + 1}]`,
+        target,
+        `iframe ${i + 1}: `,
+      )) {
+        let locator: Locator;
+        try {
+          locator = attempt.make();
+        } catch {
+          continue;
+        }
+        const found = await locator
+          .waitFor({ state: 'visible', timeout: RESCUE_SLICE_MS })
+          .then(() => true)
+          .catch(() => false);
+        if (found) return { locator, how: attempt.how, js: attempt.js, selector: attempt.selector };
+      }
+    }
+    return null;
   }
 
   /**
