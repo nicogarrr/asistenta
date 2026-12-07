@@ -19,6 +19,18 @@ import {
 import { fichaValida, persistenciaEnFichero } from '../src/conexiones/persistencia.js';
 import { log } from '../src/log.js';
 
+const forzar = vi.hoisted(() => ({ falla: false }));
+vi.mock('../src/fs-tmp.js', async (original) => {
+  const real = await original<typeof import('../src/fs-tmp.js')>();
+  return {
+    ...real,
+    setAsideCorrupt: (path: string) => {
+      if (forzar.falla) throw new Error('no se puede apartar');
+      return real.setAsideCorrupt(path);
+    },
+  };
+});
+
 const TOKEN = 'ghp_SECRETO_de_prueba_123456';
 let dir = '';
 let file = '';
@@ -420,5 +432,156 @@ describe('conexiones: cada cambio de estado se guarda por sí solo', () => {
     falla = false;
     await a.revocar(id);
     expect(leer().fichas[0]?.tokenSinBorrar).toBe(false);
+  });
+});
+
+describe('conexiones: corrupto que no se puede apartar, avisos y varios procesos', () => {
+  const crudo = (texto: string) => {
+    mkdirSync(join(dir, 'estado'), { recursive: true });
+    writeFileSync(file, texto);
+  };
+
+  afterEach(() => {
+    forzar.falla = false;
+  });
+
+  it('si el corrupto no se puede apartar, NO se pisa: ni la siguiente operación ni las demás lo escriben', async () => {
+    const { tokens } = vault();
+    crudo('{corrupto pero valioso');
+    forzar.falla = true;
+    const aviso = vi.spyOn(log, 'warn');
+    try {
+      const r = abrir(tokens);
+      expect(r.listar()).toEqual([]);
+      const f = r.crear('github', 'n');
+      await r.confirmar(f.id, { alcances: ['leer'], token: TOKEN });
+      expect(r.ver(f.id)?.estado).toBe('conectada');
+      expect(readFileSync(file, 'utf8')).toBe('{corrupto pero valioso');
+      const mensajes = aviso.mock.calls.map((c) => c[0]);
+      expect(mensajes).toContain('conexiones: fichero de fichas ilegible y no se pudo apartar');
+      expect(mensajes).toContain('conexiones: no se pudieron guardar las fichas');
+      expect(JSON.stringify(aviso.mock.calls)).not.toContain(TOKEN);
+    } finally {
+      aviso.mockRestore();
+    }
+  });
+
+  it('guardar() directo tras un corrupto sin apartar lanza y no escribe', () => {
+    crudo('xx');
+    forzar.falla = true;
+    const p = persistenciaEnFichero(file);
+    p.cargar();
+    expect(() => p.guardar([])).toThrow(/no se sobrescribe/);
+    expect(readFileSync(file, 'utf8')).toBe('xx');
+  });
+
+  it('si se aparta bien, guardar() funciona después', () => {
+    crudo('xx');
+    const p = persistenciaEnFichero(file);
+    p.cargar();
+    p.guardar([]);
+    expect(leer().fichas).toEqual([]);
+  });
+
+  it('las fichas descartadas se avisan en el log con su número', () => {
+    crudo(
+      JSON.stringify({
+        v: 1,
+        fichas: [bueno, { ...bueno, id: '../x' }, 5, { ...bueno, id: 'ok1' }],
+      }),
+    );
+    const aviso = vi.spyOn(log, 'warn');
+    try {
+      expect(persistenciaEnFichero(file).cargar()).toHaveLength(1);
+      expect(aviso).toHaveBeenCalledTimes(1);
+      expect(aviso).toHaveBeenCalledWith('conexiones: fichas descartadas por no ser válidas', {
+        descartadas: 3,
+      });
+    } finally {
+      aviso.mockRestore();
+    }
+  });
+
+  it('sin descartadas no hay aviso', () => {
+    crudo(JSON.stringify({ v: 1, fichas: [bueno] }));
+    const aviso = vi.spyOn(log, 'warn');
+    try {
+      persistenciaEnFichero(file).cargar();
+      expect(aviso).not.toHaveBeenCalled();
+    } finally {
+      aviso.mockRestore();
+    }
+  });
+
+  it('otro proceso añade una ficha: el daemon la ve (listar y ver) y no la pierde al guardar', async () => {
+    const { tokens } = vault();
+    const daemon = abrir(tokens);
+    const mia = daemon.crear('calendario', 'cal');
+    const cli = abrir(tokens, { newId: () => 'desde-cli' });
+    const nueva = cli.crear('github', 'GitHub');
+    await cli.confirmar(nueva.id, { alcances: ['leer'], recursos: ['a/b'], token: TOKEN });
+    expect(daemon.ver('desde-cli')).toMatchObject({ estado: 'conectada', recursos: ['a/b'] });
+    expect(
+      daemon
+        .listar()
+        .map((f) => f.id)
+        .sort(),
+    ).toEqual(['c1', 'desde-cli'].sort());
+    // El daemon guarda (cambio suyo) sin borrar la ficha del otro proceso.
+    daemon.marcarCaducada(mia.id);
+    expect(
+      leer()
+        .fichas.map((f) => f.id)
+        .sort(),
+    ).toEqual(['c1', 'desde-cli']);
+  });
+
+  it('el daemon guarda ANTES de listar y aun así no pisa la ficha del otro proceso', async () => {
+    const { tokens } = vault();
+    const daemon = abrir(tokens);
+    const cli = abrir(tokens, { newId: () => 'otra' });
+    cli.crear('github', 'GitHub');
+    daemon.crear('gmail', 'g');
+    expect(
+      leer()
+        .fichas.map((f) => f.id)
+        .sort(),
+    ).toEqual(['c1', 'otra']);
+  });
+
+  it('lo que está en memoria manda sobre el disco', async () => {
+    const { tokens } = vault();
+    const a = abrir(tokens);
+    const f = a.crear('github', 'n');
+    await a.confirmar(f.id, { alcances: ['leer'], token: TOKEN });
+    await a.revocar(f.id);
+    // Alguien deja en disco una versión «conectada» de la misma ficha: no revive la revocada.
+    writeFileSync(file, JSON.stringify({ v: 1, fichas: [{ ...bueno, id: f.id }] }));
+    expect(a.ver(f.id)?.estado).toBe('revocada');
+    expect(a.listar().find((x) => x.id === f.id)?.estado).toBe('revocada');
+  });
+
+  it('una ficha que no existe en ningún sitio sigue sin existir', async () => {
+    const { tokens } = vault();
+    const a = abrir(tokens);
+    expect(a.ver('no-existe')).toBeUndefined();
+    await expect(a.revocar('no-existe')).rejects.toThrow(/No existe/);
+  });
+
+  it('ver() solo, listar() solo y revocar() solo encuentran la ficha de otro proceso', async () => {
+    const { tokens } = vault();
+    for (const modo of ['ver', 'listar', 'revocar'] as const) {
+      rmSync(file, { force: true });
+      const daemon = abrir(tokens);
+      const cli = abrir(tokens, { newId: () => 'ext' });
+      const f = cli.crear('github', 'GitHub');
+      await cli.confirmar(f.id, { alcances: ['leer'], token: TOKEN });
+      if (modo === 'ver') expect(daemon.ver('ext')?.estado).toBe('conectada');
+      if (modo === 'listar') expect(daemon.listar().map((x) => x.id)).toEqual(['ext']);
+      if (modo === 'revocar') {
+        await daemon.revocar('ext');
+        expect(daemon.ver('ext')?.estado).toBe('revocada');
+      }
+    }
   });
 });

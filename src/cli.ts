@@ -10,6 +10,7 @@ import {
   WATCHDOG_USAGE,
 } from './cli-uso.js';
 import { alCaerConexion, entregarAvisosPendientes } from './conexion-caida.js';
+import { comandoConexiones } from './conexiones/comando.js';
 import { RegistroConexiones, vaultTokenStore } from './conexiones/ficha.js';
 import { atenderConexiones, crearBotonConexiones } from './conexiones/panel.js';
 import { persistenciaEnFichero } from './conexiones/persistencia.js';
@@ -967,6 +968,7 @@ Uso:
   pa run "<orden>"        una orden sin supervisión (solo lectura, sin preguntas)
   pa vault init           crear la caja fuerte cifrada de claves
   pa vault set <k> <v>    guardar una clave (mejor set-stdin: así no queda en el historial)
+  pa conexiones           ver cuentas conectadas; «conectar github dueño/repo» las conecta (solo lectura)
   pa vault set-stdin <k>  guardar un secreto: te lo pide sin que se vea (no queda en el historial)
   pa google conectar      conecta tu Google Calendar (pasos en docs/google.md); también estado y desconectar
   pa vault get <k>        enseñar una clave en pantalla
@@ -1120,6 +1122,8 @@ export async function main(argv: string[]): Promise<number> {
     }
     case 'vault':
       return vaultCommand(rest);
+    case 'conexiones':
+      return conexionesCli(rest);
     case 'cuentas':
       return (await import('./credentials/export.js')).cuentasCommand(rest);
     case 'opengym':
@@ -1360,6 +1364,33 @@ async function openGymCommand(args: string[]): Promise<number> {
   }
   process.stderr.write(`${OPENGYM_USAGE}\n`);
   return 2;
+}
+
+/** pa conexiones [conectar github dueño/repo…]: conectar cuentas sin pegar secretos en el chat. */
+async function conexionesCli(args: string[]): Promise<number> {
+  ensureDirs();
+  const { readSecretStdin } = await import('./vault-stdin.js');
+  const { createInterface } = await import('node:readline/promises');
+  const registro = new RegistroConexiones({
+    tokens: vaultTokenStore({ vaultGet, vaultSet, vaultDelete }),
+    persistencia: persistenciaEnFichero(join(paths.state, 'conexiones.json')),
+  });
+  return comandoConexiones(args, {
+    registro,
+    leerToken: () => readSecretStdin(process.stdin),
+    preguntar: process.stdin.isTTY
+      ? async (texto) => {
+          const rl = createInterface({ input: process.stdin, output: process.stderr });
+          try {
+            return /^(s|sí|si|y|yes)$/i.test((await rl.question(`${texto} [s/N] `)).trim());
+          } finally {
+            rl.close();
+          }
+        }
+      : null,
+    out: (t) => void process.stdout.write(t),
+    err: (t) => void process.stderr.write(t),
+  });
 }
 
 async function vaultCommand(args: string[]): Promise<number> {

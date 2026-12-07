@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { type Ficha, RegistroConexiones, type TokenStore } from '../src/conexiones/ficha.js';
 import {
   atenderConexiones,
+  CB_CONECTAR_GITHUB,
   CB_LISTA,
   CB_REVOCAR,
   CB_REVOCAR_TODO,
@@ -12,6 +13,10 @@ import {
 } from '../src/conexiones/panel.js';
 
 const TOKEN = 'ghp_SECRETO_panel_555';
+
+/** Los botones de cuenta, sin el de «Conectar GitHub» (que va siempre al final). */
+const sinCn = (bs: Array<{ label: string; action: string }>) =>
+  bs.filter((b) => b.action !== CB_CONECTAR_GITHUB);
 
 function setup(
   o: { proveedorFalla?: boolean; sinProveedor?: boolean; fallaDelete?: boolean } = {},
@@ -57,7 +62,7 @@ describe('vistaConexiones', () => {
     const v = vistaConexiones(setup().reg);
     expect(v.text).toContain('No hay ninguna cuenta conectada');
     expect(v.text).toContain('apagado');
-    expect(v.buttons).toEqual([]);
+    expect(sinCn(v.buttons)).toEqual([]);
   });
   it('una cuenta conectada: estado, solo lectura, recursos y botón de revocar', async () => {
     const { reg } = setup();
@@ -66,7 +71,7 @@ describe('vistaConexiones', () => {
     expect(v.text).toBe(
       'Cuentas conectadas:\n• GitHub (nico@example.test) · conectada ✓ · solo lectura · solo: a/b, c/d',
     );
-    expect(v.buttons).toEqual([
+    expect(sinCn(v.buttons)).toEqual([
       { label: 'Revocar GitHub (nico@example.test)', action: `${CB_REVOCAR}${id}` },
     ]);
   });
@@ -75,12 +80,12 @@ describe('vistaConexiones', () => {
     const a = await conectar(reg, 'github', 'a');
     const b = await conectar(reg, 'gmail', 'b');
     const v = vistaConexiones(reg);
-    expect(v.buttons.map((x) => x.action)).toEqual([
+    expect(sinCn(v.buttons).map((x) => x.action)).toEqual([
       `${CB_REVOCAR}${a}`,
       `${CB_REVOCAR}${b}`,
       CB_REVOCAR_TODO,
     ]);
-    expect(vistaConexiones(setup().reg).buttons).toEqual([]);
+    expect(sinCn(vistaConexiones(setup().reg).buttons)).toEqual([]);
   });
   it('cada estado se dice en claro; las revocadas no tienen botón', async () => {
     const { reg } = setup();
@@ -94,7 +99,7 @@ describe('vistaConexiones', () => {
     expect(v.text).toContain('• Gmail (g) · caducada: hay que reconectar');
     expect(v.text).toContain('• GitHub (h) · revocada');
     expect(v.buttons.map((b) => b.action)).not.toContain(`${CB_REVOCAR}${rev}`);
-    expect(v.buttons.map((b) => b.action)).toEqual([
+    expect(sinCn(v.buttons).map((b) => b.action)).toEqual([
       `${CB_REVOCAR}c1`,
       `${CB_REVOCAR}${cad}`,
       CB_REVOCAR_TODO,
@@ -103,7 +108,7 @@ describe('vistaConexiones', () => {
   it('si todas están revocadas no hay botones', async () => {
     const { reg } = setup();
     await reg.revocar(reg.crear('github', 'x').id);
-    expect(vistaConexiones(reg).buttons).toEqual([]);
+    expect(sinCn(vistaConexiones(reg).buttons)).toEqual([]);
   });
   it('recorta cuentas largas y espacios raros; el aviso va arriba', async () => {
     const { reg } = setup();
@@ -155,7 +160,7 @@ describe('pulsarConexiones', () => {
     expect(avisados).toEqual(['github']);
     expect(mapa.has(`conexion:${a}:token`)).toBe(false);
     expect(mapa.has(`conexion:${b}:token`)).toBe(true);
-    expect(v.buttons.map((x) => x.action)).toEqual([`${CB_REVOCAR}${b}`]);
+    expect(sinCn(v.buttons).map((x) => x.action)).toEqual([`${CB_REVOCAR}${b}`]);
   });
   it('si el proveedor falla lo dice y manda a revocar desde su web', async () => {
     const { reg } = setup({ proveedorFalla: true });
@@ -198,7 +203,7 @@ describe('pulsarConexiones', () => {
     expect(v.text).not.toContain('GitHub: revocada');
     expect(avisados).toEqual(['github', 'gmail']);
     expect(mapa.size).toBe(0);
-    expect(v.buttons).toEqual([]);
+    expect(sinCn(v.buttons)).toEqual([]);
   });
   it('revocar todo sin nada activo: lo dice', async () => {
     const { reg } = setup();
@@ -347,7 +352,7 @@ describe('P3: reintento de borrado, prefijos literales, alcance y recortes', () 
     const { reg, mapa, arreglar } = vaultRoto();
     await reg.confirmar(reg.crear('github', 'a').id, { alcances: ['leer'], token: TOKEN });
     const tras = await pulsarConexiones(reg, `${CB_REVOCAR}c1`);
-    expect(tras.buttons).toEqual([
+    expect(sinCn(tras.buttons)).toEqual([
       { label: 'Reintentar borrar la clave de GitHub (a)', action: `${CB_REVOCAR}c1` },
     ]);
     expect(vistaConexiones(reg).buttons).toEqual(tras.buttons);
@@ -355,7 +360,7 @@ describe('P3: reintento de borrado, prefijos literales, alcance y recortes', () 
     const ok = await pulsarConexiones(reg, tras.buttons[0]?.action ?? '');
     expect(ok.text).toContain('GitHub ya estaba revocada.');
     expect(ok.text).not.toContain('no he podido borrar');
-    expect(ok.buttons).toEqual([]);
+    expect(sinCn(ok.buttons)).toEqual([]);
     expect(mapa.size).toBe(0);
   });
   it('con una revocada sin borrar y otra conectada: dos botones y «Revocar todo»', async () => {
@@ -364,7 +369,7 @@ describe('P3: reintento de borrado, prefijos literales, alcance y recortes', () 
     await reg.revocar('c1');
     const otra = reg.crear('gmail', 'b');
     await reg.confirmar(otra.id, { alcances: ['leer'], token: 'otro' });
-    expect(vistaConexiones(reg).buttons.map((b) => b.action)).toEqual([
+    expect(sinCn(vistaConexiones(reg).buttons).map((b) => b.action)).toEqual([
       `${CB_REVOCAR}c1`,
       `${CB_REVOCAR}${otra.id}`,
       CB_REVOCAR_TODO,

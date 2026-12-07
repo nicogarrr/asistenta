@@ -118,10 +118,28 @@ export class RegistroConexiones {
     for (const f of this.#persistencia?.cargar() ?? []) this.#fichas.set(f.id, f);
   }
 
-  /** Guarda las fichas. Un fallo de disco no tumba la operación: se avisa en el log (sin datos). */
+  /**
+   * Otro proceso (`pa conexiones conectar …`) puede haber añadido fichas al fichero. Aquí solo
+   * se AÑADEN las que faltan en memoria; lo que ya está en memoria manda. Así ni se pierden las
+   * nuevas ni se pisan al guardar.
+   */
+  #absorber(): void {
+    for (const f of this.#persistencia?.cargar() ?? []) {
+      if (!this.#fichas.has(f.id)) this.#fichas.set(f.id, f);
+    }
+  }
+
+  /**
+   * Guarda las fichas. Un fallo de disco no tumba la operación: se avisa en el log (sin datos).
+   * LÍMITE DECLARADO: leer-absorber-escribir no es atómico entre procesos. Si el daemon y la CLI
+   * guardan en el mismo instante, el último en renombrar gana y puede perder la ficha NUEVA del
+   * otro (nunca un token: viven en el almacén). Se aceptó por ser una conexión manual y rara; el
+   * siguiente `listar`/`ver` de quien la perdió no la recupera: habría que repetir `conectar`.
+   */
   #guardar(): void {
     if (!this.#persistencia) return;
     try {
+      this.#absorber();
       this.#persistencia.guardar([...this.#fichas.values()]);
     } catch (e) {
       log.warn('conexiones: no se pudieron guardar las fichas', {
@@ -153,11 +171,13 @@ export class RegistroConexiones {
   }
 
   ver(id: string): Ficha | undefined {
+    if (!this.#fichas.has(id)) this.#absorber();
     const f = this.#fichas.get(id);
     return f ? { ...f, alcances: [...f.alcances], recursos: [...f.recursos] } : undefined;
   }
 
   listar(): Ficha[] {
+    this.#absorber();
     return [...this.#fichas.keys()].map((id) => this.ver(id) as Ficha);
   }
 
@@ -309,6 +329,7 @@ export class RegistroConexiones {
   }
 
   #ficha(id: string): Ficha {
+    if (!this.#fichas.has(id)) this.#absorber();
     const f = this.#fichas.get(id);
     if (!f) throw new ConexionDenegada('No existe esa conexión.');
     return f;

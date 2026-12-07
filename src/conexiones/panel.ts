@@ -1,3 +1,4 @@
+import { sliceSafe } from '../text.js';
 import type { Estado, Ficha, RegistroConexiones, ResultadoRevocacion } from './ficha.js';
 
 /**
@@ -14,6 +15,12 @@ export const CONEXIONES_CALLBACK_PREFIX = 'cx:';
 export const CB_REVOCAR = `${CONEXIONES_CALLBACK_PREFIX}rv:`;
 export const CB_REVOCAR_TODO = `${CONEXIONES_CALLBACK_PREFIX}rt`;
 export const CB_LISTA = `${CONEXIONES_CALLBACK_PREFIX}ls`;
+export const CB_CONECTAR_GITHUB = `${CONEXIONES_CALLBACK_PREFIX}cn:github`;
+
+export const GUIA_CONECTAR_GITHUB =
+  'Para conectar GitHub (solo lectura, solo los repos que elijas) ejecuta en tu PC:\n' +
+  'pa conexiones conectar github dueño/repo\n' +
+  'Te pedirá el token sin que se vea. No lo pegues aquí en el chat: si lo haces, revócalo en GitHub y crea otro.';
 
 export interface Vista {
   text: string;
@@ -35,7 +42,7 @@ const ESTADO: Record<Estado, string> = {
 
 function recortar(texto: string, max: number): string {
   const limpio = texto.replace(/\s+/g, ' ').trim();
-  return limpio.length > max ? `${limpio.slice(0, max - 1)}…` : limpio;
+  return limpio.length > max ? `${sliceSafe(limpio, max - 1)}…` : limpio;
 }
 
 function linea(f: Ficha): string {
@@ -70,7 +77,7 @@ export function vistaConexiones(registro: RegistroConexiones, aviso?: string): V
   if (fichas.length === 0) {
     return {
       text: `${cabecera}No hay ninguna cuenta conectada. Todo está apagado: no leo ni toco ninguna cuenta tuya.`,
-      buttons: [],
+      buttons: [{ label: 'Conectar GitHub', action: CB_CONECTAR_GITHUB }],
     };
   }
   const buttons = revocables(fichas).map((f) => ({
@@ -78,6 +85,7 @@ export function vistaConexiones(registro: RegistroConexiones, aviso?: string): V
     action: `${CB_REVOCAR}${f.id}`,
   }));
   if (buttons.length > 1) buttons.push({ label: 'Revocar todo', action: CB_REVOCAR_TODO });
+  buttons.push({ label: 'Conectar GitHub', action: CB_CONECTAR_GITHUB });
   return {
     text: `${cabecera}Cuentas conectadas:\n${fichas.map(linea).join('\n')}`,
     buttons,
@@ -104,6 +112,7 @@ function resumen(r: ResultadoRevocacion, f: Ficha | undefined): string {
 
 /** Atiende un botón `cx:…`. Cualquier dato desconocido o mal formado solo vuelve a la lista. */
 export async function pulsarConexiones(registro: RegistroConexiones, data: string): Promise<Vista> {
+  if (data === CB_CONECTAR_GITHUB) return vistaConexiones(registro, GUIA_CONECTAR_GITHUB);
   if (data === CB_REVOCAR_TODO) {
     const antes = new Map(registro.listar().map((f) => [f.id, f]));
     const hechas = (await registro.revocarTodo()).filter(

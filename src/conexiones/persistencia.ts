@@ -56,6 +56,8 @@ export function fichaValida(raw: unknown): Ficha | null {
 }
 
 export function persistenciaEnFichero(file: string): PersistenciaFichas {
+  // Si el fichero estaba corrupto y no se pudo apartar, NO se escribe encima: sería perder la copia.
+  let bloqueado = false;
   return {
     cargar() {
       if (!existsSync(file)) return [];
@@ -70,6 +72,7 @@ export function persistenciaEnFichero(file: string): PersistenciaFichas {
           const copia = setAsideCorrupt(file);
           log.warn('conexiones: fichero de fichas ilegible, apartado', { copia });
         } catch (e) {
+          bloqueado = true;
           log.warn('conexiones: fichero de fichas ilegible y no se pudo apartar', {
             err: e instanceof Error ? e.message : String(e),
           });
@@ -93,6 +96,10 @@ export function persistenciaEnFichero(file: string): PersistenciaFichas {
       return out;
     },
     guardar(fichas) {
+      if (bloqueado)
+        throw new Error(
+          'el fichero de fichas está corrupto y no se pudo apartar: no se sobrescribe',
+        );
       mkdirSync(dirname(file), { recursive: true });
       const tmp = uniqueTmpPath(file);
       writeFileSync(tmp, `${JSON.stringify({ v: 1, fichas }, null, 2)}\n`, { mode: 0o600 });
