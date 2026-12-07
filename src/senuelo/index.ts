@@ -7,12 +7,18 @@
  *  - respuestas deterministas y con tope de bytes;
  *  - apagado salvo PA_SENUELO=1, y solo en loopback salvo que se pida lan de forma explícita.
  */
-import { createHash } from 'node:crypto';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
+import { respuestaSenuelo } from './rutas.js';
+import {
+  clampRetardo,
+  LIMITES_POR_DEFECTO,
+  Limites,
+  type LimitesOpts,
+  TIEMPO_CONEXION_MS,
+} from './tarpit.js';
 
 export const SENUELO_MAX_BYTES = 4096;
 const LOOPBACK = '127.0.0.1';
-const MAX_RUTA = 200;
 
 export type SenueloEnv = Record<string, string | undefined>;
 
@@ -23,6 +29,11 @@ export interface SenueloOpts {
   /** Solo para una pieza posterior: permite escuchar fuera de loopback. */
   lan?: boolean;
   port?: number;
+  /** Retraso por respuesta en ms (tope 2000). Por defecto 0. */
+  retardoMs?: number;
+  limites?: LimitesOpts;
+  /** Tiempo máximo de una conexión en ms. */
+  tiempoMs?: number;
 }
 
 export interface SenueloHandle {
@@ -36,27 +47,33 @@ export function senueloActivo(env: SenueloEnv): boolean {
   return env.PA_SENUELO === '1';
 }
 
-/** Cuerpo falso, siempre igual para la misma ruta y nunca mayor que el tope. */
-export function cuerpoSenuelo(ruta: string): string {
-  const huella = createHash('sha256').update(ruta.slice(0, MAX_RUTA)).digest('hex').slice(0, 16);
-  return `<!doctype html><title>404</title><p>No encontrado (ref ${huella})</p>\n`;
-}
-
-function atender(req: IncomingMessage, res: ServerResponse): void {
-  const metodo = req.method ?? '';
-  if (metodo !== 'GET' && metodo !== 'HEAD') {
-    res.writeHead(405, { allow: 'GET, HEAD', 'content-length': '0', connection: 'close' });
-    res.end();
-    return;
-  }
-  const cuerpo = Buffer.from(cuerpoSenuelo(req.url ?? '/'));
-  res.writeHead(404, {
-    'content-type': 'text/html; charset=utf-8',
-    'content-length': String(cuerpo.length),
-    'cache-control': 'no-store',
-    connection: 'close',
-  });
-  res.end(metodo === 'HEAD' ? undefined : cuerpo);
+function atender(retardoMs: number) {
+  return (req: IncomingMessage, res: ServerResponse): void => {
+    const metodo = req.method ?? '';
+    if (metodo !== 'GET' && metodo !== 'HEAD') {
+      res.writeHead(405, { allow: 'GET, HEAD', 'content-length': '0', connection: 'close' });
+      res.end();
+      return;
+    }
+    const r = respuestaSenuelo(req.url ?? '/');
+    const cuerpo = Buffer.from(r.body);
+    const responder = () => {
+      if (res.destroyed) return;
+      res.writeHead(r.status, {
+        'content-type': r.type,
+        'content-length': String(cuerpo.length),
+        'cache-control': 'no-store',
+        connection: 'close',
+      });
+      res.end(metodo === 'HEAD' ? undefined : cuerpo);
+    };
+    if (retardoMs <= 0) {
+      responder();
+      return;
+    }
+    const t = setTimeout(responder, retardoMs);
+    res.once('close', () => clearTimeout(t));
+  };
 }
 
 /** Abre el señuelo, o devuelve null si PA_SENUELO no vale 1 (entonces no se abre ningún puerto). */
@@ -68,7 +85,18 @@ export async function startSenuelo(opts: SenueloOpts): Promise<SenueloHandle | n
       `el señuelo solo escucha en loopback (${LOOPBACK}); ${host} pide la opción lan`,
     );
   }
-  const server = createServer(atender);
+  const server = createServer(atender(clampRetardo(opts.retardoMs ?? 0)));
+  const limites = new Limites(opts.limites ?? LIMITES_POR_DEFECTO);
+  const tiempoMs = opts.tiempoMs ?? TIEMPO_CONEXION_MS;
+  server.on('connection', (sock) => {
+    const salir = limites.entrar(sock.remoteAddress ?? '?');
+    if (!salir) {
+      sock.destroy();
+      return;
+    }
+    sock.once('close', salir);
+    sock.setTimeout(tiempoMs, () => sock.destroy());
+  });
   server.headersTimeout = 5_000;
   server.requestTimeout = 5_000;
   server.maxHeadersCount = 50;

@@ -10,7 +10,14 @@ const fuentes = () =>
     .map((f) => ({ f, src: readFileSync(join(DIR, f), 'utf8') }));
 
 /** Todo lo que el señuelo puede importar. Nada de db, credenciales, tools, memoria ni canales. */
-const PERMITIDOS = new Set(['node:http', 'node:crypto', '../log.js', './index.js']);
+const PERMITIDOS = new Set([
+  'node:http',
+  'node:crypto',
+  '../log.js',
+  './index.js',
+  './rutas.js',
+  './tarpit.js',
+]);
 const importsDe = (src: string) =>
   [...src.matchAll(/(?:^|\n)\s*(?:import|export)\b[^;]*?from\s+['"]([^'"]+)['"]/g)].map(
     (m) => m[1] ?? '',
