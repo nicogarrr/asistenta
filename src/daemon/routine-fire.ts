@@ -2,6 +2,7 @@ import type { ActionRecord } from '../audit/log.js';
 import { isCommandRoutine } from '../command-routine.js';
 import { isOutageError } from '../core/friendly-error.js';
 import type { Store } from '../db.js';
+import { wakeOutcomeOfDelivery } from '../despertares.js';
 import { isGoalRoutine } from '../goals/runner.js';
 import { log } from '../log.js';
 import {
@@ -102,6 +103,8 @@ export interface RoutineFireDeps {
     put: (entry: PendingResend) => void;
     remove: (scope: string, routine: string) => void;
   };
+  /** Contador de despertares: una rutina CON modelo acabó así (src/despertares.ts). */
+  onWake?: (outcome: 'trabajo' | 'sin-cambios' | 'fallo') => void;
   /** Historial de ejecuciones por rutina (RoutineHistory); ausente = no se apunta. */
   history?: {
     record: (scope: string, name: string, run: RoutineRun) => void;
@@ -275,7 +278,12 @@ export function createRoutineFire(deps: RoutineFireDeps): RoutineFire {
     let plan: DeliveryPlan | null = null;
     const startedAt = Date.now();
     let failed = false;
-    const record = (entrega: RoutineRun['entrega'], salida = body): void =>
+    const record = (entrega: RoutineRun['entrega'], salida = body): void => {
+      // Despertar medible: solo rutinas con modelo (ni recordatorios ni comandos).
+      if (!reminder && !isCommandRoutine(ctx.routine)) {
+        const outcome = failed && entrega !== 'parada' ? 'fallo' : wakeOutcomeOfDelivery(entrega);
+        if (outcome) note(() => deps.onWake?.(outcome));
+      }
       note(() =>
         deps.history?.record(ctx.scope, ctx.routine.name, {
           at: startedAt,
@@ -285,6 +293,7 @@ export function createRoutineFire(deps: RoutineFireDeps): RoutineFire {
           salida,
         }),
       );
+    };
     if (!reminder) {
       if (isCommandRoutine(ctx.routine)) {
         // F4: un comando aprobado, sin modelo. Nunca se manda a runTask.

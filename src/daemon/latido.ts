@@ -27,6 +27,12 @@ export const LATIDO_MAX_HOURS = 12;
 export const LATIDO_MAX_PER_CHAT = 3;
 /** Si el hilo está ocupado (Nico hablando), la comprobación espera esto y vuelve a mirar. */
 export const LATIDO_BUSY_RETRY_MS = 60_000;
+/** Comprobaciones seguidas sin novedad tras las que se PROPONE (nunca se aplica solo) espaciar. */
+export const LATIDO_QUIET_PROPOSE_AFTER = 6;
+/** Cada cuántos minutos se propone mirar. */
+export const LATIDO_PROPOSED_EVERY = 30;
+/** Cuánto vale la propuesta sin respuesta. */
+export const LATIDO_PROPOSAL_TTL_MS = 30 * 60_000;
 
 /** Lo que contesta el modelo cuando no hay nada nuevo: no se manda nada. */
 export const LATIDO_QUIET = 'SIN_CAMBIOS';
@@ -44,6 +50,12 @@ export interface Latido {
   checks: number;
   /** Lo último que se le dijo a Nico (para no repetirlo). */
   last?: string;
+  /** Comprobaciones seguidas sin novedad (se reinicia con novedad). */
+  quietStreak?: number;
+  /** Ya se le propuso espaciar en esta racha: no se repite hasta que haya novedad. */
+  proposed?: boolean;
+  /** Propuesta abierta: hora en que se hizo. Sin su «sí» el intervalo no cambia. */
+  proposalAt?: number;
   /** La hora de fin tal como se le dice («las 20:00»), si la dijo él («hasta las 8»). */
   hasta?: string;
 }
@@ -54,6 +66,8 @@ export interface LatidoDeps {
   send: (chatId: string, text: string) => Promise<unknown>;
   /** ¿El hilo está atendiendo a Nico ahora? Entonces la comprobación espera un poco. */
   isBusy?: (scope: string) => boolean;
+  /** Contador de despertares: este tick con modelo acabó así (src/despertares.ts). */
+  onWake?: (outcome: 'trabajo' | 'sin-cambios' | 'fallo') => void;
   now?: () => number;
   /** Fichero donde se guardan (sin él, solo en memoria). */
   file?: string;
@@ -249,10 +263,12 @@ export class Latidos {
       return;
     }
     let text = '';
+    let failed = false;
     this.#checking.add(id);
     try {
       text = (await this.#deps.run(latidoPrompt(l), l.scope, l)).trim();
     } catch (err) {
+      failed = true;
       // Sin red o el modelo caído: se salta esta, la siguiente vuelve a mirar.
       log.warn('latido check failed', { err: String(err) });
     } finally {
@@ -260,7 +276,15 @@ export class Latidos {
     }
     if (!this.#items.has(id)) return; // lo pararon mientras comprobaba
     l.checks++;
+    const wake = (o: 'trabajo' | 'sin-cambios' | 'fallo'): void => {
+      try {
+        this.#deps.onWake?.(o);
+      } catch {
+        // contar no tumba la comprobación
+      }
+    };
     if (text.startsWith(LATIDO_DONE)) {
+      wake('trabajo');
       this.#drop(id);
       this.#save();
       const said = text.slice(LATIDO_DONE.length).trim();
@@ -268,12 +292,85 @@ export class Latidos {
       return;
     }
     const news = text && !text.includes(LATIDO_QUIET) && !(l.last && same(l.last, text));
+    wake(failed ? 'fallo' : news ? 'trabajo' : 'sin-cambios');
     if (news) {
+      // Hubo novedad: la racha de silencio se acaba y una propuesta abierta ya no vale.
+      l.quietStreak = 0;
+      l.proposed = false;
+      l.proposalAt = undefined;
       l.last = text.slice(0, 500);
       await this.#say(l, `👀 ${text}`);
+    } else if (!failed) {
+      l.quietStreak = (l.quietStreak ?? 0) + 1;
+      if (
+        l.quietStreak >= LATIDO_QUIET_PROPOSE_AFTER &&
+        !l.proposed &&
+        l.everyMin < LATIDO_PROPOSED_EVERY
+      ) {
+        // Una sola vez por racha; la marca se guarda ANTES de avisar.
+        l.proposed = true;
+        l.proposalAt = this.#now();
+        this.#save();
+        await this.#say(
+          l,
+          `💤 «${l.task}»: ${l.quietStreak} comprobaciones seguidas sin novedad. ¿Paso a mirar cada ${LATIDO_PROPOSED_EVERY} min en vez de cada ${l.everyMin}? Responde «sí» y lo cambio; si no dices nada, sigo igual.`,
+        );
+      }
     }
     this.#save();
     this.#schedule(l, l.everyMin * 60_000);
+  }
+
+  /**
+   * La respuesta de Nico a una propuesta de espaciar. Devuelve el texto a decirle, o null si
+   * el mensaje no es una respuesta a una propuesta abierta (entonces sigue su camino normal).
+   * SOLO un «sí» corto cambia el intervalo; «no» la cierra; cualquier otra cosa no toca nada.
+   */
+  answerProposal(chatKey: string, text: string): string | null {
+    const now = this.#now();
+    const open = this.listInChat(chatKey).filter(
+      (l) => l.proposalAt !== undefined && now - l.proposalAt <= LATIDO_PROPOSAL_TTL_MS,
+    );
+    if (open.length === 0) return null;
+    // Una orden de parar («deja de vigilar», «no hace falta que vigiles») nunca es un «no»
+    // a la propuesta: sigue su camino y para el latido.
+    if (latidoStopRequest(text) !== null) return null;
+    const said = foldAccents(text)
+      .toLowerCase()
+      .replace(/[^\p{L}\p{N}\s]/gu, ' ')
+      .replace(/\s+/g, ' ')
+      .trim();
+    const words = said.split(' ');
+    // Solo respuestas exactas: «vale, gracias» o un «ok» suelto no cambian nada.
+    const yes = ['si', 'vale', 'hazlo', 'dale'].includes(words[0] ?? '');
+    const no = said === 'no' || said === 'mejor no' || said === 'no gracias';
+    if (!yes && !no) return null;
+    // Con varias abiertas hace falta decir cuál («sí banco»); sin nombrarla no se toca nada.
+    let target = open;
+    if (open.length > 1) {
+      if (yes && words.length === 1) {
+        return `Tengo varias propuestas abiertas: dime cuál («sí, ${foldAccents(open[0]?.task ?? '').split(' ')[0]}»).`;
+      }
+      if (words.length > 3) return null;
+      target = open.filter((l) =>
+        words.slice(1).some((w) => w.length > 3 && foldAccents(l.task).toLowerCase().includes(w)),
+      );
+      if (target.length !== 1) return null;
+    } else if (yes && words.length > 1) {
+      // una abierta: «sí» a secas; «vale, gracias» o «sí, y …» no son una respuesta
+      return null;
+    }
+    const l = target[0];
+    if (!l) return null;
+    l.proposalAt = undefined;
+    if (no) {
+      this.#save();
+      return `Vale, sigo mirando «${l.task}» cada ${l.everyMin} min.`;
+    }
+    l.everyMin = LATIDO_PROPOSED_EVERY;
+    this.#schedule(l, LATIDO_PROPOSED_EVERY * 60_000);
+    this.#save();
+    return `Hecho: ahora miro «${l.task}» cada ${LATIDO_PROPOSED_EVERY} min.`;
   }
 
   stopAll(): void {

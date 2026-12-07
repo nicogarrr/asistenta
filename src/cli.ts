@@ -242,6 +242,7 @@ import { pideVoz } from './daemon/voice-ask.js';
 import { voiceSideInbound, voiceUtteranceTurn } from './daemon/voice-turn.js';
 import { applyConfiguredTimeZone, localDay, localTimeZone, wallHourMinute } from './datecontext.js';
 import { Store } from './db.js';
+import { formatWakes, recordWake, wakesReport } from './despertares.js';
 import { announceDropped, DROPPED_NOTICE_EVERY_MS } from './dropped-notice.js';
 import { ASK_QUEUED, ASK_QUEUED_BUSY, handleFeatureAsk } from './evolve/ask.js';
 import {
@@ -4376,6 +4377,7 @@ async function serveCommand(control?: ControlStartup): Promise<number> {
         },
       }),
     send: (chatId, text) => sendToChat(chatId, text),
+    onWake: (outcome) => recordWake('latido', outcome),
     isBusy: (scope) => [...threads.values()].some((t) => t.key === scope && t.active),
     file: join(paths.state, 'latidos.json'),
     // «Deja de vigilar» a media comprobación: corta ese turno (como /cron parar).
@@ -4436,6 +4438,7 @@ async function serveCommand(control?: ControlStartup): Promise<number> {
     resendQueue: new RoutineResendQueue(join(paths.state, 'rutinas-reenvio.json')),
     // Últimas ejecuciones de cada rutina (/cron historial y la tarjeta Rutinas).
     history: routineHistoryAt(paths.state, routineBornAt),
+    onWake: (outcome) => recordWake('rutina', outcome),
     // Scripts del usuario: rutina.ps1 al terminar una rutina, recordatorio-*.ps1 al sonar.
     onDone: (d) => {
       // Queda en el registro de acciones (Actividad del panel): nombre o texto corto, nunca la salida.
@@ -7808,6 +7811,13 @@ async function serveCommand(control?: ControlStartup): Promise<number> {
     }
     // «deja de vigilar»: para lo que se vigila en este chat al momento (latido.ts). Si no hay
     // nada vigilándose o no casa con nada, sigue como siempre.
+    if (isOwnerDm(inbound, vigilanteOwnerId)) {
+      const proposed = latidos.answerProposal(chatKey(inbound), text);
+      if (proposed !== null) {
+        await say(inbound, proposed, { quote: true });
+        return true;
+      }
+    }
     if (latidoListRequest(text)) {
       const mine = latidos.listInChat(chatKey(inbound));
       await say(
@@ -8951,7 +8961,9 @@ async function serveCommand(control?: ControlStartup): Promise<number> {
       });
       return;
     }
-    const text = formatUsageReport(usageReport(days), { budgetEur: config.dailyBudgetEur });
+    const usageText = formatUsageReport(usageReport(days), { budgetEur: config.dailyBudgetEur });
+    const wakesText = formatWakes(wakesReport(days));
+    const text = wakesText ? `${usageText}\n\n${wakesText}` : usageText;
     // Cuota del plan Go (solo endpoints OpenCode): porcentajes, nunca claves.
     const quota = await fetchGoQuota(config.baseUrl, {
       headers: isOpenCodeEndpoint(config.baseUrl) ? goHeaders('daemon') : {},
