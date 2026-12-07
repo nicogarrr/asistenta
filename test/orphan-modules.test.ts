@@ -21,6 +21,8 @@ const KNOWN_UNWIRED: Record<string, string> = {
     'métricas de la batería de recall (#2459): solo la usa test/recall-bench.test.ts, no el daemon',
   'src/ahorro/detector.ts':
     'pieza 1 del carril de ahorro (detector puro de suscripciones): aún sin conectar al daemon, a propósito',
+  'src/ahorro/registro.ts':
+    'pieza 2 del carril de ahorro (registro SQLite): aún sin conectar al daemon, a propósito',
   'src/tools/renfe.ts':
     'herramienta usada solo por las evals; falta decidir si se ofrece al agente',
   'src/tv/diagnostics.ts': 'rescate telnet de la tele (#145), solo manual; no se toca la TV',
