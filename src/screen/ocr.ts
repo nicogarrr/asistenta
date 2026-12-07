@@ -502,30 +502,6 @@ export function formatOcr(
 }
 
 /**
- * Language tags with an OCR recognizer actually installed.
- *
- * This is the list of language *packs*, which is not the same as the list of installed
- * display languages or keyboard layouts, and it is the single most common reason the
- * agent sees nothing: Spanish needs its pack installed even on a machine set to
- * Spanish everywhere else. Reporting the real list is what makes that diagnosable.
- */
-export async function availableLanguages(): Promise<string[]> {
-  try {
-    const { stdout } = await ps(buildLanguagesScript(), 20_000);
-    const line = stdout.split(/\r?\n/).find((l) => l.startsWith('PAOCR!LANGS|'));
-    if (!line) return [];
-    const fields = line.slice(line.indexOf('|') + 1).split('|');
-    return unb64(fields[0] ?? '')
-      .split(',')
-      .map((t) => t.trim())
-      .filter(Boolean);
-  } catch (err) {
-    log.warn('ocr language probe failed', { err });
-    return [];
-  }
-}
-
-/**
  * Whether OCR can run at all. Never throws.
  *
  * The caller uses this to decide whether to offer the tool or to explain itself, and a

@@ -41,7 +41,7 @@ export type PassengerField = keyof Passenger;
 /**
  * Vault keys, named one per field.
  *
- * A mapping rather than four literals so `savePassenger` and `loadPassenger` cannot
+ * A mapping rather than four literals so `savePassengerField` and `loadPassenger` cannot
  * disagree about a key, and so the full set can be enumerated for the completeness
  * report.
  */
@@ -141,7 +141,7 @@ export function passengerCompleteness(passenger: Passenger | null): {
 }
 
 /**
- * Store one field. Separate from `savePassenger` because the normal path is one
+ * Store one field. The normal path is one
  * question ("dame tu DNI"), one answer, one write: asking the user to supply four
  * fields together to cover a form that needs two would be asking for the wrong thing.
  */
@@ -157,17 +157,6 @@ export async function savePassengerField(
   // log file on the machine, which `redact` would not clean up because the key does
   // not look like a secret.
   log.info('passenger field saved', redact({ field, ok: true }));
-}
-
-/** Store several fields at once, e.g. the first time someone offers all four. */
-export async function savePassenger(
-  partial: Partial<Passenger>,
-  vault: VaultReader = defaultVault,
-): Promise<void> {
-  for (const field of PASSENGER_FIELDS) {
-    const value = partial[field];
-    if (value !== undefined) await savePassengerField(field, value, vault);
-  }
 }
 
 /** CSS selectors for the fields of one form. Every one is optional: sites differ. */

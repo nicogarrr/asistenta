@@ -216,17 +216,6 @@ export function sonyModelYearText(model: string): string {
   return year ? `${year} aprox.` : 'año por confirmar';
 }
 
-/** Metodos REST que usa Asistenta (todos de la v1.0, Bravia 2013+). */
-export const BRAVIA_METHODS_USED = [
-  { service: 'system', method: 'getPowerStatus' },
-  { service: 'system', method: 'setPowerStatus' },
-  { service: 'audio', method: 'getVolumeInformation' },
-  { service: 'audio', method: 'setAudioVolume' },
-  { service: 'audio', method: 'setAudioMute' },
-  { service: 'avContent', method: 'getPlayingContentInfo' },
-  { service: 'system', method: 'getSystemInformation' },
-] as const;
-
 /**
  * Valida contra la tele real los metodos que Asistenta necesita (en setup,
  * tele ya con PSK). Los de escritura NO se prueban de verdad: se llama a su

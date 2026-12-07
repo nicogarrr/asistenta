@@ -53,11 +53,6 @@ function buscarFin(t: string, minimo: number): number {
   return -1;
 }
 
-export interface AudioVoz {
-  mime: string;
-  data: string;
-}
-
 const pendientes = new Map<string, Promise<unknown>>();
 const CADUCA_MS = 2 * 60_000;
 
