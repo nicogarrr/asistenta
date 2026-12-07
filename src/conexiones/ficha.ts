@@ -46,6 +46,11 @@ export interface TokenStore {
   delete(clave: string): Promise<boolean>;
 }
 
+/** Una plaza reservada en el tope horario; se identifica por objeto, no por la hora. */
+interface Plaza {
+  t: number;
+}
+
 export class ConexionDenegada extends Error {
   constructor(mensaje: string) {
     super(mensaje);
@@ -71,7 +76,7 @@ export interface RegistroDeps {
 export class RegistroConexiones {
   readonly #fichas = new Map<string, Ficha>();
   readonly #uso: UsoRegistro[] = [];
-  readonly #lecturas = new Map<Conector, number[]>();
+  readonly #lecturas = new Map<Conector, Plaza[]>(CONECTORES.map((c) => [c, []]));
   readonly #tokens: TokenStore;
   readonly #now: () => number;
   readonly #newId: () => string;
@@ -158,13 +163,16 @@ export class RegistroConexiones {
     if (f.recursos.length > 0 && (recurso === null || !f.recursos.includes(recurso))) {
       negar('Ese recurso no está entre los elegidos para esta conexión.');
     }
-    if (!this.#hayCupo(f.conector)) negar('Demasiadas lecturas esta hora; espera un poco.');
+    // Se reserva el cupo YA (sin await de por medio): dos llamadas concurrentes no pueden pasar
+    // las dos con una sola plaza libre. Si luego no hay token, la plaza se devuelve.
+    const reserva = this.#reservarCupo(f.conector);
+    if (reserva === null) negar('Demasiadas lecturas esta hora; espera un poco.');
     const token = await this.#tokens.get(claveToken(id));
     if (token === undefined || token === '') {
+      this.#devolverCupo(f.conector, reserva as Plaza);
       f.estado = 'caducada';
       return negar('No hay token guardado: hay que reconectar.');
     }
-    this.#gastarCupo(f.conector);
     this.#anotar(f, o.accion, recurso, o.motivo, true);
     try {
       return await fn(token);
@@ -185,20 +193,30 @@ export class RegistroConexiones {
   }
 
   /** Lecturas del conector dentro de la última hora (una a justo 3_600_000 ms ya no cuenta). */
-  #recientes(conector: Conector): number[] {
+  #recientes(conector: Conector): Plaza[] {
     const ahora = this.#now();
-    return (this.#lecturas.get(conector) ?? []).filter((t) => ahora - t < 3_600_000);
+    return (this.#lecturas.get(conector) as Plaza[]).filter((p) => ahora - p.t < 3_600_000);
   }
 
-  #hayCupo(conector: Conector): boolean {
-    return this.#recientes(conector).length < LECTURAS_POR_HORA;
-  }
-
-  /** Solo se gasta cupo cuando la lectura va a salir de verdad (no en denegaciones ni sin token). */
-  #gastarCupo(conector: Conector): void {
+  /** Reserva una plaza de la última hora de forma síncrona; devuelve la plaza o null si no hay. */
+  #reservarCupo(conector: Conector): Plaza | null {
     const recientes = this.#recientes(conector);
-    recientes.push(this.#now());
+    if (recientes.length >= LECTURAS_POR_HORA) {
+      this.#lecturas.set(conector, recientes);
+      return null;
+    }
+    const plaza = { t: this.#now() };
+    recientes.push(plaza);
     this.#lecturas.set(conector, recientes);
+    return plaza;
+  }
+
+  /** Devuelve una plaza reservada que al final no se usó (la lectura no llegó a salir). */
+  #devolverCupo(conector: Conector, plaza: Plaza): void {
+    this.#lecturas.set(
+      conector,
+      (this.#lecturas.get(conector) as Plaza[]).filter((p) => p !== plaza),
+    );
   }
 
   #anotar(f: Ficha, accion: Accion, recurso: string | null, motivo: string, ok: boolean): void {

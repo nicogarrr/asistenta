@@ -281,6 +281,58 @@ describe('puerta de alcance (conToken)', () => {
     }
     expect(ok).toBe(60);
   });
+  it('concurrencia: con 59 usadas, dos llamadas a la vez dejan pasar UNA y deniegan la otra', async () => {
+    const { reg, id } = await conectada();
+    for (let i = 0; i < 59; i++) await reg.conToken(id, uso, async () => i);
+    let corridas = 0;
+    const llamar = () =>
+      reg.conToken(id, uso, async () => {
+        corridas++;
+      });
+    const r = await Promise.allSettled([llamar(), llamar()]);
+    expect(r.map((x) => x.status).sort()).toEqual(['fulfilled', 'rejected']);
+    expect(corridas).toBe(1);
+    await denegado(llamar());
+  });
+  it('concurrencia: la reserva de una llamada sin token se devuelve al fallar', async () => {
+    const { reg, id, mapa } = await conectada();
+    const otra = reg.crear('github', 'otra');
+    await reg.confirmar(otra.id, { alcances: ['leer'], token: 'tok-otra' });
+    for (let i = 0; i < 59; i++) await reg.conToken(id, uso, async () => i);
+    mapa.delete(`conexion:${otra.id}:token`);
+    const [sinToken, queQuedaSinPlaza] = await Promise.allSettled([
+      reg.conToken(otra.id, uso, async () => 'a'),
+      reg.conToken(id, uso, async () => 'b'),
+    ]);
+    // La primera reservó la plaza 60 antes de esperar al vault: la segunda ve el tope lleno.
+    expect(sinToken.status).toBe('rejected');
+    expect(queQuedaSinPlaza.status).toBe('rejected');
+    // Al fallar por falta de token, la plaza vuelve: la siguiente llamada sí sale.
+    expect(await reg.conToken(id, uso, async () => 'c')).toBe('c');
+    expect(reg.usos().filter((u) => u.ok)).toHaveLength(60);
+  });
+  it('devolver una plaza no toca las de otras llamadas en vuelo', async () => {
+    const { reg, id, mapa } = await conectada();
+    const otra = reg.crear('github', 'otra');
+    await reg.confirmar(otra.id, { alcances: ['leer'], token: 'tok-otra' });
+    for (let i = 0; i < 58; i++) await reg.conToken(id, uso, async () => i);
+    mapa.delete(`conexion:${otra.id}:token`);
+    let soltar: () => void = () => {};
+    const puerta = new Promise<void>((r) => {
+      soltar = r;
+    });
+    const enVuelo = reg.conToken(id, uso, async () => {
+      await puerta;
+      return 'lenta';
+    });
+    const sinToken = reg.conToken(otra.id, uso, async () => 'x').catch((e: unknown) => e);
+    expect(await sinToken).toBeInstanceOf(ConexionDenegada);
+    // 58 usadas + la lenta en vuelo = 59: cabe UNA más y la siguiente ya no.
+    expect(await reg.conToken(id, uso, async () => 'c')).toBe('c');
+    await denegado(reg.conToken(id, uso, async () => 'd'));
+    soltar();
+    expect(await enVuelo).toBe('lenta');
+  });
   it('el tope es por conector: otro conector sigue libre', async () => {
     const { reg, id } = await conectada();
     const g = reg.crear('gmail', 'x');
