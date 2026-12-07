@@ -196,3 +196,29 @@ describe('confianza baja: posible cargo recurrente', () => {
     expect(t).not.toMatch(/posible cargo|Confianza/);
   });
 });
+
+describe('IPv6 completa: se quita entera, sin restos', () => {
+  const cond = (v: string) => {
+    const t = redactarPropuesta({
+      sub: sub(),
+      motivo: 'sin_uso',
+      condiciones: [`Cancela en ${v} antes del día 5`],
+    });
+    return t.split('\n').find((l) => l.startsWith('- ')) ?? '';
+  };
+  const forms = [
+    '[2001:db8::1]:8080',
+    '[2001:db8::1]:8080/baja',
+    '[2001:db8::1]',
+    '2001:db8::1',
+    'http://[2001:db8::1]:8080/baja',
+    '[::ffff:7f00:1]:80',
+    '[fe80::abcd]:9',
+  ];
+  for (const v of forms) {
+    it(`${v}`, () => {
+      const line = cond(v);
+      expect(line).toBe('- Cancela en [enlace quitado] antes del día 5');
+    });
+  }
+});
