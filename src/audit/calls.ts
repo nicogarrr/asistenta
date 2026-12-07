@@ -8,7 +8,11 @@ import {
   openSync,
   readFileSync,
   readSync,
+  renameSync,
+  type Stats,
+  statSync,
 } from 'node:fs';
+import { type FileHandle, open } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { log } from '../log.js';
 import { paths } from '../paths.js';
@@ -127,36 +131,202 @@ function lineHash(entry: Omit<CallAuditLine, 'h'>): string {
 const TAIL_CHUNK = 64 * 1024;
 
 /**
- * Hash of the last line. Reads only the end of the file (the ledger grows with
- * every tool call; reading all of it on each call got slower every day).
+ * Por qué esta línea parseada no encaja después de `expectedPrev`, o null cuando
+ * la línea encadena bien ahí. La comparte el verificador completo y el lector
+ * incremental (`query.ts`) para que ambos rechacen la misma manipulación con el
+ * mismo motivo.
  */
-function lastHash(file: string): string {
-  if (!existsSync(file)) return '';
+export function auditLineProblem(line: CallAuditLine, expectedPrev: string): string | null {
+  if (line.prev !== expectedPrev) return 'prev no coincide (línea borrada o reordenada)';
+  const { h, ...rest } = line;
+  if (typeof h !== 'string') return 'hash no coincide (línea editada)';
+  if (h !== lineHash(rest) && !matchesLegacyHash(rest, h)) {
+    return 'hash no coincide (línea editada)';
+  }
+  return null;
+}
+
+export interface LedgerTail {
+  /** Las últimas `maxLines` líneas (sin el salto final), de más antigua a más reciente. */
+  lines: string[];
+  /** True cuando la ventana empieza en la primera línea del fichero. */
+  startsAtBeginning: boolean;
+  /** Hash de la línea inmediatamente anterior a la ventana ('' cuando empieza en la 1). */
+  anchorHash: string;
+}
+
+/**
+ * Cuántas líneas completas hay en el buffer de cola. Un segmento es una línea
+ * completa cuando termina en '\n'; el primer segmento del buffer puede estar
+ * cortado a mitad de línea (salvo que ya estemos al inicio del fichero), así
+ * que nunca cuenta.
+ */
+function completeTailLines(tail: Buffer, start: number): number {
+  const segments = tail.toString('utf8').split('\n');
+  if (segments.length > 0 && segments[segments.length - 1] === '') segments.pop();
+  return start === 0 ? segments.length : Math.max(0, segments.length - 1);
+}
+
+/**
+ * Recorta el buffer de cola a la ventana pedida y extrae el hash de ancla (la
+ * línea inmediatamente anterior a la ventana, o '' cuando empieza en la 1).
+ */
+function splitTail(tail: Buffer, start: number, maxLines: number): LedgerTail {
+  let segments = tail.toString('utf8').split('\n');
+  if (segments.length > 0 && segments[segments.length - 1] === '') segments.pop();
+  const startsAtBeginning = start === 0;
+  if (!startsAtBeginning) segments = segments.slice(1);
+  const window = segments.slice(-maxLines);
+  const anchor = segments.length > maxLines ? segments[segments.length - maxLines - 1] : undefined;
+  let anchorHash = '';
+  if (anchor !== undefined) {
+    try {
+      const parsed = JSON.parse(anchor) as { h?: unknown };
+      if (typeof parsed.h === 'string') anchorHash = parsed.h;
+    } catch {
+      // Ancla corrupta: el verificador la denuncia; aquí no se inventa nada.
+    }
+  }
+  return { lines: window, startsAtBeginning, anchorHash };
+}
+
+/**
+ * Las últimas `maxLines` líneas del ledger, leídas hacia atrás en chunks de
+ * 64 KB: el coste depende de la ventana, no del tamaño del fichero. Se lee una
+ * línea más de las pedidas para anclar la ventana al resto de la cadena (su
+ * hash es lo que la primera línea de la ventana debe llevar en `prev`).
+ *
+ * Una línea rota al final (escritura a medias) se devuelve tal cual: quien la
+ * parsea decide; `lastHash` la ignora y el verificador la denuncia.
+ */
+export function readTailLines(file: string, maxLines: number): LedgerTail {
+  const empty: LedgerTail = { lines: [], startsAtBeginning: true, anchorHash: '' };
+  if (!existsSync(file)) return empty;
+  if (!(maxLines > 0)) return { ...empty, startsAtBeginning: false };
   let fd: number | undefined;
   try {
     fd = openSync(file, 'r');
     let start = fstatSync(fd).size;
     let tail = Buffer.alloc(0);
-    while (start > 0) {
+    while (start > 0 && completeTailLines(tail, start) < maxLines + 1) {
       const len = Math.min(TAIL_CHUNK, start);
       start -= len;
       const chunk = Buffer.alloc(len);
       readSync(fd, chunk, 0, len, start);
       tail = Buffer.concat([chunk, tail]);
-      // Stop once a whole last line is in hand (a newline before it).
-      if (tail.toString('utf8').replace(/\n+$/, '').includes('\n')) break;
     }
-    const lines = tail.toString('utf8').split('\n').filter(Boolean);
-    const last = lines[lines.length - 1];
-    if (!last) return '';
+    return splitTail(tail, start, maxLines);
+  } catch {
+    return { ...empty, startsAtBeginning: false };
+  } finally {
+    if (fd !== undefined) closeSync(fd);
+  }
+}
+
+/**
+ * Lo mismo que `readTailLines`, sin bloquear el event loop: la usa el endpoint
+ * `/api/actividad` (#2473). Con un ledger de muchos MB, la lectura de la cola
+ * ya no congela el daemon (Telegram incluido) mientras dura.
+ */
+export async function readTailLinesAsync(file: string, maxLines: number): Promise<LedgerTail> {
+  const empty: LedgerTail = { lines: [], startsAtBeginning: true, anchorHash: '' };
+  if (!(maxLines > 0)) return { ...empty, startsAtBeginning: false };
+  let handle: FileHandle | undefined;
+  try {
+    handle = await open(file, 'r');
+    let start = (await handle.stat()).size;
+    let tail = Buffer.alloc(0);
+    while (start > 0 && completeTailLines(tail, start) < maxLines + 1) {
+      const len = Math.min(TAIL_CHUNK, start);
+      start -= len;
+      const chunk = Buffer.alloc(len);
+      await handle.read(chunk, 0, len, start);
+      tail = Buffer.concat([chunk, tail]);
+    }
+    return splitTail(tail, start, maxLines);
+  } catch (err) {
+    // Un fichero inexistente es una cola vacía, igual que en la versión síncrona.
+    if ((err as NodeJS.ErrnoException)?.code === 'ENOENT') return empty;
+    return { ...empty, startsAtBeginning: false };
+  } finally {
+    await handle?.close();
+  }
+}
+
+/**
+ * Hash of the last line. Reads only the end of the file (the ledger grows with
+ * every tool call; reading all of it on each call got slower every day).
+ */
+function lastHash(file: string): string {
+  const tail = readTailLines(file, 1);
+  const last = tail.lines[tail.lines.length - 1];
+  if (!last) return '';
+  try {
     const parsed = JSON.parse(last) as { h?: unknown };
     return typeof parsed.h === 'string' ? parsed.h : '';
   } catch {
     // A corrupt tail must not stop new appends; the verifier will report it.
     return '';
-  } finally {
-    if (fd !== undefined) closeSync(fd);
   }
+}
+
+/** ~10 MB: un ledger que pasa de aquí se rota en vez de crecer sin techo. */
+export const CALL_AUDIT_MAX_BYTES = 10 * 1024 * 1024;
+
+export interface CallAuditRotation {
+  /** A dónde fue la generación anterior. */
+  rotated: string;
+  /** Mes (AAAA-MM) al que pertenece el contenido rotado, según el mtime del fichero. */
+  month: string;
+}
+
+function monthOf(date: Date): string {
+  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}`;
+}
+
+/**
+ * Rota el ledger cuando es demasiado grande o es de un mes anterior, antes del
+ * siguiente append. La generación rotada conserva su nombre
+ * (`calls-AAAA-MM.jsonl`, con sufijo `-2`, `-3` cuando ese mes ya rotó una vez)
+ * y su propia cadena de hashes, así que sigue verificándose sola con
+ * `verifyCallAudit`; el fichero vivo empieza una cadena nueva. No hay que leer
+ * las generaciones rotadas para la vista de actividad: el panel y `pa
+ * auditoria` leen solo la generación viva, y eso es lo que pone el techo.
+ *
+ * No lanza nunca: si la rotación falla se registra y el append continúa en el
+ * fichero actual, igual que cualquier otro fallo de escritura de auditoría.
+ */
+export function rotateCallAuditIfNeeded(
+  file: string = auditLedgerPath(),
+  opts: { maxBytes?: number; now?: Date } = {},
+): CallAuditRotation | null {
+  const maxBytes = opts.maxBytes ?? CALL_AUDIT_MAX_BYTES;
+  const now = opts.now ?? new Date();
+  let st: Stats;
+  try {
+    st = statSync(file);
+  } catch {
+    return null; // Todavía no hay ledger: nada que rotar.
+  }
+  const month = monthOf(new Date(st.mtimeMs));
+  if (st.size < maxBytes && month === monthOf(now)) return null;
+  let target = join(dirname(file), `calls-${month}.jsonl`);
+  if (existsSync(target)) {
+    let n = 2;
+    while (existsSync(join(dirname(file), `calls-${month}-${n}.jsonl`))) n += 1;
+    target = join(dirname(file), `calls-${month}-${n}.jsonl`);
+  }
+  try {
+    renameSync(file, target);
+  } catch (err) {
+    log.warn('call audit rotation failed', {
+      file,
+      err: err instanceof Error ? err.message : String(err),
+    });
+    return null;
+  }
+  log.info('call audit rotated', { file, rotated: target, bytes: st.size });
+  return { rotated: target, month };
 }
 
 /**
@@ -166,6 +336,7 @@ function lastHash(file: string): string {
 export function appendCallAudit(entry: CallAuditEntry, file = auditLedgerPath()): void {
   try {
     mkdirSync(dirname(file), { recursive: true, mode: 0o700 });
+    rotateCallAuditIfNeeded(file);
     const base: Omit<CallAuditLine, 'h'> = {
       v: 1,
       ts: new Date().toISOString(),
@@ -203,19 +374,11 @@ export function verifyCallAudit(file = auditLedgerPath()): AuditVerifyResult {
     } catch {
       return { ok: false, entries: i, brokenAt: i + 1, reason: 'JSON inválido' };
     }
-    if (line.prev !== prev) {
-      return {
-        ok: false,
-        entries: i,
-        brokenAt: i + 1,
-        reason: 'prev no coincide (línea borrada o reordenada)',
-      };
+    const problem = auditLineProblem(line, prev);
+    if (problem) {
+      return { ok: false, entries: i, brokenAt: i + 1, reason: problem };
     }
-    const { h, ...rest } = line;
-    if (h !== lineHash(rest) && !matchesLegacyHash(rest, h)) {
-      return { ok: false, entries: i, brokenAt: i + 1, reason: 'hash no coincide (línea editada)' };
-    }
-    prev = h;
+    prev = line.h;
   }
   return { ok: true, entries: lines.length };
 }

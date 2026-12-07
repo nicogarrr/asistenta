@@ -10,8 +10,11 @@ import {
   WATCHDOG_USAGE,
 } from './cli-uso.js';
 import { alCaerConexion, entregarAvisosPendientes } from './conexion-caida.js';
+import { comandoConexiones } from './conexiones/comando.js';
 import { RegistroConexiones, vaultTokenStore } from './conexiones/ficha.js';
-import { atenderConexiones, crearBotonConexiones } from './conexiones/panel.js';
+import { atenderConexiones, CB_HISTORIAL, crearBotonConexiones } from './conexiones/panel.js';
+import { persistenciaEnFichero, persistenciaUsosEnFichero } from './conexiones/persistencia.js';
+import { manejarTokenPegado } from './conexiones/token-pegado.js';
 import { doneCheckLine } from './core/hecho.js';
 import { resolveModelCaps } from './core/models.js';
 import { RouteStore, routeAfterTurn, routesOn } from './core/rutas.js';
@@ -553,6 +556,7 @@ function delegateTool(
     config,
     protectedPaths: protectedPaths(),
     secretPaths: secretStatePaths(),
+    secretFiles: secretFilePaths(),
     parentTools: () => defaultDelegateParentTools(config),
   });
   return threadTools
@@ -564,6 +568,8 @@ import { confirmacionCalendario, preguntaFechaPasada } from './agenda/calendario
 import { respuestaCalendarioPasado } from './agenda/calendario-respuesta.js';
 import { parseFechaCalendarioDicha, parseTramoCalendario } from './agenda/fecha-natural.js';
 import { appendEvent, localUidHash } from './agenda/write.js';
+import { AhorroEscaneo } from './ahorro/escaneo.js';
+import { imapMailSource } from './ahorro/fuente-correo.js';
 import { type AlertInbox, startAlertInbox } from './alerts/inbox.js';
 import { handleLinkCommand } from './alerts/link-gerarai.js';
 import { approvals } from './approvals/broker.js';
@@ -769,6 +775,7 @@ import { timeZoneDoctorLine, withTimeZoneProblem } from './timezone-doctor.js';
 import { createAccountsTool } from './tools/accounts.js';
 import { createSelfUpdateTool } from './tools/actualizarme.js';
 import { createAgendaTool } from './tools/agenda.js';
+import { createAhorroTool } from './tools/ahorro.js';
 import { createAireTool } from './tools/aire.js';
 import { createBoeTool } from './tools/boe.js';
 import { createBookTool } from './tools/book.js';
@@ -777,6 +784,7 @@ import { createCalendarTool } from './tools/calendar.js';
 import { createCasaTool } from './tools/casa.js';
 import { createCheckoutPage, createCheckoutTool } from './tools/checkout.js';
 import type { ActionGate } from './tools/computer.js';
+import { createConexionesLeerTool } from './tools/conexiones-leer.js';
 import { createDecisionTool } from './tools/decision.js';
 import { createDeliveriesTool } from './tools/deliveries.js';
 import { createDivisasTool } from './tools/divisas.js';
@@ -941,7 +949,7 @@ import {
   watchValueText,
 } from './watch/pages.js';
 import { WebRouter } from './web/router.js';
-import { panelActividad } from './webui/actividad.js';
+import { panelActividadAsync } from './webui/actividad.js';
 import { textoPlano } from './webui/atajo.js';
 import { panelContextoDeHilos } from './webui/contexto.js';
 import { createOwnerGoalsReader } from './webui/goals.js';
@@ -963,6 +971,7 @@ Uso:
   pa run "<orden>"        una orden sin supervisión (solo lectura, sin preguntas)
   pa vault init           crear la caja fuerte cifrada de claves
   pa vault set <k> <v>    guardar una clave (mejor set-stdin: así no queda en el historial)
+  pa conexiones           ver cuentas conectadas; «conectar github dueño/repo» las conecta (solo lectura)
   pa vault set-stdin <k>  guardar un secreto: te lo pide sin que se vea (no queda en el historial)
   pa google conectar      conecta tu Google Calendar (pasos en docs/google.md); también estado y desconectar
   pa vault get <k>        enseñar una clave en pantalla
@@ -1058,6 +1067,7 @@ import {
   approvalsDbPath,
   createDaemonGate,
   protectedPaths,
+  secretFilePaths,
   secretStatePaths,
 } from './daemon/gate.js';
 import { inspectionThreadKey } from './daemon/inspection-thread.js';
@@ -1116,6 +1126,8 @@ export async function main(argv: string[]): Promise<number> {
     }
     case 'vault':
       return vaultCommand(rest);
+    case 'conexiones':
+      return conexionesCli(rest);
     case 'cuentas':
       return (await import('./credentials/export.js')).cuentasCommand(rest);
     case 'opengym':
@@ -1356,6 +1368,34 @@ async function openGymCommand(args: string[]): Promise<number> {
   }
   process.stderr.write(`${OPENGYM_USAGE}\n`);
   return 2;
+}
+
+/** pa conexiones [conectar github dueño/repo…]: conectar cuentas sin pegar secretos en el chat. */
+async function conexionesCli(args: string[]): Promise<number> {
+  ensureDirs();
+  const { readSecretStdin } = await import('./vault-stdin.js');
+  const { createInterface } = await import('node:readline/promises');
+  const registro = new RegistroConexiones({
+    tokens: vaultTokenStore({ vaultGet, vaultSet, vaultDelete }),
+    persistencia: persistenciaEnFichero(join(paths.state, 'conexiones.json')),
+    persistenciaUsos: persistenciaUsosEnFichero(join(paths.state, 'conexiones-usos.json')),
+  });
+  return comandoConexiones(args, {
+    registro,
+    leerToken: () => readSecretStdin(process.stdin),
+    preguntar: process.stdin.isTTY
+      ? async (texto) => {
+          const rl = createInterface({ input: process.stdin, output: process.stderr });
+          try {
+            return /^(s|sí|si|y|yes)$/i.test((await rl.question(`${texto} [s/N] `)).trim());
+          } finally {
+            rl.close();
+          }
+        }
+      : null,
+    out: (t) => void process.stdout.write(t),
+    err: (t) => void process.stderr.write(t),
+  });
 }
 
 async function vaultCommand(args: string[]): Promise<number> {
@@ -1603,6 +1643,7 @@ async function chatCommand(control?: ControlStartup): Promise<number> {
     allowActions: ['computer:screenshot', 'computer:move'],
     protectedPaths: protectedPaths(),
     secretPaths: secretStatePaths(),
+    secretFiles: secretFilePaths(),
     maxAmountCents: 30_000,
     // Reads the same standing grants the daemon writes, and nothing more: the console
     // has no scope buttons, so it never records one. They apply here because "always"
@@ -1716,6 +1757,7 @@ async function runCommand(prompt: string): Promise<number> {
     allowActions: ['computer:screenshot', 'computer:move'],
     protectedPaths: protectedPaths(),
     secretPaths: secretStatePaths(),
+    secretFiles: secretFilePaths(),
     maxAmountCents: 30_000,
     // Unattended one-shot run: there is no human at the keyboard, so anything that
     // would need approval is refused rather than guessed at. Screenshot and read
@@ -2727,7 +2769,8 @@ async function serveCommand(control?: ControlStartup): Promise<number> {
               : `telegram:dm:${String(vigilanteOwnerId)}#main`,
           auditVerify: () => verifyCallAudit(),
           // Vista Actividad: lo que hizo el agente, leído del registro encadenado de llamadas.
-          actividad: (q) => panelActividad(undefined, { ...q, acciones: actions.recent(2000) }),
+          actividad: (q) =>
+            panelActividadAsync(undefined, { ...q, acciones: actions.recent(2000) }),
           // Chat del panel: corre en el hilo principal del propietario, con el
           // mismo agente, contexto y Gate que Telegram (sin enviar nada al chat).
           chat: async (
@@ -3120,6 +3163,16 @@ async function serveCommand(control?: ControlStartup): Promise<number> {
     };
   };
 
+  /**
+   * Cuentas conectadas (/conexiones). Las fichas van en conexiones.json (solo metadatos) y los
+   * tokens en el almacén local. UN solo registro para el panel y para la herramienta de lectura.
+   */
+  const conexiones = new RegistroConexiones({
+    tokens: vaultTokenStore({ vaultGet, vaultSet, vaultDelete }),
+    persistencia: persistenciaEnFichero(join(paths.state, 'conexiones.json')),
+    persistenciaUsos: persistenciaUsosEnFichero(join(paths.state, 'conexiones-usos.json')),
+  });
+
   const threadTools = (thread: Thread): AgentTool[] => {
     const scope = () => thread.key;
     const computerGate: ActionGate = (call) =>
@@ -3335,6 +3388,7 @@ async function serveCommand(control?: ControlStartup): Promise<number> {
       }),
       createAgendaTool((days) => personalAgenda(inboundFor(thread), days)),
       createFestivosTool(),
+      createConexionesLeerTool({ registro: conexiones }),
       createDeliveriesTool({
         db: memoryDb,
         recentMail: async (since) => {
@@ -3441,6 +3495,10 @@ async function serveCommand(control?: ControlStartup): Promise<number> {
           env: process.env,
           vault: { get: vaultGet, set: vaultSet, delete: vaultDelete },
         }),
+        allowed: () => isOwnerDm(inboundFor(thread), vigilanteOwnerId),
+      }),
+      createAhorroTool({
+        db: memoryDb,
         allowed: () => isOwnerDm(inboundFor(thread), vigilanteOwnerId),
       }),
       createGastosTool({
@@ -7361,6 +7419,15 @@ async function serveCommand(control?: ControlStartup): Promise<number> {
     timeZone: localTimeZone,
   });
   setInterval(() => void parcelCheckIn.tick().catch(() => null), 10 * 60 * 1000).unref();
+  // Ahorro: lee el correo (solo lectura) y apunta suscripciones y cargos en la base local. Apagado
+  // salvo PA_AHORRO_ESCANEO=1; no avisa ni manda nada (src/ahorro/escaneo.ts).
+  const ahorroEscaneo = new AhorroEscaneo({
+    db: memoryDb,
+    source: imapMailSource(),
+    enabled: () => envSwitchOn('PA_AHORRO_ESCANEO'),
+    log: (msg, data) => log.info(msg, data),
+  });
+  setInterval(() => void ahorroEscaneo.tick().catch(() => null), 6 * 60 * 60 * 1000).unref();
   // Pedido semanal de Mercadona (src/mercadona/pedido.ts): la pestaña de tienda.mercadona.es del
   // Chrome del dueño (perfil compartido «dueno»), su sesión y su tarjeta guardada en la web.
   const mercadonaDeps = (chatKey: string): MercadonaDeps => {
@@ -9937,18 +10004,12 @@ async function serveCommand(control?: ControlStartup): Promise<number> {
     await say(inbound, helpReply(args, { bold: true }), { quote: true, format: 'marks' });
   };
 
-  /**
-   * /conexiones: cuentas conectadas y su estado, con botones para revocar. Solo el dueño en
-   * privado. Las fichas viven en memoria y aún no hay ningún conector que cree una: hoy el
-   * panel dice que no hay cuentas conectadas y no se conecta ninguna.
-   */
-  const conexiones = new RegistroConexiones({
-    tokens: vaultTokenStore({ vaultGet, vaultSet, vaultDelete }),
-  });
-  const cmdConexiones = async (inbound: Inbound): Promise<void> => {
+  /** /conexiones (panel y botones): cmdConexiones usa este mismo registro, que ya se creó arriba. */
+  const cmdConexiones = async (inbound: Inbound, args = ''): Promise<void> => {
     const view = await atenderConexiones({
       owner: isOwnerDm(inbound, vigilanteOwnerId),
       registro: conexiones,
+      data: foldAccents(args.trim().toLowerCase()) === 'historial' ? CB_HISTORIAL : undefined,
     });
     await say(inbound, view.text, { quote: true, buttons: view.buttons });
   };
@@ -11950,7 +12011,7 @@ async function serveCommand(control?: ControlStartup): Promise<number> {
     { names: ['status'], run: (inbound, args) => cmdStatus(inbound, args) },
     { names: ['start'], run: (inbound) => cmdStart(inbound) },
     { names: ['funciones'], run: (inbound, args) => cmdFunciones(inbound, args) },
-    { names: ['conexiones'], run: (inbound) => cmdConexiones(inbound) },
+    { names: ['conexiones'], run: (inbound, args) => cmdConexiones(inbound, args) },
     {
       names: ['expertos', 'experto', 'apuntes'],
       run: (inbound, args) => cmdExpertos(inbound, args),
@@ -12016,6 +12077,21 @@ async function serveCommand(control?: ControlStartup): Promise<number> {
       }),
     onMessage: async (inbound) => {
       if (!inbound.authorised) return;
+      // Un token pegado en el chat (C2b): se borra, se avisa con texto fijo y NO sigue: ni logs,
+      // ni historial, ni disparadores, ni modelo. Va el primero, antes de tocar el texto.
+      if (
+        await manejarTokenPegado({
+          texto: inbound.text,
+          borrar: async () => {
+            if (inbound.channel === 'telegram' && inbound.messageId)
+              await telegram.deleteMessage(inbound.chatId, inbound.messageId);
+          },
+          avisar: async (t) => {
+            await say(inbound, t, { quote: false });
+          },
+        })
+      )
+        return;
       // En un grupo la mención llega en el texto («@asistenta_bot deja de vigilar»): fuera,
       // o ningún atajo sin modelo la reconocía (bugs-36). Ver sinMencionDelBot.
       if (inbound.isGroup) inbound.text = sinMencionDelBot(inbound.text);
