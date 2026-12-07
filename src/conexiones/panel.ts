@@ -1,0 +1,117 @@
+import type { Estado, Ficha, RegistroConexiones, ResultadoRevocacion } from './ficha.js';
+
+/**
+ * /conexiones, pieza 3: el texto y los botones del panel, y qué hace cada botón.
+ * Solo producen una vista `{ text, buttons }` (el adaptador de Telegram la pinta);
+ * no hablan con Telegram ni con la red.
+ *
+ * Lo que puede hacer un botón es cerrado y solo RESTRINGE: revocar una cuenta o revocar
+ * todas. Ningún botón concede, amplía ni confirma un alcance (eso exige el flujo OAuth y la
+ * confirmación escrita de Nico, que llegan en piezas posteriores). Quién puede pulsar lo
+ * comprueba antes el adaptador (solo el dueño), igual que en el resto de botones.
+ */
+export const CONEXIONES_CALLBACK_PREFIX = 'cx:';
+export const CB_REVOCAR = `${CONEXIONES_CALLBACK_PREFIX}rv:`;
+export const CB_REVOCAR_TODO = `${CONEXIONES_CALLBACK_PREFIX}rt`;
+export const CB_LISTA = `${CONEXIONES_CALLBACK_PREFIX}ls`;
+
+export interface Vista {
+  text: string;
+  buttons: Array<{ label: string; action: string }>;
+}
+
+const NOMBRE: Record<Ficha['conector'], string> = {
+  github: 'GitHub',
+  gmail: 'Gmail',
+  calendario: 'Calendario',
+};
+const ESTADO: Record<Estado, string> = {
+  no_conectada: 'no conectada',
+  pendiente: 'pendiente de tu autorización',
+  conectada: 'conectada ✓',
+  caducada: 'caducada: hay que reconectar',
+  revocada: 'revocada',
+};
+
+function recortar(texto: string, max: number): string {
+  const limpio = texto.replace(/\s+/g, ' ').trim();
+  return limpio.length > max ? `${limpio.slice(0, max - 1)}…` : limpio;
+}
+
+function linea(f: Ficha): string {
+  const partes = [
+    `${NOMBRE[f.conector]}${f.cuenta ? ` (${recortar(f.cuenta, 60)})` : ''}`,
+    ESTADO[f.estado],
+  ];
+  if (f.estado === 'conectada') {
+    partes.push(
+      f.alcances.includes('escribir')
+        ? 'lectura y escritura'
+        : f.alcances.includes('leer')
+          ? 'solo lectura'
+          : 'sin permisos',
+    );
+    if (f.recursos.length > 0) partes.push(`solo: ${recortar(f.recursos.join(', '), 80)}`);
+  }
+  return `• ${partes.join(' · ')}`;
+}
+
+/** Cuentas que aún pueden revocarse (las ya revocadas no tienen nada que quitar). */
+function revocables(fichas: Ficha[]): Ficha[] {
+  return fichas.filter((f) => f.estado !== 'revocada');
+}
+
+export function vistaConexiones(registro: RegistroConexiones, aviso?: string): Vista {
+  const fichas = registro.listar();
+  const cabecera = aviso ? `${aviso}\n\n` : '';
+  if (fichas.length === 0) {
+    return {
+      text: `${cabecera}No hay ninguna cuenta conectada. Todo está apagado: no leo ni toco ninguna cuenta tuya.`,
+      buttons: [],
+    };
+  }
+  const buttons = revocables(fichas).map((f) => ({
+    label: `Revocar ${NOMBRE[f.conector]}${f.cuenta ? ` (${recortar(f.cuenta, 20)})` : ''}`,
+    action: `${CB_REVOCAR}${f.id}`,
+  }));
+  if (buttons.length > 1) buttons.push({ label: 'Revocar todo', action: CB_REVOCAR_TODO });
+  return {
+    text: `${cabecera}Cuentas conectadas:\n${fichas.map(linea).join('\n')}`,
+    buttons,
+  };
+}
+
+function resumen(r: ResultadoRevocacion, f: Ficha | undefined): string {
+  const nombre = f ? NOMBRE[f.conector] : 'La cuenta';
+  if (r.proveedor === 'ya_revocada') return `${nombre} ya estaba revocada.`;
+  const partes = [`${nombre}: revocada. Ya no puedo leerla ni usarla.`];
+  if (!r.tokenBorrado) {
+    partes.push('Ojo: no he podido borrar la clave guardada; no se usará, pero revísala.');
+  }
+  if (r.proveedor === 'fallo') {
+    partes.push('No he podido avisar al proveedor: revoca el acceso también desde su web.');
+  } else if (r.proveedor === 'no_aplica') {
+    partes.push('Revoca el acceso también desde la web del proveedor.');
+  }
+  return partes.join(' ');
+}
+
+/** Atiende un botón `cx:…`. Cualquier dato desconocido o mal formado solo vuelve a la lista. */
+export async function pulsarConexiones(registro: RegistroConexiones, data: string): Promise<Vista> {
+  if (data === CB_REVOCAR_TODO) {
+    const antes = new Map(registro.listar().map((f) => [f.id, f]));
+    const hechas = (await registro.revocarTodo()).filter((r) => r.proveedor !== 'ya_revocada');
+    const aviso =
+      hechas.length === 0
+        ? 'No había nada que revocar.'
+        : hechas.map((r) => resumen(r, antes.get(r.id))).join('\n');
+    return vistaConexiones(registro, aviso);
+  }
+  if (data.startsWith(CB_REVOCAR)) {
+    const id = data.slice(CB_REVOCAR.length);
+    const ficha = registro.ver(id);
+    if (!ficha) return vistaConexiones(registro, 'Esa cuenta ya no existe.');
+    return vistaConexiones(registro, resumen(await registro.revocar(id), ficha));
+  }
+  return vistaConexiones(registro);
+}
