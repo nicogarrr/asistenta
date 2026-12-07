@@ -8,7 +8,7 @@ import { uniqueTmpPath } from '../fs-tmp.js';
 import { log } from '../log.js';
 import { paths } from '../paths.js';
 import { foldAccents, sliceSafe, urlHostname } from '../text.js';
-import { isFetchableResolved } from '../tools/fetch.js';
+import { isFetchableResolved, isPublicIp } from '../tools/fetch.js';
 import { withTimeout } from '../utils.js';
 import { AD_ARGS, type AdSkipResult, type MediaState } from './ads.js';
 import { type ChooseResult, chooseSuggestion } from './autocomplete.js';
@@ -1684,6 +1684,25 @@ export class BrowserService {
     const denied = [...(this.#options.policy.deniedHosts ?? []), ...DEFAULT_DENIED];
     /** host -> true si es público; se reutiliza para todos sus subrecursos. */
     const privateHosts = new Map<string, boolean>();
+    // Cualquier respuesta (subrecurso, redireccion) que llegue de una IP local o privada
+    // envenena el host: las siguientes peticiones a ese nombre se abortan en la ruta.
+    session.context.on('response', (response) => {
+      if (this.#options.policy.allowPrivateHosts) return;
+      const host = hostOf(response.url());
+      if (!host) return;
+      void response
+        .serverAddr()
+        .then((peer) => {
+          if (peer && !isPublicIp(peer.ipAddress)) {
+            privateHosts.set(host, false);
+            log.warn('browser connected to a local or private address behind a public name', {
+              scope,
+              host,
+            });
+          }
+        })
+        .catch(() => undefined);
+    });
     void session.context.route('**/*', async (route) => {
       const request = route.request();
       const host = hostOf(request.url());
@@ -1834,6 +1853,18 @@ export class BrowserService {
       waitUntil: 'domcontentloaded',
       timeout: this.#options.timeoutMs,
     });
+    // DNS rebinding: la guarda de arriba resolvio el nombre en Node, pero Chromium lo
+    // resuelve por su cuenta al conectar. La IP a la que de verdad se conecto manda: si
+    // es local o privada, se descarta la pagina y no se devuelve nada de ella.
+    if (!this.#options.policy.allowPrivateHosts) {
+      const peer = await response?.serverAddr().catch(() => null);
+      if (peer && !isPublicIp(peer.ipAddress)) {
+        await this.close(scope);
+        throw new Error(
+          `no abro ${host}: el navegador acabo conectando a una direccion local o privada (${peer.ipAddress}) aunque el nombre parecia publico (DNS rebinding).`,
+        );
+      }
+    }
     const finalHost = hostOf(session.page.url()) ?? host;
     // A redirect to a different host is a new destination: the approval was for the
     // URL the agent asked about, not for whatever it lands on.
