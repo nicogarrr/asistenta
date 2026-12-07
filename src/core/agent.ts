@@ -184,6 +184,7 @@ const TOOL_PHRASES: Readonly<Record<string, string>> = {
   compra: 'mirando tu lista de la compra',
   repartos: 'mirando tus repartos',
   festivos: 'consultando los festivos',
+  conexiones_leer: 'mirando tus cuentas conectadas',
   tiempo: 'consultando el tiempo',
   aire: 'consultando la calidad del aire',
   entregable: 'preparando un documento',

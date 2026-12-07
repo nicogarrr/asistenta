@@ -302,6 +302,10 @@ export const TOOL_ABILITIES: Readonly<
     text: 'te digo dónde están tus paquetes leyendo los correos de envío',
   },
   festivos: { area: 'agenda', text: 'te digo si un día es festivo y qué puentes vienen' },
+  conexiones_leer: {
+    area: 'agenda',
+    text: 'leo tu calendario conectado y las PR de tus repos de GitHub (solo lectura)',
+  },
   tiempo: {
     area: 'agenda',
     text: 'te digo el tiempo hora a hora y a 7 días, en casa o en cualquier ciudad',

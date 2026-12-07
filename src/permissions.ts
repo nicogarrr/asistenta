@@ -1820,6 +1820,9 @@ export class Gate {
       case 'cargar_herramienta':
       // «¿El lunes es festivo?»: solo el servicio fijo de festivos; sin URL del modelo.
       case 'festivos':
+      // Cuentas conectadas (/conexiones): solo lectura con el token de una ficha local; el modelo
+      // no da URL ni token. Lo leído cuenta como privado del turno (egress-taint, por defecto).
+      case 'conexiones_leer':
       // «¿Cómo está el aire?»: sin URL ni lugar del modelo; solo la API fija de calidad del aire.
       case 'aire':
       // «¿Qué tiempo hace?»: sin URL ni lugar del modelo; solo el servicio fijo del tiempo.
@@ -3324,6 +3327,7 @@ const BOUNDED_EFFECT_TOOLS = new Set([
   'ocr',
   'repartos',
   'festivos',
+  'conexiones_leer',
   'cargar_herramienta',
   'tiempo',
   'divisas',

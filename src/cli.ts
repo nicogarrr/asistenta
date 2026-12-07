@@ -782,6 +782,7 @@ import { createCalendarTool } from './tools/calendar.js';
 import { createCasaTool } from './tools/casa.js';
 import { createCheckoutPage, createCheckoutTool } from './tools/checkout.js';
 import type { ActionGate } from './tools/computer.js';
+import { createConexionesLeerTool } from './tools/conexiones-leer.js';
 import { createDecisionTool } from './tools/decision.js';
 import { createDeliveriesTool } from './tools/deliveries.js';
 import { createDivisasTool } from './tools/divisas.js';
@@ -3155,6 +3156,15 @@ async function serveCommand(control?: ControlStartup): Promise<number> {
     };
   };
 
+  /**
+   * Cuentas conectadas (/conexiones). Las fichas van en conexiones.json (solo metadatos) y los
+   * tokens en el almacén local. UN solo registro para el panel y para la herramienta de lectura.
+   */
+  const conexiones = new RegistroConexiones({
+    tokens: vaultTokenStore({ vaultGet, vaultSet, vaultDelete }),
+    persistencia: persistenciaEnFichero(join(paths.state, 'conexiones.json')),
+  });
+
   const threadTools = (thread: Thread): AgentTool[] => {
     const scope = () => thread.key;
     const computerGate: ActionGate = (call) =>
@@ -3370,6 +3380,7 @@ async function serveCommand(control?: ControlStartup): Promise<number> {
       }),
       createAgendaTool((days) => personalAgenda(inboundFor(thread), days)),
       createFestivosTool(),
+      createConexionesLeerTool({ registro: conexiones }),
       createDeliveriesTool({
         db: memoryDb,
         recentMail: async (since) => {
@@ -9985,15 +9996,7 @@ async function serveCommand(control?: ControlStartup): Promise<number> {
     await say(inbound, helpReply(args, { bold: true }), { quote: true, format: 'marks' });
   };
 
-  /**
-   * /conexiones: cuentas conectadas y su estado, con botones para revocar. Solo el dueño en
-   * privado. Las fichas se guardan en conexiones.json (solo metadatos) y aún no hay ningún conector que cree una: hoy el
-   * panel dice que no hay cuentas conectadas y no se conecta ninguna.
-   */
-  const conexiones = new RegistroConexiones({
-    tokens: vaultTokenStore({ vaultGet, vaultSet, vaultDelete }),
-    persistencia: persistenciaEnFichero(join(paths.state, 'conexiones.json')),
-  });
+  /** /conexiones (panel y botones): cmdConexiones usa este mismo registro, que ya se creó arriba. */
   const cmdConexiones = async (inbound: Inbound): Promise<void> => {
     const view = await atenderConexiones({
       owner: isOwnerDm(inbound, vigilanteOwnerId),

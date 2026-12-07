@@ -10,8 +10,6 @@ import { describe, expect, it } from 'vitest';
  * conéctalo al daemon/router, o añádelo aquí con una razón honesta.
  */
 const KNOWN_UNWIRED: Record<string, string> = {
-  'src/conexiones/calendario.ts':
-    'conexiones P4: lector de Calendario de solo lectura; se cablea con el flujo de conectar cuentas',
   'src/senuelo/rutas.ts': 'señuelo fase 2, pieza 2: rutas falsas; cuelga de index.ts, sin cablear',
   'src/senuelo/aviso.ts':
     'señuelo fase 2, pieza 4: aviso con interfaz inyectada; sin cablear al daemon',

@@ -13,11 +13,14 @@ describe('isPublicIp: formas IPv6 que alcanzan una IPv4 privada o son site-local
     expect(isPublicIp(ip)).toBe(false);
   });
 
-  it.each(['::ffff:0:808:808', '::ffff:1:7f00:1', '::ffff:0:8.8.8.8', '2606:4700:4700::1111', 'fe7f::1'])(
-    'acepta %s',
-    (ip) => {
-      // ::ffff:1:… no es SIIT (el grupo 6 no es 0); fe7f::1 queda fuera de fe80::/10 y fec0::/10.
-      expect(isPublicIp(ip)).toBe(true);
-    },
-  );
+  it.each([
+    '::ffff:0:808:808',
+    '::ffff:1:7f00:1',
+    '::ffff:0:8.8.8.8',
+    '2606:4700:4700::1111',
+    'fe7f::1',
+  ])('acepta %s', (ip) => {
+    // ::ffff:1:… no es SIIT (el grupo 6 no es 0); fe7f::1 queda fuera de fe80::/10 y fec0::/10.
+    expect(isPublicIp(ip)).toBe(true);
+  });
 });

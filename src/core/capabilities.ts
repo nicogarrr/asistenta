@@ -187,6 +187,10 @@ export const CAPABILITIES: readonly Capability[] = [
     note: 'festivos nacionales y de tu comunidad (date.nager.at, sin clave): solo lectura por red.',
   },
   {
+    name: 'conexiones_leer',
+    note: 'lectura de las cuentas conectadas con /conexiones (Calendario y PR de GitHub): solo lectura con el token local de una ficha; lo leído cuenta como privado; la Gate decide.',
+  },
+  {
     name: 'aire',
     note: 'calidad del aire y polen (Open-Meteo/Copernicus, sin clave): solo lectura por red; la Gate decide.',
   },

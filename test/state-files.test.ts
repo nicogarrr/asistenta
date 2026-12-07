@@ -84,4 +84,9 @@ describe('registro único de ficheros de estado', () => {
     expect(existsSync(join(r.dir, 'docs', 'mirror', 'a.txt'))).toBe(true);
     expect(existsSync(join(r.dir, 'docs', 'docs.sqlite'))).toBe(true);
   });
+
+  it('conexiones.json se copia como fichero suelto (solo metadatos; los tokens no van en él)', () => {
+    const entry = STATE_ENTRIES.find((e) => e.name === 'conexiones.json');
+    expect(entry?.backup).toBe('file');
+  });
 });

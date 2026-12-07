@@ -108,6 +108,7 @@ const LABELS: Record<string, string> = {
   ocr: 'un documento escaneado',
   agenda: 'la agenda',
   calendar: 'el calendario',
+  conexiones_leer: 'tus cuentas conectadas',
   iphone: 'el iPhone',
   shell: 'la terminal',
   computer: 'la pantalla',
