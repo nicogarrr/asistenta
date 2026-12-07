@@ -202,6 +202,7 @@ function searchCriteria(query: MailSearchQuery): Record<string, unknown> {
   const criteria: Record<string, unknown> = { all: true };
   if (query.unreadOnly) criteria.unseen = true;
   if (query.since) criteria.since = new Date(query.since);
+  if (query.before) criteria.before = new Date(query.before);
   if (query.from) criteria.from = query.from;
   if (query.subject) criteria.subject = query.subject;
   return criteria;
