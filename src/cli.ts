@@ -849,6 +849,7 @@ import { createMemoryTool } from './tools/memory.js';
 import { createOcrTool } from './tools/ocr.js';
 import { createOpenGymTool, type GymKind, gymAnswer } from './tools/opengym.js';
 import { createPagoIphoneTool } from './tools/pago-iphone.js';
+import { createPreparaViajeTool, parseViajeArgs, preparaViaje } from './tools/prepara-viaje.js';
 import { createPriceWatchTool } from './tools/price-watch.js';
 import {
   createReminderTool,
@@ -868,9 +869,10 @@ import { createResumenPdfTool } from './tools/resumen-pdf.js';
 import { createResumenVideoTool } from './tools/resumen-video.js';
 import { createRoutineTool } from './tools/rutina.js';
 import { createServiceTool } from './tools/service.js';
-// Renfe stays unregistered on purpose: a tool that only knows one site lets the agent
-// report a booking it never made, which is the exact failure this project exists to
-// remove. The generic browser does the same job against any site.
+// Renfe sigue sin ser herramienta genérica del agente: se ofrece SOLO dentro de
+// prepara-viaje (docs/prepara-viaje.md), de solo lectura y sin compra, porque el
+// navegador genérico fallaba en silencio con el autocompletado de renfe.com.
+// `searchRenfe` se llama desde src/tools/prepara-viaje.ts; `createRenfeTool` no se cablea.
 import { createShellTool } from './tools/shell.js';
 import { sandboxDoctorLines } from './tools/shell-sandbox.js';
 import { createSkillsTool } from './tools/skills.js';
@@ -3713,6 +3715,24 @@ async function serveCommand(control?: ControlStartup): Promise<number> {
           set: (s, name, value) => traficoVistos.set(s, name, value),
         },
       }),
+      // «/viaje Oviedo Madrid 2026-12-20»: trenes Renfe + tráfico DGT + tiempo +
+      // festivo + choques de agenda, en una sola respuesta. Renfe solo se ofrece
+      // aquí dentro (docs/prepara-viaje.md): sin inicio de sesión ni compra.
+      createPreparaViajeTool({
+        env: process.env,
+        calendarSources: {
+          readLocal: () =>
+            isOwnerDm(inboundFor(thread), vigilanteOwnerId)
+              ? readLocalCalendar(join(paths.state, 'calendar', 'local.ics'))
+              : Promise.resolve(undefined),
+          getUrl: () => vaultGet('calendar:icsUrl'),
+          fetchText: (url) => fetchIcsText(url),
+          readGoogle: () =>
+            isOwnerDm(inboundFor(thread), vigilanteOwnerId)
+              ? googleCalendarReader()()
+              : Promise.resolve(undefined),
+        },
+      }),
       // Home Assistant local, solo si el dueño puso PA_HA_URL (token en el vault).
       ...(process.env.PA_HA_URL?.trim()
         ? [
@@ -6395,6 +6415,34 @@ async function serveCommand(control?: ControlStartup): Promise<number> {
         ? scheduledAgenda(inbound)
         : await personalAgenda(inbound);
     await say(inbound, marksWithTitles(text, isAgendaTitle), { quote: true, format: 'marks' });
+  };
+
+  /**
+   * /viaje <origen> <destino> <fecha> [desde HH:MM] [carreteras]: trenes Renfe,
+   * tráfico DGT, tiempo y choques de agenda, sin pasar por el modelo. El calendario
+   * local y Google solo se leen en el chat privado del dueño, como en la herramienta
+   * `calendar`; fuera de ahí, la agenda sale como «sin calendario».
+   */
+  const cmdViaje = async (inbound: Inbound, args = ''): Promise<void> => {
+    const parsed = parseViajeArgs(args, new Date());
+    if (!parsed.ok) {
+      await say(inbound, parsed.error, { quote: true });
+      return;
+    }
+    const owner = isOwnerDm(inbound, vigilanteOwnerId);
+    const { text } = await preparaViaje(parsed.args, {
+      env: process.env,
+      calendarSources: {
+        readLocal: () =>
+          owner
+            ? readLocalCalendar(join(paths.state, 'calendar', 'local.ics'))
+            : Promise.resolve(undefined),
+        getUrl: () => vaultGet('calendar:icsUrl'),
+        fetchText: (url) => fetchIcsText(url),
+        readGoogle: () => (owner ? googleCalendarReader()() : Promise.resolve(undefined)),
+      },
+    });
+    await say(inbound, text, { quote: true });
   };
 
   const cmdMemory = async (inbound: Inbound): Promise<void> => {
@@ -12400,6 +12448,7 @@ async function serveCommand(control?: ControlStartup): Promise<number> {
       },
     },
     { names: ['agenda'], run: (inbound, args) => cmdAgenda(inbound, args) },
+    { names: ['viaje'], run: (inbound, args) => cmdViaje(inbound, args) },
     { names: ['correo'], run: (inbound, args) => cmdCorreo(inbound, args) },
     { names: ['ocr'], run: (inbound, args) => cmdOcr(inbound, args) },
     { names: ['ojo'], run: (inbound, args) => cmdOjo(inbound, args) },

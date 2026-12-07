@@ -341,7 +341,8 @@ const cuando = (i: Incidencia, now: Date): string => {
     : `desde el ${s.fecha}${s.year !== hoy.year ? ` de ${s.year}` : ''}`;
 };
 
-function linea(i: Incidencia, now: Date, conProvincia: boolean): string {
+/** Una incidencia en una línea, con el vocabulario de la DGT en español. Exportada para prepara-viaje, que reutiliza este formato. */
+export function formatIncidencia(i: Incidencia, now: Date, conProvincia: boolean): string {
   const km =
     i.km.length === 0
       ? ''
@@ -413,6 +414,51 @@ export interface TraficoDeps {
 const ESPANA = new Set(['espana', 'toda espana', 'todo el pais', 'toda la peninsula']);
 const NIVELES: readonly Nivel[] = ['todo', 'graves', 'cortes'];
 
+/** El feed DATEX II de la DGT, leído una vez (sin caché: prepara-viaje lo lee por viaje). */
+export async function fetchDgtIncidencias(
+  fetchFn: typeof fetch = fetch,
+  timeoutMs = 20_000,
+): Promise<{ items: Incidencia[]; publicado: Date | null }> {
+  const res = await fetchFn(FEED, {
+    headers: { accept: 'application/xml, text/xml' },
+    signal: AbortSignal.timeout(timeoutMs),
+  });
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  const xml = await res.text();
+  if (!/<d2:payload\b/.test(xml)) throw new Error('no es el feed DATEX II');
+  return { items: parseIncidencias(xml), publicado: fecha(first(xml, 'publicationTime')) };
+}
+
+/** Filtra por carretera/provincia y deja una incidencia por tramo (la más seria). */
+export function selectIncidencias(
+  items: Incidencia[],
+  road: string,
+  prov: string,
+  at: Date,
+): Incidencia[] {
+  const elegidas = items.filter(
+    (i) =>
+      (!road || normCarretera(i.carretera) === normCarretera(road)) &&
+      (!prov || i.provincia.split('/').some((p) => fold(p) === fold(prov))) &&
+      !(i.inicio && i.inicio.getTime() > at.getTime()),
+  );
+  // Los dos sentidos, o «carril cortado» y «circulación por otro carril» del mismo
+  // tramo por las mismas obras, son una sola cosa para quien conduce.
+  const porTramo = new Map<string, Incidencia>();
+  for (const i of elegidas) {
+    const k = tramo(i);
+    const prev = porTramo.get(k);
+    if (!prev || gravedad(i.que) < gravedad(prev.que) || (i.urgente && !prev.urgente))
+      porTramo.set(k, i);
+  }
+  const unicas = [...porTramo.values()];
+  const rank = (i: Incidencia) => (i.urgente ? 0 : CORTE.has(i.que) ? 1 : 2);
+  unicas.sort(
+    (a, b) => rank(a) - rank(b) || (b.inicio?.getTime() ?? 0) - (a.inicio?.getTime() ?? 0),
+  );
+  return unicas;
+}
+
 export function createTraficoTool(deps: TraficoDeps = {}): AgentTool<ReturnType<typeof Params>> {
   const fetchFn = deps.fetchFn ?? fetch;
   const now = deps.now ?? (() => new Date());
@@ -420,45 +466,14 @@ export function createTraficoTool(deps: TraficoDeps = {}): AgentTool<ReturnType<
 
   const feed = async () => {
     if (cache && now().getTime() - cache.at < CACHE_MS) return cache;
-    const res = await fetchFn(FEED, {
-      headers: { accept: 'application/xml, text/xml' },
-      signal: AbortSignal.timeout(deps.timeoutMs ?? 20_000),
-    });
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    const xml = await res.text();
-    if (!/<d2:payload\b/.test(xml)) throw new Error('no es el feed DATEX II');
-    cache = {
-      at: now().getTime(),
-      items: parseIncidencias(xml),
-      publicado: fecha(first(xml, 'publicationTime')),
-    };
+    const data = await fetchDgtIncidencias(fetchFn, deps.timeoutMs ?? 20_000);
+    cache = { at: now().getTime(), ...data };
     return cache;
   };
 
   /** Filtra por carretera/provincia y deja una incidencia por tramo (la más seria). */
-  const seleccion = (items: Incidencia[], road: string, prov: string, at: Date): Incidencia[] => {
-    const elegidas = items.filter(
-      (i) =>
-        (!road || normCarretera(i.carretera) === normCarretera(road)) &&
-        (!prov || i.provincia.split('/').some((p) => fold(p) === fold(prov))) &&
-        !(i.inicio && i.inicio.getTime() > at.getTime()),
-    );
-    // Los dos sentidos, o «carril cortado» y «circulación por otro carril» del mismo
-    // tramo por las mismas obras, son una sola cosa para quien conduce.
-    const porTramo = new Map<string, Incidencia>();
-    for (const i of elegidas) {
-      const k = tramo(i);
-      const prev = porTramo.get(k);
-      if (!prev || gravedad(i.que) < gravedad(prev.que) || (i.urgente && !prev.urgente))
-        porTramo.set(k, i);
-    }
-    const unicas = [...porTramo.values()];
-    const rank = (i: Incidencia) => (i.urgente ? 0 : CORTE.has(i.que) ? 1 : 2);
-    unicas.sort(
-      (a, b) => rank(a) - rank(b) || (b.inicio?.getTime() ?? 0) - (a.inicio?.getTime() ?? 0),
-    );
-    return unicas;
-  };
+  const seleccion = (items: Incidencia[], road: string, prov: string, at: Date): Incidencia[] =>
+    selectIncidencias(items, road, prov, at);
   const delNivel = (items: Incidencia[], nivel: Nivel): Incidencia[] =>
     nivel === 'todo'
       ? items
@@ -613,7 +628,7 @@ export function createTraficoTool(deps: TraficoDeps = {}): AgentTool<ReturnType<
     const n = nuevas.length;
     const donde = `la ${carreteraAviso(road)}${prov ? ` (${prov})` : ''}`;
     const head = `Tráfico: ${n === 1 ? 'novedad' : `${n} novedades`} en ${donde}.`;
-    const lines = nuevas.slice(0, MAX_LINES).map((i) => linea(i, at, !prov));
+    const lines = nuevas.slice(0, MAX_LINES).map((i) => formatIncidencia(i, at, !prov));
     const more = n > MAX_LINES ? `\nY ${n - MAX_LINES} más.` : '';
     return `${head}\n${lines.join('\n')}${more}`;
   };
@@ -650,7 +665,7 @@ export function createTraficoTool(deps: TraficoDeps = {}): AgentTool<ReturnType<
         const hora = data.publicado ? `DGT, ${madrid(data.publicado).hora}` : 'DGT';
         const n = unicas.length;
         const head = `Tráfico ahora en ${donde} (${hora}): ${n} ${n === 1 ? 'incidencia' : 'incidencias'}.`;
-        const lines = unicas.slice(0, MAX_LINES).map((i) => linea(i, at, !prov));
+        const lines = unicas.slice(0, MAX_LINES).map((i) => formatIncidencia(i, at, !prov));
         const more = n > MAX_LINES ? `\nY ${n - MAX_LINES} más.` : '';
         return `${head}\n${lines.join('\n')}${more}`;
       };

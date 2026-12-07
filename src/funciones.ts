@@ -348,6 +348,10 @@ export const TOOL_ABILITIES: Readonly<
     area: 'agenda',
     text: 'te digo horarios, precios y retrasos de trenes de Renfe y te aviso si se retrasa uno',
   },
+  prepara_viaje: {
+    area: 'agenda',
+    text: 'te preparo el día del viaje: trenes, tráfico, tiempo y choques de agenda',
+  },
   luz: { area: 'agenda', text: 'te digo las horas más baratas de la luz, hoy y mañana' },
   cuentas: {
     area: 'agenda',

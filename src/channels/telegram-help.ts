@@ -87,6 +87,11 @@ export const HELP_SECTIONS: HelpSection[] = [
       { command: 'resolver', args: '<id>', description: 'marca un pendiente como resuelto' },
       { command: 'agenda', description: 'calendario, pendientes, rutinas y objetivos' },
       {
+        command: 'viaje',
+        args: '<origen> <destino> <fecha>',
+        description: 'trenes, tráfico, tiempo y choques de agenda para ese día',
+      },
+      {
         command: 'intenciones',
         args: '[quitar <n>]',
         description: 'recordatorios por tema: «cuando hable de X, recuérdame Y»',
