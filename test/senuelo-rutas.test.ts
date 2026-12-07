@@ -1,5 +1,5 @@
 import { connect, type Socket } from 'node:net';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { type SenueloHandle, startSenuelo } from '../src/senuelo/index.js';
 import {
   MAX_PROFUNDIDAD,
@@ -7,7 +7,13 @@ import {
   RUTAS_SENUELO,
   respuestaSenuelo,
 } from '../src/senuelo/rutas.js';
-import { clampRetardo, Limites, MAX_RETARDO_MS } from '../src/senuelo/tarpit.js';
+import {
+  clampRetardo,
+  LIMITES_POR_DEFECTO,
+  Limites,
+  MAX_RETARDO_MS,
+  TIEMPO_CONEXION_MS,
+} from '../src/senuelo/tarpit.js';
 
 const enlacesDe = (body: string) => [...body.matchAll(/href="([^"]+)"/g)].map((m) => m[1] ?? '');
 
@@ -171,5 +177,121 @@ describe('tarpit: en el listener real', () => {
     c.on('error', () => {});
     await new Promise((r) => setTimeout(r, 600));
     expect(c.destroyed).toBe(true);
+  });
+});
+
+describe('topes: valores por defecto y fronteras exactas', () => {
+  it('los topes por defecto están fijados (cambiarlos es una decisión, no un descuido)', () => {
+    expect(LIMITES_POR_DEFECTO).toEqual({ global: 32, porIp: 8 });
+    expect(TIEMPO_CONEXION_MS).toBe(10_000);
+    expect(MAX_PROFUNDIDAD).toBe(5);
+  });
+
+  it('profundidad exacta: el nivel 5 existe y no enlaza; el 6 es un 404', () => {
+    const nivel = (n: number) => `/admin${'/x'.repeat(n)}`;
+    const cinco = respuestaSenuelo(nivel(5));
+    expect(cinco.status).toBe(200);
+    expect(enlacesDe(cinco.body)).toEqual([]);
+    const cuatro = respuestaSenuelo(nivel(4));
+    expect(enlacesDe(cuatro.body).length).toBeGreaterThan(0);
+    expect(respuestaSenuelo(nivel(6)).status).toBe(404);
+  });
+
+  it('Limites cuenta por IP: dos direcciones distintas no se estorban', () => {
+    const l = new Limites({ global: 10, porIp: 1 });
+    expect(l.entrar('1.1.1.1')).not.toBeNull();
+    expect(l.entrar('1.1.1.1')).toBeNull();
+    expect(l.entrar('2.2.2.2')).not.toBeNull();
+  });
+
+  it('Limites no deja rastro por IP al liberar (sin fuga lenta)', () => {
+    const l = new Limites({ global: 100, porIp: 5 });
+    const sal = ['a', 'b', 'c', 'a'].map((ip) => l.entrar(ip));
+    expect(l.ips()).toBe(3);
+    for (const s of sal) s?.();
+    expect(l.ips()).toBe(0);
+    expect(l.activas()).toBe(0);
+  });
+});
+
+describe('topes en el listener real (segunda tanda)', () => {
+  let h: SenueloHandle | null = null;
+  const socks: Socket[] = [];
+  afterEach(async () => {
+    vi.restoreAllMocks();
+    for (const s of socks.splice(0)) s.destroy();
+    await h?.close();
+    h = null;
+  });
+  const abrir = async (extra: Record<string, unknown> = {}) => {
+    const r = await startSenuelo({ env: { PA_SENUELO: '1' }, ...extra });
+    if (!r) throw new Error('no arrancó');
+    h = r;
+    return r;
+  };
+
+  it('un retardoMs enorme en las opciones se recorta al tope de 2 s', async () => {
+    const s = await abrir({ retardoMs: 1_000_000_000 });
+    const t0 = Date.now();
+    await (await fetch(`http://127.0.0.1:${s.port}/admin`)).text();
+    const ms = Date.now() - t0;
+    expect(ms).toBeGreaterThanOrEqual(1900);
+    expect(ms).toBeLessThan(MAX_RETARDO_MS + 800);
+  }, 10_000);
+
+  it('el tope por IP es por IP: otra dirección de origen tiene sus propios huecos', async () => {
+    const s = await abrir({ limites: { global: 50, porIp: 2 } });
+    let sinOrigen = false;
+    const desde = async (origen: string, n: number): Promise<Socket[]> => {
+      const cs: Socket[] = [];
+      for (let i = 0; i < n; i++) {
+        const c = connect({ port: s.port, host: '127.0.0.1', localAddress: origen });
+        socks.push(c);
+        cs.push(c);
+        c.on('error', (e: NodeJS.ErrnoException) => {
+          if (e.code === 'EADDRNOTAVAIL') sinOrigen = true;
+        });
+      }
+      await new Promise((r) => setTimeout(r, 300));
+      return cs;
+    };
+    const a = await desde('127.0.0.1', 2);
+    const b = await desde('127.0.0.2', 2);
+    // este sistema no deja usar 127.0.0.2 como origen (p. ej. macOS): no se puede probar aquí
+    if (sinOrigen) return;
+    expect(a.filter((c) => !c.destroyed).length).toBe(2);
+    expect(b.filter((c) => !c.destroyed).length).toBe(2);
+  });
+
+  it('si el cliente se va durante el retraso, el temporizador se cancela', async () => {
+    const puestos: unknown[] = [];
+    const cancelados: unknown[] = [];
+    const st = globalThis.setTimeout;
+    const ct = globalThis.clearTimeout;
+    vi.spyOn(globalThis, 'setTimeout').mockImplementation(((
+      fn: () => void,
+      ms?: number,
+      ...a: unknown[]
+    ) => {
+      const t = st(fn, ms, ...a);
+      if (ms === 777) puestos.push(t);
+      return t;
+    }) as typeof setTimeout);
+    vi.spyOn(globalThis, 'clearTimeout').mockImplementation(((
+      t?: Parameters<typeof clearTimeout>[0],
+    ) => {
+      cancelados.push(t);
+      return ct(t);
+    }) as typeof clearTimeout);
+    const s = await abrir({ retardoMs: 777 });
+    const c = connect(s.port, '127.0.0.1');
+    socks.push(c);
+    c.on('error', () => {});
+    c.write('GET /admin HTTP/1.1\r\nHost: x\r\n\r\n');
+    await new Promise((r) => st(r, 200));
+    expect(puestos).toHaveLength(1);
+    c.destroy();
+    await new Promise((r) => st(r, 200));
+    expect(cancelados).toContain(puestos[0]);
   });
 });

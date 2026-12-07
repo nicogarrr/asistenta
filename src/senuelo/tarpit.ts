@@ -48,4 +48,9 @@ export class Limites {
   activas(): number {
     return this.#total;
   }
+
+  /** Direcciones con alguna conexión abierta (para comprobar que no queda rastro al liberar). */
+  ips(): number {
+    return this.#porIp.size;
+  }
 }
