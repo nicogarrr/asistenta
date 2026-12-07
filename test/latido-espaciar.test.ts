@@ -253,4 +253,13 @@ describe('latido: propuesta de espaciar tras 6 comprobaciones sin novedad', () =
     expect(s.l.answerProposal('telegram:1', 'sí casa')).toContain('casa');
     expect(s.l.list('telegram:1').map((l) => l.everyMin)).toEqual([10, 30]);
   });
+
+  it('answerProposal no toca nada con una orden de parar (directo, sin pasar por cli)', async () => {
+    const s = setup(quiet(10));
+    for (let i = 0; i < 6; i++) await s.l.tick(s.id);
+    for (const said of ['deja de vigilar', 'deja de vigilar internet', 'para de vigilar']) {
+      expect(s.l.answerProposal('telegram:1', said)).toBeNull();
+    }
+    expect(s.l.list('telegram:1').map((l) => l.everyMin)).toEqual([10]);
+  });
 });
