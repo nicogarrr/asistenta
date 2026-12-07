@@ -151,4 +151,40 @@ describe('escáner de correo (solo lectura)', () => {
     await scanMail(db, src, NOW + 11 * DAY);
     expect(src.calls[2]).toBe(NOW + 10 * DAY - DAY);
   });
+
+  describe('cargos sin palabra de suscripción (de extremo a extremo, con el registro)', () => {
+    const cobro = (n: number, subject: string): MailMessage => ({
+      id: `p${n}`,
+      from: 'Pagos <no-reply@billing.example>',
+      to: ['yo@example.com'],
+      subject,
+      text: 'Hemos cobrado 9,99 EUR en tu tarjeta.',
+      at: T0 + n * 30 * DAY,
+      seen: true,
+      folder: 'INBOX',
+    });
+
+    it('tres cobros iguales del mismo concepto: una suscripción de confianza baja', async () => {
+      await scanMail(db, source([other]), NOW - 100 * DAY);
+      const r = await scanMail(db, source([0, 1, 2].map((n) => cobro(n, 'Cobro realizado'))), NOW);
+      expect(r.nuevas).toHaveLength(1);
+      expect(r.nuevas[0]).toMatchObject({ merchant: 'billing.example', confidence: 'baja' });
+      expect(listSubscriptions(db)[0]?.confidence).toBe('baja');
+    });
+
+    it('tres compras de conceptos distintos del mismo remitente: nada', async () => {
+      await scanMail(db, source([other]), NOW - 100 * DAY);
+      const r = await scanMail(
+        db,
+        source([
+          cobro(0, 'Tu pedido de zapatillas'),
+          cobro(1, 'Tu pedido de un libro'),
+          cobro(2, 'Tu pedido de una funda'),
+        ]),
+        NOW,
+      );
+      expect(r.nuevas).toEqual([]);
+      expect(listSubscriptions(db)).toEqual([]);
+    });
+  });
 });
