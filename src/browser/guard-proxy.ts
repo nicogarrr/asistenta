@@ -67,6 +67,7 @@ export async function startGuardProxy(
   const resolve = opts.resolve ?? defaultResolver;
   const sockets = new Set<Socket>();
   // Peticiones HTTP salientes en vuelo: close() las destruye (un destino mudo no las suelta solo).
+  // Es el UNICO camino de cierre desde el proxy: asi el test mata el mutante «omitir destroy».
   const salientes = new Set<ClientRequest>();
   let cerrado = false;
   const server: Server = createServer();
@@ -122,7 +123,6 @@ export async function startGuardProxy(
       );
       salientes.add(out);
       out.on('close', () => salientes.delete(out));
-      res.on('close', () => out.destroy());
       out.on('error', () => {
         if (!res.headersSent) res.writeHead(502);
         res.end();
