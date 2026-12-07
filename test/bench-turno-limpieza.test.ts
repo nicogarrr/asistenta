@@ -40,4 +40,29 @@ describe.skipIf(!ok)('bench-turno.py limpia sus procesos y su carpeta', () => {
       expect(existsSync(join(tmpdir(), W))).toBe(false);
     }, 20_000);
   }
+
+  it('si revienta con una excepcion tampoco quedan procesos ni carpeta', async () => {
+    const build = mkdtempSync(join(tmpdir(), 'pa-fakebuild-'));
+    // «cli.js» falso: crea el inbox y emite «task done» sin los campos que el bench lee (KeyError).
+    writeFileSync(
+      join(build, 'cli.js'),
+      `const fs = require('node:fs');
+fs.writeFileSync(process.env.PA_STATE_DIR + '/qa/inbox.jsonl', '');
+setInterval(() => console.log('{"msg":"task done"}'), 50);
+`,
+    );
+    const antes = dirs();
+    const hijo = spawn('python3', [SCRIPT, build, '1'], { stdio: 'ignore' });
+    let W = '';
+    for (let i = 0; i < 100 && !W; i++) {
+      await sleep(50);
+      W = [...dirs()].find((d) => !antes.has(d)) ?? '';
+    }
+    const codigo = await new Promise((r) => hijo.once('exit', r));
+    await sleep(300);
+    expect(W).not.toBe('');
+    expect(codigo).not.toBe(0);
+    expect(vivos(W)).toEqual([]);
+    expect(existsSync(join(tmpdir(), W))).toBe(false);
+  }, 30_000);
 });
