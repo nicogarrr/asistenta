@@ -296,6 +296,7 @@ describe('con un registro que devuelve casos que la API no produce hoy', () => {
     conectadaEn: 1,
     ultimoUso: null,
     revocadaEn: null,
+    tokenSinBorrar: false,
   });
   const falso = (f: Ficha[]) => ({ listar: () => f }) as unknown as RegistroConexiones;
   it('dice la verdad del alcance: escritura se muestra, y sin permisos también', () => {
@@ -311,5 +312,123 @@ describe('con un registro que devuelve casos que la API no produce hoy', () => {
       revocarTodo: async () => [{ id: 'q9', tokenBorrado: true, proveedor: 'revocado' }],
     } as unknown as RegistroConexiones;
     expect((await pulsarConexiones(reg, CB_REVOCAR_TODO)).text).toContain('La cuenta: revocada.');
+  });
+});
+
+describe('P3: reintento de borrado, prefijos literales, alcance y recortes', () => {
+  function vaultRoto() {
+    let falla = true;
+    let n = 0;
+    const mapa = new Map<string, string>();
+    const reg = new RegistroConexiones({
+      tokens: {
+        get: async (k) => mapa.get(k),
+        set: async (k, v) => {
+          mapa.set(k, v);
+        },
+        delete: async (k) => {
+          if (falla) throw new Error('x');
+          return mapa.delete(k);
+        },
+      },
+      newId: () => `c${++n}`,
+    });
+    return {
+      reg,
+      mapa,
+      arreglar: () => {
+        falla = false;
+      },
+    };
+  }
+  it('revocada con la clave sin borrar: sigue habiendo botón (aunque sea la única) y se retira al borrarse', async () => {
+    const { reg, mapa, arreglar } = vaultRoto();
+    await reg.confirmar(reg.crear('github', 'a').id, { alcances: ['leer'], token: TOKEN });
+    const tras = await pulsarConexiones(reg, `${CB_REVOCAR}c1`);
+    expect(tras.buttons).toEqual([
+      { label: 'Reintentar borrar la clave de GitHub (a)', action: `${CB_REVOCAR}c1` },
+    ]);
+    expect(vistaConexiones(reg).buttons).toEqual(tras.buttons);
+    arreglar();
+    const ok = await pulsarConexiones(reg, tras.buttons[0]?.action ?? '');
+    expect(ok.text).toContain('GitHub ya estaba revocada.');
+    expect(ok.text).not.toContain('no he podido borrar');
+    expect(ok.buttons).toEqual([]);
+    expect(mapa.size).toBe(0);
+  });
+  it('con una revocada sin borrar y otra conectada: dos botones y «Revocar todo»', async () => {
+    const { reg } = vaultRoto();
+    await reg.confirmar(reg.crear('github', 'a').id, { alcances: ['leer'], token: TOKEN });
+    await reg.revocar('c1');
+    const otra = reg.crear('gmail', 'b');
+    await reg.confirmar(otra.id, { alcances: ['leer'], token: 'otro' });
+    expect(vistaConexiones(reg).buttons.map((b) => b.action)).toEqual([
+      `${CB_REVOCAR}c1`,
+      `${CB_REVOCAR}${otra.id}`,
+      CB_REVOCAR_TODO,
+    ]);
+  });
+  it('cx:rv: solo cuenta al principio: con basura delante no revoca nada', async () => {
+    const { reg, avisados } = setup();
+    const a = await conectar(reg, 'github', 'a');
+    for (const data of [
+      `x${CB_REVOCAR}${a}`,
+      ` ${CB_REVOCAR}${a}`,
+      `cx:cx:rv:${a}`,
+      `${CB_REVOCAR}${a} `,
+    ]) {
+      const v = await pulsarConexiones(reg, data);
+      expect(reg.ver(a)?.estado, data).toBe('conectada');
+      expect(
+        v.text.startsWith('Cuentas conectadas:') || v.text.startsWith('Esa cuenta'),
+        data,
+      ).toBe(true);
+    }
+    expect(avisados).toEqual([]);
+  });
+  it("los datos de callback son literales: 'cx:', 'cx:rv:', 'cx:rt', 'cx:ls'", () => {
+    expect(CONEXIONES_CALLBACK_PREFIX).toBe('cx:');
+    expect(CB_REVOCAR).toBe('cx:rv:');
+    expect(CB_REVOCAR_TODO).toBe('cx:rt');
+    expect(CB_LISTA).toBe('cx:ls');
+  });
+  it('el alcance solo se muestra en fichas conectadas: pendiente, caducada y revocada no lo dicen', () => {
+    const f = (estado: Ficha['estado']): Ficha => ({
+      id: `z-${estado}`,
+      conector: 'gmail',
+      cuenta: 'x',
+      estado,
+      alcances: ['leer', 'escribir'],
+      recursos: ['a/b'],
+      conectadaEn: 1,
+      ultimoUso: null,
+      revocadaEn: null,
+      tokenSinBorrar: false,
+    });
+    const falso = (x: Ficha[]) => ({ listar: () => x }) as unknown as RegistroConexiones;
+    for (const estado of ['pendiente', 'caducada', 'revocada', 'no_conectada'] as const) {
+      const t = vistaConexiones(falso([f(estado)])).text;
+      expect(t, estado).not.toMatch(/lectura|escritura|permisos|solo: /);
+    }
+    expect(vistaConexiones(falso([f('conectada')])).text).toContain(
+      'lectura y escritura · solo: a/b',
+    );
+  });
+  it('los repos elegidos se cortan en 80 caracteres exactos con «…»', async () => {
+    const { reg } = setup();
+    const largos = ['a'.repeat(30), 'b'.repeat(30), 'c'.repeat(30)];
+    await conectar(reg, 'github', 'x', largos);
+    const juntos = largos.join(', ');
+    const linea = vistaConexiones(reg).text.split('\n')[1] ?? '';
+    const tras = linea.split('solo: ')[1] ?? '';
+    expect(juntos.length).toBeGreaterThan(80);
+    expect(tras).toBe(`${juntos.slice(0, 79)}…`);
+    expect(tras).toHaveLength(80);
+    // Justo 80: sin cortar.
+    const { reg: r2 } = setup();
+    const justo = ['a'.repeat(38), 'b'.repeat(40)];
+    await conectar(r2, 'github', 'x', justo);
+    expect(vistaConexiones(r2).text).toContain(`solo: ${justo.join(', ')}`);
+    expect(justo.join(', ')).toHaveLength(80);
   });
 });

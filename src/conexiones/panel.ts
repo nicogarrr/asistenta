@@ -56,9 +56,12 @@ function linea(f: Ficha): string {
   return `• ${partes.join(' · ')}`;
 }
 
-/** Cuentas que aún pueden revocarse (las ya revocadas no tienen nada que quitar). */
+/**
+ * Cuentas con algo que hacer: las no revocadas (revocar) y las revocadas cuyo token local no se
+ * pudo borrar (reintentar el borrado). Una revocada y limpia no tiene nada que quitar.
+ */
 function revocables(fichas: Ficha[]): Ficha[] {
-  return fichas.filter((f) => f.estado !== 'revocada');
+  return fichas.filter((f) => f.estado !== 'revocada' || f.tokenSinBorrar);
 }
 
 export function vistaConexiones(registro: RegistroConexiones, aviso?: string): Vista {
@@ -71,7 +74,7 @@ export function vistaConexiones(registro: RegistroConexiones, aviso?: string): V
     };
   }
   const buttons = revocables(fichas).map((f) => ({
-    label: `Revocar ${NOMBRE[f.conector]}${f.cuenta ? ` (${recortar(f.cuenta, 20)})` : ''}`,
+    label: `${f.estado === 'revocada' ? 'Reintentar borrar la clave de' : 'Revocar'} ${NOMBRE[f.conector]}${f.cuenta ? ` (${recortar(f.cuenta, 20)})` : ''}`,
     action: `${CB_REVOCAR}${f.id}`,
   }));
   if (buttons.length > 1) buttons.push({ label: 'Revocar todo', action: CB_REVOCAR_TODO });

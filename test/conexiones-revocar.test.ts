@@ -178,6 +178,40 @@ describe('revocar', () => {
     expect(mapa.size).toBe(0);
     expect(intentos).toHaveLength(3);
   });
+  it('tokenSinBorrar sigue al borrado real: nace false, true si falla, false al reintentar con éxito', async () => {
+    const mapa = new Map<string, string>();
+    let falla = true;
+    const reg = new RegistroConexiones({
+      tokens: {
+        get: async (k) => mapa.get(k),
+        set: async (k, v) => {
+          mapa.set(k, v);
+        },
+        delete: async (k) => {
+          if (falla) throw new Error('x');
+          return mapa.delete(k);
+        },
+      },
+      newId: () => 'c1',
+    });
+    const f = reg.crear('github', 'x');
+    expect(f.tokenSinBorrar).toBe(false);
+    await reg.confirmar(f.id, { alcances: ['leer'], token: TOKEN });
+    expect(reg.ver('c1')?.tokenSinBorrar).toBe(false);
+    await reg.revocar('c1');
+    expect(reg.ver('c1')?.tokenSinBorrar).toBe(true);
+    await reg.revocar('c1');
+    expect(reg.ver('c1')?.tokenSinBorrar).toBe(true);
+    falla = false;
+    await reg.revocar('c1');
+    expect(reg.ver('c1')?.tokenSinBorrar).toBe(false);
+  });
+  it('revocada sin problemas: tokenSinBorrar false', async () => {
+    const s = setup();
+    const id = await conectada(s);
+    await s.reg.revocar(id);
+    expect(s.reg.ver(id)?.tokenSinBorrar).toBe(false);
+  });
   it('conexión inexistente: denegado', async () => {
     await denegado(setup().reg.revocar('nada'));
   });
