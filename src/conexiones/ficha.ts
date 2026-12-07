@@ -16,6 +16,23 @@ export type Conector = 'github' | 'gmail' | 'calendario';
 export const CONECTORES: readonly Conector[] = ['github', 'gmail', 'calendario'];
 
 export type Estado = 'no_conectada' | 'pendiente' | 'conectada' | 'caducada' | 'revocada';
+
+/** Resultado de revocar: qué pasó con el token local y con la revocación en el proveedor. */
+export interface ResultadoRevocacion {
+  id: string;
+  /** false si el vault falló al borrar: la ficha queda `revocada` igualmente y no saca token. */
+  tokenBorrado: boolean;
+  proveedor: 'revocado' | 'fallo' | 'no_aplica' | 'sin_token' | 'ya_revocada';
+}
+
+/** Un fallo del proveedor con estado HTTP 401: el token ya no vale (caducado o revocado allí). */
+export class ProveedorNoAutoriza extends Error {
+  readonly status = 401;
+  constructor(mensaje = 'El proveedor rechazó el token (401).') {
+    super(mensaje);
+    this.name = 'ProveedorNoAutoriza';
+  }
+}
 export type Accion = 'leer' | 'escribir';
 
 export interface Ficha {
@@ -29,6 +46,7 @@ export interface Ficha {
   recursos: string[];
   conectadaEn: number | null;
   ultimoUso: number | null;
+  revocadaEn: number | null;
 }
 
 export interface UsoRegistro {
@@ -71,6 +89,8 @@ export interface RegistroDeps {
   tokens: TokenStore;
   now?: () => number;
   newId?: () => string;
+  /** Revoca el token en el proveedor (GitHub, Google…). Opcional; sus fallos no impiden revocar en local. */
+  revocarEnProveedor?: (conector: Conector, token: string) => Promise<void>;
 }
 
 export class RegistroConexiones {
@@ -80,11 +100,13 @@ export class RegistroConexiones {
   readonly #tokens: TokenStore;
   readonly #now: () => number;
   readonly #newId: () => string;
+  readonly #revocarEnProveedor: RegistroDeps['revocarEnProveedor'];
 
   constructor(deps: RegistroDeps) {
     this.#tokens = deps.tokens;
     this.#now = deps.now ?? Date.now;
     this.#newId = deps.newId ?? (() => randomUUID().slice(0, 12));
+    this.#revocarEnProveedor = deps.revocarEnProveedor;
   }
 
   /** Nueva ficha: queda `pendiente` hasta que Nico autorice y confirme. */
@@ -99,6 +121,7 @@ export class RegistroConexiones {
       recursos: [],
       conectadaEn: null,
       ultimoUso: null,
+      revocadaEn: null,
     };
     claveToken(ficha.id);
     if (this.#fichas.has(ficha.id)) throw new ConexionDenegada('Identificador repetido.');
@@ -144,6 +167,64 @@ export class RegistroConexiones {
   }
 
   /**
+   * Revoca una conexión. Primero la ficha pasa a `revocada` (desde ese instante no sale ninguna
+   * llamada), después se borra el token local y por último se intenta la revocación en el
+   * proveedor. Un fallo en cualquiera de los dos últimos pasos no deshace el primero.
+   */
+  async revocar(id: string): Promise<ResultadoRevocacion> {
+    const f = this.#ficha(id);
+    const clave = claveToken(id);
+    if (f.estado === 'revocada') {
+      // Ya revocada: no se vuelve a avisar al proveedor, pero SÍ se reintenta borrar el token
+      // (el primer borrado pudo fallar) y se devuelve el estado real, no un «todo bien» fijo.
+      let borrado = true;
+      try {
+        await this.#tokens.delete(clave);
+      } catch {
+        borrado = false;
+      }
+      return { id, tokenBorrado: borrado, proveedor: 'ya_revocada' };
+    }
+    f.estado = 'revocada';
+    f.alcances = [];
+    f.recursos = [];
+    f.revocadaEn = this.#now();
+    let token: string | undefined;
+    try {
+      token = await this.#tokens.get(clave);
+    } catch {
+      token = undefined;
+    }
+    let tokenBorrado = true;
+    try {
+      await this.#tokens.delete(clave);
+    } catch {
+      tokenBorrado = false;
+    }
+    if (token === undefined || token === '') return { id, tokenBorrado, proveedor: 'sin_token' };
+    if (!this.#revocarEnProveedor) return { id, tokenBorrado, proveedor: 'no_aplica' };
+    try {
+      await this.#revocarEnProveedor(f.conector, token);
+      return { id, tokenBorrado, proveedor: 'revocado' };
+    } catch {
+      return { id, tokenBorrado, proveedor: 'fallo' };
+    }
+  }
+
+  /** Botón de pánico: revoca todas las fichas que no lo estén ya; una que falle no frena al resto. */
+  async revocarTodo(): Promise<ResultadoRevocacion[]> {
+    const out: ResultadoRevocacion[] = [];
+    for (const id of [...this.#fichas.keys()]) {
+      try {
+        out.push(await this.revocar(id));
+      } catch {
+        out.push({ id, tokenBorrado: false, proveedor: 'fallo' });
+      }
+    }
+    return out;
+  }
+
+  /**
    * Única vía para usar un token: comprueba estado, alcance, recurso y límite horario,
    * anota el uso (sin token) y ejecuta `fn`. Si `fn` falla, el error sale sin el token.
    */
@@ -177,6 +258,11 @@ export class RegistroConexiones {
     try {
       return await fn(token);
     } catch (e) {
+      if (e instanceof ProveedorNoAutoriza || (e as { status?: unknown })?.status === 401) {
+        // El token ya no vale: se descarta y la ficha deja de usarse; nada de reintentos en bucle.
+        if (f.estado === 'conectada') f.estado = 'caducada';
+        await this.#tokens.delete(claveToken(id)).catch(() => false);
+      }
       const texto = e instanceof Error ? e.message : String(e);
       throw new Error(texto.split(token).join('[oculto]'));
     }
