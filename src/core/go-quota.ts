@@ -21,6 +21,13 @@ export interface GoQuota {
 /** Caché corta: /uso no debe martillear el endpoint de cuota. */
 export const GO_QUOTA_CACHE_MS = 5 * 60_000;
 
+/**
+ * La ruta nueva de Go (/inference/go/openai/v1) no documenta `/usage`; la cuota sigue leyéndose
+ * donde se midió (/zen/go/v1/usage). Si esa ruta desaparece, el fallo da null (fail-safe).
+ */
+export const GO_USAGE_URL = 'https://opencode.ai/zen/go/v1/usage';
+const GO_NUEVA = /^https:\/\/opencode\.ai\/inference\/go\/openai\/v1$/;
+
 let cache: { at: number; quota: GoQuota | null } | undefined;
 
 function window_(value: unknown): GoQuotaWindow | undefined {
@@ -81,10 +88,13 @@ export async function fetchGoQuota(
   if (!key) return null;
   const doFetch = deps.fetchImpl ?? fetch;
   try {
-    const res = await doFetch(`${baseUrl.replace(/\/$/, '')}/usage`, {
-      headers: { Authorization: `Bearer ${key}`, ...(deps.headers ?? {}) },
-      signal: AbortSignal.timeout(8_000),
-    });
+    const res = await doFetch(
+      GO_NUEVA.test(baseUrl) ? GO_USAGE_URL : `${baseUrl.replace(/\/$/, '')}/usage`,
+      {
+        headers: { Authorization: `Bearer ${key}`, ...(deps.headers ?? {}) },
+        signal: AbortSignal.timeout(8_000),
+      },
+    );
     if (!res.ok) throw new Error(`usage ${res.status}`);
     const quota = parseGoQuota(await res.json());
     cache = { at: now(), quota };
