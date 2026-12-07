@@ -111,10 +111,21 @@ export function isGoogleEndpoint(baseUrl: string): boolean {
  * Without it the endpoint answers 400 MissingSessionID. Only added for Go.
  */
 export function goHeaders(sessionId: string | undefined): Record<string, string> {
-  const headers: Record<string, string> = { 'User-Agent': CLIENT_USER_AGENT };
-  if (sessionId) headers['x-opencode-session'] = sessionId;
-  return headers;
+  // La ruta nueva (/inference/go/openai/v1) exige la sesión (medido 7-dic-2026: sin ella, 400
+  // MissingSessionID): si quien llama no da una, va una fija en vez de omitir la cabecera.
+  return {
+    'User-Agent': CLIENT_USER_AGENT,
+    'x-opencode-session': sessionId || DEFAULT_GO_SESSION,
+  };
 }
+
+export const DEFAULT_GO_SESSION = 'pa-default';
+
+/**
+ * Cuota/uso de Go y prueba de clave: 200 con clave válida, 401 con una inválida (medido
+ * 7-dic-2026). La ruta nueva de chat NO tiene `{base}/usage` (404).
+ */
+export const GO_USAGE_URL = 'https://opencode.ai/inference/go/v1/usage';
 
 /**
  * PA_MODELS (config.extraModels): ids que /modelo puede elegir además de

@@ -3,6 +3,7 @@ import { loadConfig, resetConfigForTests } from '../src/config.js';
 import {
   CLIENT_USER_AGENT,
   createProviderHandle,
+  DEFAULT_GO_SESSION,
   goHeaders,
   isOpenCodeEndpoint,
 } from '../src/core/provider.js';
@@ -75,7 +76,14 @@ describe('OpenCode Go client rules', () => {
       'User-Agent': CLIENT_USER_AGENT,
       'x-opencode-session': 'pa-x',
     });
-    expect(goHeaders(undefined)).toEqual({ 'User-Agent': CLIENT_USER_AGENT });
+    // Sin sesión también va una (la ruta nueva responde 400 MissingSessionID sin ella).
+    for (const vacio of [undefined, '']) {
+      expect(goHeaders(vacio)).toEqual({
+        'User-Agent': CLIENT_USER_AGENT,
+        'x-opencode-session': DEFAULT_GO_SESSION,
+      });
+    }
+    expect(DEFAULT_GO_SESSION).toBe('pa-default');
   });
 
   it('modelFor adds the client headers on Zen and on Go, none elsewhere', async () => {

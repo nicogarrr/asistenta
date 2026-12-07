@@ -1,6 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import { resetConfigForTests } from '../src/config.js';
-import { classifyHttp, formatLlmHealth, makeRedactor, runLlmHealth } from '../src/llm-health.js';
+import {
+  classifyHttp,
+  formatLlmHealth,
+  GO_PROBE_MAX_TOKENS,
+  makeRedactor,
+  runLlmHealth,
+} from '../src/llm-health.js';
 
 const CANARY = 'sk-canary-DO-NOT-LEAK-0123456789abcdef';
 const SHORTY = 'a+b==s'; // key corta con simbolos: un regex de longitud no la pilla
@@ -57,6 +63,42 @@ describe('makeRedactor', () => {
 });
 
 describe('runLlmHealth', () => {
+  it('en Go la sonda pide >=150 tokens (el razonamiento vacía las sondas cortas); fuera de Go, 8', async () => {
+    const cuerpos: Record<string, unknown>[] = [];
+    const heads: Record<string, string>[] = [];
+    const fetchImpl = async (_u: string, init?: { body?: unknown; headers?: unknown }) => {
+      cuerpos.push(JSON.parse(String(init?.body)));
+      heads.push(init?.headers as Record<string, string>);
+      return jsonResponse(200, { choices: [{ message: { content: 'ok' } }] });
+    };
+    for (const base of [
+      'https://opencode.ai/inference/go/openai/v1',
+      'https://api.example.com/v1',
+    ]) {
+      cuerpos.length = 0;
+      heads.length = 0;
+      await withEnv(
+        {
+          PA_PROVIDER: 'x',
+          PA_MODEL: 'm',
+          PA_BASE_URL: base,
+          PA_API_KEY: 'k-ajena',
+        } as NodeJS.ProcessEnv,
+        async () => {
+          await runLlmHealth({
+            fetchImpl: fetchImpl as never,
+            getKey: () => Promise.resolve(CANARY),
+            now: () => 0,
+          });
+        },
+      );
+      const esGo = base.includes('opencode.ai');
+      expect(cuerpos[0]?.max_tokens, base).toBe(esGo ? GO_PROBE_MAX_TOKENS : 8);
+      if (esGo) expect(heads[0]?.['x-opencode-session']).toBe('llm-health');
+    }
+    expect(GO_PROBE_MAX_TOKENS).toBe(150);
+  });
+
   it('ok solo con cuerpo chat/completions valido; sin-key sin claves', async () => {
     await withEnv(baseEnv, async () => {
       const statuses = await runLlmHealth({
