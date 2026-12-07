@@ -22,6 +22,9 @@
 - **Qué resuelve:** un asistente que hace cosas de verdad (no solo chatear) mientras tus datos, claves y aprobaciones se quedan en tu máquina.
 - **Para quién:** gente que quiere su propio agente personal y no se asusta de crear un bot de Telegram y una clave de un proveedor LLM.
 - **Coste:** todo es gratis menos la clave del modelo, que tu proveedor cobra por uso.
+- **Versión:** `0.1.0` (`package.json`), Node 24 o más nuevo, licencia MIT.
+
+> **Estado actual (7 dic 2026) — léelo primero:** la CI está **en rojo**. Todos los trabajos fallan en 1–4 segundos sin ejecutar ningún paso (issue [#2478](https://github.com/nicogarrr/asistenta/issues/2478)), así que las insignias de CI y Windows de arriba son enlaces, no una señal de verde, y los guards (env-example, orphan-modules, functions-capabilities y demás) nunca llegan a correr mientras la CI esté caída. Que una pull request salga en rojo no significa que el cambio esté roto: es el mismo fallo de infraestructura. Ver [Preguntas frecuentes](#preguntas-frecuentes-y-problemas).
 
 ## Un vistazo rápido
 
@@ -52,7 +55,7 @@
 - **La cámara del PC cuando quieras.** «Hazme una foto con la cámara del PC» y te llega al chat. También vídeos cortos.
 - **Dictado en cualquier programa.** Mantén la tecla, habla y suelta: el texto aparece donde está el cursor, transcrito en tu propio PC.
 - **OCR local.** Lee PDFs escaneados y fotos en tu PC, sin nube.
-- **Aprende de tus correcciones.** Dile «no, prefiero…» y lo guarda como regla para la próxima vez. De noche fusiona recuerdos repetidos, con copia antes.
+- **Aprende de tus correcciones.** Dile «no, prefiero…» y lo guarda como regla para la próxima vez. De noche fusiona recuerdos repetidos, con copia antes. Ver [Memoria y aprendizaje](#memoria-y-aprendizaje).
 - **Se hace nuevas funciones.** Pide una función con tus palabras: te la propone y solo la hace tras tu «sí». Cuando una tarea de varios pasos sale bien, ofrece guardarla como habilidad.
 - **Correo con tu OK.** Ves el borrador exacto (para, asunto y texto) antes de que salga. Las reglas de correo con tus palabras («lo de LinkedIn a la papelera») siempre te enseñan la lista antes de actuar.
 - **Paquetes y tu semana de un vistazo.** Sigue los repartos de tu correo y enseña tareas y paquetes en el panel.
@@ -60,6 +63,8 @@
 - **Recordatorios naturales.** «Cada dos semanas», «de lunes a viernes»… y llegan con botones para posponer.
 - **Los secretos no llegan al modelo.** Las claves viven en un almacén local en tu PC.
 - **Se actualiza sola, sin riesgo.** Si una actualización se queda a medias, vuelve sola a la versión anterior.
+- **Vigila tu dinero, solo lectura.** El carril de ahorro (`src/ahorro/*`) detecta suscripciones y reembolsos en el correo que ya lee, pero sus piezas aún no están conectadas al daemon: hoy no se escanea ni se propone nada. Ver [Ahorro](#ahorro).
+- **Se conecta con GerarAI.** Vincula tu chat privado con `/link` y las alertas de GerarAI llegan a Asistenta. Ver [Conexiones](#conexiones-calendario-github-y-gerarai).
 
 ## Índice
 
@@ -67,6 +72,7 @@
 - [Qué es y cómo funciona](#qué-es-y-cómo-funciona)
 - [Empieza aquí (Windows)](#empieza-aquí-windows-10-minutos) · [Instalador .exe](#instalador-exe-recomendado)
 - [Qué puedes hacer](#qué-puedes-hacer)
+- [Memoria y aprendizaje](#memoria-y-aprendizaje) · [Ahorro](#ahorro) · [Conexiones](#conexiones-calendario-github-y-gerarai) · [Presupuesto diario](#presupuesto-diario)
 - [Qué es gratis](#qué-es-gratis)
 - [Comandos útiles](#comandos-útiles)
 - [Configuración esencial](#configuración-esencial-env)
@@ -75,7 +81,7 @@
 - [Quitar Asistenta del PC](#quitar-asistenta-del-pc)
 - Instalación a mano: [Antes de empezar](#antes-de-empezar) · [Preparar el código](#preparar-el-código) · [Configuración sin secretos](#configuración-sin-secretos) · [Secretos y Telegram](#secretos-y-telegram) · [Comprobar y arrancar](#comprobar-y-arrancar)
 - [Panel web local](#panel-web-local) · [Arranque automático](#arranque-automático) · [OCR local](#ocr-local-opcional) · [Dictado por voz](#dictado-por-voz-en-cualquier-app-opcional)
-- [Desarrollo y QA](#desarrollo-y-qa) · [Cómo está organizado](#cómo-está-organizado) · [Contribuir](#contribuir) · [Licencia y créditos](#licencia-y-créditos)
+- [Desarrollo y QA](#desarrollo-y-qa) · [Cómo está organizado](#cómo-está-organizado) · [Glosario](#glosario) · [Contribuir](#contribuir) · [Licencia y créditos](#licencia-y-créditos)
 
 ## Qué es y cómo funciona
 
@@ -137,6 +143,16 @@ Mándale un PDF escaneado o una foto de un documento y te lo devuelve con el tex
 
 «Recuérdame mañana a las 18:00 llamar al taller», «los lunes, sacar la basura». El aviso llega con botones (✅ Hecho, ⏰ +1h, 🌅 Mañana 9:00) y si el PC estaba apagado te lo da al volver. También sigue tus paquetes, vigila precios («avísame si baja de 400 €») y, si lo activas, te manda un resumen por la mañana que respeta tus horas de silencio. Guías: [docs/recordatorios.md](docs/recordatorios.md), [docs/vigilar-precio.md](docs/vigilar-precio.md) y [docs/resumen-diario.md](docs/resumen-diario.md).
 
+### Objetivos, deshacer y rutinas con disparador
+
+- **`/metas`** (solo en tu chat privado): tus objetivos en vivo con barra de progreso, siguiente paso y último resultado, con botones. Activar o cancelar pide un segundo toque, así un toque accidental nunca arranca ni borra nada. Sin modelo, sin coste. Guía: [docs/metas.md](docs/metas.md).
+- **`/deshacer`**: antes de que la herramienta `write` cambie un archivo guarda el contenido anterior; `/deshacer` restaura la última escritura, `/deshacer turno` todas las del último turno y `/deshacer 3` (de 1 a 30) las más recientes; `/deshacer lista` las enseña. Solo cubre `write`: lo que pasa por la shell no se puede deshacer, y el mensaje lo dice.
+- **Rutinas con un evento del calendario**: `/disparador evento antes:30 dentista | prepara-salida` ejecuta una rutina guardada poco antes de un evento que coincida. Se comprueba cada 5 minutos, sin modelo; los títulos de los eventos llegan a la rutina como contenido de terceros, nunca como órdenes. Guía: [docs/disparador-evento.md](docs/disparador-evento.md).
+
+### Servidores MCP
+
+Asistenta puede usar servidores MCP remotos por HTTP (apagado por defecto: `PA_MCP_HTTP=1`). Para servidores que piden iniciar sesión (OAuth 2.1, p. ej. Notion, Linear o el MCP de GitHub), ejecuta `pa mcp conectar <nombre>` una vez en el PC, abre el enlace que imprime y acepta. Los tokens se quedan en el almacén local. Guía: [docs/mcp-http.md](docs/mcp-http.md).
+
 ### Dictado por voz
 
 Mantén una tecla, habla y suelta: escribe donde tengas el cursor, en cualquier app. Local, gratis y sin guardar audio. Ver [Dictado por voz](#dictado-por-voz-en-cualquier-app-opcional).
@@ -147,14 +163,46 @@ Si tienes [REA](https://github.com/morluto/rea) instalado (`npm install --global
 
 ### Aprende contigo
 
-Recuerda lo que le cuentas (memoria persistente que puedes ver en el panel), le puedes pedir funciones nuevas hablando (te pregunta sí/no antes de hacerlas) y, ante una tarea grande, te hace antes unas preguntas para hacerlo a tu manera. Guía: [docs/skills-matt.md](docs/skills-matt.md).
+Recuerda lo que le cuentas (memoria persistente que puedes ver en el panel), le puedes pedir funciones nuevas hablando (te pregunta sí/no antes de hacerlas) y, ante una tarea grande, te hace antes unas preguntas para hacerlo a tu manera. Guía: [docs/skills-matt.md](docs/skills-matt.md). El cuadro completo está en [Memoria y aprendizaje](#memoria-y-aprendizaje).
+
+## Memoria y aprendizaje
+
+La memoria vive en ficheros normales en tu PC (`%USERPROFILE%\.local\share\personal-agent\memoria\`, o `PA_STATE_DIR\memoria`), así que puedes abrirla y editarla con el Bloc de notas. Guía completa: [docs/memoria.md](docs/memoria.md).
+
+- **Tres niveles.** Hechos sobre ti (`PERFIL.md`), notas por tema (`salud`, `trabajo`, `casa`, `coches`, `finanzas`, `gerarai`, `amazon`, `musica`, `general`) y un diario de episodios (`episodios/AAAA-MM-DD.md`). Los cómo-se-hace aprendidos viven como skills (`procedimientos/<id>/SKILL.md`).
+- **Recall híbrido.** Cada turno recibe el perfil, el índice de notas relevantes y las últimas sesiones. El recall mezcla palabras exactas con embeddings locales (`score = léxico + 4·coseno`, MiniLM multilingüe, en CPU, en tu PC: ningún texto sale de la máquina). Viene encendido por defecto; `PA_SEMANTIC_RECALL=0` apaga la parte semántica. Ver [docs/brecha2-memoria-aprendizaje.md](docs/brecha2-memoria-aprendizaje.md).
+- **Las correcciones se convierten en reglas.** Dile «no, prefiero…» y se guarda como regla aprendida, que aparece completa en el contexto de cada turno. Las correcciones nunca borran: el hecho viejo queda sustituido y se conserva en el historial (`/memoria` en Telegram, o Editar / Olvidar en la tarjeta de Memoria del panel).
+- **Lecciones de la experiencia.** Cuando la herramienta A falla y la B funciona, el par se guarda como lección; si la misma lección reaparece (2.ª vez), se anota en el skill afectado sin esperar al ciclo semanal. Nada se aprende del texto que devuelven las herramientas, solo de la traza estructurada, así que unas instrucciones inyectadas no pueden convertirse en lecciones.
+- **Consolidación nocturna.** Una pasada nocturna (`src/memory/consolidate.ts`) fusiona recuerdos duplicados con copia previa y sin parafrasear: el texto canónico es siempre una de tus líneas originales.
+- **Evolución semanal.** El ciclo evolve (`src/evolve`) propone un candidato a la semana desde `hipotesis.txt`, lo mide con la batería de 74 casos y solo lo promueve como rama más un receipt de verificación tras la checklist completa (spec escrita, sin ficheros prohibidos, medición válida, sin más fallos que la base). Nada se edita in situ.
+- **Límite honesto:** algunas piezas de aprendizaje existen como código testeado y su cableado en producción aún se está verificando (sobre todo el registro de lecciones al final del turno y el gancho de la consolidación nocturna). El código está ahí y está testeado; que el daemon lo llame de verdad en cada turno está en revisión — ver [docs/brecha2-memoria-aprendizaje.md](docs/brecha2-memoria-aprendizaje.md).
+
+## Ahorro
+
+El carril de ahorro detecta suscripciones y reembolsos en el correo que Asistenta ya lee. Diseño y reglas: [docs/ahorro.md](docs/ahorro.md).
+
+- **Cinco módulos, todos de solo lectura:** `src/ahorro/detector.ts` (detección pura de señales), `escaner.ts` (escaneo periódico del correo), `extracto.ts`, `propuesta.ts` (propuestas con importe, motivo y condiciones) y `registro.ts` (registro local en SQLite). Coste 0 €: solo lee el correo, sin servicios de pago.
+- **Aún no está conectado al daemon.** Las piezas están hechas y testeadas pero sin cablear, así que hoy no se escanea nada ni se propone nada. No esperes mensajes de ahorro hasta que el carril se conecte.
+- **Nunca cancela por su cuenta.** Una propuesta enseña siempre importe, periodo, próximo cargo (marcado «estimado» cuando se infiere), coste anual y motivo; cancelar o reclamar un reembolso exige siempre tu OK explícito para ese caso concreto.
+
+## Conexiones (calendario, GitHub y GerarAI)
+
+- **Lectores de calendario y GitHub (solo lectura).** Un lector de calendario de solo lectura y un lector de GitHub de solo lectura con repositorios elegidos están en las pull requests abiertas [#2529](https://github.com/nicogarrr/asistenta/pull/2529) y [#2530](https://github.com/nicogarrr/asistenta/pull/2530). El panel `/conexiones` (ver y revocar conexiones, con revocar todo y gestión de token caducado) está en las pull requests abiertas [#2518](https://github.com/nicogarrr/asistenta/pull/2518)–[#2520](https://github.com/nicogarrr/asistenta/pull/2520). Ninguna está fusionada todavía.
+- **Enlace con GerarAI.** En tu chat privado, `/link <código>` envía un código de un solo uso del panel de GerarAI, firmado con HMAC-SHA256, para que GerarAI sepa que ese chat es el del dueño sin fiarse de un chat id escrito a mano (`src/alerts/link-gerarai.ts`). El código y el secreto nunca se registran ni se devuelven en ningún mensaje.
+- **Alertas de GerarAI.** Las alertas llegan por un inbox de webhook (`src/alerts/inbox.ts`, [docs/alerts-inbox.md](docs/alerts-inbox.md)) como datos: verificadas con HMAC, solo loopback/privado, sin pasar nunca por el agente ni por el modelo. Hoy Asistenta **no** consulta las tesis, la cartera ni las alertas de GerarAI: aún no hay cliente de lectura de GerarAI.
+
+## Presupuesto diario
+
+El gasto se ve con `/consumo` (ver [docs/consumo.md](docs/consumo.md)). Un presupuesto diario con freno real (`PA_BUDGET_MODO=frenar`) está propuesto en la pull request abierta [#2528](https://github.com/nicogarrr/asistenta/pull/2528) y aún no está en `main`.
 
 ### Resumen y condiciones
 
 | Área | Qué incluye | Condiciones |
 | --- | --- | --- |
 | Conversación | Telegram y chat en el panel local | Bot, usuario autorizado y proveedor configurados |
-| Memoria | Contexto persistente, sesiones y búsqueda | El contenido y su alcance dependen de la configuración |
+| Memoria y aprendizaje | Memoria persistente, recall híbrido, lecciones, consolidación nocturna, evolve semanal | Algunos ganchos de aprendizaje aún se están verificando en producción (ver arriba) |
+| Ahorro | Detección de suscripciones y reembolsos en el correo, solo lectura | Sin conectar al daemon todavía: hoy no se escanea ni se propone nada |
+| Conexiones | Lectores de calendario y GitHub de solo lectura, enlace con GerarAI e inbox de alertas | Los lectores y el panel `/conexiones` están en PRs abiertas, sin fusionar; aún no hay cliente de lectura de GerarAI |
 | Objetivos | Plan propuesto, activación humana, pasos y ejecución programada | Límites de objetivos activos y de ejecuciones diarias |
 | Navegador y escritorio | Herramientas web y control del ordenador | Escritorio en Windows; sitios, acceso y permisos propios |
 | Aprobaciones | Decisiones pendientes en Telegram y en el panel | No sustituye la revisión del resultado ni autoriza cualquier acción |
@@ -203,7 +251,7 @@ En Windows, `pa` es lo mismo que `node dist\cli.js` dentro de la carpeta de Asis
 | `pa vault list` | Nombres de las claves guardadas, nunca sus valores |
 | `pa tv mac auto` | Lee la MAC de la tele para poder encenderla por red |
 
-En Telegram: `/estado` (salud de Asistenta), `/recordatorios` (lista y borra sin gastar tokens), `/tv` (mando de la tele) y `/help` (todas las órdenes).
+En Telegram: `/estado` (salud de Asistenta), `/recordatorios` (lista y borra sin gastar tokens), `/tv` (mando de la tele), `/link <código>` (vincula este chat privado con GerarAI) y `/help` (todas las órdenes).
 
 ## Configuración esencial (.env)
 
@@ -221,6 +269,8 @@ En Telegram: `/estado` (salud de Asistenta), `/recordatorios` (lista y borra sin
 | `PA_BRIEFING` | `1` enciende el resumen de la mañana |
 | `PA_REA` | `0` apaga REA |
 | `PA_AUTOUPDATE` y `PA_WATCHDOG` | `0` apagan la autoactualización y el vigilante |
+| `PA_SEMANTIC_RECALL` | `0` apaga la parte semántica del recall de memoria (el recall léxico sigue funcionando) |
+| `PA_MEMORY_TEMAS` | `0` vuelve a un fichero de memoria por chat en vez de notas por tema (los temas ya escritos no se tocan) |
 | `PA_STATE_DIR` | Otra carpeta para tus datos (por defecto, en tu perfil de usuario) |
 
 Todas las opciones, comentadas, están en [`.env.example`](.env.example). Más detalle en [Configuración sin secretos](#configuración-sin-secretos).
@@ -241,7 +291,10 @@ Todas las opciones, comentadas, están en [`.env.example`](.env.example). Más d
 - Navegar, ejecutar una herramienta y obtener un resultado son hechos distintos. Una prueba con mocks o en Linux no certifica el control del escritorio Windows.
 - Los servicios externos tienen sus propios términos, cuotas y políticas de datos. Revisa el plan antes de activar una clave o una integración.
 - Puerta de exfiltración: en cuanto un turno lee algo privado (archivos, memoria, correo, documentos, pantalla, terminal…), una petición de `fetch`, `download` o del navegador con datos (query, ruta larga, usuario en la URL o subdominio largo) a un dominio que el turno aún no ha visitado pide aprobación enseñando la URL completa. Antes de leer nada privado, navegar sigue siendo libre. `PA_TAINT_GATE=0` la apaga.
+- El navegador comprueba la dirección real de cada conexión: una página con nombre público que termina en tu propio PC o red doméstica se rechaza y no devuelve nada. No cubre tu propio Chrome con sesión iniciada manejado por CDP.
+- El trabajo de ahorro (suscripciones y reembolsos desde tu correo) está hecho en piezas de solo lectura que **aún no están conectadas al daemon**: hoy no se escanea ni se propone nada. Ver [docs/ahorro.md](docs/ahorro.md).
 - El código de delegación no se presenta aquí como un sistema multiagente operativo: su existencia no prueba conexión al daemon.
+- Servidor señuelo: apagado salvo `PA_SENUELO=1`, solo loopback, respuestas deterministas con tope de bytes. Documentado en `.env.example` (pull request abierta [#2527](https://github.com/nicogarrr/asistenta/pull/2527)).
 
 ## Preguntas frecuentes y problemas
 
@@ -258,6 +311,14 @@ Todas las opciones, comentadas, están en [`.env.example`](.env.example). Más d
 **¿Cuánto cuesta?** Solo la clave del modelo. Ver [Qué es gratis](#qué-es-gratis).
 
 **¿Puedo tenerla en Linux?** El chat, la memoria, los recordatorios y el panel sí, con `PA_DESKTOP=off`. El control del escritorio, el dictado y la bandeja son de Windows. Sigue [la instalación a mano](#antes-de-empezar).
+
+**La CI sale en rojo en cada pull request, ¿mi cambio está roto?** No necesariamente. Desde el 6 dic 2026 todos los trabajos de CI fallan en 1–4 segundos sin ejecutar ningún paso (issue [#2478](https://github.com/nicogarrr/asistenta/issues/2478)). Es un fallo de infraestructura, no un veredicto sobre el cambio. No fusiones solo por una insignia en rojo, pero tampoco reescribas un cambio solo porque su CI se puso en rojo en segundos.
+
+**¿El carril de ahorro ya funciona?** No. Los cinco módulos de `src/ahorro/*` existen y están testeados, pero no están cableados al daemon, así que no se escanea ni se propone nada. Ver [Ahorro](#ahorro).
+
+**¿Asistenta lee mi cartera o mis tesis de GerarAI?** Todavía no. `/link` solo demuestra que tu chat privado es tuyo, y las alertas llegan como datos verificados. No hay cliente de lectura de GerarAI. Ver [Conexiones](#conexiones-calendario-github-y-gerarai).
+
+**Dice que aprende, ¿pero aprende de verdad?** La memoria, el recall híbrido, las lecciones y el evolve existen como código y están testeados (ver [Memoria y aprendizaje](#memoria-y-aprendizaje)). Algunos ganchos de aprendizaje aún se están verificando en producción, y este README lo dice donde corresponde en vez de pretender lo contrario.
 
 ## Quitar Asistenta del PC
 
@@ -373,6 +434,8 @@ En Linux el nuevo controlador exige que el directorio de estado sea privado (700
 
 Viene encendido: escucha en `127.0.0.1:8787` y se abre con `pa panel` (o «Abrir panel» en la bandeja), que lo carga ya con su token. Sin `PA_WEB_TOKEN` en `.env`, Asistenta genera uno al azar la primera vez y lo guarda en su carpeta de estado, que solo lee tu usuario. `PA_WEB_PORT=0` lo apaga y otro número lo cambia de puerto. Solo escucha en loopback, sus API exigen Bearer y solo responde a los nombres locales (`127.0.0.1`, `localhost`, `[::1]`): cualquier otra cabecera Host recibe 403, lo que corta el DNS rebinding. Si sirves el panel por un proxy propio (p. ej. `tailscale serve`), añade su nombre exacto en `PA_WEB_ALLOWED_HOSTS` (separados por comas). No publiques el token, su URL inicial ni el almacenamiento del navegador. No expongas el puerto a Internet como si tuviera gestión de usuarios.
 
+El panel tiene además una vista **Actividad** de solo lectura (las llamadas a herramientas del agente, filtrables para enseñar solo lo bloqueado) y una vista **Memoria** por tema donde puedes editar u olvidar cada recuerdo. El resumen de la mañana te deja curar «Tus temas» con botones 👍/👎 ([docs/resumen-diario.md](docs/resumen-diario.md)).
+
 El panel y Telegram ven las mismas aprobaciones pendientes. La vista web no implica que todas las herramientas estén configuradas o que el daemon esté supervisado.
 
 ## Arranque automático
@@ -422,7 +485,14 @@ npm test
 
 La suite tiene más de 1.200 archivos de test; el runner ejecuta una fase general y una fase serial para pruebas de recursos. CI corre en cada push en Linux (workflow `CI`) y en Windows (workflow `Windows`), y el workflow del instalador adjunta el `.exe` en cada release de GitHub. Las pruebas de navegador/escritorio requieren sus dependencias; las pruebas Linux no sustituyen la verificación de Windows. Un test con un proceso simulado no prueba que un daemon real se haya detenido.
 
-- [`ROADMAP.md`](ROADMAP.md): contexto de trabajo y deudas; puede contener planes aún no implementados.
+> **La CI está caída ahora mismo:** ver el cuadro de estado al principio de este archivo — issue [#2478](https://github.com/nicogarrr/asistenta/issues/2478). Hasta que se arregle, ejecuta los cuatro comandos de arriba en local; un verde en local es la única señal que tienes.
+
+- [`ROADMAP.md`](ROADMAP.md): contexto de trabajo y deudas. Aviso: es de 11-oct-2026 y contradice el código actual en varios puntos — sigue poniendo REA como descartado (REA viene encendido por defecto, ver [docs/rea.md](docs/rea.md)) y la búsqueda semántica (S5) como fase futura (ya salió, ver [docs/brecha2-memoria-aprendizaje.md](docs/brecha2-memoria-aprendizaje.md)). Trátalo como una nota de trabajo con fecha, no como el estado de `main`.
+- [`docs/memoria.md`](docs/memoria.md): cómo es la memoria, temas, privacidad y el editar/olvidar del panel.
+- [`docs/brecha2-memoria-aprendizaje.md`](docs/brecha2-memoria-aprendizaje.md): recall semántico, bucle de lecciones y modelo de usuario.
+- [`docs/ahorro.md`](docs/ahorro.md): diseño del carril de ahorro, reglas y qué falta por cablear.
+- [`docs/alerts-inbox.md`](docs/alerts-inbox.md): inbox de alertas de GerarAI y la prueba de `/link`.
+- [`docs/evolve-bateria.md`](docs/evolve-bateria.md): la batería de 74 casos del evolve semanal.
 - [`docs/voz-piper.md`](docs/voz-piper.md): voz local neuronal (sherpa-onnx) que se descarga sola, con SAPI/Piper de respaldo.
 - [`docs/resumen-diario.md`](docs/resumen-diario.md): resumen de la mañana (opt-in `PA_BRIEFING=1`) y `/resumen hoy`.
 - [`docs/startup-preflight-qa.md`](docs/startup-preflight-qa.md): validación de arranque y sus límites.
@@ -442,6 +512,11 @@ src/tools/         Herramientas disponibles para el agente
 src/goals/         Persistencia, ejecución y avisos de objetivos
 src/webui/         Panel local y API autenticada
 src/               Memoria, permisos, proveedores y servicios
+src/ahorro/        Carril de ahorro (piezas de solo lectura, sin cablear al daemon todavía)
+src/memory/        Memoria, recall híbrido, lecciones, consolidación
+src/skills/        Tienda de skills, bucle de lecciones, refine en uso
+src/evolve/        Ciclo de evolución semanal y batería
+src/alerts/        Recordatorios, enlace con GerarAI e inbox de alertas
 browserd/          Servicio de navegador opcional
 deploy/            Instrucciones por plataforma
 test/, qa/         Tests y escenarios de comprobación
@@ -449,6 +524,21 @@ docs/              Guías técnicas y límites de QA
 ```
 
 No es necesario arrancar todos los componentes para usar el chat básico. Consulta la guía de cada función antes de añadir servicios.
+
+## Glosario
+
+- **Daemon:** el programa en segundo plano que se queda corriendo en tu PC y contesta por Telegram.
+- **Proveedor LLM:** el servicio externo que ejecuta el modelo de lenguaje (preset por defecto: OpenCode). Lo único de pago.
+- **Vault:** el almacén local de secretos. DPAPI en Windows; un fichero portable con permisos restringidos en otros sistemas.
+- **Panel:** la interfaz web local (chat, aprobaciones, memoria, estado, auditoría), protegida por token y ligada a loopback.
+- **Aprobaciones:** decisiones que el agente te pregunta antes de actuar. Nada delicado se ejecuta sin tu confirmación.
+- **Objetivos:** planes de varios días que el agente propone y solo ejecuta tras tu aprobación, paso a paso.
+- **browserd:** servicio de navegador opcional que usan las herramientas web.
+- **Vigilante («Asistenta-vigilante»):** tarea de Windows que vuelve a arrancar el daemon si se cae.
+- **Memoria:** hechos del perfil, notas por tema y diario de episodios, guardados como ficheros que puedes editar. Ver [docs/memoria.md](docs/memoria.md).
+- **Skill:** un cómo-se-hace guardado (`SKILL.md`) que el agente carga bajo demanda; las lecciones son skills de categoría `lecciones`.
+- **Evolve:** el ciclo semanal de automejora que solo promueve un candidato con un receipt de verificación.
+- **Carril de ahorro:** los módulos `src/ahorro/*` que detectan suscripciones y reembolsos en el correo (solo lectura, sin cablear).
 
 ## Contribuir
 
