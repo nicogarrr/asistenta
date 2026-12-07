@@ -2,7 +2,14 @@ import type { DatabaseSync } from 'node:sqlite';
 import type { AgentTool } from '@earendil-works/pi-agent-core';
 import { lastScanAt } from '../ahorro/escaner.js';
 import { formatCents, formatDate, PERIODS_PER_YEAR, safeMerchant } from '../ahorro/propuesta.js';
-import { cazarCargosDuplicados, redactarReclamacion } from '../ahorro/reembolsos.js';
+import {
+  cazarCargosDuplicados,
+  cazarCargosTrasBaja,
+  cazarDevolucionesSinAbono,
+  redactarReclamacion,
+  redactarReclamacionBaja,
+  redactarReclamacionDevolucion,
+} from '../ahorro/reembolsos.js';
 import { baselineAt as baselineOf, listSubscriptions, loadSignals } from '../ahorro/registro.js';
 import { lazySchema, Type } from '../core/lazy-schema.js';
 
@@ -17,7 +24,7 @@ const Params = lazySchema(() =>
     ver: Type.Optional(
       Type.Union([Type.Literal('suscripciones'), Type.Literal('reembolsos')], {
         description:
-          'suscripciones = las recurrentes detectadas (por defecto); reembolsos = posibles cargos duplicados con el borrador de la reclamación.',
+          'suscripciones = las recurrentes detectadas (por defecto); reembolsos = posibles cargos duplicados, cobros tras una baja confirmada y devoluciones anunciadas sin abono, cada uno con el borrador de la reclamación.',
       }),
     ),
   }),
@@ -25,17 +32,28 @@ const Params = lazySchema(() =>
 
 const MAX_CASOS = 5;
 
-export function ahorroTexto(db: DatabaseSync, ver: 'suscripciones' | 'reembolsos'): string {
+export function ahorroTexto(
+  db: DatabaseSync,
+  ver: 'suscripciones' | 'reembolsos',
+  now: number = Date.now(),
+): string {
   const base = baselineOf(db);
   if (base === null) {
     return 'Todavía no he hecho la primera pasada por tu correo (o el escaneo está apagado), así que no tengo nada que enseñarte.';
   }
   const pie = `Todo inferido del correo, no de tu banco. Última pasada: ${lastScanAt(db) === null ? 'ninguna' : formatDate(lastScanAt(db) as number)}.`;
   if (ver === 'reembolsos') {
-    const casos = cazarCargosDuplicados(loadSignals(db));
-    if (casos.length === 0) return `No veo cargos repetidos sin abono en tu correo.\n${pie}`;
-    const out = casos.slice(0, MAX_CASOS).map((c) => redactarReclamacion(c));
-    const resto = casos.length > MAX_CASOS ? `\n(+${casos.length - MAX_CASOS} más)` : '';
+    const signals = loadSignals(db);
+    const borradores = [
+      ...cazarCargosDuplicados(signals).map((c) => redactarReclamacion(c)),
+      ...cazarCargosTrasBaja(signals).map((c) => redactarReclamacionBaja(c)),
+      ...cazarDevolucionesSinAbono(signals, now).map((c) => redactarReclamacionDevolucion(c)),
+    ];
+    if (borradores.length === 0) {
+      return `No veo cargos repetidos sin abono, cobros tras una baja ni devoluciones sin abono en tu correo.\n${pie}`;
+    }
+    const out = borradores.slice(0, MAX_CASOS);
+    const resto = borradores.length > MAX_CASOS ? `\n(+${borradores.length - MAX_CASOS} más)` : '';
     return `${out.join('\n\n---\n\n')}${resto}\n\n${pie}`;
   }
   const subs = listSubscriptions(db).filter((s) => s.state !== 'descartada');
@@ -63,7 +81,7 @@ export function createAhorroTool(deps: {
     name: 'ahorro',
     label: 'Ahorro',
     description:
-      'Suscripciones recurrentes y posibles cargos duplicados que el escaneo ha leído del correo del dueño (solo lectura, nada se cancela ni se envía). Úsala para «¿qué suscripciones tengo?», «¿cuánto me cuestan al año?» y «¿me han cobrado algo dos veces?». ver=reembolsos devuelve el borrador de la reclamación SIN destinatario: mandarla exige que el dueño apruebe el texto y el destinatario.',
+      'Suscripciones recurrentes y posibles cargos duplicados, cobros tras una baja y devoluciones sin abono que el escaneo ha leído del correo del dueño (solo lectura, nada se cancela ni se envía). Úsala para «¿qué suscripciones tengo?», «¿cuánto me cuestan al año?» y «¿me han cobrado algo dos veces?», «¿me cobraron tras darme de baja?» y «¿me deben una devolución?». ver=reembolsos devuelve los borradores de reclamación SIN destinatario: mandarla exige que el dueño apruebe el texto y el destinatario.',
     parameters: Params(),
     executionMode: 'parallel',
     execute: async (_id, args) => {
