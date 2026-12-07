@@ -10,6 +10,8 @@ import { describe, expect, it } from 'vitest';
  * conéctalo al daemon/router, o añádelo aquí con una razón honesta.
  */
 const KNOWN_UNWIRED: Record<string, string> = {
+  'src/senuelo/index.ts':
+    'señuelo fase 2, pieza 1: el núcleo aislado; el daemon lo arranca con PA_SENUELO=1 en la pieza de aviso',
   'src/evolve/battery-case.ts':
     'evaluador de la batería: lo carga scripts/evolve-battery-case.mjs en la copia que se mide',
   'src/evolve/battery-case-env.ts':
