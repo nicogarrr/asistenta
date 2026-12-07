@@ -578,6 +578,16 @@ export function renderPage(): string {
         </div>
       </article>
 
+      <article class="tarjeta" aria-labelledby="titulo-programado">
+        <header class="tarjeta-cabecera">
+          <h2 id="titulo-programado">Programado</h2>
+          <button class="mini" type="button" data-refrescar="programado" aria-label="Refrescar Programado">Refrescar</button>
+        </header>
+        <div id="panel-programado" class="tarjeta-cuerpo">
+          <p class="muted">Cargando…</p>
+        </div>
+      </article>
+
       <article class="tarjeta" aria-labelledby="titulo-tareas">
         <header class="tarjeta-cabecera">
           <h2 id="titulo-tareas">Tareas de la semana</h2>
@@ -2749,6 +2759,39 @@ ${renderMiniAppScript()}
         return true;
       }
 
+      async function cargarProgramado(silencio) {
+        var contenedor = document.getElementById('panel-programado');
+        if (silencio !== true) pintarCarga(contenedor);
+        try {
+          var datos = await pedir('/api/programado');
+          if (!datos || typeof datos !== 'object') throw new Error('Respuesta de lo programado inválida');
+          contenedor.replaceChildren(nodo('p', 'muted', 'Solo lectura: para crear, pausar o quitar algo, pídemelo en el chat. Las rutinas están en su tarjeta.'));
+          [
+            ['Recordatorios', datos.recordatorios, 'No hay recordatorios.'],
+            ['Páginas y precios vigilados', datos.vigilancias, 'No vigilo ninguna página.'],
+            ['Disparadores', datos.disparadores, 'No hay disparadores.'],
+            ['Ojo de águila', datos.ojo, '']
+          ].forEach(function (grupo) {
+            var filas = Array.isArray(grupo[1]) ? grupo[1] : [];
+            var seccion = nodo('section', 'sesion programado');
+            seccion.appendChild(nodo('h3', null, grupo[0]));
+            if (!filas.length && grupo[2]) seccion.appendChild(nodo('p', 'muted', grupo[2]));
+            filas.forEach(function (fila) {
+              var linea = nodo('p', 'texto', fila.nombre + ' · ' + fila.estado);
+              if (fila.repite) linea.appendChild(insignia('', 'se repite'));
+              seccion.appendChild(linea);
+              if (fila.detalle) seccion.appendChild(nodo('p', 'muted', fila.detalle));
+            });
+            contenedor.appendChild(seccion);
+          });
+          finCarga(contenedor, true);
+        } catch (error) {
+          if (silencio === true) return false;
+          pintarError(contenedor, error, cargarProgramado); return false;
+        }
+        return true;
+      }
+
       async function cargarRutinas(silencio) {
         var contenedor = document.getElementById('panel-rutinas');
         if (silencio !== true) pintarCarga(contenedor);
@@ -2899,6 +2942,7 @@ ${renderMiniAppScript()}
       var refrescos = {
         objetivos: cargarObjetivos,
         rutinas: cargarRutinas,
+        programado: cargarProgramado,
         tareas: cargarTareas,
         repartos: cargarRepartos,
         paginas: cargarPaginas,
@@ -2924,6 +2968,7 @@ ${renderMiniAppScript()}
           cargarObjetivos(),
           cargarRutinas(),
           cargarFunciones(),
+          cargarProgramado(),
           cargarTareas(),
           cargarEstado(),
           cargarContexto(),

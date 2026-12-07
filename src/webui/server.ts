@@ -58,6 +58,8 @@ export interface WebUiDeps {
   goals?(): unknown | Promise<unknown>;
   /** Rutinas programadas del dueño (solo lectura). Si falta o devuelve null, la ruta responde 503. */
   routines?(): unknown | Promise<unknown>;
+  /** Tarjeta «Programado»: recordatorios, vigilancias, disparadores y ojo del dueño (solo lectura). Si falta o devuelve null, 503. */
+  programado?(): unknown | Promise<unknown>;
   /** Tablero de tareas de la semana del dueño (solo lectura). Si falta o devuelve null, 503. */
   tareas?(): unknown | Promise<unknown>;
   /** Actividad del agente (llamadas a herramientas, solo lectura). Filtros: tool, verdict (allow|deny), limit. Si falta, 503. */
@@ -280,6 +282,7 @@ function setPageFrameHeaders(req: IncomingMessage, res: ServerResponse): void {
 type ApiRoute =
   | { method: 'GET'; kind: 'goals' }
   | { method: 'GET'; kind: 'routines' }
+  | { method: 'GET'; kind: 'programado' }
   | { method: 'GET'; kind: 'tareas' }
   | { method: 'GET'; kind: 'actividad' }
   | { method: 'GET'; kind: 'repartos' }
@@ -429,6 +432,8 @@ function matchApiRoute(pathname: string): ApiRoute | null {
       return { method: 'GET', kind: 'goals' };
     case '/api/routines':
       return { method: 'GET', kind: 'routines' };
+    case '/api/programado':
+      return { method: 'GET', kind: 'programado' };
     case '/api/actividad':
       return { method: 'GET', kind: 'actividad' };
     case '/api/tareas':
@@ -550,6 +555,11 @@ async function respondApi(
         payload = deps.routines ? await deps.routines() : null;
         if (payload === null || payload === undefined)
           throw new HttpError(503, 'Rutinas aún no disponibles');
+        break;
+      case 'programado':
+        payload = deps.programado ? await deps.programado() : null;
+        if (payload === null || payload === undefined)
+          throw new HttpError(503, 'Lo programado aún no está disponible');
         break;
       case 'actividad': {
         if (!deps.actividad) throw new HttpError(503, 'Actividad aún no disponible');

@@ -2580,6 +2580,25 @@ async function serveCommand(control?: ControlStartup): Promise<number> {
               return null;
             }
           },
+          // Tarjeta Programado: recordatorios, vigilancias, disparadores y ojo en una vista,
+          // solo lectura y solo lo del dueño. Antes de que arranquen las rutinas responde 503.
+          programado: async () => {
+            try {
+              const { readOjoState } = await import('./watch/overview-cli.js');
+              const { panelProgramado } = await import('./webui/programado.js');
+              return panelProgramado({
+                routines: store.listRoutines(),
+                scheduled: routineRunner.status(),
+                pages: pageWatches.listAll(),
+                triggers: store.listTriggers(),
+                ojo: readOjoState(memoryDb),
+                ownerId: vigilanteOwnerId ?? undefined,
+                now: new Date(),
+              });
+            } catch {
+              return null;
+            }
+          },
           // Tarjeta Tareas: el tablero de la semana, solo lectura y solo lo del dueño.
           tareas: () =>
             panelTareas(
