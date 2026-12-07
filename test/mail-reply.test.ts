@@ -14,6 +14,7 @@ const message: ReplyMessage = {
   messageId: '<source@example.test>',
   references: [],
   replyTo: [],
+  authenticationResultsList: [],
   authenticationResults: '',
   threadDigest: 'hash',
   threadCount: 1,

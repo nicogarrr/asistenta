@@ -374,7 +374,7 @@ describe('yt-dlp redirecciones: la cadena pasa la puerta antes de llamar a yt-dl
     const spy: RunFn = async (_file, args) => {
       if (args[0] === '--list-impersonate-targets') return { stdout: '', stderr: '', code: 0 };
       seen = args;
-      const out = args[args.indexOf('-o') + 1];
+      const out = args[args.indexOf('-o') + 1] as string;
       const path = out.replace('%(ext)s', 'mp3');
       await import('node:fs/promises').then((fs) => fs.writeFile(path, Buffer.from('ID3')));
       return { stdout: `${path}\nTítulo\n60\n`, stderr: '', code: 0 };

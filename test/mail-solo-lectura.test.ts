@@ -99,7 +99,6 @@ describe('imapflow: el FETCH usa siempre PEEK', () => {
   ];
   for (const [name, query] of shapes) {
     it(`consulta de ${name}: ningún BODY[] sin PEEK`, async () => {
-      // @ts-expect-error: la subruta de imapflow no trae tipos
       const mod = (await import('imapflow/lib/commands/fetch.js')) as {
         default: (c: unknown, r: string, q: unknown, o: unknown) => Promise<unknown>;
       };

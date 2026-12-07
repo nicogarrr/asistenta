@@ -23,7 +23,7 @@ it('busy stop must also suppress queued live delivery without a generation chang
   const source = readFileSync(new URL('../src/cli.ts', import.meta.url), 'utf8');
   const begin = source.indexOf('  const startBackgroundDelegate =');
   const end = source.indexOf('  /**', begin);
-  const js = ts.transpileModule(source.slice(begin, end) + '\nreturn startBackgroundDelegate;', {
+  const js = ts.transpileModule(`${source.slice(begin, end)}\nreturn startBackgroundDelegate;`, {
     compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS },
   }).outputText;
   const start = new Function(

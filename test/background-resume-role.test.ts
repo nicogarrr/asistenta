@@ -16,7 +16,7 @@ describe('resumeBackgroundJobs reaplica rol y herramientas', () => {
       const source = readFileSync(new URL('../src/cli.ts', import.meta.url), 'utf8');
       const begin = source.indexOf('  const resumeBackgroundJobs = (): void => {');
       const end = source.indexOf('  const inboundFor =', begin);
-      const code = ts.transpileModule(source.slice(begin, end) + '\nresumeBackgroundJobs();', {
+      const code = ts.transpileModule(`${source.slice(begin, end)}\nresumeBackgroundJobs();`, {
         compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS },
       }).outputText;
       const requests: Record<string, unknown>[] = [];
