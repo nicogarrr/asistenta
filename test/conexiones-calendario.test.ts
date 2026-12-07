@@ -1,4 +1,21 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
+
+const espia = vi.hoisted(() => ({ urls: [] as string[] }));
+vi.mock('../src/google/oauth.js', async (orig) => {
+  const real = await orig<typeof import('../src/google/oauth.js')>();
+  return {
+    ...real,
+    googleFetch: (
+      deps: Parameters<typeof real.googleFetch>[0],
+      url: string,
+      init?: RequestInit,
+    ) => {
+      espia.urls.push(url);
+      return real.googleFetch(deps, url, init);
+    },
+  };
+});
+
 import {
   CALENDARIO_DIAS,
   CALENDARIO_MAX_EVENTOS,
@@ -58,6 +75,8 @@ describe('resumirEventos', () => {
       { summary: 'Cancelado', status: 'cancelled', start: { date: '2026-12-09' } },
       { summary: 'Sin inicio', start: {} },
       { summary: 'Fecha rara', start: { dateTime: 'mañana' } },
+      { summary: 'Día con basura', start: { date: 'x2026-12-01y' } },
+      { summary: 'Día con basura detrás', start: { date: '2026-12-01y' } },
       { start: { date: '2026-12-11' } },
       null,
       7,
@@ -101,6 +120,10 @@ describe('leerCalendario', () => {
     expect(init?.body).toBeUndefined();
     expect((init?.headers as Record<string, string>).authorization).toBe(`Bearer ${TOKEN}`);
     expect(init?.redirect).toBe('error');
+    expect(init?.signal).toBeInstanceOf(AbortSignal);
+    expect(u.searchParams.get('orderBy')).toBe('startTime');
+    // La petición pasa por googleFetch (que solo deja salir a hosts de Google).
+    expect(espia.urls).toEqual([url]);
     expect(u.searchParams.get('timeMin')).toBe(new Date(AHORA).toISOString());
     expect(u.searchParams.get('timeMax')).toBe(
       new Date(AHORA + CALENDARIO_DIAS * 86_400_000).toISOString(),
@@ -189,8 +212,18 @@ describe('leerCalendario', () => {
     );
     expect((e as Error).message).not.toContain(TOKEN);
   });
-  it('googleFetch solo habla con hosts de Google: el destino es el fijo del módulo', () => {
-    expect(new URL(CALENDARIO_URL).hostname).toBe('www.googleapis.com');
+  it('el destino es https y de un host que googleFetch admite; uno ajeno lo corta googleFetch', async () => {
+    const { googleFetch, GOOGLE_HOSTS } = await import('../src/google/oauth.js');
     expect(new URL(CALENDARIO_URL).protocol).toBe('https:');
+    expect(GOOGLE_HOSTS.has(new URL(CALENDARIO_URL).hostname)).toBe(true);
+    let llamado = false;
+    const f = (async () => {
+      llamado = true;
+      return new Response('{}');
+    }) as unknown as typeof fetch;
+    expect(() => googleFetch({ fetch: f }, 'https://evil.example/x')).toThrow(
+      'Destino no permitido para Google.',
+    );
+    expect(llamado).toBe(false);
   });
 });
