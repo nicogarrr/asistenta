@@ -11,10 +11,14 @@ import type { MailMessage } from '../../src/mail/types.js';
  * se reproduce con el mismo número de caso). No hay fast-check en el repo.
  */
 function rng(seed: number): () => number {
+  // mulberry32: las primeras salidas ya están bien repartidas aunque las semillas sean seguidas.
   let s = seed >>> 0;
   return () => {
-    s = (Math.imul(s, 1664525) + 1013904223) >>> 0;
-    return s / 2 ** 32;
+    s = (s + 0x6d2b79f5) >>> 0;
+    let z = s;
+    z = Math.imul(z ^ (z >>> 15), z | 1);
+    z ^= z + Math.imul(z ^ (z >>> 7), z | 61);
+    return ((z ^ (z >>> 14)) >>> 0) / 2 ** 32;
   };
 }
 const pick = <T>(r: () => number, xs: readonly T[]): T => xs[Math.floor(r() * xs.length)] as T;
@@ -202,8 +206,7 @@ describe('invariante: descriptores fuertes distintos no se agrupan', () => {
 
   it('sin dato fuerte, menos de 3 cargos neutros nunca dan suscripción', () => {
     for (let i = 0; i < 60; i++) {
-      const r = rng(15_000 + i);
-      const n = 1 + int(r, 2);
+      const n = 1 + (i % 2);
       const sigs = Array.from({ length: n }, (_, k) =>
         detectSignal({
           id: `w${i}-${k}`,

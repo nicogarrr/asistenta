@@ -47,6 +47,8 @@ const OVERLAP_MS = 86_400_000;
 const LAST_SCAN_KEY = 'ahorro_last_scan_at';
 /** `1` si la marca es el último correo procesado de una pasada cortada por el tope (sin margen). */
 const PARTIAL_KEY = 'ahorro_last_scan_partial';
+/** Ids ya procesados con `at` igual a la marca (JSON): evita quedarse atascado en un empate. */
+const SKIP_KEY = 'ahorro_scan_done_at_mark';
 
 function lastScanAt(db: DatabaseSync): number | null {
   const row = db.prepare('SELECT value FROM ahorro_settings WHERE key = ?').get(LAST_SCAN_KEY) as
@@ -63,10 +65,22 @@ function setting(db: DatabaseSync, key: string): string | null {
   return row?.value ?? null;
 }
 
-function setLastScan(db: DatabaseSync, mark: number, partial: boolean): void {
+function setLastScan(db: DatabaseSync, mark: number, partial: boolean, doneAtMark: string[]): void {
   const put = db.prepare('INSERT OR REPLACE INTO ahorro_settings (key, value) VALUES (?, ?)');
   put.run(LAST_SCAN_KEY, String(mark));
   put.run(PARTIAL_KEY, partial ? '1' : '0');
+  put.run(SKIP_KEY, JSON.stringify(partial ? doneAtMark : []));
+}
+
+function doneAtMark(db: DatabaseSync): Set<string> {
+  try {
+    const parsed: unknown = JSON.parse(setting(db, SKIP_KEY) ?? '[]');
+    return new Set(
+      Array.isArray(parsed) ? parsed.filter((x): x is string => typeof x === 'string') : [],
+    );
+  } catch {
+    return new Set();
+  }
 }
 
 export async function scanMail(
@@ -96,14 +110,22 @@ export async function scanMail(
   }
   // Del más antiguo al más nuevo: lo que queda fuera del tope es lo más reciente, y la marca
   // puede avanzar solo hasta lo realmente procesado.
-  const ordered = [...fetched].sort((a, b) => a.at - b.at);
+  // Tras una pasada cortada, los ya procesados con `at` == marca vuelven a llegar (since es
+  // inclusivo): se descartan, o más de 2000 correos con la misma marca no avanzarían nunca.
+  const partialBefore = setting(db, PARTIAL_KEY) === '1';
+  const skip = partialBefore ? doneAtMark(db) : new Set<string>();
+  const ordered = fetched
+    .filter((m) => !(partialBefore && m.at === last && skip.has(m.id)))
+    .sort((a, b) => a.at - b.at);
   const messages = ordered.slice(0, MAX_SCAN_MESSAGES);
   const hasMore = ordered.length > MAX_SCAN_MESSAGES;
   const before = new Set(listSubscriptions(db).map((s) => s.merchant));
   const signals = messages.map(detectSignal).filter((s): s is Signal => s !== null);
   const newSignals = saveSignals(db, signals, now);
   const mark = hasMore ? (messages[messages.length - 1] as MailMessage).at : now;
-  setLastScan(db, mark, hasMore);
+  const done = new Set(partialBefore && mark === last ? skip : []);
+  if (hasMore) for (const m of messages) if (m.at === mark) done.add(m.id);
+  setLastScan(db, mark, hasMore, [...done]);
   // La siembra termina cuando una pasada llega al final; hasta entonces nada se propone.
   const seeded = seeding && !hasMore;
   if (seeded) markBaseline(db, now);
