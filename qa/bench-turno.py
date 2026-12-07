@@ -19,10 +19,12 @@ Uso: python3 qa/bench-turno.py [CARPETA_CON_cli.js] [TURNOS_POR_CASO]
       && cp package.json /tmp/bdist/ && cp src/browser/*.js /tmp/bdist/src/browser/
   y pasar /tmp/bdist/src. Sale 1 si el daemon no arranca o no contesta algún turno.
 """
+import atexit
 import datetime
 import json
 import os
 import random
+import signal
 import shutil
 import statistics
 import subprocess
@@ -49,6 +51,36 @@ open(W + '/work/notas.txt', 'w').write('hola mundo\n' * 50)
 os.symlink(REPO + '/node_modules', W + '/work/node_modules')
 shutil.copy(REPO + '/package.json', W + '/work/package.json')
 port = 20000 + random.randint(0, 19999)
+llm = None
+daemon = None
+
+
+def limpiar():
+    # Idempotente: lo llaman parar(), atexit (excepcion o salida) y las senales.
+    global llm, daemon
+    for p, esperar in ((daemon, True), (llm, False)):
+        if p is None or p.poll() is not None:
+            continue
+        p.terminate()
+        if esperar:
+            try:
+                p.wait(timeout=2)
+            except subprocess.TimeoutExpired:
+                pass
+        if p.poll() is None:
+            p.kill()
+        p.wait()
+    daemon = llm = None
+    if W is not None and os.path.isdir(W):
+        if os.environ.get('PA_BENCH_KEEP'):
+            print('datos en', W)
+        else:
+            shutil.rmtree(W, ignore_errors=True)
+
+
+atexit.register(limpiar)
+for _sig in (signal.SIGINT, signal.SIGTERM):
+    signal.signal(_sig, lambda n, f: sys.exit(128 + n))
 
 CASOS = [
     ('texto', None),
@@ -86,14 +118,7 @@ inbox = W + '/state/qa/inbox.jsonl'
 
 
 def parar(codigo):
-    daemon.terminate()
-    time.sleep(1)
-    daemon.kill()
-    llm.kill()
-    if os.environ.get('PA_BENCH_KEEP'):
-        print('datos en', W)
-    else:
-        shutil.rmtree(W, ignore_errors=True)
+    limpiar()
     sys.exit(codigo)
 
 
