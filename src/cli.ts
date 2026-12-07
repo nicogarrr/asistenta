@@ -575,8 +575,13 @@ import { parseFechaCalendarioDicha, parseTramoCalendario } from './agenda/fecha-
 import { appendEvent, localUidHash } from './agenda/write.js';
 import { AhorroEscaneo } from './ahorro/escaneo.js';
 import { imapMailSource } from './ahorro/fuente-correo.js';
+import {
+  fetchGerarAiResumen,
+  geraraiResumenConfigFromEnv,
+  mockGerarAiResumen,
+} from './alerts/gerarai-resumen.js';
 import { type AlertInbox, startAlertInbox } from './alerts/inbox.js';
-import { handleLinkCommand } from './alerts/link-gerarai.js';
+import { handleLinkCommand, LINK_SECRET_MIN_LENGTH } from './alerts/link-gerarai.js';
 import { approvals } from './approvals/broker.js';
 import {
   ALTAVOZ_USAGE,
@@ -6952,6 +6957,29 @@ async function serveCommand(control?: ControlStartup): Promise<number> {
     },
     // La línea del día más «lluvia probable de 15:00 a 18:00» si hoy se espera lluvia.
     weather: briefingWeather ? () => briefingWeatherLine(briefingWeather) : undefined,
+    // --- F5: puente GerarAI (solo lectura) -----------------------------------
+    // PA_GERARAI_RESUMEN=1 (o «mock») lo enciende; apagado por defecto. Solo
+    // lee tesis con novedad; si GerarAI cae o falta el secreto, la sección se
+    // omite y el resto del resumen sale igual. Una sola llamada, aquí.
+    gerarai: async () => {
+      const cfg = geraraiResumenConfigFromEnv();
+      if (!cfg) return [];
+      if (cfg.mode === 'mock') return mockGerarAiResumen();
+      if (!cfg.baseUrl) {
+        log.warn('briefing: GerarAI sin URL válida (PA_GERARAI_URL)', {});
+        return [];
+      }
+      const secret = await vaultGet('gerarai:resumen-secret').catch(() => undefined);
+      if (!secret || secret.trim().length < LINK_SECRET_MIN_LENGTH) {
+        log.warn('briefing: GerarAI sin secreto en el vault (gerarai:resumen-secret)', {});
+        return [];
+      }
+      return fetchGerarAiResumen({
+        baseUrl: cfg.baseUrl,
+        secret: secret.trim(),
+        warn: (msg, meta) => log.warn(msg, meta ?? {}),
+      });
+    },
     ...(() => {
       // «excepto festivos»: un festivo no suenan, así que el resumen no las anuncia.
       const isHoliday = createHolidayCheck();

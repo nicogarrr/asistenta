@@ -79,6 +79,11 @@ export interface DailyBriefingDeps {
    * propio campo y su propio bloque marcado, sin reestructurar este fichero.
    */
   cierreMensual?: () => Promise<void>;
+  /**
+   * F5 — GerarAI (solo lectura, apagado por defecto): tesis con novedad o
+   * alertas de GerarAI. Si GerarAI cae, la fuente se omite como las demás.
+   */
+  gerarai?: () => BriefingInput['gerarai'] | Promise<BriefingInput['gerarai']>;
   sourceTimeoutMs?: number;
   warn?: (msg: string, meta?: Record<string, unknown>) => void;
   /**
@@ -148,19 +153,32 @@ export async function composeDailyBriefing(
 ): Promise<{ text: string; empty: boolean; buttons?: Array<{ label: string; action: string }> }> {
   const now = deps.now();
   const ms = deps.sourceTimeoutMs ?? DEFAULT_SOURCE_TIMEOUT_MS;
-  const [agenda, routines, reminders, followups, weather, mail, goals, watches, tasks, deliveries] =
-    await Promise.all([
-      within('agenda', deps.agenda, [], ms, deps.warn),
-      within('rutinas', deps.routines, [], ms, deps.warn),
-      within('recordatorios', deps.reminders, [], ms, deps.warn),
-      within('seguimientos', deps.followups, [], ms, deps.warn),
-      within('tiempo', deps.weather, null, ms, deps.warn),
-      within('correo', deps.mail, [], ms, deps.warn),
-      within('objetivos', deps.goals, [], ms, deps.warn),
-      within('precios', deps.watches, [], ms, deps.warn),
-      within('tareas', deps.tasks, [], ms, deps.warn),
-      within('repartos', deps.deliveries, [], ms, deps.warn),
-    ]);
+  const [
+    agenda,
+    routines,
+    reminders,
+    followups,
+    weather,
+    mail,
+    goals,
+    watches,
+    tasks,
+    deliveries,
+    gerarai,
+  ] = await Promise.all([
+    within('agenda', deps.agenda, [], ms, deps.warn),
+    within('rutinas', deps.routines, [], ms, deps.warn),
+    within('recordatorios', deps.reminders, [], ms, deps.warn),
+    within('seguimientos', deps.followups, [], ms, deps.warn),
+    within('tiempo', deps.weather, null, ms, deps.warn),
+    within('correo', deps.mail, [], ms, deps.warn),
+    within('objetivos', deps.goals, [], ms, deps.warn),
+    within('precios', deps.watches, [], ms, deps.warn),
+    within('tareas', deps.tasks, [], ms, deps.warn),
+    within('repartos', deps.deliveries, [], ms, deps.warn),
+    // F5 — GerarAI (solo lectura): una sola llamada, en un bloque marcado.
+    within('gerarai', deps.gerarai, [], ms, deps.warn),
+  ]);
   const [dates, temas] = await Promise.all([
     within('fechas', deps.dates, [], ms, deps.warn),
     within('temas', deps.temas, [], ms, deps.warn),
@@ -186,6 +204,7 @@ export async function composeDailyBriefing(
     deliveries: deliveries ?? [],
     dates: dates ?? [],
     temas: temas ?? [],
+    gerarai: gerarai ?? [],
   };
   const empty =
     !input.weather &&
@@ -202,7 +221,9 @@ export async function composeDailyBriefing(
     // Un objetivo en marcha o una vigilancia sin novedad no justifican un mensaje
     // por sí solos; un bloqueo (espera decisión) o un precio ya bajo el objetivo, sí.
     !(input.goals ?? []).some((g) => g.status === 'blocked') &&
-    !(input.watches ?? []).some(watchHit);
+    !(input.watches ?? []).some(watchHit) &&
+    // GerarAI solo devuelve tesis CON novedad o alertas: si trae algo, sí justifica.
+    (input.gerarai ?? []).length === 0;
   // Primero los 👍/👎 (de dos en dos, una fila por tema) y luego los enlaces.
   const buttons = [...temasFeedbackBotones(input.temas ?? []), ...temasBotones(input.temas ?? [])];
   // [F2 presupuesto-freno] Una sola llamada: la línea del freno en el resumen

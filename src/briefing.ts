@@ -1,3 +1,4 @@
+import type { GerarAiResumenItem } from './alerts/gerarai-resumen.js';
 import { localDay, wallClock, zonedTime } from './datecontext.js';
 import { type UpcomingDate, upcomingDateLine } from './memory/fechas.js';
 import { type Tarjeta, temasLineas } from './noticias-temas.js';
@@ -51,6 +52,8 @@ export interface BriefingInput {
   dates?: UpcomingDate[];
   /** Titulares de la noche sobre los temas que sigue (noticias-temas.ts). */
   temas?: Tarjeta[];
+  /** Tesis con novedad o alertas de GerarAI (puente de solo lectura, fase 1). */
+  gerarai?: GerarAiResumenItem[];
 }
 
 const WEEKDAYS_ES = ['domingo', 'lunes', 'martes', 'miércoles', 'jueves', 'viernes', 'sábado'];
@@ -176,6 +179,15 @@ function watchLine(item: {
   return `${watchHit(item) ? '¡' : ''}${label}: ${last}${target}${watchHit(item) ? ', ya está por debajo!' : ''}`;
 }
 
+/** Una tesis con novedad o una alerta de GerarAI. Las de demo van marcadas. */
+function geraraiLine(item: GerarAiResumenItem): string | null {
+  const title = oneLine(item.title, 140);
+  if (!title) return null;
+  const note = oneLine(item.note ?? '', 160);
+  const mark = item.demo ? '[demo] ' : item.kind === 'alerta' ? '⚠️ ' : '';
+  return `${mark}${title}${note ? `: ${note}` : ''}`;
+}
+
 function section(items: Array<string | null>): string[] {
   return items.filter((item): item is string => item !== null);
 }
@@ -194,7 +206,7 @@ function clamp(text: string): string {
 
 /**
  * Construye el briefing. Las secciones van en orden fijo (Hoy, Fechas, Tareas, Correo, Paquetes, Pendiente,
- * Recordatorios, Seguimientos, Objetivos, Precios; el tiempo, si lo hay, va pegado al saludo) para que el mismo día
+ * Recordatorios, Seguimientos, Objetivos, Precios, GerarAI; el tiempo, si lo hay, va pegado al saludo) para que el mismo día
  * se lea siempre igual; las que no tienen contenido no aparecen.
  */
 export function buildBriefing(input: BriefingInput): string {
@@ -251,6 +263,10 @@ export function buildBriefing(input: BriefingInput): string {
           .slice(0, 5)
           .map(watchLine),
       ),
+    },
+    {
+      title: 'GerarAI',
+      items: section((input.gerarai ?? []).slice(0, 5).map(geraraiLine)),
     },
   ];
 
