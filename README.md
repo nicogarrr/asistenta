@@ -139,6 +139,16 @@ Send it a scanned PDF or a photo of a document and it sends it back with selecta
 
 "Remind me tomorrow at 6 pm to call the garage", "every Monday, take the bins out". The reminder arrives with buttons (✅ Done, ⏰ +1h, 🌅 Tomorrow 9:00) and if the PC was off you get it when it is back. It also follows your parcels, watches prices ("tell me if it drops below €400") and, if you turn it on, sends you a morning summary that respects your quiet hours. Guides (Spanish): [docs/recordatorios.md](docs/recordatorios.md), [docs/vigilar-precio.md](docs/vigilar-precio.md) and [docs/resumen-diario.md](docs/resumen-diario.md).
 
+### Goals, undo and routines on triggers
+
+- **`/metas`** (your private chat only): your live goals with a progress bar, the next step and the last result, with buttons. Activating or cancelling asks for a second tap, so a stray tap never starts or deletes anything. No model, no cost. Guide (Spanish): [docs/metas.md](docs/metas.md).
+- **`/deshacer`**: before the `write` tool changes a file it keeps the previous content; `/deshacer` restores the last write, `/deshacer turno` all the writes of the last turn and `/deshacer 3` (2 to 30) the most recent ones; `/deshacer lista` shows them. It only covers `write`: whatever runs through the shell is not undoable, and the message says so.
+- **Routines on a calendar event**: `/disparador evento antes:30 dentista | prepara-salida` runs a saved routine shortly before a matching event. Checked every 5 minutes, without the model; event titles reach the routine as third-party content, never as orders. Guide (Spanish): [docs/disparador-evento.md](docs/disparador-evento.md).
+
+### MCP servers
+
+Asistenta can use remote MCP servers over HTTP (off by default: `PA_MCP_HTTP=1`). For servers that ask you to sign in (OAuth 2.1, e.g. Notion, Linear, GitHub MCP), run `pa mcp conectar <name>` once on the PC, open the link it prints and accept. Tokens stay in the local vault. Guide (Spanish): [docs/mcp-http.md](docs/mcp-http.md).
+
 ### Voice dictation
 
 Hold a key, speak and release: it types wherever your cursor is, in any app. Local, free and no audio kept. See [Voice dictation](#voice-dictation-anywhere-optional).
@@ -240,6 +250,8 @@ Every option, commented, is in [`.env.example`](.env.example). More in [Configur
 - Browsing, running a tool and getting a result are distinct facts. A mocked or Linux test does not certify Windows desktop control.
 - External services have their own terms, quotas and data policies. Review the plan before enabling a key or an integration.
 - Exfiltration gate: as soon as a turn reads something private (files, memory, mail, documents, screen, terminal...), a `fetch`, `download` or browser request carrying data (query, long path, user in the URL or long subdomain) to a domain the turn has not yet visited asks for approval showing the full URL. Before reading anything private, browsing stays free. `PA_TAINT_GATE=0` disables it.
+- The browser checks the real address of each connection: a page whose name looks public but ends on your own PC or home network is refused and returns nothing. It does not cover your own signed-in Chrome driven over CDP.
+- The savings work (subscriptions and refunds from your email) is built in read-only pieces that are **not connected to the daemon yet**: nothing is scanned or proposed today. See [docs/ahorro.md](docs/ahorro.md).
 - The delegation code is not presented here as an operational multi-agent system: its existence does not prove connection to the daemon.
 
 ## FAQ and troubleshooting
@@ -371,6 +383,8 @@ On Linux the new controller requires the state directory to be private (700, cur
 ## Local web panel
 
 It is on by default: it listens on `127.0.0.1:8787` and opens with `pa panel` (or «Abrir panel» on the tray), which loads it already carrying its token. Without `PA_WEB_TOKEN` in `.env`, Asistenta generates a random one the first time and keeps it in its state folder, readable only by your user. `PA_WEB_PORT=0` turns it off and another number changes the port. It only listens on loopback, its APIs require Bearer and it only answers to local names (`127.0.0.1`, `localhost`, `[::1]`): any other Host header gets a 403, which stops DNS rebinding. If you serve the panel through your own proxy (e.g. `tailscale serve`), add its exact name to `PA_WEB_ALLOWED_HOSTS` (comma-separated). Do not publish the token, its initial URL or the browser storage. Do not expose the port to the Internet as if it had user management.
+
+The panel also has a read-only **Activity** view (the agent's tool calls, filterable by tool and by allowed/denied) and a **Memory** view by topic where you can edit or forget each memory. The morning summary lets you curate «Your topics» with 👍/👎 buttons ([docs/resumen-diario.md](docs/resumen-diario.md)).
 
 The panel and Telegram see the same pending approvals. The web view does not imply that every tool is configured or that the daemon is supervised.
 
