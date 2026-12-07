@@ -4,6 +4,7 @@
  */
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { asegurarDist } from './asegurar-dist.mjs';
 
 export const RESOURCE_TESTS = [
   'test/memory-office.test.ts',
@@ -47,5 +48,6 @@ export function runSuite(args = [], launch = spawnSync) {
 }
 
 if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
+  asegurarDist();
   process.exitCode = runSuite(process.argv.slice(2));
 }
