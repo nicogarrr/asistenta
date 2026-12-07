@@ -1,8 +1,11 @@
+import { readFileSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
 import { describe, expect, it } from 'vitest';
 import type { Signal } from '../../src/ahorro/detector.js';
+import { lastScanAt } from '../../src/ahorro/escaner.js';
 import {
   initAhorroStore,
+  listSubscriptions,
   markBaseline,
   saveSignals,
   setSubscriptionState,
@@ -187,5 +190,54 @@ describe('herramienta ahorro', () => {
     const t = await texto(d, { ver: 'reembolsos' });
     expect(t.match(/BORRADOR \(no enviado\)/g)).toHaveLength(5);
     expect(t).toContain('(+2 más)');
+  });
+
+  it('una suscripción sin fecha de próximo cargo no muestra «próximo» ni una fecha inventada', async () => {
+    const d = db();
+    markBaseline(d, T0);
+    // Un aviso con fecha ANTERIOR al último cargo no vale como próxima renovación: sin fecha.
+    saveSignals(d, [
+      cargo('n', T0, { kind: 'renewal_notice', renewsAt: T0 + 5 * DAY }),
+      cargo('x', T0 + 10 * DAY, { cents: null }),
+    ]);
+    const subs = listSubscriptions(d);
+    expect(subs).toHaveLength(1);
+    expect(subs[0]?.nextEstimatedAt).toBeNull();
+    const t = await texto(d, {});
+    expect(t).toContain('netflix.com: 12,99 € mensual');
+    expect(t).not.toMatch(/próximo/);
+    expect(t).not.toMatch(/1970|01\/01\/19/);
+  });
+
+  it('con la base fijada y sin ninguna pasada dice «Última pasada: ninguna»', async () => {
+    const d = db();
+    markBaseline(d, T0);
+    expect(lastScanAt(d)).toBeNull();
+    expect(await texto(d, {})).toContain('Última pasada: ninguna.');
+    expect(await texto(d, { ver: 'reembolsos' })).toContain('Última pasada: ninguna.');
+  });
+
+  it('con una pasada hecha dice su fecha', async () => {
+    const d = db();
+    markBaseline(d, T0);
+    d.prepare('INSERT OR REPLACE INTO ahorro_settings (key, value) VALUES (?, ?)').run(
+      'ahorro_last_scan_at',
+      String(Date.UTC(2026, 2, 7)),
+    );
+    expect(await texto(d, {})).toContain('Última pasada: 07/03/2026.');
+  });
+});
+
+describe('cableado en cli.ts (guardas de texto)', () => {
+  const cli = readFileSync(new URL('../../src/cli.ts', import.meta.url), 'utf8');
+  it('la herramienta ahorro solo responde al dueño en su chat privado', () => {
+    expect(cli).toMatch(
+      /createAhorroTool\(\{\s*db: memoryDb,\s*allowed: \(\) => isOwnerDm\(inboundFor\(thread\), vigilanteOwnerId\),\s*\}\)/,
+    );
+  });
+  it('el escaneo periódico solo corre con PA_AHORRO_ESCANEO, cada 6 h, sobre la fuente IMAP', () => {
+    expect(cli).toMatch(/enabled: \(\) => envSwitchOn\('PA_AHORRO_ESCANEO'\)/);
+    expect(cli).toMatch(/source: imapMailSource\(\)/);
+    expect(cli).toMatch(/ahorroEscaneo\.tick\(\)[^\n]*\n?[^\n]*6 \* 60 \* 60 \* 1000/);
   });
 });

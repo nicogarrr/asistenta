@@ -133,6 +133,26 @@ describe('AhorroEscaneo', () => {
     expect(await e.tick()).toMatchObject({ ok: false, error: 'fallo inesperado en el escaneo' });
   });
 
+  it('anota cada tick en el log con los totales, y apagado no anota nada', async () => {
+    const db = new DatabaseSync(':memory:');
+    const lineas: Array<[string, Record<string, unknown>]> = [];
+    let on = true;
+    const e = new AhorroEscaneo({
+      db,
+      source: fuente([0, 1, 2, 3].map(rec)),
+      enabled: () => on,
+      now: () => NOW,
+      log: (m, d) => lineas.push([m, d]),
+    });
+    await e.tick();
+    expect(lineas).toHaveLength(1);
+    expect(lineas[0]?.[0]).toBe('ahorro escaneo');
+    expect(lineas[0]?.[1]).toMatchObject({ ok: true, pasadas: 1, escaneados: 4, pendiente: false });
+    on = false;
+    await e.tick();
+    expect(lineas).toHaveLength(1);
+  });
+
   it('PA_AHORRO_ESCANEO viene apagado y solo lo enciende un sí explícito', () => {
     expect(envSwitchOn('PA_AHORRO_ESCANEO', {})).toBe(false);
     expect(envSwitchOn('PA_AHORRO_ESCANEO', { PA_AHORRO_ESCANEO: 'raro' })).toBe(false);
