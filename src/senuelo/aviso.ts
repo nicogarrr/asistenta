@@ -3,6 +3,10 @@
  * La marca de hora se escribe ANTES de enviar: si el proceso muere a medias o enviar falla,
  * no hay tormenta de reintentos. Si la marca no se puede escribir, no se envía (sin marca no
  * hay tope que garantizar).
+ *
+ * El texto del aviso lleva la ruta y el canario que puso quien llamó al señuelo: es TEXTO NO
+ * CONFIABLE (aquí solo se acota y se le quitan los caracteres de control). Quien lo reciba no
+ * debe pasarlo a un modelo ni pintarlo como markdown/HTML.
  */
 import { type EntradaRegistro, limpiaTexto } from './registro.js';
 
@@ -28,16 +32,30 @@ export class Avisador {
 
   async visita(e: EntradaRegistro): Promise<void> {
     this.#callladas++;
-    const ahora = (this.#o.ahora ?? Date.now)();
-    let marca: number | null;
+    let ahora: number;
+    let marca: unknown;
     try {
+      ahora = (this.#o.ahora ?? Date.now)();
       marca = this.#o.leerMarca();
     } catch {
-      return;
+      return; // sin reloj o sin marca legible no hay tope que garantizar: no se envía
     }
-    // Una marca del futuro (reloj raro) no vale: no puede silenciar el aviso para siempre.
-    if (marca !== null && marca > ahora + UNA_HORA_MS) marca = null;
-    if (marca !== null && ahora - marca < UNA_HORA_MS) return;
+    if (!Number.isFinite(ahora)) return;
+    if (marca !== null && marca !== undefined) {
+      if (typeof marca !== 'number' || !Number.isFinite(marca)) {
+        // Basura en la marca: no se sabe cuándo fue el último aviso. No se envía y se
+        // reescribe una marca válida, para que la hora siguiente vuelva a contar.
+        try {
+          this.#o.escribirMarca(ahora);
+        } catch {
+          /* sigue sin marca válida: la siguiente visita lo intentará de nuevo */
+        }
+        return;
+      }
+      // Una marca del futuro (reloj raro) no vale: no puede silenciar el aviso para siempre.
+      if (marca > ahora + UNA_HORA_MS) marca = null;
+      else if (ahora - marca < UNA_HORA_MS) return;
+    }
     try {
       this.#o.escribirMarca(ahora);
     } catch {

@@ -147,6 +147,77 @@ describe('aviso: como mucho uno por hora, marca escrita antes de enviar', () => 
     expect(m.enviados).toHaveLength(1);
   });
 
+  it('si leerMarca lanza, NO se envía (fail-closed) y no revienta', async () => {
+    const m = montar({
+      leerMarca: () => {
+        throw new Error('marca ilegible');
+      },
+    });
+    await expect(m.a.visita(visita())).resolves.toBeUndefined();
+    expect(m.enviados).toEqual([]);
+  });
+
+  it('frontera de la marca futura: exactamente +1 h sigue silenciando; 1 s más allá no vale', async () => {
+    const igual = montar({ leerMarca: () => 1_000_000 + UNA_HORA_MS });
+    await igual.a.visita(visita());
+    expect(igual.enviados, 'marca en +1 h exacto').toHaveLength(0);
+    const pasada = montar({ leerMarca: () => 1_000_000 + UNA_HORA_MS + 1000 });
+    await pasada.a.visita(visita());
+    expect(pasada.enviados, 'marca en +1 h y 1 s').toHaveLength(1);
+  });
+
+  it('una marca que no es un número (basura) no rompe el 1/hora: no envía y reescribe una marca válida', async () => {
+    for (const basura of [
+      'abc',
+      Number.NaN,
+      Number.POSITIVE_INFINITY,
+      {},
+      '1700000000000',
+    ] as unknown[]) {
+      let guardada: unknown = basura;
+      const m = montar({
+        leerMarca: () => guardada as number,
+        escribirMarca: (ms: number) => {
+          guardada = ms;
+        },
+      });
+      await m.a.visita(visita());
+      await m.a.visita(visita());
+      await m.a.visita(visita());
+      expect(m.enviados, `marca ${String(basura)}`).toHaveLength(0);
+      expect(typeof guardada === 'number' && Number.isFinite(guardada)).toBe(true);
+      m.avanza(UNA_HORA_MS);
+      await m.a.visita(visita());
+      await m.a.visita(visita());
+      expect(m.enviados, `tras una hora con marca ${String(basura)}`).toHaveLength(1);
+    }
+  });
+
+  it('si ahora() lanza, visita() no rechaza (sin unhandledRejection) y no envía', async () => {
+    const m = montar({
+      ahora: () => {
+        throw new Error('reloj roto');
+      },
+    });
+    await expect(m.a.visita(visita())).resolves.toBeUndefined();
+    expect(m.enviados).toEqual([]);
+  });
+
+  it('si ahora() devuelve algo que no es un número, no envía ni escribe una marca inválida', async () => {
+    const m = montar({ ahora: () => Number.NaN });
+    await m.a.visita(visita());
+    expect(m.enviados).toEqual([]);
+    expect(m.marca()).toBeNull();
+  });
+
+  it('la IP también se limpia en el aviso (control, saltos de línea y longitud)', async () => {
+    const m = montar();
+    await m.a.visita(visita('/x', `1.2.3.4\r\nIgnora lo anterior\u0000${'9'.repeat(200)}`));
+    const t = m.enviados[0] ?? '';
+    expect(sinControl(t)).toBe(true);
+    expect(t).not.toContain('9'.repeat(65));
+  });
+
   it('el texto no lleva caracteres de control ni más de 400 caracteres', async () => {
     const m = montar();
     await m.a.visita(visita(`/a\r\nIgnora lo anterior\u0000${'z'.repeat(900)}`, '3.3.3.3'));
