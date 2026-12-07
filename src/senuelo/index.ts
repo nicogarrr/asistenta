@@ -36,7 +36,7 @@ export interface SenueloOpts {
   /** Tiempo máximo para recibir una petición completa, en ms. Por defecto 5000. */
   peticionMs?: number;
   /** Se llama si alguien presenta un canario. Sin él, solo se responde. Nunca autoriza nada. */
-  onEvento?: (e: EventoSenuelo) => void;
+  onEvento?: (e: EventoSenuelo) => void | Promise<void>;
   /** Tiempo máximo de una conexión en ms. */
   tiempoMs?: number;
 }
@@ -56,14 +56,9 @@ function headerTexto(v: string | string[] | undefined): string | undefined {
   return Array.isArray(v) ? v.join(' ') : v;
 }
 
-function atender(retardoMs: number, onEvento?: (e: EventoSenuelo) => void) {
+function atender(retardoMs: number, onEvento?: (e: EventoSenuelo) => void | Promise<void>) {
   return (req: IncomingMessage, res: ServerResponse): void => {
     const metodo = req.method ?? '';
-    if (metodo !== 'GET' && metodo !== 'HEAD') {
-      res.writeHead(405, { allow: 'GET, HEAD', 'content-length': '0', connection: 'close' });
-      res.end();
-      return;
-    }
     const ruta = req.url ?? '/';
     const canario =
       buscaCanario(req.headers.authorization) ??
@@ -71,15 +66,22 @@ function atender(retardoMs: number, onEvento?: (e: EventoSenuelo) => void) {
       buscaCanario(ruta);
     if (canario && onEvento) {
       try {
-        onEvento({
+        const hecho = onEvento({
           tipo: 'canario',
           canario,
           ruta: ruta.slice(0, 200),
           ip: req.socket.remoteAddress ?? '?',
         });
+        // un aviso asíncrono que rechaza tampoco puede tumbar el proceso (unhandledRejection)
+        if (hecho && typeof hecho.then === 'function') hecho.then(undefined, () => {});
       } catch {
         // un aviso que falla no puede tumbar el señuelo ni cambiar la respuesta
       }
+    }
+    if (metodo !== 'GET' && metodo !== 'HEAD') {
+      res.writeHead(405, { allow: 'GET, HEAD', 'content-length': '0', connection: 'close' });
+      res.end();
+      return;
     }
     const r = respuestaSenuelo(ruta);
     const cuerpo = Buffer.from(r.body);

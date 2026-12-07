@@ -133,4 +133,64 @@ describe('canarios: en el listener', () => {
     h = null;
     expect(Date.now() - t0).toBeLessThan(1500);
   });
+
+  it('un onEvento asíncrono que rechaza no provoca unhandledRejection y la respuesta sigue igual', async () => {
+    const rechazos: unknown[] = [];
+    const oyente = (e: unknown) => rechazos.push(e);
+    process.on('unhandledRejection', oyente);
+    try {
+      const s = await abrir({ onEvento: () => Promise.reject(new Error('aviso asíncrono roto')) });
+      const r = await fetch(`http://127.0.0.1:${s.port}/admin`, {
+        headers: { authorization: `Bearer ${canarioPara('/.env')}` },
+      });
+      expect(r.status).toBe(200);
+      await new Promise((res) => setTimeout(res, 100));
+      expect(rechazos).toEqual([]);
+    } finally {
+      process.off('unhandledRejection', oyente);
+    }
+  });
+
+  it('un POST con canario también avisa (y sigue siendo un 405)', async () => {
+    const eventos: EventoSenuelo[] = [];
+    const s = await abrir({ onEvento: (e: EventoSenuelo) => eventos.push(e) });
+    const r = await fetch(`http://127.0.0.1:${s.port}/admin`, {
+      method: 'POST',
+      body: 'x',
+      headers: { authorization: `Bearer ${canarioPara('/.env')}` },
+    });
+    expect(r.status).toBe(405);
+    expect(eventos).toHaveLength(1);
+  });
+
+  it('el evento lleva la IP de origen y la ruta recortada a 200', async () => {
+    const eventos: EventoSenuelo[] = [];
+    const s = await abrir({ onEvento: (e: EventoSenuelo) => eventos.push(e) });
+    const c = canarioPara('/.env');
+    await fetch(`http://127.0.0.1:${s.port}/${c}${'a'.repeat(500)}`);
+    expect(eventos).toHaveLength(1);
+    expect(eventos[0]?.ip).toBe('127.0.0.1');
+    expect(eventos[0]?.ruta.length).toBe(200);
+  });
+
+  it('un texto parecido a un canario (no hexadecimal o corto) no avisa', async () => {
+    const eventos: EventoSenuelo[] = [];
+    const s = await abrir({ onEvento: (e: EventoSenuelo) => eventos.push(e) });
+    await fetch(`http://127.0.0.1:${s.port}/admin`, {
+      headers: { authorization: 'Bearer pa-canary-zzzzzzzzzzzz' },
+    });
+    await fetch(`http://127.0.0.1:${s.port}/admin`, {
+      headers: { authorization: 'Bearer pa-canary-abc123' },
+    });
+    expect(eventos).toEqual([]);
+  });
+});
+
+describe('canarios: uno por raíz señuelo', () => {
+  it('las rutas hijas de una raíz llevan el canario de la raíz, no uno propio', () => {
+    expect(respuestaSenuelo('/.env/abc123/def456').body).toContain(canarioPara('/.env'));
+    expect(respuestaSenuelo('/backup.zip/aa11bb').body).toContain(canarioPara('/backup.zip'));
+    expect(respuestaSenuelo('/api/config/cc33dd').body).toContain(canarioPara('/api/config'));
+    expect(canarioPara('/.env')).not.toBe(canarioPara('/backup.zip'));
+  });
 });
