@@ -198,6 +198,91 @@ describe('servidor HTTPS + WebSocket', () => {
     (await open(srv.port, 'buena1')).close();
   });
 
+  // Auditor 5 sobre #2492: el tope de IPs no puede perdonar un bloqueo vigente.
+  const desde = (port: number, tok: string, ip: string) =>
+    new Promise<WebSocket>((resolve, reject) => {
+      const w = new WebSocket(`wss://127.0.0.1:${port}/ws?t=${tok}`, {
+        rejectUnauthorized: false,
+        localAddress: ip,
+      });
+      w.once('open', () => resolve(w));
+      w.once('error', reject);
+      w.once('unexpected-response', (_r, res) => reject(new Error(`HTTP ${res.statusCode}`)));
+    });
+  const fallos = async (port: number, ip: string) => {
+    for (let i = 0; i < AIM_MAX_FAILURES; i++)
+      await expect(desde(port, 'mala', ip)).rejects.toThrow();
+  };
+
+  it('llenar la tabla de IPs NO expulsa un bloqueo vigente (tope por defecto)', async () => {
+    const { sink } = fakeSink();
+    srv = await startAimServer({ sink, ips: ['127.0.0.1'], port: 0, token: 'buena1' });
+    await fallos(srv.port, '127.0.0.1');
+    for (let i = 0; i < 258; i++)
+      await expect(
+        desde(srv.port, 'mala', `127.0.${1 + (i >> 8)}.${1 + (i & 255)}`),
+      ).rejects.toThrow();
+    await expect(desde(srv.port, 'buena1', '127.0.0.1')).rejects.toThrow(/403/);
+  });
+
+  it('el tope por defecto recuerda varias IPs a la vez (no solo una)', async () => {
+    const { sink } = fakeSink();
+    srv = await startAimServer({ sink, ips: ['127.0.0.1'], port: 0, token: 'buena1' });
+    for (const ip of ['127.0.0.1', '127.0.0.2', '127.0.0.3']) await fallos(srv.port, ip);
+    for (const ip of ['127.0.0.1', '127.0.0.2', '127.0.0.3'])
+      await expect(desde(srv.port, 'buena1', ip)).rejects.toThrow(/403/);
+  });
+
+  it('con la tabla llena de bloqueos vigentes, una IP nueva no los expulsa (tope 2)', async () => {
+    const { sink } = fakeSink();
+    srv = await startAimServer({
+      sink,
+      ips: ['127.0.0.1'],
+      port: 0,
+      token: 'buena1',
+      maxTrackedIps: 2,
+    });
+    await fallos(srv.port, '127.0.0.1');
+    await fallos(srv.port, '127.0.0.2');
+    await fallos(srv.port, '127.0.0.3'); // no cabe: no se anota, pero tampoco expulsa a nadie
+    await expect(desde(srv.port, 'buena1', '127.0.0.1')).rejects.toThrow(/403/);
+    await expect(desde(srv.port, 'buena1', '127.0.0.2')).rejects.toThrow(/403/);
+  });
+
+  it('con la tabla llena de rachas caducadas, la IP nueva sí se anota y se bloquea', async () => {
+    const { sink } = fakeSink();
+    let t = 5_000_000;
+    srv = await startAimServer({
+      sink,
+      ips: ['127.0.0.1'],
+      port: 0,
+      token: 'buena1',
+      maxTrackedIps: 2,
+      now: () => t,
+    });
+    await expect(desde(srv.port, 'mala', '127.0.0.1')).rejects.toThrow();
+    await expect(desde(srv.port, 'mala', '127.0.0.2')).rejects.toThrow();
+    t += AIM_LOCK_WINDOW_MS + 1;
+    await fallos(srv.port, '127.0.0.3');
+    await expect(desde(srv.port, 'buena1', '127.0.0.3')).rejects.toThrow(/403/);
+  });
+
+  it('con la tabla llena de rachas a medias, se expulsa la mas antigua y no un bloqueo', async () => {
+    const { sink } = fakeSink();
+    srv = await startAimServer({
+      sink,
+      ips: ['127.0.0.1'],
+      port: 0,
+      token: 'buena1',
+      maxTrackedIps: 2,
+    });
+    await fallos(srv.port, '127.0.0.1'); // bloqueada
+    await expect(desde(srv.port, 'mala', '127.0.0.2')).rejects.toThrow(); // a medias
+    await fallos(srv.port, '127.0.0.3'); // hace hueco expulsando a .2, no a .1
+    await expect(desde(srv.port, 'buena1', '127.0.0.1')).rejects.toThrow(/403/);
+    await expect(desde(srv.port, 'buena1', '127.0.0.3')).rejects.toThrow(/403/);
+  });
+
   it('solo un móvil a la vez y al soltar la conexión suelta el botón', async () => {
     const { sink, calls } = fakeSink();
     srv = await startAimServer({ sink, ips: ['127.0.0.1'], port: 0, token: 'k1k1k1' });

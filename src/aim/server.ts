@@ -81,6 +81,8 @@ export interface AimServerOptions {
   token?: string;
   host?: string;
   log?: (line: string) => void;
+  /** Pruebas: tope de IPs recordadas (por defecto 256). */
+  maxTrackedIps?: number;
   /** Pruebas: reloj inyectable para la caida del bloqueo. */
   now?: () => number;
 }
@@ -109,8 +111,22 @@ export async function startAimServer(opts: AimServerOptions): Promise<AimServer>
   // dejar fuera al movil del dueño. Cada IP cae en bloqueo a los 5 fallos y se perdona a
   // los 5 min del primero de la racha.
   const now = opts.now ?? Date.now;
+  const maxIps = opts.maxTrackedIps ?? AIM_MAX_TRACKED_IPS;
   const failures = new Map<string, { n: number; since: number }>();
   let active: import('ws').WebSocket | null = null;
+
+  // Hueco para una IP nueva: primero las rachas caducadas, luego las que aun no llegan al
+  // bloqueo (la mas antigua). Un bloqueo vigente NUNCA se expulsa.
+  const makeRoom = (t: number): void => {
+    for (const [k, r] of failures) if (t - r.since >= AIM_LOCK_WINDOW_MS) failures.delete(k);
+    if (failures.size < maxIps) return;
+    for (const [k, r] of failures) {
+      if (r.n < AIM_MAX_FAILURES) {
+        failures.delete(k);
+        return;
+      }
+    }
+  };
 
   const check = (req: IncomingMessage): boolean => {
     const ip = req.socket.remoteAddress ?? '';
@@ -125,14 +141,17 @@ export async function startAimServer(opts: AimServerOptions): Promise<AimServer>
     const url = new URL(req.url ?? '/', 'https://x');
     const ok = tokenOk(url.searchParams.get('t'), token);
     if (!ok) {
-      if (!rec && failures.size >= AIM_MAX_TRACKED_IPS) {
-        const oldest = failures.keys().next().value;
-        if (oldest !== undefined) failures.delete(oldest);
+      if (!rec && failures.size >= maxIps) makeRoom(t);
+      if (rec || failures.size < maxIps) {
+        const next = rec ?? { n: 0, since: t };
+        next.n += 1;
+        failures.set(ip, next);
+        log(`Intento con clave incorrecta desde ${ip} (${next.n}/${AIM_MAX_FAILURES}).`);
+      } else {
+        // Tabla llena de bloqueos vigentes: no se expulsa ninguno (seria perdonar a un
+        // atacante). La IP nueva se rechaza igual por la clave mala, solo que sin anotar.
+        log(`Intento con clave incorrecta desde ${ip} (tabla de IPs llena, sin anotar).`);
       }
-      const next = rec ?? { n: 0, since: t };
-      next.n += 1;
-      failures.set(ip, next);
-      log(`Intento con clave incorrecta desde ${ip} (${next.n}/${AIM_MAX_FAILURES}).`);
     }
     return ok;
   };
