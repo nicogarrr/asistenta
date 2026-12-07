@@ -160,7 +160,9 @@ export function detectSignal(message: MailMessage): Signal | null {
   }
   if (kind === 'renewal_notice' || kind === 'trial_end') {
     const when = explicitDate(folded);
-    if (when !== null) signal.renewsAt = when;
+    // Una fecha anterior al propio correo (factura pasada, historial) no es la próxima renovación.
+    const day = Math.floor(message.at / DAY) * DAY;
+    if (when !== null && when >= day) signal.renewsAt = when;
   }
   return signal;
 }
