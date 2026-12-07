@@ -31,6 +31,8 @@ export const ENV_SWITCHES: ReadonlyArray<{ name: string; byDefault: boolean }> =
   { name: 'PA_AUTO_RETRY', byDefault: true },
   // Active Memory: el extractor guarda también lo temporal, con fecha de caducidad.
   { name: 'PA_MEMORIA_CADUCA', byDefault: false },
+  // Ahorro: lee el correo (solo lectura) cada 6 h para apuntar suscripciones y cargos repetidos.
+  { name: 'PA_AHORRO_ESCANEO', byDefault: false },
 ];
 
 /** Lee un interruptor de ENV_SWITCHES con su valor por defecto. */

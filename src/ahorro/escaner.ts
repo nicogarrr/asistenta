@@ -50,7 +50,7 @@ const PARTIAL_KEY = 'ahorro_last_scan_partial';
 /** Ids ya procesados con `at` igual a la marca (JSON): evita quedarse atascado en un empate. */
 const SKIP_KEY = 'ahorro_scan_done_at_mark';
 
-function lastScanAt(db: DatabaseSync): number | null {
+export function lastScanAt(db: DatabaseSync): number | null {
   const row = db.prepare('SELECT value FROM ahorro_settings WHERE key = ?').get(LAST_SCAN_KEY) as
     | { value: string }
     | undefined;

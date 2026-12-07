@@ -564,6 +564,8 @@ import { confirmacionCalendario, preguntaFechaPasada } from './agenda/calendario
 import { respuestaCalendarioPasado } from './agenda/calendario-respuesta.js';
 import { parseFechaCalendarioDicha, parseTramoCalendario } from './agenda/fecha-natural.js';
 import { appendEvent, localUidHash } from './agenda/write.js';
+import { AhorroEscaneo } from './ahorro/escaneo.js';
+import { imapMailSource } from './ahorro/fuente-correo.js';
 import { type AlertInbox, startAlertInbox } from './alerts/inbox.js';
 import { handleLinkCommand } from './alerts/link-gerarai.js';
 import { approvals } from './approvals/broker.js';
@@ -769,6 +771,7 @@ import { timeZoneDoctorLine, withTimeZoneProblem } from './timezone-doctor.js';
 import { createAccountsTool } from './tools/accounts.js';
 import { createSelfUpdateTool } from './tools/actualizarme.js';
 import { createAgendaTool } from './tools/agenda.js';
+import { createAhorroTool } from './tools/ahorro.js';
 import { createAireTool } from './tools/aire.js';
 import { createBoeTool } from './tools/boe.js';
 import { createBookTool } from './tools/book.js';
@@ -3441,6 +3444,10 @@ async function serveCommand(control?: ControlStartup): Promise<number> {
           env: process.env,
           vault: { get: vaultGet, set: vaultSet, delete: vaultDelete },
         }),
+        allowed: () => isOwnerDm(inboundFor(thread), vigilanteOwnerId),
+      }),
+      createAhorroTool({
+        db: memoryDb,
         allowed: () => isOwnerDm(inboundFor(thread), vigilanteOwnerId),
       }),
       createGastosTool({
@@ -7361,6 +7368,15 @@ async function serveCommand(control?: ControlStartup): Promise<number> {
     timeZone: localTimeZone,
   });
   setInterval(() => void parcelCheckIn.tick().catch(() => null), 10 * 60 * 1000).unref();
+  // Ahorro: lee el correo (solo lectura) y apunta suscripciones y cargos en la base local. Apagado
+  // salvo PA_AHORRO_ESCANEO=1; no avisa ni manda nada (src/ahorro/escaneo.ts).
+  const ahorroEscaneo = new AhorroEscaneo({
+    db: memoryDb,
+    source: imapMailSource(),
+    enabled: () => envSwitchOn('PA_AHORRO_ESCANEO'),
+    log: (msg, data) => log.info(msg, data),
+  });
+  setInterval(() => void ahorroEscaneo.tick().catch(() => null), 6 * 60 * 60 * 1000).unref();
   // Pedido semanal de Mercadona (src/mercadona/pedido.ts): la pestaña de tienda.mercadona.es del
   // Chrome del dueño (perfil compartido «dueno»), su sesión y su tarjeta guardada en la web.
   const mercadonaDeps = (chatKey: string): MercadonaDeps => {

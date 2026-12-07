@@ -23,7 +23,7 @@ export interface PropuestaInput {
   condiciones?: readonly string[];
 }
 
-const PERIODS_PER_YEAR: Record<Period, number> = { semanal: 52, mensual: 12, anual: 1 };
+export const PERIODS_PER_YEAR: Record<Period, number> = { semanal: 52, mensual: 12, anual: 1 };
 const MAX_CONDICIONES = 3;
 const MAX_CONDICION_CHARS = 140;
 

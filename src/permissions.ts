@@ -1831,6 +1831,8 @@ export class Gate {
       case 'entregable':
       // «¿Cuánto he gastado este mes?»: lee la tabla local de cobros del Ojo; sin red. Con
       // pagina=true guarda la página «Mis gastos» en la base local del panel.
+      // «¿Qué suscripciones tengo?»: lee la base local del escaneo de ahorro; sin red, sin correo.
+      case 'ahorro':
       case 'gastos':
         return c.args.pagina === true ? 'escribe-local' : 'lee';
       // Apuntes por tema: buscar o listar es lectura; crear, guardar una nota, fijar
@@ -3330,6 +3332,7 @@ const BOUNDED_EFFECT_TOOLS = new Set([
   'entregable',
   'github_avisos',
   'gastos',
+  'ahorro',
   'aire',
   'trafico',
   'luz',
