@@ -211,4 +211,44 @@ describe('parseExtractoCsv', () => {
       expect(out).not.toContain(raw);
     }
   });
+
+  it('frontera del día 13: 12/01 cuenta como ambigua, 13/01 no', () => {
+    const f = (d: string) => parseExtractoCsv([HEAD, `${d};NETFLIX;-12,99;1`].join('\n'));
+    expect(f('12/01/2026').fechasConDiaMenorQue13).toBe(1);
+    expect(f('13/01/2026').fechasConDiaMenorQue13).toBe(0);
+    expect(f('13/01/2026').signals[0]?.at).toBe(Date.UTC(2026, 0, 13));
+    expect(f('12/01/2026').signals[0]?.at).toBe(Date.UTC(2026, 0, 12));
+  });
+
+  it('comillas escapadas ("") dentro de un campo no parten la fila ni se pierden', () => {
+    const r = parseExtractoCsv([HEAD, '05/01/2026;"CLUB ""VIP""; MADRID";-29,90;1'].join('\n'));
+    expect(r.filas).toBe(1);
+    expect(r.comillaSinCerrar).toBe(false);
+    expect(r.signals[0]?.merchant).toBe('extracto:club vip');
+  });
+
+  it('una comilla escapada dentro del importe se conserva: el importe es ilegible, no «-12,99»', () => {
+    const r = parseExtractoCsv([HEAD, '05/01/2026;NETFLIX;"-12""99";1'].join('\n'));
+    expect(r.signals).toEqual([]);
+    expect(r.descartadas.importe).toBe(1);
+  });
+
+  it('una comilla sin cerrar se señala; lo anterior sigue leyéndose', () => {
+    const csv = [
+      HEAD,
+      '05/01/2026;NETFLIX;-12,99;1',
+      '06/01/2026;"SPOTIFY;-9,99;1',
+      '07/01/2026;HBO;-5,00;1',
+    ].join('\n');
+    const r = parseExtractoCsv(csv);
+    expect(r.comillaSinCerrar).toBe(true);
+    expect(r.signals[0]?.merchant).toBe('extracto:netflix');
+    expect(r.filas).toBe(2);
+  });
+
+  it('sin comillas abiertas, comillaSinCerrar es false', () => {
+    expect(
+      parseExtractoCsv([HEAD, '05/01/2026;NETFLIX;-12,99;1'].join('\n')).comillaSinCerrar,
+    ).toBe(false);
+  });
 });

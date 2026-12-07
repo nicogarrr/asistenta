@@ -30,6 +30,8 @@ export interface ResultadoExtracto {
   descartadas: { importe: number; fecha: number; divisa: number; sinConcepto: number };
   /** Ingresos y filas a cero: se leen bien, pero no son cargos ni reembolsos. */
   ignoradas: number;
+  /** `true` si una comilla quedó sin cerrar: el resto del fichero se leyó como UN campo. No se descarta en silencio. */
+  comillaSinCerrar: boolean;
   /** `true` si había más de `MAX_EXTRACTO_FILAS` filas y las últimas no se leyeron. */
   truncado: boolean;
   /** Formato de fecha asumido para «a/b/año»: día/mes (español). El CSV no lo declara. */
@@ -72,7 +74,7 @@ const NOISE = new Set([
  * comillas dobles escapadas («""») y saltos de línea. Devuelve filas de celdas sin recortar
  * vacías al final del texto.
  */
-function parseCsv(text: string, delimiter: string): string[][] {
+function parseCsv(text: string, delimiter: string): { rows: string[][]; sinCerrar: boolean } {
   const rows: string[][] = [];
   let row: string[] = [];
   let cur = '';
@@ -98,8 +100,9 @@ function parseCsv(text: string, delimiter: string): string[][] {
     } else if (ch === '\n') endRow();
     else if (ch !== '\r') cur += ch;
   }
+  const sinCerrar = quoted;
   endRow();
-  return rows;
+  return { rows, sinCerrar };
 }
 
 function detectDelimiter(header: string): string {
@@ -188,6 +191,7 @@ export function parseExtractoCsv(text: string): ResultadoExtracto {
     descartadas: { importe: 0, fecha: 0, divisa: 0, sinConcepto: 0 },
     ignoradas: 0,
     truncado: false,
+    comillaSinCerrar: false,
     formatoFecha: 'dd/mm/aaaa',
     fechasConDiaMenorQue13: 0,
     ...(error ? { error } : {}),
@@ -197,7 +201,8 @@ export function parseExtractoCsv(text: string): ResultadoExtracto {
   const firstLine = clean.split(/\r?\n/).find((l) => l.trim() !== '');
   if (firstLine === undefined) return empty('extracto vacío');
   const delimiter = detectDelimiter(firstLine);
-  const all = parseCsv(clean, delimiter);
+  const parsed = parseCsv(clean, delimiter);
+  const all = parsed.rows;
   const header = (all[0] ?? []).map((h) => foldAccents(h).toLowerCase());
   const iDate = col(header, /^fecha (de )?operacion$/, /^fecha/, /^date/, /^f\. ?operacion/);
   const iText = col(header, /^concepto/, /^descripcion/, /^description/, /^detalle/, /^movimiento/);
@@ -211,6 +216,7 @@ export function parseExtractoCsv(text: string): ResultadoExtracto {
   const res = empty();
   const data = all.slice(1);
   res.truncado = data.length > MAX_EXTRACTO_FILAS;
+  res.comillaSinCerrar = parsed.sinCerrar;
   for (const cells of data.slice(0, MAX_EXTRACTO_FILAS)) {
     res.filas++;
     if (iCurrency >= 0 && foldAccents(cells[iCurrency] ?? '').toUpperCase() !== 'EUR') {
