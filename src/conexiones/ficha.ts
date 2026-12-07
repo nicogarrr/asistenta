@@ -1,4 +1,6 @@
 import { randomUUID } from 'node:crypto';
+import { log } from '../log.js';
+import type { PersistenciaFichas } from './persistencia.js';
 
 /**
  * /conexiones, pieza 1: fichas de cuentas conectadas, estados y la puerta de
@@ -93,6 +95,8 @@ export interface RegistroDeps {
   newId?: () => string;
   /** Revoca el token en el proveedor (GitHub, Google…). Opcional; sus fallos no impiden revocar en local. */
   revocarEnProveedor?: (conector: Conector, token: string) => Promise<void>;
+  /** Dónde se guardan las fichas (solo metadatos, nunca tokens). Ausente = solo en memoria. */
+  persistencia?: PersistenciaFichas;
 }
 
 export class RegistroConexiones {
@@ -103,12 +107,27 @@ export class RegistroConexiones {
   readonly #now: () => number;
   readonly #newId: () => string;
   readonly #revocarEnProveedor: RegistroDeps['revocarEnProveedor'];
+  readonly #persistencia: PersistenciaFichas | undefined;
 
   constructor(deps: RegistroDeps) {
     this.#tokens = deps.tokens;
     this.#now = deps.now ?? Date.now;
     this.#newId = deps.newId ?? (() => randomUUID().slice(0, 12));
     this.#revocarEnProveedor = deps.revocarEnProveedor;
+    this.#persistencia = deps.persistencia;
+    for (const f of this.#persistencia?.cargar() ?? []) this.#fichas.set(f.id, f);
+  }
+
+  /** Guarda las fichas. Un fallo de disco no tumba la operación: se avisa en el log (sin datos). */
+  #guardar(): void {
+    if (!this.#persistencia) return;
+    try {
+      this.#persistencia.guardar([...this.#fichas.values()]);
+    } catch (e) {
+      log.warn('conexiones: no se pudieron guardar las fichas', {
+        err: e instanceof Error ? e.message : String(e),
+      });
+    }
   }
 
   /** Nueva ficha: queda `pendiente` hasta que Nico autorice y confirme. */
@@ -129,6 +148,7 @@ export class RegistroConexiones {
     claveToken(ficha.id);
     if (this.#fichas.has(ficha.id)) throw new ConexionDenegada('Identificador repetido.');
     this.#fichas.set(ficha.id, ficha);
+    this.#guardar();
     return this.ver(ficha.id) as Ficha;
   }
 
@@ -160,13 +180,17 @@ export class RegistroConexiones {
     f.recursos = [...new Set((o.recursos ?? []).map((r) => r.trim()).filter((r) => r !== ''))];
     f.estado = 'conectada';
     f.conectadaEn = this.#now();
+    this.#guardar();
     return this.ver(id) as Ficha;
   }
 
   /** Token inválido o revocado desde el proveedor (401): pasa a `caducada`, sin reintentar. */
   marcarCaducada(id: string): void {
     const f = this.#ficha(id);
-    if (f.estado === 'conectada') f.estado = 'caducada';
+    if (f.estado === 'conectada') {
+      f.estado = 'caducada';
+      this.#guardar();
+    }
   }
 
   /**
@@ -187,6 +211,7 @@ export class RegistroConexiones {
         borrado = false;
       }
       f.tokenSinBorrar = !borrado;
+      this.#guardar();
       return { id, tokenBorrado: borrado, proveedor: 'ya_revocada' };
     }
     f.estado = 'revocada';
@@ -195,6 +220,7 @@ export class RegistroConexiones {
     // Hasta confirmar el borrado se da por sin borrar: si algo falla antes, el panel ofrece reintentar.
     f.tokenSinBorrar = true;
     f.revocadaEn = this.#now();
+    this.#guardar();
     let token: string | undefined;
     try {
       token = await this.#tokens.get(clave);
@@ -208,6 +234,7 @@ export class RegistroConexiones {
       tokenBorrado = false;
     }
     f.tokenSinBorrar = !tokenBorrado;
+    this.#guardar();
     if (token === undefined || token === '') return { id, tokenBorrado, proveedor: 'sin_token' };
     if (!this.#revocarEnProveedor) return { id, tokenBorrado, proveedor: 'no_aplica' };
     try {
@@ -259,6 +286,7 @@ export class RegistroConexiones {
     if (token === undefined || token === '') {
       this.#devolverCupo(f.conector, reserva as Plaza);
       f.estado = 'caducada';
+      this.#guardar();
       return negar('No hay token guardado: hay que reconectar.');
     }
     this.#anotar(f, o.accion, recurso, o.motivo, true);
@@ -268,6 +296,7 @@ export class RegistroConexiones {
       if (e instanceof ProveedorNoAutoriza || (e as { status?: unknown })?.status === 401) {
         // El token ya no vale: se descarta y la ficha deja de usarse; nada de reintentos en bucle.
         if (f.estado === 'conectada') f.estado = 'caducada';
+        this.#guardar();
         await this.#tokens.delete(claveToken(id)).catch(() => false);
       }
       const texto = e instanceof Error ? e.message : String(e);
@@ -314,7 +343,10 @@ export class RegistroConexiones {
 
   #anotar(f: Ficha, accion: Accion, recurso: string | null, motivo: string, ok: boolean): void {
     const at = this.#now();
-    if (ok) f.ultimoUso = at;
+    if (ok) {
+      f.ultimoUso = at;
+      this.#guardar();
+    }
     this.#uso.push({ at, ficha: f.id, accion, recurso, motivo, ok });
     if (this.#uso.length > USO_MAX) this.#uso.splice(0, this.#uso.length - USO_MAX);
   }

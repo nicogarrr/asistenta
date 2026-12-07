@@ -12,6 +12,7 @@ import {
 import { alCaerConexion, entregarAvisosPendientes } from './conexion-caida.js';
 import { RegistroConexiones, vaultTokenStore } from './conexiones/ficha.js';
 import { atenderConexiones, crearBotonConexiones } from './conexiones/panel.js';
+import { persistenciaEnFichero } from './conexiones/persistencia.js';
 import { doneCheckLine } from './core/hecho.js';
 import { resolveModelCaps } from './core/models.js';
 import { RouteStore, routeAfterTurn, routesOn } from './core/rutas.js';
@@ -9955,11 +9956,12 @@ async function serveCommand(control?: ControlStartup): Promise<number> {
 
   /**
    * /conexiones: cuentas conectadas y su estado, con botones para revocar. Solo el dueño en
-   * privado. Las fichas viven en memoria y aún no hay ningún conector que cree una: hoy el
+   * privado. Las fichas se guardan en conexiones.json (solo metadatos) y aún no hay ningún conector que cree una: hoy el
    * panel dice que no hay cuentas conectadas y no se conecta ninguna.
    */
   const conexiones = new RegistroConexiones({
     tokens: vaultTokenStore({ vaultGet, vaultSet, vaultDelete }),
+    persistencia: persistenciaEnFichero(join(paths.state, 'conexiones.json')),
   });
   const cmdConexiones = async (inbound: Inbound): Promise<void> => {
     const view = await atenderConexiones({
