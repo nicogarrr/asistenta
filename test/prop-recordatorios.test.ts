@@ -29,7 +29,7 @@ const elige = <T>(r: () => number, xs: readonly T[]): T => xs[Math.floor(r() * x
 
 const TEXTOS = ['pastilla', 'basura', 'llamar a mama'];
 // Con minutos distintos de 00: un test solo con horas en punto no distingue 09:00 de 09:30.
-const HORAS = ['09:00', '09:30', '10:15', '11:45'];
+const HORAS = ['09:00', '09:30', '10:15', '10:30', '11:45'];
 const SCOPE = 'tg:1:2';
 
 function mananaMadrid(): string {
@@ -179,6 +179,31 @@ describe('propiedad: recordatorios puntuales contra un modelo', () => {
         `pastilla@${hora}`,
       ]);
       expect(syncs).toBe(s0);
+    }
+  });
+
+  it('cancelar con hora distingue misma hora y distinto minuto, y distinta hora y mismo minuto', async () => {
+    const dia = mananaMadrid();
+    const pares: [string, string][] = [
+      ['09:00', '09:30'], // misma hora, distinto minuto
+      ['09:30', '10:30'], // distinta hora, mismo minuto
+    ];
+    for (const [a, b] of pares) {
+      for (const [quita, queda] of [
+        [a, b],
+        [b, a],
+      ] as const) {
+        for (const x of store.listRoutines(SCOPE)) store.deleteRoutine(SCOPE, x.name);
+        await ejecuta(herramienta(), { action: 'create', text: 'pastilla', at: `${dia} ${a}` });
+        await ejecuta(herramienta(), { action: 'create', text: 'pastilla', at: `${dia} ${b}` });
+        const salida = await ejecuta(herramienta(), {
+          action: 'cancel',
+          text: 'pastilla',
+          at: quita,
+        });
+        expect(salida, `quitar ${quita} con ${queda}`).toContain('Cancelado');
+        expect(guardado(), `quitar ${quita} dejando ${queda}`).toEqual([`pastilla@${queda}`]);
+      }
     }
   });
 });
