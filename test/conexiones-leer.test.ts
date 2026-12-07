@@ -281,7 +281,7 @@ describe('conexiones_leer', () => {
     await e.texto({ accion: 'prs', ficha: gh, repo: 'a/b/../../x' });
     expect(e.llamadas).toHaveLength(0);
     const props = Object.keys((e.tool.parameters as { properties: object }).properties);
-    expect(props.sort()).toEqual(['accion', 'ficha', 'repo']);
+    expect(props.sort()).toEqual(['accion', 'asunto', 'de', 'ficha', 'repo', 'sin_leer']);
   });
 });
 

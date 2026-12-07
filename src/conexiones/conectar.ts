@@ -7,6 +7,15 @@
  */
 import { ConexionDenegada, type Ficha, type RegistroConexiones } from './ficha.js';
 import { GITHUB_API, repoValido } from './github.js';
+import {
+  type BuscarCorreo,
+  buscarPorDefecto,
+  claveDeAplicacion,
+  cuentaGmail,
+  direccionValida,
+  esFalloDeAcceso,
+  PLAZO_MS,
+} from './gmail.js';
 
 export const CONECTAR_MAX_REPOS = 10;
 
@@ -120,6 +129,62 @@ export async function conectarGithub(
         token,
       });
       deps.decir(`GitHub conectada (solo lectura): ${elegidos.join(', ')}.`);
+      return { conectada: true, ficha: conectada };
+    } catch (e) {
+      await deps.registro.revocar(ficha.id).catch(() => undefined);
+      throw e;
+    }
+  } catch (e) {
+    throw new ConexionDenegada(limpio(e));
+  }
+}
+
+export interface ConectarGmailDeps extends ConectarDeps {
+  buscar?: BuscarCorreo;
+}
+
+/**
+ * Conectar Gmail (solo lectura, solo bajo petición): dirección como argumento, contraseña de
+ * aplicación sin eco o por pipe. Se prueba con una lectura de un solo correo, se enseña lo que
+ * se podrá y no se podrá hacer y SOLO con un sí explícito se guarda (el «No» es el valor por
+ * defecto). Sin sí no queda nada. Ni la contraseña ni la dirección-con-clave salen en errores.
+ */
+export async function conectarGmail(
+  direccion: string,
+  deps: ConectarGmailDeps,
+): Promise<ResultadoConectar> {
+  const cuenta = direccion.trim();
+  if (!direccionValida(cuenta))
+    throw new ConexionDenegada('Di la dirección: pa conexiones conectar gmail tu@gmail.com.');
+  const clave = claveDeAplicacion(await deps.leerToken());
+  if (clave === '') throw new ConexionDenegada('Falta la contraseña de aplicación.');
+  const limpio = (e: unknown): string =>
+    (e instanceof Error ? e.message : String(e)).split(clave).join('[oculto]');
+  try {
+    try {
+      await (deps.buscar ?? buscarPorDefecto)(cuentaGmail(cuenta, clave), {}, 1, PLAZO_MS, true);
+    } catch (e) {
+      if (esFalloDeAcceso(e))
+        throw new ConexionDenegada('Gmail rechaza esa contraseña. No he guardado nada.');
+      throw new ConexionDenegada(
+        'No he podido hablar con Gmail: no hay conexión o no responde. No he guardado nada.',
+      );
+    }
+    deps.decir(`Acceso comprobado a ${cuenta}.`);
+    const si = await deps.confirmar(
+      `Voy a poder: leer el remitente, el asunto y la fecha de tu correo de ${cuenta}, solo cuando me lo pidas. No podré: leer el contenido, enviar, borrar, archivar ni cambiar nada. ¿Confirmas?`,
+    );
+    if (!si) {
+      deps.decir('Cancelado: no he guardado nada.');
+      return { conectada: false, motivo: 'cancelada' };
+    }
+    const ficha = deps.registro.crear('gmail', cuenta);
+    try {
+      const conectada = await deps.registro.confirmar(ficha.id, {
+        alcances: ['leer'],
+        token: clave,
+      });
+      deps.decir(`Gmail conectada (solo lectura, solo bajo petición): ${cuenta}.`);
       return { conectada: true, ficha: conectada };
     } catch (e) {
       await deps.registro.revocar(ficha.id).catch(() => undefined);

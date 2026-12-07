@@ -7,7 +7,7 @@ import { log } from '../log.js';
  * corta el mensaje ANTES de registrarlo, de guardarlo en la conversación o de dárselo al modelo.
  * El aviso es texto fijo por tipo: nunca repite el mensaje ni parte del token.
  */
-export type TipoToken = 'GitHub' | 'Google' | 'otro';
+export type TipoToken = 'GitHub' | 'Google' | 'Gmail' | 'otro';
 
 const PATRONES: ReadonlyArray<readonly [RegExp, TipoToken]> = [
   [/(?:^|[^A-Za-z0-9_])github_pat_[A-Za-z0-9_]{20,}/, 'GitHub'],
@@ -19,6 +19,16 @@ const PATRONES: ReadonlyArray<readonly [RegExp, TipoToken]> = [
   [/(?:^|[^A-Za-z0-9])xox[baprs]-[A-Za-z0-9-]{10,}/, 'otro'],
   [/(?:^|[^A-Za-z0-9])AKIA[0-9A-Z]{16}/, 'otro'],
   [/-----BEGIN [A-Z ]*PRIVATE KEY-----/, 'otro'],
+  // Contraseña de aplicación de Google: 16 letras sin prefijo. Solo se reconoce junto a su nombre;
+  // una forma suelta («abcd efgh ijkl mnop») es igual que cuatro palabras de cuatro letras.
+  [
+    /(?:contrase(?:ñ|n)a|clave|password)\s+de\s+(?:aplicaci(?:ó|o)n|app)(?:\s*[:=]\s*|\s+(?:es|is)\s+|\s+["'«]\s*)[a-z]{4}(?: ?[a-z]{4}){3}(?![a-z])/i,
+    'Gmail',
+  ],
+  [
+    /(?:contrase(?:ñ|n)a|clave|password)\s+de\s+(?:aplicaci(?:ó|o)n|app)\s+[a-z]{16}(?![a-z])/i,
+    'Gmail',
+  ],
 ];
 
 /** El tipo de token que parece haber en el texto, o null. Solo mira los primeros 20 000 caracteres. */
@@ -29,17 +39,26 @@ export function detectarTokenPegado(texto: string): TipoToken | null {
 }
 
 export function avisoTokenPegado(tipo: TipoToken): string {
-  const que = tipo === 'otro' ? 'una clave o un token' : `un token de ${tipo}`;
+  const que =
+    tipo === 'otro'
+      ? 'una clave o un token'
+      : tipo === 'Gmail'
+        ? 'una contraseña de aplicación de Google'
+        : `un token de ${tipo}`;
   const dondeRevocar =
     tipo === 'GitHub'
       ? 'En GitHub: Ajustes > Developer settings > Personal access tokens, bórralo y crea otro.'
-      : tipo === 'Google'
-        ? 'En tu cuenta de Google: Seguridad > Accesos de terceros, quita el acceso y vuelve a conectarlo.'
-        : 'Revócalo en la web de donde lo sacaste y crea otro.';
+      : tipo === 'Gmail'
+        ? 'En tu cuenta de Google: Seguridad > Contraseñas de aplicaciones, bórrala y crea otra.'
+        : tipo === 'Google'
+          ? 'En tu cuenta de Google: Seguridad > Accesos de terceros, quita el acceso y vuelve a conectarlo.'
+          : 'Revócalo en la web de donde lo sacaste y crea otro.';
   return [
     `Ese mensaje lleva ${que}. No lo he leído ni guardado, y he intentado borrarlo del chat (comprueba que ya no está; si sigue, bórralo tú).`,
     `Como pasó por el chat, dalo por filtrado: ${dondeRevocar}`,
-    'Para conectar una cuenta sin pegar nada aquí, en el PC: pa conexiones conectar github dueño/repo',
+    tipo === 'Gmail'
+      ? 'Para conectar Gmail sin pegar nada aquí, en el PC: pa conexiones conectar gmail tu@gmail.com'
+      : 'Para conectar una cuenta sin pegar nada aquí, en el PC: pa conexiones conectar github dueño/repo',
   ].join('\n');
 }
 

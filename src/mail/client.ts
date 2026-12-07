@@ -224,6 +224,8 @@ export async function searchMail(
   query: MailSearchQuery,
   limit = 20,
   deadlineMs?: number,
+  /** true: solo sobre, flags y fecha; el cuerpo ni se pide al servidor (`text` queda vacío). */
+  soloCabeceras = false,
 ): Promise<MailMessage[]> {
   return withImap(
     account,
@@ -245,7 +247,9 @@ export async function searchMail(
         if (found.length >= wanted) break;
         const raw = await client.fetchOne(
           String(uid),
-          { uid: true, envelope: true, source: true, flags: true },
+          soloCabeceras
+            ? { uid: true, envelope: true, flags: true }
+            : { uid: true, envelope: true, source: true, flags: true },
           { uid: true },
         );
         if (!raw) continue;
