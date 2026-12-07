@@ -272,6 +272,7 @@ En Telegram: `/estado` (salud de Asistenta), `/recordatorios` (lista y borra sin
 | `PA_SEMANTIC_RECALL` | `0` apaga la parte semántica del recall de memoria (el recall léxico sigue funcionando) |
 | `PA_MEMORY_TEMAS` | `0` vuelve a un fichero de memoria por chat en vez de notas por tema (los temas ya escritos no se tocan) |
 | `PA_STATE_DIR` | Otra carpeta para tus datos (por defecto, en tu perfil de usuario) |
+| `PA_DAILY_BUDGET_EUR` y `PA_BUDGET_MODO` | Tope diario de gasto en euros; con `PA_BUDGET_MODO=frenar` pasa los turnos nuevos al modelo barato y pausa el trabajo de fondo al superar el tope ([detalles](docs/consumo.md)) |
 
 Todas las opciones, comentadas, están en [`.env.example`](.env.example). Más detalle en [Configuración sin secretos](#configuración-sin-secretos).
 

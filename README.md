@@ -272,6 +272,7 @@ On Telegram: `/estado` (Asistenta's health), `/recordatorios` (list and delete r
 | `PA_SEMANTIC_RECALL` | `0` turns off the semantic part of memory recall (lexical recall keeps working) |
 | `PA_MEMORY_TEMAS` | `0` goes back to one memory file per chat instead of notes by topic (already-written topics are untouched) |
 | `PA_STATE_DIR` | Another folder for your data (by default, in your user profile) |
+| `PA_DAILY_BUDGET_EUR` and `PA_BUDGET_MODO` | Daily spending cap in euros; with `PA_BUDGET_MODO=frenar` it switches new turns to the cheap model and pauses background work once the cap is passed ([details](docs/consumo.md)) |
 
 Every option, commented, is in [`.env.example`](.env.example). More in [Configuration without secrets](#configuration-without-secrets).
 
