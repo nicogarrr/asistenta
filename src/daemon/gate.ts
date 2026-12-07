@@ -42,6 +42,11 @@ function secretsFilePath(): string {
   return isAbsolute(file) || /^[a-z]:[\\/]/i.test(file) ? file : resolve(file);
 }
 
+/** El fichero de secretos del vault portátil: las órdenes que lo nombran preguntan siempre. */
+export function secretFilePaths(): string[] {
+  return [secretsFilePath()];
+}
+
 export function secretStatePaths(): string[] {
   // El fichero de secretos del vault portátil puede vivir fuera del estado
   // (PA_SECRETS_FILE): leerlo o escribirlo es lo mismo que leer o plantar el vault.
@@ -176,6 +181,7 @@ export function createDaemonGate(options: DaemonGateOptions): Gate {
     autoApproveReads: (options.ownerChat ?? false) && aprobarSiempreOn(),
     protectedPaths: protectedPaths(),
     secretPaths: secretStatePaths(),
+    secretFiles: secretFilePaths(),
     maxAmountCents: 30_000,
     grantWindowMs: 90_000,
     // The load-bearing line. Without it every "Siempre" dies with the process and an

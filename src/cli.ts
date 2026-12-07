@@ -556,6 +556,7 @@ function delegateTool(
     config,
     protectedPaths: protectedPaths(),
     secretPaths: secretStatePaths(),
+    secretFiles: secretFilePaths(),
     parentTools: () => defaultDelegateParentTools(config),
   });
   return threadTools
@@ -1066,6 +1067,7 @@ import {
   approvalsDbPath,
   createDaemonGate,
   protectedPaths,
+  secretFilePaths,
   secretStatePaths,
 } from './daemon/gate.js';
 import { inspectionThreadKey } from './daemon/inspection-thread.js';
@@ -1641,6 +1643,7 @@ async function chatCommand(control?: ControlStartup): Promise<number> {
     allowActions: ['computer:screenshot', 'computer:move'],
     protectedPaths: protectedPaths(),
     secretPaths: secretStatePaths(),
+    secretFiles: secretFilePaths(),
     maxAmountCents: 30_000,
     // Reads the same standing grants the daemon writes, and nothing more: the console
     // has no scope buttons, so it never records one. They apply here because "always"
@@ -1754,6 +1757,7 @@ async function runCommand(prompt: string): Promise<number> {
     allowActions: ['computer:screenshot', 'computer:move'],
     protectedPaths: protectedPaths(),
     secretPaths: secretStatePaths(),
+    secretFiles: secretFilePaths(),
     maxAmountCents: 30_000,
     // Unattended one-shot run: there is no human at the keyboard, so anything that
     // would need approval is refused rather than guessed at. Screenshot and read

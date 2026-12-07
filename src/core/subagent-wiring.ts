@@ -59,6 +59,7 @@ export const SUBAGENT_DENIED_TOOLS: readonly string[] = Object.freeze([
 export interface ChildGateOptions {
   protectedPaths?: string[];
   secretPaths?: string[];
+  secretFiles?: string[];
 }
 
 /**
@@ -88,6 +89,7 @@ export function createChildGate(options: ChildGateOptions = {}, specialist?: Spe
     deny: [...SUBAGENT_DENIED_TOOLS],
     protectedPaths: options.protectedPaths ?? [],
     secretPaths: options.secretPaths ?? [],
+    secretFiles: options.secretFiles ?? [],
     maxAmountCents: 0,
     grantWindowMs: 0,
   });
@@ -142,6 +144,7 @@ export function createEffectfulChildGate(
     deny: SUBAGENT_DENIED_TOOLS.filter((name) => !own.has(name)),
     protectedPaths: options.protectedPaths ?? [],
     secretPaths: options.secretPaths ?? [],
+    secretFiles: options.secretFiles ?? [],
     maxAmountCents: 0,
     grantWindowMs: 0,
     approver: async (call, reason) => {

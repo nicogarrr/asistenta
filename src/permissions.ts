@@ -145,6 +145,13 @@ export interface GateOptions {
    * to approve. Same resolution semantics as protectedPaths.
    */
   secretPaths?: string[];
+  /**
+   * Ficheros de secretos (el JSON del vault portátil, esté donde esté). Además de que
+   * `read` y `write` los denieguen (secretPaths), cualquier orden que los nombre —ruta,
+   * nombre suelto o `$PA_SECRETS_FILE`/`%PA_SECRETS_FILE%`— pregunta siempre, también con
+   * control total: con un shell, `cat` los imprime sin pasar por `read`.
+   */
+  secretFiles?: string[];
   /** Max spend for a single purchase intent, in cents. */
   maxAmountCents?: number;
   /**
@@ -1050,6 +1057,7 @@ export class Gate {
   readonly #rules: Rule[];
   readonly #protected: string[];
   readonly #secrets: string[];
+  readonly #secretFileNames: string[];
   readonly #maxAmountCents: number;
   readonly #approver: Approver | undefined;
   readonly #fullControl: boolean;
@@ -1110,6 +1118,10 @@ export class Gate {
       : [];
     this.#protected = [...(options.protectedPaths ?? []), ...dbFiles].flatMap(spellingsOf);
     this.#secrets = [...(options.secretPaths ?? []), ...dbFiles].flatMap(spellingsOf);
+    this.#secretFileNames = (options.secretFiles ?? [])
+      .flatMap((f) => [...spellingsOf(f), f.split(/[\\/]/).pop() ?? ''])
+      .map((s) => s.toLowerCase().replace(/\//g, '\\'))
+      .filter((s) => s.length >= 5);
     this.#maxAmountCents = options.maxAmountCents ?? 30_000;
     this.#approver = options.approver;
     this.#fullControl = options.fullControl ?? false;
@@ -1281,7 +1293,7 @@ export class Gate {
         id: 'ask-credential-file',
         verdict: 'ask',
         reason: 'reads a credential store',
-        match: (c) => CREDENTIAL_PATH.test(blobOf(c)),
+        match: (c) => CREDENTIAL_PATH.test(blobOf(c)) || this.#namesSecretFile(blobOf(c)),
       },
       {
         id: 'ask-credential-field',
@@ -1358,6 +1370,12 @@ export class Gate {
     );
   }
 
+  #namesSecretFile(blob: string): boolean {
+    if (this.#secretFileNames.length === 0) return false;
+    const b = blob.toLowerCase().replace(/\//g, '\\');
+    return this.#secretFileNames.some((s) => b.includes(s));
+  }
+
   #isSecret(path: string): boolean {
     if (!path) return false;
     return spellingsOf(path).some(
@@ -1407,7 +1425,9 @@ export class Gate {
       c.tool === 'checkout' ? { ...c, args: { ...c.args, selectors: undefined } } : c,
     );
     return (
-      CREDENTIAL_PATH.test(blob) || (WEB_TOOLS.has(c.tool) && BROWSER_CREDENTIAL.test(fold(blob)))
+      CREDENTIAL_PATH.test(blob) ||
+      this.#namesSecretFile(blob) ||
+      (WEB_TOOLS.has(c.tool) && BROWSER_CREDENTIAL.test(fold(blob)))
     );
   }
 
@@ -3530,7 +3550,7 @@ const PAYMENT_WORD =
  * so reading it through `shell` must ask exactly like reading `id_rsa` does.
  */
 const CREDENTIAL_PATH =
-  /(\.ssh[\\/]|id_rsa|id_ed25519|\.aws[\\/]|credentials(\.json)?|\.netrc|\.npmrc|\.env\b|\.git-credentials|\.gnupg|Kerberos|ticket\.pfx|\.pfx\b|\.p12\b|wallet\.dat|vault\.enc|agent\.db|Login Data|\.kdbx\b|NTUSER\.DAT|\bSAM\b)/i;
+  /(\.ssh[\\/]|id_rsa|id_ed25519|\.aws[\\/]|credentials(\.json)?|\.netrc|\.npmrc|\.env\b|\.git-credentials|\.gnupg|Kerberos|ticket\.pfx|\.pfx\b|\.p12\b|wallet\.dat|vault\.enc|agent\.db|Login Data|\.kdbx\b|secrets\.json|PA_SECRETS_FILE|NTUSER\.DAT|\bSAM\b)/i;
 
 /**
  * Lexical path normalization for comparisons: lowercase, single separator kind,
