@@ -40,6 +40,8 @@ const KNOWN_UNWIRED: Record<string, string> = {
     'pieza 3 del carril de ahorro (escáner de solo lectura): aún sin conectar al daemon, a propósito',
   'src/ahorro/propuesta.ts':
     'pieza 4 del carril de ahorro (redactor de propuestas): aún sin conectar al daemon, a propósito',
+  'src/ahorro/fuente-correo.ts':
+    'pieza A del carril de ahorro (fuente de correo IMAP de solo lectura): aún sin conectar al daemon, a propósito',
   'src/ahorro/extracto.ts':
     'pieza B del carril de ahorro (parser de extractos CSV): aún sin conectar al daemon, a propósito',
   'src/tools/renfe.ts':

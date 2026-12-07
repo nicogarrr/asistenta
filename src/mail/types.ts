@@ -43,6 +43,8 @@ export interface MailSearchQuery {
   q?: string;
   /** Only messages at or after this epoch ms. */
   since?: number;
+  /** Only messages before this epoch ms (IMAP BEFORE: por fecha, el día de `before` no entra). */
+  before?: number;
   unreadOnly?: boolean;
 }
 
