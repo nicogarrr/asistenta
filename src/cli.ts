@@ -10,6 +10,8 @@ import {
   WATCHDOG_USAGE,
 } from './cli-uso.js';
 import { alCaerConexion, entregarAvisosPendientes } from './conexion-caida.js';
+import { RegistroConexiones, vaultTokenStore } from './conexiones/ficha.js';
+import { atenderConexiones, crearBotonConexiones } from './conexiones/panel.js';
 import { doneCheckLine } from './core/hecho.js';
 import { resolveModelCaps } from './core/models.js';
 import { RouteStore, routeAfterTurn, routesOn } from './core/rutas.js';
@@ -9903,6 +9905,22 @@ async function serveCommand(control?: ControlStartup): Promise<number> {
     await say(inbound, helpReply(args, { bold: true }), { quote: true, format: 'marks' });
   };
 
+  /**
+   * /conexiones: cuentas conectadas y su estado, con botones para revocar. Solo el dueño en
+   * privado. Las fichas viven en memoria y aún no hay ningún conector que cree una: hoy el
+   * panel dice que no hay cuentas conectadas y no se conecta ninguna.
+   */
+  const conexiones = new RegistroConexiones({
+    tokens: vaultTokenStore({ vaultGet, vaultSet, vaultDelete }),
+  });
+  const cmdConexiones = async (inbound: Inbound): Promise<void> => {
+    const view = await atenderConexiones({
+      owner: isOwnerDm(inbound, vigilanteOwnerId),
+      registro: conexiones,
+    });
+    await say(inbound, view.text, { quote: true, buttons: view.buttons });
+  };
+
   /** /funciones [área]: lo que sé hacer por áreas; el dueño en privado lo ve todo. */
   const cmdFunciones = async (inbound: Inbound, args: string): Promise<void> => {
     const view = { owner: isOwnerDm(inbound, vigilanteOwnerId) };
@@ -11900,6 +11918,7 @@ async function serveCommand(control?: ControlStartup): Promise<number> {
     { names: ['status'], run: (inbound, args) => cmdStatus(inbound, args) },
     { names: ['start'], run: (inbound) => cmdStart(inbound) },
     { names: ['funciones'], run: (inbound, args) => cmdFunciones(inbound, args) },
+    { names: ['conexiones'], run: (inbound) => cmdConexiones(inbound) },
     {
       names: ['expertos', 'experto', 'apuntes'],
       run: (inbound, args) => cmdExpertos(inbound, args),
@@ -11932,6 +11951,9 @@ async function serveCommand(control?: ControlStartup): Promise<number> {
         ),
       };
     },
+    onConexionesButton: crearBotonConexiones(conexiones, (press) =>
+      isOwnerDm(press, vigilanteOwnerId),
+    ),
     onLocationUpdate: async (u) => {
       if (!isOwnerDm(u, vigilanteOwnerId)) return;
       // Un punto compartido no es «estar ahí»: solo para «guarda esto como…».

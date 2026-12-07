@@ -60,6 +60,10 @@ export const TELEGRAM_COMMANDS = [
     command: 'funciones',
     description: 'Todo lo que sé hacer, por áreas y con ejemplos',
   },
+  {
+    command: 'conexiones',
+    description: 'Cuentas conectadas y botones para revocarlas (solo tú)',
+  },
   // Encargos: investigar, vigilar precios, rutinas.
   {
     command: 'bandeja',

@@ -2,6 +2,7 @@ import { Bot, type Context, GrammyError, HttpError, InlineKeyboard, InputFile } 
 import { UPDATE_CALLBACK_PREFIX } from '../autoupdate-boton.js';
 import { BoundedMap } from '../bounded-map.js';
 import { COMPRA_CALLBACK_PREFIX } from '../compra.js';
+import { CONEXIONES_CALLBACK_PREFIX } from '../conexiones/panel.js';
 import { FUNCIONES_CALLBACK_PREFIX } from '../funciones.js';
 import { log, redact } from '../log.js';
 import { sliceSafe } from '../text.js';
@@ -1282,7 +1283,14 @@ export class TelegramChannel implements ChannelAdapter {
     // Áreas de /funciones: solo cambian el texto del mensaje, nunca tocan
     // aprobaciones. Quién ve qué lo decide el daemon (dueño en privado o no).
     if (data.startsWith(FUNCIONES_CALLBACK_PREFIX)) {
-      await this.#onFuncionesPress(ctx, handlers, data, userId);
+      await this.#onFuncionesPress(ctx, handlers, data, userId, handlers.onFuncionesButton);
+      return;
+    }
+
+    // Panel /conexiones: revocar una cuenta o todas, editando el mismo mensaje; nunca toca
+    // aprobaciones. Que sea el dueño en privado lo decide el daemon (atenderConexiones).
+    if (data.startsWith(CONEXIONES_CALLBACK_PREFIX)) {
+      await this.#onFuncionesPress(ctx, handlers, data, userId, handlers.onConexionesButton);
       return;
     }
 
@@ -1511,7 +1519,7 @@ export class TelegramChannel implements ChannelAdapter {
     handlers: ChannelHandlers,
     data: string,
     userId: number,
-    onPress: ChannelHandlers['onFuncionesButton'] = handlers.onFuncionesButton,
+    onPress: ChannelHandlers['onFuncionesButton'],
   ): Promise<void> {
     await ctx.answerCallbackQuery().catch(() => {});
     const chatId = ctx.callbackQuery?.message?.chat?.id;

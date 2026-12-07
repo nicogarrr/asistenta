@@ -10,10 +10,6 @@ import { describe, expect, it } from 'vitest';
  * conéctalo al daemon/router, o añádelo aquí con una razón honesta.
  */
 const KNOWN_UNWIRED: Record<string, string> = {
-  'src/conexiones/panel.ts':
-    '/conexiones pieza 3 (texto y botones del panel, atiende cx:…): aún sin cablear al adaptador de Telegram ni a cli.ts, a propósito',
-  'src/conexiones/ficha.ts':
-    '/conexiones pieza 1 (fichas, estados, puerta de alcance, TokenStore): aún sin conectar a Telegram, a propósito',
   'src/senuelo/rutas.ts': 'señuelo fase 2, pieza 2: rutas falsas; cuelga de index.ts, sin cablear',
   'src/senuelo/aviso.ts':
     'señuelo fase 2, pieza 4: aviso con interfaz inyectada; sin cablear al daemon',

@@ -1,11 +1,13 @@
 import { describe, expect, it } from 'vitest';
 import { type Ficha, RegistroConexiones, type TokenStore } from '../src/conexiones/ficha.js';
 import {
+  atenderConexiones,
   CB_LISTA,
   CB_REVOCAR,
   CB_REVOCAR_TODO,
   CONEXIONES_CALLBACK_PREFIX,
   pulsarConexiones,
+  SOLO_DUENO,
   vistaConexiones,
 } from '../src/conexiones/panel.js';
 
@@ -425,5 +427,40 @@ describe('P3: reintento de borrado, prefijos literales, alcance y recortes', () 
     await conectar(r2, 'github', 'x', justo);
     expect(vistaConexiones(r2).text).toContain(`solo: ${justo.join(', ')}`);
     expect(justo.join(', ')).toHaveLength(80);
+  });
+});
+
+describe('atenderConexiones (puerta del dueño)', () => {
+  const intocable = new Proxy(
+    {},
+    {
+      get() {
+        throw new Error('el registro no debe tocarse');
+      },
+    },
+  ) as unknown as RegistroConexiones;
+  it('quien no es el dueño recibe el aviso, sin botones, y el registro ni se toca', async () => {
+    for (const data of [undefined, '', CB_REVOCAR_TODO, `${CB_REVOCAR}c1`, 'cx:ls']) {
+      expect(await atenderConexiones({ owner: false, registro: intocable, data })).toEqual({
+        text: SOLO_DUENO,
+        buttons: [],
+      });
+    }
+  });
+  it('el dueño sin datos abre el panel; con datos atiende el botón', async () => {
+    const { reg } = setup();
+    const id = await conectar(reg, 'github', 'a');
+    const abre = await atenderConexiones({ owner: true, registro: reg });
+    expect(abre.text.startsWith('Cuentas conectadas:')).toBe(true);
+    expect((await atenderConexiones({ owner: true, registro: reg, data: '' })).text).toBe(
+      abre.text,
+    );
+    const revoca = await atenderConexiones({
+      owner: true,
+      registro: reg,
+      data: `${CB_REVOCAR}${id}`,
+    });
+    expect(revoca.text).toContain('GitHub: revocada.');
+    expect(reg.ver(id)?.estado).toBe('revocada');
   });
 });
