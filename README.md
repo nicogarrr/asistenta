@@ -142,7 +142,7 @@ Send it a scanned PDF or a photo of a document and it sends it back with selecta
 ### Goals, undo and routines on triggers
 
 - **`/metas`** (your private chat only): your live goals with a progress bar, the next step and the last result, with buttons. Activating or cancelling asks for a second tap, so a stray tap never starts or deletes anything. No model, no cost. Guide (Spanish): [docs/metas.md](docs/metas.md).
-- **`/deshacer`**: before the `write` tool changes a file it keeps the previous content; `/deshacer` restores the last write, `/deshacer turno` all the writes of the last turn and `/deshacer 3` (2 to 30) the most recent ones; `/deshacer lista` shows them. It only covers `write`: whatever runs through the shell is not undoable, and the message says so.
+- **`/deshacer`**: before the `write` tool changes a file it keeps the previous content; `/deshacer` restores the last write, `/deshacer turno` all the writes of the last turn and `/deshacer 3` (1 to 30) the most recent ones; `/deshacer lista` shows them. It only covers `write`: whatever runs through the shell is not undoable, and the message says so.
 - **Routines on a calendar event**: `/disparador evento antes:30 dentista | prepara-salida` runs a saved routine shortly before a matching event. Checked every 5 minutes, without the model; event titles reach the routine as third-party content, never as orders. Guide (Spanish): [docs/disparador-evento.md](docs/disparador-evento.md).
 
 ### MCP servers
@@ -384,7 +384,7 @@ On Linux the new controller requires the state directory to be private (700, cur
 
 It is on by default: it listens on `127.0.0.1:8787` and opens with `pa panel` (or «Abrir panel» on the tray), which loads it already carrying its token. Without `PA_WEB_TOKEN` in `.env`, Asistenta generates a random one the first time and keeps it in its state folder, readable only by your user. `PA_WEB_PORT=0` turns it off and another number changes the port. It only listens on loopback, its APIs require Bearer and it only answers to local names (`127.0.0.1`, `localhost`, `[::1]`): any other Host header gets a 403, which stops DNS rebinding. If you serve the panel through your own proxy (e.g. `tailscale serve`), add its exact name to `PA_WEB_ALLOWED_HOSTS` (comma-separated). Do not publish the token, its initial URL or the browser storage. Do not expose the port to the Internet as if it had user management.
 
-The panel also has a read-only **Activity** view (the agent's tool calls, filterable by tool and by allowed/denied) and a **Memory** view by topic where you can edit or forget each memory. The morning summary lets you curate «Your topics» with 👍/👎 buttons ([docs/resumen-diario.md](docs/resumen-diario.md)).
+The panel also has a read-only **Activity** view (the agent's tool calls, filterable to show only what was blocked) and a **Memory** view by topic where you can edit or forget each memory. The morning summary lets you curate «Your topics» with 👍/👎 buttons ([docs/resumen-diario.md](docs/resumen-diario.md)).
 
 The panel and Telegram see the same pending approvals. The web view does not imply that every tool is configured or that the daemon is supervised.
 
