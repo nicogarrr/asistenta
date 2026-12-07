@@ -160,6 +160,32 @@ describe('herramienta ahorro', () => {
     expect(t).toContain('(+2 más)');
   });
 
+  it('reembolsos: con 6 casos mixtos salen 5 en orden duplicados, bajas, devoluciones', () => {
+    const d = db();
+    markBaseline(d, T0);
+    const h = 3_600_000;
+    const s: Signal[] = [];
+    for (const [i, m] of ['dupa.com', 'dupb.com'].entries()) {
+      const at = T0 + i * DAY;
+      s.push(cargo(`d${i}a`, at, { period: null, merchant: m, cents: 4990 }));
+      s.push(cargo(`d${i}b`, at + 5 * h, { period: null, merchant: m, cents: 4990 }));
+    }
+    for (const [i, m] of ['baja1.com', 'baja2.com'].entries()) {
+      s.push(baja(`x${i}`, T0 + i * DAY, { merchant: m }));
+      s.push(cargo(`y${i}`, T0 + (30 + i) * DAY, { merchant: m }));
+    }
+    s.push(anuncio('v0', T0, { merchant: 'dev1.com' }));
+    s.push(anuncio('v1', T0 + DAY, { merchant: 'dev2.com' }));
+    saveSignals(d, s);
+    const t = ahorroTexto(d, 'reembolsos', NOW);
+    const pos = (m: string) => t.indexOf(`reclamación a ${m}`);
+    const orden = ['dupa.com', 'dupb.com', 'baja1.com', 'baja2.com', 'dev1.com'].map(pos);
+    expect(orden.every((p) => p >= 0)).toBe(true);
+    expect([...orden].sort((a, b) => a - b)).toEqual(orden);
+    expect(pos('dev2.com')).toBe(-1);
+    expect(t).toContain('(+1 más)');
+  });
+
   it('reembolsos sin casos lo dice', async () => {
     const d = db();
     markBaseline(d, T0);
