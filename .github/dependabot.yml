@@ -1,0 +1,23 @@
+# Dependabot: actualizaciones semanales agrupadas.
+# npm cubre las dependencias de package.json / package-lock.json y
+# github-actions las acciones de .github/workflows (checkout, setup-node…).
+version: 2
+updates:
+  - package-ecosystem: "npm"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    groups:
+      dependencias-npm:
+        patterns:
+          - "*"
+    open-pull-requests-limit: 5
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    groups:
+      acciones-github:
+        patterns:
+          - "*"
+    open-pull-requests-limit: 5
