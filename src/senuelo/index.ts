@@ -8,7 +8,9 @@
  *  - apagado salvo PA_SENUELO=1, y solo en loopback salvo que se pida lan de forma explícita.
  */
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
+import { Avisador, type AvisoOpts } from './aviso.js';
 import { buscaCanario, type EventoSenuelo } from './canarios.js';
+import { type EntradaRegistro, Registro } from './registro.js';
 import { respuestaSenuelo } from './rutas.js';
 import {
   clampRetardo,
@@ -39,11 +41,15 @@ export interface SenueloOpts {
   onEvento?: (e: EventoSenuelo) => void | Promise<void>;
   /** Tiempo máximo de una conexión en ms. */
   tiempoMs?: number;
+  /** Aviso a Nico por una interfaz inyectada: como mucho uno por hora. Sin él, solo se registra. */
+  aviso?: AvisoOpts;
 }
 
 export interface SenueloHandle {
   host: string;
   port: number;
+  /** Lo que ha tocado el señuelo (anillo de 200, sin cuerpos). */
+  registro(): EntradaRegistro[];
   close(): Promise<void>;
 }
 
@@ -56,7 +62,11 @@ function headerTexto(v: string | string[] | undefined): string | undefined {
   return Array.isArray(v) ? v.join(' ') : v;
 }
 
-function atender(retardoMs: number, onEvento?: (e: EventoSenuelo) => void | Promise<void>) {
+function atender(
+  retardoMs: number,
+  onEvento: ((e: EventoSenuelo) => void | Promise<void>) | undefined,
+  alVer: (e: EntradaRegistro) => void,
+) {
   return (req: IncomingMessage, res: ServerResponse): void => {
     const metodo = req.method ?? '';
     const ruta = req.url ?? '/';
@@ -64,6 +74,17 @@ function atender(retardoMs: number, onEvento?: (e: EventoSenuelo) => void | Prom
       buscaCanario(req.headers.authorization) ??
       buscaCanario(headerTexto(req.headers['x-api-key'])) ??
       buscaCanario(ruta);
+    try {
+      alVer({
+        tipo: canario ? 'canario' : 'visita',
+        ip: req.socket.remoteAddress ?? '?',
+        ruta,
+        ts: Date.now(),
+        ...(canario ? { canario } : {}),
+      });
+    } catch {
+      // el registro y el aviso nunca cambian la respuesta
+    }
     if (canario && onEvento) {
       try {
         const hecho = onEvento({
@@ -113,9 +134,15 @@ export async function startSenuelo(opts: SenueloOpts): Promise<SenueloHandle | n
       `el señuelo solo escucha en loopback (${LOOPBACK}); ${host} pide la opción lan`,
     );
   }
+  const registro = new Registro();
+  const avisador = opts.aviso ? new Avisador(opts.aviso) : null;
+  const alVer = (e: EntradaRegistro): void => {
+    registro.anota(e);
+    void avisador?.visita(e);
+  };
   const server = createServer(
     { connectionsCheckingInterval: 100 },
-    atender(clampRetardo(opts.retardoMs ?? 0), opts.onEvento),
+    atender(clampRetardo(opts.retardoMs ?? 0), opts.onEvento, alVer),
   );
   const limites = new Limites(opts.limites ?? LIMITES_POR_DEFECTO);
   const tiempoMs = opts.tiempoMs ?? TIEMPO_CONEXION_MS;
@@ -143,6 +170,7 @@ export async function startSenuelo(opts: SenueloOpts): Promise<SenueloHandle | n
   return {
     host,
     port: addr.port,
+    registro: () => registro.entradas(),
     close: () =>
       new Promise<void>((resolve) => {
         server.close(() => resolve());

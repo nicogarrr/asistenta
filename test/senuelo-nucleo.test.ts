@@ -14,6 +14,8 @@ const PERMITIDOS = new Set([
   'node:http',
   'node:crypto',
   './canarios.js',
+  './aviso.js',
+  './registro.js',
   './index.js',
   './rutas.js',
   './tarpit.js',
