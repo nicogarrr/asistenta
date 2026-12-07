@@ -137,4 +137,78 @@ describe('parseExtractoCsv', () => {
     expect(JSON.stringify(r)).not.toContain('NOMINA');
     expect(JSON.stringify(r)).not.toContain('4512');
   });
+
+  it('más de 20.000 filas: se lee hasta el tope y se marca `truncado`', () => {
+    const fila = (n: number) => `05/01/2026;COMERCIO ${'x'.repeat(3)}${n % 7};-1,00;1`;
+    const mk = (n: number) => [HEAD, ...Array.from({ length: n }, (_, k) => fila(k))].join('\n');
+    const justo = parseExtractoCsv(mk(20_000));
+    expect(justo.filas).toBe(20_000);
+    expect(justo.truncado).toBe(false);
+    const pasado = parseExtractoCsv(mk(20_001));
+    expect(pasado.filas).toBe(20_000);
+    expect(pasado.truncado).toBe(true);
+  });
+
+  it('un concepto entre comillas con salto de línea es UNA fila', () => {
+    const csv = [
+      HEAD,
+      '05/01/2026;"NETFLIX\nSUSCRIPCION ""PREMIUM""";-12,99;1',
+      '06/01/2026;SPOTIFY;-9,99;1',
+    ].join('\n');
+    const r = parseExtractoCsv(csv);
+    expect(r.filas).toBe(2);
+    expect(r.signals.map((x) => x.merchant)).toEqual([
+      'extracto:netflix suscripcion',
+      'extracto:spotify',
+    ]);
+  });
+
+  it('un abono negativo es ambiguo: descartado y contado', () => {
+    const csv = ['Fecha;Descripción;Cargo;Abono', '05/01/2026;TIENDA;;-10,00'].join('\n');
+    const r = parseExtractoCsv(csv);
+    expect(r.signals).toEqual([]);
+    expect(r.descartadas.importe).toBe(1);
+  });
+
+  it('divisa GBP (en mayúsculas o minúsculas) se descarta; «eur» en minúsculas entra', () => {
+    const csv = [
+      'Fecha,Descripcion,Importe,Divisa',
+      '2026-01-05,NETFLIX,-12.99,GBP',
+      '2026-01-06,NETFLIX,-12.99,gbp',
+      '2026-01-07,NETFLIX,-12.99,eur',
+    ].join('\n');
+    const r = parseExtractoCsv(csv);
+    expect(r.descartadas.divisa).toBe(2);
+    expect(r.signals).toHaveLength(1);
+  });
+
+  it('filas idénticas son cargos distintos (el índice de fila entra en el id)', () => {
+    const csv = [HEAD, '05/01/2026;NETFLIX;-12,99;1', '05/01/2026;NETFLIX;-12,99;1'].join('\n');
+    const ids = parseExtractoCsv(csv).signals.map((x) => x.msgId);
+    expect(ids).toHaveLength(2);
+    expect(new Set(ids).size).toBe(2);
+  });
+
+  it('el resultado declara el formato de fecha y cuenta las de día <= 12', () => {
+    const csv = [
+      HEAD,
+      '05/01/2026;NETFLIX;-12,99;1',
+      '25/01/2026;NETFLIX;-12,99;1',
+      '2026-01-07;NETFLIX;-12,99;1',
+    ].join('\n');
+    const r = parseExtractoCsv(csv);
+    expect(r.formatoFecha).toBe('dd/mm/aaaa');
+    expect(r.fechasConDiaMenorQue13).toBe(1);
+  });
+
+  it('con el comercio real en el extracto, solo sale el comercio normalizado', () => {
+    const r = parseExtractoCsv(
+      [HEAD, '05/01/2026;COMPRA TARJ. 4512 NETFLIX.COM REF 998877;-12,99;1234,56'].join('\n'),
+    );
+    const out = JSON.stringify(r);
+    expect(out).toContain('extracto:netflix');
+    for (const raw of ['4512', 'COMPRA', '998877', '1234,56', 'concepto']) {
+      expect(out).not.toContain(raw);
+    }
+  });
 });

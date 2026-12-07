@@ -30,6 +30,12 @@ export interface ResultadoExtracto {
   descartadas: { importe: number; fecha: number; divisa: number; sinConcepto: number };
   /** Ingresos y filas a cero: se leen bien, pero no son cargos ni reembolsos. */
   ignoradas: number;
+  /** `true` si había más de `MAX_EXTRACTO_FILAS` filas y las últimas no se leyeron. */
+  truncado: boolean;
+  /** Formato de fecha asumido para «a/b/año»: día/mes (español). El CSV no lo declara. */
+  formatoFecha: 'dd/mm/aaaa';
+  /** Fechas leídas con día <= 12 en formato «a/b/año»: las que serían otra fecha si fuera mes/día. */
+  fechasConDiaMenorQue13: number;
   /** Texto fijo si el CSV no se pudo interpretar. */
   error?: string;
 }
@@ -61,26 +67,39 @@ const NOISE = new Set([
   'a',
 ]);
 
-function splitLine(line: string, delimiter: string): string[] {
-  const out: string[] = [];
+/**
+ * CSV completo respetando comillas: un campo entre comillas puede llevar el delimitador,
+ * comillas dobles escapadas («""») y saltos de línea. Devuelve filas de celdas sin recortar
+ * vacías al final del texto.
+ */
+function parseCsv(text: string, delimiter: string): string[][] {
+  const rows: string[][] = [];
+  let row: string[] = [];
   let cur = '';
   let quoted = false;
-  for (let i = 0; i < line.length; i++) {
-    const ch = line[i] as string;
+  const endRow = () => {
+    row.push(cur.trim());
+    cur = '';
+    if (row.some((c) => c !== '')) rows.push(row);
+    row = [];
+  };
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i] as string;
     if (quoted) {
-      if (ch === '"' && line[i + 1] === '"') {
+      if (ch === '"' && text[i + 1] === '"') {
         cur += '"';
         i++;
       } else if (ch === '"') quoted = false;
       else cur += ch;
     } else if (ch === '"') quoted = true;
     else if (ch === delimiter) {
-      out.push(cur);
+      row.push(cur.trim());
       cur = '';
-    } else cur += ch;
+    } else if (ch === '\n') endRow();
+    else if (ch !== '\r') cur += ch;
   }
-  out.push(cur);
-  return out.map((c) => c.trim());
+  endRow();
+  return rows;
 }
 
 function detectDelimiter(header: string): string {
@@ -137,6 +156,12 @@ export function parseFechaExtracto(raw: string): number | null {
   return at;
 }
 
+/** «a/b/año» con día <= 12: sería otra fecha si el banco usara mes/día. El formato año-mes-día no cuenta. */
+function diaMenorQue13(raw: string): boolean {
+  const m = /^(\d{1,2})[/.-](\d{1,2})[/.-](\d{4}|\d{2})$/.exec(raw.trim());
+  return m !== null && Number(m[1]) <= 12;
+}
+
 /** Comercio estable a partir del concepto libre del banco: sin números, sin ruido de operación. */
 export function comercioDeConcepto(concepto: string): string | null {
   const words = foldAccents(concepto)
@@ -162,16 +187,18 @@ export function parseExtractoCsv(text: string): ResultadoExtracto {
     filas: 0,
     descartadas: { importe: 0, fecha: 0, divisa: 0, sinConcepto: 0 },
     ignoradas: 0,
+    truncado: false,
+    formatoFecha: 'dd/mm/aaaa',
+    fechasConDiaMenorQue13: 0,
     ...(error ? { error } : {}),
   });
   if (text.length > MAX_EXTRACTO_CHARS) return empty('extracto demasiado grande');
-  const lines = text.replace(/^\uFEFF/, '').split(/\r?\n/);
-  const headerAt = lines.findIndex((l) => l.trim() !== '');
-  if (headerAt < 0) return empty('extracto vacío');
-  const delimiter = detectDelimiter(lines[headerAt] as string);
-  const header = splitLine(lines[headerAt] as string, delimiter).map((h) =>
-    foldAccents(h).toLowerCase(),
-  );
+  const clean = text.replace(/^\uFEFF/, '');
+  const firstLine = clean.split(/\r?\n/).find((l) => l.trim() !== '');
+  if (firstLine === undefined) return empty('extracto vacío');
+  const delimiter = detectDelimiter(firstLine);
+  const all = parseCsv(clean, delimiter);
+  const header = (all[0] ?? []).map((h) => foldAccents(h).toLowerCase());
   const iDate = col(header, /^fecha (de )?operacion$/, /^fecha/, /^date/, /^f\. ?operacion/);
   const iText = col(header, /^concepto/, /^descripcion/, /^description/, /^detalle/, /^movimiento/);
   const iAmount = col(header, /^importe/, /^amount/, /^cantidad/);
@@ -182,19 +209,21 @@ export function parseExtractoCsv(text: string): ResultadoExtracto {
     return empty('cabecera no reconocida: hacen falta fecha, concepto e importe (o cargo)');
   }
   const res = empty();
-  const rows = lines.slice(headerAt + 1).filter((l) => l.trim() !== '');
-  for (const line of rows.slice(0, MAX_EXTRACTO_FILAS)) {
+  const data = all.slice(1);
+  res.truncado = data.length > MAX_EXTRACTO_FILAS;
+  for (const cells of data.slice(0, MAX_EXTRACTO_FILAS)) {
     res.filas++;
-    const cells = splitLine(line, delimiter);
     if (iCurrency >= 0 && foldAccents(cells[iCurrency] ?? '').toUpperCase() !== 'EUR') {
       res.descartadas.divisa++;
       continue;
     }
-    const at = parseFechaExtracto(cells[iDate] ?? '');
+    const rawDate = cells[iDate] ?? '';
+    const at = parseFechaExtracto(rawDate);
     if (at === null) {
       res.descartadas.fecha++;
       continue;
     }
+    if (diaMenorQue13(rawDate)) res.fechasConDiaMenorQue13++;
     let signed: number | null;
     if (iAmount >= 0) signed = parseImporteExtracto(cells[iAmount] ?? '');
     else {
@@ -203,8 +232,11 @@ export function parseExtractoCsv(text: string): ResultadoExtracto {
       if (debit !== '') {
         const v = parseImporteExtracto(debit);
         signed = v === null ? null : -Math.abs(v);
-      } else if (credit !== '') signed = parseImporteExtracto(credit);
-      else signed = 0;
+      } else if (credit !== '') {
+        // Un abono negativo es ambiguo (¿cargo mal puesto, o corrección?): no se adivina.
+        const v = parseImporteExtracto(credit);
+        signed = v === null || v < 0 ? null : v;
+      } else signed = 0;
     }
     if (signed === null) {
       res.descartadas.importe++;
@@ -226,6 +258,7 @@ export function parseExtractoCsv(text: string): ResultadoExtracto {
       res.descartadas.sinConcepto++;
       continue;
     }
+    // El índice de fila entra en el id: dos filas idénticas (dos cargos el mismo día) son dos cargos.
     const id = createHash('sha256').update(`${at}|${signed}|${folded}|${res.filas}`).digest('hex');
     res.signals.push({
       kind: isRefund ? 'refund' : 'charge',
