@@ -47,11 +47,63 @@ function safeMerchant(raw: string): string {
   return clean || 'un comercio';
 }
 
-function cleanText(raw: string): string {
+const LINK_MARK = '[enlace quitado]';
+const NAMED_ENTITIES: Record<string, string> = {
+  amp: '&',
+  period: '.',
+  dot: '.',
+  colon: ':',
+  sol: '/',
+  commat: '@',
+  lpar: '(',
+  rpar: ')',
+  lsqb: '[',
+  rsqb: ']',
+  nbsp: ' ',
+};
+
+function decodeEntities(raw: string): string {
   return raw
-    .replace(/https?:\/\/\S*/gi, '')
-    .replace(/\bwww\.\S*/gi, '')
-    .replace(/[\p{Cc}\p{Cf}]/gu, ' ')
+    .replace(/&#x([0-9a-f]{1,6});?/gi, (_, h: string) => safeChar(Number.parseInt(h, 16)))
+    .replace(/&#(\d{1,7});?/g, (_, d: string) => safeChar(Number(d)))
+    .replace(/&([a-z]+);/gi, (m, n: string) => NAMED_ENTITIES[n.toLowerCase()] ?? m);
+}
+
+function safeChar(code: number): string {
+  return code > 0 && code <= 0x10ffff ? String.fromCodePoint(code) : ' ';
+}
+
+/**
+ * El texto sale de un correo externo: no puede traer nada que el chat convierta en un
+ * enlace o en una ruta de cancelación (esquemas, emails, dominios con o sin ruta, IPs),
+ * ni con mayúsculas, espacios, corchetes, entidades o caracteres invisibles.
+ */
+function stripLinks(raw: string): string {
+  let t = decodeEntities(raw)
+    .normalize('NFKC')
+    .replace(/\p{Cf}/gu, '')
+    .replace(/\p{Cc}/gu, ' ')
+    .replace(/\[\s*(?:\.|dot)\s*\]|\(\s*(?:\.|dot)\s*\)|\{\s*(?:\.|dot)\s*\}/gi, '.');
+  const label = '[\\p{L}\\p{N}](?:[\\p{L}\\p{N}-]*[\\p{L}\\p{N}])?';
+  const patterns = [
+    // cualquier esquema: xxx://..., mailto:..., javascript:..., tel:...
+    /\b[a-z][a-z0-9+.-]*:\/\/\S*/giu,
+    /\b[a-z][a-z0-9+.-]*:(?![\s\d])\S*/giu,
+    /\S+@\S+/gu,
+    /\b\d{1,3}(?:\.\d{1,3}){3}(?:\/\S*)?/gu,
+    // dominio con TLD de letras (admite «evil . example»), con o sin ruta
+    new RegExp(
+      `(?<![\\p{L}\\p{N}@.-])${label}(?:(?: \\. |\\.)${label})*(?: \\. |\\.)\\p{L}{2,}(?![\\p{L}\\p{N}])(?:\\/\\S*)?`,
+      'giu',
+    ),
+    /\bwww\.\S*/giu,
+  ];
+  for (const re of patterns) t = t.replace(re, ` ${LINK_MARK} `);
+  return t;
+}
+
+function cleanText(raw: string): string {
+  return stripLinks(raw)
     .replace(/[<>]/g, '')
     .replace(/\s+/g, ' ')
     .trim()
