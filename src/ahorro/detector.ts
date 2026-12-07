@@ -14,7 +14,7 @@ import type { MailMessage } from '../mail/types.js';
 import { scanMoney, senderKey } from '../ojo-charges.js';
 import { foldAccents } from '../text.js';
 
-export type SignalKind = 'charge' | 'renewal_notice' | 'trial_end' | 'refund';
+export type SignalKind = 'charge' | 'renewal_notice' | 'trial_end' | 'refund' | 'cancellation';
 export type Period = 'semanal' | 'mensual' | 'anual';
 
 export interface Signal {
@@ -55,6 +55,11 @@ const PERIOD_DAYS: Record<Period, number> = { semanal: 7, mensual: 30, anual: 36
 
 const PROMO_RE = /\b(oferta|descuento|promocion|black friday|cupon|rebajas|sorteo|gana|ahorra)\b/;
 const REFUND_RE = /\b(reembols\w*|devolucion|abono|refund\w*)\b/;
+/** Baja YA hecha, en pasado o participio: «tu suscripción ha sido cancelada», «baja confirmada». */
+const CANCEL_RE =
+  /\b(baja (confirmada|completada|tramitada|realizada)|cancelacion (confirmada|completada|tramitada|realizada)|hemos cancelado tu|tu (suscripcion|membresia|plan|cuenta) (ha sido|se ha) (cancelad[ao]|dad[ao] de baja)|has cancelado tu|your (subscription|membership|plan) (has been|was) cancel+ed|we(?:'ve| have) cancel+ed your|cancellation (is )?confirmed)\b/;
+/** Lo contrario con las mismas palabras: «no hemos cancelado tu suscripción». No es una baja. */
+const NO_CANCEL_RE = /\bno (hemos|has) cancelado tu\b/;
 const TRIAL_RE = /\b(prueba gratuita|periodo de prueba|free trial|trial)\b/;
 const RENEW_RE =
   /\b(se renovara|renovacion automatica|proxima renovacion|renovaremos|will renew|renews|next billing|auto-?renew\w*)\b/;
@@ -143,7 +148,8 @@ export function detectSignal(message: MailMessage): Signal | null {
   // renovación, las pruebas y los reembolsos sí necesitan la palabra o el periodo.
   const neutral = !period && !SUBSCRIPTION_RE.test(folded);
   let kind: SignalKind | null = null;
-  if (REFUND_RE.test(folded)) kind = 'refund';
+  if (CANCEL_RE.test(folded) && !NO_CANCEL_RE.test(folded)) kind = 'cancellation';
+  else if (REFUND_RE.test(folded)) kind = 'refund';
   else if (TRIAL_RE.test(folded)) kind = 'trial_end';
   else if (RENEW_RE.test(folded)) kind = 'renewal_notice';
   else if (CHARGE_RE.test(folded)) kind = 'charge';
