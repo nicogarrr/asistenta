@@ -47,6 +47,8 @@ export interface Ficha {
   conectadaEn: number | null;
   ultimoUso: number | null;
   revocadaEn: number | null;
+  /** true mientras la ficha está revocada pero el borrado del token local no se ha confirmado. */
+  tokenSinBorrar: boolean;
 }
 
 export interface UsoRegistro {
@@ -122,6 +124,7 @@ export class RegistroConexiones {
       conectadaEn: null,
       ultimoUso: null,
       revocadaEn: null,
+      tokenSinBorrar: false,
     };
     claveToken(ficha.id);
     if (this.#fichas.has(ficha.id)) throw new ConexionDenegada('Identificador repetido.');
@@ -183,11 +186,14 @@ export class RegistroConexiones {
       } catch {
         borrado = false;
       }
+      f.tokenSinBorrar = !borrado;
       return { id, tokenBorrado: borrado, proveedor: 'ya_revocada' };
     }
     f.estado = 'revocada';
     f.alcances = [];
     f.recursos = [];
+    // Hasta confirmar el borrado se da por sin borrar: si algo falla antes, el panel ofrece reintentar.
+    f.tokenSinBorrar = true;
     f.revocadaEn = this.#now();
     let token: string | undefined;
     try {
@@ -201,6 +207,7 @@ export class RegistroConexiones {
     } catch {
       tokenBorrado = false;
     }
+    f.tokenSinBorrar = !tokenBorrado;
     if (token === undefined || token === '') return { id, tokenBorrado, proveedor: 'sin_token' };
     if (!this.#revocarEnProveedor) return { id, tokenBorrado, proveedor: 'no_aplica' };
     try {
