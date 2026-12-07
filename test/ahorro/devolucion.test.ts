@@ -92,6 +92,19 @@ describe('detectSignal: devolución anunciada o hecha', () => {
     });
   }
 
+  it('sin importe legible, anunciada es false y hecha es true (no queda desconocida)', () => {
+    const anunciada = detectSignal(
+      mail('Te devolveremos el importe de tu suscripción mensual en unos días.'),
+    );
+    expect(anunciada?.kind).toBe('refund');
+    expect(anunciada?.cents).toBeNull();
+    expect(anunciada?.refundDone).toBe(false);
+    const hecha = detectSignal(mail('Hemos abonado el importe de tu suscripción mensual.'));
+    expect(hecha?.kind).toBe('refund');
+    expect(hecha?.cents).toBeNull();
+    expect(hecha?.refundDone).toBe(true);
+  });
+
   it('un «no» lejano no niega un abono hecho', () => {
     const s = detectSignal(
       mail(
