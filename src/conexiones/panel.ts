@@ -83,8 +83,11 @@ export function vistaConexiones(registro: RegistroConexiones, aviso?: string): V
 
 function resumen(r: ResultadoRevocacion, f: Ficha | undefined): string {
   const nombre = f ? NOMBRE[f.conector] : 'La cuenta';
-  if (r.proveedor === 'ya_revocada') return `${nombre} ya estaba revocada.`;
-  const partes = [`${nombre}: revocada. Ya no puedo leerla ni usarla.`];
+  const partes = [
+    r.proveedor === 'ya_revocada'
+      ? `${nombre} ya estaba revocada.`
+      : `${nombre}: revocada. Ya no puedo leerla ni usarla.`,
+  ];
   if (!r.tokenBorrado) {
     partes.push('Ojo: no he podido borrar la clave guardada; no se usará, pero revísala.');
   }
@@ -100,7 +103,9 @@ function resumen(r: ResultadoRevocacion, f: Ficha | undefined): string {
 export async function pulsarConexiones(registro: RegistroConexiones, data: string): Promise<Vista> {
   if (data === CB_REVOCAR_TODO) {
     const antes = new Map(registro.listar().map((f) => [f.id, f]));
-    const hechas = (await registro.revocarTodo()).filter((r) => r.proveedor !== 'ya_revocada');
+    const hechas = (await registro.revocarTodo()).filter(
+      (r) => r.proveedor !== 'ya_revocada' || !r.tokenBorrado,
+    );
     const aviso =
       hechas.length === 0
         ? 'No había nada que revocar.'

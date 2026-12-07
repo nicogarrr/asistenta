@@ -254,6 +254,37 @@ describe('pulsarConexiones', () => {
   });
 });
 
+describe('revocada antes con el vault roto', () => {
+  it('pulsar de nuevo reintenta el borrado y dice el estado real', async () => {
+    let falla = true;
+    const mapa = new Map<string, string>();
+    const reg = new RegistroConexiones({
+      tokens: {
+        get: async (k) => mapa.get(k),
+        set: async (k, v) => {
+          mapa.set(k, v);
+        },
+        delete: async (k) => {
+          if (falla) throw new Error('x');
+          return mapa.delete(k);
+        },
+      },
+      newId: () => 'c1',
+    });
+    await reg.confirmar(reg.crear('github', 'a').id, { alcances: ['leer'], token: TOKEN });
+    await pulsarConexiones(reg, `${CB_REVOCAR}c1`);
+    const otra = await pulsarConexiones(reg, `${CB_REVOCAR}c1`);
+    expect(otra.text).toContain('GitHub ya estaba revocada.');
+    expect(otra.text).toContain('no he podido borrar la clave guardada');
+    const todo = await pulsarConexiones(reg, CB_REVOCAR_TODO);
+    expect(todo.text).toContain('no he podido borrar la clave guardada');
+    falla = false;
+    const ok = await pulsarConexiones(reg, CB_REVOCAR_TODO);
+    expect(ok.text.startsWith('No había nada que revocar.')).toBe(true);
+    expect(mapa.size).toBe(0);
+  });
+});
+
 describe('con un registro que devuelve casos que la API no produce hoy', () => {
   const ficha = (alcances: Ficha['alcances']): Ficha => ({
     id: 'z1',
