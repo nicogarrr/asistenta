@@ -84,6 +84,13 @@ describe('cazarCargosDuplicados', () => {
     }
   });
 
+  it('un abono en el mismo instante que el segundo cargo lo atiende (at >= cargo)', () => {
+    const base = [cargo('a', T0), cargo('b', T0 + 2 * H)];
+    const abono: Signal = { ...cargo('r', T0 + 2 * H), kind: 'refund' };
+    expect(cazarCargosDuplicados([...base, abono])).toHaveLength(0);
+    expect(cazarCargosDuplicados([...base, { ...abono, at: T0 + 2 * H - 1 }])).toHaveLength(1);
+  });
+
   it('un abono de otro importe, de otro comercio o anterior al segundo cargo no lo atiende', () => {
     const base = [cargo('a', T0), cargo('b', T0 + 2 * H)];
     const abono = (o: Partial<Signal>): Signal => ({
@@ -110,6 +117,39 @@ describe('redactarReclamacion', () => {
     expect(t).toMatch(/Destinatario: sin elegir/);
     expect(t).toMatch(/no se envía nada sin que Nico apruebe/i);
     expect(t).toMatch(/inferido del correo/i);
+  });
+
+  it('fechas en días distintos: «el 10/06/2026 y el 11/06/2026», original primero', () => {
+    const c = cazarCargosDuplicados([cargo('a', T0), cargo('b', T0 + 24 * H)])[0];
+    if (!c) throw new Error('sin caso');
+    const x = redactarReclamacion(c);
+    expect(x).toContain('el 10/06/2026 y el 11/06/2026,');
+    expect(x).not.toContain('el 11/06/2026 y el 10/06/2026');
+  });
+
+  it('el importe aparece en el asunto, en los dos cobros y en la petición de devolución, y solo ese', () => {
+    expect(t.split('49,90 €')).toHaveLength(4);
+    expect(t).toContain('Asunto: Cargo duplicado de 49,90 €');
+    expect(t).toContain('me devuelvan los 49,90 € del segundo cobro');
+    expect(t).not.toMatch(/\d+,\d\d €(?<!49,90 €)/);
+  });
+
+  it('texto completo del borrador', () => {
+    expect(t).toBe(
+      [
+        '✉️ BORRADOR (no enviado) · reclamación a tienda.com',
+        'Destinatario: sin elegir. Hay que indicar la dirección de soporte del comercio; no la adivino.',
+        '',
+        'Asunto: Cargo duplicado de 49,90 €',
+        '',
+        'Hola:',
+        'Veo en mi correo dos cobros iguales de 49,90 €, el 10/06/2026 y el 10/06/2026, con el mismo concepto. Creo que el segundo es un cargo duplicado.',
+        'Os pido que lo revisen y, si es así, me devuelvan los 49,90 € del segundo cobro por el mismo medio de pago.',
+        'Gracias.',
+        '',
+        'Inferido del correo, no de mi banco. No se envía nada sin que Nico apruebe el texto exacto y el destinatario.',
+      ].join('\n'),
+    );
   });
 
   it('no inventa datos: sin direcciones, enlaces ni número de pedido', () => {
