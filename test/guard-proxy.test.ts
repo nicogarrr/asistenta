@@ -9,7 +9,9 @@ function viaProxy(proxy: GuardProxy, absolute: string): Promise<{ status: number
       { host: '127.0.0.1', port: proxy.port, method: 'GET', path: absolute },
       (res) => {
         let body = '';
-        res.on('data', (d) => (body += d));
+        res.on('data', (d) => {
+          body += d;
+        });
         res.on('end', () => ok({ status: res.statusCode ?? 0, body }));
       },
     );

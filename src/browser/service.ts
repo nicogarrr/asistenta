@@ -2760,14 +2760,18 @@ export class BrowserService {
   }
 
   async closeAll(strict = false): Promise<void> {
-    await Promise.all([...this.#sessions.keys()].map((scope) => this.close(scope, strict)));
-    if (this.#guardProxy) {
-      const proxy = this.#guardProxy;
-      this.#guardProxy = null;
-      await (await proxy.catch(() => null))?.close().catch(() => undefined);
+    try {
+      await Promise.all([...this.#sessions.keys()].map((scope) => this.close(scope, strict)));
+    } finally {
+      // El proxy se cierra aunque falle el cierre estricto de una sesion.
+      if (this.#guardProxy) {
+        const proxy = this.#guardProxy;
+        this.#guardProxy = null;
+        await (await proxy.catch(() => null))?.close().catch(() => undefined);
+      }
+      if (this.#reaper) clearInterval(this.#reaper);
+      this.#reaper = null;
     }
-    if (this.#reaper) clearInterval(this.#reaper);
-    this.#reaper = null;
   }
 
   /** Domains approved for a chat, for the turn summary and for tests. */

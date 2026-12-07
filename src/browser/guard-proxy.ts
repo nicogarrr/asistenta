@@ -15,7 +15,13 @@
  */
 
 import { lookup as dnsLookup } from 'node:dns/promises';
-import { createServer, request as httpRequest, type IncomingMessage, type Server } from 'node:http';
+import {
+  type ClientRequest,
+  createServer,
+  request as httpRequest,
+  type IncomingMessage,
+  type Server,
+} from 'node:http';
 import { type AddressInfo, connect, type Socket } from 'node:net';
 import { log } from '../log.js';
 import { isPublicIp } from '../tools/fetch.js';
@@ -60,6 +66,9 @@ export async function startGuardProxy(
 ): Promise<GuardProxy> {
   const resolve = opts.resolve ?? defaultResolver;
   const sockets = new Set<Socket>();
+  // Peticiones HTTP salientes en vuelo: close() las destruye (un destino mudo no las suelta solo).
+  const salientes = new Set<ClientRequest>();
+  let cerrado = false;
   const server: Server = createServer();
 
   server.on('connection', (socket) => {
@@ -92,6 +101,10 @@ export async function startGuardProxy(
         res.writeHead(403).end('destino local o privado');
         return;
       }
+      if (cerrado) {
+        res.destroy();
+        return;
+      }
       const headers = { ...req.headers };
       delete headers['proxy-connection'];
       const out = httpRequest(
@@ -107,6 +120,9 @@ export async function startGuardProxy(
           r.pipe(res);
         },
       );
+      salientes.add(out);
+      out.on('close', () => salientes.delete(out));
+      res.on('close', () => out.destroy());
       out.on('error', () => {
         if (!res.headersSent) res.writeHead(502);
         res.end();
@@ -129,6 +145,10 @@ export async function startGuardProxy(
       if (!ip) {
         log.warn('guard proxy refused CONNECT to a local or private destination', { host });
         clientSocket.end('HTTP/1.1 403 Forbidden\r\n\r\n');
+        return;
+      }
+      if (cerrado) {
+        clientSocket.destroy();
         return;
       }
       const upstream = connect({ host: ip.replace(/^\[(.*)\]$/, '$1'), port }, () => {
@@ -154,6 +174,9 @@ export async function startGuardProxy(
     port,
     close: () =>
       new Promise<void>((ok) => {
+        cerrado = true;
+        for (const o of salientes) o.destroy();
+        salientes.clear();
         for (const s of sockets) s.destroy();
         server.close(() => ok());
       }),

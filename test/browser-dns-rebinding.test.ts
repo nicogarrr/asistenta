@@ -33,10 +33,6 @@ import { BrowserService } from '../src/browser/service.js';
 
 describe('el navegador no cae en DNS rebinding hacia el propio PC', () => {
   const previousSwitch = process.env.PA_BROWSER_GUARD_PROXY;
-  afterAll(() => {
-    if (previousSwitch === undefined) delete process.env.PA_BROWSER_GUARD_PROXY;
-    else process.env.PA_BROWSER_GUARD_PROXY = previousSwitch;
-  });
   const root = mkdtempSync(join(tmpdir(), 'pa-rebind-'));
   let server: Server;
   let port = 0;
@@ -51,6 +47,8 @@ describe('el navegador no cae en DNS rebinding hacia el propio PC', () => {
     port = (server.address() as AddressInfo).port;
   });
   afterAll(async () => {
+    if (previousSwitch === undefined) delete process.env.PA_BROWSER_GUARD_PROXY;
+    else process.env.PA_BROWSER_GUARD_PROXY = previousSwitch;
     server.close();
     rmSync(root, { recursive: true, force: true });
   });
