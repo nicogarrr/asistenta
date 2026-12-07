@@ -120,7 +120,8 @@ describe('escáner de correo (solo lectura)', () => {
     const many = Array.from({ length: 2001 }, (_, i) =>
       rec(0, `Tienda${i} <a@tienda${i}.com>`, '5,00'),
     ).map((m, i) => ({ ...m, at: T0 + i * 1000, text: `${m.text} Plan mensual.` }));
-    const src = source(many);
+    // IMAP suele devolver lo más nuevo primero: el escáner no puede fiarse del orden.
+    const src = source([...many].reverse());
     const r1 = await scanMail(db, src, NOW);
     expect(r1).toMatchObject({ scanned: 2000, hasMore: true, seeded: false });
     expect(baselineAt(db)).toBeNull();
