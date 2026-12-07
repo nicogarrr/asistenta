@@ -14,6 +14,7 @@ import { comandoConexiones } from './conexiones/comando.js';
 import { RegistroConexiones, vaultTokenStore } from './conexiones/ficha.js';
 import { atenderConexiones, CB_HISTORIAL, crearBotonConexiones } from './conexiones/panel.js';
 import { persistenciaEnFichero, persistenciaUsosEnFichero } from './conexiones/persistencia.js';
+import { manejarTokenPegado } from './conexiones/token-pegado.js';
 import { doneCheckLine } from './core/hecho.js';
 import { resolveModelCaps } from './core/models.js';
 import { RouteStore, routeAfterTurn, routesOn } from './core/rutas.js';
@@ -12071,6 +12072,21 @@ async function serveCommand(control?: ControlStartup): Promise<number> {
       }),
     onMessage: async (inbound) => {
       if (!inbound.authorised) return;
+      // Un token pegado en el chat (C2b): se borra, se avisa con texto fijo y NO sigue: ni logs,
+      // ni historial, ni disparadores, ni modelo. Va el primero, antes de tocar el texto.
+      if (
+        await manejarTokenPegado({
+          texto: inbound.text,
+          borrar: async () => {
+            if (inbound.channel === 'telegram' && inbound.messageId)
+              await telegram.deleteMessage(inbound.chatId, inbound.messageId);
+          },
+          avisar: async (t) => {
+            await say(inbound, t, { quote: false });
+          },
+        })
+      )
+        return;
       // En un grupo la mención llega en el texto («@asistenta_bot deja de vigilar»): fuera,
       // o ningún atajo sin modelo la reconocía (bugs-36). Ver sinMencionDelBot.
       if (inbound.isGroup) inbound.text = sinMencionDelBot(inbound.text);

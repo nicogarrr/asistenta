@@ -190,6 +190,8 @@ describe('C4: historial de usos', () => {
   it('motivo: 120 exactos se conservan, 121 se cortan a 120; control, bidi y espacios múltiples limpios', () => {
     const motivo = (m: string) =>
       usoValido({ at: 1, ficha: 'c1', accion: 'leer', recurso: null, motivo: m, ok: true })?.motivo;
+    expect(motivo(' x ')).toBe('x');
+    expect(motivo('\n\u200b x \t')).toBe('x');
     expect(motivo('x'.repeat(120))).toBe('x'.repeat(120));
     expect(motivo('x'.repeat(121))).toBe('x'.repeat(120));
     expect(motivo('a\u007fb\u200bc\u2028d\u2069e   f')).toBe('a b c d e f');
