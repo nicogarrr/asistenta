@@ -32,6 +32,11 @@ vi.mock('playwright', async (importOriginal) => {
 import { BrowserService } from '../src/browser/service.js';
 
 describe('el navegador no cae en DNS rebinding hacia el propio PC', () => {
+  const previousSwitch = process.env.PA_BROWSER_GUARD_PROXY;
+  afterAll(() => {
+    if (previousSwitch === undefined) delete process.env.PA_BROWSER_GUARD_PROXY;
+    else process.env.PA_BROWSER_GUARD_PROXY = previousSwitch;
+  });
   const root = mkdtempSync(join(tmpdir(), 'pa-rebind-'));
   let server: Server;
   let port = 0;
@@ -50,7 +55,31 @@ describe('el navegador no cae en DNS rebinding hacia el propio PC', () => {
     rmSync(root, { recursive: true, force: true });
   });
 
-  it('un nombre que la guarda ve publico y Chromium resuelve a 127.0.0.1 no llega al servicio local', async () => {
+  it('con el proxy guardian: el nombre se resuelve a 127.0.0.1 en el proxy y NO llega ni la primera peticion', async () => {
+    delete process.env.PA_BROWSER_GUARD_PROXY;
+    hits.length = 0;
+    const service = new BrowserService({
+      policy: { approve: async () => true },
+      profilesDir: join(root, 'profiles-proxy'),
+      guardProxyResolve: async () => ['127.0.0.1'],
+    });
+    let result: unknown;
+    try {
+      result = await service.open('t#2', `http://rebind.example.com:${port}/`);
+    } catch (e) {
+      result = e;
+    } finally {
+      await service.closeAll().catch(() => undefined);
+    }
+    expect(hits).toEqual([]);
+    expect(JSON.stringify(result instanceof Error ? result.message : result)).not.toContain(
+      'PANEL-LOCAL-SECRETO',
+    );
+  }, 60_000);
+
+  it('sin proxy (PA_BROWSER_GUARD_PROXY=0): segunda capa por la IP real de la conexion; un nombre que la guarda ve publico y Chromium resuelve a 127.0.0.1 no llega al servicio local', async () => {
+    process.env.PA_BROWSER_GUARD_PROXY = '0';
+    hits.length = 0;
     const service = new BrowserService({
       policy: { approve: async () => true },
       profilesDir: join(root, 'profiles'),
