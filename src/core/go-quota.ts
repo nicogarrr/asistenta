@@ -5,6 +5,7 @@
  * porcentajes, nunca prompts ni secretos.
  */
 import { endpointKind, providerKeyFor } from '../llm-health.js';
+import { GO_USAGE_URL } from './provider.js';
 
 export interface GoQuotaWindow {
   status: string;
@@ -20,6 +21,9 @@ export interface GoQuota {
 
 /** Caché corta: /uso no debe martillear el endpoint de cuota. */
 export const GO_QUOTA_CACHE_MS = 5 * 60_000;
+
+/** Con la ruta nueva de chat, la cuota se lee en GO_USAGE_URL (`{base}/usage` da 404). */
+const GO_NUEVA = /^https:\/\/opencode\.ai\/inference\/go\/openai\/v1$/;
 
 let cache: { at: number; quota: GoQuota | null } | undefined;
 
@@ -81,10 +85,13 @@ export async function fetchGoQuota(
   if (!key) return null;
   const doFetch = deps.fetchImpl ?? fetch;
   try {
-    const res = await doFetch(`${baseUrl.replace(/\/$/, '')}/usage`, {
-      headers: { Authorization: `Bearer ${key}`, ...(deps.headers ?? {}) },
-      signal: AbortSignal.timeout(8_000),
-    });
+    const res = await doFetch(
+      GO_NUEVA.test(baseUrl) ? GO_USAGE_URL : `${baseUrl.replace(/\/$/, '')}/usage`,
+      {
+        headers: { Authorization: `Bearer ${key}`, ...(deps.headers ?? {}) },
+        signal: AbortSignal.timeout(8_000),
+      },
+    );
     if (!res.ok) throw new Error(`usage ${res.status}`);
     const quota = parseGoQuota(await res.json());
     cache = { at: now(), quota };

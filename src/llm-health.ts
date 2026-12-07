@@ -102,6 +102,8 @@ interface ProbeTarget {
 }
 
 const PROBE_TEXT = 'Di solo: ok';
+/** En Go el razonamiento consume tokens: con pocos, el contenido llega vacío (medido 7-dic-2026). */
+export const GO_PROBE_MAX_TOKENS = 150;
 const OPENROUTER_BASE_URL = 'https://openrouter.ai/api/v1';
 const GEMINI_OPENAI_BASE_URL = 'https://generativelanguage.googleapis.com/v1beta/openai';
 
@@ -121,7 +123,11 @@ function chatCompletionsTarget(
       Authorization: `Bearer ${key}`,
       ...extraHeaders,
     },
-    body: { model, messages: [{ role: 'user', content: PROBE_TEXT }], max_tokens: 8 },
+    body: {
+      model,
+      messages: [{ role: 'user', content: PROBE_TEXT }],
+      max_tokens: isOpenCodeEndpoint(baseUrl) ? GO_PROBE_MAX_TOKENS : 8,
+    },
   };
 }
 

@@ -3,6 +3,7 @@ import { loadConfig, resetConfigForTests } from '../src/config.js';
 import {
   CLIENT_USER_AGENT,
   createProviderHandle,
+  DEFAULT_GO_SESSION,
   goHeaders,
   isOpenCodeEndpoint,
 } from '../src/core/provider.js';
@@ -32,9 +33,42 @@ describe('OpenCode Go client rules', () => {
     // space-bunny-free (medido 2026-10-07), inservible sin balance Zen.
     const c = loadConfig();
     expect(c.provider).toBe('opencode-go');
-    expect(c.baseUrl).toBe('https://opencode.ai/zen/go/v1');
+    expect(c.baseUrl).toBe('https://opencode.ai/inference/go/openai/v1');
     expect(c.model).toBe('deepseek-v4.1-flash');
     expect(isOpenCodeEndpoint(c.baseUrl)).toBe(true);
+  });
+
+  it('la ruta nueva y la antigua de Go son endpoints OpenCode; lo parecido no', () => {
+    for (const u of [
+      'https://opencode.ai/inference/go/openai/v1',
+      'https://opencode.ai/zen/go/v1',
+      'https://opencode.ai/zen/v1',
+    ]) {
+      expect(isOpenCodeEndpoint(u), u).toBe(true);
+    }
+    for (const u of [
+      'https://opencode.ai/inference/go/openai/v1/x',
+      'https://opencode.ai/inference/openai/v1',
+      'http://opencode.ai/inference/go/openai/v1',
+      'https://opencode.ai.evil.example/inference/go/openai/v1',
+    ]) {
+      expect(isOpenCodeEndpoint(u), u).toBe(false);
+    }
+  });
+
+  it('el preset por defecto llega al modelo con la ruta nueva, el id y las cabeceras de Go', async () => {
+    const h = await createProviderHandle(loadConfig());
+    expect(h.model.baseUrl).toBe('https://opencode.ai/inference/go/openai/v1');
+    expect(h.model.id).toBe('deepseek-v4.1-flash');
+    expect(h.modelFor('pa-n').headers?.['x-opencode-session']).toBe('pa-n');
+    expect(h.modelFor('pa-n').headers?.['User-Agent']).toBe(CLIENT_USER_AGENT);
+  });
+
+  it('un PA_BASE_URL antiguo (/zen/go/v1) sigue mandando por la ruta que fija el .env', async () => {
+    process.env.PA_BASE_URL = 'https://opencode.ai/zen/go/v1';
+    resetConfigForTests();
+    const h = await createProviderHandle(loadConfig());
+    expect(h.model.baseUrl).toBe('https://opencode.ai/zen/go/v1');
   });
 
   it('sends an own user agent and the session id', () => {
@@ -42,7 +76,14 @@ describe('OpenCode Go client rules', () => {
       'User-Agent': CLIENT_USER_AGENT,
       'x-opencode-session': 'pa-x',
     });
-    expect(goHeaders(undefined)).toEqual({ 'User-Agent': CLIENT_USER_AGENT });
+    // Sin sesión también va una (la ruta nueva responde 400 MissingSessionID sin ella).
+    for (const vacio of [undefined, '']) {
+      expect(goHeaders(vacio)).toEqual({
+        'User-Agent': CLIENT_USER_AGENT,
+        'x-opencode-session': DEFAULT_GO_SESSION,
+      });
+    }
+    expect(DEFAULT_GO_SESSION).toBe('pa-default');
   });
 
   it('modelFor adds the client headers on Zen and on Go, none elsewhere', async () => {

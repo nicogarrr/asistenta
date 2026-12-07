@@ -24,6 +24,23 @@ describe('aplicarClaveGo', () => {
     expect(r.mensaje).toContain('OpenCode');
   });
 
+  it('valida contra /usage de Go (200 con clave, 401 sin ella), con la clave en la cabecera', async () => {
+    const vistos: { url: string; auth: string | undefined }[] = [];
+    await aplicarClaveGo('  clave-buena-1234567890  ', {
+      setKey: async () => {},
+      fetchFn: ((url: string, init?: RequestInit) => {
+        vistos.push({
+          url: String(url),
+          auth: (init?.headers as Record<string, string> | undefined)?.Authorization,
+        });
+        return Promise.resolve(new Response('{}'));
+      }) as unknown as typeof fetch,
+    });
+    expect(vistos).toEqual([
+      { url: 'https://opencode.ai/inference/go/v1/usage', auth: 'Bearer clave-buena-1234567890' },
+    ]);
+  });
+
   it('guarda una clave que Go acepta, sin devolverla', async () => {
     let guardada: string | null = null;
     const r = await aplicarClaveGo('  clave-buena-1234567890  ', {

@@ -52,7 +52,7 @@ describe('PA_PROVIDER_PRESET', () => {
     expect(config.providerPreset).toBe('opencode');
     expect(config.provider).toBe('opencode-go');
     expect(config.model).toBe('deepseek-v4.1-flash');
-    expect(config.baseUrl).toBe('https://opencode.ai/zen/go/v1');
+    expect(config.baseUrl).toBe('https://opencode.ai/inference/go/openai/v1');
   });
 
   it('preset openrouter conmuta los tres defaults', async () => {

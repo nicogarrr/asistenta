@@ -223,6 +223,8 @@ export function loadConfig(): Config {
   // normal, el de open code y no local»). Medido 2026-11-02: deepseek-v4.1-flash
   // responde en /zen/go/v1 con coste 0 (billing_source=go); /zen/v1 exige
   // balance Zen («Insufficient account funds») y Nico no tiene.
+  // Ruta nueva de Go (docs de OpenCode, 7-dic-2026): /inference/go/openai/v1; la antigua
+  // /zen/go/v1 sigue aceptada por isOpenCodeEndpoint si un .env la fija.
   // 'openrouter' conmuta todos los defaults a OpenRouter
   // (PA_PROVIDER/PA_MODEL/PA_BASE_URL siguen pudiendo anular cada valor por
   // encima del preset elegido).
@@ -254,7 +256,7 @@ export function loadConfig(): Config {
         : {
             provider: 'opencode-go',
             model: 'deepseek-v4.1-flash',
-            baseUrl: 'https://opencode.ai/zen/go/v1',
+            baseUrl: 'https://opencode.ai/inference/go/openai/v1',
             variant: undefined as string | undefined,
           };
   cached = {

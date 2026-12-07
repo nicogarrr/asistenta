@@ -2,6 +2,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
+import { GO_USAGE_URL } from '../src/core/provider.js';
 
 /**
  * Inspector /uso: composición del contexto por turno y cuota OpenCode Go.
@@ -275,5 +276,27 @@ describe('últimos turnos (/uso turnos)', () => {
 
   it('formatTurnList sin registros lo dice claro', () => {
     expect(formatTurnList([])).toBe('Aún no hay turnos registrados.');
+  });
+
+  it('con la ruta nueva de Go lee la cuota en GO_USAGE_URL; con otras bases, en su /usage', async () => {
+    const urls: string[] = [];
+    const fetchImpl = (async (u: string) => {
+      urls.push(String(u));
+      return new Response(JSON.stringify(okBody));
+    }) as never;
+    for (const base of [
+      'https://opencode.ai/inference/go/openai/v1',
+      'https://opencode.ai/zen/go/v1',
+      'https://opencode.ai/zen/v1',
+    ]) {
+      resetGoQuotaCache();
+      await fetchGoQuota(base, { fetchImpl, getKey: async () => 'k' });
+    }
+    expect(GO_USAGE_URL).toBe('https://opencode.ai/inference/go/v1/usage');
+    expect(urls).toEqual([
+      'https://opencode.ai/inference/go/v1/usage',
+      'https://opencode.ai/zen/go/v1/usage',
+      'https://opencode.ai/zen/v1/usage',
+    ]);
   });
 });

@@ -7,6 +7,7 @@
  * La clave nunca se escribe en logs ni se devuelve al panel.
  */
 import { readFileSync, writeFileSync } from 'node:fs';
+import { GO_USAGE_URL } from './core/provider.js';
 import { envFileText } from './env-text.js';
 import { dotEnvFiles } from './envfile.js';
 
@@ -65,7 +66,8 @@ function retirarClaveEnv(deps: AplicarClaveDeps): string {
 
 export type AplicarClaveResult = { ok: boolean; mensaje: string };
 
-const GO_MODELS_URL = 'https://opencode.ai/zen/go/v1/models';
+// /models responde 200 sin clave en la ruta nueva; /usage da 200 con clave válida y 401 sin ella.
+const GO_MODELS_URL = GO_USAGE_URL;
 
 export async function aplicarClaveGo(
   clave: string,
