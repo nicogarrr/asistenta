@@ -57,6 +57,47 @@ const deps = (b: ReturnType<typeof buzon>, over: object = {}) => ({
 });
 
 describe('imapMailSource', () => {
+  it('fija las constantes: 400 días de siembra, ventanas de 30 días y tope de lectura 2001', () => {
+    expect(HISTORIAL_DIAS).toBe(400);
+    expect(VENTANA_DIAS).toBe(30);
+    expect(TOPE_VENTANA).toBe(2001);
+    expect(TOPE_VENTANA).toBe(MAX_SCAN_MESSAGES + 1);
+  });
+
+  it('pasa al buzón exactamente since = inicio - 1 día y before = fin de ventana + 1 día, con tope 2001', async () => {
+    const since = NOW - 5 * DAY;
+    const b = buzon([]);
+    await imapMailSource(deps(b)).fetchSince(since);
+    expect(b.queries).toHaveLength(1);
+    expect(b.queries[0]?.q).toEqual({ since: since - DAY, before: NOW + 1 + DAY });
+    expect(b.queries[0]?.limit).toBe(2001);
+  });
+
+  it('con since justo igual a ahora sigue leyendo una ventana (el correo de este mismo instante)', async () => {
+    const b = buzon([msg('ahora', NOW)]);
+    const out = await imapMailSource(deps(b)).fetchSince(NOW);
+    expect(b.queries).toHaveLength(1);
+    expect(out.map((m) => m.id)).toEqual(['ahora']);
+  });
+
+  it('con más de una ventana, cada una pide su margen de un día a cada lado', async () => {
+    const since = NOW - 45 * DAY;
+    const b = buzon([]);
+    await imapMailSource(deps(b)).fetchSince(since);
+    expect(b.queries.map((x) => x.q)).toEqual([
+      { since: since - DAY, before: since + 30 * DAY + DAY },
+      { since: since + 30 * DAY - DAY, before: NOW + 1 + DAY },
+    ]);
+  });
+
+  it('el margen deja entrar un correo del día anterior que el servidor devuelve por fecha, y se descarta por instante', async () => {
+    const since = NOW - 5 * DAY;
+    const b = buzon([msg('limite', since - DAY), msg('dentro', since)]);
+    const out = await imapMailSource(deps(b)).fetchSince(since);
+    expect(b.queries[0]?.q.since).toBe(since - DAY);
+    expect(out.map((m) => m.id)).toEqual(['dentro']);
+  });
+
   it('sin cuenta falla con un error fijo y no lee nada', async () => {
     const b = buzon([]);
     const s = imapMailSource(deps(b, { account: async () => null }));
