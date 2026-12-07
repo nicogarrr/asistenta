@@ -98,7 +98,7 @@ export class RegistroConexiones {
     claveToken(ficha.id);
     if (this.#fichas.has(ficha.id)) throw new ConexionDenegada('Identificador repetido.');
     this.#fichas.set(ficha.id, ficha);
-    return { ...ficha };
+    return this.ver(ficha.id) as Ficha;
   }
 
   ver(id: string): Ficha | undefined {
@@ -158,12 +158,13 @@ export class RegistroConexiones {
     if (f.recursos.length > 0 && (recurso === null || !f.recursos.includes(recurso))) {
       negar('Ese recurso no está entre los elegidos para esta conexión.');
     }
-    if (!this.#dentroDelLimite(f.conector)) negar('Demasiadas lecturas esta hora; espera un poco.');
+    if (!this.#hayCupo(f.conector)) negar('Demasiadas lecturas esta hora; espera un poco.');
     const token = await this.#tokens.get(claveToken(id));
     if (token === undefined || token === '') {
       f.estado = 'caducada';
       return negar('No hay token guardado: hay que reconectar.');
     }
+    this.#gastarCupo(f.conector);
     this.#anotar(f, o.accion, recurso, o.motivo, true);
     try {
       return await fn(token);
@@ -183,16 +184,21 @@ export class RegistroConexiones {
     return f;
   }
 
-  #dentroDelLimite(conector: Conector): boolean {
+  /** Lecturas del conector dentro de la última hora (una a justo 3_600_000 ms ya no cuenta). */
+  #recientes(conector: Conector): number[] {
     const ahora = this.#now();
-    const recientes = (this.#lecturas.get(conector) ?? []).filter((t) => ahora - t < 3_600_000);
-    if (recientes.length >= LECTURAS_POR_HORA) {
-      this.#lecturas.set(conector, recientes);
-      return false;
-    }
-    recientes.push(ahora);
+    return (this.#lecturas.get(conector) ?? []).filter((t) => ahora - t < 3_600_000);
+  }
+
+  #hayCupo(conector: Conector): boolean {
+    return this.#recientes(conector).length < LECTURAS_POR_HORA;
+  }
+
+  /** Solo se gasta cupo cuando la lectura va a salir de verdad (no en denegaciones ni sin token). */
+  #gastarCupo(conector: Conector): void {
+    const recientes = this.#recientes(conector);
+    recientes.push(this.#now());
     this.#lecturas.set(conector, recientes);
-    return true;
   }
 
   #anotar(f: Ficha, accion: Accion, recurso: string | null, motivo: string, ok: boolean): void {

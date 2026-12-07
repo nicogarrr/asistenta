@@ -89,6 +89,20 @@ describe('ficha y estados', () => {
     expect(mapa.size).toBe(0);
     expect(reg.ver(f.id)?.estado).toBe('pendiente');
   });
+  it('crear devuelve una copia: mutarla no altera la ficha interna', () => {
+    const { reg } = setup();
+    const f = reg.crear('github', 'x');
+    f.estado = 'conectada';
+    f.cuenta = 'otro';
+    f.alcances.push('escribir');
+    f.recursos.push('a/b');
+    expect(reg.ver(f.id)).toMatchObject({
+      estado: 'pendiente',
+      cuenta: 'x',
+      alcances: [],
+      recursos: [],
+    });
+  });
   it('ver y listar devuelven copias: mutarlas no cambia la ficha', async () => {
     const { reg, id } = await conectada({ recursos: ['a/b'] });
     const v = reg.ver(id);
@@ -227,6 +241,45 @@ describe('puerta de alcance (conToken)', () => {
     await denegado(reg.conToken(id, uso, async () => 1));
     avanzar(2_000);
     expect(await reg.conToken(id, uso, async () => 9)).toBe(9);
+  });
+  it('literal: 60 lecturas pasan y la 61 se deniega (sin usar la constante)', async () => {
+    const { reg, id } = await conectada();
+    let corridas = 0;
+    for (let i = 0; i < 60; i++) {
+      await reg.conToken(id, uso, async () => {
+        corridas++;
+      });
+    }
+    expect(corridas).toBe(60);
+    await denegado(
+      reg.conToken(id, uso, async () => {
+        corridas++;
+      }),
+    );
+    expect(corridas).toBe(60);
+    expect(LECTURAS_POR_HORA).toBe(60);
+  });
+  it('borde de ventana: a 3_599_999 ms la lectura aún cuenta; a 3_600_000 ya no', async () => {
+    const { reg, id, avanzar } = await conectada();
+    for (let i = 0; i < 60; i++) await reg.conToken(id, uso, async () => i);
+    avanzar(3_599_999);
+    await denegado(reg.conToken(id, uso, async () => 1));
+    avanzar(1);
+    expect(await reg.conToken(id, uso, async () => 2)).toBe(2);
+  });
+  it('un uso denegado por token ausente no gasta cupo del conector', async () => {
+    const { reg, id, mapa } = await conectada();
+    const otra = reg.crear('github', 'otra');
+    await reg.confirmar(otra.id, { alcances: ['leer'], token: 'tok-otra' });
+    mapa.delete(`conexion:${otra.id}:token`);
+    for (let i = 0; i < 5; i++) await denegado(reg.conToken(otra.id, uso, async () => 1));
+    let ok = 0;
+    for (let i = 0; i < 60; i++) {
+      await reg.conToken(id, uso, async () => {
+        ok++;
+      });
+    }
+    expect(ok).toBe(60);
   });
   it('el tope es por conector: otro conector sigue libre', async () => {
     const { reg, id } = await conectada();
