@@ -16,6 +16,10 @@ export function isLanAddress(addr: string | undefined): boolean {
 
 export const AIM_MSG_MAX = 512;
 export const AIM_MAX_FAILURES = 5;
+/** Un bloqueo por IP dura esto desde el primer fallo de la racha; luego se olvida. */
+export const AIM_LOCK_WINDOW_MS = 5 * 60_000;
+/** Tope de IPs recordadas: con la red de casa sobra y no crece sin limite. */
+const AIM_MAX_TRACKED_IPS = 256;
 
 const num = (v: unknown): number | null => (typeof v === 'number' && Number.isFinite(v) ? v : null);
 const triple = (v: unknown): [number, number, number] | null => {
@@ -77,6 +81,8 @@ export interface AimServerOptions {
   token?: string;
   host?: string;
   log?: (line: string) => void;
+  /** Pruebas: reloj inyectable para la caida del bloqueo. */
+  now?: () => number;
 }
 
 export interface AimServer {
@@ -99,17 +105,34 @@ export async function startAimServer(opts: AimServerOptions): Promise<AimServer>
   const log = opts.log ?? (() => {});
   const { cert, key } = makeSelfSignedCert(opts.ips);
   const engine = new AimEngine(opts.sink);
-  let failures = 0;
+  // Fallos por IP (no globales): un dispositivo de la wifi que prueba claves no puede
+  // dejar fuera al movil del dueño. Cada IP cae en bloqueo a los 5 fallos y se perdona a
+  // los 5 min del primero de la racha.
+  const now = opts.now ?? Date.now;
+  const failures = new Map<string, { n: number; since: number }>();
   let active: import('ws').WebSocket | null = null;
 
   const check = (req: IncomingMessage): boolean => {
-    if (failures >= AIM_MAX_FAILURES) return false;
-    if (!isLanAddress(req.socket.remoteAddress)) return false;
+    const ip = req.socket.remoteAddress ?? '';
+    if (!isLanAddress(ip)) return false;
+    const t = now();
+    let rec = failures.get(ip);
+    if (rec && t - rec.since >= AIM_LOCK_WINDOW_MS) {
+      failures.delete(ip);
+      rec = undefined;
+    }
+    if (rec && rec.n >= AIM_MAX_FAILURES) return false;
     const url = new URL(req.url ?? '/', 'https://x');
     const ok = tokenOk(url.searchParams.get('t'), token);
     if (!ok) {
-      failures += 1;
-      log(`Intento con clave incorrecta (${failures}/${AIM_MAX_FAILURES}).`);
+      if (!rec && failures.size >= AIM_MAX_TRACKED_IPS) {
+        const oldest = failures.keys().next().value;
+        if (oldest !== undefined) failures.delete(oldest);
+      }
+      const next = rec ?? { n: 0, since: t };
+      next.n += 1;
+      failures.set(ip, next);
+      log(`Intento con clave incorrecta desde ${ip} (${next.n}/${AIM_MAX_FAILURES}).`);
     }
     return ok;
   };

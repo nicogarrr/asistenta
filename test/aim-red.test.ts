@@ -6,6 +6,7 @@ import { makeSelfSignedCert } from '../src/aim/cert.js';
 import { apuntarCommand, lanIps } from '../src/aim/cli.js';
 import type { AimSink } from '../src/aim/engine.js';
 import {
+  AIM_LOCK_WINDOW_MS,
   AIM_MAX_FAILURES,
   type AimServer,
   isLanAddress,
@@ -149,13 +150,52 @@ describe('servidor HTTPS + WebSocket', () => {
     ws.close();
   });
 
-  it('con la clave mal, rechaza y a los 5 fallos bloquea hasta la buena', async () => {
+  // Sustituye a la decision anterior («a los 5 fallos bloquea hasta la buena», contador
+  // GLOBAL): cualquier dispositivo de la wifi podia dejar fuera tambien al movil del dueño
+  // con 5 intentos, y ese DoS no aportaba seguridad porque la clave es aleatoria. Ahora el
+  // bloqueo duro es por IP y caduca a los 5 minutos.
+  it('con la clave mal, rechaza y a los 5 fallos bloquea ESA IP, incluso con la buena', async () => {
     const { sink } = fakeSink();
     srv = await startAimServer({ sink, ips: ['127.0.0.1'], port: 0, token: 'buena1' });
     for (let i = 0; i < AIM_MAX_FAILURES; i++)
       await expect(open(srv.port, 'mala')).rejects.toThrow();
     await expect(open(srv.port, 'buena1')).rejects.toThrow(/403/);
     expect((await get(srv.port, '/?t=buena1')).status).toBe(403);
+  });
+
+  it('5 fallos desde la IP A no bloquean a la IP B con la clave buena', async () => {
+    const { sink } = fakeSink();
+    srv = await startAimServer({ sink, ips: ['127.0.0.1'], port: 0, token: 'buena1' });
+    for (let i = 0; i < AIM_MAX_FAILURES; i++)
+      await expect(open(srv.port, 'mala')).rejects.toThrow();
+    await expect(open(srv.port, 'buena1')).rejects.toThrow(/403/);
+    const ws = await new Promise<WebSocket>((resolve, reject) => {
+      const w = new WebSocket(`wss://127.0.0.1:${srv.port}/ws?t=buena1`, {
+        rejectUnauthorized: false,
+        localAddress: '127.0.0.2',
+      });
+      w.once('open', () => resolve(w));
+      w.once('error', reject);
+      w.once('unexpected-response', (_r, res) => reject(new Error(`HTTP ${res.statusCode}`)));
+    });
+    ws.close();
+  });
+
+  it('el bloqueo de una IP caduca a los 5 minutos', async () => {
+    const { sink } = fakeSink();
+    let t = 1_000_000;
+    srv = await startAimServer({
+      sink,
+      ips: ['127.0.0.1'],
+      port: 0,
+      token: 'buena1',
+      now: () => t,
+    });
+    for (let i = 0; i < AIM_MAX_FAILURES; i++)
+      await expect(open(srv.port, 'mala')).rejects.toThrow();
+    await expect(open(srv.port, 'buena1')).rejects.toThrow(/403/);
+    t += AIM_LOCK_WINDOW_MS + 1;
+    (await open(srv.port, 'buena1')).close();
   });
 
   it('solo un móvil a la vez y al soltar la conexión suelta el botón', async () => {
