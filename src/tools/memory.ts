@@ -2,6 +2,7 @@ import { resolve, sep } from 'node:path';
 import type { AgentTool, AgentToolResult } from '@earendil-works/pi-agent-core';
 import { lazySchema, Type } from '../core/lazy-schema.js';
 import { log } from '../log.js';
+import { CURATED_MAX_BYTES, type CuratedMemory } from '../memoria-curada.js';
 import { detectMemoryWorthy } from '../memory/nudges.js';
 import {
   enlacesInversos,
@@ -64,6 +65,8 @@ const MemoryParams = lazySchema(() =>
       Type.Literal('suggest_nudge'),
       Type.Literal('history'),
       Type.Literal('enlaces'),
+      Type.Literal('curated'),
+      Type.Literal('save_curated'),
     ]),
     text: Type.Optional(
       Type.String({
@@ -133,6 +136,14 @@ const MemoryParams = lazySchema(() =>
  * passes a store only). Returning a controlled error keeps the model informed
  * and the turn alive; throwing would burn a retry on a configuration gap.
  */
+function noCurated(): AgentToolResult {
+  return {
+    content: [{ type: 'text', text: 'La memoria curada no está disponible en este chat.' }],
+    details: { available: false },
+    isError: true,
+  };
+}
+
 function noSnapshot(): AgentToolResult {
   return {
     content: [
@@ -332,6 +343,8 @@ export function createMemoryTool(
   snapshotOrGetter?: MemorySnapshot | (() => MemorySnapshot | undefined),
   semantic?: Embedder,
   sessions?: SessionStore,
+  /** La memoria curada (MEMORIA-CURADA.md): solo el DM del dueño; sin ella las acciones no existen. */
+  curatedGetter?: () => CuratedMemory | undefined,
 ): AgentTool<ReturnType<typeof MemoryParams>> {
   return {
     name: 'memory',
@@ -367,6 +380,12 @@ export function createMemoryTool(
       '',
       'Corrected entries are history, never current facts: hidden by default, and',
       'include_superseded=true shows them marked and linked to their replacement.',
+      '',
+      'action=curated shows the curated memory (always in the prompt, hard cap ' +
+        `${CURATED_MAX_BYTES} bytes). action=save_curated REPLACES it with text (the whole file,` +
+        ' short, curated): only right after a memory consolidation or when the owner asks for it' +
+        ' ("memoria curada"/"memoria fija"); otherwise it is refused. Existing memory entries' +
+        ' are never touched.',
       '',
       'Credentials, keys and card numbers are refused, not stored.',
     ].join('\n'),
@@ -640,6 +659,45 @@ export function createMemoryTool(
           return {
             content: [{ type: 'text', text: 'Guardado en tu perfil.' }],
             details: { saved: true },
+          };
+        }
+
+        case 'curated': {
+          const curated = curatedGetter?.();
+          if (!curated) return noCurated();
+          const body = curated.load();
+          return {
+            content: [{ type: 'text', text: body || 'La memoria curada está vacía todavía.' }],
+            details: { empty: body.length === 0 },
+          };
+        }
+
+        case 'save_curated': {
+          const curated = curatedGetter?.();
+          if (!curated) return noCurated();
+          const text = String(args.text ?? '');
+          const res = curated.save(text);
+          if (res.ok) {
+            log.info('curated memory saved', { scope, bytes: res.bytes });
+            return {
+              content: [{ type: 'text', text: `Memoria curada guardada (${res.bytes} bytes).` }],
+              details: { saved: true, bytes: res.bytes },
+            };
+          }
+          const why: Record<string, string> = {
+            'sin-permiso':
+              'No la he tocado: la memoria curada solo se actualiza justo tras consolidar la memoria o si el dueño lo pide («memoria curada»).',
+            vacio: 'No la he tocado: el texto está vacío.',
+            tope: `No la he tocado: pasa del tope (${CURATED_MAX_BYTES} bytes). Acórtala y repite.`,
+            filtro:
+              'No la he tocado: el texto parece contener un secreto o instrucciones sospechosas.',
+            disco: 'No se ha podido guardar (error de disco). No está guardado.',
+          };
+          log.info('curated memory refused', { scope, reason: res.reason });
+          return {
+            content: [{ type: 'text', text: why[res.reason] ?? 'No guardada.' }],
+            details: { saved: false, reason: res.reason },
+            isError: true,
           };
         }
 

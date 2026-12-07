@@ -8,6 +8,7 @@
 import { buildNowNote } from '../datecontext.js';
 import type { Store } from '../db.js';
 import { log } from '../log.js';
+import { curatedMemory, renderCuratedMemory } from '../memoria-curada.js';
 import { renderMemoryContext } from '../memory/context.js';
 import { upcomingDates, upcomingDatesNote } from '../memory/fechas.js';
 import type { OwnerProfile } from '../memory/profile.js';
@@ -196,8 +197,17 @@ export function buildContextNote(
   }
   // PERSONALIDAD.md (tono y estilo que eligió el dueño): solo en su chat privado.
   if (ownerView) {
-    const personality = renderPersonality();
+    const personality = renderPersonality(undefined, (text) => {
+      // Aviso único al dueño (fire-and-forget: un Telegram caído no tumba el turno).
+      void import('../autoupdate-cli.js')
+        .then((m) => m.sendOwnerTelegram(text))
+        .catch((err) => log.warn('personality notice not sent', { err: String(err) }));
+    });
     if (personality) parts.push(personality);
+    // Memoria curada: siempre en el prompt del dueño. El permiso de escribirla se fija con SU mensaje.
+    curatedMemory.noteOwnerRequest(request);
+    const curated = renderCuratedMemory();
+    if (curated) parts.push(curated);
   }
   // F13: el ASISTENTA.md/AGENTS.md de la carpeta ligada con /proyecto. Es del
   // dueño, así que como el perfil solo entra en su chat privado.

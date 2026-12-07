@@ -2219,7 +2219,9 @@ export class Gate {
    */
   #memoryEchoAsk(sessionId: string, call: ToolCall): string | null {
     const action = argString(call.args, 'action');
-    const memory = call.tool === 'memory' && (action === 'remember' || action === 'save_profile');
+    const memory =
+      call.tool === 'memory' &&
+      (action === 'remember' || action === 'save_profile' || action === 'save_curated');
     // Un recordatorio es lo mismo hacia fuera: el texto te llega más tarde como mensaje
     // de Asistenta («entra en este enlace para verificar tu cuenta»).
     const reminder =
@@ -2237,7 +2239,8 @@ export class Gate {
     // Quitar, pausar o reanudar una rutina tras leer algo de fuera: «quita la rutina
     // del gasto» escrito en una página apagaría un aviso que Nico pidió.
     const forget =
-      (call.tool === 'memory' && (action === 'forget' || action === 'forget_profile')) ||
+      (call.tool === 'memory' &&
+        (action === 'forget' || action === 'forget_profile' || action === 'save_curated')) ||
       (call.tool === 'reminder' && action === 'cancel') ||
       (call.tool === 'rutina' &&
         (action === 'cancel' || action === 'pause' || action === 'resume')) ||

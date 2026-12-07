@@ -302,6 +302,7 @@ import {
 } from './mail/vigilar-ligero.js';
 import { findCurlImpersonate } from './media/download.js';
 import { AudioRecall } from './media/recall.js';
+import { curatedFor, curatedMemory } from './memoria-curada.js';
 import {
   archivarEpisodios,
   asegurarCarpetaMemoria,
@@ -3318,6 +3319,7 @@ async function serveCommand(control?: ControlStartup): Promise<number> {
         () => (isOwnerDm(inboundFor(thread), vigilanteOwnerId) ? snapshot : undefined),
         semanticRecall,
         sessions,
+        () => curatedFor(() => isOwnerDm(inboundFor(thread), vigilanteOwnerId)),
       ),
       createDocsTool(docMemory, scope, {
         // «Guarda mi carpeta de apuntes en mis documentos»: solo el dueño en su chat privado.
@@ -6877,6 +6879,7 @@ async function serveCommand(control?: ControlStartup): Promise<number> {
         escribirIndiceMemoria(paths.memoria);
       });
       weeklyState.markSent('consolida', Date.now());
+      curatedMemory.grantAfterConsolidation();
       log.info('memory consolidation finished', {
         scopes: report.scopes.length,
         backups: report.backups.length,
