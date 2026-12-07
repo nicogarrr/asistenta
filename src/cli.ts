@@ -11,7 +11,7 @@ import {
 } from './cli-uso.js';
 import { alCaerConexion, entregarAvisosPendientes } from './conexion-caida.js';
 import { RegistroConexiones, vaultTokenStore } from './conexiones/ficha.js';
-import { atenderConexiones } from './conexiones/panel.js';
+import { atenderConexiones, crearBotonConexiones } from './conexiones/panel.js';
 import { doneCheckLine } from './core/hecho.js';
 import { resolveModelCaps } from './core/models.js';
 import { RouteStore, routeAfterTurn, routesOn } from './core/rutas.js';
@@ -11951,12 +11951,9 @@ async function serveCommand(control?: ControlStartup): Promise<number> {
         ),
       };
     },
-    onConexionesButton: (press) =>
-      atenderConexiones({
-        owner: isOwnerDm(press, vigilanteOwnerId),
-        registro: conexiones,
-        data: press.data,
-      }),
+    onConexionesButton: crearBotonConexiones(conexiones, (press) =>
+      isOwnerDm(press, vigilanteOwnerId),
+    ),
     onLocationUpdate: async (u) => {
       if (!isOwnerDm(u, vigilanteOwnerId)) return;
       // Un punto compartido no es «estar ahí»: solo para «guarda esto como…».

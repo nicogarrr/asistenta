@@ -138,3 +138,14 @@ export async function atenderConexiones(o: {
   if (!o.owner) return { text: SOLO_DUENO, buttons: [] };
   return o.data ? pulsarConexiones(o.registro, o.data) : vistaConexiones(o.registro);
 }
+
+/**
+ * Manejador de los botones `cx:` del daemon: reenvía SIEMPRE `press.data` a la
+ * puerta del dueño (nunca una acción fija). `esDueno` decide quién es el dueño en privado.
+ */
+export function crearBotonConexiones(
+  registro: RegistroConexiones,
+  esDueno: (press: { chatId: string; userId: string }) => boolean,
+): (press: { chatId: string; userId: string; data: string }) => Promise<Vista> {
+  return (press) => atenderConexiones({ owner: esDueno(press), registro, data: press.data });
+}

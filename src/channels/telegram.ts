@@ -1283,7 +1283,7 @@ export class TelegramChannel implements ChannelAdapter {
     // Áreas de /funciones: solo cambian el texto del mensaje, nunca tocan
     // aprobaciones. Quién ve qué lo decide el daemon (dueño en privado o no).
     if (data.startsWith(FUNCIONES_CALLBACK_PREFIX)) {
-      await this.#onFuncionesPress(ctx, handlers, data, userId);
+      await this.#onFuncionesPress(ctx, handlers, data, userId, handlers.onFuncionesButton);
       return;
     }
 
@@ -1519,7 +1519,7 @@ export class TelegramChannel implements ChannelAdapter {
     handlers: ChannelHandlers,
     data: string,
     userId: number,
-    onPress: ChannelHandlers['onFuncionesButton'] = handlers.onFuncionesButton,
+    onPress: ChannelHandlers['onFuncionesButton'],
   ): Promise<void> {
     await ctx.answerCallbackQuery().catch(() => {});
     const chatId = ctx.callbackQuery?.message?.chat?.id;
