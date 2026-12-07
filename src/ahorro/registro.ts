@@ -40,6 +40,17 @@ export function initAhorroStore(db: DatabaseSync): void {
       created_at INTEGER NOT NULL
     )
   `);
+  // Columnas añadidas después: una base ya creada se migra sin perder datos.
+  const cols = new Set(
+    (db.prepare('PRAGMA table_info(ahorro_signals)').all() as Array<{ name: string }>).map(
+      (c) => c.name,
+    ),
+  );
+  if (!cols.has('neutral')) db.exec('ALTER TABLE ahorro_signals ADD COLUMN neutral INTEGER');
+  if (!cols.has('descriptor')) db.exec('ALTER TABLE ahorro_signals ADD COLUMN descriptor TEXT');
+  if (!cols.has('strong_descriptor')) {
+    db.exec('ALTER TABLE ahorro_signals ADD COLUMN strong_descriptor INTEGER');
+  }
   db.exec(
     'CREATE TABLE IF NOT EXISTS ahorro_subs (merchant TEXT PRIMARY KEY, state TEXT NOT NULL, updated_at INTEGER NOT NULL)',
   );
@@ -54,8 +65,8 @@ export function saveSignals(
 ): number {
   initAhorroStore(db);
   const insert = db.prepare(
-    `INSERT OR IGNORE INTO ahorro_signals (msg_id, kind, merchant, cents, period, at, renews_at, created_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+    `INSERT OR IGNORE INTO ahorro_signals (msg_id, kind, merchant, cents, period, at, renews_at, created_at, neutral, descriptor, strong_descriptor)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
   );
   let added = 0;
   for (const s of signals) {
@@ -68,6 +79,9 @@ export function saveSignals(
       s.at,
       s.renewsAt ?? null,
       now,
+      s.neutral ? 1 : null,
+      s.descriptor ?? null,
+      s.strongDescriptor ? 1 : null,
     );
     added += Number(r.changes);
   }
@@ -78,7 +92,7 @@ export function loadSignals(db: DatabaseSync): Signal[] {
   initAhorroStore(db);
   const rows = db
     .prepare(
-      'SELECT msg_id, kind, merchant, cents, period, at, renews_at FROM ahorro_signals ORDER BY at',
+      'SELECT msg_id, kind, merchant, cents, period, at, renews_at, neutral, descriptor, strong_descriptor FROM ahorro_signals ORDER BY at',
     )
     .all() as Array<{
     msg_id: string;
@@ -88,6 +102,9 @@ export function loadSignals(db: DatabaseSync): Signal[] {
     period: Period | null;
     at: number;
     renews_at: number | null;
+    neutral: number | null;
+    descriptor: string | null;
+    strong_descriptor: number | null;
   }>;
   return rows.map((r) => ({
     kind: r.kind,
@@ -97,6 +114,9 @@ export function loadSignals(db: DatabaseSync): Signal[] {
     at: r.at,
     msgId: r.msg_id,
     ...(r.renews_at !== null ? { renewsAt: r.renews_at } : {}),
+    ...(r.neutral ? { neutral: true } : {}),
+    ...(r.descriptor !== null ? { descriptor: r.descriptor } : {}),
+    ...(r.strong_descriptor ? { strongDescriptor: true } : {}),
   }));
 }
 
