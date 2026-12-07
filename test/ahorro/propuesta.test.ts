@@ -109,3 +109,54 @@ describe('redactarPropuesta', () => {
     expect(t).not.toMatch(/cancelar (ahora|ya)|pulsa|responde «sí»/i);
   });
 });
+
+describe('las condiciones del correo no pueden colar enlaces ni rutas de cancelación', () => {
+  const vectors = [
+    'ftp://evil.example/cancel',
+    'FTP://EVIL.EXAMPLE/cancel',
+    'mailto:security@evil.example',
+    'escribe a security@evil.example para cancelar',
+    'evil.example/cancel',
+    'EVIL.Example/Cancel?x=1',
+    'evil.example',
+    'sub.evil.co.uk/baja',
+    'evil . example/cancel',
+    'evil[.]example/cancel',
+    'evil(.)example',
+    'evil&#46;example/cancel',
+    'evil&#x2e;example',
+    'evil&period;example',
+    'evil\u200b.example/cancel',
+    'evil\uFF0Eexample/cancel',
+    'javascript:alert(1)',
+    'tel:+34600000000',
+    'data:text/html,hola',
+    'http://192.168.0.1/baja',
+    '10.0.0.1/baja',
+  ];
+  for (const v of vectors) {
+    it(`quita ${JSON.stringify(v)}`, () => {
+      const t = redactarPropuesta({
+        sub: sub(),
+        motivo: 'sin_uso',
+        condiciones: [`Para cancelar usa ${v} antes del día 5`],
+      });
+      const line = t.split('\n').find((l) => l.startsWith('- ')) ?? '';
+      expect(line).not.toMatch(/evil|mailto|javascript|ftp|data:|tel:|192\.168|10\.0\.0|@|\//i);
+      expect(line).toContain('antes del día 5');
+    });
+  }
+
+  it('no estropea el texto normal: importes, fechas, puntos de frase', () => {
+    const t = redactarPropuesta({
+      sub: sub(),
+      motivo: 'sin_uso',
+      condiciones: [
+        'Permanencia hasta 01/09/2026. Penalización de 9,99 € si cancelas. Total: 12.50 €.',
+      ],
+    });
+    expect(t).toContain('Permanencia hasta 01/09/2026');
+    expect(t).toContain('9,99 €');
+    expect(t).toContain('12.50 €');
+  });
+});
