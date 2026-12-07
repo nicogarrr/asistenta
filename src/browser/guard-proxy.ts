@@ -62,7 +62,14 @@ function isLoopbackPeer(addr: string | undefined): boolean {
 }
 
 export async function startGuardProxy(
-  opts: { resolve?: ProxyResolver; allowPrivate?: boolean } = {},
+  opts: {
+    resolve?: ProxyResolver;
+    allowPrivate?: boolean;
+    /** El proceso puede terminar aunque el proxy siga abierto (uso compartido, p. ej. yt-dlp). */
+    unref?: boolean;
+    /** Solo pruebas: abre la conexion saliente (ya validada) hacia otro sitio, p. ej. un fixture local. */
+    dial?: (ip: string, port: number) => Socket;
+  } = {},
 ): Promise<GuardProxy> {
   const resolve = opts.resolve ?? defaultResolver;
   const sockets = new Set<Socket>();
@@ -112,6 +119,12 @@ export async function startGuardProxy(
         {
           host: ip.replace(/^\[(.*)\]$/, '$1'),
           port: target.port || 80,
+          ...(opts.dial
+            ? {
+                createConnection: () =>
+                  (opts.dial as NonNullable<typeof opts.dial>)(ip, Number(target.port || 80)),
+              }
+            : {}),
           method: req.method,
           path: `${target.pathname}${target.search}`,
           headers,
@@ -151,12 +164,16 @@ export async function startGuardProxy(
         clientSocket.destroy();
         return;
       }
-      const upstream = connect({ host: ip.replace(/^\[(.*)\]$/, '$1'), port }, () => {
+      const onUp = (): void => {
         clientSocket.write('HTTP/1.1 200 Connection Established\r\n\r\n');
         if (head.length > 0) upstream.write(head);
         upstream.pipe(clientSocket);
         clientSocket.pipe(upstream);
-      });
+      };
+      const upstream = opts.dial
+        ? opts.dial(ip, port)
+        : connect({ host: ip.replace(/^\[(.*)\]$/, '$1'), port });
+      upstream.once('connect', onUp);
       sockets.add(upstream);
       upstream.on('close', () => sockets.delete(upstream));
       upstream.on('error', () => clientSocket.destroy());
@@ -168,6 +185,7 @@ export async function startGuardProxy(
     server.once('error', fail);
     server.listen(0, '127.0.0.1', () => ok());
   });
+  if (opts.unref) server.unref();
   const port = (server.address() as AddressInfo).port;
   return {
     url: `http://127.0.0.1:${port}`,

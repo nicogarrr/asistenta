@@ -8,12 +8,14 @@
  * siempre. Mismos límites que `fetch`: solo enlaces públicos y, si está puesta,
  * la lista PA_FETCH_ALLOWED_HOSTS.
  */
+
 import { execFile } from 'node:child_process';
 import { mkdtemp, readdir, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { childEnv } from '../child-env.js';
 import { normalizeHostname } from '../text.js';
+import { ytdlpProxyArgs } from './ytdlp-guard.js';
 
 export type RunResult = { stdout: string; stderr: string; code: number | 'ENOENT' };
 export type Runner = (file: string, args: string[], timeoutMs: number) => Promise<RunResult>;
@@ -96,9 +98,11 @@ export async function fetchYoutubeTranscript(
   const ytdlp = opts.ytdlp ?? (process.env.ASISTENTA_YTDLP || 'yt-dlp');
   const dir = await mkdtemp(join(tmpdir(), 'asistenta-subs-'));
   try {
+    const proxyArgs = await ytdlpProxyArgs();
     const res = await (opts.runImpl ?? run)(
       ytdlp,
       [
+        ...proxyArgs,
         '--skip-download',
         '--no-simulate',
         '--write-subs',

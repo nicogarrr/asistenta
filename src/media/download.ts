@@ -20,6 +20,7 @@ const FFMPEG: string | null =
 
 import { childEnv } from '../child-env.js';
 import { COOKIE_BROWSERS } from './cookie-browsers.js';
+import { ytdlpProxyArgs } from './ytdlp-guard.js';
 
 /**
  * Download a video or a PDF from a link the user pasted, so it can be sent back to the chat.
@@ -344,7 +345,9 @@ export async function downloadVideo(
     // Looks like a real Chrome to sites that fingerprint TLS; null when yt-dlp cannot.
     let impersonate = await impersonateTarget(ytdlp);
     for (const height of HEIGHTS) {
+      const proxyArgs = await ytdlpProxyArgs();
       const args = (imp: string | null): string[] => [
+        ...proxyArgs,
         ...(imp ? ['--impersonate', imp] : []),
         ...(cookies ? ['--cookies-from-browser', cookies] : []),
         '--no-playlist',
@@ -500,7 +503,9 @@ export async function downloadAudio(
   const dir = await mkdtemp(join(tmpdir(), 'asistenta-dl-'));
   try {
     const impersonate = await impersonateTarget(ytdlp, runImpl);
+    const proxyArgs = await ytdlpProxyArgs();
     const args = (imp: string | null): string[] => [
+      ...proxyArgs,
       ...(imp ? ['--impersonate', imp] : []),
       ...(cookies ? ['--cookies-from-browser', cookies] : []),
       '--no-playlist',
