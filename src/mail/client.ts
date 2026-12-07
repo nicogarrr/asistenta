@@ -161,7 +161,9 @@ async function withImap<T>(
   try {
     const work = (async (): Promise<T> => {
       await client.connect();
-      const lock = await client.getMailboxLock(folder);
+      // EXAMINE, no SELECT: withImap solo sirve a lecturas (searchMail). Con el buzón en
+      // solo lectura el servidor rechaza cualquier cambio de flags aunque un día se cuele uno.
+      const lock = await client.getMailboxLock(folder, { readOnly: true });
       try {
         return await fn(client);
       } finally {
