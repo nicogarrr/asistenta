@@ -82,6 +82,84 @@ describe('herramienta ahorro', () => {
     expect(t).toContain('49,90 €');
   });
 
+  const baja = (id: string, at: number, o: Partial<Signal> = {}): Signal => ({
+    kind: 'cancellation',
+    merchant: 'netflix.com',
+    cents: null,
+    period: null,
+    at,
+    msgId: id,
+    ...o,
+  });
+  const anuncio = (id: string, at: number, o: Partial<Signal> = {}): Signal => ({
+    kind: 'refund',
+    merchant: 'tienda.com',
+    cents: 2000,
+    period: null,
+    at,
+    msgId: id,
+    refundDone: false,
+    ...o,
+  });
+  const NOW = T0 + 100 * DAY;
+
+  it('reembolsos: un cobro tras una baja sale como borrador sin destinatario', () => {
+    const d = db();
+    markBaseline(d, T0);
+    saveSignals(d, [baja('b', T0), cargo('c', T0 + 30 * DAY)]);
+    const t = ahorroTexto(d, 'reembolsos', NOW);
+    expect(t).toContain('BORRADOR (no enviado)');
+    expect(t).toContain('Asunto: Cobro de 12,99 € después de la baja');
+    expect(t).toContain('Destinatario: sin elegir');
+    expect(t).not.toMatch(/No veo cargos repetidos/);
+  });
+
+  it('reembolsos: una devolución anunciada sin abono pasados 30 días sale como borrador', async () => {
+    const d = db();
+    markBaseline(d, T0);
+    saveSignals(d, [anuncio('a', T0)]);
+    const t = ahorroTexto(d, 'reembolsos', NOW);
+    expect(t).toContain('Asunto: Devolución de 20,00 € pendiente de abono');
+    expect(t).toContain('Destinatario: sin elegir');
+    expect(await texto(d, { ver: 'reembolsos' })).toContain('pendiente de abono');
+    expect(ahorroTexto(d, 'reembolsos', T0 + 30 * DAY)).toMatch(
+      /^No veo cargos repetidos sin abono, cobros tras una baja ni devoluciones sin abono en tu correo\.\n/,
+    );
+  });
+
+  it('reembolsos: las tres clases salen juntas y la devolución usa el reloj real por defecto', () => {
+    const d = db();
+    markBaseline(d, T0);
+    const h = 3_600_000;
+    saveSignals(d, [
+      cargo('a', T0, { period: null, merchant: 'tienda.com', cents: 4990 }),
+      cargo('b', T0 + 5 * h, { period: null, merchant: 'tienda.com', cents: 4990 }),
+      baja('x', T0),
+      cargo('y', T0 + 30 * DAY),
+      anuncio('z', T0, { merchant: 'otra.com' }),
+    ]);
+    const t = ahorroTexto(d, 'reembolsos');
+    expect(t).toContain('49,90 €');
+    expect(t).toContain('después de la baja');
+    expect(t).toContain('pendiente de abono');
+    expect(t.split('\n\n---\n\n')).toHaveLength(3);
+  });
+
+  it('reembolsos: un máximo de 5 borradores en total y el resto se cuenta', () => {
+    const d = db();
+    markBaseline(d, T0);
+    const s: Signal[] = [];
+    for (let i = 0; i < 4; i++) s.push(anuncio(`a${i}`, T0, { merchant: `tienda${i}.com` }));
+    for (let i = 0; i < 3; i++) {
+      s.push(baja(`b${i}`, T0, { merchant: `serv${i}.com` }));
+      s.push(cargo(`c${i}`, T0 + 30 * DAY, { merchant: `serv${i}.com` }));
+    }
+    saveSignals(d, s);
+    const t = ahorroTexto(d, 'reembolsos', NOW);
+    expect(t.split('BORRADOR (no enviado)')).toHaveLength(6);
+    expect(t).toContain('(+2 más)');
+  });
+
   it('reembolsos sin casos lo dice', async () => {
     const d = db();
     markBaseline(d, T0);
@@ -101,6 +179,16 @@ describe('herramienta ahorro', () => {
     const antes = dump();
     await texto(d, {});
     await texto(d, { ver: 'reembolsos' });
+    expect(dump()).toBe(antes);
+  });
+
+  it('la herramienta no escribe tampoco al proponer bajas y devoluciones', async () => {
+    const d = db();
+    markBaseline(d, T0);
+    saveSignals(d, [baja('b', T0), cargo('c', T0 + 30 * DAY), anuncio('z', T0)]);
+    const dump = () => JSON.stringify(d.prepare('SELECT * FROM ahorro_signals').all());
+    const antes = dump();
+    expect(await texto(d, { ver: 'reembolsos' })).toContain('BORRADOR');
     expect(dump()).toBe(antes);
   });
 
