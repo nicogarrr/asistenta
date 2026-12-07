@@ -155,6 +155,22 @@ describe('cableado de /conexiones', () => {
     await boton({ ...base, userId: '7', data: 'cx:rt' });
     expect(reg.ver(g.id)?.estado).toBe('revocada');
   });
+  it('la comprobación de dueño recibe el channel real del botón, no solo chatId y userId', async () => {
+    const vistos: string[] = [];
+    const reg = new RegistroConexiones({
+      tokens: { get: async () => undefined, set: async () => {}, delete: async () => true },
+    });
+    const boton = crearBotonConexiones(reg, (p) => {
+      vistos.push(`${p.channel}:${p.chatId}:${p.userId}`);
+      return p.channel === 'telegram' && p.userId === '7';
+    });
+    const ok = await boton({ channel: 'telegram', chatId: '42', userId: '7', data: 'cx:ls' });
+    expect(ok.text.startsWith('No hay ninguna cuenta conectada')).toBe(true);
+    const otro = await boton({ channel: 'whatsapp', chatId: '42', userId: '7', data: 'cx:ls' });
+    expect(otro.buttons).toEqual([]);
+    expect(otro.text).not.toContain('cuenta conectada');
+    expect(vistos).toEqual(['telegram:42:7', 'whatsapp:42:7']);
+  });
   it('el registro de canales pasa onConexionesButton al adaptador y su respuesta vuelve', async () => {
     let got: ChannelHandlers | undefined;
     const adapter = {

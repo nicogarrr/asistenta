@@ -145,7 +145,7 @@ export async function atenderConexiones(o: {
  */
 export function crearBotonConexiones(
   registro: RegistroConexiones,
-  esDueno: (press: { chatId: string; userId: string }) => boolean,
-): (press: { chatId: string; userId: string; data: string }) => Promise<Vista> {
+  esDueno: (press: { channel: string; chatId: string; userId: string }) => boolean,
+): (press: { channel: string; chatId: string; userId: string; data: string }) => Promise<Vista> {
   return (press) => atenderConexiones({ owner: esDueno(press), registro, data: press.data });
 }
