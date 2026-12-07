@@ -132,6 +132,16 @@ describe('las condiciones del correo no pueden colar enlaces ni rutas de cancela
     'tel:+34600000000',
     'data:text/html,hola',
     'http://192.168.0.1/baja',
+    'evil\u0007.example/cancel',
+    'evil\u00a0.\u00a0example/cancel',
+    'evil\u2028.example/cancel',
+    'evil\u2029.\u2029example/cancel',
+    'evil\u3000.example/cancel',
+    '2001:4860:4860::8888/baja',
+    '[::ffff:7f00:1]/baja',
+    '[2001:db8::1]:8080/baja',
+    'http://[::1]/baja',
+    'fe80::1',
     '10.0.0.1/baja',
   ];
   for (const v of vectors) {
@@ -147,6 +157,15 @@ describe('las condiciones del correo no pueden colar enlaces ni rutas de cancela
     });
   }
 
+  it('tampoco estropea una hora (10:30:45)', () => {
+    const t = redactarPropuesta({
+      sub: sub(),
+      motivo: 'sin_uso',
+      condiciones: ['Cobro a las 10:30:45 cada mes'],
+    });
+    expect(t).toContain('10:30:45');
+  });
+
   it('no estropea el texto normal: importes, fechas, puntos de frase', () => {
     const t = redactarPropuesta({
       sub: sub(),
@@ -158,5 +177,22 @@ describe('las condiciones del correo no pueden colar enlaces ni rutas de cancela
     expect(t).toContain('Permanencia hasta 01/09/2026');
     expect(t).toContain('9,99 €');
     expect(t).toContain('12.50 €');
+  });
+});
+
+describe('confianza baja: posible cargo recurrente', () => {
+  it('lo presenta como posible y pide confirmarlo, sin la frase de «media»', () => {
+    const t = redactarPropuesta({
+      sub: sub({ confidence: 'baja', charges: 3 }),
+      motivo: 'revisar',
+    });
+    expect(t).toMatch(/posible cargo recurrente/i);
+    expect(t).toMatch(/confírmalo tú/i);
+    expect(t).not.toMatch(/no estoy seguro de que sea una suscripción fija/);
+    expect(t).toMatch(/No voy a cancelar nada/);
+  });
+  it('la confianza alta no lleva ningún aviso de duda', () => {
+    const t = redactarPropuesta({ sub: sub({ confidence: 'alta' }), motivo: 'revisar' });
+    expect(t).not.toMatch(/posible cargo|Confianza/);
   });
 });
