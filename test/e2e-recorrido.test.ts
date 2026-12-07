@@ -56,7 +56,8 @@ vi.mock('grammy', () => ({
   InlineKeyboard: bot.FakeInlineKeyboard,
   InputFile: class {},
 }));
-vi.mock('../src/core/provider.js', () => ({
+vi.mock('../src/core/provider.js', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../src/core/provider.js')>()),
   createProviderHandle: async () =>
     (globalThis as unknown as { __e2eProvider?: { handle: unknown } }).__e2eProvider?.handle,
 }));

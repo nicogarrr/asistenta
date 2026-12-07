@@ -14,7 +14,8 @@ process.env.PA_VAULT_BACKEND = 'portable';
 process.env.PA_SECRET_PROVIDER_APIKEY = 'test-key-never-used';
 process.env.PA_API_KEY = 'test-key-never-used';
 
-vi.mock('../src/core/provider.js', () => ({
+vi.mock('../src/core/provider.js', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../src/core/provider.js')>()),
   createProviderHandle: async () =>
     (globalThis as unknown as { __e2eProvider?: { handle: unknown } }).__e2eProvider?.handle,
 }));
