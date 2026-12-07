@@ -217,36 +217,89 @@ describe('groupSubscriptions: señales -> suscripciones recurrentes', () => {
   });
 
   describe('cargos sin palabra de suscripción ni periodo', () => {
-    const cobro = (at: number, id: string) =>
+    const cobro = (at: number, id: string, extra: { subject?: string; text?: string } = {}) =>
       detectSignal(
         mail({
           id,
-          from: 'Gym <no-reply@gimnasio.example>',
-          subject: 'Cobro realizado',
-          text: 'Hemos cobrado 9,99 EUR en tu tarjeta.',
+          from: 'Pagos <no-reply@billing.example>',
+          subject: extra.subject ?? 'Cobro realizado',
+          text: extra.text ?? 'Hemos cobrado 9,99 EUR en tu tarjeta.',
           at,
         }),
-      );
+      ) as Signal;
 
     it('un cargo suelto sin palabra clave NO da suscripción', () => {
       const s = cobro(T0, 'a');
       expect(s).toMatchObject({ kind: 'charge', cents: 999, period: null });
-      expect(groupSubscriptions([s as Signal])).toEqual([]);
+      expect(groupSubscriptions([s])).toEqual([]);
     });
 
-    it('dos cargos mensuales idénticos sin palabra clave dan una suscripción de confianza media', () => {
-      const subs = groupSubscriptions([
-        cobro(T0, 'a') as Signal,
-        cobro(T0 + 30 * DAY, 'b') as Signal,
-      ]);
+    it('sin descriptor, dos cargos no bastan: hacen falta 3 y la confianza es «baja»', () => {
+      expect(groupSubscriptions([cobro(T0, 'a'), cobro(T0 + 30 * DAY, 'b')])).toEqual([]);
+      const subs = groupSubscriptions([0, 30, 60].map((d, i) => cobro(T0 + d * DAY, `m${i}`)));
       expect(subs).toHaveLength(1);
       expect(subs[0]).toMatchObject({
-        merchant: 'gimnasio.example',
+        merchant: 'billing.example',
         cents: 999,
         period: 'mensual',
-        confidence: 'media',
-        charges: 2,
+        confidence: 'baja',
+        charges: 3,
       });
+    });
+
+    it('caso de la auditora: dos compras distintas del mismo remitente no se agrupan', () => {
+      const subs = groupSubscriptions([
+        cobro(T0, 'a', { subject: 'Tu pedido de zapatillas' }),
+        cobro(T0 + 30 * DAY, 'b', { subject: 'Tu pedido de un libro' }),
+      ]);
+      expect(subs).toEqual([]);
+      const three = groupSubscriptions([
+        cobro(T0, 'a', { subject: 'Tu pedido de zapatillas' }),
+        cobro(T0 + 30 * DAY, 'b', { subject: 'Tu pedido de un libro' }),
+        cobro(T0 + 60 * DAY, 'c', { subject: 'Tu pedido de una funda' }),
+      ]);
+      expect(three).toEqual([]);
+    });
+
+    it('con últimos dígitos de tarjeta, dos cargos iguales dan un grupo «baja»', () => {
+      const t = 'Hemos cobrado 9,99 EUR en tu tarjeta terminada en 4242.';
+      const subs = groupSubscriptions([
+        cobro(T0, 'a', { text: t }),
+        cobro(T0 + 30 * DAY, 'b', { text: t }),
+      ]);
+      expect(subs).toHaveLength(1);
+      expect(subs[0]?.confidence).toBe('baja');
+    });
+
+    it('distinta tarjeta = grupo distinto', () => {
+      const subs = groupSubscriptions([
+        cobro(T0, 'a', { text: 'Hemos cobrado 9,99 EUR, tarjeta terminada en 1111.' }),
+        cobro(T0 + 30 * DAY, 'b', { text: 'Hemos cobrado 9,99 EUR, tarjeta terminada en 2222.' }),
+      ]);
+      expect(subs).toEqual([]);
+    });
+
+    it('el mes o el número en el asunto no separa recibos de una misma cuota', () => {
+      const subs = groupSubscriptions([
+        cobro(T0, 'a', { subject: 'Recibo de enero 2026 nº 123' }),
+        cobro(T0 + 30 * DAY, 'b', { subject: 'Recibo de febrero 2026 nº 456' }),
+        cobro(T0 + 60 * DAY, 'c', { subject: 'Recibo de marzo 2026 nº 789' }),
+      ]);
+      expect(subs).toHaveLength(1);
+    });
+
+    it('un cargo con periodo declarado sigue siendo «media» y no baja', () => {
+      const m = (id: string, at: number) =>
+        detectSignal(
+          mail({
+            id,
+            subject: 'Recibo',
+            text: 'Te hemos cobrado 12,99 € de tu suscripción mensual.',
+            at,
+          }),
+        ) as Signal;
+      const subs = groupSubscriptions([m('a', T0)]);
+      expect(subs[0]?.confidence).toBe('media');
     });
 
     it('dos cargos iguales sin intervalo regular no son suscripción', () => {
