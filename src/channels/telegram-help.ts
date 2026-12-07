@@ -53,6 +53,7 @@ export const HELP_SECTIONS: HelpSection[] = [
         args: '[área]',
         description: 'todo lo que sé hacer, por áreas y con ejemplos',
       },
+      { command: 'conexiones', description: 'cuentas conectadas, con botones para revocarlas' },
       { command: 'status', args: 'on|off', description: 'avisos de cómo voy mientras trabajo' },
       { command: 'topic', args: '<nombre>', description: 'abre o cambia de conversación' },
       { command: 'topics', description: 'conversaciones abiertas' },

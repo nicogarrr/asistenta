@@ -280,6 +280,13 @@ export interface ChannelHandlers {
    * destacha y devuelve la lista nueva; el adaptador edita el mismo mensaje. Nunca
    * resuelve ni consume una aprobación.
    */
+  /** Botón del panel /conexiones (callback `cx:…`, ver src/conexiones/panel.ts). Solo el dueño. */
+  onConexionesButton?(press: {
+    channel: string;
+    chatId: string;
+    userId: string;
+    data: string;
+  }): Promise<{ text: string; buttons: Array<{ label: string; action: string }> }>;
   onCompraButton?(press: {
     channel: string;
     chatId: string;

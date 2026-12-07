@@ -123,3 +123,18 @@ export async function pulsarConexiones(registro: RegistroConexiones, data: strin
   }
   return vistaConexiones(registro);
 }
+
+export const SOLO_DUENO = 'Las conexiones de cuentas son solo del dueño, en su chat privado.';
+
+/**
+ * Puerta única del panel (comando y botones): quien no es el dueño en privado recibe un aviso
+ * y el registro ni se toca. `data` vacío = abrir el panel; con datos, atiende el botón.
+ */
+export async function atenderConexiones(o: {
+  owner: boolean;
+  registro: RegistroConexiones;
+  data?: string;
+}): Promise<Vista> {
+  if (!o.owner) return { text: SOLO_DUENO, buttons: [] };
+  return o.data ? pulsarConexiones(o.registro, o.data) : vistaConexiones(o.registro);
+}
