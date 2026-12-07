@@ -591,6 +591,17 @@ export function memoryScopesFor(scope: string): MemoryScopes {
   return { write, read: write === scope ? [write] : [write, scope] };
 }
 
+/**
+ * De unos ámbitos candidatos, los que NO son el chat propio: un ámbito es
+ * propio si su lectura comparte algún ámbito con `read` (el hilo y su
+ * `#main` son el mismo chat). Lo usa el recall transversal al dueño: desde
+ * su DM, los hechos de sus otros chats; nunca al revés.
+ */
+export function scopesOutside(read: readonly string[], candidates: readonly string[]): string[] {
+  const own = new Set(read);
+  return [...new Set(candidates)].filter((s) => !memoryScopesFor(s).read.some((m) => own.has(m)));
+}
+
 /** Ámbito que lee y edita el panel sin `scope`: el privado del dueño (o `local` sin dueño). */
 export function panelMemoryScopeDefault(ownerId: string | number | undefined | null): string {
   return ownerId === undefined || ownerId === null

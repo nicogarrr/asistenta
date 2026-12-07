@@ -118,12 +118,22 @@ export interface HybridRankOptions<T> {
   limit: number;
 }
 
+export interface HybridHit<T> {
+  item: T;
+  score: number;
+  lexicalScore: number;
+  semanticScore: number;
+}
+
 /**
- * Reordena `items` con lexico + coseno. Solo devuelve score > 0, como el
- * recall lexico actual. Empates: gana el item mas reciente (indice mayor),
- * el mismo desempate que MemoryStore.recall.
+ * Reordena `items` con lexico + coseno y devuelve cada acierto con sus
+ * puntuaciones, para que el llamador que mezcla fuentes (documentos, sesiones)
+ * ordene o fusione sin re-embebir. `hybridRank` es este mismo ranking sin el
+ * detalle. Solo devuelve score > 0, como el recall lexico actual. Empates:
+ * gana el item mas reciente (indice mayor), el mismo desempate que
+ * MemoryStore.recall.
  */
-export async function hybridRank<T>(opts: HybridRankOptions<T>): Promise<T[]> {
+export async function hybridRankDetailed<T>(opts: HybridRankOptions<T>): Promise<HybridHit<T>[]> {
   const { query, items, text, lexical, embedder, limit } = opts;
   if (items.length === 0) return [];
   // Score the whole caller-scoped shelf before applying the embedding budget.
@@ -157,7 +167,47 @@ export async function hybridRank<T>(opts: HybridRankOptions<T>): Promise<T[]> {
     )
     .sort((a, b) => b.score - a.score || b.index - a.index)
     .slice(0, limit)
-    .map((hit) => hit.item);
+    .map(({ item, score, lexicalScore, semanticScore }) => ({
+      item,
+      score,
+      lexicalScore,
+      semanticScore,
+    }));
+}
+
+/**
+ * Reordena `items` con lexico + coseno. Solo devuelve score > 0, como el
+ * recall lexico actual. Empates: gana el item mas reciente (indice mayor),
+ * el mismo desempate que MemoryStore.recall.
+ */
+export async function hybridRank<T>(opts: HybridRankOptions<T>): Promise<T[]> {
+  return (await hybridRankDetailed(opts)).map((hit) => hit.item);
+}
+
+/**
+ * Solape léxico entre un texto y una consulta: cuántos tokens distintos de la
+ * consulta (de más de una letra) aparecen en el texto. Es el puntuador léxico
+ * de los recall híbridos sobre fragmentos y sesiones, donde no hay un
+ * `scoreEntry`/`scoreSkill`: un token compartido es señal suficiente para que
+ * el candidato sobreviva, y el coseno decide el orden.
+ */
+export function sharedTokens(text: string, query: string): number {
+  const words = new Set(
+    text
+      .toLowerCase()
+      .split(/[^\p{L}\p{N}]+/u)
+      .filter((w) => w.length > 1),
+  );
+  let n = 0;
+  for (const token of new Set(
+    query
+      .toLowerCase()
+      .split(/[^\p{L}\p{N}]+/u)
+      .filter((w) => w.length > 1),
+  )) {
+    if (words.has(token)) n++;
+  }
+  return n;
 }
 
 /** Tipo estructural del pipeline: el import pesado queda dentro de la funcion. */

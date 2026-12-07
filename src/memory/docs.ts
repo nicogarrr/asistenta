@@ -4,9 +4,16 @@ import { join } from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
 import { log } from '../log.js';
 import { loadDatabaseSync } from '../sqlite.js';
+import { sliceSafe } from '../text.js';
 import { decodeTextFile } from '../text-decode.js';
 import { withTimeout } from '../utils.js';
 import { extractOfficeText, officeKind } from './office.js';
+import {
+  type Embedder,
+  hybridRankDetailed,
+  SEMANTIC_CANDIDATES,
+  sharedTokens,
+} from './semantic.js';
 
 /** Total document memory: every document the user forwards is text-extracted,
  * chunked, and indexed into a per-install sqlite FTS5 table so it can be
@@ -55,6 +62,24 @@ export interface DocSearchHit {
   mimeType: string;
   /** True when only part of the source fit in the index. */
   truncated: boolean;
+  /** True when the hit comes from outside the chat's own scopes (owner only, with cap). */
+  crossScope?: boolean;
+}
+
+/** Un fragmento indexado con su texto, candidato al reorden híbrido. */
+export interface DocChunkCandidate {
+  docId: string;
+  title: string;
+  at: number;
+  text: string;
+  mimeType: string;
+  truncated: boolean;
+}
+
+export interface DocHybridResult {
+  hits: DocSearchHit[];
+  /** El embedder falló y contestó el léxico de siempre. */
+  fallback: boolean;
 }
 
 export interface DocMemoryOptions {
@@ -499,6 +524,140 @@ export class DocMemory {
       .flatMap((scope) => this.search(scope, query, limit))
       .sort((a, b) => a.rank - b.rank)
       .slice(0, limit);
+  }
+
+  /** Ámbitos con documentos: de aquí sale el recall transversal al dueño. */
+  scopes(): string[] {
+    const rows = this.#db.prepare('SELECT DISTINCT chat_key FROM docs').all() as Array<{
+      chat_key: string;
+    }>;
+    return rows.map((r) => r.chat_key).sort();
+  }
+
+  /**
+   * Fragmentos que comparten al menos una palabra con la consulta (OR, no el
+   * AND de `search`): la bolsa de candidatos del híbrido. Una paráfrasis sin
+   * palabras en común no entra por aquí; entra por `recentChunks`.
+   */
+  chunksForSearch(
+    scopes: readonly string[],
+    query: string,
+    limit = SEMANTIC_CANDIDATES,
+  ): DocChunkCandidate[] {
+    const unique = [...new Set(scopes)];
+    if (unique.length === 0) return [];
+    const trimmed = query.trim();
+    if (trimmed.length < 2) return [];
+    const terms = trimmed.split(/\s+/).filter((w) => w.replace(/[^\p{L}\p{N}_]/gu, '').length > 0);
+    if (!terms.length) return [];
+    const match = terms.map((t) => `"${t.replace(/"/g, '""')}"`).join(' OR ');
+    const rows = this.#db
+      .prepare(
+        `SELECT text, doc_id, title, at FROM doc_chunks
+         WHERE doc_chunks MATCH ? AND chat_key IN (${unique.map(() => '?').join(', ')})
+         ORDER BY bm25(doc_chunks) LIMIT ?`,
+      )
+      .all(match, ...unique, limit) as Array<{
+      text: string;
+      doc_id: string;
+      title: string;
+      at: number;
+    }>;
+    return rows.map((r) => ({ ...this.#chunkMeta(r), text: r.text }));
+  }
+
+  /** Los fragmentos más recientes: el relleno de la bolsa cuando el OR trae
+   * pocos (una paráfrasis pura no comparte palabras con nada). */
+  recentChunks(scopes: readonly string[], limit = SEMANTIC_CANDIDATES): DocChunkCandidate[] {
+    const unique = [...new Set(scopes)];
+    if (unique.length === 0 || limit <= 0) return [];
+    const rows = this.#db
+      .prepare(
+        `SELECT text, doc_id, title, at FROM doc_chunks
+         WHERE chat_key IN (${unique.map(() => '?').join(', ')})
+         ORDER BY rowid DESC LIMIT ?`,
+      )
+      .all(...unique, limit) as Array<{ text: string; doc_id: string; title: string; at: number }>;
+    return rows.map((r) => ({ ...this.#chunkMeta(r), text: r.text }));
+  }
+
+  #chunkMeta(r: { doc_id: string; title: string; at: number }): Omit<DocChunkCandidate, 'text'> {
+    const m = this.#db
+      .prepare('SELECT mime_type, truncated FROM docs WHERE doc_id = ?')
+      .get(r.doc_id) as { mime_type: string; truncated: number } | undefined;
+    return {
+      docId: r.doc_id,
+      title: r.title,
+      at: r.at,
+      mimeType: m?.mime_type ?? 'unknown',
+      truncated: m?.truncated === 1,
+    };
+  }
+
+  /**
+   * Búsqueda híbrida de documentos: el léxico de siempre primero y, detrás,
+   * lo que solo el semántico rescata (paráfrasis). La bolsa es OR léxico
+   * (hasta `SEMANTIC_CANDIDATES`) rellenada con lo más reciente, para que una
+   * consulta sin palabras en común tenga de dónde rescatar. Si el embedder
+   * falla, contesta el léxico y `fallback: true`; el recall nunca se rompe.
+   */
+  async searchHybrid(
+    scopes: readonly string[],
+    query: string,
+    embedder: Embedder,
+    limit = DEFAULT_SEARCH_LIMIT,
+  ): Promise<DocHybridResult> {
+    const lexical = this.searchIn(scopes, query, limit);
+    const seenTexts = new Set<string>();
+    const candidates: DocChunkCandidate[] = [];
+    for (const c of this.chunksForSearch(scopes, query)) {
+      if (seenTexts.has(c.text)) continue;
+      seenTexts.add(c.text);
+      candidates.push(c);
+    }
+    if (candidates.length < 20) {
+      for (const c of this.recentChunks(scopes, SEMANTIC_CANDIDATES - candidates.length)) {
+        if (seenTexts.has(c.text)) continue;
+        seenTexts.add(c.text);
+        candidates.push(c);
+      }
+    }
+    if (candidates.length === 0) return { hits: lexical, fallback: false };
+    let ranked: Awaited<ReturnType<typeof hybridRankDetailed<DocChunkCandidate>>>;
+    try {
+      ranked = await hybridRankDetailed({
+        query,
+        items: candidates,
+        text: (c) => c.text,
+        lexical: (c, q) => sharedTokens(c.text, q),
+        embedder,
+        limit,
+      });
+    } catch (err) {
+      log.warn('semantic doc recall unavailable, lexical fallback', {
+        err: err instanceof Error ? err.message : String(err),
+      });
+      return { hits: lexical, fallback: true };
+    }
+    const seenDocs = new Set(lexical.map((h) => h.docId));
+    const hits = [...lexical];
+    for (const hit of ranked) {
+      if (hits.length >= limit) break;
+      if (seenDocs.has(hit.item.docId)) continue;
+      seenDocs.add(hit.item.docId);
+      hits.push({
+        docId: hit.item.docId,
+        title: hit.item.title,
+        at: new Date(hit.item.at).toISOString(),
+        // Sin marca FTS: el fragmento entero recortado es la cita.
+        snippet: sliceSafe(hit.item.text.replace(/\s+/g, ' '), 240),
+        // Puntuación híbrida, no bm25: menor (más negativo) es mejor, como en search.
+        rank: -hit.score,
+        mimeType: hit.item.mimeType,
+        truncated: hit.item.truncated,
+      });
+    }
+    return { hits, fallback: false };
   }
 
   listIn(scopes: readonly string[], limit = 20): IndexedDocument[] {

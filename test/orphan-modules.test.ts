@@ -17,8 +17,6 @@ const KNOWN_UNWIRED: Record<string, string> = {
   'src/evals/battery.ts': 'solo evals (scripts/run-evals.mjs), no es del daemon',
   'src/evals/harness.ts': 'solo evals (scripts/run-evals.mjs), no es del daemon',
   'src/evals/live.ts': 'solo evals (scripts/run-evals.mjs), no es del daemon',
-  'src/memory/recall-metrics.ts':
-    'métricas de la batería de recall (#2459): solo la usa test/recall-bench.test.ts, no el daemon',
   'src/ahorro/extracto.ts':
     'pieza B del carril de ahorro (parser de extractos CSV): aún sin conectar al daemon, a propósito',
   'src/tools/renfe.ts':

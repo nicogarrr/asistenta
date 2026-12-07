@@ -26,6 +26,85 @@ export interface ClassMetrics {
 
 export type Ranking = Record<string, string[]>;
 
+/**
+ * Telemetría de recall en producción (#2459): un evento por recall que corre
+ * en el daemon, sin el texto de la consulta (una pregunta puede llevar datos
+ * personales) y sin el contenido de los aciertos: solo forma, latencia y
+ * conteos. La agrega `summarizeRecallEvents`; la escribe
+ * `src/memory/recall-telemetry.ts` en `<estado>/recall-metrics/`.
+ */
+export type RecallSource = 'memory' | 'documents' | 'sessions';
+export type RecallMode = 'lexical' | 'hybrid';
+
+/** Tope del recall transversal al dueño (P1-13): como mucho 3 aciertos de
+ * fuera de los ámbitos propios del chat, siempre marcados como tales. */
+export const CROSS_SCOPE_MAX = 3;
+
+export interface RecallEvent {
+  /** ISO 8601, cuándo corrió el recall. */
+  ts: string;
+  source: RecallSource;
+  mode: RecallMode;
+  /** Latencia de pared en ms (redondeada por quien registra). */
+  ms: number;
+  /** Aciertos mostrados. */
+  returned: number;
+  /** Se intentó el semántico pero contestó el léxico (modelo aún sin cargar, fallo). */
+  fallback: boolean;
+  /** Aciertos de fuera de los ámbitos propios del chat (solo el dueño, con tope). */
+  crossScope: number;
+}
+
+export interface RecallSourceSummary {
+  n: number;
+  meanMs: number;
+  meanReturned: number;
+  /** Proporción de recalls con al menos un acierto. */
+  shareWithAny: number;
+  /** Proporción de recalls híbridos que cayeron al léxico. */
+  fallbackShare: number;
+  meanCrossScope: number;
+}
+
+export interface RecallSummary {
+  from: string;
+  to: string;
+  total: number;
+  bySource: Partial<Record<RecallSource, RecallSourceSummary>>;
+}
+
+function mean2(values: number[]): number {
+  if (values.length === 0) return 0;
+  return Math.round((values.reduce((a, b) => a + b, 0) / values.length) * 100) / 100;
+}
+
+/** Agregado operativo por fuente: lo que lee el volcado semanal. Sin objetivo
+ * conocido no hay recall@k: lo que se mide es latencia, cobertura (¿devuelve
+ * algo?) y cuánto cae el semántico al léxico. */
+export function summarizeRecallEvents(events: readonly RecallEvent[]): RecallSummary {
+  const bySource: Partial<Record<RecallSource, RecallSourceSummary>> = {};
+  const stamps = events.map((e) => e.ts).sort();
+  for (const source of ['memory', 'documents', 'sessions'] as const) {
+    const rows = events.filter((e) => e.source === source);
+    if (rows.length === 0) continue;
+    const hybrid = rows.filter((e) => e.mode === 'hybrid');
+    bySource[source] = {
+      n: rows.length,
+      meanMs: mean2(rows.map((e) => e.ms)),
+      meanReturned: mean2(rows.map((e) => e.returned)),
+      shareWithAny: mean2(rows.map((e) => (e.returned > 0 ? 1 : 0))),
+      fallbackShare: hybrid.length === 0 ? 0 : mean2(hybrid.map((e) => (e.fallback ? 1 : 0))),
+      meanCrossScope: mean2(rows.map((e) => e.crossScope)),
+    };
+  }
+  return {
+    from: stamps[0] ?? '',
+    to: stamps[stamps.length - 1] ?? '',
+    total: events.length,
+    bySource,
+  };
+}
+
 export function metricsByClass(
   queries: readonly RecallQuery[],
   ranking: Ranking,

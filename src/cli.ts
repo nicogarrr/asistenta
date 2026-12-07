@@ -363,6 +363,7 @@ import {
 } from './memory/owner-facts.js';
 import { answerOwnerQuestion } from './memory/owner-questions.js';
 import { ownerQuietHours } from './memory/owner-quiet.js';
+import { RecallTelemetry } from './memory/recall-telemetry.js';
 import { aboutTopicAnywhere } from './memory/recuerdas.js';
 import { contradictionsReply } from './memory/review.js';
 import { semanticFromEnv } from './memory/semantic.js';
@@ -2301,6 +2302,10 @@ async function serveCommand(control?: ControlStartup): Promise<number> {
   // El modelo se descarga en segundo plano al arrancar; hasta entonces el recall es léxico.
   const semanticRecall = semanticFromEnv(paths.models);
   semanticRecall?.warm?.();
+  // Telemetría de recall en producción (#2459): un evento por recall en
+  // `<estado>/recall-metrics/`, sin la consulta ni el contenido; el volcado
+  // semanal lo agrega (recallWeeklyIfDue, en el tick de 10 minutos).
+  const recallTelemetry = new RecallTelemetry(join(paths.state, 'recall-metrics'));
   // Modelo de usuario que se enriquece solo: cuenta repeticiones de nudges.
   const nudgeTracker = new NudgeTracker(join(paths.state, 'snapshot'));
   const skills = new SkillStore({ dir: paths.procedimientos });
@@ -3473,10 +3478,20 @@ async function serveCommand(control?: ControlStartup): Promise<number> {
         semanticRecall,
         sessions,
         () => curatedFor(() => isOwnerDm(inboundFor(thread), vigilanteOwnerId)),
+        {
+          onRecall: (e) => recallTelemetry.record(e),
+          // Recall transversal al dueño (P1-13): solo en su DM, sus otros
+          // chats; la herramienta filtra, marca y topa (máx. 3).
+          ownerRead: () => (isOwnerDm(inboundFor(thread), vigilanteOwnerId) ? memory.scopes() : []),
+        },
       ),
       createDocsTool(docMemory, scope, {
         // «Guarda mi carpeta de apuntes en mis documentos»: solo el dueño en su chat privado.
         folderAllowed: () => isOwnerDm(inboundFor(thread), vigilanteOwnerId),
+        semantic: semanticRecall,
+        onRecall: (e) => recallTelemetry.record(e),
+        ownerRead: () =>
+          isOwnerDm(inboundFor(thread), vigilanteOwnerId) ? docMemory.scopes() : [],
       }),
       createDecisionTool({
         ledger: decisionLedger,
@@ -7188,6 +7203,26 @@ async function serveCommand(control?: ControlStartup): Promise<number> {
   };
 
   /**
+   * Volcado semanal de la telemetría de recall (#2459): misma cadencia que el
+   * resumen semanal (domingo desde las 18:00, sin repetir en 6 días). Agrega
+   * los últimos 7 días en `<estado>/recall-metrics/recall-weekly-<semana>.json`
+   * y poda los eventos de más de 90 días. Solo cuenta como hecho si termina
+   * bien; un fallo se reintenta en el siguiente tick y queda en el log.
+   */
+  const recallWeeklyIfDue = (): void => {
+    if (!isWeeklyDue(new Date(), weeklyState.lastSent('recall-semanal'))) return;
+    try {
+      const dump = recallTelemetry.weeklyDump(new Date());
+      weeklyState.markSent('recall-semanal', Date.now());
+      if (dump)
+        log.info('recall weekly dump written', { file: dump.file, total: dump.summary.total });
+      else log.info('recall weekly dump: no events this week');
+    } catch (err) {
+      log.warn('recall weekly dump failed', { err: String(err) });
+    }
+  };
+
+  /**
    * «Revisar antes de aplicar» (botones de la ficha o `/evolucion revisar|parche|aplicar|
    * descartar [id]`): ver el candidato, su parche entero, aplicarlo como commit local o
    * descartarlo. Aplicar y descartar solo el dueño, en su chat privado.
@@ -7300,6 +7335,7 @@ async function serveCommand(control?: ControlStartup): Promise<number> {
       if (first !== undefined) void backupIfDue(String(first));
       if (envSwitchOn('PA_MEMORY_CONSOLIDATE')) void consolidateIfDue();
       retentionTick();
+      recallWeeklyIfDue();
     },
     10 * 60 * 1000,
   );
