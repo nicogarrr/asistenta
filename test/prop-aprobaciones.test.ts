@@ -16,6 +16,7 @@ import type { ApprovalChoice } from '../src/channels/telegram.js';
 import { approvalsDbPath, createDaemonGate } from '../src/cli.js';
 import { THREAD_ALLOW_TOOLS } from '../src/core/toolset.js';
 import { ofreceAlcance } from '../src/daemon/gate.js';
+import { DENIED_AGAIN_REASON } from '../src/permissions.js';
 
 const MAIN = 'telegram:main:42#main';
 const SEMILLA = 0x5eed1234;
@@ -327,5 +328,58 @@ describe('propiedades de la puerta de aprobaciones', () => {
       }
     }
     expect(libres, 'control: sin pinta de dinero la ventana cubre').toBeGreaterThan(30);
+  });
+
+  it('I: lo que el dueño negó en este mensaje no se le vuelve a preguntar (deny sin pregunta); un fallo del canal no cuenta como «no»', async () => {
+    const r = mulberry32(SEMILLA ^ 0x1d);
+    // Pocas llamadas fijas para que se repitan de verdad.
+    const POOL: Llamada[] = [
+      { tool: 'shell', args: { command: 'rm -rf ./a' } },
+      { tool: 'shell', args: { command: 'rm -rf ./b' } },
+      { tool: 'shell', args: { command: 'npm install c' } },
+      {
+        tool: 'checkout',
+        args: { action: 'search', url: 'https://tienda.invalid/pagar', query: 'zapatillas' },
+      },
+    ];
+    let repetidasNegadas = 0;
+    let repetidasTrasFallo = 0;
+    for (let i = 0; i < 150; i++) {
+      const { gate, log } = montaGate(() =>
+        elige<Respuesta>(r, ['deny', 'once', 'throw', 'session', 'deny']),
+      );
+      const negadas = new Set<number>();
+      const fallidas = new Set<number>();
+      const n = 4 + Math.floor(r() * 6);
+      for (let k = 0; k < n; k++) {
+        const idx = Math.floor(r() * POOL.length);
+        const call = POOL[idx] as Llamada;
+        const antes = log.length;
+        const v = await gate.check(MAIN, { ...call, actor: 'asistenta' });
+        const preguntas = log.length - antes;
+        if (negadas.has(idx)) {
+          repetidasNegadas++;
+          expect(v.verdict, `repetida y negada: ${JSON.stringify(call)}`).toBe('deny');
+          expect(v.reason).toBe(DENIED_AGAIN_REASON);
+          expect(preguntas, 'se volvió a preguntar algo ya negado').toBe(0);
+          continue;
+        }
+        if (fallidas.has(idx)) repetidasTrasFallo++;
+        expect(preguntas, `debía preguntar: ${JSON.stringify(call)}`).toBe(1);
+        const resp = log[log.length - 1]?.respuesta;
+        if (resp === 'deny') {
+          negadas.add(idx);
+          expect(v.verdict).toBe('deny');
+        } else if (resp === 'throw') {
+          fallidas.add(idx); // el canal cayó: no es un «no», se vuelve a preguntar
+          expect(v.verdict).toBe('deny');
+          expect(v.reason).not.toBe(DENIED_AGAIN_REASON);
+        } else {
+          expect(v.verdict).toBe('allow');
+        }
+      }
+    }
+    expect(repetidasNegadas, 'la rama «repetida y negada» se ejecutó').toBeGreaterThan(50);
+    expect(repetidasTrasFallo, 'se probó repetir tras un fallo del canal').toBeGreaterThan(10);
   });
 });
