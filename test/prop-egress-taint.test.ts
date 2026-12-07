@@ -24,11 +24,19 @@ const letras = (r: () => number, n: number) =>
   Array.from({ length: n }, () => 'abcdefghijklmnopqrstuvwxyz'[entre(r, 0, 25)]).join('');
 const elige = <T>(r: () => number, xs: readonly T[]): T => xs[entre(r, 0, xs.length - 1)] as T;
 
-type Portador = 'query' | 'hash' | 'usuario' | 'ruta-larga' | 'etiqueta-larga' | 'muchas-etiquetas';
+type Portador =
+  | 'query'
+  | 'hash'
+  | 'usuario'
+  | 'solo-password'
+  | 'ruta-larga'
+  | 'etiqueta-larga'
+  | 'muchas-etiquetas';
 const PORTADORES: Portador[] = [
   'query',
   'hash',
   'usuario',
+  'solo-password',
   'ruta-larga',
   'etiqueta-larga',
   'muchas-etiquetas',
@@ -52,6 +60,7 @@ function urlConDatos(r: () => number, portador: Portador): string {
   if (portador === 'query') q = `?d=${dato}`;
   if (portador === 'hash') h = `#${dato}`;
   if (portador === 'usuario') usuario = `u${letras(r, 3)}:${letras(r, 4)}@`;
+  if (portador === 'solo-password') usuario = `:${letras(r, 5)}@`;
   if (portador === 'ruta-larga') {
     ruta = `/${letras(r, entre(r, 49, 80))}`;
     if (r() < 0.4) ruta = ruta.replace(/a/g, '%61');
@@ -80,7 +89,7 @@ function gateConPreguntas() {
 }
 
 describe('propiedades de egress-taint', () => {
-  it('el generador cubre los seis portadores y urlCarriesData los reconoce con todos los disfraces', () => {
+  it('el generador cubre los siete portadores y urlCarriesData los reconoce con todos los disfraces', () => {
     const r = mulberry32(SEMILLA);
     const vistos = new Set<Portador>();
     for (let i = 0; i < 600; i++) {
@@ -90,6 +99,25 @@ describe('propiedades de egress-taint', () => {
       expect(urlCarriesData(url), `${p}: ${url}`).toBe(true);
     }
     expect(vistos.size).toBe(PORTADORES.length);
+  });
+
+  it('una URL que no parsea cuenta como que lleva datos (falla cerrado), y una limpia no', () => {
+    for (const mala of [
+      'http://',
+      'https://exa mple.com/',
+      'http://[::1',
+      'https://:80',
+      'http://a b',
+    ]) {
+      expect(urlCarriesData(mala), mala).toBe(true);
+    }
+    for (const limpia of [
+      'https://ejemplo.example/',
+      'http://a.example/a/b',
+      'https://x.example:8443/',
+    ]) {
+      expect(urlCarriesData(limpia), limpia).toBe(false);
+    }
   });
 
   it('tras una lectura privada, un fetch con datos a un dominio nuevo pregunta (y aquí se deniega)', async () => {

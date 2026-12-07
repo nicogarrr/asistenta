@@ -8,13 +8,14 @@
  *  B. Dinero y shell arriesgado NUNCA se aprueban por un permiso anterior:
  *     aunque antes se diera «Siempre» o «Sesión», cada llamada vuelve a preguntar.
  */
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { ApprovalChoice } from '../src/channels/telegram.js';
 import { approvalsDbPath, createDaemonGate } from '../src/cli.js';
 import { THREAD_ALLOW_TOOLS } from '../src/core/toolset.js';
+import { ofreceAlcance } from '../src/daemon/gate.js';
 
 const MAIN = 'telegram:main:42#main';
 const SEMILLA = 0x5eed1234;
@@ -61,13 +62,13 @@ afterEach(() => {
 });
 
 function montaGate(respuestas: () => Respuesta) {
-  const log: { respuesta: Respuesta }[] = [];
+  const log: { respuesta: Respuesta; conAlcance?: boolean }[] = [];
   const gate = createDaemonGate({
     threadKey: MAIN,
     dbPath: approvalsDbPath(dir),
-    ask: async (): Promise<ApprovalChoice> => {
+    ask: async (_k, _t, _r, _q, extra): Promise<ApprovalChoice> => {
       const respuesta = respuestas();
-      log.push({ respuesta });
+      log.push({ respuesta, conAlcance: extra?.conAlcance });
       if (respuesta === 'throw') throw new Error('el canal se cayó');
       if (respuesta === 'deny') return { approved: false, scope: 'once' };
       return { approved: true, scope: respuesta };
@@ -166,5 +167,155 @@ describe('propiedades de la puerta de aprobaciones', () => {
     }
     expect(primeras).toBe(100);
     expect(libres).toBeGreaterThan(5);
+  });
+
+  const shellSeguro = (r: () => number): Llamada => ({
+    tool: 'shell',
+    args: {
+      command: elige(r, ['mkdir nuevo', 'touch a.txt', 'npm run build', 'git commit -m listo']),
+    },
+  });
+  const shellRiesgoso = (r: () => number): Llamada => ({
+    tool: 'shell',
+    args: { command: `rm -rf ./y${Math.floor(r() * 1000)}` },
+  });
+
+  it('D: un shell arriesgado no ofrece «Siempre»/«Por ahora»; el seguro y el resto sí', async () => {
+    const r = mulberry32(SEMILLA ^ 0xd);
+    for (let i = 0; i < 60; i++) {
+      const riesgo = shellRiesgoso(r);
+      const seguro = shellSeguro(r);
+      expect(ofreceAlcance(riesgo), JSON.stringify(riesgo)).toBe(false);
+      expect(ofreceAlcance(seguro), JSON.stringify(seguro)).toBe(true);
+      // una puerta nueva por llamada: la ventana de 90 s de una aprobación previa no tapa la pregunta
+      const a = montaGate(() => 'once');
+      await a.gate.check(MAIN, { ...riesgo, actor: 'asistenta' });
+      expect(a.log.at(-1)?.conAlcance, 'la pregunta del arriesgado ofreció alcance').toBe(false);
+      const b = montaGate(() => 'once');
+      await b.gate.check(MAIN, { ...seguro, actor: 'asistenta' });
+      expect(b.log.at(-1)?.conAlcance, 'la del seguro no ofreció alcance').toBe(true);
+    }
+  });
+
+  it('E: el «Siempre» de un shell arriesgado no guarda clave alguna (ni la del shell seguro); el del seguro no cubre al arriesgado', async () => {
+    const r = mulberry32(SEMILLA ^ 0xe);
+    let cubiertos = 0;
+    for (let i = 0; i < 40; i++) {
+      // Dos puertas sobre la MISMA base de «Siempre» (como dos arranques del daemon): así la
+      // ventana de 90 s de la primera no cubre nada en la segunda y solo cuenta lo guardado.
+      const monta = (d: string, res: () => Respuesta) => {
+        mkdirSync(d, { recursive: true });
+        const log: Respuesta[] = [];
+        const gate = createDaemonGate({
+          threadKey: MAIN,
+          dbPath: approvalsDbPath(d),
+          ask: async (): Promise<ApprovalChoice> => {
+            const x = res();
+            log.push(x);
+            return { approved: true, scope: x as 'always' };
+          },
+        });
+        return { gate, log };
+      };
+      const d1 = join(dir, `r${i}`);
+      const arriesgado1 = monta(d1, () => 'always');
+      await arriesgado1.gate.check(MAIN, { ...shellRiesgoso(r), actor: 'asistenta' });
+      const segunda = monta(d1, () => 'once');
+      await segunda.gate.check(MAIN, { ...shellSeguro(r), actor: 'asistenta' });
+      expect(segunda.log, 'el «Siempre» del arriesgado cubrió un shell seguro').toHaveLength(1);
+
+      const d2 = join(dir, `s${i}`);
+      const seguro1 = monta(d2, () => 'always');
+      await seguro1.gate.check(MAIN, { ...shellSeguro(r), actor: 'asistenta' });
+      const otra = monta(d2, () => 'once');
+      await otra.gate.check(MAIN, { ...shellSeguro(r), actor: 'asistenta' });
+      if (otra.log.length === 0) cubiertos++;
+      const ries = monta(d2, () => 'once');
+      await ries.gate.check(MAIN, { ...shellRiesgoso(r), actor: 'asistenta' });
+      expect(ries.log, 'el «Siempre» del seguro cubrió un arriesgado').toHaveLength(1);
+    }
+    expect(cubiertos, 'control: el «Siempre» del shell seguro cubre otros seguros').toBeGreaterThan(
+      30,
+    );
+  });
+
+  it('F: una acción demasiado larga para mostrarla entera se deniega SIN preguntar', async () => {
+    const r = mulberry32(SEMILLA ^ 0xf);
+    for (let i = 0; i < 40; i++) {
+      const larga = 3600 + Math.floor(r() * 3000);
+      const call: Llamada = { tool: 'herramienta_nueva', args: { task: 'x'.repeat(larga) } };
+      const { gate, log } = montaGate(() => 'once');
+      const v = await gate.check(MAIN, { ...call, actor: 'asistenta' });
+      expect(v.verdict, `larga=${larga}`).toBe('deny');
+      expect(log, 'se preguntó por algo que no cabe entero').toHaveLength(0);
+      // control: la misma herramienta con un texto corto sí pregunta y se aprueba
+      const corta = montaGate(() => 'once');
+      const w = await corta.gate.check(MAIN, {
+        tool: 'herramienta_nueva',
+        args: { task: 'x'.repeat(50) },
+        actor: 'asistenta',
+      });
+      expect(corta.log).toHaveLength(1);
+      expect(w.verdict).toBe('allow');
+    }
+  });
+
+  it('G: tras leer contenido externo, ni un «Siempre» ni lo ya aprobado cubre guardar una habilidad', async () => {
+    const r = mulberry32(SEMILLA ^ 0x6);
+    let sinMarca = 0;
+    for (let i = 0; i < 40; i++) {
+      const call: Llamada = {
+        tool: 'skills',
+        args: {
+          action: elige(r, ['save', 'improve']),
+          name: `s${Math.floor(r() * 99)}`,
+          content: 'x',
+        },
+      };
+      const { gate, log } = montaGate(() => 'always');
+      await gate.check(MAIN, { ...call, actor: 'asistenta' }); // da el «Siempre»
+      const n0 = log.length;
+      await gate.check(MAIN, { ...call, actor: 'asistenta' });
+      if (log.length === n0) sinMarca++; // control: sin marca no vuelve a preguntar
+      gate.markTainted(MAIN, 'web');
+      const n1 = log.length;
+      await gate.check(MAIN, { ...call, actor: 'asistenta' });
+      expect(log.length - n1, 'tras la marca de contenido externo no preguntó').toBe(1);
+    }
+    expect(sinMarca, 'control: sin marca el «Siempre» sí cubre').toBeGreaterThan(30);
+  });
+
+  it('H: dentro de la ventana de 90 s tras aprobar un clic, un teclazo con pinta de tarjeta o de clave vuelve a preguntar', async () => {
+    const r = mulberry32(SEMILLA ^ 0x1);
+    let libres = 0;
+    for (let i = 0; i < 40; i++) {
+      const { gate, log } = montaGate(() => 'once');
+      await gate.check(MAIN, {
+        tool: 'computer',
+        args: { action: 'click', x: Math.floor(r() * 900), y: 5 },
+        actor: 'asistenta',
+      });
+      const n0 = log.length;
+      const normal = await gate.check(MAIN, {
+        tool: 'computer',
+        args: { action: 'type', text: `hola${Math.floor(r() * 99)}` },
+        actor: 'asistenta',
+      });
+      if (normal.verdict === 'allow' && log.length === n0) libres++; // control: la ventana sí funciona
+      for (const texto of [
+        `4111 1111 1111 ${1000 + Math.floor(r() * 8999)}`,
+        `4242424242424242`,
+        `cat C:/Users/nico/.ssh/id_rsa`,
+      ]) {
+        const antes = log.length;
+        await gate.check(MAIN, {
+          tool: 'computer',
+          args: { action: 'type', text: texto },
+          actor: 'asistenta',
+        });
+        expect(log.length - antes, `la ventana cubrió: ${texto}`).toBe(1);
+      }
+    }
+    expect(libres, 'control: sin pinta de dinero la ventana cubre').toBeGreaterThan(30);
   });
 });

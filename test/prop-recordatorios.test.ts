@@ -28,7 +28,8 @@ function mulberry32(a: number): () => number {
 const elige = <T>(r: () => number, xs: readonly T[]): T => xs[Math.floor(r() * xs.length)] as T;
 
 const TEXTOS = ['pastilla', 'basura', 'llamar a mama'];
-const HORAS = ['09:00', '10:00', '11:00'];
+// Con minutos distintos de 00: un test solo con horas en punto no distingue 09:00 de 09:30.
+const HORAS = ['09:00', '09:30', '10:15', '11:45'];
 const SCOPE = 'tg:1:2';
 
 function mananaMadrid(): string {
@@ -55,8 +56,17 @@ describe('propiedad: recordatorios puntuales contra un modelo', () => {
     else process.env.PA_TIMEZONE = saved.pa;
   });
 
-  const herramienta = () =>
-    createReminderTool({ store, scopeOf: () => SCOPE, sync: () => {}, now: () => Date.now() });
+  let syncs = 0;
+  const herramienta = (nextOf?: (r: unknown) => Date | null) =>
+    createReminderTool({
+      store,
+      scopeOf: () => SCOPE,
+      sync: () => {
+        syncs++;
+      },
+      now: () => Date.now(),
+      ...(nextOf ? { nextOf: nextOf as never } : {}),
+    });
   const ejecuta = async (tool: ReturnType<typeof herramienta>, args: Record<string, unknown>) => {
     const res = await tool.execute('id', args as never);
     const f = res.content[0];
@@ -79,6 +89,7 @@ describe('propiedad: recordatorios puntuales contra un modelo', () => {
     let duplicadosIntentados = 0;
     let cancelacionesVacias = 0;
     let reinicios = 0;
+    let vacias = 0;
     for (let seq = 0; seq < 120; seq++) {
       for (const x of store.listRoutines(SCOPE)) store.deleteRoutine(SCOPE, x.name);
       const modelo = new Set<string>();
@@ -103,15 +114,30 @@ describe('propiedad: recordatorios puntuales contra un modelo', () => {
           modelo.add(clave);
         } else if (op === 'cancelar-hora') {
           if (!modelo.has(clave)) cancelacionesVacias++;
+          const s0 = syncs;
           await ejecuta(tool, { action: 'cancel', text: texto, at: hora });
+          expect(syncs - s0, `sync tras cancelar ${clave} (había=${modelo.has(clave)})`).toBe(
+            modelo.has(clave) ? 1 : 0,
+          );
           modelo.delete(clave);
         } else if (op === 'cancelar-texto') {
           const coinciden = [...modelo].filter((c) => c.startsWith(`${texto}@`));
           if (coinciden.length === 0) cancelacionesVacias++;
+          const s0 = syncs;
           await ejecuta(tool, { action: 'cancel', text: texto });
+          expect(syncs - s0, `sync tras cancelar por texto ${texto}`).toBe(
+            coinciden.length === 1 ? 1 : 0,
+          );
           if (coinciden.length === 1) modelo.delete(coinciden[0] as string);
         } else if (op === 'listar') {
           const salida = await ejecuta(tool, { action: 'list' });
+          if (modelo.size === 0) {
+            vacias++;
+            expect(salida).toBe('No hay recordatorios programados.');
+          } else {
+            expect(salida).not.toContain('No hay recordatorios');
+            expect(salida.split('\n'), 'una línea por recordatorio').toHaveLength(modelo.size);
+          }
           for (const c of modelo) {
             const [t, h] = c.split('@');
             expect(salida, `${c} falta en list`).toContain(`${t} | una vez`);
@@ -130,5 +156,29 @@ describe('propiedad: recordatorios puntuales contra un modelo', () => {
     expect(duplicadosIntentados).toBeGreaterThan(10);
     expect(cancelacionesVacias).toBeGreaterThan(10);
     expect(reinicios).toBeGreaterThan(10);
+    expect(vacias, 'el listado vacío se probó').toBeGreaterThan(5);
+  });
+
+  it('cancelar con hora no toca un recordatorio sin próxima vez, y no avisa al planificador', async () => {
+    const dia = mananaMadrid();
+    for (const hora of HORAS) {
+      for (const r of store.listRoutines(SCOPE)) store.deleteRoutine(SCOPE, r.name);
+      await ejecuta(herramienta(), { action: 'create', text: 'pastilla', at: `${dia} ${hora}` });
+      expect(guardado()).toEqual([`pastilla@${hora}`]);
+      const s0 = syncs;
+      const salida = await ejecuta(
+        herramienta(() => null),
+        {
+          action: 'cancel',
+          text: 'pastilla',
+          at: hora,
+        },
+      );
+      expect(salida, hora).toContain('No encuentro');
+      expect(guardado(), `se borró uno sin próxima vez a las ${hora}`).toEqual([
+        `pastilla@${hora}`,
+      ]);
+      expect(syncs).toBe(s0);
+    }
   });
 });
