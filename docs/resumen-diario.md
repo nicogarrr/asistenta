@@ -23,6 +23,15 @@ Ritmo, para que no sea spam (`src/briefing-daily.ts`):
 `/resumen hoy` lo pide al momento (solo en el chat privado del dueño). `/resumen` sigue
 siendo el resumen semanal.
 
+## Cierre mensual de gastos
+
+El día 1 de cada mes (a partir de las 08:00; si el PC estaba apagado, al
+arrancar) sale además el **cierre del mes anterior**: total, comercios que más
+suben, cargos raros y comparación con el mes anterior. Solo si hay novedad sale
+el informe entero; si no, una línea. Detalle y límites en
+`docs/cierre-mensual.md`. La página «Mis gastos» del panel lleva la misma
+tarjeta («Cierre de …»).
+
 ## Objetivos y precios
 
 El resumen incluye también tus **objetivos** activos (con el siguiente paso) y bloqueados (primero, con el motivo), y tus **vigilancias de precio** con objetivo o % de bajada (último precio leído; las que ya están por debajo del objetivo van primero). Un objetivo en marcha o un precio sin novedad no bastan para enviar el resumen; un objetivo bloqueado o un precio ya bajo el objetivo, sí.
