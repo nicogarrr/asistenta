@@ -41,15 +41,6 @@ export interface Measurement {
   error?: string;
 }
 
-/** A score is comparable with another one, or it is not a measurement. */
-export interface Score {
-  passed: number;
-  failed: number;
-  checks: number;
-  checksFailed: number;
-  durationMs: number;
-}
-
 /** The one number the loop optimises. Higher is better. */
 export function scoreOf(m: Measurement): number {
   // A failed check costs more than a failed test: the end-to-end probes are the ones

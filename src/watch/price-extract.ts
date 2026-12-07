@@ -42,10 +42,6 @@ export function isAsin(s: string): boolean {
   return ASIN.test(s);
 }
 
-export function isStoreId(s: string): s is StoreId {
-  return Object.hasOwn(STORES, s);
-}
-
 export function hostOf(url: string): string {
   return urlHostname(url) ?? '';
 }
