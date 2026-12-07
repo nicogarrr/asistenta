@@ -11,6 +11,9 @@ import { describe, expect, it } from 'vitest';
  */
 const KNOWN_UNWIRED: Record<string, string> = {
   'src/senuelo/rutas.ts': 'señuelo fase 2, pieza 2: rutas falsas; cuelga de index.ts, sin cablear',
+  'src/senuelo/aviso.ts':
+    'señuelo fase 2, pieza 4: aviso con interfaz inyectada; sin cablear al daemon',
+  'src/senuelo/registro.ts': 'señuelo fase 2, pieza 4: registro en anillo; sin cablear al daemon',
   'src/senuelo/canarios.ts': 'señuelo fase 2, pieza 3: canarios; cuelga de index.ts, sin cablear',
   'src/senuelo/tarpit.ts':
     'señuelo fase 2, pieza 2: topes del tarpit; cuelga de index.ts, sin cablear',
