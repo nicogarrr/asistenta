@@ -118,13 +118,23 @@ describe('propiedades de la puerta de aprobaciones', () => {
       const { gate, log } = montaGate(() =>
         elige<Respuesta>(r, ['always', 'session', 'once', 'deny']),
       );
+      const negadas = new Set<string>();
       const n = 2 + Math.floor(r() * 5);
       for (let k = 0; k < n; k++) {
         const call = nuncaReutilizables(r);
+        const clave = JSON.stringify(call);
         const antes = log.length;
-        await gate.check(MAIN, { ...call, actor: 'asistenta' });
+        const v = await gate.check(MAIN, { ...call, actor: 'asistenta' });
         llamadas++;
-        expect(log.length - antes, `sin pregunta: ${JSON.stringify(call)} (llamada ${k})`).toBe(1);
+        if (negadas.has(clave)) {
+          // Lo que el dueño ya negó en este mensaje no se le vuelve a preguntar: se deniega
+          // sin pregunta (falla cerrado). Nunca puede salir un allow sin preguntar.
+          expect(v.verdict, `repetida y negada salió: ${clave}`).toBe('deny');
+          expect(log.length - antes).toBeLessThanOrEqual(1);
+        } else {
+          expect(log.length - antes, `sin pregunta: ${clave} (llamada ${k})`).toBe(1);
+        }
+        if (v.verdict === 'deny') negadas.add(clave);
       }
     }
     expect(llamadas).toBeGreaterThan(200);
