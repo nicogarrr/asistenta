@@ -101,7 +101,12 @@ function stripLinks(raw: string): string {
     ),
     /\bwww\.\S*/giu,
   ];
-  for (const re of patterns) t = t.replace(re, ` ${LINK_MARK} `);
+  const mark = (re: RegExp) => {
+    t = t.replace(re, ` ${LINK_MARK} `);
+  };
+  // Primero las URL con «://» completas; después IPv6 (antes que el esquema simple, que se
+  // comería «db8:» de «2001:db8::1» y dejaría restos); por último el resto.
+  mark(patterns[0] as RegExp);
   // IPv6 (con o sin corchetes, puerto y ruta). Una hora como 10:30:45 no lo es: hace falta
   // «::», una letra a-f o 7 grupos.
   t = t.replace(
@@ -113,6 +118,7 @@ function stripLinks(raw: string): string {
       return looksV6 ? ` ${LINK_MARK} ` : m;
     },
   );
+  for (const re of patterns.slice(1)) mark(re);
   return t;
 }
 
