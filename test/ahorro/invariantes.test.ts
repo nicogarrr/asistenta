@@ -37,6 +37,11 @@ const DOTS = [
   '&#46;',
   '&#x2e;',
   '&period;',
+  '[dot]',
+  '(dot)',
+  '{dot}',
+  '[ DOT ]',
+  '( Dot )',
   '\u200b.',
   '\uFF0E',
   ' .',
@@ -68,7 +73,7 @@ function genLink(r: () => number): string {
   const path = pick(r, PATHS);
   let s: string;
   if (kind === 0)
-    s = `${pick(r, ['http', 'https', 'ftp', 'sftp', 'ws'])}://${host(DOTS_PEGADOS)}${path}`;
+    s = `${pick(r, ['http', 'https', 'ftp', 'sftp', 'ws', 'hxxp', 'hXXps'])}://${host(DOTS_PEGADOS)}${path}`;
   else if (kind === 1)
     s = `${pick(r, ['mailto', 'javascript', 'tel', 'data'])}:${pick(r, LABELS)}${path}`;
   else if (kind === 2) s = `${pick(r, LABELS)}@${host(DOTS_PEGADOS)}`;
@@ -272,27 +277,28 @@ describe('invariante: el escáner no pierde ningún mensaje (tope de 2000 con ha
 });
 
 describe('invariante: más de 2000 correos con la MISMA marca de tiempo tampoco se pierden', () => {
-  it('2501 correos con el mismo `at`', async () => {
-    const msgs: MailMessage[] = Array.from({ length: 2501 }, (_, i) => ({
-      id: `t${i}`,
-      from: `Tienda${i} <a@tienda${i}.com>`,
-      to: ['yo@example.com'],
-      subject: 'Recibo de tu suscripción',
-      text: 'Te hemos cobrado 5,00 € de tu suscripción mensual.',
-      at: T0,
-      seen: true,
-      folder: 'INBOX',
-    }));
-    const db = new DatabaseSync(':memory:');
-    initAhorroStore(db);
-    const src = source(msgs);
-    let more = true;
-    let passes = 0;
-    while (more && passes < 10) {
-      more = (await scanMail(db, src, T0 + 400 * DAY + passes)).hasMore;
-      passes++;
-    }
-    const total = db.prepare('SELECT COUNT(*) AS n FROM ahorro_signals').get() as { n: number };
-    expect({ more, total: total.n }).toEqual({ more: false, total: 2501 });
-  }, 60_000);
+  for (const n of [2501, 4001, 4501, 6001])
+    it(`${n} correos con el mismo \`at\``, async () => {
+      const msgs: MailMessage[] = Array.from({ length: n }, (_, i) => ({
+        id: `t${i}`,
+        from: `Tienda${i} <a@tienda${i}.com>`,
+        to: ['yo@example.com'],
+        subject: 'Recibo de tu suscripción',
+        text: 'Te hemos cobrado 5,00 € de tu suscripción mensual.',
+        at: T0,
+        seen: true,
+        folder: 'INBOX',
+      }));
+      const db = new DatabaseSync(':memory:');
+      initAhorroStore(db);
+      const src = source(msgs);
+      let more = true;
+      let passes = 0;
+      while (more && passes < 20) {
+        more = (await scanMail(db, src, T0 + 400 * DAY + passes)).hasMore;
+        passes++;
+      }
+      const total = db.prepare('SELECT COUNT(*) AS n FROM ahorro_signals').get() as { n: number };
+      expect({ more, total: total.n }).toEqual({ more: false, total: n });
+    }, 60_000);
 });
