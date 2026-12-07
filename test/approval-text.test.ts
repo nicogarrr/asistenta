@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { formatApproval, formatApprovalQuestion, redactSecrets } from '../src/approval-text.js';
-import { toolOfQuestion } from '../src/channels/qa.js';
+import { qaApproves, toolOfQuestion } from '../src/channels/qa.js';
 
 const call = (tool: string, args: Record<string, unknown>) => ({ tool, args, actor: 'asistenta' });
 
@@ -218,6 +218,13 @@ describe('aprobaciones: lo que se muestra es lo que se aprueba', () => {
 });
 
 describe('contrato con el harness QA (toolOfQuestion)', () => {
+  it('la pregunta real de write («¿Permito escribir?») la aprueba el arnes de QA', () => {
+    const q = formatApprovalQuestion(call('write', { path: 'notas.md', content: 'x' }), 'r');
+    expect(q.startsWith('¿Permito escribir?')).toBe(true);
+    expect(toolOfQuestion(q)).toBe('write');
+    expect(qaApproves(q)).toBe(true);
+  });
+
   it('las cabeceras estables parsean a su herramienta', () => {
     expect(toolOfQuestion(formatApprovalQuestion(call('shell', { command: 'ls' }), 'r'))).toBe(
       'shell',

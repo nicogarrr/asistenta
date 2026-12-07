@@ -85,6 +85,9 @@ function normalise(text: string): string {
 
 /** Nombre de la herramienta de una pregunta de aprobacion ("¿Permito x?"), si lo hay. */
 export function toolOfQuestion(question: string): string | null {
+  // La pregunta real de `write` es «¿Permito escribir?» (approval-text.ts), no «write»:
+  // sin este mapa el aprobador de QA denegaba siempre las escrituras.
+  if (question.startsWith('\u00bfPermito escribir?')) return 'write';
   const m = /^\u00bfPermito ([\w:.-]+)\?/.exec(question);
   return m?.[1] ?? null;
 }
