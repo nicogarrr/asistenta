@@ -274,6 +274,8 @@ export function parseExtractoCsv(text: string): ResultadoExtracto {
       at,
       msgId: `extracto:${id.slice(0, 24)}`,
       neutral: true,
+      // Un abono en el extracto es dinero ya ingresado, no un anuncio.
+      ...(isRefund ? { refundDone: true } : {}),
     });
   }
   return res;

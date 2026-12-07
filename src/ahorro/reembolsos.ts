@@ -155,3 +155,70 @@ export function redactarReclamacionBaja(caso: CasoBaja): string {
     'Inferido del correo, no de mi banco. No se envía nada sin que Nico apruebe el texto exacto y el destinatario.',
   ].join('\n');
 }
+
+/** Tras este plazo desde el anuncio, una devolución sin abono merece una reclamación. */
+export const PLAZO_DEVOLUCION_MS = 30 * 86_400_000;
+
+export interface CasoDevolucion {
+  regla: 'devolucion_sin_abono';
+  merchant: string;
+  /** `null` si el correo no daba un importe legible. */
+  cents: number | null;
+  /** El correo que anunciaba la devolución. */
+  anuncio: Signal;
+}
+
+/**
+ * Regla (c): un correo del comercio ANUNCIA una devolución (sin decir que ya la hizo) y pasaron más
+ * de 30 días sin que ese comercio mande un abono HECHO (`refundDone`) igual o posterior, con ese
+ * importe o sin importe legible por alguna de las dos partes. Un recordatorio del mismo anuncio
+ * (mismo comercio e importe, a menos de 30 días del anterior) no abre un caso nuevo.
+ */
+export function cazarDevolucionesSinAbono(
+  signals: readonly Signal[],
+  now: number,
+): CasoDevolucion[] {
+  const refunds = signals.filter((s) => s.kind === 'refund');
+  const hechos = refunds.filter((s) => s.refundDone === true);
+  const anuncios = refunds.filter((s) => s.refundDone === false).sort((a, b) => a.at - b.at);
+  const casos: CasoDevolucion[] = [];
+  for (const a of anuncios) {
+    if (now - a.at <= PLAZO_DEVOLUCION_MS) continue;
+    const atendido = hechos.some(
+      (h) =>
+        h.merchant === a.merchant &&
+        h.at >= a.at &&
+        (h.cents === null || a.cents === null || h.cents === a.cents),
+    );
+    if (atendido) continue;
+    const recordatorio = anuncios.some(
+      (b) =>
+        b !== a &&
+        b.merchant === a.merchant &&
+        b.cents === a.cents &&
+        b.at < a.at &&
+        a.at - b.at < PLAZO_DEVOLUCION_MS,
+    );
+    if (recordatorio) continue;
+    casos.push({ regla: 'devolucion_sin_abono', merchant: a.merchant, cents: a.cents, anuncio: a });
+  }
+  return casos;
+}
+
+export function redactarReclamacionDevolucion(caso: CasoDevolucion): string {
+  const comercio = safeMerchant(caso.merchant);
+  const de = caso.cents === null ? '' : ` de ${formatCents(caso.cents)}`;
+  return [
+    `✉️ BORRADOR (no enviado) · reclamación a ${comercio}`,
+    'Destinatario: sin elegir. Hay que indicar la dirección de soporte del comercio; no la adivino.',
+    '',
+    `Asunto: Devolución${de} pendiente de abono`,
+    '',
+    'Hola:',
+    `El ${formatDate(caso.anuncio.at)} me escribisteis sobre una devolución${de} y, pasados más de 30 días, no veo el abono.`,
+    'Os pido que me confirmen el estado y, si está aprobada, me la abonen por el mismo medio de pago.',
+    'Gracias.',
+    '',
+    'Inferido del correo, no de mi banco. No se envía nada sin que Nico apruebe el texto exacto y el destinatario.',
+  ].join('\n');
+}

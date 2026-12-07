@@ -47,6 +47,8 @@ export function initAhorroStore(db: DatabaseSync): void {
     ),
   );
   if (!cols.has('neutral')) db.exec('ALTER TABLE ahorro_signals ADD COLUMN neutral INTEGER');
+  if (!cols.has('refund_done'))
+    db.exec('ALTER TABLE ahorro_signals ADD COLUMN refund_done INTEGER');
   if (!cols.has('descriptor')) db.exec('ALTER TABLE ahorro_signals ADD COLUMN descriptor TEXT');
   if (!cols.has('strong_descriptor')) {
     db.exec('ALTER TABLE ahorro_signals ADD COLUMN strong_descriptor INTEGER');
@@ -65,8 +67,8 @@ export function saveSignals(
 ): number {
   initAhorroStore(db);
   const insert = db.prepare(
-    `INSERT OR IGNORE INTO ahorro_signals (msg_id, kind, merchant, cents, period, at, renews_at, created_at, neutral, descriptor, strong_descriptor)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    `INSERT OR IGNORE INTO ahorro_signals (msg_id, kind, merchant, cents, period, at, renews_at, created_at, neutral, descriptor, strong_descriptor, refund_done)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
   );
   let added = 0;
   for (const s of signals) {
@@ -82,6 +84,7 @@ export function saveSignals(
       s.neutral ? 1 : null,
       s.descriptor ?? null,
       s.strongDescriptor ? 1 : null,
+      s.refundDone === undefined ? null : s.refundDone ? 1 : 0,
     );
     added += Number(r.changes);
   }
@@ -92,7 +95,7 @@ export function loadSignals(db: DatabaseSync): Signal[] {
   initAhorroStore(db);
   const rows = db
     .prepare(
-      'SELECT msg_id, kind, merchant, cents, period, at, renews_at, neutral, descriptor, strong_descriptor FROM ahorro_signals ORDER BY at',
+      'SELECT msg_id, kind, merchant, cents, period, at, renews_at, neutral, descriptor, strong_descriptor, refund_done FROM ahorro_signals ORDER BY at',
     )
     .all() as Array<{
     msg_id: string;
@@ -105,6 +108,7 @@ export function loadSignals(db: DatabaseSync): Signal[] {
     neutral: number | null;
     descriptor: string | null;
     strong_descriptor: number | null;
+    refund_done: number | null;
   }>;
   return rows.map((r) => ({
     kind: r.kind,
@@ -117,6 +121,7 @@ export function loadSignals(db: DatabaseSync): Signal[] {
     ...(r.neutral ? { neutral: true } : {}),
     ...(r.descriptor !== null ? { descriptor: r.descriptor } : {}),
     ...(r.strong_descriptor ? { strongDescriptor: true } : {}),
+    ...(r.refund_done === null ? {} : { refundDone: r.refund_done === 1 }),
   }));
 }
 

@@ -33,6 +33,12 @@ export interface Signal {
   descriptor?: string;
   /** `true` si el descriptor sale de un dato explícito (tarjeta, producto) y no solo del asunto. */
   strongDescriptor?: boolean;
+  /**
+   * Solo en `refund`: `true` si el correo dice que el dinero YA se devolvió («hemos abonado»,
+   * «refund issued»); `false` si solo lo anuncia o lo promete («te devolveremos», «solicitud
+   * recibida»); ausente si no se sabe (filas guardadas antes de que existiera la columna).
+   */
+  refundDone?: boolean;
   /** Fecha explícita de la próxima renovación o del fin de prueba (UTC, 00:00). */
   renewsAt?: number;
 }
@@ -60,6 +66,12 @@ const CANCEL_RE =
   /\b(baja (confirmada|completada|tramitada|realizada)|cancelacion (confirmada|completada|tramitada|realizada)|hemos cancelado tu|tu (suscripcion|membresia|plan|cuenta) (ha sido|se ha) (cancelad[ao]|dad[ao] de baja)|has cancelado tu|your (subscription|membership|plan) (has been|was) cancel+ed|we(?:'ve| have) cancel+ed your|cancellation (is )?confirmed)\b/;
 /** Lo contrario con las mismas palabras: «no hemos cancelado tu suscripción». No es una baja. */
 const NO_CANCEL_RE = /\bno (hemos|has) cancelado tu\b/;
+/** El dinero YA se devolvió: «hemos abonado», «se ha devuelto», «refund issued». */
+const REFUND_DONE_RE =
+  /\b(hemos (abonado|devuelto|reembolsado|ingresado)|se ha (abonado|devuelto|reembolsado|ingresado)|ha sido (abonad|devuelt|reembolsad|ingresad)[ao]|reembolso (completado|realizado|emitido|procesado|efectuado)|abono (realizado|emitido|efectuado)|(has been|was) refunded|we(?:'ve| have) (issued|processed|refunded)|refund (has been |was )?(issued|processed|completed))\b/;
+/** Con las mismas palabras pero negado: «aún no se ha devuelto». */
+const NOT_DONE_RE =
+  /\bno (se |te )?(ha|hemos|han)\b[^.]{0,20}(abonad|devuelt|reembolsad|ingresad|refunded)/;
 const TRIAL_RE = /\b(prueba gratuita|periodo de prueba|free trial|trial)\b/;
 const RENEW_RE =
   /\b(se renovara|renovacion automatica|proxima renovacion|renovaremos|will renew|renews|next billing|auto-?renew\w*)\b/;
@@ -160,6 +172,9 @@ export function detectSignal(message: MailMessage): Signal | null {
   const signal: Signal = { kind, merchant, cents, period, at: message.at, msgId: message.id };
   const desc = kind === 'charge' ? descriptorOf(message.subject ?? '', folded) : null;
   if (neutral) signal.neutral = true;
+  if (kind === 'refund') {
+    signal.refundDone = REFUND_DONE_RE.test(folded) && !NOT_DONE_RE.test(folded);
+  }
   if (desc) {
     signal.descriptor = desc.text;
     signal.strongDescriptor = desc.strong;
