@@ -1,0 +1,162 @@
+# Índice de la documentación
+
+Guías de Asistenta en `docs/`, agrupadas por tema. Los títulos son los de cada
+fichero. Las guías de usuario están en español; las notas `-qa` son notas de
+verificación (qué se comprobó, cómo y con qué límites), no guías de uso.
+
+Para empezar: el [README](../README.md) (inglés) y [README.es.md](../README.es.md)
+(español). El [ROADMAP](../ROADMAP.md) recoge las decisiones tomadas, las
+recomendaciones del equipo y lo descartado.
+
+## Uso diario
+
+- [Resumen de la mañana](resumen-diario.md)
+- [Recordatorios](recordatorios.md)
+- [Tus metas con avance y botones](metas.md)
+- [Rutinas de comando (sin modelo, coste 0)](rutinas-comando.md)
+- [Entrega de rutinas programadas](rutinas-entrega.md)
+- [Disparador «evento» (calendario)](disparador-evento.md)
+- [La bandeja de entrada](bandeja.md)
+- [Carpetas de proyecto (`/proyecto`)](proyecto.md)
+- [Atajos del iPhone: «Oye Siri, pregunta a Asistenta»](atajos-iphone.md)
+- [Dictado por voz en cualquier app](dictado.md)
+- [Voz local (sherpa-onnx) y Piper](voz-piper.md)
+- [Motor de palabra de activación openWakeWord (oww)](wakeword-oww.md)
+- [Audio de Telegram por los altavoces del PC o la tele](audio-altavoz.md)
+- [Brecha 3: barge-in fiable y verificación de hablante](voice-barge-speaker.md)
+- [OCR de PDF y fotos por Telegram](ocr-telegram.md)
+- [PDF a texto: tablas comprobadas](pdf-texto.md)
+- [Vigilar precios desde el chat](vigilar-precio.md)
+- [Vigilante de errores de precio — Amazon.es](PRECIOS.md)
+- [Pedido semanal de Mercadona](MERCADONA.md)
+- [`/consumo`: tokens y coste estimado](consumo.md)
+- [Copias de seguridad](copias-de-seguridad.md)
+- [`/reintentar` y `/compactar`](reintentar-compactar.md)
+- [Filtro de relevancia de eventos (fase 1)](attention-events.md)
+- [Canal de entrada de alertas (CavaAI -> Asistenta)](alerts-inbox.md)
+
+## Correo
+
+Ver [«Solapes conocidos»](#solapes-conocidos) más abajo: son cuatro guías
+distintas sobre el correo, no una repetida.
+
+- [Correo desde el chat](correo.md) — leer y enviar Gmail desde Telegram.
+- [Correo como canal (F10)](correo-canal.md) — escribir a Asistenta por correo.
+- [Correo por IMAP IDLE (fase 2)](mail-idle.md) — aviso de correo nuevo por IMAP.
+- [Correo bajo petición con revisión (fase 4)](mail-reply.md) — responder desde
+  tarjetas del bot, con revisión antes de enviar.
+- [Superficies a €0: correo propio y WhatsApp (evaluación)](surfaces-email-whatsapp.md)
+
+## Memoria, aprendizaje y skills
+
+Ver [«Solapes conocidos»](#solapes-conocidos) más abajo.
+
+- [Memoria de Asistenta](memoria.md) — qué recuerda y dónde vive.
+- [Brecha 2: memoria semántica, mejora de skills en uso y modelo de usuario](brecha2-memoria-aprendizaje.md)
+- [Skills de Matt Pocock adaptadas a Asistenta](skills-matt.md)
+- [Skills incluidas: diagnosticar bugs y TDD](skills-incluidas.md)
+- [Buscar skills (`/skills buscar`)](skills-buscar.md)
+- [Investigación amplia en paralelo (`/investiga amplio`)](investiga-amplio.md)
+- [Auditoría de context engineering (27-oct-2026)](context-engineering-audit.md)
+
+## Ahorro
+
+- [Ahorro: suscripciones y reembolsos desde el correo (diseño)](ahorro.md) —
+  diseño y piezas en solo lectura, aún sin conectar al daemon. Estado de cada
+  pieza en [Decisión: módulos sin cablear](decision-unwired.md).
+
+## REA: mirar apps por dentro
+
+- [REA: mirar cómo funciona una app por dentro](rea.md) — uso, con `PA_REA`.
+- [REA para el equipo: estudiar cómo hacen las cosas otras apps](rea-equipo.md)
+
+## Tele
+
+- [Tele LG: órdenes, estado, encendido por red y modo cine](tv-ordenes.md)
+- [Inspección LG webOS sin cambios](tv-inspection.md)
+- [TV vision (piccap + magic_mapper) - plan de ejecución](tv-vision-setup.md)
+
+## Windows y el PC
+
+- [Asistenta como app de Windows](app-windows.md)
+- [Arranque completo de Windows](windows-startup.md)
+- [Parar todo en el PC / Levantar todo (desde Telegram)](pausa-pc.md)
+- [Captura y coordenadas Windows con escalado DPI](windows-screen-dpi-qa.md)
+- [Parada local Windows con DACL](windows-stop-dacl-qa.md)
+
+## Panel y acceso remoto
+
+- [Panel desde el móvil, sin abrir puertos (F14)](panel-remoto.md)
+- [`pa status`: cómo está Asistenta, sin tocar nada](status-cli-qa.md)
+
+## MCP e integraciones
+
+- [Asistenta como servidor MCP (solo lectura)](mcp-servidor.md)
+- [MCP por HTTP (Streamable HTTP)](mcp-http.md)
+- [MCP de empleo tech en España](mcp-empleo.md)
+- [Conectar tu Google Calendar](google.md)
+- [Integraciones: lo que tienes que hacer tú (Windows)](SETUP-INTEGRACIONES.md)
+- [Webhook local (`PA_WEBHOOK_PORT`)](webhook.md)
+- [Sandbox opcional para la herramienta shell (F12)](shell-sandbox.md)
+- [Ver y tocar el iPhone desde Asistenta (WebDriverAgent, experimental)](iphone-wda.md)
+
+## Auto-mejora, evals y decisiones
+
+- [Auto-mejora: el examen de la batería](evolve-bateria.md)
+- [Puerta de contenido externo (taint)](taint-gate.md)
+- [Servicios adoptados ("modo Gertru")](servicios.md)
+- [Decisión: módulos sin cablear](decision-unwired.md) — qué hacer con los 19
+  módulos de `test/orphan-modules.test.ts` que el daemon no usa.
+- [Enrutador web propio (search + fetch, gratis, con medición)](web-router.md)
+- [Benchmark enrutador web — 2026-10-17 (real, no simulado)](web-router-bench.md)
+
+## Notas de verificación (QA)
+
+Notas de qué se comprobó y con qué límites. No son guías de uso.
+
+- [Setup local parcial](setup-qa.md)
+- [Propiedad sin reclamación para el futuro wizard](setup-ownership-qa.md)
+- [Arranque y error antes del primer hilo](startup-preflight-qa.md)
+- [Diagnóstico local desde la consola](diagnose-cli-qa.md)
+- [Daemon real por el canal de QA (humo de punta a punta)](qa-daemon-e2e.md)
+- [Control local: primitiva Linux, no integración de producto todavía](daemon-control-qa.md)
+- [Parada local autenticada en Linux](daemon-stop-qa.md)
+- [Ayuda y menú de Telegram en español](telegram-help-qa.md)
+- [Motivos de aprobación en español](approval-reasons-es-qa.md)
+- [Entrada secreta por pipe](vault-stdin-qa.md)
+- [Exclusión de escritores portable en Linux](vault-writer-lock-qa.md)
+- [Ping del watcher de autoactualización](wake-2026-11-19.md)
+
+## Subcarpetas
+
+- [`qa/` (Hy4)](qa/hy4-selector.md) — evidencia visual del selector Hy4
+  ([imagen](qa/hy4-selector.png)).
+- [`quality/` (Hy4)](quality/hy4-go-selector.md) — Hy4 Flash por Go: selección
+  explícita, sin activación de producción.
+- [`img/`](img/) — capturas que usa el README (panel, bandeja, Telegram).
+
+## Solapes conocidos
+
+No se fusionan los ficheros: cada uno cubre un ángulo distinto y fusionarlos
+perdería esa distinción. Si algún día se fusionan, que sea una decisión
+explícita, no una limpieza silenciosa.
+
+### Correo: cuatro guías
+
+- [correo.md](correo.md) — **uso desde el chat**: leer y enviar Gmail con las
+  herramientas `correo` / `correo_reglas` desde Telegram.
+- [correo-canal.md](correo-canal.md) — **el correo como canal de entrada**
+  (F10, apagado por defecto): escribir a Asistenta por correo y que conteste
+  en el mismo hilo.
+- [mail-idle.md](mail-idle.md) — **aviso en tiempo real** (fase 2, IMAP IDLE):
+  enterarse de que llegó correo nuevo sin sondear.
+- [mail-reply.md](mail-reply.md) — **responder bajo petición** (fase 4):
+  responder desde tarjetas del bot, con revisión antes de enviar.
+
+### Memoria: guía de usuario y brecha de mejora
+
+- [memoria.md](memoria.md) — **qué recuerda Asistenta y dónde vive** (ficheros
+  en tu PC: índice, perfil, episodios, procedimientos).
+- [brecha2-memoria-aprendizaje.md](brecha2-memoria-aprendizaje.md) — **cierre
+  de la brecha de memoria/aprendizaje** frente a otros asistentes: memoria
+  semántica de 3 niveles, mejora de skills en uso y modelo de usuario.
