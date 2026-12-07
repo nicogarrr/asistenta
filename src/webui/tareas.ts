@@ -8,6 +8,8 @@ import {
 import { panelScopeVisible } from './next-up.js';
 
 export interface PanelTarea {
+  /** Número del tablero: lo que manda el POST para completarla o posponerla. */
+  id: number;
   dia: string;
   hora?: string;
   titulo: string;
@@ -22,6 +24,7 @@ export interface PanelTareas {
 }
 
 const fila = (t: BoardTask): PanelTarea => ({
+  id: t.id,
   dia: dayLabel(t.day),
   ...(t.time ? { hora: t.time } : {}),
   titulo: t.title,
@@ -30,8 +33,9 @@ const fila = (t: BoardTask): PanelTarea => ({
 });
 
 /**
- * Tarjeta «Tareas de la semana» del panel: solo lectura y solo lo del dueño
- * (su chat privado o lo local), nunca grupos ni chats de otras personas.
+ * Tarjeta «Tareas de la semana» del panel: solo lo del dueño (su chat privado
+ * o lo local), nunca grupos ni chats de otras personas. Con PA_PANEL_EDIT=1
+ * cada fila lleva su id para completarla o posponerla desde el panel.
  */
 export function panelTareas(
   board: Pick<TaskBoard, 'week'>,

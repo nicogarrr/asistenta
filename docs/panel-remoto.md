@@ -11,3 +11,21 @@ Para abrirlo desde el móvil fuera de casa, la vía recomendada es **Tailscale S
 5. `pa doctor` debe mostrar `panel remoto    tu-pc.tu-red.ts.net (Tailscale: solo tus dispositivos)`.
 
 No uses `tailscale funnel` ni abras el puerto en el router: eso lo publica en Internet. `pa doctor` avisa si en `PA_WEB_ALLOWED_HOSTS` hay un nombre que no es de Tailscale, si el token es corto o si hay comodines (se ignoran).
+
+## Editar desde el panel: metas, tareas y rutinas
+
+Apagado por defecto. Para encenderlo, en `.env`:
+
+```env
+PA_PANEL_EDIT=1
+```
+
+y reinicia Asistenta. Con el flag apagado los botones están, pero cada cambio responde 403 («La edición desde el panel está apagada»).
+
+Lo que se puede hacer desde el panel (sin modelo, sin coste):
+
+- **Metas:** pausar, reanudar, marcar un paso como hecho y cancelar (con un segundo toque). Activar sigue siendo en Telegram (`/metas`): activar es días de trabajo autónomo y pide el sí explícito allí. Una meta bloqueada no se reanuda desde el panel: espera tu respuesta en el chat.
+- **Tareas de la semana:** completar y posponer a mañana. Apuntar una tarea nueva o cambiar su día y su hora sigue siendo en el chat.
+- **Rutinas:** pausar y reanudar. Crear una rutina o cambiar su horario sigue siendo en el chat.
+
+Solo se toca lo del dueño (su chat privado o lo local), nunca grupos ni chats de otras personas. Cada cambio pasa por la misma herramienta o el mismo almacén que el chat — no hay un segundo sistema — y queda registrado en el ledger de acciones (`actions.jsonl`, actor `panel`), así que se puede ver qué se cambió desde el móvil y cuándo. Los límites y casos raros están en `docs/panel-editable-qa.md`.

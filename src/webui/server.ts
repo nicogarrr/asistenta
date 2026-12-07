@@ -8,6 +8,7 @@ import { createServer } from '../node-http.js';
 import { ATAJO_FALLO, ATAJO_MAX_TEXTO, atajoModo, responderAtajo } from './atajo.js';
 import { panelFunciones } from './funciones-view.js';
 import { renderManifest, renderPage, renderServiceWorker } from './page.js';
+import type { PanelEditResultado } from './panel-edit.js';
 import { renderVozPage } from './voz-page.js';
 import { tomarResto } from './voz-rapida.js';
 import {
@@ -62,6 +63,37 @@ export interface WebUiDeps {
   programado?(): unknown | Promise<unknown>;
   /** Tablero de tareas de la semana del dueño (solo lectura). Si falta o devuelve null, 503. */
   tareas?(): unknown | Promise<unknown>;
+  /**
+   * Edición desde el panel (F1): `PA_PANEL_EDIT=1` la enciende; apagada, las
+   * rutas de edición responden 403 sin tocar nada.
+   */
+  panelEdit?: boolean;
+  /**
+   * `POST /api/goals/:id/pausar|reanudar|cancelar|avance`: la misma
+   * herramienta `objetivo` que /metas, sobre una meta del dueño (panel-edit.ts).
+   * Si falta, 503. `paso` es 1-based (avance); `confirmado` es el segundo toque
+   * para cancelar.
+   */
+  goalPanel?(
+    id: string,
+    accion: 'pausar' | 'reanudar' | 'cancelar' | 'avance',
+    opts?: { paso?: number; confirmado?: boolean },
+  ): PanelEditResultado | Promise<PanelEditResultado>;
+  /** `POST /api/tareas/:id/completar|posponer`: el mismo tablero que el chat. Si falta, 503. */
+  taskPanel?(
+    id: number,
+    accion: 'completar' | 'posponer',
+  ): PanelEditResultado | Promise<PanelEditResultado>;
+  /** `POST /api/routines/pausar|reanudar` con `{ nombre }`: la misma fila de rutinas. Si falta, 503. */
+  routinePanel?(
+    nombre: string,
+    accion: 'pausar' | 'reanudar',
+  ): PanelEditResultado | Promise<PanelEditResultado>;
+  /**
+   * Cada cambio del panel queda en el ledger (src/audit/): quién (`panel`),
+   * qué y sobre qué. Nunca tira la respuesta si el registro falla.
+   */
+  panelAudit?(action: string, target: string, detail?: string): void;
   /** Actividad del agente (llamadas a herramientas, solo lectura). Filtros: tool, verdict (allow|deny), limit. Si falta, 503. */
   actividad?(q: {
     tool?: string;
@@ -316,7 +348,15 @@ type ApiRoute =
   | { method: 'POST'; kind: 'memoryEdit' }
   | { method: 'GET'; kind: 'vozResto' }
   | { method: 'GET'; kind: 'vozCalentar' }
-  | { method: 'POST'; kind: 'approval'; id: string };
+  | { method: 'POST'; kind: 'approval'; id: string }
+  | { method: 'POST'; kind: 'goalPausar'; id: string }
+  | { method: 'POST'; kind: 'goalReanudar'; id: string }
+  | { method: 'POST'; kind: 'goalCancelar'; id: string }
+  | { method: 'POST'; kind: 'goalAvance'; id: string }
+  | { method: 'POST'; kind: 'tareaCompletar'; id: number }
+  | { method: 'POST'; kind: 'tareaPosponer'; id: number }
+  | { method: 'POST'; kind: 'rutinaPausar' }
+  | { method: 'POST'; kind: 'rutinaReanudar' };
 
 function describeError(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
@@ -504,6 +544,35 @@ function matchApiRoute(pathname: string): ApiRoute | null {
     const id = safeDecode(creado[1]);
     return id ? { method: 'GET', kind: 'creado', id } : null;
   }
+  // Edición del panel (F1): una meta por su id y una acción; una tarea por su
+  // número y una acción. El resto de /api/goals y /api/tareas sigue siendo
+  // solo GET (un POST a la colección da 405, como antes).
+  const meta = /^\/api\/goals\/([^/]+)\/(pausar|reanudar|cancelar|avance)$/.exec(pathname);
+  if (meta?.[1] && meta[2]) {
+    const id = safeDecode(meta[1]);
+    if (!id) return null;
+    const kind =
+      meta[2] === 'pausar'
+        ? 'goalPausar'
+        : meta[2] === 'reanudar'
+          ? 'goalReanudar'
+          : meta[2] === 'cancelar'
+            ? 'goalCancelar'
+            : 'goalAvance';
+    return { method: 'POST', kind, id };
+  }
+  const tarea = /^\/api\/tareas\/(\d+)\/(completar|posponer)$/.exec(pathname);
+  if (tarea?.[1] && tarea[2]) {
+    return {
+      method: 'POST',
+      kind: tarea[2] === 'completar' ? 'tareaCompletar' : 'tareaPosponer',
+      id: Number(tarea[1]),
+    };
+  }
+  const rutina = /^\/api\/routines\/(pausar|reanudar)$/.exec(pathname);
+  if (rutina?.[1]) {
+    return { method: 'POST', kind: rutina[1] === 'pausar' ? 'rutinaPausar' : 'rutinaReanudar' };
+  }
   const pagina = /^\/api\/paginas\/([^/]+)$/.exec(pathname);
   if (pagina?.[1]) {
     const id = safeDecode(pagina[1]);
@@ -533,6 +602,33 @@ async function readJsonBody(req: IncomingMessage): Promise<Record<string, unknow
   }
   if (!isRecord(parsed)) throw new HttpError(400, 'Se esperaba un objeto JSON');
   return parsed;
+}
+
+/**
+ * Una edición del panel (F1): apagada por defecto (PA_PANEL_EDIT=1), sin
+ * cablear 503, y cada cambio que sale bien queda en el ledger. El resultado
+ * que no fue bien trae su propio estado (404 ajeno o inexistente, 409
+ * conflicto o doble toque sin confirmar). El registro nunca tira un cambio
+ * que ya salió bien.
+ */
+async function aplicarEdicionPanel(
+  deps: WebUiDeps,
+  run: (() => PanelEditResultado | Promise<PanelEditResultado>) | undefined,
+  auditAction: string,
+  auditTarget: string,
+): Promise<{ ok: boolean; mensaje: string }> {
+  if (deps.panelEdit !== true) {
+    throw new HttpError(403, 'La edición desde el panel está apagada (PA_PANEL_EDIT=1).');
+  }
+  if (!run) throw new HttpError(503, 'La edición desde el panel no está disponible.');
+  const r = await run();
+  if (!r.ok) throw new HttpError(r.estado ?? 409, r.mensaje);
+  try {
+    deps.panelAudit?.(auditAction, auditTarget, r.mensaje);
+  } catch {
+    // El registro nunca tira un cambio que ya salió bien.
+  }
+  return { ok: true, mensaje: r.mensaje };
 }
 
 async function respondApi(
@@ -846,6 +942,67 @@ async function respondApi(
         }
         if (!r.ok) throw new HttpError(r.estado ?? 400, r.mensaje);
         payload = r;
+        break;
+      }
+      case 'goalPausar':
+      case 'goalReanudar':
+      case 'goalCancelar':
+      case 'goalAvance': {
+        const accion =
+          route.kind === 'goalPausar'
+            ? 'pausar'
+            : route.kind === 'goalReanudar'
+              ? 'reanudar'
+              : route.kind === 'goalCancelar'
+                ? 'cancelar'
+                : 'avance';
+        const paso = body.paso;
+        if (route.kind === 'goalAvance' && (typeof paso !== 'number' || !Number.isInteger(paso))) {
+          throw new HttpError(400, 'Falta el número del paso');
+        }
+        const goalPanel = deps.goalPanel;
+        payload = await aplicarEdicionPanel(
+          deps,
+          goalPanel
+            ? () =>
+                goalPanel(route.id, accion, {
+                  ...(route.kind === 'goalAvance' && typeof paso === 'number' ? { paso } : {}),
+                  ...(route.kind === 'goalCancelar'
+                    ? { confirmado: body.confirmado === true }
+                    : {}),
+                })
+            : undefined,
+          `panel:meta:${accion}`,
+          route.id,
+        );
+        break;
+      }
+      case 'tareaCompletar':
+      case 'tareaPosponer': {
+        const accion = route.kind === 'tareaCompletar' ? 'completar' : 'posponer';
+        const taskPanel = deps.taskPanel;
+        payload = await aplicarEdicionPanel(
+          deps,
+          taskPanel ? () => taskPanel(route.id, accion) : undefined,
+          `panel:tarea:${accion}`,
+          `tarea:${route.id}`,
+        );
+        break;
+      }
+      case 'rutinaPausar':
+      case 'rutinaReanudar': {
+        const nombre = body.nombre;
+        if (typeof nombre !== 'string' || !nombre.trim()) {
+          throw new HttpError(400, 'Falta el nombre de la rutina');
+        }
+        const accion = route.kind === 'rutinaPausar' ? 'pausar' : 'reanudar';
+        const routinePanel = deps.routinePanel;
+        payload = await aplicarEdicionPanel(
+          deps,
+          routinePanel ? () => routinePanel(nombre, accion) : undefined,
+          `panel:rutina:${accion}`,
+          `rutina:${nombre}`,
+        );
         break;
       }
       case 'modelo': {

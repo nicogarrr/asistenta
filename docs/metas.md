@@ -9,3 +9,7 @@
 - **Cancelar / Descartar:** pide un segundo toque («🗑️ Sí, cancelar»); se borra su programación y no se recupera.
 
 Los botones llaman a la misma herramienta `objetivo` que usa el modelo (tope de 3 activas, programación, proyección), así que sus reglas no se duplican. Solo se tocan metas de este chat; el botón lleva un prefijo de 8 caracteres del id y, si dos coincidieran, no se elige ninguna.
+
+## También desde el panel
+
+Con `PA_PANEL_EDIT=1` (ver `docs/panel-remoto.md`), el panel ofrece el mismo gobierno sin modelo: pausar, reanudar, marcar un paso y cancelar (con un segundo toque). La única diferencia es que **activar no está en el panel**: activar es días de trabajo autónomo y pide el sí explícito en Telegram, donde se ve el plan entero antes de tocar nada. Una meta bloqueada tampoco se reanuda desde el panel: espera tu respuesta en el chat. Los límites están en `docs/panel-editable-qa.md`.
