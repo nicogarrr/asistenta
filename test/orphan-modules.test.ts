@@ -10,6 +10,8 @@ import { describe, expect, it } from 'vitest';
  * conéctalo al daemon/router, o añádelo aquí con una razón honesta.
  */
 const KNOWN_UNWIRED: Record<string, string> = {
+  'src/conexiones/github.ts':
+    'conexiones P5: lector de GitHub de solo lectura y repos elegidos; se cablea con el flujo de conectar cuentas',
   'src/senuelo/rutas.ts': 'señuelo fase 2, pieza 2: rutas falsas; cuelga de index.ts, sin cablear',
   'src/senuelo/aviso.ts':
     'señuelo fase 2, pieza 4: aviso con interfaz inyectada; sin cablear al daemon',
