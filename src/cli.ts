@@ -12,8 +12,8 @@ import {
 import { alCaerConexion, entregarAvisosPendientes } from './conexion-caida.js';
 import { comandoConexiones } from './conexiones/comando.js';
 import { RegistroConexiones, vaultTokenStore } from './conexiones/ficha.js';
-import { atenderConexiones, crearBotonConexiones } from './conexiones/panel.js';
-import { persistenciaEnFichero } from './conexiones/persistencia.js';
+import { atenderConexiones, CB_HISTORIAL, crearBotonConexiones } from './conexiones/panel.js';
+import { persistenciaEnFichero, persistenciaUsosEnFichero } from './conexiones/persistencia.js';
 import { doneCheckLine } from './core/hecho.js';
 import { resolveModelCaps } from './core/models.js';
 import { RouteStore, routeAfterTurn, routesOn } from './core/rutas.js';
@@ -1375,6 +1375,7 @@ async function conexionesCli(args: string[]): Promise<number> {
   const registro = new RegistroConexiones({
     tokens: vaultTokenStore({ vaultGet, vaultSet, vaultDelete }),
     persistencia: persistenciaEnFichero(join(paths.state, 'conexiones.json')),
+    persistenciaUsos: persistenciaUsosEnFichero(join(paths.state, 'conexiones-usos.json')),
   });
   return comandoConexiones(args, {
     registro,
@@ -3163,6 +3164,7 @@ async function serveCommand(control?: ControlStartup): Promise<number> {
   const conexiones = new RegistroConexiones({
     tokens: vaultTokenStore({ vaultGet, vaultSet, vaultDelete }),
     persistencia: persistenciaEnFichero(join(paths.state, 'conexiones.json')),
+    persistenciaUsos: persistenciaUsosEnFichero(join(paths.state, 'conexiones-usos.json')),
   });
 
   const threadTools = (thread: Thread): AgentTool[] => {
@@ -9997,10 +9999,11 @@ async function serveCommand(control?: ControlStartup): Promise<number> {
   };
 
   /** /conexiones (panel y botones): cmdConexiones usa este mismo registro, que ya se creó arriba. */
-  const cmdConexiones = async (inbound: Inbound): Promise<void> => {
+  const cmdConexiones = async (inbound: Inbound, args = ''): Promise<void> => {
     const view = await atenderConexiones({
       owner: isOwnerDm(inbound, vigilanteOwnerId),
       registro: conexiones,
+      data: foldAccents(args.trim().toLowerCase()) === 'historial' ? CB_HISTORIAL : undefined,
     });
     await say(inbound, view.text, { quote: true, buttons: view.buttons });
   };
@@ -12002,7 +12005,7 @@ async function serveCommand(control?: ControlStartup): Promise<number> {
     { names: ['status'], run: (inbound, args) => cmdStatus(inbound, args) },
     { names: ['start'], run: (inbound) => cmdStart(inbound) },
     { names: ['funciones'], run: (inbound, args) => cmdFunciones(inbound, args) },
-    { names: ['conexiones'], run: (inbound) => cmdConexiones(inbound) },
+    { names: ['conexiones'], run: (inbound, args) => cmdConexiones(inbound, args) },
     {
       names: ['expertos', 'experto', 'apuntes'],
       run: (inbound, args) => cmdExpertos(inbound, args),

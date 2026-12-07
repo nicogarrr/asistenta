@@ -15,6 +15,7 @@ export const CONEXIONES_CALLBACK_PREFIX = 'cx:';
 export const CB_REVOCAR = `${CONEXIONES_CALLBACK_PREFIX}rv:`;
 export const CB_REVOCAR_TODO = `${CONEXIONES_CALLBACK_PREFIX}rt`;
 export const CB_LISTA = `${CONEXIONES_CALLBACK_PREFIX}ls`;
+export const CB_HISTORIAL = `${CONEXIONES_CALLBACK_PREFIX}hs`;
 export const CB_CONECTAR_GITHUB = `${CONEXIONES_CALLBACK_PREFIX}cn:github`;
 
 export const GUIA_CONECTAR_GITHUB =
@@ -85,11 +86,34 @@ export function vistaConexiones(registro: RegistroConexiones, aviso?: string): V
     action: `${CB_REVOCAR}${f.id}`,
   }));
   if (buttons.length > 1) buttons.push({ label: 'Revocar todo', action: CB_REVOCAR_TODO });
+  if (registro.usos().length > 0) buttons.push({ label: 'Historial', action: CB_HISTORIAL });
   buttons.push({ label: 'Conectar GitHub', action: CB_CONECTAR_GITHUB });
   return {
     text: `${cabecera}Cuentas conectadas:\n${fichas.map(linea).join('\n')}`,
     buttons,
   };
+}
+
+export const HISTORIAL_MAX = 15;
+
+/** Los últimos usos de las cuentas, el más reciente primero. Sin tokens ni contenido de terceros. */
+export function vistaHistorial(registro: RegistroConexiones): Vista {
+  const usos = registro.usos().slice(-HISTORIAL_MAX).reverse();
+  const volver = [{ label: 'Volver', action: CB_LISTA }];
+  if (usos.length === 0) return { text: 'Todavía no he usado ninguna cuenta.', buttons: volver };
+  const fecha = new Intl.DateTimeFormat('es-ES', {
+    day: '2-digit',
+    month: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+  });
+  const filas = usos.map((u) => {
+    const f = registro.ver(u.ficha);
+    const nombre = f ? NOMBRE[f.conector] : 'Cuenta borrada';
+    const que = `${u.accion}${u.recurso ? ` ${u.recurso}` : ''}`;
+    return `• ${fecha.format(new Date(u.at))} · ${nombre} · ${que} · ${u.ok ? 'hecho' : 'denegado'}`;
+  });
+  return { text: `Últimos usos de tus cuentas:\n${filas.join('\n')}`, buttons: volver };
 }
 
 function resumen(r: ResultadoRevocacion, f: Ficha | undefined): string {
@@ -112,6 +136,7 @@ function resumen(r: ResultadoRevocacion, f: Ficha | undefined): string {
 
 /** Atiende un botón `cx:…`. Cualquier dato desconocido o mal formado solo vuelve a la lista. */
 export async function pulsarConexiones(registro: RegistroConexiones, data: string): Promise<Vista> {
+  if (data === CB_HISTORIAL) return vistaHistorial(registro);
   if (data === CB_CONECTAR_GITHUB) return vistaConexiones(registro, GUIA_CONECTAR_GITHUB);
   if (data === CB_REVOCAR_TODO) {
     const antes = new Map(registro.listar().map((f) => [f.id, f]));

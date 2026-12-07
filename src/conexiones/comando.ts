@@ -6,10 +6,11 @@
 
 import { conectarGithub } from './conectar.js';
 import { ConexionDenegada, type RegistroConexiones } from './ficha.js';
-import { vistaConexiones } from './panel.js';
+import { vistaConexiones, vistaHistorial } from './panel.js';
 
 export const USO_CONEXIONES =
   'Uso: pa conexiones                               ver las cuentas conectadas\n' +
+  '     pa conexiones historial                     los últimos usos de tus cuentas\n' +
   '     pa conexiones conectar github dueño/repo…   conectar GitHub (solo lectura, solo esos repos)\n' +
   '     El token se pide sin que se vea (o por pipe: echo $TOKEN | pa conexiones conectar github dueño/repo --si).\n' +
   '     No lo pegues en el chat ni lo pongas como argumento.';
@@ -27,6 +28,10 @@ export interface ComandoDeps {
 export async function comandoConexiones(args: readonly string[], d: ComandoDeps): Promise<number> {
   if (args.length === 0 || (args.length === 1 && args[0] === 'listar')) {
     d.out(`${vistaConexiones(d.registro).text}\n`);
+    return 0;
+  }
+  if (args.length === 1 && args[0] === 'historial') {
+    d.out(`${vistaHistorial(d.registro).text}\n`);
     return 0;
   }
   if (args[0] !== 'conectar' || args[1] !== 'github') {

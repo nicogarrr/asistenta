@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { log } from '../log.js';
-import type { PersistenciaFichas } from './persistencia.js';
+import { type PersistenciaFichas, type PersistenciaUsos, usoValido } from './persistencia.js';
 
 /**
  * /conexiones, pieza 1: fichas de cuentas conectadas, estados y la puerta de
@@ -97,6 +97,8 @@ export interface RegistroDeps {
   revocarEnProveedor?: (conector: Conector, token: string) => Promise<void>;
   /** Dónde se guardan las fichas (solo metadatos, nunca tokens). Ausente = solo en memoria. */
   persistencia?: PersistenciaFichas;
+  /** Dónde se guarda el historial de usos. Ausente = solo en memoria. */
+  persistenciaUsos?: PersistenciaUsos;
 }
 
 export class RegistroConexiones {
@@ -108,6 +110,7 @@ export class RegistroConexiones {
   readonly #newId: () => string;
   readonly #revocarEnProveedor: RegistroDeps['revocarEnProveedor'];
   readonly #persistencia: PersistenciaFichas | undefined;
+  readonly #persistenciaUsos: PersistenciaUsos | undefined;
 
   constructor(deps: RegistroDeps) {
     this.#tokens = deps.tokens;
@@ -116,6 +119,8 @@ export class RegistroConexiones {
     this.#revocarEnProveedor = deps.revocarEnProveedor;
     this.#persistencia = deps.persistencia;
     for (const f of this.#persistencia?.cargar() ?? []) this.#fichas.set(f.id, f);
+    this.#persistenciaUsos = deps.persistenciaUsos;
+    this.#uso.push(...(this.#persistenciaUsos?.cargar() ?? []).slice(-USO_MAX));
   }
 
   /**
@@ -368,8 +373,25 @@ export class RegistroConexiones {
       f.ultimoUso = at;
       this.#guardar();
     }
-    this.#uso.push({ at, ficha: f.id, accion, recurso, motivo, ok });
+    // Lo que se anota (y se guarda) va siempre saneado: el recurso solo con forma dueño/repo y el
+    // motivo en una línea con tope. Si no vale, se anota sin recurso, nunca se descarta el uso.
+    const uso = usoValido({ at, ficha: f.id, accion, recurso, motivo, ok }) ?? {
+      at,
+      ficha: f.id,
+      accion,
+      recurso: null,
+      motivo: '(motivo no válido)',
+      ok,
+    };
+    this.#uso.push(uso);
     if (this.#uso.length > USO_MAX) this.#uso.splice(0, this.#uso.length - USO_MAX);
+    try {
+      this.#persistenciaUsos?.guardar(this.#uso);
+    } catch (e) {
+      log.warn('conexiones: no se pudo guardar el historial', {
+        err: e instanceof Error ? e.message : String(e),
+      });
+    }
   }
 }
 

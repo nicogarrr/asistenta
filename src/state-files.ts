@@ -82,6 +82,11 @@ export const STATE_ENTRIES: readonly StateEntry[] = [
   { name: 'approvals.db', what: 'aprobaciones guardadas', backup: 'db' },
   // Ficheros sueltos (backup.ts además copia cualquier otro *.json de la raíz).
   {
+    name: 'conexiones-usos.json',
+    what: 'historial de usos de las cuentas conectadas (sin tokens; solo ficha, acción, repo y hora)',
+    backup: 'file',
+  },
+  {
     name: 'conexiones.json',
     what: 'fichas de las cuentas conectadas (solo metadatos; los tokens van en el almacén local)',
     backup: 'file',

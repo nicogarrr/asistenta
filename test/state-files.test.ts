@@ -89,4 +89,8 @@ describe('registro único de ficheros de estado', () => {
     const entry = STATE_ENTRIES.find((e) => e.name === 'conexiones.json');
     expect(entry?.backup).toBe('file');
   });
+
+  it('conexiones-usos.json (historial de usos) también se copia como fichero suelto', () => {
+    expect(STATE_ENTRIES.find((e) => e.name === 'conexiones-usos.json')?.backup).toBe('file');
+  });
 });

@@ -305,7 +305,8 @@ describe('con un registro que devuelve casos que la API no produce hoy', () => {
     revocadaEn: null,
     tokenSinBorrar: false,
   });
-  const falso = (f: Ficha[]) => ({ listar: () => f }) as unknown as RegistroConexiones;
+  const falso = (f: Ficha[]) =>
+    ({ listar: () => f, usos: () => [] }) as unknown as RegistroConexiones;
   it('dice la verdad del alcance: escritura se muestra, y sin permisos también', () => {
     expect(vistaConexiones(falso([ficha(['leer', 'escribir'])])).text).toContain(
       'lectura y escritura',
@@ -407,7 +408,8 @@ describe('P3: reintento de borrado, prefijos literales, alcance y recortes', () 
       revocadaEn: null,
       tokenSinBorrar: false,
     });
-    const falso = (x: Ficha[]) => ({ listar: () => x }) as unknown as RegistroConexiones;
+    const falso = (x: Ficha[]) =>
+      ({ listar: () => x, usos: () => [] }) as unknown as RegistroConexiones;
     for (const estado of ['pendiente', 'caducada', 'revocada', 'no_conectada'] as const) {
       const t = vistaConexiones(falso([f(estado)])).text;
       expect(t, estado).not.toMatch(/lectura|escritura|permisos|solo: /);

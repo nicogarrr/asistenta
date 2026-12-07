@@ -103,7 +103,9 @@ describe('cableado de /conexiones', () => {
   it('el comando está en el menú, en /help y en la tabla de comandos del daemon', () => {
     expect(TELEGRAM_COMMANDS.map((c) => c.command)).toContain('conexiones');
     const cli = readFileSync(new URL('../src/cli.ts', import.meta.url), 'utf8');
-    expect(cli).toMatch(/names: \['conexiones'\], run: \(inbound\) => cmdConexiones\(inbound\)/);
+    expect(cli).toMatch(
+      /names: \['conexiones'\], run: \(inbound, args\) => cmdConexiones\(inbound, args\)/,
+    );
     expect(cli).toMatch(
       /onConexionesButton: crearBotonConexiones\(conexiones, \(press\) =>\s+isOwnerDm\(press, vigilanteOwnerId\),?\s+\)/,
     );

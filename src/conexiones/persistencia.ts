@@ -2,7 +2,7 @@ import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSy
 import { dirname } from 'node:path';
 import { setAsideCorrupt, uniqueTmpPath } from '../fs-tmp.js';
 import { log } from '../log.js';
-import { CONECTORES, type Estado, type Ficha } from './ficha.js';
+import { CONECTORES, type Estado, type Ficha, USO_MAX, type UsoRegistro } from './ficha.js';
 
 /**
  * Persistencia de las fichas de /conexiones. Guarda SOLO metadatos (id, conector, cuenta,
@@ -103,6 +103,103 @@ export function persistenciaEnFichero(file: string): PersistenciaFichas {
       mkdirSync(dirname(file), { recursive: true });
       const tmp = uniqueTmpPath(file);
       writeFileSync(tmp, `${JSON.stringify({ v: 1, fichas }, null, 2)}\n`, { mode: 0o600 });
+      try {
+        chmodSync(tmp, 0o600);
+      } catch {
+        // Windows: sin permisos POSIX.
+      }
+      renameSync(tmp, file);
+    },
+  };
+}
+
+/** Dónde se guarda el historial de usos (sin tokens ni contenido de terceros). */
+export interface PersistenciaUsos {
+  cargar(): UsoRegistro[];
+  guardar(usos: readonly UsoRegistro[]): void;
+}
+
+const RECURSO_VALIDO = /^[A-Za-z0-9_.-]{1,100}\/[A-Za-z0-9_.-]{1,100}$/;
+const MOTIVO_MAX = 120;
+
+function sinControl(v: string): string {
+  let out = '';
+  for (const ch of v) {
+    const c = ch.codePointAt(0) ?? 0;
+    const raro =
+      c <= 0x1f ||
+      (c >= 0x7f && c <= 0x9f) ||
+      (c >= 0x200b && c <= 0x200f) ||
+      (c >= 0x2028 && c <= 0x202e) ||
+      (c >= 0x2066 && c <= 0x2069);
+    out += raro ? ' ' : ch;
+  }
+  return out.replace(/\s+/g, ' ').trim();
+}
+
+/**
+ * Un uso listo para guardar o mostrar: ficha con id válido, acción conocida, recurso solo si
+ * tiene forma de «dueño/repo» (si no, se descarta), motivo en una línea y con tope. Devuelve
+ * null si no vale. Nunca lleva un token ni texto largo de terceros.
+ */
+export function usoValido(raw: unknown): UsoRegistro | null {
+  if (typeof raw !== 'object' || raw === null) return null;
+  const r = raw as Record<string, unknown>;
+  const at = fecha(r.at);
+  if (at === null) return null;
+  if (typeof r.ficha !== 'string' || !ID_VALIDO.test(r.ficha)) return null;
+  if (r.accion !== 'leer' && r.accion !== 'escribir') return null;
+  if (typeof r.motivo !== 'string' || typeof r.ok !== 'boolean') return null;
+  const recurso =
+    typeof r.recurso === 'string' && RECURSO_VALIDO.test(r.recurso) ? r.recurso : null;
+  return {
+    at,
+    ficha: r.ficha,
+    accion: r.accion,
+    recurso,
+    motivo: sinControl(r.motivo).slice(0, MOTIVO_MAX),
+    ok: r.ok,
+  };
+}
+
+/**
+ * LÍMITE DECLARADO: si dos procesos escriben el mismo fichero de historial, el último en guardar
+ * pisa al otro (se pierden usos, nunca se mezclan ni se corrompen: la escritura es atómica).
+ * Hoy solo el daemon anota usos; la CLI solo lo lee.
+ */
+export function persistenciaUsosEnFichero(file: string): PersistenciaUsos {
+  let bloqueado = false;
+  return {
+    cargar() {
+      if (!existsSync(file)) return [];
+      try {
+        const datos = JSON.parse(readFileSync(file, 'utf8')) as { v?: unknown; usos?: unknown };
+        if (datos?.v !== 1 || !Array.isArray(datos.usos)) throw new Error('forma');
+        const out: UsoRegistro[] = [];
+        for (const raw of datos.usos) {
+          const u = usoValido(raw);
+          if (u) out.push(u);
+        }
+        return out.slice(-USO_MAX);
+      } catch {
+        try {
+          log.warn('conexiones: historial ilegible, apartado', { copia: setAsideCorrupt(file) });
+        } catch {
+          bloqueado = true;
+          log.warn('conexiones: historial ilegible y no se pudo apartar');
+        }
+        return [];
+      }
+    },
+    guardar(usos) {
+      if (bloqueado)
+        throw new Error('el historial está corrupto y no se pudo apartar: no se sobrescribe');
+      mkdirSync(dirname(file), { recursive: true });
+      const tmp = uniqueTmpPath(file);
+      const limpios = usos.map(usoValido).filter((u): u is UsoRegistro => u !== null);
+      writeFileSync(tmp, `${JSON.stringify({ v: 1, usos: limpios.slice(-USO_MAX) }, null, 2)}\n`, {
+        mode: 0o600,
+      });
       try {
         chmodSync(tmp, 0o600);
       } catch {
