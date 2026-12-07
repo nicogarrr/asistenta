@@ -81,8 +81,11 @@ function safeChar(code: number): string {
 function stripLinks(raw: string): string {
   let t = decodeEntities(raw)
     .normalize('NFKC')
+    // Controles e invisibles se QUITAN (no se cambian por espacio: partirían el dominio);
+    // los espacios de cualquier tipo se normalizan a uno.
     .replace(/\p{Cf}/gu, '')
-    .replace(/\p{Cc}/gu, ' ')
+    .replace(/[^\P{Cc}\s]/gu, '')
+    .replace(/[\s\p{Zs}\p{Zl}\p{Zp}]+/gu, ' ')
     .replace(/\[\s*(?:\.|dot)\s*\]|\(\s*(?:\.|dot)\s*\)|\{\s*(?:\.|dot)\s*\}/gi, '.');
   const label = '[\\p{L}\\p{N}](?:[\\p{L}\\p{N}-]*[\\p{L}\\p{N}])?';
   const patterns = [
@@ -93,12 +96,23 @@ function stripLinks(raw: string): string {
     /\b\d{1,3}(?:\.\d{1,3}){3}(?:\/\S*)?/gu,
     // dominio con TLD de letras (admite «evil . example»), con o sin ruta
     new RegExp(
-      `(?<![\\p{L}\\p{N}@.-])${label}(?:(?: \\. |\\.)${label})*(?: \\. |\\.)\\p{L}{2,}(?![\\p{L}\\p{N}])(?:\\/\\S*)?`,
+      `(?<![\\p{L}\\p{N}@.-])${label}(?:(?: \\. | \\.|\\.)${label})*(?: \\. | \\.|\\.)\\p{L}{2,}(?![\\p{L}\\p{N}])(?:\\/\\S*)?`,
       'giu',
     ),
     /\bwww\.\S*/giu,
   ];
   for (const re of patterns) t = t.replace(re, ` ${LINK_MARK} `);
+  // IPv6 (con o sin corchetes, puerto y ruta). Una hora como 10:30:45 no lo es: hace falta
+  // «::», una letra a-f o 7 grupos.
+  t = t.replace(
+    /(?<![\p{L}\p{N}:])\[?[0-9a-f]{0,4}(?::[0-9a-f]{0,4}){2,7}\]?(?::\d+)?(?:\/\S*)?/giu,
+    (m) => {
+      const core = m.replace(/[[\]]/g, '');
+      const looksV6 =
+        core.includes('::') || /[a-f]/i.test(core) || (core.match(/:/g) ?? []).length >= 7;
+      return looksV6 ? ` ${LINK_MARK} ` : m;
+    },
+  );
   return t;
 }
 
@@ -148,7 +162,11 @@ export function redactarPropuesta(input: PropuestaInput): string {
     lines.push('Condiciones que constan en el correo:');
     for (const c of condiciones) lines.push(`- ${c}`);
   }
-  if (sub.confidence === 'media') {
+  if (sub.confidence === 'baja') {
+    lines.push(
+      'Confianza baja: posible cargo recurrente, no una suscripción confirmada. Confírmalo tú antes de decidir nada.',
+    );
+  } else if (sub.confidence === 'media') {
     lines.push('Confianza media: no estoy seguro de que sea una suscripción fija.');
   }
   lines.push(
