@@ -138,6 +138,46 @@ describe('revocar', () => {
     expect(s.llamadas).toHaveLength(1);
     expect(s.reg.ver(id)?.revocadaEn).toBe(antes);
   });
+  it('revocar una ya revocada reintenta borrar el token y devuelve el estado real', async () => {
+    const mapa = new Map<string, string>();
+    let falla = true;
+    const intentos: number[] = [];
+    const tokens: TokenStore = {
+      get: async (k) => mapa.get(k),
+      set: async (k, v) => {
+        mapa.set(k, v);
+      },
+      delete: async (k) => {
+        intentos.push(1);
+        if (falla) throw new Error('vault ocupado');
+        return mapa.delete(k);
+      },
+    };
+    const reg = new RegistroConexiones({
+      tokens,
+      newId: () => 'c1',
+      revocarEnProveedor: async () => {},
+    });
+    await reg.confirmar(reg.crear('github', 'x').id, { alcances: ['leer'], token: TOKEN });
+    const primera = await reg.revocar('c1');
+    expect(primera).toEqual({ id: 'c1', tokenBorrado: false, proveedor: 'revocado' });
+    expect(mapa.size).toBe(1);
+    // Segunda vez, el vault sigue fallando: se dice la verdad.
+    expect(await reg.revocar('c1')).toEqual({
+      id: 'c1',
+      tokenBorrado: false,
+      proveedor: 'ya_revocada',
+    });
+    // Tercera, el vault ya responde: se borra y se dice.
+    falla = false;
+    expect(await reg.revocar('c1')).toEqual({
+      id: 'c1',
+      tokenBorrado: true,
+      proveedor: 'ya_revocada',
+    });
+    expect(mapa.size).toBe(0);
+    expect(intentos).toHaveLength(3);
+  });
   it('conexión inexistente: denegado', async () => {
     await denegado(setup().reg.revocar('nada'));
   });

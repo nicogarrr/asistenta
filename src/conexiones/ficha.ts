@@ -173,8 +173,18 @@ export class RegistroConexiones {
    */
   async revocar(id: string): Promise<ResultadoRevocacion> {
     const f = this.#ficha(id);
-    if (f.estado === 'revocada') return { id, tokenBorrado: true, proveedor: 'ya_revocada' };
     const clave = claveToken(id);
+    if (f.estado === 'revocada') {
+      // Ya revocada: no se vuelve a avisar al proveedor, pero SÍ se reintenta borrar el token
+      // (el primer borrado pudo fallar) y se devuelve el estado real, no un «todo bien» fijo.
+      let borrado = true;
+      try {
+        await this.#tokens.delete(clave);
+      } catch {
+        borrado = false;
+      }
+      return { id, tokenBorrado: borrado, proveedor: 'ya_revocada' };
+    }
     f.estado = 'revocada';
     f.alcances = [];
     f.recursos = [];
