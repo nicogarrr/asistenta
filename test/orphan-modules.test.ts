@@ -27,6 +27,8 @@ const KNOWN_UNWIRED: Record<string, string> = {
     'pieza 3 del carril de ahorro (escáner de solo lectura): aún sin conectar al daemon, a propósito',
   'src/ahorro/propuesta.ts':
     'pieza 4 del carril de ahorro (redactor de propuestas): aún sin conectar al daemon, a propósito',
+  'src/ahorro/extracto.ts':
+    'pieza B del carril de ahorro (parser de extractos CSV): aún sin conectar al daemon, a propósito',
   'src/tools/renfe.ts':
     'herramienta usada solo por las evals; falta decidir si se ofrece al agente',
   'src/tv/diagnostics.ts': 'rescate telnet de la tele (#145), solo manual; no se toca la TV',
