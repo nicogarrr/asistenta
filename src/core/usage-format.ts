@@ -38,6 +38,8 @@ function line(t: UsageReportTotals): string {
 export interface UsageFormatOptions {
   /** PA_DAILY_BUDGET_EUR; 0 o ausente = sin limite. */
   budgetEur?: number;
+  /** Línea de estado del freno de presupuesto (F2); null = no se muestra. */
+  brakeLine?: string | null;
   /** Modelos a mostrar en el desglose; el resto se agrupa. */
   maxModels?: number;
 }
@@ -61,6 +63,7 @@ export function formatUsageReport(report: UsageReport, opts: UsageFormatOptions 
   } else {
     out.push('Sin presupuesto diario (PA_DAILY_BUDGET_EUR).');
   }
+  if (opts.brakeLine) out.push(opts.brakeLine);
 
   if (span > 1) {
     out.push('');

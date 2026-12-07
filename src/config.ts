@@ -95,6 +95,16 @@ export interface Config {
    */
   dailyBudgetEur: number;
   /**
+   * Que hace el presupuesto diario al superarse (PA_BUDGET_MODO, ver
+   * src/core/budget-brake.ts): 'avisar' solo avisa una vez al dia, como antes;
+   * 'frenar' ademas baja los turnos nuevos al modelo barato y aplaza el
+   * trabajo de fondo hasta manana (el dueno lo levanta para hoy con
+   * «seguir igual hoy»). Default 'avisar': sin PA_DAILY_BUDGET_EUR no cambia nada.
+   * Opcional en el tipo (loadConfig siempre lo pone): los literales Config de
+   * los tests no tienen que listar cada interruptor nuevo.
+   */
+  budgetMode?: 'avisar' | 'frenar';
+  /**
    * Which browser the `browser` tool drives. 'chrome' / 'msedge' use the one installed on
    * this PC (a real fingerprint, far fewer anti-bot walls); 'chromium' is the copy bundled
    * with Playwright. If the chosen one is not installed the tool falls back to 'chromium'.
@@ -279,6 +289,7 @@ export function loadConfig(): Config {
     contextWindowTokens: num('PA_CONTEXT_WINDOW', 1_048_576),
     maxOutputTokens: num('PA_MAX_OUTPUT_TOKENS', 32_000),
     dailyBudgetEur: nonNegativeNum('PA_DAILY_BUDGET_EUR', 0),
+    budgetMode: oneOf<'avisar' | 'frenar'>('PA_BUDGET_MODO', ['avisar', 'frenar'], 'avisar'),
     toolTimeoutMs: num('PA_TOOL_TIMEOUT_MS', 120_000),
     runTimeoutMs: num('PA_RUN_TIMEOUT_MS', 900_000),
     idleTimeoutMs: num('PA_IDLE_TIMEOUT_MS', 180_000),

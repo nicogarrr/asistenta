@@ -81,6 +81,13 @@ export interface DailyBriefingDeps {
   cierreMensual?: () => Promise<void>;
   sourceTimeoutMs?: number;
   warn?: (msg: string, meta?: Record<string, unknown>) => void;
+  /**
+   * [F2 presupuesto-freno] Línea del freno para el resumen de la mañana (lo
+   * aplazado ayer por superar el presupuesto), o null. Una sola llamada, en
+   * composeDailyBriefing; no reestructurar este fichero (F4/F5 también
+   * enganchan aquí).
+   */
+  budgetBrakeLine?: (now: Date) => string | null;
 }
 
 export type DailyBriefingStatus =
@@ -198,7 +205,12 @@ export async function composeDailyBriefing(
     !(input.watches ?? []).some(watchHit);
   // Primero los 👍/👎 (de dos en dos, una fila por tema) y luego los enlaces.
   const buttons = [...temasFeedbackBotones(input.temas ?? []), ...temasBotones(input.temas ?? [])];
-  return { text: buildBriefing(input), empty, ...(buttons.length ? { buttons } : {}) };
+  // [F2 presupuesto-freno] Una sola llamada: la línea del freno en el resumen
+  // de la mañana. Si es lo único que hay, el resumen sale igualmente: el dueño
+  // tiene que saber que ayer se aplazó fondo.
+  const brakeLine = deps.budgetBrakeLine?.(now) ?? null;
+  const text = brakeLine ? `${buildBriefing(input)}\n\n${brakeLine}` : buildBriefing(input);
+  return { text, empty: empty && !brakeLine, ...(buttons.length ? { buttons } : {}) };
 }
 
 let inFlight = false;

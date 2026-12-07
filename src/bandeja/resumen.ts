@@ -342,9 +342,24 @@ export interface DigestDeps {
   sendPdf?: (chatId: string, url: string, name: string) => Promise<void>;
   env?: NodeJS.ProcessEnv;
   warn?: (msg: string, data?: Record<string, unknown>) => void;
+  /**
+   * Freno de presupuesto diario (F2): true = el resumen de la noche queda
+   * aplazado (los items siguen en la bandeja y entran en el siguiente). No se
+   * marca como enviado: al levantarse el freno sale solo.
+   */
+  paused?: () => boolean;
+  /** Se llama una vez por día cuando el resumen se aplaza por el freno. */
+  onDeferred?: (kind: string) => void;
 }
 
-export type DigestStatus = 'not-due' | 'no-owner' | 'empty' | 'sent' | 'send-failed' | 'busy';
+export type DigestStatus =
+  | 'not-due'
+  | 'no-owner'
+  | 'empty'
+  | 'sent'
+  | 'send-failed'
+  | 'busy'
+  | 'paused';
 
 let inFlight = false;
 
@@ -455,9 +470,16 @@ export async function runDigestIfDue(deps: DigestDeps): Promise<DigestStatus> {
   const day = localDay(now);
   const clock = wallClock(now);
   const pastHora = clock.hour * 60 + clock.minute >= minutesOfDay(digestHora(deps.store, deps.env));
+  // Freno de presupuesto (F2): el resumen se aplaza, no se pierde. No se marca
+  // como enviado y el aviso de aplazado sale una vez por día (onDeferred).
+  if (deps.paused?.() && pastHora && deps.store.getMeta('last_digest_day') !== day) {
+    deps.onDeferred?.('bandeja');
+    return 'paused';
+  }
   if (deps.store.getMeta('last_digest_day') === day) {
     // El resumen de hoy ya salió; el de la semana quizá no (falló y toca reintentar).
-    if (pastHora && !inFlight) {
+    // Con el freno (F2) tampoco sale el repaso semanal: también es fondo aplazado.
+    if (pastHora && !inFlight && !deps.paused?.()) {
       const chatId = deps.owner();
       if (chatId) {
         inFlight = true;

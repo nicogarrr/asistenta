@@ -653,8 +653,23 @@ import {
   recetaACompra,
   runCompraIntent,
 } from './compra.js';
+import {
+  type BudgetBrakeRun,
+  BudgetBrakeStore,
+  budgetBrakeDecision,
+  budgetStatusLine,
+  budgetWarningText,
+  cheapModelFor,
+  parseBudgetOwnerIntent,
+} from './core/budget-brake.js';
 import { fetchGoQuota } from './core/go-quota.js';
-import { dailyBudgetExceeded, recentTurns, recordUsage, usageReport } from './core/usage.js';
+import {
+  dailyBudgetExceeded,
+  recentTurns,
+  recordUsage,
+  usageReport,
+  usageToday,
+} from './core/usage.js';
 import {
   formatGoQuota,
   formatTurnList,
@@ -1624,6 +1639,27 @@ function hasPwsh(): boolean {
 }
 
 /**
+ * Freno de presupuesto diario (F2) para `pa` local (REPL y `pa run`): la misma
+ * decisión que el daemon, leyendo el mismo `<estado>/budget-brake.json`. Sin
+ * esto, un `pa run` gastaría con el modelo principal aunque el freno estuviera activo.
+ */
+function localBudgetBrake(config: Config): () => BudgetBrakeRun | null {
+  const store = new BudgetBrakeStore(join(paths.state, 'budget-brake.json'));
+  return () => {
+    const decision = budgetBrakeDecision({
+      mode: config.budgetMode,
+      budgetEur: config.dailyBudgetEur,
+      todayCostEur: usageToday().costEur,
+      overrideDay: store.overrideDay(),
+      today: localDay(),
+    });
+    if (!decision.active) return null;
+    const cheap = cheapModelFor(config);
+    return cheap ? { model: cheap, reason: decision.reason } : null;
+  };
+}
+
+/**
  * The vertical slice: one agent, console input, gate armed, tools registered.
  * Everything else (channels, scheduler) plugs in behind this same shape.
  */
@@ -1685,7 +1721,11 @@ async function chatCommand(control?: ControlStartup): Promise<number> {
     onFactoryChange: () => void factorySyncLocal(),
   });
 
-  const agent = await PersonalAgent.create(config, tools, gate, 'local', { sessionId });
+  const agent = await PersonalAgent.create(config, tools, gate, 'local', {
+    sessionId,
+    // Freno de presupuesto diario (F2): como en el daemon.
+    budgetBrake: localBudgetBrake(config),
+  });
   factorySyncLocal = createFactorySync(
     (t) => agent.registerFactoryTool(t),
     (n) => agent.unregisterFactoryTool(n),
@@ -1796,7 +1836,11 @@ async function runCommand(prompt: string): Promise<number> {
     onFactoryChange: () => void factorySyncRun(),
   });
 
-  const agent = await PersonalAgent.create(config, tools, gate, 'local', { sessionId });
+  const agent = await PersonalAgent.create(config, tools, gate, 'local', {
+    sessionId,
+    // Freno de presupuesto diario (F2): como en el daemon.
+    budgetBrake: localBudgetBrake(config),
+  });
   factorySyncRun = createFactorySync(
     (t) => agent.registerFactoryTool(t),
     (n) => agent.unregisterFactoryTool(n),
@@ -2367,6 +2411,27 @@ async function serveCommand(control?: ControlStartup): Promise<number> {
   const machine = new Mutex();
   /** Dia (YYYY-MM-DD) del ultimo aviso de presupuesto diario agotado. */
   let budgetWarnedDay = '';
+  /**
+   * Freno de presupuesto diario (F2): override del dueño («seguir igual hoy»)
+   * y trabajo de fondo aplazado, en `<estado>/budget-brake.json`. Solo el
+   * daemon lo escribe; `pa run` y la REPL leen el mismo fichero.
+   */
+  const brakeStore = new BudgetBrakeStore(join(paths.state, 'budget-brake.json'));
+  /** ¿Está el freno activo ahora? Se lee en cada consulta: el gasto de hoy crece. */
+  const budgetBrakeActive = (): boolean =>
+    budgetBrakeDecision({
+      mode: config.budgetMode,
+      budgetEur: config.dailyBudgetEur,
+      todayCostEur: usageToday().costEur,
+      overrideDay: brakeStore.overrideDay(),
+      today: localDay(),
+    }).active;
+  /** Lo que el agente necesita para degradar un turno, o null si no toca. */
+  const budgetBrakeRun = (): BudgetBrakeRun | null => {
+    if (!budgetBrakeActive()) return null;
+    const cheap = cheapModelFor(config);
+    return cheap ? { model: cheap, reason: 'presupuesto diario superado' } : null;
+  };
 
   const fullControl = (await vaultGet('agent:fullControl')) === 'true';
   const ocrAvailability = desktop ? await ocrAvailable().catch(() => false) : false;
@@ -4087,6 +4152,10 @@ async function serveCommand(control?: ControlStartup): Promise<number> {
     thread.agent = await PersonalAgent.create(config, threadTools(thread), gate, 'telegram-user', {
       sessionId: key,
       deferTools: true,
+      // Freno de presupuesto diario (F2): los turnos nuevos van al modelo barato
+      // cuando el presupuesto está superado; /modelo y una aprobación pendiente
+      // mandan sobre el freno (src/core/budget-brake.ts).
+      budgetBrake: budgetBrakeRun,
       // P6b: la extraccion pre-compactacion escribe en la memoria durable del
       // hilo (scope = thread.key, como el resto de herramientas de memoria).
       // Dedupe normalizado contra lo ya recordado; el store rechaza el resto
@@ -4654,6 +4723,9 @@ async function serveCommand(control?: ControlStartup): Promise<number> {
     enabled: () =>
       getOjoEnabled(memoryDb) &&
       attentionFreeConfig(config) &&
+      // Freno de presupuesto (F2): el ojo se pausa (no juzga: eso gasta modelo)
+      // y los eventos quedan pendientes para cuando se levante.
+      !budgetBrakeActive() &&
       resolveOwnerDmChatId(
         [...threads.values()].map((t) => t.chatKey),
         vigilanteOwnerId,
@@ -4855,6 +4927,13 @@ async function serveCommand(control?: ControlStartup): Promise<number> {
         text: mailAttentionText(m),
         at: m.at,
       }));
+      // Freno de presupuesto (F2): el correo se aplaza, no se pierde: el throw
+      // es el mismo que cuando la cola no acepta la entrega, y el cursor IMAP
+      // no avanza (src/mail/idle.ts: solo avanza tras aceptación durable).
+      if (budgetBrakeActive()) {
+        brakeStore.noteDeferred(localDay(), 'correo', deliveries.length);
+        throw new Error('Attention queue did not accept delivery');
+      }
       await attention.offer(deliveries);
       if (!deliveries.every((event) => attention.accepted(event))) {
         throw new Error('Attention queue did not accept delivery');
@@ -4941,18 +5020,20 @@ async function serveCommand(control?: ControlStartup): Promise<number> {
             });
             calendarReason = calendarSnapshot.reason;
             const events = calendarSnapshot.events;
-            void attention.offer(
-              events
-                .filter(
-                  (e) => !e.allDay && e.start > Date.now() && e.start - Date.now() < 2 * 3_600_000,
-                )
-                .map((e) => ({
-                  source: 'meeting' as const,
-                  id: `${e.title}:${e.start}`,
-                  text: `${e.title} - ${new Date(e.start).toISOString()}`,
-                  at: Date.now(),
-                })),
-            );
+            // Freno de presupuesto (F2): el aviso de la reunión se aplaza; la
+            // reunión sigue en la agenda del resumen de la mañana, no se pierde.
+            const soon = events
+              .filter(
+                (e) => !e.allDay && e.start > Date.now() && e.start - Date.now() < 2 * 3_600_000,
+              )
+              .map((e) => ({
+                source: 'meeting' as const,
+                id: `${e.title}:${e.start}`,
+                text: `${e.title} - ${new Date(e.start).toISOString()}`,
+                at: Date.now(),
+              }));
+            if (budgetBrakeActive()) brakeStore.noteDeferred(localDay(), 'reunión', soon.length);
+            else void attention.offer(soon);
             return events;
           },
           mail: async () => {
@@ -6758,6 +6839,8 @@ async function serveCommand(control?: ControlStartup): Promise<number> {
         warn: (msg, meta) => log.warn(msg, meta),
       }).then(() => undefined),
     owner: briefingOwner,
+    // [F2 presupuesto-freno] Una sola llamada: la línea de lo aplazado ayer.
+    budgetBrakeLine: (now) => brakeStore.morningLine(localDay(now)),
     send: (chatId, text, buttons) =>
       telegram
         .send({
@@ -6955,6 +7038,13 @@ async function serveCommand(control?: ControlStartup): Promise<number> {
   const evolveIfDue = async (chatId: string): Promise<void> => {
     if (!process.env.PA_EVOLVE_PROPOSER) return;
     if (!isEvolveDue(new Date(), weeklyState.lastSent('evolve'))) return;
+    // Freno de presupuesto (F2): la batería se aplaza, no se pierde. No se
+    // marca como enviada: al levantarse el freno toca en el siguiente tick.
+    // No se toca src/evolve/*: solo se retrasa el disparo.
+    if (budgetBrakeActive()) {
+      brakeStore.noteDeferred(localDay(), 'evolve', 1, { oncePerDay: true });
+      return;
+    }
     weeklyState.markSent('evolve', Date.now());
     await runEvolveCycle(chatId);
   };
@@ -7014,6 +7104,12 @@ async function serveCommand(control?: ControlStartup): Promise<number> {
   const consolidateIfDue = async (): Promise<void> => {
     if (!envSwitchOn('PA_MEMORY_CONSOLIDATE')) return;
     if (!isConsolidationDue(new Date(), weeklyState.lastSent('consolida'))) return;
+    // Freno de presupuesto (F2): la consolidación se aplaza, no se pierde. No
+    // se marca como hecha: al levantarse el freno toca en el siguiente tick.
+    if (budgetBrakeActive()) {
+      brakeStore.noteDeferred(localDay(), 'consolidación', 1, { oncePerDay: true });
+      return;
+    }
     try {
       const report = await runConsolidation({
         store: memory,
@@ -7389,6 +7485,10 @@ async function serveCommand(control?: ControlStartup): Promise<number> {
           })
         : undefined,
     warn: (msg, data) => log.warn(msg, data),
+    // Freno de presupuesto (F2): el resumen de la noche se aplaza (los items
+    // siguen en la bandeja) y se cuenta una vez por día para el resumen de mañana.
+    paused: budgetBrakeActive,
+    onDeferred: (kind) => brakeStore.noteDeferred(localDay(), kind, 1, { oncePerDay: true }),
   };
   startDigestTimer(bandejaDeps);
   {
@@ -9106,7 +9206,19 @@ async function serveCommand(control?: ControlStartup): Promise<number> {
       });
       return;
     }
-    const usageText = formatUsageReport(usageReport(days), { budgetEur: config.dailyBudgetEur });
+    const report = usageReport(days);
+    const usageText = formatUsageReport(report, {
+      budgetEur: config.dailyBudgetEur,
+      // Freno de presupuesto (F2): estado del freno, solo lectura como el resto.
+      brakeLine: budgetStatusLine({
+        mode: config.budgetMode,
+        budgetEur: config.dailyBudgetEur,
+        todayCostEur: report.today.costEur,
+        overrideDay: brakeStore.overrideDay(),
+        today: localDay(),
+        cheapModel: cheapModelFor(config),
+      }),
+    });
     const wakesText = formatWakes(wakesReport(days));
     const text = wakesText ? `${usageText}\n\n${wakesText}` : usageText;
     // Cuota del plan Go (solo endpoints OpenCode): porcentajes, nunca claves.
@@ -11066,8 +11178,18 @@ async function serveCommand(control?: ControlStartup): Promise<number> {
         const budgetDay = localDay();
         if (budgetWarnedDay !== budgetDay) {
           budgetWarnedDay = budgetDay;
-          void tell(inbound, 'Aviso: has alcanzado el presupuesto diario configurado.', {
+          // Freno de presupuesto (F2): en modo frenar el aviso trae el cambio
+          // de comportamiento y los botones para levantarlo hoy; en modo
+          // avisar, el texto de siempre.
+          const warning = budgetWarningText({
+            mode: config.budgetMode,
+            budgetEur: config.dailyBudgetEur,
+            todayCostEur: usageToday().costEur,
+            cheapModel: cheapModelFor(config),
+          });
+          void tell(inbound, warning.text, {
             quote: true,
+            ...(warning.buttons ? { buttons: warning.buttons } : {}),
           }).catch(() => {});
         }
       }
@@ -12215,9 +12337,6 @@ async function serveCommand(control?: ControlStartup): Promise<number> {
         ),
       };
     },
-    onConexionesButton: crearBotonConexiones(conexiones, (press) =>
-      isOwnerDm(press, vigilanteOwnerId),
-    ),
     onLocationUpdate: async (u) => {
       if (!isOwnerDm(u, vigilanteOwnerId)) return;
       // Un punto compartido no es «estar ahí»: solo para «guarda esto como…».
@@ -12448,6 +12567,33 @@ async function serveCommand(control?: ControlStartup): Promise<number> {
           // apuntado, el aviso sale antes de la respuesta normal (que sigue su curso).
           if (inbound.text && isOwnerDm(inbound, vigilanteOwnerId)) {
             if (await atenderIntencionesDe(inbound, inbound.text, say)) return;
+          }
+          // Freno de presupuesto (F2): «seguir igual hoy» (o el botón del aviso)
+          // lo levanta para hoy, sin modelo. Solo el DM del dueño.
+          if (inbound.text && isOwnerDm(inbound, vigilanteOwnerId)) {
+            const brakeIntent = parseBudgetOwnerIntent(inbound.text);
+            if (brakeIntent === 'override') {
+              const today = localDay();
+              const exceeded =
+                config.dailyBudgetEur > 0 && usageToday().costEur > config.dailyBudgetEur;
+              brakeStore.setOverride(today);
+              await say(
+                inbound,
+                exceeded
+                  ? 'Vale, hoy sigo con el modelo normal aunque se haya superado el presupuesto diario. El trabajo de fondo aplazado se retoma. Mañana el freno vuelve solo.'
+                  : 'Vale, pero hoy no hay freno activo: el presupuesto diario no está superado.',
+                { quote: true },
+              );
+              return;
+            }
+            if (brakeIntent === 'keep-brake') {
+              await say(
+                inbound,
+                'Vale, sigo con el freno hoy: turnos nuevos con el modelo barato y trabajo de fondo aplazado hasta mañana.',
+                { quote: true },
+              );
+              return;
+            }
           }
           // «cuando llegue a casa recuérdame sacar la basura» / «cuando salga de casa…»:
           // aviso por ubicación, sin modelo. «guarda esto como el gimnasio» guarda la

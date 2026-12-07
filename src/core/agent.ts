@@ -14,6 +14,7 @@ import { extractDoneSummary, isTerminalToolName } from '../tools/done.js';
 import { createMultiTool, MULTI_TOOL_NAME } from '../tools/multi.js';
 import { stableStringify } from '../utils.js';
 import { IterationBudget } from './budget.js';
+import { type BudgetBrakeRun, shouldDegradeTurn } from './budget-brake.js';
 import { FileWriteTracker } from './filewrites.js';
 import { stepWarning } from './hecho.js';
 import type { ContextComposition } from './history.js';
@@ -735,6 +736,14 @@ export class PersonalAgent {
   readonly #modelById?: (id: string, sessionId?: string) => Model<string> | undefined;
   /** Modelo elegido con /modelo para esta conversación; undefined = PA_MODEL. */
   #modelChoice: string | undefined;
+  /**
+   * Freno de presupuesto diario (F2): lo pone el daemon (cli.ts) y se consulta
+   * en cada run. Devuelve el modelo barato y el motivo cuando el freno está
+   * activo, o null cuando no lo está (o no hay modelo barato). El agente
+   * decide con shouldDegradeTurn si ese turno se degrada: /modelo y una
+   * aprobación pendiente mandan sobre el freno.
+   */
+  readonly #budgetBrake?: () => BudgetBrakeRun | null;
 
   private constructor(
     agent: Agent,
@@ -749,6 +758,7 @@ export class PersonalAgent {
       fallbackChainFor?: (sessionId?: string) => Model<string>[];
       rotateKey?: () => boolean;
     } = {},
+    budgetBrake?: () => BudgetBrakeRun | null,
   ) {
     this.#agent = agent;
     this.#config = config;
@@ -761,6 +771,7 @@ export class PersonalAgent {
     this.#modelById = modelById;
     this.#fallbackChainFor = resilience.fallbackChainFor;
     this.#rotateKey = resilience.rotateKey;
+    this.#budgetBrake = budgetBrake;
   }
 
   /** /modelo: los modelos configurados (PA_MODEL, PA_FALLBACK_MODEL y PA_MODELS), sin repetir. */
@@ -867,6 +878,11 @@ export class PersonalAgent {
        */
       factMemory?: { existing: () => string[]; write: (facts: string[]) => number };
       deferTools?: boolean;
+      /**
+       * Freno de presupuesto diario (F2): lo pone el daemon (cli.ts). Se
+       * consulta en cada run; null = freno inactivo o sin modelo barato.
+       */
+      budgetBrake?: () => BudgetBrakeRun | null;
     } = {},
   ): Promise<PersonalAgent> {
     const {
@@ -1065,6 +1081,7 @@ export class PersonalAgent {
       fallbackFor,
       modelById,
       { fallbackChainFor, rotateKey },
+      opts.budgetBrake,
     );
     // Summaries come from the same model, with no tools and a short answer cap.
     // Resúmenes y extracción de hechos: con PA_UTILITY_MODEL van al modelo barato y,
@@ -1456,8 +1473,38 @@ export class PersonalAgent {
       const slim = forgetUnsentImages(this.#agent.state.messages);
       if (slim) this.#agent.state.messages = slim;
       await this.#compact();
+      // Freno de presupuesto diario (F2): con el freno activo, el turno nuevo va
+      // al modelo barato. Reutiliza la maquinaria de la ruta rápida (onFast /
+      // restorePrimary): si el barato falla, el turno se repite UNA vez con el
+      // principal, como en la ruta rápida; el freno nunca deja un turno sin
+      // respuesta. La ruta rápida no se evalúa además: el freno ya eligió.
+      let onBrake = false;
+      const brake = this.#budgetBrake?.() ?? null;
+      if (brake) {
+        const degrade = shouldDegradeTurn({
+          brakeActive: true,
+          cheapModel: brake.model,
+          modelChoice: this.#modelChoice,
+          awaitingApproval: this.awaitingApproval,
+        });
+        const cheap = degrade.degrade
+          ? this.#modelById?.(degrade.model as string, `pa-${this.#sessionId}`)
+          : undefined;
+        if (cheap) {
+          this.#agent.state.model = cheap;
+          onFast = true;
+          restorePrimary = true;
+          onBrake = true;
+        }
+        log.info('model route', {
+          model: cheap ? (degrade.model as string) : primaryModel.id,
+          fast: Boolean(cheap),
+          brake: true,
+          reason: cheap ? brake.reason : degrade.reason,
+        });
+      }
       const fastId = this.#config.fastModel?.trim() ?? '';
-      if (fastId && fastId !== this.#config.model && this.#modelChoice === undefined) {
+      if (!onBrake && fastId && fastId !== this.#config.model && this.#modelChoice === undefined) {
         const route = fastRouteFor(prompt);
         const fast = route.fast ? this.#modelById?.(fastId, `pa-${this.#sessionId}`) : undefined;
         if (fast) {
