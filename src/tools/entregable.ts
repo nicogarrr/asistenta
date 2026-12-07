@@ -11,6 +11,7 @@ import {
 import { crearDocx } from '../entregables/docx.js';
 import { dibujarGrafica, MAX_PUNTOS, type TipoGrafica } from '../entregables/grafica.js';
 import { crearPdf } from '../entregables/pdf.js';
+import { crearPptx } from '../entregables/pptx.js';
 import { crearXlsx } from '../entregables/xlsx.js';
 import { log } from '../log.js';
 
@@ -28,10 +29,16 @@ export const MAX_COLUMNAS = 40;
 const Params = lazySchema(() =>
   Type.Object({
     formato: Type.Union(
-      [Type.Literal('grafica'), Type.Literal('excel'), Type.Literal('pdf'), Type.Literal('word')],
+      [
+        Type.Literal('grafica'),
+        Type.Literal('excel'),
+        Type.Literal('pdf'),
+        Type.Literal('word'),
+        Type.Literal('presentacion'),
+      ],
       {
         description:
-          'grafica = imagen PNG; excel = archivo .xlsx; pdf = documento PDF; word = documento .docx.',
+          'grafica = imagen PNG; excel = archivo .xlsx; pdf = documento PDF; word = documento .docx; presentacion = diapositivas .pptx.',
       },
     ),
     titulo: Type.String({
@@ -63,7 +70,7 @@ const Params = lazySchema(() =>
       Type.String({
         maxLength: 20_000,
         description:
-          'PDF y Word: texto o resumen que va antes de la tabla (en Word admite «# Encabezado», «- viñeta» y **negrita**).',
+          'PDF y Word: texto o resumen que va antes de la tabla (en Word admite «# Encabezado», «- viñeta» y **negrita**). Presentación: cada «# Encabezado» abre una diapositiva con sus «- viñetas».',
       }),
     ),
     con_grafica: Type.Optional(
@@ -72,7 +79,7 @@ const Params = lazySchema(() =>
     totales: Type.Optional(
       Type.Boolean({
         description:
-          'Excel, PDF y Word: añadir una fila «Total» con la suma de cada columna de números.',
+          'Excel, PDF, Word y presentación: añadir una fila «Total» con la suma de cada columna de números.',
       }),
     ),
   }),
@@ -86,7 +93,7 @@ export interface EntregableDeps {
 }
 
 interface Args {
-  formato: 'grafica' | 'excel' | 'pdf' | 'word';
+  formato: 'grafica' | 'excel' | 'pdf' | 'word' | 'presentacion';
   titulo: string;
   columnas: string[];
   filas: Celda[][];
@@ -127,7 +134,7 @@ export function createEntregableTool(deps: EntregableDeps): AgentTool<ReturnType
     name: 'entregable',
     label: 'Gráfica, Excel o PDF',
     description:
-      'Crea y manda a este chat una gráfica (imagen), un Excel (.xlsx), un PDF o un Word (.docx) con los datos que le pases. Úsala para «hazme una gráfica de mis gastos», «pásamelo en Excel», «ponlo en PDF», «hazme un Word con…». Reúne antes los datos (correo, documentos, lo que te haya dicho) y pásalos como columnas y filas; no inventes datos. Para una gráfica, agrupa (por mes, por categoría) si hay muchas filas.',
+      'Crea y manda a este chat una gráfica (imagen), un Excel (.xlsx), un PDF, un Word (.docx) o una presentación (.pptx) con los datos que le pases. Úsala para «hazme una gráfica de mis gastos», «pásamelo en Excel», «ponlo en PDF», «hazme un Word con…», «hazme una presentación de…». Reúne antes los datos (correo, documentos, lo que te haya dicho) y pásalos como columnas y filas; no inventes datos. Para una gráfica, agrupa (por mes, por categoría) si hay muchas filas.',
     parameters: Params(),
     execute: async (_id, raw) => {
       const a = raw as Args;
@@ -139,7 +146,8 @@ export function createEntregableTool(deps: EntregableDeps): AgentTool<ReturnType
         columnas: a.columnas ?? [],
         filas: (a.filas ?? []).filter((f) => Array.isArray(f)),
       };
-      // Un PDF o un Word pueden ser solo texto («pásame este resumen en Word»); gráfica y Excel no.
+      // Un PDF, un Word o una presentación pueden ser solo texto («pásame este resumen en Word»);
+      // gráfica y Excel no.
       if (
         tabla.columnas.length === 0 &&
         (a.formato === 'grafica' || a.formato === 'excel' || !a.texto?.trim())
@@ -163,6 +171,16 @@ export function createEntregableTool(deps: EntregableDeps): AgentTool<ReturnType
           return responder(
             ok
               ? `Excel «${nombre}» enviado al chat (${tabla.filas.length} filas).`
+              : `No he podido mandar «${nombre}» al chat.`,
+          );
+        }
+        if (a.formato === 'presentacion') {
+          const bytes = crearPptx({ ...tabla, titulo, texto: a.texto, totales: a.totales });
+          const nombre = nombreArchivo(titulo, 'pptx');
+          const ok = await deps.sendDocument(bytes, nombre, titulo);
+          return responder(
+            ok
+              ? `Presentación «${nombre}» enviada al chat.`
               : `No he podido mandar «${nombre}» al chat.`,
           );
         }

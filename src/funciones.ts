@@ -313,7 +313,7 @@ export const TOOL_ABILITIES: Readonly<
   aire: { area: 'agenda', text: 'te digo cómo está el aire y si hay polen donde vives' },
   entregable: {
     area: 'investigar',
-    text: 'te hago una gráfica, un Excel, un PDF o un Word con tus datos y te lo mando',
+    text: 'te hago una gráfica, Excel, PDF, Word o presentación con tus datos y te lo mando',
   },
   gastos: {
     area: 'compras',
