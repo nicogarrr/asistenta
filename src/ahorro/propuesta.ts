@@ -33,7 +33,7 @@ export function formatCents(cents: number): string {
   return `${String(whole).replace(/\B(?=(\d{3})+(?!\d))/g, '.')},${rest} €`;
 }
 
-function formatDate(ms: number): string {
+export function formatDate(ms: number): string {
   const d = new Date(ms);
   const dd = String(d.getUTCDate()).padStart(2, '0');
   const mm = String(d.getUTCMonth() + 1).padStart(2, '0');
@@ -41,7 +41,7 @@ function formatDate(ms: number): string {
 }
 
 /** Un remitente es un dominio: nada más que letras, números, puntos y guiones. */
-function safeMerchant(raw: string): string {
+export function safeMerchant(raw: string): string {
   const first = raw.split(/\s/)[0] ?? '';
   const clean = first.toLowerCase().replace(/[^a-z0-9.-]/g, '');
   return clean || 'un comercio';
