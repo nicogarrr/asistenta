@@ -88,7 +88,7 @@ describe('detectSignal: devolución anunciada o hecha', () => {
     it(`anunciada: «${t.slice(0, 40)}…»`, () => {
       const s = detectSignal(mail(t));
       expect(s?.kind).toBe('refund');
-      expect(s?.refundDone).toBeUndefined();
+      expect(s?.refundDone).toBe(false);
     });
   }
 
@@ -100,6 +100,26 @@ describe('detectSignal: devolución anunciada o hecha', () => {
     );
     expect(s?.kind).toBe('refund');
     expect(s?.refundDone).toBe(true);
+  });
+
+  it('la negación llega hasta 20 caracteres, no a 21, y un punto la corta', () => {
+    const con = (m: number, sep = ' ') =>
+      detectSignal(
+        mail(
+          `Aviso: no han${sep}${'z'.repeat(m)} hemos abonado 20,00 € de tu suscripción mensual.`,
+        ),
+      )?.refundDone;
+    // hueco entre «han» y «abonad» = 1 + m + 1 + 6 caracteres
+    expect(con(12)).toBe(false);
+    expect(con(13)).toBe(true);
+    expect(con(3, '. ')).toBe(true);
+  });
+
+  it('«no han … hemos abonado» es una negación', () => {
+    const s = detectSignal(
+      mail('Hola: no han dicho que hemos abonado 20,00 € de tu suscripción mensual.'),
+    );
+    expect(s?.refundDone).toBe(false);
   });
 
   it('un cargo no lleva refundDone aunque diga «hemos abonado» en otra frase', () => {
@@ -124,10 +144,11 @@ describe('registro: refundDone sobrevive al guardado y a una base antigua', () =
   it('ida y vuelta', () => {
     const db = new DatabaseSync(':memory:');
     initAhorroStore(db);
-    saveSignals(db, [s('a', { refundDone: true }), s('b', {})]);
+    saveSignals(db, [s('a', { refundDone: true }), s('b', {}), s('c', { refundDone: false })]);
     const r = loadSignals(db);
     expect(r.find((x) => x.msgId === 'a')?.refundDone).toBe(true);
     expect(r.find((x) => x.msgId === 'b')?.refundDone).toBeUndefined();
+    expect(r.find((x) => x.msgId === 'c')?.refundDone).toBe(false);
   });
   it('una base creada antes de la columna se migra sin perder señales', () => {
     const db = new DatabaseSync(':memory:');
@@ -142,6 +163,8 @@ describe('registro: refundDone sobrevive al guardado y a una base antigua', () =
     expect(r).toHaveLength(1);
     expect(r[0]?.msgId).toBe('viejo');
     expect(r[0]?.refundDone).toBeUndefined();
+    // Sin saber si lo anunciaba o lo hizo, una fila antigua no genera reclamación.
+    expect(cazarDevolucionesSinAbono(r, T0 + 400 * DAY)).toHaveLength(0);
     saveSignals(db, [s('nuevo', { refundDone: true })]);
     expect(loadSignals(db).find((x) => x.msgId === 'nuevo')?.refundDone).toBe(true);
   });
@@ -170,6 +193,7 @@ const sig = (id: string, at: number, o: Partial<Signal> = {}): Signal => ({
   period: null,
   at,
   msgId: id,
+  refundDone: false,
   ...o,
 });
 const NOW = T0 + 40 * DAY;
@@ -256,6 +280,22 @@ describe('cazarDevolucionesSinAbono', () => {
       expect(cazarDevolucionesSinAbono([sig('x', T0, { kind })], NOW)).toHaveLength(0);
     }
     expect(cazarDevolucionesSinAbono([sig('h', T0, { refundDone: true })], NOW)).toHaveLength(0);
+  });
+
+  it('un anuncio sin importe no atiende a otro anuncio', () => {
+    const r = cazarDevolucionesSinAbono([sig('a', T0), sig('b', T0 + DAY, { cents: null })], NOW);
+    expect(r.map((c) => c.anuncio.msgId)).toEqual(['a', 'b']);
+  });
+
+  it('dos anuncios con la misma fecha exacta no se anulan entre sí', () => {
+    const r = cazarDevolucionesSinAbono([sig('a', T0), sig('b', T0)], NOW);
+    expect(r).toHaveLength(2);
+  });
+
+  it('sin saber si es anuncio o abono (refundDone ausente) no hay caso ni atiende', () => {
+    const { refundDone: _x, ...desconocida } = sig('u', T0);
+    expect(cazarDevolucionesSinAbono([desconocida], NOW)).toHaveLength(0);
+    expect(cazarDevolucionesSinAbono([sig('a', T0), desconocida], NOW)).toHaveLength(1);
   });
 
   it('sale en orden de fecha aunque lleguen desordenadas', () => {

@@ -35,7 +35,8 @@ export interface Signal {
   strongDescriptor?: boolean;
   /**
    * Solo en `refund`: `true` si el correo dice que el dinero YA se devolvió («hemos abonado»,
-   * «refund issued»); ausente si solo lo anuncia o lo promete («te devolveremos», «solicitud recibida»).
+   * «refund issued»); `false` si solo lo anuncia o lo promete («te devolveremos», «solicitud
+   * recibida»); ausente si no se sabe (filas guardadas antes de que existiera la columna).
    */
   refundDone?: boolean;
   /** Fecha explícita de la próxima renovación o del fin de prueba (UTC, 00:00). */
@@ -171,8 +172,8 @@ export function detectSignal(message: MailMessage): Signal | null {
   const signal: Signal = { kind, merchant, cents, period, at: message.at, msgId: message.id };
   const desc = kind === 'charge' ? descriptorOf(message.subject ?? '', folded) : null;
   if (neutral) signal.neutral = true;
-  if (kind === 'refund' && REFUND_DONE_RE.test(folded) && !NOT_DONE_RE.test(folded)) {
-    signal.refundDone = true;
+  if (kind === 'refund') {
+    signal.refundDone = REFUND_DONE_RE.test(folded) && !NOT_DONE_RE.test(folded);
   }
   if (desc) {
     signal.descriptor = desc.text;

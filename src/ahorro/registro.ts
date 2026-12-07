@@ -84,7 +84,7 @@ export function saveSignals(
       s.neutral ? 1 : null,
       s.descriptor ?? null,
       s.strongDescriptor ? 1 : null,
-      s.refundDone ? 1 : null,
+      s.refundDone === undefined ? null : s.refundDone ? 1 : 0,
     );
     added += Number(r.changes);
   }
@@ -121,7 +121,7 @@ export function loadSignals(db: DatabaseSync): Signal[] {
     ...(r.neutral ? { neutral: true } : {}),
     ...(r.descriptor !== null ? { descriptor: r.descriptor } : {}),
     ...(r.strong_descriptor ? { strongDescriptor: true } : {}),
-    ...(r.refund_done ? { refundDone: true } : {}),
+    ...(r.refund_done === null ? {} : { refundDone: r.refund_done === 1 }),
   }));
 }
 

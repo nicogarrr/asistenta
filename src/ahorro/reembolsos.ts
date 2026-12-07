@@ -180,7 +180,7 @@ export function cazarDevolucionesSinAbono(
 ): CasoDevolucion[] {
   const refunds = signals.filter((s) => s.kind === 'refund');
   const hechos = refunds.filter((s) => s.refundDone === true);
-  const anuncios = refunds.filter((s) => s.refundDone !== true).sort((a, b) => a.at - b.at);
+  const anuncios = refunds.filter((s) => s.refundDone === false).sort((a, b) => a.at - b.at);
   const casos: CasoDevolucion[] = [];
   for (const a of anuncios) {
     if (now - a.at <= PLAZO_DEVOLUCION_MS) continue;
