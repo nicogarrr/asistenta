@@ -378,6 +378,7 @@ import {
   memoryScopesFor,
   panelMemoryEntries,
   panelMemoryReadScopes,
+  panelMemoryScopeDefault,
 } from './memory.js';
 import { browserTransport, buscarProductos } from './mercadona/api.js';
 import {
@@ -706,6 +707,7 @@ import {
   funcionesText,
   TOOL_ABILITIES,
 } from './funciones.js';
+import { recordIncomingAlert } from './gerarai/ingest.js';
 import { guardarDatosIphone, leerDatos, paraVoz } from './iphone/atajos.js';
 import { OrdenesStore, recetasOrdenes, registrarResultado } from './iphone/ordenes.js';
 import { diagnosticoWda, WdaClient, wdaActivo, wdaUrl } from './iphone/wda.js';
@@ -832,6 +834,7 @@ import {
 import { fsTools } from './tools/fs.js';
 import { createGasolinerasTool } from './tools/gasolineras.js';
 import { createGastosTool, refrescarPaginaGastos } from './tools/gastos.js';
+import { createGerarAiTool } from './tools/gerarai.js';
 import { createGestionTool } from './tools/gestion.js';
 import { createGoalTool } from './tools/goal.js';
 import { createGoogleTool } from './tools/google.js';
@@ -3492,6 +3495,17 @@ async function serveCommand(control?: ControlStartup): Promise<number> {
         onRecall: (e) => recallTelemetry.record(e),
         ownerRead: () =>
           isOwnerDm(inboundFor(thread), vigilanteOwnerId) ? docMemory.scopes() : [],
+      }),
+      // Lectura de GerarAI (tesis, cartera, alertas) con el vínculo /link + HMAC:
+      // solo el dueño en su chat privado. Ver docs/gerarai-cliente.md.
+      createGerarAiTool({
+        docMemory,
+        scopeOf: scope,
+        allowed: () => isOwnerDm(inboundFor(thread), vigilanteOwnerId),
+        getConfig: async () => ({
+          baseUrl: await vaultGet('gerarai:url'),
+          secret: await vaultGet('gerarai:link-secret'),
+        }),
       }),
       createDecisionTool({
         ledger: decisionLedger,
@@ -11922,6 +11936,24 @@ async function serveCommand(control?: ControlStartup): Promise<number> {
         });
         return Boolean(id);
       },
+      // Alerta entregada: además de reenviarla, queda apuntada en memoria
+      // (tema gerarai) y, si es crítica, en el frente de trabajo. Sin dueño
+      // resuelto no hay ámbito al que apuntarla: solo se reenvía.
+      onDelivered:
+        vigilanteOwnerId === null
+          ? undefined
+          : (alert) => {
+              recordIncomingAlert(
+                { memory, workstreams, scope: panelMemoryScopeDefault(vigilanteOwnerId) },
+                {
+                  id: alert.id,
+                  titulo: alert.title,
+                  severidad: alert.severity,
+                  texto: alert.text,
+                  url: alert.url,
+                },
+              );
+            },
     });
     if (!listener) return;
     alertInbox = listener;
