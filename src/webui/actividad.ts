@@ -1,4 +1,5 @@
 import type { CallAuditLine, CallVerdict } from '../audit/calls.js';
+import type { ActionEntry } from '../audit/log.js';
 import {
   type CallAuditFilter,
   filterCallAudit,
@@ -17,6 +18,29 @@ export interface PanelLlamada {
   ms?: number;
 }
 
+export interface PanelEvento {
+  ts: string;
+  /** Qué pasó, en español. */
+  evento: string;
+  /** A qué (nombre de rutina, texto corto del recordatorio, sitio vigilado). */
+  sobre?: string;
+  resultado: 'ok' | 'error' | 'blocked';
+}
+
+/**
+ * Lo que ocurre sin que el dueño pida nada y no es una llamada a herramienta:
+ * recordatorios que suenan, rutinas, cambios vigilados y correo ignorado. Solo acciones
+ * que se graban ya filtradas por ámbito (el de descarga y objetivo no llevan ámbito: fuera).
+ * Lista cerrada: las líneas de uso de herramientas ya salen en las llamadas.
+ */
+export const EVENTOS_PANEL: Readonly<Record<string, string>> = {
+  recordatorio_enviado: 'Recordatorio enviado',
+  rutina_ejecutada: 'Rutina ejecutada',
+  vigila_cambio: 'Cambio en lo vigilado',
+  'correo.ignorado': 'Correo ignorado',
+};
+export const EVENTOS_LIMITE = 30;
+
 export type PanelActividad =
   | {
       ok: true;
@@ -34,6 +58,8 @@ export type PanelActividad =
       /** Las más recientes primero, hasta `limite`. */
       llamadas: PanelLlamada[];
       limite: number;
+      /** Eventos automáticos (recordatorios, rutinas, vigilancias...), más recientes primero. */
+      eventos: PanelEvento[];
     }
   | { ok: false; error: string };
 
@@ -63,6 +89,8 @@ export function panelActividad(
     verdict?: CallVerdict;
     limit?: number;
     now?: number;
+    /** Líneas del registro de acciones (actions.jsonl), de antigua a reciente. */
+    acciones?: readonly ActionEntry[];
   } = {},
 ): PanelActividad {
   let todas: CallAuditLine[];
@@ -102,5 +130,15 @@ export function panelActividad(
     coinciden: filtradas.length,
     llamadas: filtradas.slice(-limite).reverse().map(llamada),
     limite,
+    eventos: (opts.acciones ?? [])
+      .filter((a) => Object.hasOwn(EVENTOS_PANEL, a.action))
+      .slice(-EVENTOS_LIMITE)
+      .reverse()
+      .map((a) => ({
+        ts: a.ts,
+        evento: EVENTOS_PANEL[a.action] as string,
+        ...(a.target ? { sobre: a.target.slice(0, 120) } : {}),
+        resultado: a.result,
+      })),
   };
 }

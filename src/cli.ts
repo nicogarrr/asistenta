@@ -221,7 +221,12 @@ import { ParcelCheckIn, parcelAnswerReply } from './daemon/parcel-checkin.js';
 import { ProgressMilestones } from './daemon/progress-milestone.js';
 import { createPurchaseApprovals } from './daemon/purchase-approvals.js';
 import { durableMessageThread, openReplyThreadStore } from './daemon/reply-threads.js';
-import { chatIdOfScope, createRoutineFire, deliverMissedThenStart } from './daemon/routine-fire.js';
+import {
+  accionDeDisparo,
+  chatIdOfScope,
+  createRoutineFire,
+  deliverMissedThenStart,
+} from './daemon/routine-fire.js';
 import { RoutineResendQueue } from './daemon/routine-resend-queue.js';
 import { createRoutineTask } from './daemon/routine-task.js';
 import { RoutineStops, runStoppable } from './daemon/rutina-parar.js';
@@ -941,7 +946,7 @@ import { textoPlano } from './webui/atajo.js';
 import { panelContextoDeHilos } from './webui/contexto.js';
 import { createOwnerGoalsReader } from './webui/goals.js';
 import { mapaMemoria } from './webui/mapa-memoria.js';
-import { panelNextUp, panelRoutines } from './webui/next-up.js';
+import { panelNextUp, panelRoutines, panelScopeVisible } from './webui/next-up.js';
 import { panelRepartos } from './webui/repartos.js';
 import { panelAllowedHosts, startWebUi } from './webui/server.js';
 import { panelTareas } from './webui/tareas.js';
@@ -2722,7 +2727,7 @@ async function serveCommand(control?: ControlStartup): Promise<number> {
               : `telegram:dm:${String(vigilanteOwnerId)}#main`,
           auditVerify: () => verifyCallAudit(),
           // Vista Actividad: lo que hizo el agente, leído del registro encadenado de llamadas.
-          actividad: (q) => panelActividad(undefined, q),
+          actividad: (q) => panelActividad(undefined, { ...q, acciones: actions.recent(2000) }),
           // Chat del panel: corre en el hilo principal del propietario, con el
           // mismo agente, contexto y Gate que Telegram (sin enviar nada al chat).
           chat: async (
@@ -4347,6 +4352,9 @@ async function serveCommand(control?: ControlStartup): Promise<number> {
       .fire(event, text, extra)
       .catch((err) => log.warn('scripts: fallo', { event, err: String(err) }));
   };
+  // Dueño para filtrar lo que graba Actividad. Se asigna tras resolver vigilanteOwnerId (más
+  // abajo, tras un await); hasta entonces falla cerrado: solo lo local, nunca un ReferenceError.
+  let ownerIdActividad: number | undefined;
   const runRoutineFire = createRoutineFire({
     store,
     fireCommand: commandRoutinesEnabled()
@@ -4370,14 +4378,18 @@ async function serveCommand(control?: ControlStartup): Promise<number> {
     // Últimas ejecuciones de cada rutina (/cron historial y la tarjeta Rutinas).
     history: routineHistoryAt(paths.state, routineBornAt),
     // Scripts del usuario: rutina.ps1 al terminar una rutina, recordatorio-*.ps1 al sonar.
-    onDone: (d) =>
-      d.reminder
-        ? fireScripts('recordatorio', d.text)
-        : fireScripts('rutina', d.text, {
-            ASISTENTA_RUTINA: d.name,
-            ASISTENTA_OK: d.ok ? '1' : '0',
-            ASISTENTA_SALIDA: d.salida.slice(0, 2000),
-          }),
+    onDone: (d) => {
+      // Queda en el registro de acciones (Actividad del panel): nombre o texto corto, nunca la salida.
+      const accion = accionDeDisparo(d, ownerIdActividad);
+      if (accion) actions.record(accion);
+      if (d.reminder) fireScripts('recordatorio', d.text);
+      else
+        fireScripts('rutina', d.text, {
+          ASISTENTA_RUTINA: d.name,
+          ASISTENTA_OK: d.ok ? '1' : '0',
+          ASISTENTA_SALIDA: d.salida.slice(0, 2000),
+        });
+    },
   });
   runRoutineFire.resumePending();
 
@@ -4430,6 +4442,7 @@ async function serveCommand(control?: ControlStartup): Promise<number> {
       ? vigilanteOwnerConfigured
       : null,
   );
+  ownerIdActividad = vigilanteOwnerId ?? undefined;
   // Chat privado del dueño (DM de Telegram verificado). Vigilante y resumen diario se
   // mandan ahí, así que solo leen los seguimientos de ese chat, no los de los grupos.
   const ownerDmFollowupKey = (): string | undefined => {
@@ -6451,7 +6464,7 @@ async function serveCommand(control?: ControlStartup): Promise<number> {
     if (!w?.active) return;
     const outcome = await pageWatches.check(w, fetchPageText, fetchPageHtml);
     const notice = pageNotice(w, outcome, Date.now());
-    if (outcome.kind === 'changed') {
+    if (outcome.kind === 'changed' && panelScopeVisible(w.scope, vigilanteOwnerId ?? undefined)) {
       actions.record({
         actor: 'asistenta',
         action: 'vigila_cambio',

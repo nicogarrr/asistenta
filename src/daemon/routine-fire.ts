@@ -1,3 +1,4 @@
+import type { ActionRecord } from '../audit/log.js';
 import { isCommandRoutine } from '../command-routine.js';
 import { isOutageError } from '../core/friendly-error.js';
 import type { Store } from '../db.js';
@@ -22,6 +23,7 @@ import {
   reminderText,
   settleOneShot,
 } from '../tools/reminder.js';
+import { panelScopeVisible } from '../webui/next-up.js';
 import { AUTO_RETRY_DELAYS_MS, retryDelayText } from './auto-retry.js';
 import { type PendingResend, RESEND_MAX_AGE_MS } from './routine-resend-queue.js';
 import { RoutineStoppedError } from './rutina-parar.js';
@@ -120,6 +122,22 @@ export interface RoutineDone {
   text: string;
   ok: boolean;
   salida: string;
+}
+
+/**
+ * La línea del registro de acciones (Actividad del panel) para un disparo terminado.
+ * Solo el nombre o el texto corto del recordatorio: jamás la salida de la rutina. Solo si
+ * el ámbito lo puede ver el panel del dueño (su privado y lo local): un grupo o el chat
+ * de otra persona no deja línea, así su texto no llega ni al disco ni a ningún resumen.
+ */
+export function accionDeDisparo(d: RoutineDone, ownerId?: string | number): ActionRecord | null {
+  if (!panelScopeVisible(d.scope, ownerId)) return null;
+  return {
+    actor: 'asistenta',
+    action: d.reminder ? 'recordatorio_enviado' : 'rutina_ejecutada',
+    target: d.text.slice(0, 80),
+    result: d.ok ? 'ok' : 'error',
+  };
 }
 
 /** Lo que devuelve createRoutineFire: el disparo, más el reenvío de lo pendiente al arrancar. */

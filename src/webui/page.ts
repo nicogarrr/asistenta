@@ -2481,6 +2481,19 @@ ${renderMiniAppScript()}
               contenedor.appendChild(nodo('p', 'muted', 'Se enseñan las ' + datos.llamadas.length + ' más recientes de ' + datos.coinciden + '.'));
             }
           }
+          if (Array.isArray(datos.eventos) && datos.eventos.length && !filtro) {
+            contenedor.appendChild(nodo('p', 'muted', 'Lo que ha pasado solo (recordatorios, rutinas, vigilancias):'));
+            var listaEv = nodo('ul', 'tareas');
+            datos.eventos.forEach(function (e) {
+              var filaEv = nodo('li');
+              var cuandoEv = new Date(e.ts);
+              var horaEv = isNaN(cuandoEv.getTime()) ? e.ts : cuandoEv.toLocaleString();
+              filaEv.appendChild(nodo('span', null, horaEv + ' · ' + e.evento + (e.sobre ? ' · ' + e.sobre : '')));
+              filaEv.appendChild(insignia(e.resultado === 'ok' ? 'ok' : 'mal', e.resultado === 'ok' ? 'hecho' : (e.resultado === 'blocked' ? 'frenado' : 'falló')));
+              listaEv.appendChild(filaEv);
+            });
+            contenedor.appendChild(listaEv);
+          }
           finCarga(contenedor, true);
         } catch (error) {
           if (esta !== consultaActividad) return true;
