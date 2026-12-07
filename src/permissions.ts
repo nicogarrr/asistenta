@@ -1855,10 +1855,15 @@ export class Gate {
       // «Hazme una gráfica / pásamelo en Excel o PDF»: genera el archivo en memoria con los
       // datos del turno y lo manda a esta misma conversación; sin red y sin tocar el disco.
       case 'entregable':
+      // «¿Qué suscripciones tengo?»: listar y ver reembolsos leen la base local del
+      // escaneo de ahorro; sin red, sin correo. Descartar, marcar en uso, leer un
+      // extracto CSV o escanear escriben solo en la base local. Nunca cancela nada.
+      case 'ahorro': {
+        const a = argString(c.args, 'accion');
+        return a === '' || a === 'listar' ? 'lee' : 'escribe-local';
+      }
       // «¿Cuánto he gastado este mes?»: lee la tabla local de cobros del Ojo; sin red. Con
       // pagina=true guarda la página «Mis gastos» en la base local del panel.
-      // «¿Qué suscripciones tengo?»: lee la base local del escaneo de ahorro; sin red, sin correo.
-      case 'ahorro':
       case 'gastos':
         return c.args.pagina === true ? 'escribe-local' : 'lee';
       // Apuntes por tema: buscar o listar es lectura; crear, guardar una nota, fijar

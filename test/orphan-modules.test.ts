@@ -17,8 +17,6 @@ const KNOWN_UNWIRED: Record<string, string> = {
   'src/evals/battery.ts': 'solo evals (scripts/run-evals.mjs), no es del daemon',
   'src/evals/harness.ts': 'solo evals (scripts/run-evals.mjs), no es del daemon',
   'src/evals/live.ts': 'solo evals (scripts/run-evals.mjs), no es del daemon',
-  'src/ahorro/extracto.ts':
-    'pieza B del carril de ahorro (parser de extractos CSV): aún sin conectar al daemon, a propósito',
   'src/tools/renfe.ts':
     'herramienta usada solo por las evals; falta decidir si se ofrece al agente',
   'src/tv/diagnostics.ts': 'rescate telnet de la tele (#145), solo manual; no se toca la TV',

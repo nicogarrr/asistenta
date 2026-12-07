@@ -346,12 +346,17 @@ describe('cableado en cli.ts (guardas de texto)', () => {
   const cli = readFileSync(new URL('../../src/cli.ts', import.meta.url), 'utf8');
   it('la herramienta ahorro solo responde al dueño en su chat privado', () => {
     expect(cli).toMatch(
-      /createAhorroTool\(\{\s*db: memoryDb,\s*allowed: \(\) => isOwnerDm\(inboundFor\(thread\), vigilanteOwnerId\),\s*\}\)/,
+      /createAhorroTool\(\{\s*db: memoryDb,\s*allowed: \(\) => isOwnerDm\(inboundFor\(thread\), vigilanteOwnerId\),\s*scan: \(\) => scanMail\(memoryDb, ahorroFuenteCorreo\),\s*\}\)/,
     );
   });
   it('el escaneo periódico solo corre con PA_AHORRO_ESCANEO, cada 6 h, sobre la fuente IMAP', () => {
     expect(cli).toMatch(/enabled: \(\) => envSwitchOn\('PA_AHORRO_ESCANEO'\)/);
-    expect(cli).toMatch(/source: imapMailSource\(\)/);
+    expect(cli).toMatch(/const ahorroFuenteCorreo = imapMailSource\(\);/);
+    expect(cli).toMatch(/source: ahorroFuenteCorreo/);
     expect(cli).toMatch(/ahorroEscaneo\.tick\(\)[^\n]*\n?[^\n]*6 \* 60 \* 60 \* 1000/);
+  });
+  it('el vigilante propone las suscripciones nuevas con el mismo interruptor y fuente', () => {
+    expect(cli).toMatch(/ahorroMail: ahorroFuenteCorreo,/);
+    expect(cli).toMatch(/ahorroEnabled: \(\) => envSwitchOn\('PA_AHORRO_ESCANEO'\)/);
   });
 });

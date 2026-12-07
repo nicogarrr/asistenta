@@ -96,6 +96,7 @@ import { fetchIcsText } from './agenda/ics-fetch.js';
 import { readAgendaOverview } from './agenda/overview.js';
 import { readLocalCalendar } from './agenda/sources.js';
 import { buildAgenda, calendarDaysFor } from './agenda/unified.js';
+import { scanMail } from './ahorro/escaner.js';
 import { estimateDueAt, hasDateSignal } from './alerts/due.js';
 import { FollowupTracker, ownerDmFollowups, ownerDmKeyFor } from './alerts/followups.js';
 import {
@@ -3334,6 +3335,13 @@ async function serveCommand(control?: ControlStartup): Promise<number> {
     persistenciaUsos: persistenciaUsosEnFichero(join(paths.state, 'conexiones-usos.json')),
   });
 
+  /**
+   * Ahorro: fuente de correo del escáner (solo lectura, pieza A). La comparten el
+   * tick de 6 h y el barrido del vigilante: ambos avanzan la misma marca de escaneo,
+   * así que no se duplican lecturas ni propuestas.
+   */
+  const ahorroFuenteCorreo = imapMailSource();
+
   const threadTools = (thread: Thread): AgentTool[] => {
     const scope = () => thread.key;
     const computerGate: ActionGate = (call) =>
@@ -3683,6 +3691,7 @@ async function serveCommand(control?: ControlStartup): Promise<number> {
       createAhorroTool({
         db: memoryDb,
         allowed: () => isOwnerDm(inboundFor(thread), vigilanteOwnerId),
+        scan: () => scanMail(memoryDb, ahorroFuenteCorreo),
       }),
       createGastosTool({
         db: memoryDb,
@@ -5099,6 +5108,11 @@ async function serveCommand(control?: ControlStartup): Promise<number> {
         const seeding = Date.now() - sinceMs > 10 * 86_400_000;
         return searchMail(account, { since: sinceMs }, seeding ? 200 : 30, 30_000);
       },
+      // Ahorro: escáner de suscripciones (solo lectura, docs/ahorro.md). La primera
+      // pasada solo siembra el historial; las nuevas se proponen en el aviso. Comparte
+      // fuente y marca con el tick de 6 h, y el mismo interruptor (PA_AHORRO_ESCANEO).
+      ahorroMail: ahorroFuenteCorreo,
+      ahorroEnabled: () => envSwitchOn('PA_AHORRO_ESCANEO'),
       send: (text) => {
         // Destinatario fijo: el DM del owner verificado arriba. Un grupo — aunque
         // hable un usuario permitido — NO es destino: la agenda es privada. Sin DM
@@ -7751,7 +7765,7 @@ async function serveCommand(control?: ControlStartup): Promise<number> {
   // salvo PA_AHORRO_ESCANEO=1; no avisa ni manda nada (src/ahorro/escaneo.ts).
   const ahorroEscaneo = new AhorroEscaneo({
     db: memoryDb,
-    source: imapMailSource(),
+    source: ahorroFuenteCorreo,
     enabled: () => envSwitchOn('PA_AHORRO_ESCANEO'),
     log: (msg, data) => log.info(msg, data),
   });
