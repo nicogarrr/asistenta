@@ -371,19 +371,14 @@ describe('P3: reintento de borrado, prefijos literales, alcance y recortes', () 
   it('cx:rv: solo cuenta al principio: con basura delante no revoca nada', async () => {
     const { reg, avisados } = setup();
     const a = await conectar(reg, 'github', 'a');
-    for (const data of [
-      `x${CB_REVOCAR}${a}`,
-      ` ${CB_REVOCAR}${a}`,
-      `cx:cx:rv:${a}`,
-      `${CB_REVOCAR}${a} `,
-    ]) {
+    for (const data of [`x${CB_REVOCAR}${a}`, ` ${CB_REVOCAR}${a}`, `cx:cx:rv:${a}`]) {
       const v = await pulsarConexiones(reg, data);
       expect(reg.ver(a)?.estado, data).toBe('conectada');
-      expect(
-        v.text.startsWith('Cuentas conectadas:') || v.text.startsWith('Esa cuenta'),
-        data,
-      ).toBe(true);
+      expect(v.text.startsWith('Cuentas conectadas:'), data).toBe(true);
     }
+    const cola = await pulsarConexiones(reg, `${CB_REVOCAR}${a} `);
+    expect(cola.text.startsWith('Esa cuenta ya no existe.')).toBe(true);
+    expect(reg.ver(a)?.estado).toBe('conectada');
     expect(avisados).toEqual([]);
   });
   it("los datos de callback son literales: 'cx:', 'cx:rv:', 'cx:rt', 'cx:ls'", () => {

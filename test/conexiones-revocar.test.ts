@@ -281,6 +281,8 @@ describe('revocarTodo', () => {
     const r = await reg.revocarTodo();
     expect(r.map((x) => x.proveedor)).toEqual(['fallo', 'fallo']);
     expect(reg.listar().map((f) => f.estado)).toEqual(['revocada', 'revocada']);
+    // El token no llegó a borrarse: la ficha lo dice para que el panel ofrezca reintentar.
+    expect(reg.listar().map((f) => f.tokenSinBorrar)).toEqual([true, true]);
     roto = false;
     await denegado(reg.conToken('c1', uso, async () => 1));
   });
