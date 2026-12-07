@@ -27,6 +27,12 @@ export interface Signal {
   period: Period | null;
   at: number;
   msgId: string;
+  /** `true` si el correo no dice ni «suscripción» ni un periodo: un cargo suelto, sin pruebas. */
+  neutral?: boolean;
+  /** Qué se cobra (tarjeta, producto o asunto normalizado); distingue compras del mismo remitente. */
+  descriptor?: string;
+  /** `true` si el descriptor sale de un dato explícito (tarjeta, producto) y no solo del asunto. */
+  strongDescriptor?: boolean;
   /** Fecha explícita de la próxima renovación o del fin de prueba (UTC, 00:00). */
   renewsAt?: number;
 }
@@ -35,7 +41,7 @@ export interface Subscription {
   merchant: string;
   cents: number | null;
   period: Period | null;
-  confidence: 'alta' | 'media';
+  confidence: 'alta' | 'media' | 'baja';
   /** Cargos que sostienen la lectura. */
   charges: number;
   lastAt: number | null;
@@ -81,6 +87,30 @@ function fold(value: string): string {
   return foldAccents(value).toLowerCase().replace(/\s+/g, ' ');
 }
 
+const CARD_RE = /(?:terminad[ao]s? en|ending in|ultimos digitos|\*{2,}|x{2,})\s*(\d{4})\b/;
+const PRODUCT_RE = /\b(?:producto|descripcion|concepto|servicio|product|item):?\s+([^.,;\n]{3,40})/;
+
+/** Asunto sin números, meses ni signos: «Recibo de marzo 2026 nº 5» -> «recibo de n». */
+function subjectKey(subject: string): string {
+  return fold(subject)
+    .replace(new RegExp(`\\b(${MONTHS.join('|')})\\b`, 'g'), ' ')
+    .replace(/[^a-z\s]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 60);
+}
+
+function descriptorOf(subject: string, folded: string): { text: string; strong: boolean } | null {
+  const parts: string[] = [];
+  const card = CARD_RE.exec(folded);
+  if (card) parts.push(`tarjeta ${card[1]}`);
+  const product = PRODUCT_RE.exec(folded);
+  if (product) parts.push(`producto ${(product[1] ?? '').trim()}`);
+  if (parts.length > 0) return { text: parts.join(' | '), strong: true };
+  const key = subjectKey(subject);
+  return key.length >= 4 ? { text: key, strong: false } : null;
+}
+
 function periodOf(folded: string): Period | null {
   for (const [period, re] of PERIODS) if (re.test(folded)) return period;
   return null;
@@ -122,6 +152,12 @@ export function detectSignal(message: MailMessage): Signal | null {
   const money = scanMoney(raw);
   const cents = !money.bad && money.cents.length === 1 ? (money.cents[0] as number) : null;
   const signal: Signal = { kind, merchant, cents, period, at: message.at, msgId: message.id };
+  const desc = kind === 'charge' ? descriptorOf(message.subject ?? '', folded) : null;
+  if (neutral) signal.neutral = true;
+  if (desc) {
+    signal.descriptor = desc.text;
+    signal.strongDescriptor = desc.strong;
+  }
   if (kind === 'renewal_notice' || kind === 'trial_end') {
     const when = explicitDate(folded);
     if (when !== null) signal.renewsAt = when;
@@ -145,22 +181,31 @@ function periodOfGapDays(days: number): Period | null {
 /** Cargos con el importe más repetido de un comercio, y su periodo si es regular. */
 function recurringCharges(
   charges: Signal[],
-): { cents: number; list: Signal[]; period: Period } | null {
-  const count = new Map<number, Signal[]>();
+): { cents: number; list: Signal[]; period: Period; weak: boolean } | null {
+  // Un cargo sin periodo declarado (candidato neutro) se agrupa también por descriptor:
+  // dos compras distintas del mismo remitente no son una suscripción. Los que declaran
+  // periodo se agrupan por importe, como siempre.
+  const count = new Map<string, Signal[]>();
   for (const c of charges) {
     if (c.cents === null) continue;
-    count.set(c.cents, [...(count.get(c.cents) ?? []), c]);
+    const key = `${c.cents}|${c.neutral ? (c.descriptor ?? '') : ''}`;
+    count.set(key, [...(count.get(key) ?? []), c]);
   }
-  let best: { cents: number; list: Signal[] } | null = null;
-  for (const [cents, list] of count) {
-    if (list.length >= 2 && (!best || list.length > best.list.length)) best = { cents, list };
+  let best: { cents: number; list: Signal[]; weak: boolean } | null = null;
+  for (const list of count.values()) {
+    const weak = list.every((c) => c.neutral === true);
+    // Sin un dato explícito (tarjeta, producto) hacen falta 3 cargos para fiarse.
+    const min = weak && !list.some((c) => c.strongDescriptor) ? 3 : 2;
+    if (list.length >= min && (!best || list.length > best.list.length)) {
+      best = { cents: list[0]?.cents as number, list, weak };
+    }
   }
   if (!best) return null;
   const list = [...best.list].sort((a, b) => a.at - b.at);
   const gaps = list.slice(1).map((c, i) => (c.at - (list[i] as Signal).at) / DAY);
   const period = periodOfGapDays(median(gaps));
   if (!period || gaps.some((g) => periodOfGapDays(g) !== period)) return null;
-  return { cents: best.cents, list, period };
+  return { cents: best.cents, list, period, weak: best.weak };
 }
 
 export function groupSubscriptions(signals: readonly Signal[]): Subscription[] {
@@ -189,7 +234,7 @@ export function groupSubscriptions(signals: readonly Signal[]): Subscription[] {
         merchant,
         cents: rec.cents,
         period: rec.period,
-        confidence: rec.list.length >= 3 ? 'alta' : 'media',
+        confidence: rec.weak ? 'baja' : rec.list.length >= 3 ? 'alta' : 'media',
         charges: rec.list.length,
         lastAt: last.at,
         nextEstimatedAt: last.at + PERIOD_DAYS[rec.period] * DAY,
