@@ -12337,6 +12337,9 @@ async function serveCommand(control?: ControlStartup): Promise<number> {
         ),
       };
     },
+    onConexionesButton: crearBotonConexiones(conexiones, (press) =>
+      isOwnerDm(press, vigilanteOwnerId),
+    ),
     onLocationUpdate: async (u) => {
       if (!isOwnerDm(u, vigilanteOwnerId)) return;
       // Un punto compartido no es «estar ahí»: solo para «guarda esto como…».
