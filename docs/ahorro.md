@@ -43,7 +43,8 @@ Coste 0 EUR: solo lee el correo que Asistenta ya lee, sin servicios de pago.
 - Solo con prueba positiva: importe ilegible, ambiguo (varios) o en otra divisa queda `null`, no se adivina.
 - Todo es lectura heurística del correo, no un hecho bancario. Las fechas por intervalo van `estimated: true`.
 - Promociones, abonos y reembolsos nunca cuentan como cargo.
-- Un correo suelto (una compra) no es una suscripción: hace falta palabra de suscripción o periodo declarado,
+- Un correo suelto (una compra) no es una suscripción: hace falta palabra de suscripción o periodo declarado
+  (un cargo sin ninguna de las dos es solo un candidato neutro, que no vale por sí solo),
   o al menos dos cargos iguales a intervalo regular (semanal 6-8 d, mensual 26-35 d, anual 350-380 d).
 - Confianza `alta` = 3 o más cargos regulares; `media` = 2 cargos, un periodo declarado, o un aviso de renovación.
 - No hay acción de cancelar ni de reclamar sin OK explícito; esta fase no tiene ninguna.

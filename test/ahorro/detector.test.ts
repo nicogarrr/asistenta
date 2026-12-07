@@ -90,11 +90,10 @@ describe('detectSignal: un correo -> señal de suscripción', () => {
   });
 
   it('un pedido suelto sin palabra de suscripción ni periodo no es suscripción', () => {
-    expect(
-      detectSignal(
-        mail({ from: 'Amazon <a@amazon.es>', subject: 'Tu factura', text: 'Importe: 23,40 €' }),
-      ),
-    ).toBeNull();
+    const s = detectSignal(
+      mail({ from: 'Amazon <a@amazon.es>', subject: 'Tu factura', text: 'Importe: 23,40 €' }),
+    );
+    expect(groupSubscriptions(s ? [s] : [])).toEqual([]);
   });
 
   it('varios importes o importe ilegible: no se inventa el importe', () => {
@@ -215,5 +214,56 @@ describe('groupSubscriptions: señales -> suscripciones recurrentes', () => {
     };
     const subs = groupSubscriptions([ch('netflix.com', 1299, T0), r]);
     expect(subs.every((x) => x.charges <= 1)).toBe(true);
+  });
+
+  describe('cargos sin palabra de suscripción ni periodo', () => {
+    const cobro = (at: number, id: string) =>
+      detectSignal(
+        mail({
+          id,
+          from: 'Gym <no-reply@gimnasio.example>',
+          subject: 'Cobro realizado',
+          text: 'Hemos cobrado 9,99 EUR en tu tarjeta.',
+          at,
+        }),
+      );
+
+    it('un cargo suelto sin palabra clave NO da suscripción', () => {
+      const s = cobro(T0, 'a');
+      expect(s).toMatchObject({ kind: 'charge', cents: 999, period: null });
+      expect(groupSubscriptions([s as Signal])).toEqual([]);
+    });
+
+    it('dos cargos mensuales idénticos sin palabra clave dan una suscripción de confianza media', () => {
+      const subs = groupSubscriptions([
+        cobro(T0, 'a') as Signal,
+        cobro(T0 + 30 * DAY, 'b') as Signal,
+      ]);
+      expect(subs).toHaveLength(1);
+      expect(subs[0]).toMatchObject({
+        merchant: 'gimnasio.example',
+        cents: 999,
+        period: 'mensual',
+        confidence: 'media',
+        charges: 2,
+      });
+    });
+
+    it('dos cargos iguales sin intervalo regular no son suscripción', () => {
+      const subs = groupSubscriptions([
+        cobro(T0, 'a') as Signal,
+        cobro(T0 + 12 * DAY, 'b') as Signal,
+      ]);
+      expect(subs).toEqual([]);
+    });
+
+    it('un reembolso, un aviso o una oferta sin palabra clave no dan señal', () => {
+      expect(
+        detectSignal(mail({ subject: 'Reembolso', text: 'Reembolso de 9,99 EUR en tu tarjeta.' })),
+      ).toBeNull();
+      expect(
+        detectSignal(mail({ subject: 'Oferta', text: 'Cargo de 9,99 EUR con descuento' })),
+      ).toBeNull();
+    });
   });
 });

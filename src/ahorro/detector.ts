@@ -108,14 +108,17 @@ export function detectSignal(message: MailMessage): Signal | null {
   const folded = fold(raw);
   if (PROMO_RE.test(folded)) return null;
   const period = periodOf(folded);
-  // Sin palabra de suscripción ni periodo, un recibo es una compra suelta.
-  if (!period && !SUBSCRIPTION_RE.test(folded)) return null;
+  // Sin palabra de suscripción ni periodo, un cargo es un candidato neutro: por sí solo no
+  // es suscripción (groupSubscriptions pide 2+ iguales a intervalo regular). Los avisos de
+  // renovación, las pruebas y los reembolsos sí necesitan la palabra o el periodo.
+  const neutral = !period && !SUBSCRIPTION_RE.test(folded);
   let kind: SignalKind | null = null;
   if (REFUND_RE.test(folded)) kind = 'refund';
   else if (TRIAL_RE.test(folded)) kind = 'trial_end';
   else if (RENEW_RE.test(folded)) kind = 'renewal_notice';
   else if (CHARGE_RE.test(folded)) kind = 'charge';
   if (!kind) return null;
+  if (neutral && kind !== 'charge') return null;
   const money = scanMoney(raw);
   const cents = !money.bad && money.cents.length === 1 ? (money.cents[0] as number) : null;
   const signal: Signal = { kind, merchant, cents, period, at: message.at, msgId: message.id };
