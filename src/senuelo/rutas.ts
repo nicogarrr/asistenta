@@ -1,5 +1,6 @@
 /** Contenido falso y determinista del señuelo. Sin disco, sin entorno, sin datos del dueño. */
 import { createHash } from 'node:crypto';
+import { canarioPara } from './canarios.js';
 
 export const MAX_BYTES = 4096;
 /** Cuántos niveles de enlaces cuelgan de una ruta señuelo antes de acabar en callejón sin salida. */
@@ -61,7 +62,7 @@ function contenido(raiz: string, ruta: string): { type: string; texto: string } 
     case '/.env':
       return {
         type: 'text/plain; charset=utf-8',
-        texto: `APP_ENV=production\nDB_HOST=db.interno\nDB_PASSWORD=${h}\nSECRET_KEY=${h}${h}\n`,
+        texto: `APP_ENV=production\nDB_HOST=db.interno\nDB_PASSWORD=${h}\nSECRET_KEY=${h}${h}\nAPI_TOKEN=${canarioPara(raiz)}\n`,
       };
     case '/metrics':
       return {
@@ -71,10 +72,13 @@ function contenido(raiz: string, ruta: string): { type: string; texto: string } 
     case '/api/config':
       return {
         type: 'application/json; charset=utf-8',
-        texto: `${JSON.stringify({ version: '2.4.1', nodo: h, modo: 'produccion' })}\n`,
+        texto: `${JSON.stringify({ version: '2.4.1', nodo: h, modo: 'produccion', token: canarioPara(raiz) })}\n`,
       };
     case '/backup.zip':
-      return { type: 'text/plain; charset=utf-8', texto: `PK-copia-de-seguridad-${h}\n` };
+      return {
+        type: 'text/plain; charset=utf-8',
+        texto: `PK-copia-de-seguridad-${h}\nclave=${canarioPara(raiz)}\n`,
+      };
     case '/api/docs':
       return { type: 'text/html; charset=utf-8', texto: `<h1>API ${h}</h1>\n` };
     default:

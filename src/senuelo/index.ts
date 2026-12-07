@@ -8,6 +8,7 @@
  *  - apagado salvo PA_SENUELO=1, y solo en loopback salvo que se pida lan de forma explícita.
  */
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
+import { buscaCanario, type EventoSenuelo } from './canarios.js';
 import { respuestaSenuelo } from './rutas.js';
 import {
   clampRetardo,
@@ -32,6 +33,10 @@ export interface SenueloOpts {
   /** Retraso por respuesta en ms (tope 2000). Por defecto 0. */
   retardoMs?: number;
   limites?: LimitesOpts;
+  /** Tiempo máximo para recibir una petición completa, en ms. Por defecto 5000. */
+  peticionMs?: number;
+  /** Se llama si alguien presenta un canario. Sin él, solo se responde. Nunca autoriza nada. */
+  onEvento?: (e: EventoSenuelo) => void;
   /** Tiempo máximo de una conexión en ms. */
   tiempoMs?: number;
 }
@@ -47,7 +52,11 @@ export function senueloActivo(env: SenueloEnv): boolean {
   return env.PA_SENUELO === '1';
 }
 
-function atender(retardoMs: number) {
+function headerTexto(v: string | string[] | undefined): string | undefined {
+  return Array.isArray(v) ? v.join(' ') : v;
+}
+
+function atender(retardoMs: number, onEvento?: (e: EventoSenuelo) => void) {
   return (req: IncomingMessage, res: ServerResponse): void => {
     const metodo = req.method ?? '';
     if (metodo !== 'GET' && metodo !== 'HEAD') {
@@ -55,7 +64,24 @@ function atender(retardoMs: number) {
       res.end();
       return;
     }
-    const r = respuestaSenuelo(req.url ?? '/');
+    const ruta = req.url ?? '/';
+    const canario =
+      buscaCanario(req.headers.authorization) ??
+      buscaCanario(headerTexto(req.headers['x-api-key'])) ??
+      buscaCanario(ruta);
+    if (canario && onEvento) {
+      try {
+        onEvento({
+          tipo: 'canario',
+          canario,
+          ruta: ruta.slice(0, 200),
+          ip: req.socket.remoteAddress ?? '?',
+        });
+      } catch {
+        // un aviso que falla no puede tumbar el señuelo ni cambiar la respuesta
+      }
+    }
+    const r = respuestaSenuelo(ruta);
     const cuerpo = Buffer.from(r.body);
     const responder = () => {
       if (res.destroyed) return;
@@ -85,7 +111,10 @@ export async function startSenuelo(opts: SenueloOpts): Promise<SenueloHandle | n
       `el señuelo solo escucha en loopback (${LOOPBACK}); ${host} pide la opción lan`,
     );
   }
-  const server = createServer(atender(clampRetardo(opts.retardoMs ?? 0)));
+  const server = createServer(
+    { connectionsCheckingInterval: 100 },
+    atender(clampRetardo(opts.retardoMs ?? 0), opts.onEvento),
+  );
   const limites = new Limites(opts.limites ?? LIMITES_POR_DEFECTO);
   const tiempoMs = opts.tiempoMs ?? TIEMPO_CONEXION_MS;
   server.on('connection', (sock) => {
@@ -97,8 +126,8 @@ export async function startSenuelo(opts: SenueloOpts): Promise<SenueloHandle | n
     sock.once('close', salir);
     sock.setTimeout(tiempoMs, () => sock.destroy());
   });
-  server.headersTimeout = 5_000;
-  server.requestTimeout = 5_000;
+  server.headersTimeout = opts.peticionMs ?? 5_000;
+  server.requestTimeout = opts.peticionMs ?? 5_000;
   server.maxHeadersCount = 50;
   await new Promise<void>((resolve, reject) => {
     server.once('error', reject);

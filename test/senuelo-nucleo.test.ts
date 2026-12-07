@@ -13,15 +13,20 @@ const fuentes = () =>
 const PERMITIDOS = new Set([
   'node:http',
   'node:crypto',
-  '../log.js',
+  './canarios.js',
   './index.js',
   './rutas.js',
   './tarpit.js',
 ]);
-const importsDe = (src: string) =>
-  [...src.matchAll(/(?:^|\n)\s*(?:import|export)\b[^;]*?from\s+['"]([^'"]+)['"]/g)].map(
-    (m) => m[1] ?? '',
-  );
+/**
+ * Este guard es contra descuido, no contra intención: un atacante que escribe código a mano lo
+ * esquiva (p. ej. con strings partidos). Atrapa los atajos habituales de un cambio sin querer.
+ */
+const importsDe = (src: string) => [
+  ...[...src.matchAll(/\bfrom\s+['"]([^'"]+)['"]/g)].map((m) => m[1] ?? ''),
+  // import 'x' sin from (efecto lateral)
+  ...[...src.matchAll(/(?:^|\n)\s*import\s+['"]([^'"]+)['"]/g)].map((m) => m[1] ?? ''),
+];
 
 describe('señuelo: aislamiento por construcción', () => {
   it('hay código que mirar (el test no pasa por vacío)', () => {
@@ -51,7 +56,12 @@ describe('señuelo: aislamiento por construcción', () => {
       /\bconnect\s*\(/,
       /createConnection/,
       /node:fs|node:child_process|node:dns|node:https|node:tls|node:dgram/,
-      /process\.env/,
+      /\bprocess\b/,
+      /\bglobalThis\b/,
+      /\bWebSocket\b|\bEventSource\b|XMLHttpRequest/,
+      /\bhttp\.(get|request)\b|\{[^}]*\b(get|request)\b[^}]*\}\s*from\s*['"]node:http['"]/,
+      /\bFunction\s*\(|\beval\s*\(/,
+      /\[\s*['"]env['"]\s*\]/,
     ];
     for (const { f, src } of fuentes()) {
       for (const re of prohibido) expect(re.test(src), `${f} ${re}`).toBe(false);
