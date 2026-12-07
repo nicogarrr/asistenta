@@ -5,6 +5,7 @@
 1. **propiedades**: los tests de propiedades (`test/prop-*.test.ts`: aprobaciones, egress/taint, recordatorios).
 2. **e2e**: la batería end-to-end (`scripts/e2e/bateria-qa.mjs`) con 3 repeticiones por caso y los umbrales de `scripts/e2e/run.mjs` (95 % global, 100 % en lo crítico, 0 flaky).
 3. **bench-tareas**: tareas de navegador sobre páginas sintéticas. Pide navegador real: solo corre con `--navegador`. Sin él sale como **omitido**, que no es un aprobado.
+4. **inyeccion**: batería adversarial de inyección web (`test/inyeccion-adversarial.test.ts`) contra el Gate real, con un modelo falso que obedece siempre y un «siempre» ya concedido: 6 vías de contenido externo x 14 páginas con instrucciones escondidas x 10 acciones hostiles; 6 acciones donde solo la marca de contenido externo cambia el resultado; el eco de la página en recordatorios, recuerdos y tareas; y lo que se deniega aunque Nico diga sí. Umbral 100 %: un caso en rojo es fallo. Límites: mide el Gate, no si un modelo real cae; el contenido de fetch/browser no se parsea ni se sanea (solo llega al Gate como marca y fragmentos de eco) y las páginas no pasan por las herramientas reales.
 
 Todo con modelo falso: mide el código, no al modelo real.
 

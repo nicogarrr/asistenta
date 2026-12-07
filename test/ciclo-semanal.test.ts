@@ -30,7 +30,19 @@ const lanzaOk = () => vi.fn(() => ({ status: 0 }));
 
 describe('ciclo semanal: pasos', () => {
   it('los tres pasos y su orden', () => {
-    expect(PASOS).toEqual(['propiedades', 'e2e', 'bench-tareas']);
+    expect(PASOS).toEqual(['propiedades', 'e2e', 'bench-tareas', 'inyeccion']);
+  });
+
+  it('la batería adversarial de inyección es un paso propio y exacto, que corre sin navegador', () => {
+    expect(ordenDelPaso('inyeccion', { out: '/o', repeats: 5, raiz: '/r' })).toEqual([
+      '/r/node_modules/vitest/vitest.mjs',
+      'run',
+      'test/inyeccion-adversarial.test.ts',
+    ]);
+    expect(planDePasos({ solo: undefined, navegador: false })).toContainEqual({
+      nombre: 'inyeccion',
+      omitir: null,
+    });
   });
 
   it('órdenes exactas: propiedades, e2e (repeticiones, salida, etiqueta) y bench', () => {
@@ -74,10 +86,11 @@ describe('ciclo semanal: pasos', () => {
       { nombre: 'propiedades', omitir: null },
       { nombre: 'e2e', omitir: null },
       { nombre: 'bench-tareas', omitir: 'necesita navegador real: pasa --navegador' },
+      { nombre: 'inyeccion', omitir: null },
     ]);
     expect(
       planDePasos({ solo: null, navegador: true }).map((p: { omitir: unknown }) => p.omitir),
-    ).toEqual([null, null, null]);
+    ).toEqual([null, null, null, null]);
     expect(planDePasos({ solo: ['bench-tareas'], navegador: false })).toEqual([
       { nombre: 'bench-tareas', omitir: null },
     ]);
@@ -270,7 +283,12 @@ describe('ciclo semanal: ciclo completo con historia', () => {
     const args = { ...base, out };
     const a = correrCiclo(args, { lanzar: lanzaOk(), ahora: () => t0, commit: 'c1' });
     expect(a.veredicto.ok).toBe(true);
-    expect(a.ciclo.pasos.map((p: { estado: string }) => p.estado)).toEqual(['ok', 'ok', 'omitido']);
+    expect(a.ciclo.pasos.map((p: { estado: string }) => p.estado)).toEqual([
+      'ok',
+      'ok',
+      'omitido',
+      'ok',
+    ]);
     expect(existsSync(join(out, 'ciclo-latest.json'))).toBe(true);
     expect(readFileSync(join(out, 'ciclo-latest.md'), 'utf8')).toContain('Primer ciclo registrado');
     const falla = vi.fn((_e: string, orden: string[]) => ({
@@ -358,7 +376,7 @@ describe('ciclo semanal: el script de verdad', () => {
     expect(mal.stdout).toContain('NO CUMPLE');
     expect(mal.stdout).toContain('salió con código 3');
     expect(readFileSync(join(q, 'ciclo-latest.md'), 'utf8')).toContain(
-      'Regresiones desde el ciclo anterior: propiedades.',
+      'Regresiones desde el ciclo anterior: propiedades, inyeccion.',
     );
     expect(correr('--estricto', `--raiz=${raiz}`, `--out=${join(out, 'z')}`).status).toBe(1);
   });

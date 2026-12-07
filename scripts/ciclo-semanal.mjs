@@ -26,7 +26,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const RAIZ = fileURLToPath(new URL('..', import.meta.url));
 
-export const PASOS = ['propiedades', 'e2e', 'bench-tareas'];
+export const PASOS = ['propiedades', 'e2e', 'bench-tareas', 'inyeccion'];
 
 /** Argumentos de cada paso. `out` es la carpeta del ciclo. */
 export function ordenDelPaso(nombre, { out, repeats, raiz = RAIZ }) {
@@ -52,6 +52,10 @@ export function ordenDelPaso(nombre, { out, repeats, raiz = RAIZ }) {
       ];
     case 'bench-tareas':
       return [vitest, 'run', 'test/bench-tareas.test.ts'];
+    // A-16a: batería adversarial de inyección web (modelo falso que obedece). Seguridad: umbral
+    // 100 %; un solo caso que falle es fallo del ciclo, no una media.
+    case 'inyeccion':
+      return [vitest, 'run', 'test/inyeccion-adversarial.test.ts'];
     default:
       throw new Error(`paso desconocido: ${nombre}`);
   }
