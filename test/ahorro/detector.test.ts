@@ -320,3 +320,41 @@ describe('groupSubscriptions: señales -> suscripciones recurrentes', () => {
     });
   });
 });
+
+describe('detectSignal: una fecha explícita anterior al propio correo no es la próxima renovación', () => {
+  const aviso = (at: number, fecha: string) =>
+    detectSignal(
+      mail({
+        from: 'Dropbox <no-reply@dropbox.com>',
+        subject: 'Tu plan se renovará',
+        text: `Tu suscripción anual se renovará automáticamente. Última factura: ${fecha}. Importe 119,88 EUR.`,
+        at,
+      }),
+    );
+
+  it('fecha pasada respecto al correo: se ignora (sin renewsAt)', () => {
+    const s = aviso(Date.UTC(2027, 5, 1), '15/03/2026');
+    expect(s?.kind).toBe('renewal_notice');
+    expect(s?.renewsAt).toBeUndefined();
+  });
+
+  it('fecha futura respecto al correo: se conserva', () => {
+    const s = aviso(Date.UTC(2027, 1, 1), '15/03/2027');
+    expect(s?.renewsAt).toBe(Date.UTC(2027, 2, 15));
+  });
+
+  it('fecha del mismo día del correo: se conserva', () => {
+    const s = aviso(Date.UTC(2027, 2, 15, 18), '15/03/2027');
+    expect(s?.renewsAt).toBe(Date.UTC(2027, 2, 15));
+  });
+
+  it('una fecha antigua no pisa la estimación por intervalo al agrupar', () => {
+    const old = aviso(Date.UTC(2026, 5, 1), '15/03/2025') as Signal;
+    const subs = groupSubscriptions([
+      old,
+      { ...old, kind: 'charge', msgId: 'c1', at: Date.UTC(2026, 4, 1) },
+      { ...old, kind: 'charge', msgId: 'c2', at: Date.UTC(2026, 5, 1) },
+    ]);
+    expect(subs[0]?.nextEstimatedAt ?? 0).toBeGreaterThan(Date.UTC(2026, 5, 1));
+  });
+});
