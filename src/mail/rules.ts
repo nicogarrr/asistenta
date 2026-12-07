@@ -17,7 +17,8 @@ export const RULE_ACTION_LABEL: Record<RuleAction, string> = {
   archivar: 'archivar',
   limpieza: 'mover a Asistenta/Limpieza',
   papelera: 'a la papelera (recuperable)',
-  leido: 'marcar como leído',
+  // Solo en reglas viejas: lo que hace es mover (cleanup.ts), nunca marca leído.
+  leido: 'mover a Asistenta/Limpieza (no marca como leído)',
 };
 
 export interface MailRule {
@@ -79,7 +80,8 @@ export function addRule(
     asunto: clean(rule.asunto),
     excepto: clean(rule.excepto),
     categoria: rule.categoria,
-    accion: rule.accion,
+    // «leido» ya no se guarda: nunca marcó nada, movía a limpieza. Se guarda lo que hace.
+    accion: rule.accion === 'leido' ? 'limpieza' : rule.accion,
     creada: now.toISOString(),
   };
   writeFileReplacing(file, JSON.stringify([...rules, saved], null, 2));

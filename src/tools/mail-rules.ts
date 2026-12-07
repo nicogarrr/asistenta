@@ -241,9 +241,12 @@ export function createMailRulesTool(deps: MailRulesDeps): AgentTool<ReturnType<t
             file,
             new Date(deps.now?.() ?? Date.now()),
           );
-          return typeof saved === 'string'
-            ? saved
-            : `Regla guardada: ${describeRule(saved)}. No se aplica sola: te enseñaré la lista antes.`;
+          if (typeof saved === 'string') return saved;
+          const nota =
+            args.accion === 'leido'
+              ? ' Ojo: no marco como leído (el correo nunca se marca); la regla mueve a Asistenta/Limpieza.'
+              : '';
+          return `Regla guardada: ${describeRule(saved)}. No se aplica sola: te enseñaré la lista antes.${nota}`;
         }
         if (args.action === 'borrar') {
           if (!args.id) return 'Dime el número de la regla.';
