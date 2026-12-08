@@ -235,6 +235,7 @@ import { RoutineResendQueue } from './daemon/routine-resend-queue.js';
 import { createRoutineTask } from './daemon/routine-task.js';
 import { RoutineStops, runStoppable } from './daemon/rutina-parar.js';
 import { createSpecialistAsk, denySpecialistAsksForChat } from './daemon/specialist-ask.js';
+import { TareasAgente } from './daemon/tareas-agente.js';
 import { ThreadOutputs, threadContext } from './daemon/thread-context.js';
 import { evictIdleThreads as evictThreads } from './daemon/thread-evict.js';
 import { TurnAck, TurnSetbacks } from './daemon/turn-ack.js';
@@ -4586,6 +4587,39 @@ async function serveCommand(control?: ControlStartup): Promise<number> {
     return chatId ? ownerDmKeyFor(keys, chatId) : undefined;
   };
   panelGoals.initialize(goalStore, vigilanteOwnerId);
+  // Tareas pasadas al agente (src/daemon/tareas-agente.ts): una por vez, solo del chat privado
+  // del dueño, con el turno de rutinas (mismo hilo y mismo gate de aprobaciones). PA_TAREAS_AGENTE=0 lo apaga.
+  if (envSwitchOn('PA_TAREAS_AGENTE')) {
+    const ownerScope = (): string | undefined =>
+      ownerDmFollowupKey()?.split(':').slice(0, 3).join(':');
+    const tareasAgente = new TareasAgente({
+      board: new TaskBoard(join(paths.state, 'tareas.json')),
+      scope: ownerScope,
+      run: (prompt, scope, task) =>
+        runRoutineTask(prompt, {
+          scope,
+          routine: {
+            id: `tarea-agente-${task.id}`,
+            scope,
+            name: `tarea-agente-${task.id}`,
+            kind: 'schedule',
+            params: null,
+            steps: null,
+            prompt,
+            schedule: null,
+            enabled: true,
+            createdAt: task.createdAt,
+            updatedAt: task.updatedAt,
+            lastRunAt: null,
+          },
+        }),
+      send: (chatId, text) => sendToChat(chatId, text),
+      isBusy: (scope) => [...threads.values()].some((t) => t.chatKey === scope && t.active),
+      quiet: () => inQuietHours(Date.now(), ownerQuiet(), localTimeZone()),
+    });
+    void tareasAgente.recover().catch(() => null);
+    setInterval(() => void tareasAgente.tick().catch(() => null), 60_000).unref();
+  }
   // Perfil v2 por propietario: fuente del bloque <perfil> del prompt. Si está
   // vacío, buildContextNote cae al PERFIL.md legado (compatibilidad).
   const ownerProfile = new OwnerProfile(

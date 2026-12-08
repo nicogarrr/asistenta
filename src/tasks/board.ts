@@ -633,6 +633,11 @@ export class TaskBoard {
     }));
   }
 
+  /** `working` → `queued` otra vez (sin red, p. ej.); conserva la respuesta de Nico si la había. */
+  agentRequeue(id: number): BoardTask | undefined {
+    return this.#agentStep(id, 'working', 'queued', () => ({}));
+  }
+
   /** `working` → `failed` con el motivo. */
   agentFail(id: number, error: string): BoardTask | undefined {
     return this.#agentStep(id, 'working', 'failed', () => ({
@@ -657,7 +662,8 @@ export class TaskBoard {
     const task = data.tasks.find((t) => t.id === id);
     if (!task || task.agent?.phase !== from) return undefined;
     // Se conserva solo la respuesta pendiente al pasar a trabajar; el resto de campos se limpia.
-    const keep = to === 'working' && task.agent.answer ? { answer: task.agent.answer } : {};
+    const keepAnswer = to === 'working' || (from === 'working' && to === 'queued');
+    const keep = keepAnswer && task.agent.answer ? { answer: task.agent.answer } : {};
     task.agent = { phase: to, at: this.now().toISOString(), ...keep, ...extra() };
     task.updatedAt = this.now().toISOString();
     this.#write(data);

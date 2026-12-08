@@ -29,6 +29,8 @@ export const ENV_SWITCHES: ReadonlyArray<{ name: string; byDefault: boolean }> =
   { name: 'PA_MEMORY_CONSOLIDATE', byDefault: true },
   { name: 'PA_ROUTINE_CATCHUP', byDefault: true },
   { name: 'PA_AUTO_RETRY', byDefault: true },
+  // Tareas pasadas al agente (pull to agent): una por vez, solo del chat privado del dueño.
+  { name: 'PA_TAREAS_AGENTE', byDefault: true },
   // Active Memory: el extractor guarda también lo temporal, con fecha de caducidad.
   { name: 'PA_MEMORIA_CADUCA', byDefault: false },
   // Ahorro: lee el correo (solo lectura) cada 6 h para apuntar suscripciones y cargos repetidos.

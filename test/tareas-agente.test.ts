@@ -92,6 +92,30 @@ describe('tareas: pasar una tarea al agente desde el chat', () => {
   });
 });
 
+describe('«ver»: el estado del agente se recorta', () => {
+  it('una pregunta o un resultado de 400 caracteres sale cortado en la línea, no entero', async () => {
+    const { board, call } = setup();
+    await call({ action: 'apuntar', titulo: 'mirar vuelos', dia: 'lunes' });
+    await call({ action: 'apuntar', titulo: 'mirar hoteles', dia: 'lunes' });
+    const [a, b] = board.all();
+    const largo = 'z'.repeat(400);
+    board.toAgent(a?.id ?? 0);
+    board.agentClaim(a?.id ?? 0);
+    board.agentAsk(a?.id ?? 0, largo);
+    board.toAgent(b?.id ?? 0);
+    board.agentClaim(b?.id ?? 0);
+    board.agentDone(b?.id ?? 0, largo);
+    const lineas = (await call({ action: 'ver', dia: 'lunes' }))
+      .split('\n')
+      .filter((l) => l.includes('zzz'));
+    expect(lineas).toHaveLength(2);
+    for (const l of lineas) {
+      expect(l.length).toBeLessThan(400);
+      expect(l).toContain('…');
+    }
+  });
+});
+
 // El agente ejecuta solo más tarde: tras leer algo de fuera, pasar o contestar pide OK.
 const S = 'chat-1';
 const gcall = (args: Record<string, unknown>): ToolCall => ({
