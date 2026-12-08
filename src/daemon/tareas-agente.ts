@@ -159,3 +159,16 @@ export class TareasAgente {
     }
   }
 }
+
+/**
+ * Cada cuánto mira el ejecutor si hay una tarea en cola (ms). 60 s por defecto;
+ * PA_TAREAS_AGENTE_TICK_MS lo cambia (de 500 ms a 1 h) para probar el ejecutor real sin esperar.
+ * Un valor que no es un número entero positivo se ignora.
+ */
+export function tareasAgenteTickMs(env: NodeJS.ProcessEnv = process.env): number {
+  const raw = (env.PA_TAREAS_AGENTE_TICK_MS ?? '').trim();
+  if (!/^\d+$/.test(raw)) return 60_000;
+  const n = Number(raw);
+  if (!Number.isSafeInteger(n) || n <= 0) return 60_000;
+  return Math.min(3_600_000, Math.max(500, n));
+}

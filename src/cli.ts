@@ -235,7 +235,7 @@ import { RoutineResendQueue } from './daemon/routine-resend-queue.js';
 import { createRoutineTask } from './daemon/routine-task.js';
 import { RoutineStops, runStoppable } from './daemon/rutina-parar.js';
 import { createSpecialistAsk, denySpecialistAsksForChat } from './daemon/specialist-ask.js';
-import { TareasAgente } from './daemon/tareas-agente.js';
+import { TareasAgente, tareasAgenteTickMs } from './daemon/tareas-agente.js';
 import { ThreadOutputs, threadContext } from './daemon/thread-context.js';
 import { evictIdleThreads as evictThreads } from './daemon/thread-evict.js';
 import { TurnAck, TurnSetbacks } from './daemon/turn-ack.js';
@@ -4618,7 +4618,7 @@ async function serveCommand(control?: ControlStartup): Promise<number> {
       quiet: () => inQuietHours(Date.now(), ownerQuiet(), localTimeZone()),
     });
     void tareasAgente.recover().catch(() => null);
-    setInterval(() => void tareasAgente.tick().catch(() => null), 60_000).unref();
+    setInterval(() => void tareasAgente.tick().catch(() => null), tareasAgenteTickMs()).unref();
   }
   // Perfil v2 por propietario: fuente del bloque <perfil> del prompt. Si está
   // vacío, buildContextNote cae al PERFIL.md legado (compatibilidad).
