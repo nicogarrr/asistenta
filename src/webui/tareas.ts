@@ -5,6 +5,7 @@ import {
   STATUS_LABEL,
   type TaskBoard,
 } from '../tasks/board.js';
+import { sliceSafe } from '../text.js';
 import { panelScopeVisible } from './next-up.js';
 
 export interface PanelTarea {
@@ -29,7 +30,7 @@ export interface PanelTareas {
 
 const linea = (text: string | undefined, max = 120): string => {
   const one = (text ?? '').replace(/[\r\n\u2028\u2029\u0085]+/g, ' ').trim();
-  return one.length > max ? `${one.slice(0, max)}…` : one;
+  return one.length > max ? `${sliceSafe(one, max)}…` : one;
 };
 
 function agenteFila(t: BoardTask): { agenteFase?: string; agente?: string } {

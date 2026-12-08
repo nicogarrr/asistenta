@@ -14,6 +14,7 @@ import {
   type TaskBoard,
   type TaskRepeat,
 } from '../tasks/board.js';
+import { sliceSafe } from '../text.js';
 
 const Params = lazySchema(() =>
   Type.Object({
@@ -78,7 +79,7 @@ export interface TasksToolDeps {
 }
 
 const short = (text: string | undefined, max = 300): string =>
-  (text ?? '').length > max ? `${(text ?? '').slice(0, max)}…` : (text ?? '');
+  (text ?? '').length > max ? `${sliceSafe(text ?? '', max)}…` : (text ?? '');
 
 /** Lo que el agente lleva de una tarea que se le pasó, para la línea de «ver». */
 function agentTag(t: BoardTask): string {
