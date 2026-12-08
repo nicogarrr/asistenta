@@ -72,6 +72,13 @@ export interface DailyBriefingDeps {
   dates?: () => BriefingInput['dates'] | Promise<BriefingInput['dates']>;
   /** Titulares de la noche sobre sus temas (noticias-temas.ts); no bastan para mandar el resumen. */
   temas?: () => BriefingInput['temas'] | Promise<BriefingInput['temas']>;
+  /**
+   * [F4 cierre mensual] El cierre del mes (src/cierre-mensual.ts) decide solo si
+   * toca (día 1, una vez al mes) y nunca lanza. F2 (presupuesto) y F5 (puente
+   * GerarAI) también enganchan en el temporizador de abajo: cada uno con su
+   * propio campo y su propio bloque marcado, sin reestructurar este fichero.
+   */
+  cierreMensual?: () => Promise<void>;
   sourceTimeoutMs?: number;
   warn?: (msg: string, meta?: Record<string, unknown>) => void;
 }
@@ -327,6 +334,13 @@ export function startDailyBriefingTimer(
     runDailyBriefingIfDue(deps).catch((err: unknown) => {
       deps.warn?.('briefing: comprobación falló', { err: String(err) });
     });
+    // [F4 cierre mensual] Una sola llamada: el cierre decide solo si toca y no
+    // toca el ritmo del resumen diario (ni su lastSent ni su «vacío no se manda»).
+    if (deps.cierreMensual) {
+      deps.cierreMensual().catch((err: unknown) => {
+        deps.warn?.('cierre mensual: comprobación falló', { err: String(err) });
+      });
+    }
   }, everyMs);
   timer.unref?.();
   return () => clearInterval(timer);

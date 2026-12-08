@@ -2,6 +2,7 @@
 // captures process.env at evaluation time (paths.ts, log.ts). See envfile.ts.
 
 import { createCalendarTriggerTick, startCalendarTriggers } from './calendar-trigger.js';
+import { CIERRE_MENSUAL_SCOPE, leerCobrosCierre, runCierreMensualIfDue } from './cierre-mensual.js';
 import {
   BOOKS_USAGE,
   OPENGYM_PAIR_USAGE,
@@ -6612,6 +6613,25 @@ async function serveCommand(control?: ControlStartup): Promise<number> {
     },
     lastSent: () => weeklyState.lastSent('briefing'),
     markSent: (at) => weeklyState.markSent('briefing', at),
+    // [F4 cierre mensual] Una sola llamada, en el temporizador del resumen diario:
+    // el día 1 (o al arrancar, si el PC estaba apagado) manda al DM del dueño el
+    // cierre del mes anterior, con lo que el Ojo ya apuntó en vigilante_charges.
+    // Mismo permiso que el resumen (PA_BRIEFING=1); una vez al mes, sin duplicados.
+    cierreMensual: () =>
+      runCierreMensualIfDue({
+        enabled: () => envOn(process.env.PA_BRIEFING),
+        now: () => new Date(),
+        lastSent: () => weeklyState.lastSent(CIERRE_MENSUAL_SCOPE),
+        markSent: (at) => weeklyState.markSent(CIERRE_MENSUAL_SCOPE, at),
+        owner: briefingOwner,
+        send: (chatId, text) =>
+          telegram
+            .send({ channel: 'telegram', account: telegram.account, chatId, text })
+            .then(() => true),
+        leerCobros: () => leerCobrosCierre(memoryDb, Date.now()),
+        timeZone: () => localTimeZone(),
+        warn: (msg, meta) => log.warn(msg, meta),
+      }).then(() => undefined),
     owner: briefingOwner,
     send: (chatId, text, buttons) =>
       telegram
