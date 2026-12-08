@@ -26,8 +26,14 @@ const Params = lazySchema(() =>
         Type.Literal('borrar'),
         Type.Literal('renombrar'),
         Type.Literal('repetir'),
+        Type.Literal('al_agente'),
+        Type.Literal('responder_agente'),
+        Type.Literal('quitar_agente'),
       ],
-      { description: 'apuntar | ver | marcar | mover | borrar | renombrar | repetir' },
+      {
+        description:
+          'apuntar | ver | marcar | mover | borrar | renombrar | repetir | al_agente | responder_agente | quitar_agente',
+      },
     ),
     titulo: Type.Optional(
       Type.String({ description: 'apuntar/renombrar: what to do, short («llamar al banco»).' }),
@@ -52,6 +58,11 @@ const Params = lazySchema(() =>
       }),
     ),
     estado: Type.Optional(Type.String({ description: 'marcar: pendiente | en curso | hecho.' })),
+    respuesta: Type.Optional(
+      Type.String({
+        description: 'responder_agente: what the owner answers to the agent question.',
+      }),
+    ),
     repetir: Type.Optional(
       Type.String({
         description:
@@ -66,8 +77,22 @@ export interface TasksToolDeps {
   scopeOf: () => string;
 }
 
+const short = (text: string | undefined, max = 300): string =>
+  (text ?? '').length > max ? `${(text ?? '').slice(0, max)}…` : (text ?? '');
+
+/** Lo que el agente lleva de una tarea que se le pasó, para la línea de «ver». */
+function agentTag(t: BoardTask): string {
+  const a = t.agent;
+  if (!a) return '';
+  if (a.phase === 'queued') return ', para el agente';
+  if (a.phase === 'working') return ', el agente trabaja en ello';
+  if (a.phase === 'needs_help') return `, el agente te pregunta: ${short(a.question)}`;
+  if (a.phase === 'done') return `, resultado del agente: ${short(a.result)}`;
+  return `, el agente no pudo: ${short(a.error)}`;
+}
+
 const line = (t: BoardTask): string =>
-  `${t.status === 'hecho' ? '✓ ' : ''}${t.title}${t.time ? ` (${t.time})` : ''}${t.repeat ? ` (${REPEAT_LABEL[t.repeat]})` : ''}${t.status === 'en_curso' ? ', en curso' : ''} [${t.id}]`;
+  `${t.status === 'hecho' ? '✓ ' : ''}${t.title}${t.time ? ` (${t.time})` : ''}${t.repeat ? ` (${REPEAT_LABEL[t.repeat]})` : ''}${t.status === 'en_curso' ? ', en curso' : ''}${agentTag(t)} [${t.id}]`;
 
 /** «¿Qué tengo hoy?»: solo ese día (y lo atrasado, si es hoy). */
 export function dayText(board: TaskBoard, scope: string | undefined, day: string): string {
@@ -146,6 +171,8 @@ export function createTasksTool(deps: TasksToolDeps): AgentTool<ReturnType<typeo
       'tarea «lo atrasado» moves every overdue open task). renombrar: tarea + titulo.',
       'repetir: tarea + repetir (also on apuntar, e.g. «todos los lunes sacar la basura»; «no» stops it).',
       'borrar: only when the owner explicitly asks.',
+      'al_agente: tarea (hands it to the background agent: it only reads, searches and drafts; anything that writes outside or spends still asks the owner).',
+      'responder_agente: tarea + respuesta, when the agent asked something. quitar_agente: tarea.',
       'If he answers a «¿Cuál?» with «la segunda» or «la del viernes», pass his words as tarea.',
       'A task with a time does NOT remind by itself: offer a reminder and use the reminder tool if he says yes.',
       'For planning an event, apuntar one task per step, then ask him only what is really missing.',
@@ -168,6 +195,7 @@ type Args = {
   tarea?: string;
   estado?: string;
   repetir?: string;
+  respuesta?: string;
 };
 
 /**
@@ -418,7 +446,33 @@ function run(deps: TasksToolDeps, args: Args): string {
       board.remove(t.id);
       return `Borrada: ${t.title}.`;
     }
+    case 'al_agente': {
+      const t = pick(deps, args.tarea, true);
+      if (typeof t === 'string') return t;
+      if (t.status === 'hecho') return `Esa ya está hecha: ${t.title}. No se la paso al agente.`;
+      if (t.agent?.phase === 'queued' || t.agent?.phase === 'working')
+        return `Ya la tiene el agente: ${t.title}.`;
+      board.toAgent(t.id);
+      return `Se la paso al agente: ${t.title}. Solo mira, busca y redacta; si hace falta escribir fuera o gastar, te pregunta.`;
+    }
+    case 'responder_agente': {
+      const t = pick(deps, args.tarea, true);
+      if (typeof t === 'string') return t;
+      if (t.agent?.phase !== 'needs_help')
+        return `El agente no te ha preguntado nada sobre: ${t.title}.`;
+      const answer = args.respuesta?.trim();
+      if (!answer) return '¿Qué le contesto?';
+      board.agentAnswer(t.id, answer);
+      return `Anotada tu respuesta; el agente sigue con: ${t.title}.`;
+    }
+    case 'quitar_agente': {
+      const t = pick(deps, args.tarea, true);
+      if (typeof t === 'string') return t;
+      if (!t.agent) return `No estaba con el agente: ${t.title}.`;
+      board.agentCancel(t.id);
+      return `Quitada del agente: ${t.title}.`;
+    }
     default:
-      return 'Acción desconocida: apuntar, ver, marcar, mover, renombrar, repetir o borrar.';
+      return 'Acción desconocida: apuntar, ver, marcar, mover, renombrar, repetir, borrar, al_agente, responder_agente o quitar_agente.';
   }
 }

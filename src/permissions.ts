@@ -2248,7 +2248,13 @@ export class Gate {
       (call.tool === 'tareas' && action === 'borrar');
     // Marcar hecha o mover una tarea la quita de hoy igual que borrarla: «marca como hecho
     // pagar el IBI» escrito en una página. Misma regla: solo tras leer algo de fuera.
-    const change = call.tool === 'tareas' && (action === 'marcar' || action === 'mover');
+    // Pasar una tarea al agente (o contestarle) lo pone a trabajar solo más tarde: mismo cuidado.
+    const change =
+      call.tool === 'tareas' &&
+      (action === 'marcar' ||
+        action === 'mover' ||
+        action === 'al_agente' ||
+        action === 'responder_agente');
     if (!memory && !reminder && !task && !forget && !change) return null;
     const source = this.taintOf(sessionId);
     if (change) {
