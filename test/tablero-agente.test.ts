@@ -179,4 +179,20 @@ describe('tablero: tareas para el agente (estado aparte, el estado de la tarea n
     board.toAgent(a.id);
     expect(board.nextForAgent()?.id).toBe(a.id);
   });
+
+  it('cada texto del agente (question, answer, result, error) se recorta a 2000', () => {
+    const { board } = montar();
+    const largo = 'y'.repeat(5000);
+    const t = nueva(board);
+    board.toAgent(t.id);
+    board.agentClaim(t.id);
+    expect(board.agentAsk(t.id, largo)?.agent?.question?.length).toBeLessThanOrEqual(2000);
+    expect(board.agentAnswer(t.id, largo)?.agent?.answer?.length).toBeLessThanOrEqual(2000);
+    board.agentClaim(t.id);
+    expect(board.agentDone(t.id, largo)?.agent?.result?.length).toBeLessThanOrEqual(2000);
+    const u = nueva(board, 'otra');
+    board.toAgent(u.id);
+    board.agentClaim(u.id);
+    expect(board.agentFail(u.id, largo)?.agent?.error?.length).toBeLessThanOrEqual(2000);
+  });
 });
