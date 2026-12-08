@@ -250,7 +250,7 @@ describe('panel: actividad del agente (solo lectura)', () => {
     // El panel real no se arranca sin Telegram: se comprueba el cableado en el fuente.
     const cli = readFileSync(join(import.meta.dirname, '..', 'src/cli.ts'), 'utf8');
     expect(cli).toMatch(
-      /actividad: \(q\) => panelActividad\(undefined, \{ \.\.\.q, acciones: actions\.recent\(2000\) \}\)/,
+      /actividad: \(q\) =>\s+panelActividadAsync\(undefined, \{ \.\.\.q, acciones: actions\.recent\(2000\) \}\)/,
     );
   });
 });
