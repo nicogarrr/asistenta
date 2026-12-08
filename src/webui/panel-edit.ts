@@ -1,6 +1,7 @@
 import type { Routine } from '../db.js';
 import { isGoalRoutine } from '../goals/runner.js';
 import { type Goal, type GoalStore, splitGoalScope } from '../goals/store.js';
+import { isOwnerPrivateScope } from '../owner-scope.js';
 import { localDay, type TaskBoard } from '../tasks/board.js';
 import { isReminder } from '../tools/reminder.js';
 import { panelScopeVisible } from './next-up.js';
@@ -82,7 +83,7 @@ export async function editarMetaPanel(
   if (!idMetaValido(id)) return fallo(400, 'Falta el id de la meta.');
   const goal = deps.store.read(id);
   if (!goal) return fallo(404, NO_EXISTE_META);
-  if (splitGoalScope(goal.scope).chatKey !== `telegram:dm:${String(deps.ownerId)}`) {
+  if (!isOwnerPrivateScope(splitGoalScope(goal.scope).chatKey, deps.ownerId)) {
     return fallo(404, NO_EXISTE_META);
   }
   if (accion === 'cancelar' && opts?.confirmado !== true) {

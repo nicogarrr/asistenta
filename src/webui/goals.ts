@@ -1,4 +1,5 @@
 import { type GoalStore, splitGoalScope } from '../goals/store.js';
+import { isOwnerPrivateScope } from '../owner-scope.js';
 
 /** The panel belongs to the configured owner, not every conversation in the DB. */
 export function ownerGoals(
@@ -8,10 +9,9 @@ export function ownerGoals(
   if (ownerId == null || !/^\d+$/.test(String(ownerId))) {
     throw new Error('Propietario del panel no configurado');
   }
-  const ownerChat = `telegram:dm:${ownerId}`;
   return store
     .list()
-    .filter((goal) => splitGoalScope(goal.scope).chatKey === ownerChat)
+    .filter((goal) => isOwnerPrivateScope(splitGoalScope(goal.scope).chatKey, ownerId))
     .map((goal) => {
       const { thread } = splitGoalScope(goal.scope);
       return {

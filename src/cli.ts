@@ -375,7 +375,7 @@ import {
   type MemoryStore,
   memoryScopesFor,
   panelMemoryEntries,
-  panelMemoryScopeDefault,
+  panelMemoryReadScopes,
 } from './memory.js';
 import { browserTransport, buscarProductos } from './mercadona/api.js';
 import {
@@ -2824,13 +2824,13 @@ async function serveCommand(control?: ControlStartup): Promise<number> {
           memoryForget: (id: string, scope?: string) =>
             olvidarRecuerdoPanel(
               memory,
-              memoryScopesFor(scope?.trim() || panelMemoryScopeDefault(vigilanteOwnerId)).read,
+              panelMemoryReadScopes(memory, scope, vigilanteOwnerId),
               id,
             ),
           memoryEdit: (id: string, text: string, scope?: string) =>
             corregirRecuerdoPanel(
               memory,
-              memoryScopesFor(scope?.trim() || panelMemoryScopeDefault(vigilanteOwnerId)).read,
+              panelMemoryReadScopes(memory, scope, vigilanteOwnerId),
               id,
               text,
             ),

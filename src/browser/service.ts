@@ -6,6 +6,7 @@ import type { BrowserContext, Frame, Locator, Page } from 'playwright';
 import { modoAhorro } from '../ahorro.js';
 import { uniqueTmpPath } from '../fs-tmp.js';
 import { log } from '../log.js';
+import { isOwnerPrivateScope } from '../owner-scope.js';
 import { paths } from '../paths.js';
 import { foldAccents, sliceSafe, urlHostname } from '../text.js';
 import { isFetchableResolved, isPublicIp } from '../tools/fetch.js';
@@ -560,14 +561,14 @@ export function sharedProfileDir(key: string, base = paths.browser): string {
 
 /**
  * Clave del perfil compartido del dueño, solo para sus hilos del DM de Telegram
- * (`telegram:dm:<id>#<hilo>`); undefined para cualquier otro ámbito o sin dueño.
+ * (`telegram:dm:<id>#<hilo>` o la clave real `telegram:<cuenta>:<id>#<hilo>`); undefined para cualquier otro ámbito o sin dueño.
  */
 export function ownerBrowserProfileKey(
   scope: string,
   ownerUserId: number | null | undefined,
 ): string | undefined {
   if (ownerUserId === null || ownerUserId === undefined) return undefined;
-  return scope.startsWith(`telegram:dm:${String(ownerUserId)}#`) ? 'dueno' : undefined;
+  return scope.includes('#') && isOwnerPrivateScope(scope, ownerUserId) ? 'dueno' : undefined;
 }
 
 /** Quién tiene abierto cada perfil compartido, entre todos los servicios del proceso. */

@@ -41,6 +41,7 @@ import {
   normalizarTema,
   TEMA_GENERAL,
 } from './memory/temas.js';
+import { isOwnerPrivateScope } from './owner-scope.js';
 import { paths } from './paths.js';
 import { foldAccents } from './text.js';
 
@@ -608,9 +609,27 @@ export function panelMemoryEntries(
   scope: string | undefined,
   ownerId: string | number | undefined,
 ): MemoryEntry[] {
+  return memory.allIn(panelMemoryReadScopes(memory, scope, ownerId));
+}
+
+/**
+ * Ámbitos que lee el panel. Con uno elegido, como /memoria. Sin elegir: el privado del dueño
+ * con la forma antigua (`telegram:dm:<id>#main`) MÁS el chat principal con la clave real
+ * (`telegram:<cuenta>:<id>#main`, donde escribe Telegram hoy) si hay recuerdos guardados ahí.
+ */
+export function panelMemoryReadScopes(
+  memory: Pick<MemoryStore, 'scopes'>,
+  scope: string | undefined,
+  ownerId: string | number | undefined | null,
+): string[] {
   const chosen = scope?.trim();
+  if (chosen) return [...memoryScopesFor(chosen).read];
   const fallback = panelMemoryScopeDefault(ownerId);
-  return memory.allIn(memoryScopesFor(chosen ? chosen : fallback).read);
+  if (ownerId === undefined || ownerId === null) return [fallback];
+  const reales = memory
+    .scopes()
+    .filter((s) => s.endsWith('#main') && s !== fallback && isOwnerPrivateScope(s, ownerId));
+  return [fallback, ...reales];
 }
 
 export interface MemoryStoreOptions {
