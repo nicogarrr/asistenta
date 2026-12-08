@@ -107,6 +107,7 @@ function montar(respuesta: unknown) {
     'pintarCarga',
     'finCarga',
     'pintarError',
+    'botonPanel',
     `${html.slice(d, e)}\n${html.slice(a, b)}\nreturn cargarRutinas;`,
   )(
     document,
@@ -116,6 +117,7 @@ function montar(respuesta: unknown) {
     () => {},
     () => {},
     () => {},
+    (t: string) => nodo('button', 'mini', t),
   );
   return { cargar, contenedor, h2, fuera };
 }
