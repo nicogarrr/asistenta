@@ -26,3 +26,10 @@ scale.ps1
 script/
 .bench-models/
 test-output/
+
+# Secretos y estado local del agente: nunca deben entrar en git.
+# secrets.json (PA_SECRETS_FILE), vault.enc y agent.db viven en el
+# directorio de estado y contienen claves o sesiones.
+secrets.json
+vault.enc
+agent.db
