@@ -39,6 +39,8 @@ export interface AgentState {
   question?: string;
   /** Respuesta del dueño, para la siguiente vuelta (`queued` tras una pregunta). */
   answer?: string;
+  /** Día en que el resumen de la mañana ya dijo el resultado o el fallo (se dice una sola vez). */
+  briefedDay?: string;
   /** Lo que sacó el agente (`done`). */
   result?: string;
   /** Por qué falló (`failed`). */
@@ -569,6 +571,20 @@ export class TaskBoard {
     });
   }
 
+  /** Apunta que el resumen de hoy ya dio el resultado o el fallo del agente de estas tareas. */
+  noteAgentBriefed(ids: readonly number[], day = this.today()): void {
+    if (ids.length === 0) return;
+    const data = this.#read();
+    let changed = false;
+    for (const t of data.tasks) {
+      if (ids.includes(t.id) && t.agent && !t.agent.briefedDay) {
+        t.agent.briefedDay = day;
+        changed = true;
+      }
+    }
+    if (changed) this.#write(data);
+  }
+
   /** Apunta que hoy se avisó de estas tareas atrasadas; las ya apuntadas no cambian. */
   noteLate(ids: readonly number[], day = this.today()): void {
     if (ids.length === 0) return;
@@ -695,24 +711,63 @@ export class TaskBoard {
  * Una tarea atrasada sale el primer día que se ve atrasada (y ese mismo día si el resumen
  * se repite), no cada mañana: sigue en el tablero y en el panel, pero no se insiste.
  */
+export interface BriefingTask {
+  title: string;
+  time?: string;
+  late?: boolean;
+  agent?: { phase: 'needs_help' | 'done' | 'failed'; text: string };
+}
+
 export function briefingTasks(
-  board: Pick<TaskBoard, 'all' | 'today' | 'noteLate'>,
+  board: Pick<TaskBoard, 'all' | 'today' | 'noteLate' | 'noteAgentBriefed'>,
   scope: string,
   max = 8,
-): Array<{ title: string; time?: string; late?: boolean }> {
+): BriefingTask[] {
   const today = board.today();
-  const picked = board
-    .all(scope)
-    .filter((t) => t.status !== 'hecho' && t.day <= today)
-    .filter((t) => t.day === today || !t.lateNoticeDay || t.lateNoticeDay === today)
+  const all = board.all(scope);
+  // Lo del agente que Nico debe ver: la pregunta sale cada mañana (le bloquea); el resultado o
+  // el fallo, una vez (el mismo día se repite, como lo atrasado).
+  type AgentItem = { t: BoardTask; phase: 'needs_help' | 'done' | 'failed'; text: string };
+  const agentItems = all.flatMap((t): AgentItem[] => {
+    const a = t.agent;
+    if (!a || t.status === 'hecho') return [];
+    if (a.phase === 'needs_help') return [{ t, phase: a.phase, text: a.question ?? '' }];
+    if (a.phase === 'done' || a.phase === 'failed') {
+      if (a.briefedDay && a.briefedDay !== today) return [];
+      return [{ t, phase: a.phase, text: (a.phase === 'done' ? a.result : a.error) ?? '' }];
+    }
+    return [];
+  });
+  const agentIds = new Set(agentItems.map((x) => x.t.id));
+  const picked = all
+    .filter((t) => t.status !== 'hecho' && t.day <= today && !agentIds.has(t.id))
+    .filter((t) => t.day === today || !t.lateNoticeDay || t.lateNoticeDay === today);
+  const items: Array<BriefingTask & { id: number; day: string }> = [
+    ...picked.map((t) => ({
+      title: t.title,
+      ...(t.day === today && t.time ? { time: t.time } : {}),
+      ...(t.day < today ? { late: true } : {}),
+      id: t.id,
+      day: t.day,
+    })),
+    ...agentItems.map((x) => ({
+      title: x.t.title,
+      ...(x.t.day === today && x.t.time ? { time: x.t.time } : {}),
+      ...(x.t.day < today ? { late: true } : {}),
+      agent: { phase: x.phase, text: x.text },
+      id: x.t.id,
+      day: x.t.day,
+    })),
+  ]
+    .sort((a, b) => a.day.localeCompare(b.day) || a.id - b.id)
     .slice(0, max);
   board.noteLate(
-    picked.filter((t) => t.day < today).map((t) => t.id),
+    items.filter((i) => !i.agent && i.day < today).map((i) => i.id),
     today,
   );
-  return picked.map((t) => ({
-    title: t.title,
-    ...(t.day === today && t.time ? { time: t.time } : {}),
-    ...(t.day < today ? { late: true } : {}),
-  }));
+  board.noteAgentBriefed(
+    items.filter((i) => i.agent && i.agent.phase !== 'needs_help').map((i) => i.id),
+    today,
+  );
+  return items.map(({ id: _id, day: _day, ...rest }) => rest);
 }

@@ -30,7 +30,13 @@ export interface BriefingInput {
   /** Festivo o puente de los próximos 7 días, en una línea; solo con agenda (calendario). */
   festivo?: string | null;
   /** Tareas del tablero para hoy sin hacer, y las atrasadas. */
-  tasks?: Array<{ title: string; time?: string; late?: boolean }>;
+  tasks?: Array<{
+    title: string;
+    time?: string;
+    late?: boolean;
+    /** Lo que el agente tiene para Nico en esa tarea (pregunta, resultado o fallo). */
+    agent?: { phase: 'needs_help' | 'done' | 'failed'; text: string };
+  }>;
   /** Paquetes en camino, ya redactados («SEUR (123): en reparto»). */
   deliveries?: Array<{ text: string; notable?: boolean }>;
   /** Una línea ya redactada con el tiempo de hoy («Madrid: 12–21 °C, despejado»). */
@@ -64,10 +70,24 @@ function dayLabel(today: Date): string {
   return `${WEEKDAYS_ES[w.weekday] ?? 'día'} ${pad(w.day)}/${pad(w.month)}`;
 }
 
-function taskLine(item: { title: string; time?: string; late?: boolean }): string | null {
+const AGENT_LABEL = {
+  needs_help: 'el agente te pregunta',
+  done: 'el agente terminó',
+  failed: 'el agente no pudo',
+} as const;
+
+function taskLine(item: {
+  title: string;
+  time?: string;
+  late?: boolean;
+  agent?: { phase: 'needs_help' | 'done' | 'failed'; text: string };
+}): string | null {
   const title = oneLine(item.title, 160);
   if (!title) return null;
-  return `${item.time ? `${item.time} ` : ''}${title}${item.late ? ' (atrasada)' : ''}`;
+  const agent = item.agent
+    ? ` · ${AGENT_LABEL[item.agent.phase]}: ${oneLine(item.agent.text, 140)}`
+    : '';
+  return `${item.time ? `${item.time} ` : ''}${title}${item.late ? ' (atrasada)' : ''}${agent}`;
 }
 
 function agendaLine(item: { title: string; when: string }): string | null {
