@@ -35,6 +35,7 @@ while IFS= read -r line; do
   done
   sleep 2
 done < $INBOX
+sleep ${PA_QA_TAIL:-0}
 pkill -TERM -P $DPID 2>/dev/null; kill -TERM $DPID 2>/dev/null; sleep 5; pkill -KILL -P $DPID 2>/dev/null
 kill $LLM 2>/dev/null
 echo RUN_DONE
