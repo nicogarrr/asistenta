@@ -23,13 +23,19 @@ export interface PanelNextUp {
 
 /**
  * Ámbitos que el panel (solo del dueño) puede enseñar: su chat privado de Telegram
- * (cualquier hilo) y lo local. Nunca grupos ni el privado de otra persona.
+ * (cualquier hilo; con la forma antigua `telegram:dm:<id>` o la clave real
+ * `telegram:<cuenta>:<id>`) y lo local. Nunca grupos ni el privado de otra persona.
  */
 export function panelScopeVisible(scope: string, ownerId?: string | number | null): boolean {
   if (scope === 'local' || scope === '') return true;
   if (ownerId === undefined || ownerId === null || String(ownerId) === '') return false;
   const base = `telegram:dm:${String(ownerId)}`;
-  return scope === base || scope.startsWith(`${base}#`);
+  if (scope === base || scope.startsWith(`${base}#`)) return true;
+  // El chatKey real: `telegram:<cuenta>:<chat>[:<hilo>][#<nombre>]`. Es suyo solo si el chat ES
+  // el del dueño (un grupo tiene id negativo; un prefijo como 420 frente a 42 no casa; la forma
+  // antigua `telegram:group:<id>` nunca es un privado).
+  const real = /^telegram:(?!group:)[^:#]+:(\d+)(?::\d+)?(?:#.*)?$/.exec(scope);
+  return real?.[1] === String(ownerId);
 }
 
 function cuando(next: Date, now: Date): string {
