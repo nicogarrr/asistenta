@@ -2612,11 +2612,16 @@ ${renderMiniAppScript()}
         var texto = t.dia + (t.hora ? ' ' + t.hora : '') + ' · ' + t.titulo + (t.repite ? ' (' + t.repite + ')' : '');
         var fila = nodo('li', 'texto', texto + ' ');
         fila.appendChild(insignia('', t.estado));
+        if (t.agente) fila.appendChild(nodo('span', 'muted', ' · ' + t.agente));
         if (typeof t.id === 'number' && t.estado !== 'hecho') {
           fila.appendChild(document.createTextNode(' '));
           fila.appendChild(botonPanel('Hecho', '/api/tareas/' + t.id + '/completar', {}, cargarTareas));
           fila.appendChild(document.createTextNode(' '));
           fila.appendChild(botonPanel('Posponer', '/api/tareas/' + t.id + '/posponer', {}, cargarTareas));
+          if (!t.agenteFase || t.agenteFase === 'done' || t.agenteFase === 'failed') {
+            fila.appendChild(document.createTextNode(' '));
+            fila.appendChild(botonPanel('Al agente', '/api/tareas/' + t.id + '/agente', {}, cargarTareas));
+          }
         }
         return fila;
       }

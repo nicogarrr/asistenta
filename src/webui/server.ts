@@ -79,10 +79,10 @@ export interface WebUiDeps {
     accion: 'pausar' | 'reanudar' | 'cancelar' | 'avance',
     opts?: { paso?: number; confirmado?: boolean },
   ): PanelEditResultado | Promise<PanelEditResultado>;
-  /** `POST /api/tareas/:id/completar|posponer`: el mismo tablero que el chat. Si falta, 503. */
+  /** `POST /api/tareas/:id/completar|posponer|agente`: el mismo tablero que el chat. Si falta, 503. */
   taskPanel?(
     id: number,
-    accion: 'completar' | 'posponer',
+    accion: 'completar' | 'posponer' | 'agente',
   ): PanelEditResultado | Promise<PanelEditResultado>;
   /** `POST /api/routines/pausar|reanudar` con `{ nombre }`: la misma fila de rutinas. Si falta, 503. */
   routinePanel?(
@@ -355,6 +355,7 @@ type ApiRoute =
   | { method: 'POST'; kind: 'goalAvance'; id: string }
   | { method: 'POST'; kind: 'tareaCompletar'; id: number }
   | { method: 'POST'; kind: 'tareaPosponer'; id: number }
+  | { method: 'POST'; kind: 'tareaAgente'; id: number }
   | { method: 'POST'; kind: 'rutinaPausar' }
   | { method: 'POST'; kind: 'rutinaReanudar' };
 
@@ -561,11 +562,16 @@ function matchApiRoute(pathname: string): ApiRoute | null {
             : 'goalAvance';
     return { method: 'POST', kind, id };
   }
-  const tarea = /^\/api\/tareas\/(\d+)\/(completar|posponer)$/.exec(pathname);
+  const tarea = /^\/api\/tareas\/(\d+)\/(completar|posponer|agente)$/.exec(pathname);
   if (tarea?.[1] && tarea[2]) {
     return {
       method: 'POST',
-      kind: tarea[2] === 'completar' ? 'tareaCompletar' : 'tareaPosponer',
+      kind:
+        tarea[2] === 'completar'
+          ? 'tareaCompletar'
+          : tarea[2] === 'agente'
+            ? 'tareaAgente'
+            : 'tareaPosponer',
       id: Number(tarea[1]),
     };
   }
@@ -978,8 +984,14 @@ async function respondApi(
         break;
       }
       case 'tareaCompletar':
-      case 'tareaPosponer': {
-        const accion = route.kind === 'tareaCompletar' ? 'completar' : 'posponer';
+      case 'tareaPosponer':
+      case 'tareaAgente': {
+        const accion =
+          route.kind === 'tareaCompletar'
+            ? 'completar'
+            : route.kind === 'tareaAgente'
+              ? 'agente'
+              : 'posponer';
         const taskPanel = deps.taskPanel;
         payload = await aplicarEdicionPanel(
           deps,

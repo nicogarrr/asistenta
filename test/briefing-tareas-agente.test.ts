@@ -103,4 +103,19 @@ describe('resumen de la mañana: lo que el agente tiene para Nico', () => {
     expect(text).toContain('mirar hoteles · el agente terminó: Hay uno');
     expect(text).toContain('mirar trenes · el agente no pudo: sin red');
   });
+
+  it('el texto del agente se recorta a 140 caracteres en la línea (ni 139 ni 141)', () => {
+    const text = buildBriefing({
+      greeting: 'Buenos días',
+      today: ahora,
+      routines: [],
+      followups: [],
+      reminders: [],
+      agenda: [],
+      tasks: [{ title: 'mirar vuelos', agent: { phase: 'done', text: 'x'.repeat(200) } }],
+    });
+    const linea = text.split('\n').find((l) => l.includes('mirar vuelos')) ?? '';
+    expect(linea).toContain(`el agente terminó: ${'x'.repeat(140)}`);
+    expect(linea).not.toContain('x'.repeat(141));
+  });
 });

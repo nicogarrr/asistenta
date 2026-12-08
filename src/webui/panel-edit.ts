@@ -121,10 +121,10 @@ export async function editarMetaPanel(
   return ok(r.text);
 }
 
-export type TareaPanelAccion = 'completar' | 'posponer';
+export type TareaPanelAccion = 'completar' | 'posponer' | 'agente';
 
 export interface TareaPanelDeps {
-  board: Pick<TaskBoard, 'all' | 'setStatus' | 'move' | 'today'>;
+  board: Pick<TaskBoard, 'all' | 'setStatus' | 'move' | 'today' | 'toAgent'>;
   ownerId?: string | number | null;
   /** Hoy (AAAA-MM-DD); por defecto, el día del tablero. Solo para tests. */
   hoy?: () => string;
@@ -140,7 +140,8 @@ function diaSiguiente(day: string): string {
 
 /**
  * Completar una tarea del dueño (si se repite, se apunta la siguiente, como en
- * el chat) o posponerla a mañana.
+ * el chat), posponerla a mañana o pasársela al agente (queda en cola; la ejecuta el
+ * ejecutor con el gate de siempre).
  */
 export function editarTareaPanel(
   deps: TareaPanelDeps,
@@ -156,6 +157,16 @@ export function editarTareaPanel(
   const tarea = deps.board.all().find((t) => t.id === n);
   if (!tarea || !panelScopeVisible(tarea.scope, deps.ownerId)) {
     return fallo(404, NO_EXISTE_TAREA);
+  }
+  if (accion === 'agente') {
+    if (tarea.status === 'hecho') {
+      return fallo(409, `«${tarea.title}» ya está hecha; no se la paso al agente.`);
+    }
+    if (tarea.agent?.phase === 'queued' || tarea.agent?.phase === 'working') {
+      return fallo(409, `«${tarea.title}» ya la tiene el agente.`);
+    }
+    if (!deps.board.toAgent(n)) return fallo(404, NO_EXISTE_TAREA);
+    return ok(`«${tarea.title}» pasada al agente.`);
   }
   if (accion === 'completar') {
     if (tarea.status === 'hecho') return fallo(409, `«${tarea.title}» ya está hecha.`);

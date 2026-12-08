@@ -16,11 +16,36 @@ export interface PanelTarea {
   estado: string;
   /** «cada semana», «cada día»… si la tarea se repite. */
   repite?: string;
+  /** Fase del agente si se le pasó la tarea (queued, working, needs_help, done, failed). */
+  agenteFase?: string;
+  /** Lo que se enseña de esa fase, en una línea. */
+  agente?: string;
 }
 
 export interface PanelTareas {
   tareas: PanelTarea[];
   atrasadas: PanelTarea[];
+}
+
+const linea = (text: string | undefined, max = 120): string => {
+  const one = (text ?? '').replace(/[\r\n\u2028\u2029\u0085]+/g, ' ').trim();
+  return one.length > max ? `${one.slice(0, max)}…` : one;
+};
+
+function agenteFila(t: BoardTask): { agenteFase?: string; agente?: string } {
+  const a = t.agent;
+  if (!a) return {};
+  const texto =
+    a.phase === 'queued'
+      ? 'en cola con el agente'
+      : a.phase === 'working'
+        ? 'el agente trabaja en ello'
+        : a.phase === 'needs_help'
+          ? `el agente te pregunta: ${linea(a.question)}`
+          : a.phase === 'done'
+            ? `el agente terminó: ${linea(a.result)}`
+            : `el agente no pudo: ${linea(a.error)}`;
+  return { agenteFase: a.phase, agente: texto };
 }
 
 const fila = (t: BoardTask): PanelTarea => ({
@@ -30,6 +55,7 @@ const fila = (t: BoardTask): PanelTarea => ({
   titulo: t.title,
   estado: STATUS_LABEL[t.status],
   ...(t.repeat && REPEAT_LABEL[t.repeat] ? { repite: REPEAT_LABEL[t.repeat] } : {}),
+  ...agenteFila(t),
 });
 
 /**
