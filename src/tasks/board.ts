@@ -22,6 +22,31 @@ export const REPEAT_LABEL: Record<TaskRepeat, string> = {
   mensual: 'cada mes',
 };
 
+/**
+ * Tarea «para el agente» (pull to agent): un estado APARTE del de la tarea (pendiente/hecho no
+ * cambian). `queued` espera, `working` la tiene el agente, `needs_help` espera una respuesta
+ * del dueño, `done` tiene resultado, `failed` tiene el motivo. Este módulo solo guarda el
+ * estado y sus transiciones; quien ejecuta es otro (nada se ejecuta desde aquí).
+ */
+export type AgentPhase = 'queued' | 'working' | 'needs_help' | 'done' | 'failed';
+const AGENT_PHASES: readonly AgentPhase[] = ['queued', 'working', 'needs_help', 'done', 'failed'];
+
+export interface AgentState {
+  phase: AgentPhase;
+  /** Cuándo entró en esta fase (ISO). */
+  at: string;
+  /** Pregunta pendiente del agente (`needs_help`). */
+  question?: string;
+  /** Respuesta del dueño, para la siguiente vuelta (`queued` tras una pregunta). */
+  answer?: string;
+  /** Lo que sacó el agente (`done`). */
+  result?: string;
+  /** Por qué falló (`failed`). */
+  error?: string;
+}
+
+const AGENT_TEXT_MAX = 2000;
+
 export interface BoardTask {
   id: number;
   /** Chat al que pertenece (la clave del hilo sin el «#hilo»). */
@@ -36,6 +61,8 @@ export interface BoardTask {
   status: TaskStatus;
   /** Día en que el resumen de la mañana avisó de que iba atrasada (se avisa una sola vez). */
   lateNoticeDay?: string;
+  /** Solo si la tarea se le ha pasado al agente. */
+  agent?: AgentState;
   createdAt: string;
   updatedAt: string;
 }
@@ -400,6 +427,17 @@ export class TaskBoard {
       // Una repetida sin hacer no se acumula atrasada: pasa a la próxima desde hoy.
       const today = this.today();
       for (const t of tasks) {
+        const ag = t.agent as unknown;
+        if (
+          ag !== undefined &&
+          !(
+            ag &&
+            typeof ag === 'object' &&
+            AGENT_PHASES.includes((ag as AgentState).phase) &&
+            typeof (ag as AgentState).at === 'string'
+          )
+        )
+          delete t.agent;
         if (!t.repeat || !REPEAT_LABEL[t.repeat] || t.status === 'hecho') continue;
         for (let i = 0; t.day < today && i < 400; i++) t.day = nextOccurrence(t.day, t.repeat);
         delete t.lateNoticeDay;
@@ -543,6 +581,87 @@ export class TaskBoard {
       }
     }
     if (changed) this.#write(data);
+  }
+
+  /** Pasa la tarea al agente (en cola). Una hecha o inexistente no; una ya en marcha se queda como está. */
+  toAgent(id: number): BoardTask | undefined {
+    const data = this.#read();
+    const t = data.tasks.find((x) => x.id === id);
+    if (!t || t.status === 'hecho') return undefined;
+    if (t.agent && (t.agent.phase === 'queued' || t.agent.phase === 'working')) return t;
+    return this.#update(id, (x) => {
+      x.agent = { phase: 'queued', at: this.now().toISOString() };
+    });
+  }
+
+  /** La tarea más antigua en cola (y no hecha), de ese chat si se da. No cambia nada: una por tick. */
+  nextForAgent(scope?: string): BoardTask | undefined {
+    const key = scope === undefined ? undefined : chatScope(scope);
+    return this.#read()
+      .tasks.filter(
+        (t) =>
+          t.agent?.phase === 'queued' &&
+          t.status !== 'hecho' &&
+          (key === undefined || t.scope === key),
+      )
+      .sort((a, b) => (a.agent?.at ?? '').localeCompare(b.agent?.at ?? '') || a.id - b.id)[0];
+  }
+
+  /** `queued` → `working`; si no estaba en cola, nada (así dos ticks no cogen la misma). */
+  agentClaim(id: number): BoardTask | undefined {
+    return this.#agentStep(id, 'queued', 'working', () => ({}));
+  }
+
+  /** `working` → `needs_help` con la pregunta para el dueño. */
+  agentAsk(id: number, question: string): BoardTask | undefined {
+    return this.#agentStep(id, 'working', 'needs_help', () => ({
+      question: sliceSafe(question.trim(), AGENT_TEXT_MAX),
+    }));
+  }
+
+  /** `needs_help` → `queued`, con la respuesta del dueño para el siguiente intento. */
+  agentAnswer(id: number, answer: string): BoardTask | undefined {
+    return this.#agentStep(id, 'needs_help', 'queued', () => ({
+      answer: sliceSafe(answer.trim(), AGENT_TEXT_MAX),
+    }));
+  }
+
+  /** `working` → `done` con el resultado. No marca la tarea como hecha: eso lo decide el dueño. */
+  agentDone(id: number, result: string): BoardTask | undefined {
+    return this.#agentStep(id, 'working', 'done', () => ({
+      result: sliceSafe(result.trim(), AGENT_TEXT_MAX),
+    }));
+  }
+
+  /** `working` → `failed` con el motivo. */
+  agentFail(id: number, error: string): BoardTask | undefined {
+    return this.#agentStep(id, 'working', 'failed', () => ({
+      error: sliceSafe(error.trim(), AGENT_TEXT_MAX),
+    }));
+  }
+
+  /** Quita lo del agente, esté en la fase que esté. */
+  agentCancel(id: number): BoardTask | undefined {
+    return this.#update(id, (t) => {
+      delete t.agent;
+    });
+  }
+
+  #agentStep(
+    id: number,
+    from: AgentPhase,
+    to: AgentPhase,
+    extra: () => Partial<AgentState>,
+  ): BoardTask | undefined {
+    const data = this.#read();
+    const task = data.tasks.find((t) => t.id === id);
+    if (!task || task.agent?.phase !== from) return undefined;
+    // Se conserva solo la respuesta pendiente al pasar a trabajar; el resto de campos se limpia.
+    const keep = to === 'working' && task.agent.answer ? { answer: task.agent.answer } : {};
+    task.agent = { phase: to, at: this.now().toISOString(), ...keep, ...extra() };
+    task.updatedAt = this.now().toISOString();
+    this.#write(data);
+    return task;
   }
 
   remove(id: number): BoardTask | undefined {
