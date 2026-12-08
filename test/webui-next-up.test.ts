@@ -67,6 +67,19 @@ describe('panel: próximo recordatorio y rutina en Estado', () => {
     ).toEqual({ proximoRecordatorio: null, proximaRutina: null });
   });
 
+  it('panelScopeVisible: hilos del dueño sí, prefijos parecidos no', () => {
+    expect(panelScopeVisible(`telegram:dm:${DUENO}#viaje`, DUENO)).toBe(true);
+    expect(panelScopeVisible(`telegram:dm:${DUENO}`, DUENO)).toBe(true);
+    expect(panelScopeVisible(`telegram:dm:${DUENO}#main`, 42)).toBe(true);
+    expect(panelScopeVisible('telegram:dm:420#main', DUENO)).toBe(false);
+    expect(panelScopeVisible('telegram:dm:4#main', DUENO)).toBe(false);
+    expect(panelScopeVisible('telegram:dm:42#main', '4')).toBe(false);
+    expect(panelScopeVisible('', DUENO)).toBe(true);
+    expect(panelScopeVisible('local', DUENO)).toBe(true);
+    expect(panelScopeVisible('telegram:group:-100#main', DUENO)).toBe(false);
+    expect(panelScopeVisible(`telegram:dm:${DUENO}#main`, '')).toBe(false);
+  });
+
   it('la tarjeta Estado los nombra en español', () => {
     expect(etiquetaCampo('proximoRecordatorio')).toBe('Próximo recordatorio');
     expect(etiquetaCampo('proximaRutina')).toBe('Próxima rutina');

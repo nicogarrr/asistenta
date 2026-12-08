@@ -1713,13 +1713,39 @@ ${renderMiniAppScript()}
       // true mientras un mensaje o un «Reintentar» del chat espera respuesta.
       var chatOcupado = false;
 
+      // Un botón que manda un POST de edición y recarga su tarjeta: mientras
+      // espera se desactiva; si falla, el aviso dice por qué (403 = edición
+      // apagada con PA_PANEL_EDIT=1, 409 = doble toque o estado que no admite
+      // la acción). La recarga repinta los botones, así que no hace falta
+      // reactivarlos a mano cuando sale bien.
+      function accionPanel(boton, ruta, cuerpo, recargar) {
+        boton.setAttribute('type', 'button');
+        boton.addEventListener('click', async function () {
+          boton.disabled = true;
+          try {
+            var r = await enviar(ruta, cuerpo || {});
+            if (r && r.mensaje) mostrarAviso(r.mensaje);
+            await recargar();
+          } catch (error) {
+            mostrarAviso(error && error.message ? error.message : 'No se pudo hacer el cambio.');
+            boton.disabled = false;
+          }
+        });
+      }
+
+      function botonPanel(texto, ruta, cuerpo, recargar) {
+        var boton = nodo('button', 'mini', texto);
+        accionPanel(boton, ruta, cuerpo, recargar);
+        return boton;
+      }
+
       async function cargarObjetivos() {
         var contenedor = document.getElementById('panel-objetivos');
         pintarCarga(contenedor);
         try {
           var objetivos = await pedir('/api/goals');
           if (!Array.isArray(objetivos)) throw new Error('Respuesta de objetivos inválida');
-          contenedor.replaceChildren(nodo('p', 'muted', 'Solo lectura: para cambiar un objetivo, pídelo en el chat o en Telegram.'));
+          contenedor.replaceChildren(nodo('p', 'muted', 'Pausar, reanudar, marcar pasos y cancelar (con un segundo toque) se hace aquí; activar sigue siendo en Telegram (/metas).'));
           if (!objetivos.length) contenedor.appendChild(nodo('p', 'muted', 'No hay objetivos del propietario.'));
           var claseEstado = { active: 'ok', done: 'ok', blocked: 'mal', cancelled: 'mal' };
           var estados = { proposed: 'Propuesto', active: 'Activo', paused: 'Pausado', blocked: 'Bloqueado', done: 'Terminado', cancelled: 'Cancelado' };
@@ -1740,9 +1766,26 @@ ${renderMiniAppScript()}
             var lista = document.createElement('ul');
             // Un objetivo sin plan (o con un paso raro) no debe tumbar toda la tarjeta.
             var pasos = Array.isArray(objetivo.plan) ? objetivo.plan : [];
-            pasos.forEach(function (paso) {
+            pasos.forEach(function (paso, indice) {
               if (!paso || typeof paso !== 'object') return;
-              lista.appendChild(nodo('li', null, (paso.done ? '✓ Hecho: ' : '○ Pendiente: ') + (paso.text || '')));
+              var item = nodo('li', null, (paso.done ? '✓ Hecho: ' : '○ Pendiente: ') + (paso.text || ''));
+              // Marcar un paso: solo en metas en marcha o en pausa (una
+              // bloqueada espera tu respuesta en el chat, no un toque aquí).
+              if (
+                !paso.done &&
+                (objetivo.status === 'active' || objetivo.status === 'paused')
+              ) {
+                item.appendChild(document.createTextNode(' '));
+                item.appendChild(
+                  botonPanel(
+                    'Hecho',
+                    '/api/goals/' + encodeURIComponent(objetivo.id) + '/avance',
+                    { paso: indice + 1 },
+                    cargarObjetivos,
+                  ),
+                );
+              }
+              lista.appendChild(item);
             });
             if (lista.children.length) detalles.appendChild(lista);
             else detalles.appendChild(nodo('p', 'muted', 'Sin plan todavía.'));
@@ -1750,6 +1793,56 @@ ${renderMiniAppScript()}
             if (objetivo.lastOutcome) detalles.appendChild(nodo('p', 'texto', 'Último resultado: ' + objetivo.lastOutcome));
             detalles.appendChild(nodo('p', 'muted', 'Actualizado: ' + (formato.formatearCampo('updatedAt', objetivo.updatedAt) || objetivo.updatedAt)));
             tarjeta.appendChild(detalles);
+            // Pausar / reanudar / cancelar: las mismas acciones que /metas, sin
+            // modelo. Cancelar pide un segundo toque, como en Telegram: el
+            // primero solo arma el botón; el segundo manda confirmado: true.
+            // Una bloqueada no se reanuda desde aquí: espera tu respuesta en el
+            // chat (el toque no cuenta como respuesta).
+            var acciones = nodo('p', null);
+            var rutaMeta = '/api/goals/' + encodeURIComponent(objetivo.id);
+            if (objetivo.status === 'active') {
+              acciones.appendChild(botonPanel('⏸ Pausar', rutaMeta + '/pausar', {}, cargarObjetivos));
+              acciones.appendChild(document.createTextNode(' '));
+            }
+            if (objetivo.status === 'paused') {
+              acciones.appendChild(botonPanel('▶️ Reanudar', rutaMeta + '/reanudar', {}, cargarObjetivos));
+              acciones.appendChild(document.createTextNode(' '));
+            }
+            if (objetivo.status === 'blocked') {
+              acciones.appendChild(nodo('span', 'muted', 'Bloqueada: respóndeme en el chat para reanudarla. '));
+            }
+            if (objetivo.status === 'proposed') {
+              acciones.appendChild(nodo('span', 'muted', 'Actívala en Telegram (/metas). '));
+            }
+            if (
+              objetivo.status === 'proposed' ||
+              objetivo.status === 'active' ||
+              objetivo.status === 'paused' ||
+              objetivo.status === 'blocked'
+            ) {
+              var cancelar = nodo('button', 'mini', '🗑️ Cancelar');
+              cancelar.addEventListener('click', async function () {
+                if (cancelar.getAttribute('data-armado') !== 'si') {
+                  cancelar.setAttribute('data-armado', 'si');
+                  cancelar.textContent = '¿Seguro? Toca otra vez para cancelar';
+                  return;
+                }
+                cancelar.disabled = true;
+                try {
+                  var r = await enviar(rutaMeta + '/cancelar', { confirmado: true });
+                  if (r && r.mensaje) mostrarAviso(r.mensaje);
+                  await cargarObjetivos();
+                } catch (error) {
+                  mostrarAviso(
+                    error && error.message ? error.message : 'No se pudo cancelar el objetivo.',
+                  );
+                  cancelar.disabled = false;
+                }
+              });
+              cancelar.setAttribute('type', 'button');
+              acciones.appendChild(cancelar);
+            }
+            if (acciones.children.length) tarjeta.appendChild(acciones);
             if (objetivo.panelChatAvailable) {
               var enlace = nodo('a', null, 'Ir al chat principal del panel');
               enlace.href = '#titulo-chat';
@@ -2519,6 +2612,12 @@ ${renderMiniAppScript()}
         var texto = t.dia + (t.hora ? ' ' + t.hora : '') + ' · ' + t.titulo + (t.repite ? ' (' + t.repite + ')' : '');
         var fila = nodo('li', 'texto', texto + ' ');
         fila.appendChild(insignia('', t.estado));
+        if (typeof t.id === 'number' && t.estado !== 'hecho') {
+          fila.appendChild(document.createTextNode(' '));
+          fila.appendChild(botonPanel('Hecho', '/api/tareas/' + t.id + '/completar', {}, cargarTareas));
+          fila.appendChild(document.createTextNode(' '));
+          fila.appendChild(botonPanel('Posponer', '/api/tareas/' + t.id + '/posponer', {}, cargarTareas));
+        }
         return fila;
       }
 
@@ -2528,7 +2627,7 @@ ${renderMiniAppScript()}
         try {
           var datos = await pedir('/api/tareas');
           if (!datos || !Array.isArray(datos.tareas) || !Array.isArray(datos.atrasadas)) throw new Error('Respuesta de tareas inválida');
-          contenedor.replaceChildren(nodo('p', 'muted', 'Solo lectura: para apuntar o cambiar una tarea, pídelo en el chat.'));
+          contenedor.replaceChildren(nodo('p', 'muted', 'Hecho y Posponer se hacen aquí; para apuntar una tarea nueva o cambiar el día y la hora, pídelo en el chat.'));
           if (!datos.tareas.length && !datos.atrasadas.length) contenedor.appendChild(nodo('p', 'muted', 'No tienes tareas esta semana.'));
           if (datos.atrasadas.length) {
             contenedor.appendChild(nodo('h3', null, 'Atrasadas'));
@@ -2815,7 +2914,7 @@ ${renderMiniAppScript()}
           // «Reintentar») y desaparece, va al título de la tarjeta y no al principio de la página.
           var foco = document.activeElement;
           var focoDentro = silencio === true && !!foco && foco !== contenedor && contenedor.contains(foco);
-          contenedor.replaceChildren(nodo('p', 'muted', 'Solo lectura: para crear o cambiar una rutina, pídemelo en el chat, por ejemplo «cada mañana a las 8 el resumen del día».'));
+          contenedor.replaceChildren(nodo('p', 'muted', 'Pausar y reanudar se hacen aquí; para crear o cambiar una rutina, pídemelo en el chat, por ejemplo «cada mañana a las 8 el resumen del día».'));
           if (!rutinas.length) contenedor.appendChild(nodo('p', 'muted', 'No hay rutinas programadas.'));
           rutinas.forEach(function (rutina) {
             var tarjeta = nodo('section', 'sesion rutina');
@@ -2824,6 +2923,14 @@ ${renderMiniAppScript()}
             if (rutina.comando) titulo.appendChild(insignia('', 'comando'));
             if (!rutina.activa) titulo.appendChild(insignia('mal', 'Pausada'));
             tarjeta.appendChild(titulo);
+            tarjeta.appendChild(
+              botonPanel(
+                rutina.activa ? '⏸ Pausar' : '▶️ Reanudar',
+                '/api/routines/' + (rutina.activa ? 'pausar' : 'reanudar'),
+                { nombre: rutina.nombre },
+                cargarRutinas,
+              ),
+            );
             if (rutina.activa) tarjeta.appendChild(nodo('p', 'texto', 'Próxima: ' + rutina.proxima));
             tarjeta.appendChild(nodo('p', 'muted', 'Horario: ' + rutina.horario));
             tarjeta.appendChild(nodo('p', 'muted', 'Última: ' + (rutina.ultima || 'todavía no se ha ejecutado')));

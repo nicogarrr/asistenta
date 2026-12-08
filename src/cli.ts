@@ -958,6 +958,7 @@ import { panelContextoDeHilos } from './webui/contexto.js';
 import { createOwnerGoalsReader } from './webui/goals.js';
 import { mapaMemoria } from './webui/mapa-memoria.js';
 import { panelNextUp, panelRoutines, panelScopeVisible } from './webui/next-up.js';
+import { editarMetaPanel, editarRutinaPanel, editarTareaPanel } from './webui/panel-edit.js';
 import { panelRepartos } from './webui/repartos.js';
 import { panelAllowedHosts, startWebUi } from './webui/server.js';
 import { panelTareas } from './webui/tareas.js';
@@ -2649,12 +2650,82 @@ async function serveCommand(control?: ControlStartup): Promise<number> {
               return null;
             }
           },
-          // Tarjeta Tareas: el tablero de la semana, solo lectura y solo lo del dueño.
+          // Tarjeta Tareas: el tablero de la semana, solo lo del dueño.
           tareas: () =>
             panelTareas(
               new TaskBoard(join(paths.state, 'tareas.json')),
               vigilanteOwnerId ?? undefined,
             ),
+          // Panel editable (F1, PA_PANEL_EDIT=1): metas, tareas y rutinas sin
+          // modelo y sin un segundo sistema. Las metas pasan por la MISMA
+          // herramienta `objetivo` que /metas (tope de 3 activas, programación,
+          // proyección), fijada al ámbito de cada meta; un toque en el panel y
+          // un botón en Telegram sobre la misma meta no pueden chocar por
+          // escribir en sitios distintos. Cada cambio queda en el ledger.
+          panelEdit: process.env.PA_PANEL_EDIT === '1',
+          goalPanel: (id, accion, opts) =>
+            editarMetaPanel(
+              {
+                store: goalStore,
+                ownerId: vigilanteOwnerId ?? undefined,
+                run: async (goal, action, paso) => {
+                  const tool = createGoalTool({
+                    goals: goalStore,
+                    scopeOf: () => goal.scope,
+                    store,
+                    sync: () => routineRunner.sync(),
+                    workstreams,
+                    // Como /metas: el toque en el panel no es la respuesta que
+                    // una meta bloqueada espera en su chat.
+                    humanRepliedAfter: () => false,
+                  });
+                  try {
+                    const out = await tool.execute('panel', {
+                      action,
+                      id: goal.id,
+                      ...(paso !== undefined ? { paso } : {}),
+                    });
+                    const text = out.content
+                      .map((c) => (c.type === 'text' ? c.text : ''))
+                      .join('\n');
+                    return { text, error: out.isError === true };
+                  } catch (err) {
+                    return { text: err instanceof Error ? err.message : String(err), error: true };
+                  }
+                },
+              },
+              id,
+              accion,
+              opts,
+            ),
+          taskPanel: (id, accion) =>
+            editarTareaPanel(
+              {
+                board: new TaskBoard(join(paths.state, 'tareas.json')),
+                ownerId: vigilanteOwnerId ?? undefined,
+              },
+              id,
+              accion,
+            ),
+          routinePanel: (nombre, accion) =>
+            editarRutinaPanel(
+              {
+                list: () => store.listRoutines(),
+                save: (r) => store.saveRoutine(r),
+                sync: () => routineRunner.sync(),
+                ownerId: vigilanteOwnerId ?? undefined,
+              },
+              nombre,
+              accion,
+            ),
+          panelAudit: (action, target, detail) =>
+            actions.record({
+              actor: 'panel',
+              action,
+              target,
+              result: 'ok',
+              ...(detail ? { detail } : {}),
+            }),
           // Tarjeta Paquetes: envíos leídos de los correos, solo lectura.
           repartos: () => panelRepartos(activeDeliveries(memoryDb, Date.now()), localTimeZone()),
           // Tarjeta Páginas: páginas vivas y salidas de rutinas a fichero (solo texto, sin HTML).

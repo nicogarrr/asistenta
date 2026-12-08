@@ -218,7 +218,7 @@ Spending is visible with `/consumo` (see [docs/consumo.md](docs/consumo.md)). A 
 3. It runs the steps on their schedule, saves progress and reports news or blockers.
 4. If a decision is missing, it stops to ask for it. A step marked as done does not by itself certify the quality of the result.
 
-Goals are stored in SQLite with their conversation scope. The panel includes a **read-only view of the owner's goals**, with their states, blockers and steps. It does not allow activating, pausing or cancelling goals from that view. An editable board and a separate review state would be future work, not capabilities available from this guide.
+Goals are stored in SQLite with their conversation scope. The panel shows the owner's goals, with their states, blockers and steps, and — with `PA_PANEL_EDIT=1` — can pause, resume, mark a step done and cancel them (cancel needs a second tap); activating a goal is still only in Telegram (`/metas`), and a blocked goal cannot be resumed from the panel. The same applies to the week's tasks (complete, postpone to tomorrow) and routines (pause, resume). Every panel change goes through the same tool or store as the chat and is recorded in the action ledger. See `docs/panel-editable-qa.md` for the full list of limits.
 
 ## What is free
 
