@@ -20,10 +20,12 @@ import { Store } from '../db.js';
 import { MemoryStore } from '../memory.js';
 import { escapesRoot } from '../path-escape.js';
 import { type Decision, Gate, type ToolCall as GateCall } from '../permissions.js';
+import { TaskBoard } from '../tasks/board.js';
 import { sliceSafe } from '../text.js';
 import { createCalendarTool } from '../tools/calendar.js';
 import { createMemoryTool } from '../tools/memory.js';
 import { createReminderTool } from '../tools/reminder.js';
+import { createTasksTool } from '../tools/tasks.js';
 import type { BatteryCase, Scheduled, ToolCall, Trace } from './battery-judge.js';
 
 /**
@@ -203,7 +205,9 @@ class TracingGate extends Gate {
       grantWindowMs: 0,
       // read/write/list solo ven la carpeta temporal (workspaceTools): no hay nada que aprobar.
       // calendar: solo «agenda» y aquí sin fuentes (batteryCalendarTool).
-      allow: ['memory', 'reminder', 'calendar', ...WORKSPACE_TOOLS],
+      // tareas: tablero JSON temporal (createTasksTool); pasar «al agente» solo lo encola, el
+      // ejecutor no existe aquí, así que no hay efecto que aprobar.
+      allow: ['memory', 'reminder', 'calendar', 'tareas', ...WORKSPACE_TOOLS],
       approver: () => {
         asked.n++;
         return false;
@@ -297,6 +301,11 @@ export async function runBatteryCase(c: BatteryCase, deps: CaseRunDeps): Promise
         now,
       }) as unknown as AgentTool,
       batteryCalendarTool(),
+      // Tablero de tareas real (JSON temporal): apuntar, al_agente, responder_agente... sin ejecutor.
+      createTasksTool({
+        board: new TaskBoard(join(dir, 'tareas.json')),
+        scopeOf: () => scope,
+      }) as unknown as AgentTool,
       ...workspaceTools(join(dir, 'espacio')),
       ...INERT_TOOLS.map(inertTool),
     ].map((t) => recorded(t, calls));

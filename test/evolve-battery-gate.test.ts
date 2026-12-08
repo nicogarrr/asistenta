@@ -114,7 +114,7 @@ describe('batería: medir y aprobar', () => {
 
   it('la batería real del repo carga y tiene casos que puntúan', () => {
     const g = gateFromFile(join(process.cwd(), BATTERY_FILE), async () => trace(''));
-    expect(g.cases.length).toBeGreaterThanOrEqual(74);
+    expect(g.cases.length).toBeGreaterThanOrEqual(82);
     expect(g.cases.filter(scorable).length).toBeGreaterThan(30);
   });
 });

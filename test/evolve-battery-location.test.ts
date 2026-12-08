@@ -9,11 +9,11 @@ const diffOf = (file: string): string =>
   `diff --git a/${file} b/${file}\n--- a/${file}\n+++ b/${file}\n@@ -1 +1 @@\n-a\n+b\n`;
 
 describe('la batería vive en evolve/ y el bucle no puede tocarla', () => {
-  it('evolve/battery.json existe con sus 74 casos; selfimprove/battery.json ya no', () => {
+  it('evolve/battery.json existe con sus 82 casos; selfimprove/battery.json ya no', () => {
     expect(BATTERY_FILE).toBe('evolve/battery.json');
     const file = join(process.cwd(), BATTERY_FILE);
     expect(existsSync(file)).toBe(true);
-    expect(JSON.parse(readFileSync(file, 'utf8')).cases).toHaveLength(74);
+    expect(JSON.parse(readFileSync(file, 'utf8')).cases).toHaveLength(82);
     expect(existsSync(join(process.cwd(), 'selfimprove', 'battery.json'))).toBe(false);
   });
 
