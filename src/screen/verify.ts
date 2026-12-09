@@ -1581,6 +1581,101 @@ export interface Screenshot {
   detail?: string;
 }
 
+/** Default maximum age for reusing a captured frame as the next `before` (ms). */
+export const DEFAULT_BASELINE_MAX_AGE_MS = 500;
+
+/** A full frame remembered by a `FrameBaseline`, with when it was taken. */
+export interface TimedScreenshot extends Screenshot {
+  takenAt: number;
+}
+
+/** Desktop geometry a reusable baseline must have been captured from. */
+export interface BaselineGeometry {
+  nativeWidth: number;
+  nativeHeight: number;
+}
+
+/**
+ * The remembered frame if it is very recent and from the same native desktop, or
+ * null when the caller must take a fresh baseline.
+ *
+ * Conservative on purpose: a stale frame would make an old state look like "before"
+ * and report a change that the action never caused. Only an age bound and identical
+ * native geometry are checked; the caller is responsible for only reusing a frame
+ * when it knows nothing has painted since (i.e. immediately after its own capture).
+ */
+export function reusableBaseline(
+  previous: TimedScreenshot | null | undefined,
+  native: BaselineGeometry,
+  now = Date.now(),
+  maxAgeMs = DEFAULT_BASELINE_MAX_AGE_MS,
+): Screenshot | null {
+  if (!previous || previous.image.length === 0) return null;
+  if (previous.width <= 0 || previous.height <= 0) return null;
+  if (previous.nativeWidth <= 0 || previous.nativeHeight <= 0) return null;
+  if (native.nativeWidth <= 0 || native.nativeHeight <= 0) return null;
+  if (previous.nativeWidth !== native.nativeWidth) return null;
+  if (previous.nativeHeight !== native.nativeHeight) return null;
+  if (now - previous.takenAt > Math.max(0, maxAgeMs)) return null;
+  return {
+    image: previous.image,
+    mimeType: previous.mimeType,
+    width: previous.width,
+    height: previous.height,
+    nativeWidth: previous.nativeWidth,
+    nativeHeight: previous.nativeHeight,
+    ...(previous.detail ? { detail: previous.detail } : {}),
+  };
+}
+
+/**
+ * Remembers the last full frame so the next verify pass can use it as `before`
+ * instead of paying a fresh capture.
+ *
+ * This is the capability hook for the verify flow in `src/tools/computer.ts`
+ * (which is owned elsewhere): call `remember()` after every full-frame capture —
+ * notably the post-action one already taken by `verify()` — and `reuse()` at the
+ * start of the next action, passing `backend.screenSize()`. When it returns a
+ * frame, use it as `before`; otherwise capture a fresh one. Cropped (roi) captures
+ * must never be remembered, since their geometry no longer covers the desktop.
+ */
+export class FrameBaseline {
+  #frame: TimedScreenshot | null = null;
+
+  /** Remember a full-frame capture taken now (or at `now`). */
+  remember(shot: Screenshot, now = Date.now()): void {
+    if (shot.image.length === 0) return;
+    if (shot.width <= 0 || shot.height <= 0) return;
+    if (shot.nativeWidth <= 0 || shot.nativeHeight <= 0) return;
+    this.#frame = { ...shot, takenAt: now };
+  }
+
+  /**
+   * The remembered frame if reusable for `native`, otherwise null. On a miss the
+   * memory is cleared so a stale frame cannot be returned later.
+   */
+  reuse(
+    native: BaselineGeometry,
+    now = Date.now(),
+    maxAgeMs = DEFAULT_BASELINE_MAX_AGE_MS,
+  ): Screenshot | null {
+    const frame = reusableBaseline(this.#frame, native, now, maxAgeMs);
+    if (!frame) {
+      this.#frame = null;
+      return null;
+    }
+    return frame;
+  }
+
+  clear(): void {
+    this.#frame = null;
+  }
+
+  get has(): boolean {
+    return this.#frame !== null;
+  }
+}
+
 export interface BatchPair {
   before: Screenshot;
   after: Screenshot;

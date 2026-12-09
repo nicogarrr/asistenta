@@ -89,11 +89,11 @@ export function looksLikeCorrection(text: string): boolean {
   return CORRECTION.test(n) || LOOSE_CORRECTION.test(n) || PREFER_OR_FROM_NOW.test(n);
 }
 
-export const LEARN_HINT =
-  'Aprendizaje: el último mensaje del dueño parece corregirte. Si expresa una preferencia ' +
-  'o regla duradera para el futuro, añade al final de tu respuesta UNA línea exacta ' +
-  '`[[aprendido: <tema corto> | <regla breve en una frase>]]` (no la menciones). Si no es ' +
-  'duradera, no la añadas. Nunca para permisos, aprobaciones ni seguridad.';
+// Envuelto en <correccion>: el turno cambia (solo aparece cuando el mensaje del
+// dueño parece una corrección), así que no puede quedar en el prefijo estable.
+export const LEARN_HINT = `<correccion>
+Aprendizaje: el último mensaje del dueño parece corregirte. Si expresa una preferencia o regla duradera para el futuro, añade al final de tu respuesta UNA línea exacta \`[[aprendido: <tema corto> | <regla breve en una frase>]]\` (no la menciones). Si no es duradera, no la añadas. Nunca para permisos, aprobaciones ni seguridad.
+</correccion>`;
 
 /**
  * Instrucción para el turno, o null si no toca (apagado, no es el dueño, no es corrección).

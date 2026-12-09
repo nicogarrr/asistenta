@@ -29,7 +29,7 @@ import { plainInline } from '../utils.js';
 import { LEARNED_TAG } from './learned-rules.js';
 
 /** Hard ceiling for the rendered memory section, header and tail included. */
-export const MEMORY_CONTEXT_CAP = 4000;
+export const MEMORY_CONTEXT_CAP = 2400;
 /** Max newest active entries that keep their full text; the cap can lower it. */
 export const MEMORY_CONTEXT_FULL_RECENT = 5;
 /** Index rows carry the first 80 chars, matching the 9a bench render. */
@@ -100,11 +100,11 @@ export function renderMemoryContext(
   // contestando como si fuera verdad. Sigue en memory action=list.
   const active = current.filter((e) => !memoriaCaducada(e, hoy));
   const caducadas = current.length - active.length;
+  // Solo el recuento: la descripción de la herramienta memory (cargada en cada
+  // turno) ya explica get/recall/list, repetirlo aquí gastaba tokens en cada nota.
   const header =
     `Memoria del chat: ${active.length} activas · ${superseded} superadas ocultas` +
-    `${caducadas > 0 ? ` · ${caducadas} caducadas ocultas` : ''}. ` +
-    'Detalle exacto: memory action=get con el [id]; búsqueda: memory action=recall; ' +
-    'activas: memory action=list.';
+    `${caducadas > 0 ? ` · ${caducadas} caducadas ocultas` : ''}.`;
   const rows: Row[] = active.map((entry, i) => ({
     entry,
     full: i >= active.length - MEMORY_CONTEXT_FULL_RECENT || pinned(entry),

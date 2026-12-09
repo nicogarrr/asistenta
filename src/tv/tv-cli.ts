@@ -33,6 +33,7 @@ import {
   samsungDeviceInfo,
   samsungSend,
 } from './samsung.js';
+import { runTvConnectionSetup } from './setup.js';
 import { withoutTvPlace } from './target.js';
 import { TV_CHAT_MAX_LEN } from './tv-chat-command.js';
 import { sendWakeOnLan, validateTvMac } from './wol.js';
@@ -232,39 +233,29 @@ export async function tvCommand(args: string[], deps: TvCliDeps = {}): Promise<n
   switch (sub) {
     case 'orden':
       return tvOrderCommand(rest.join(' '), deps);
+    // «pa tv conectar»: mismo flujo guiado que `setup` sin IP.
+    case 'conectar':
+      return tvCommand(['setup', ...rest], deps);
     case 'setup': {
       const allowPlaintext = rest.includes('--allow-plaintext');
-      let hostArg = rest.find((a) => !a.startsWith('--'))?.trim();
+      const hostArg = rest.find((a) => !a.startsWith('--'))?.trim();
       let picked: DiscoveredTv | undefined;
       if (!hostArg) {
-        // Sin IP: busca las LG de la red y, si solo hay una sin emparejar, va con ella.
+        // Sin IP: flujo guiado (LG, Samsung, Roku y Sony): descubre, lista y,
+        // si hay una sola tele nueva, la empareja y la deja activa.
         const out = deps.out ?? ((s: string) => void process.stdout.write(s));
         const err = deps.err ?? ((s: string) => void process.stderr.write(s));
-        out('Buscando teles LG en la red (3 s)...\n');
-        const found = (
-          await (deps.discover ?? (() => discoverWebOsTvs()))().catch(() => [])
-        ).filter((t) => t.brand === 'lg');
-        const known = await loadKnownTvs();
-        const fresh = found.filter((t) => !findTv(known, t.ip));
-        if (fresh.length === 1) {
-          picked = fresh[0];
-          hostArg = picked?.ip;
-          out(`He encontrado ${tvLabel({ host: picked?.ip ?? '', name: picked?.name })}.\n`);
-        } else if (fresh.length > 1) {
-          out('He encontrado varias teles LG sin emparejar. Elige una:\n');
-          for (const t of fresh)
-            out(
-              `  pa tv setup ${t.ip}   ·  ${t.name ?? 'sin nombre'}${t.model ? `  ·  ${t.model}` : ''}\n`,
-            );
-          return 2;
-        } else {
-          err(
-            found.length > 0
-              ? 'Las LG que veo en la red ya están emparejadas (pa tv teles). Para otra: pa tv setup <ip>\n'
-              : 'No veo ninguna tele LG encendida en esta red. Enciéndela (misma wifi que el PC) o usa: pa tv setup <ip> [--allow-plaintext]\n',
-          );
-          return 2;
+        const result = await runTvConnectionSetup({
+          ...(deps.discover ? { discover: deps.discover } : {}),
+          allowPlaintext,
+          out,
+        });
+        if (result.status === 'connected') {
+          out(`${result.message}\n`);
+          return 0;
         }
+        err(`${result.message}\n`);
+        return result.status === 'failed' ? 1 : 2;
       }
       if (!hostArg) return 2;
       // Validar ANTES de imprimir: un host crudo podria meter controles de terminal.
@@ -959,7 +950,7 @@ export async function tvCommand(args: string[], deps: TvCliDeps = {}): Promise<n
     }
     default:
       process.stderr.write(
-        'uso: pa tv <orden|setup|buscar|teles|usar|nombre|toast|apps|launch|key|shot|off|mac|wake>\n',
+        'uso: pa tv <orden|setup|conectar|buscar|teles|usar|nombre|toast|apps|launch|key|shot|off|mac|wake>\n',
       );
       return 2;
   }

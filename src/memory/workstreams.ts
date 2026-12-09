@@ -139,6 +139,15 @@ function oneLine(value: string): string {
   return plainInline(value).replace(/\s+/g, ' ').trim();
 }
 
+/**
+ * One line and bounded in chars: goal and next step are free text the user (or
+ * the agent) can grow without limit, and the index rides in every turn whenever
+ * the front is open. The full text stays reachable through the workstream tool.
+ */
+function brief(value: string, max = 160): string {
+  return clip(oneLine(value), max);
+}
+
 export class WorkstreamStore {
   readonly #db: DatabaseSync;
 
@@ -242,13 +251,13 @@ export class WorkstreamStore {
     if (rows.length === 0) return 'Sin frentes de trabajo abiertos.';
     const lines = rows.map((row) => {
       const work = mapWorkstream(row);
-      const bits = [`objetivo: ${oneLine(work.goal)}`];
+      const bits = [`objetivo: ${brief(work.goal)}`];
       // What is already settled goes in the prompt too: without it the model
       // cannot tell "resolved" from "never discussed" and re-asks both.
       if (work.decisions)
         bits.push(`${DECISIONS_LABEL}: ${fitItems(oneLine(work.decisions), 420)}`);
-      if (work.constraints) bits.push(`límites: ${clip(oneLine(work.constraints), 160)}`);
-      if (work.nextSteps) bits.push(`siguiente: ${oneLine(work.nextSteps)}`);
+      if (work.constraints) bits.push(`límites: ${brief(work.constraints)}`);
+      if (work.nextSteps) bits.push(`siguiente: ${brief(work.nextSteps)}`);
       return `- [${STATUS_LABEL[work.status]}] ${oneLine(work.title)} — ${bits.join('; ')}`;
     });
     return `Frentes de trabajo:\n${lines.join('\n')}`;

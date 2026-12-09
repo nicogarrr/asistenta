@@ -133,6 +133,8 @@ Ask in your own words, by text or by voice (in Spanish). Some examples:
 
 "Put on channel one", "turn the volume down by half", "open Netflix". LG webOS TVs: wake on LAN, volume, channels and apps. Simple commands run directly without spending model tokens (`/tv`). Guide (Spanish): [docs/tv-ordenes.md](docs/tv-ordenes.md).
 
+**First time? Just say «Conéctate a la TV».** It scans the Wi-Fi, lists the TVs it finds (brand, model and IP), picks the only one automatically, pairs with the on-screen prompt and remembers it. You can also run `pa tv setup` (or `pa tv conectar`) in the terminal. Step-by-step (Spanish): [docs/tv-conectar.md](docs/tv-conectar.md).
+
 ### Email
 
 "Do I have emails from the bank?", "reply to the garage that I'll check it on Monday". It reads and sends from your own Gmail. Before sending it shows you the exact email (to, subject and text) and waits for your yes. Guide (Spanish): [docs/correo.md](docs/correo.md).
@@ -500,6 +502,7 @@ The suite has 1,200+ test files; the runner executes a general phase and a seria
 - [`docs/diagnose-cli-qa.md`](docs/diagnose-cli-qa.md): local diagnostics and QA.
 - [`docs/daemon-stop-qa.md`](docs/daemon-stop-qa.md): Linux stop, tests and limits.
 - [`docs/tv-ordenes.md`](docs/tv-ordenes.md): LG TV commands and network wake-on-LAN; `pa tv mac auto` reads the TV's MAC from the network (with the TV on).
+- [`docs/tv-conectar.md`](docs/tv-conectar.md): first connection («Conéctate a la TV»): discovery, auto-select, pairing per brand and the Spanish error checklist.
 - [`docs/skills-incluidas.md`](docs/skills-incluidas.md): bundled engineering skills (diagnosing bugs, TDD), loaded only when coding.
 - Scheduled routines: if the PC was off or asleep at a routine's time, when it comes back it runs ONCE late (noting the scheduled time) if the grace window has not passed (half the period, between 2 min and 2 h); if it has passed, it does not run and is recorded as missed. Disable: `PA_ROUTINE_CATCHUP=0`.
 - Weekly evolution (`src/evolve`): a candidate is only promoted with the full verification checklist (written spec, no forbidden files, valid measurement, no more failures than the baseline) and leaves `state/evolve/promovido-<n>.receipt.md` next to the patch.

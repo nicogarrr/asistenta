@@ -9,6 +9,7 @@ import type { TvPowerOutcome } from '../tv/power.js';
 import { resolveScene, runScene, summarizeScene, TV_SCENES } from '../tv/scenes.js';
 import { appSearchRecipe, type TvSearchRecipe } from '../tv/search-recipes.js';
 import { formatTvSearchResults } from '../tv/search-results.js';
+import type { TvSetupResult } from '../tv/setup.js';
 import { describeTvStatus, type TvStatus } from '../tv/status.js';
 
 /** Pantallas de inicio de webOS: «apagar todo» no las cierra (no son una app abierta). */
@@ -62,6 +63,11 @@ export interface TvOrderRoute {
 export interface TvToolDeps {
   /** Varias teles: a cuál va una orden en palabras. Sin esto, siempre la activa. */
   routeOrder?: (text: string) => Promise<TvOrderRoute>;
+  /**
+   * Primera conexión (descubrir + emparejar + guardar). Si no se pasa, se usa
+   * el flujo real (src/tv/setup.ts). Inyectable en tests.
+   */
+  setupTv?: () => Promise<TvSetupResult>;
   /** Frame actual de la tele. Lanza si no esta emparejada o apagada. */
   /** ext opcional: los mocks pueden omitirla (cae a jpg); el adapter real la deriva de la firma. */
   shot: () => Promise<{ image: Buffer; mimeType: string; ext?: string }>;
@@ -379,6 +385,8 @@ export function createTvTool(deps: TvToolDeps): AgentTool<ReturnType<typeof Para
       'action=volumeStep sube/baja el volumen por pasos del mando (steps), action=channel cambia de canal (up/down/numero).',
       'action=command entiende una orden natural en castellano (text) y la ejecuta: "apaga la tele", "abre Netflix",',
       '"volumen a 20", "canal 5", "sube el volumen", "silencio", "pausa", "pon el HDMI 2". Si no la entiende, lo dice.',
+      'Si aun no hay tele configurada, action=command con "conéctate a la TV" la busca en la wifi, la empareja (acepta',
+      'el aviso en la tele) y la guarda; cualquier otra orden sin tele configurada tambien intenta conectarla sola.',
       'Con varias teles, nombra cual en la orden ("apaga la tele del dormitorio"); sin nombre va a la activa.',
       'action=scene scene=cine es el "modo cine": encender si hace falta, quitar silencio, volumen (level, por defecto 20),',
       'abrir la app que pidan (appId, p.ej. Netflix) y un aviso; devuelve el resultado de cada paso.',
@@ -408,6 +416,19 @@ export function createTvTool(deps: TvToolDeps): AgentTool<ReturnType<typeof Para
       try {
         return await runTvAction(deps, args);
       } catch (err) {
+        // Sin ninguna tele configurada: antes fallaba con un mensaje técnico.
+        // Ahora se busca y empareja sola y se repite la orden UNA vez.
+        if (isNotPairedError(err)) {
+          const setup = await performTvSetup(deps);
+          if (setup?.status === 'connected') {
+            try {
+              return await runTvAction(deps, args);
+            } catch (again) {
+              throw explainTvError(again);
+            }
+          }
+          if (setup) throw explainTvError(new Error(setup.message));
+        }
         throw explainTvError(err);
       }
     },
@@ -467,6 +488,31 @@ export function explainTvError(err: unknown): unknown {
     err.message = `${hint} Detalle: ${msg}`;
   }
   return err;
+}
+
+/** La tele aún no está emparejada/configurada (plugin/tv.ts lanza este texto). */
+export function isNotPairedError(err: unknown): boolean {
+  return (
+    err instanceof Error &&
+    /no esta emparejada|no está emparejada|emparejala una vez|emparejala primero|no hay ninguna tele emparejada/i.test(
+      err.message,
+    )
+  );
+}
+
+/**
+ * Primera conexión desde la tool: usa el flujo inyectado (tests) o el real
+ * (descubrir + emparejar + guardar). Nunca lanza: null si no se pudo ni mirar.
+ */
+async function performTvSetup(deps: TvToolDeps): Promise<TvSetupResult | null> {
+  try {
+    if (deps.setupTv) return await deps.setupTv();
+    const { runTvConnectionSetup } = await import('../tv/setup.js');
+    return await runTvConnectionSetup();
+  } catch (err) {
+    log.warn('tv: no he podido buscar/emparejar la tele', { err: String(err) });
+    return null;
+  }
 }
 
 interface TvFrame {
@@ -1015,6 +1061,26 @@ async function runTvAction(
         throw new Error(
           `No he entendido "${text.slice(0, 80)}" como orden para la tele. Ejemplos: "apaga la tele", "abre Netflix", "volumen a 20", "canal 5", "sube el volumen", "silencio", "pausa", "pon el HDMI 2". Tambien puedes usar las acciones explicitas.`,
         );
+      }
+      // «conéctate a la TV»: descubrir y emparejar (o activar la ya guardada),
+      // aunque no haya nada configurado todavía.
+      if (intent.action === 'connect') {
+        const setup = await performTvSetup(deps);
+        if (!setup) {
+          throw new Error(
+            'No he podido buscar la tele: revisa que está encendida y en la misma wifi, o dame su IP con `pa tv setup <ip>`.',
+          );
+        }
+        return {
+          content: [{ type: 'text' as const, text: setup.message }],
+          details: {
+            action: 'connect',
+            status: setup.status,
+            found: setup.found.length,
+            ...(setup.host ? { host: setup.host } : {}),
+            ...(setup.brand ? { brand: setup.brand } : {}),
+          },
+        };
       }
       if (route?.intentRunner) {
         const runner = route.intentRunner;

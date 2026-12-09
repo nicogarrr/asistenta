@@ -40,7 +40,7 @@ describe('9b: renderMemoryContext (indice hibrido para buildContextNote)', () =>
     expect(r?.superseded).toBe(1);
   });
 
-  it('el recuento declarado en cabecera coincide con el store y nombra el get por id', () => {
+  it('el recuento declarado en cabecera coincide con el store y no repite la instruccion de la herramienta', () => {
     const store = seededStore();
     const a = store.remember(SCOPE, 'dato uno');
     store.remember(SCOPE, 'dato dos');
@@ -48,9 +48,9 @@ describe('9b: renderMemoryContext (indice hibrido para buildContextNote)', () =>
     const r = renderMemoryContext(store.all(SCOPE));
     expect(r?.body).toContain('2 activas');
     expect(r?.body).toContain('1 superadas ocultas');
-    expect(r?.body).toContain('memory action=recall');
-    // Auditor r1: la cabecera debe decir como recuperar UNA entrada exacta.
-    expect(r?.body).toContain('memory action=get');
+    // La descripcion de la herramienta memory ya dice como hacer get/recall/list:
+    // la cabecera no lo repite en cada turno (solo cuenta).
+    expect(r?.body).not.toContain('memory action=');
   });
 
   it('las 5 mas recientes van COMPLETAS; las antiguas solo snippet de 80 chars', () => {

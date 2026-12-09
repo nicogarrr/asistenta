@@ -24,6 +24,11 @@
  *    JPEG already carries the native size. BEFORE = a PA_SIZE round trip per
  *    action (3 for "cold + 2 captures"). AFTER = the capture fills the cache,
  *    so two consecutive captures cost ONE PA_SIZE (the initial cold lookup).
+ *
+ * 4) windows tool spawn count. BEFORE each query paid 2-4 cold powershell.exe
+ *    processes (a foreground probe + a Get-Process list, and for controls a UIA
+ *    script plus a separate DPI probe). AFTER one shared persistent host and the
+ *    folded probes cost: list = 1, controls (no match) = 1, controls (match) = 2.
  */
 
 import { writeFileSync } from 'node:fs';
@@ -31,9 +36,11 @@ import { deflateSync } from 'node:zlib';
 
 let verify;
 let windows;
+let windowsTool;
 try {
   verify = await import('../dist/screen/verify.js');
   windows = await import('../dist/screen/windows.js');
+  windowsTool = await import('../dist/tools/windows.js');
 } catch (err) {
   console.error('No puedo importar desde ../dist. Ejecuta primero `npm run build`.');
   console.error(String(err));
@@ -178,6 +185,39 @@ await screen.screenshot();
 const afterSecond = await screen.screenSize();
 await screen.dispose();
 
+// --- 4) windows tool spawn count --------------------------------------------
+// A fake runner answers the folded scripts instantly and counts how many
+// PowerShell invocations each query would cost. Checked order matters: the list
+// and UIA scripts also mention GetForegroundWindow because the probe is folded in.
+const winScripts = [];
+const winRunner = async (script) => {
+  winScripts.push(script);
+  if (script.includes('MainWindowTitle -replace')) {
+    return { stdout: 'PA_FG 4321\nnotepad|4321|7001|Untitled - Notepad\n', stderr: '' };
+  }
+  if (script.includes('UIAutomationClient')) {
+    return { stdout: 'FOUND|Untitled - Notepad|7001|96\nCOUNT|0\n', stderr: '' };
+  }
+  if (script.includes('GetForegroundWindow')) {
+    return { stdout: 'PA_FG 4321\n', stderr: '' };
+  }
+  return { stdout: '', stderr: '' };
+};
+windowsTool.setWindowsShellRunner(winRunner);
+winScripts.length = 0;
+await windowsTool.listWindows();
+const listSpawns = winScripts.length;
+winScripts.length = 0;
+await windowsTool.listControls();
+const controlsNoMatchSpawns = winScripts.length;
+winScripts.length = 0;
+await windowsTool.listControls('notepad');
+const controlsMatchSpawns = winScripts.length;
+winScripts.length = 0;
+await windowsTool.activateWindow('notepad');
+const focusSpawns = winScripts.length;
+windowsTool.setWindowsShellRunner(null);
+
 // --- report ------------------------------------------------------------------
 const rows = [
   {
@@ -204,6 +244,26 @@ const rows = [
     metric: 'PA_SIZE calls (cold + 2 captures)',
     before: '3',
     after: String(paSizeCalls.length),
+  },
+  {
+    metric: 'windows list spawns',
+    before: '2',
+    after: String(listSpawns),
+  },
+  {
+    metric: 'windows controls spawns (no match)',
+    before: '3',
+    after: String(controlsNoMatchSpawns),
+  },
+  {
+    metric: 'windows controls spawns (match)',
+    before: '4',
+    after: String(controlsMatchSpawns),
+  },
+  {
+    metric: 'windows focus spawns',
+    before: '3',
+    after: String(focusSpawns),
   },
 ];
 

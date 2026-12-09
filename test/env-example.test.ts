@@ -15,6 +15,7 @@ const INTERNAL = new Set([
   'PA_CONTROL_MODE',
   'PA_CONTROL_STATE',
   'PA_FOREGROUND_PID',
+  'PA_FG', // tools/windows.ts: marcador interno del pid en primer plano en la lista
   'PA_TTS_TEXT', // voice/tts.ts → proceso hijo
   'PA_TTS_WAV',
   'PA_SPK_FILE',

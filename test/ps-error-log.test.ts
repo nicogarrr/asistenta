@@ -28,8 +28,20 @@ describe('el log de PowerShell no guarda la línea de órdenes', () => {
   afterEach(() => warn.mockClear());
 
   it('un fallo de listWindows registra código y stderr sin el script ni el título', async () => {
-    const { listWindows } = await import('../src/tools/windows.js');
-    await listWindows().catch(() => undefined);
+    const { listWindows, setWindowsShellRunner } = await import('../src/tools/windows.js');
+    setWindowsShellRunner(async () => {
+      throw Object.assign(new Error(`Command failed: powershell.exe -Command ${SCRIPT}`), {
+        cmd: `powershell.exe -NoProfile -Command ${SCRIPT}`,
+        code: 1,
+        killed: false,
+        stderr: "No existe la ventana 'Banco: saldo de Nico'\r\nAt line:1 char:5",
+      });
+    });
+    try {
+      await listWindows().catch(() => undefined);
+    } finally {
+      setWindowsShellRunner(null);
+    }
     expect(warn).toHaveBeenCalled();
     const logged = JSON.stringify(warn.mock.calls);
     expect(logged).not.toContain('saldo de Nico');

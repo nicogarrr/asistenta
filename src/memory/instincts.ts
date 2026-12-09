@@ -324,5 +324,7 @@ export function formatInstinctsNote(
       ),
     );
   }
-  return lines.join('\n');
+  // Envuelto en <instintos>: los contadores "(N veces)" cambian solos y el bloque
+  // solo aparece cuando hay patrones maduros, así que es volátil por turno.
+  return lines.length ? `<instintos>\n${lines.join('\n')}\n</instintos>` : '';
 }
