@@ -126,7 +126,7 @@ describe('imapMailSource', () => {
     expect(b.queries.length).toBe(3);
     const since = b.queries.map((x) => x.q.since as number);
     expect([...since].sort((x, y) => x - y)).toEqual(since);
-    expect(since[1] - since[0]).toBe(VENTANA_DIAS * DAY);
+    expect((since[1] ?? 0) - (since[0] ?? 0)).toBe(VENTANA_DIAS * DAY);
     for (const x of b.queries) {
       expect(x.limit).toBe(TOPE_VENTANA);
       expect(x.deadline).toBe(60_000);

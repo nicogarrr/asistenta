@@ -279,6 +279,7 @@ describe('últimos turnos (/uso turnos)', () => {
   });
 
   it('con la ruta nueva de Go lee la cuota en GO_USAGE_URL; con otras bases, en su /usage', async () => {
+    const okBody = { usage: { weekly: { status: 'ok', percent: 9 } } };
     const urls: string[] = [];
     const fetchImpl = (async (u: string) => {
       urls.push(String(u));

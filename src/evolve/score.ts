@@ -70,25 +70,25 @@ export type Verdict =
   | { kind: 'retry'; delta: number; reason: string }
   | { kind: 'discard'; delta: number; reason: string };
 
+export type RegressionCheck =
+  | { ok: true; base: number; after: number; delta: number; pct: number }
+  | { ok: false; delta: number; reason: string };
+
+/** True when the measured run has zero test failures and zero probe check failures. */
+export function isGreenKernel(m: Measurement): boolean {
+  return !m.error && m.failed === 0 && m.checksFailed === 0;
+}
+
 /**
- * Judge one attempt against the kernel it was measured from.
- *
- * `minGain` is the percentage the improvement has to reach before the change goes into
- * the kernel. Anything smaller is not noise-proof and gets another attempt; anything
- * worse is discarded, because a self-improving loop that can also degrade is a loop that
- * eventually destroys the thing it is improving.
+ * Pure regression gate separated from improvement threshold:
+ * 0 lost passing tests, 0 lost probe checks, 0 forged/missing checks, 0 new failures.
  */
-export function judge(
-  kernel: Measurement,
-  candidate: Measurement,
-  opts: { minGainPct?: number } = {},
-): Verdict {
-  const minGainPct = opts.minGainPct ?? 1;
+export function checkRegressions(kernel: Measurement, candidate: Measurement): RegressionCheck {
   if (!comparable(kernel, candidate)) {
     const why = candidate.error
       ? `la medición del candidato falló: ${candidate.error}`
       : 'las dos mediciones no son comparables';
-    return { kind: 'discard', delta: 0, reason: why };
+    return { ok: false, delta: 0, reason: why };
   }
   const base = scoreOf(kernel);
   const after = scoreOf(candidate);
@@ -100,7 +100,7 @@ export function judge(
   // now (failed, or vanished) is a regression whatever the totals say.
   if (!kernel.passingTests || !candidate.passingTests) {
     return {
-      kind: 'discard',
+      ok: false,
       delta,
       reason: 'falta el informe por test en la base o en el candidato: no comparable, se descarta',
     };
@@ -110,7 +110,7 @@ export function judge(
     const lost = kernel.passingTests.filter((t) => !now.has(t));
     if (lost.length) {
       return {
-        kind: 'discard',
+        ok: false,
         delta,
         reason: `regresión por test: ${lost.length} test(s) que pasaban ya no pasan (${lost.slice(0, 3).join('; ')}). No entra al kernel.`,
       };
@@ -131,7 +131,7 @@ export function judge(
     if (lostChecks.length || candidate.checks < kernel.checks) {
       const detail = lostChecks.length ? ` (${lostChecks.slice(0, 3).join('; ')})` : '';
       return {
-        kind: 'discard',
+        ok: false,
         delta,
         reason: `regresión en las sondas: checks que pasaban ${kernel.checks}->${candidate.checks}${detail}. No entra al kernel.`,
       };
@@ -158,7 +158,7 @@ export function judge(
         : [];
     if (forged.length) {
       return {
-        kind: 'discard',
+        ok: false,
         delta,
         reason: `la sonda del candidato imprimió checks que no son de la sonda (${forged.slice(0, 3).join('; ')}). No entra al kernel.`,
       };
@@ -174,7 +174,7 @@ export function judge(
     );
     if (gone.length) {
       return {
-        kind: 'discard',
+        ok: false,
         delta,
         reason: `faltan checks de la sonda en la salida del candidato (${gone.slice(0, 3).join('; ')}). No entra al kernel.`,
       };
@@ -182,13 +182,35 @@ export function judge(
   }
   if (candidate.failed > kernel.failed || candidate.checksFailed > kernel.checksFailed) {
     return {
-      kind: 'discard',
+      ok: false,
       delta,
       reason:
         `el candidato Rompió algo: fallos ${kernel.failed}->${candidate.failed}, ` +
         `checks ${kernel.checksFailed}->${candidate.checksFailed}. Una regresión no entra al kernel.`,
     };
   }
+  return { ok: true, base, after, delta, pct };
+}
+
+/**
+ * Judge one attempt against the kernel it was measured from.
+ *
+ * `minGain` is the percentage the improvement has to reach before the change goes into
+ * the kernel. Anything smaller is not noise-proof and gets another attempt; anything
+ * worse is discarded, because a self-improving loop that can also degrade is a loop that
+ * eventually destroys the thing it is improving.
+ */
+export function judge(
+  kernel: Measurement,
+  candidate: Measurement,
+  opts: { minGainPct?: number } = {},
+): Verdict {
+  const minGainPct = opts.minGainPct ?? 1;
+  const reg = checkRegressions(kernel, candidate);
+  if (!reg.ok) {
+    return { kind: 'discard', delta: reg.delta, reason: reg.reason };
+  }
+  const { base, after, delta, pct } = reg;
   if (pct >= minGainPct) {
     return {
       kind: 'promote',

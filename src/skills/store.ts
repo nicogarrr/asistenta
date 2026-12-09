@@ -32,6 +32,8 @@ import { join } from 'node:path';
 import { localDay } from '../datecontext.js';
 import { uniqueTmpPath } from '../fs-tmp.js';
 import { log } from '../log.js';
+import { looksLikeCredential, RECALL_STOPWORDS } from '../memory.js';
+import { looksLikeSecret } from '../memory/snapshot.js';
 import { foldAccents } from '../text.js';
 import type { Skill, SkillDraft, SkillTrust } from './types.js';
 
@@ -224,20 +226,30 @@ export function serializeSkillMarkdown(skill: Skill): string {
   return `${out.join('\n')}\n`;
 }
 
+function assertNoSkillSecret(fields: readonly string[]): void {
+  for (const field of fields) {
+    if (looksLikeCredential(field) || looksLikeSecret(field) !== null) {
+      throw new Error('rechazado: un skill no puede guardar credenciales ni secretos');
+    }
+  }
+}
+
 /**
  * Lexical scoring on name, description and whenToUse — the three fields a
- * request can be matched against without reading the whole recipe. No vector
- * search: at personal-agent scale it would add a model, a bill, and a
- * similarity nobody can argue with when it picks the wrong skill.
+ * request can be matched against without reading the whole recipe. Accent-folded
+ * and stopword-filtered so natural Spanish queries match reliably.
  */
 export function scoreSkill(skill: Skill, query: string): number {
-  const needle = query.trim().toLowerCase();
+  const needle = foldAccents(query.trim());
   if (!needle) return 0;
-  const name = skill.name.toLowerCase();
-  const haystack = `${skill.name} ${skill.description} ${skill.whenToUse}`.toLowerCase();
+  const allTokens = needle.split(/[^\p{L}\p{N}]+/u).filter((t) => t.length > 1);
+  const tokens = allTokens.filter((t) => !RECALL_STOPWORDS.has(t));
+  if (allTokens.length > 0 && tokens.length === 0) return 0;
+  const name = foldAccents(skill.name);
+  const haystack = foldAccents(`${skill.name} ${skill.description} ${skill.whenToUse}`);
   let score = haystack.includes(needle) ? 4 : 0;
   if (name.includes(needle)) score += 2;
-  for (const token of needle.split(/[^\p{L}\p{N}]+/u).filter((t) => t.length > 1)) {
+  for (const token of tokens) {
     if (haystack.includes(token)) score += 1;
     if (name.includes(token)) score += 1;
   }
@@ -312,6 +324,13 @@ export class SkillStore {
     if (!name) throw new Error('un skill necesita name');
     const steps = draft.steps.map((step) => oneLine(step)).filter(Boolean);
     if (steps.length === 0) throw new Error('un skill necesita al menos un paso en steps');
+    assertNoSkillSecret([
+      name,
+      draft.description,
+      draft.whenToUse,
+      ...steps,
+      ...(draft.notes ?? []),
+    ]);
     const id = slugify(name);
     const now = Date.now();
     const existing = this.read(id);
@@ -394,6 +413,7 @@ export class SkillStore {
     if (!why) throw new Error('improve necesita un reason que justifique el cambio');
     const steps = newSteps.map((step) => oneLine(step)).filter(Boolean);
     if (steps.length === 0) throw new Error('improve necesita al menos un paso en newSteps');
+    assertNoSkillSecret([why, ...steps]);
     const version = skill.version + 1;
     const note = buildChangeNote(why, today(), version, skill.steps, steps);
     skill.steps = steps;
@@ -405,6 +425,7 @@ export class SkillStore {
 
   search(query: string): Skill[] {
     return this.list()
+      .filter((skill) => !skill.disabled)
       .map((skill) => ({ skill, score: scoreSkill(skill, query) }))
       .filter((hit) => hit.score > 0)
       .sort((a, b) => b.score - a.score || (a.skill.id < b.skill.id ? -1 : 1))

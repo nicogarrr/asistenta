@@ -452,16 +452,23 @@ export const RECALL_STOPWORDS: ReadonlySet<string> = new Set(
   ).split(' '),
 );
 
-const plainToken = (t: string) => t.normalize('NFD').replace(/\p{M}/gu, '');
+export interface RecallOptions {
+  /** Include expired (`caduca < today`) entries when true. Defaults to false. */
+  includeExpired?: boolean;
+  /** Override local day (`YYYY-MM-DD`) used for expiration checks (useful for tests). */
+  today?: string;
+}
 
 export function scoreEntry(entry: MemoryEntry, query: string): number {
-  const needle = query.trim().toLowerCase();
-  const haystack = `${entry.text} ${entry.tags.join(' ')}`.toLowerCase();
+  const needle = foldAccents(query.trim());
+  const haystack = foldAccents(`${entry.text} ${entry.tags.join(' ')}`);
   if (!needle) return 0;
+  const words = new Set(haystack.split(/[^\p{L}\p{N}]+/u).filter(Boolean));
   let score = haystack.includes(needle) ? 4 : 0;
   for (const token of needle.split(/[^\p{L}\p{N}]+/u).filter((t) => t.length > 1)) {
-    if (RECALL_STOPWORDS.has(plainToken(token))) continue;
-    if (haystack.includes(token)) score += 1;
+    if (RECALL_STOPWORDS.has(token)) continue;
+    if (words.has(token)) score += 1;
+    else if (haystack.includes(token)) score += 0.5;
   }
   return score;
 }
@@ -1366,11 +1373,23 @@ export class MemoryStore {
     });
   }
 
-  /** Superseded facts are hidden: a fact that was corrected must not win a recall. */
-  recall(scope: string, query: string, limit: number = DEFAULT_RECALL): MemoryEntry[] {
+  /**
+   * Superseded facts are hidden: a fact that was corrected must not win a recall.
+   * Expired facts (`caduca < today`) are also hidden by default unless `includeExpired: true`.
+   */
+  recall(
+    scope: string,
+    query: string,
+    limit: number = DEFAULT_RECALL,
+    opts: RecallOptions = {},
+  ): MemoryEntry[] {
     const cap = Math.max(1, Math.min(MAX_RECALL, Math.floor(limit)));
+    const day = opts.today ?? today();
+    const includeExpired = opts.includeExpired === true;
     const scored = this.#load(scope)
-      .entries.filter((e) => e.supersededBy === null)
+      .entries.filter(
+        (e) => e.supersededBy === null && (includeExpired || !memoriaCaducada(e, day)),
+      )
       .map((entry, index) => ({ entry, index, score: scoreEntry(entry, query) }))
       .filter((hit) => hit.score > 0);
     // Newer first on a tie, so a recent clarification wins over the noise it
@@ -1402,12 +1421,13 @@ export class MemoryStore {
     scopes: readonly string[],
     query: string,
     limit: number = DEFAULT_RECALL,
+    opts: RecallOptions = {},
   ): MemoryEntry[] {
     const cap = Math.max(1, Math.min(MAX_RECALL, Math.floor(limit)));
     const unique = [...new Set(scopes)];
-    if (unique.length === 1) return this.recall(unique[0] as string, query, cap);
+    if (unique.length === 1) return this.recall(unique[0] as string, query, cap, opts);
     const hits = unique.flatMap((scope, rank) =>
-      this.recall(scope, query, MAX_RECALL).map((entry, index) => ({
+      this.recall(scope, query, MAX_RECALL, opts).map((entry, index) => ({
         entry,
         rank,
         index,

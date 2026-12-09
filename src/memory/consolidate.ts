@@ -37,7 +37,7 @@ import { log } from '../log.js';
 import type { MemoryEntry, MemoryStore } from '../memory.js';
 import type { Embedder } from './semantic.js';
 import { cosine } from './semantic.js';
-import { ENTRY_SEPARATOR, type MemorySnapshot } from './snapshot.js';
+import { ENTRY_SEPARATOR, looksLikeSecret, type MemorySnapshot } from './snapshot.js';
 
 /** Etiqueta que llevan las balas creadas por una fusion. */
 export const CONSOLIDATE_TAG = 'consolidada';
@@ -323,6 +323,8 @@ export function applyScopeGroups(
       store.remember(scope, canonical.text, {
         tags,
         supersedes: members.map((e) => e.id),
+        ...(canonical.tema ? { tema: canonical.tema } : {}),
+        ...(canonical.caduca ? { caduca: canonical.caduca } : {}),
       });
       merged += members.length;
       created += 1;
@@ -356,8 +358,9 @@ export interface ConsolidateProfileResult {
 
 /**
  * Deduplica PERFIL.md por su API publica. La copia recuperable la hace el
- * llamador antes de entrar. Si appendEntry rechaza el canonico (parece un
- * secreto), ese grupo se queda como estaba: mejor repetido que reescrito.
+ * llamador antes de entrar. Comprueba `looksLikeSecret(canonical)` ANTES de
+ * borrar nada, y borra solo entradas exactamente coincidentes (normalizadas),
+ * nunca por subcadena amplia.
  */
 export async function consolidateProfile(
   snapshot: MemorySnapshot,
@@ -370,34 +373,57 @@ export async function consolidateProfile(
     .filter((e) => e.length > 0);
   const asGroupable = entries.map((text) => ({ text, date: '', supersededBy: null }));
   const groups = await groupDuplicates(asGroupable, opts);
-  let removed = 0;
-  let appended = 0;
+  if (groups.length === 0) return { removed: 0, appended: 0 };
+
+  const removeExactFolded = new Set<string>();
+  const toAppend: string[] = [];
+  let pendingRemoved = 0;
+
   for (const group of groups) {
     const canonical = entries[group.canonical];
     if (!canonical) continue;
-    // Se quita el grupo entero (canonica incluida) y se anade una sola copia:
-    // dejar la canonica viva junto a la anadida crearia el duplicado otra vez.
-    // Orden: primero las absorbidas por si alguna CONTIENE a la canonica (ese
-    // removeEntries ya se la llevaria), luego la canonica.
-    const memberTexts = [
-      ...new Set(
-        [...group.absorbed, group.canonical]
-          .map((i) => entries[i])
-          .filter((t): t is string => typeof t === 'string'),
-      ),
-    ];
-    if (memberTexts.length < 2) continue;
-    const gone = memberTexts.reduce((acc, t) => acc + snapshot.removeEntries(t), 0);
-    if (gone === 0) continue;
-    const saved = snapshot.appendEntry(canonical);
-    if (!saved.ok) {
-      log.warn('memory consolidation: profile re-append refused', { reason: saved.reason });
+    // Check secret BEFORE touching/deleting any entries so a refusal never causes data loss.
+    const secretReason = looksLikeSecret(canonical);
+    if (secretReason) {
+      log.warn('memory consolidation: profile canonical refused as secret', {
+        reason: secretReason,
+      });
       continue;
     }
-    removed += gone;
-    appended += 1;
+    const memberIndices = [...new Set([group.canonical, ...group.absorbed])].filter(
+      (i) => typeof entries[i] === 'string',
+    );
+    if (memberIndices.length < 2) continue;
+    for (const idx of memberIndices) {
+      const text = entries[idx];
+      if (text !== undefined) removeExactFolded.add(foldText(text));
+    }
+    toAppend.push(canonical);
   }
-  return { removed, appended };
+
+  if (toAppend.length === 0) return { removed: 0, appended: 0 };
+
+  // Remove only entries whose exact normalized text matches a member of a consolidated group,
+  // preserving unrelated entries that merely contain a member as a substring.
+  const kept: string[] = [];
+  for (const entry of entries) {
+    if (removeExactFolded.has(foldText(entry))) {
+      pendingRemoved += 1;
+    } else {
+      kept.push(entry);
+    }
+  }
+  if (pendingRemoved === 0) return { removed: 0, appended: 0 };
+
+  const nextEntries = [...kept, ...toAppend];
+  const saved = snapshot.savePerfil(nextEntries.join(ENTRY_SEPARATOR));
+  if (!saved.ok) {
+    log.warn('memory consolidation: profile save refused', {
+      reason: saved.reason ?? saved.error,
+    });
+    return { removed: 0, appended: 0 };
+  }
+  return { removed: pendingRemoved, appended: toAppend.length };
 }
 
 export interface ConsolidationReport {
