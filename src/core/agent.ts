@@ -390,7 +390,7 @@ export function detectLoop(history: string[]): LoopKind {
 }
 
 /** Capturas (o fotos) más recientes que van en cada petición al modelo. */
-export const IMAGES_SENT = 3;
+export const IMAGES_SENT = 2;
 
 /**
  * Las capturas que ya no van en ninguna petición, fuera también del historial guardado.
@@ -536,7 +536,7 @@ export function optimizeContextForPromptCache(
 
 export function pruneOldToolResults(
   messages: AgentMessage[],
-  keepRecent = 4,
+  keepRecent = 2,
   minChars = 1200,
   headChars = 260,
 ): AgentMessage[] {

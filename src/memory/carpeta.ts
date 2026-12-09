@@ -344,5 +344,7 @@ export function notaEpisodiosRecientes(
   let out = lineas.slice(-maxLineas);
   while (out.length > 1 && out.join('\n').length > tope) out = out.slice(1);
   const cuerpo = out.join('\n').slice(0, tope);
-  return `Episodios recientes de este chat (diario local memoria/episodios; para más, la acción history):\n${cuerpo}`;
+  // Cercado con <episodios>: splitContextNote mueve el bloque ENTERO (cabecera y
+  // líneas "- fecha …") a la parte volátil; antes solo caía la primera línea.
+  return `<episodios>\nEpisodios recientes de este chat (diario local memoria/episodios; para más, la acción history):\n${cuerpo}\n</episodios>`;
 }
