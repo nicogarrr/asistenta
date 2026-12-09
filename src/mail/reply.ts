@@ -6,21 +6,100 @@ import type { ReadMailAccount } from './idle.js';
 import { type ReplyMessage, readReplyThread } from './reader.js';
 import type { MailAccount, SendResult } from './types.js';
 
+export interface SendMailAccount extends MailAccount {
+  /** Optional explicit TLS mode for SMTP (true = implicit TLS/465, false = STARTTLS/587). */
+  smtpSecure?: boolean;
+}
+
+export interface SmtpConfig {
+  custom: boolean;
+  host: string;
+  port: number;
+  secure: boolean;
+}
+
+function parseSmtpSecure(raw: string | undefined): boolean | undefined {
+  const v = (raw ?? '').trim().toLowerCase();
+  if (!v) return undefined;
+  if (v === '1' || v === 'true' || v === 'yes') return true;
+  if (v === '0' || v === 'false' || v === 'no') return false;
+  throw new Error(`PA_SMTP_SECURE debe ser 1/true o 0/false, no "${raw}".`);
+}
+
+function parseSmtpPort(raw: string | undefined, fallback: number): number {
+  const v = (raw ?? '').trim();
+  if (!v) return fallback;
+  if (!/^\d+$/.test(v)) throw new Error(`PA_SMTP_PORT no es un puerto válido: "${raw}".`);
+  const port = Number(v);
+  if (port < 1 || port > 65_535) throw new Error(`PA_SMTP_PORT fuera de rango: ${port}.`);
+  return port;
+}
+
+/**
+ * Resolves SMTP settings from environment variables (`PA_SMTP_HOST`, `PA_SMTP_PORT`,
+ * `PA_SMTP_SECURE`), defaulting to Gmail (`smtp.gmail.com:465`, implicit TLS) when
+ * `PA_SMTP_HOST` is not set.
+ */
+export function resolveSmtpConfig(env: NodeJS.ProcessEnv = process.env): SmtpConfig {
+  const rawHost = (env.PA_SMTP_HOST ?? '').trim();
+  const explicitSecure = parseSmtpSecure(env.PA_SMTP_SECURE);
+  if (!rawHost) {
+    const port = parseSmtpPort(env.PA_SMTP_PORT, explicitSecure === false ? 587 : 465);
+    return {
+      custom: false,
+      host: 'smtp.gmail.com',
+      port,
+      secure: explicitSecure ?? port === 465,
+    };
+  }
+  if (rawHost.length > 253 || !/^[a-zA-Z0-9.-]+$/.test(rawHost) || rawHost.startsWith('.')) {
+    throw new Error(`PA_SMTP_HOST no es un servidor SMTP válido: "${rawHost}".`);
+  }
+  const defaultPort = explicitSecure === false ? 587 : 465;
+  const port = parseSmtpPort(env.PA_SMTP_PORT, defaultPort);
+  return {
+    custom: true,
+    host: rawHost,
+    port,
+    secure: explicitSecure ?? port === 465,
+  };
+}
+
 export async function loadSendMailAccount(
   get: (key: string) => Promise<string | undefined | null> = vaultGet,
-): Promise<MailAccount | null> {
+  env: NodeJS.ProcessEnv = process.env,
+): Promise<SendMailAccount | null> {
   const address = (await get('mailSend:address'))?.trim();
-  const password = (await get('mailSend:password'))?.replace(/ /g, '');
-  if (!address || !password) return null;
-  if (!/^[^@\s]+@gmail\.com$/i.test(address) || !/^[a-zA-Z]{16}$/.test(password))
-    throw new Error('mailSend requiere Gmail y contraseña de aplicación dedicada.');
+  const rawPassword = await get('mailSend:password');
+  if (!address || !rawPassword?.trim()) return null;
+  const smtp = resolveSmtpConfig(env);
+  if (!smtp.custom) {
+    const password = rawPassword.replace(/ /g, '');
+    if (!/^[^@\s]+@gmail\.com$/i.test(address) || !/^[a-zA-Z]{16}$/.test(password))
+      throw new Error('mailSend requiere Gmail y contraseña de aplicación dedicada.');
+    return {
+      address,
+      password,
+      imapHost: 'imap.gmail.com',
+      imapPort: 993,
+      smtpHost: smtp.host,
+      smtpPort: smtp.port,
+      ...(smtp.secure !== (smtp.port === 465) ? { smtpSecure: smtp.secure } : {}),
+    };
+  }
+  if (!/^[a-zA-Z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$/.test(address)) {
+    throw new Error('mailSend requiere una dirección de correo válida.');
+  }
+  const password = rawPassword.trim();
+  const imapHost = (env.PA_IMAP_HOST ?? '').trim() || smtp.host.replace(/^smtp([.-])/i, 'imap$1');
   return {
     address,
     password,
-    imapHost: 'imap.gmail.com',
+    imapHost,
     imapPort: 993,
-    smtpHost: 'smtp.gmail.com',
-    smtpPort: 465,
+    smtpHost: smtp.host,
+    smtpPort: smtp.port,
+    smtpSecure: smtp.secure,
   };
 }
 function recipient(from: string): string {

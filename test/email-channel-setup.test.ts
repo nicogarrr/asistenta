@@ -49,7 +49,7 @@ describe('setupEmailChannel', () => {
     expect(r.channel?.name).toBe('correo');
     await r.channel?.start({ onMessage: () => {} } as never);
     await r.channel?.stop();
-    expect(d.poll).toHaveBeenCalledWith(read, '/tmp/x/correo-canal.json');
+    expect(d.poll).toHaveBeenCalledWith(read, join('/tmp/x', 'correo-canal.json'));
   });
 });
 

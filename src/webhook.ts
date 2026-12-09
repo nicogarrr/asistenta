@@ -17,9 +17,14 @@ import { createServer } from './node-http.js';
 
 export const WEBHOOK_HOST = '127.0.0.1';
 export const WEBHOOK_MIN_TOKEN = 24;
-export const WEBHOOK_MAX_BODY = 8 * 1024;
+export const WEBHOOK_MAX_BODY = 32 * 1024;
 /** Margen de la marca de tiempo de la firma V2, hacia atrás y hacia delante. */
 export const WEBHOOK_SIGNATURE_WINDOW_MS = 5 * 60 * 1000;
+const WEBHOOK_MAX_DEPTH = 6;
+const WEBHOOK_MAX_KEYS = 50;
+const WEBHOOK_MAX_ITEMS = 50;
+const WEBHOOK_MAX_STRING = 500;
+const WEBHOOK_SUMMARY_MAX_CHARS = 4_000;
 
 export interface WebhookConfig {
   port: number;
@@ -69,10 +74,99 @@ export interface WebhookResult {
   message: string;
 }
 
+export interface WebhookPayloadContext {
+  /** Parsed and sanitized JSON payload (bounded depth, keys, strings). */
+  data: unknown;
+  /** Data-fenced `<webhook_payload>` summary safe to forward as untrusted input. */
+  summary: string;
+}
+
 export interface WebhookServerOptions extends WebhookConfig {
-  trigger: (name: string) => Promise<WebhookResult>;
+  trigger: (name: string, payload?: WebhookPayloadContext) => Promise<WebhookResult>;
   now?: () => number;
   log?: (msg: string, fields?: Record<string, unknown>) => void;
+}
+
+function sanitizeString(input: string, maxLen = WEBHOOK_MAX_STRING): string {
+  // Strip control characters except tab/newline and neutralize fence-breaking tags.
+  let out = '';
+  for (let i = 0; i < input.length && out.length < maxLen; i++) {
+    const code = input.charCodeAt(i);
+    if (code === 13) continue;
+    if (code === 9 || code === 10 || (code >= 32 && code !== 127)) {
+      out += input[i] ?? '';
+    }
+  }
+  if (input.length > maxLen) out = `${out.slice(0, Math.max(0, maxLen - 1))}…`;
+  return out.replace(/<\/?webhook_payload\b[^>]*>/gi, '[etiqueta_eliminada]');
+}
+
+const FORBIDDEN_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+
+/** Recursively sanitizes and bounds parsed JSON webhook payloads. */
+export function sanitizeWebhookValue(value: unknown, depth = 0): unknown {
+  if (value === null || typeof value === 'boolean') return value;
+  if (typeof value === 'number') return Number.isFinite(value) ? value : null;
+  if (typeof value === 'string') return sanitizeString(value);
+  if (depth >= WEBHOOK_MAX_DEPTH) return '[profundidad_maxima]';
+  if (Array.isArray(value)) {
+    const sliced = value
+      .slice(0, WEBHOOK_MAX_ITEMS)
+      .map((item) => sanitizeWebhookValue(item, depth + 1));
+    if (value.length > WEBHOOK_MAX_ITEMS) {
+      sliced.push(`[+${value.length - WEBHOOK_MAX_ITEMS} más]`);
+    }
+    return sliced;
+  }
+  if (typeof value === 'object') {
+    const out: Record<string, unknown> = {};
+    let count = 0;
+    for (const [rawKey, v] of Object.entries(value as Record<string, unknown>)) {
+      if (FORBIDDEN_KEYS.has(rawKey)) continue;
+      if (count >= WEBHOOK_MAX_KEYS) {
+        out._truncado = true;
+        break;
+      }
+      const key = sanitizeString(rawKey, 100);
+      if (!key || FORBIDDEN_KEYS.has(key)) continue;
+      out[key] = sanitizeWebhookValue(v, depth + 1);
+      count++;
+    }
+    return out;
+  }
+  return null;
+}
+
+/**
+ * Parses an optional bounded JSON webhook body and wraps it in a sanitized,
+ * data-fenced `<webhook_payload>` summary.
+ * - Empty body → `{ ok: true }` (no payload, 100% backwards-compatible).
+ * - Valid JSON → `{ ok: true, payload: { data, summary } }`.
+ * - Invalid JSON with `application/json` Content-Type → `{ ok: false, error }`.
+ * - Non-JSON text without JSON Content-Type → `{ ok: true }` (ignored safely).
+ */
+export function parseWebhookPayload(
+  raw: string,
+  contentType = '',
+): { ok: true; payload?: WebhookPayloadContext } | { ok: false; error: string } {
+  const trimmed = raw.trim();
+  if (!trimmed) return { ok: true };
+  const isJsonHeader = /application\/(?:[a-z0-9.+-]+\+)?json/i.test(contentType);
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(trimmed);
+  } catch {
+    if (isJsonHeader) return { ok: false, error: 'cuerpo JSON no válido' };
+    return { ok: true };
+  }
+  const data = sanitizeWebhookValue(parsed);
+  let serialized = JSON.stringify(data, null, 2) ?? 'null';
+  if (serialized.length > WEBHOOK_SUMMARY_MAX_CHARS) {
+    serialized = `${serialized.slice(0, WEBHOOK_SUMMARY_MAX_CHARS - 1)}…`;
+  }
+  serialized = serialized.replace(/<\/?webhook_payload\b[^>]*>/gi, '[etiqueta_eliminada]');
+  const summary = `<webhook_payload untrusted="true">\n${serialized}\n</webhook_payload>`;
+  return { ok: true, payload: { data, summary } };
 }
 
 function digest(value: string): Buffer {
@@ -200,13 +294,21 @@ export async function startWebhookServer(
         } catch {
           return reply(res, 400, 'nombre de rutina mal codificado');
         }
-        if (body === null && (await readBody(req)) === null)
-          return reply(res, 413, 'cuerpo demasiado grande');
+        if (body === null) {
+          body = await readBody(req);
+          if (body === null) return reply(res, 413, 'cuerpo demasiado grande');
+        }
         if (opts.allow.length && !opts.allow.includes(name)) {
           return reply(res, 403, `la rutina "${name}" no está en PA_WEBHOOK_ROUTINES`);
         }
-        const r = await opts.trigger(name);
-        opts.log?.('webhook: disparo', { name, status: r.status });
+        const parsed = parseWebhookPayload(body, String(req.headers['content-type'] ?? ''));
+        if (!parsed.ok) return reply(res, 400, parsed.error);
+        const r = await opts.trigger(name, parsed.payload);
+        opts.log?.('webhook: disparo', {
+          name,
+          status: r.status,
+          hasPayload: Boolean(parsed.payload),
+        });
         return reply(res, r.status, r.message);
       } catch (err) {
         opts.log?.('webhook: error', { err: String(err) });
