@@ -836,19 +836,32 @@ export function createComputerTool(
       return notCompared(`la captura previa ha fallado (${errorText(err)})`);
     }
     await action();
-    // Long enough for a repaint to land. Windows animations run 150-250ms, so a
-    // shorter settle reports the change before it is visible.
-    await sleep(config.verifySettleMs);
-    let after: Buffer;
-    try {
-      const shot = await backend.screenshot();
+    // Adaptive settle: poll every ~60ms up to the configured budget and stop at
+    // the first real change. Animations land in 150-250ms, but an instant repaint
+    // used to wait the whole budget; now it costs one short poll. The budget stays
+    // `PA_VERIFY_SETTLE_MS` as the ceiling, so a slow repaint is still seen.
+    const budgetMs = Math.max(0, config.verifySettleMs);
+    const pollMs = 60;
+    const startedAt = Date.now();
+    let diff: FrameDiff | null = null;
+    let shot: Screenshot | null = null;
+    for (;;) {
+      const remaining = budgetMs - (Date.now() - startedAt);
+      if (remaining > 0) await sleep(Math.min(pollMs, remaining));
+      try {
+        shot = await backend.screenshot();
+      } catch (err) {
+        log.warn('verification post-action capture failed', { err });
+        return notCompared(`la captura posterior ha fallado (${errorText(err)})`);
+      }
       lastAfter = shot;
-      after = shot.image;
-    } catch (err) {
-      log.warn('verification post-action capture failed', { err });
-      return notCompared(`la captura posterior ha fallado (${errorText(err)})`);
+      diff = await compareFrames(before, shot.image, at ? { at, radius: 48 } : {});
+      // A change (or an unanswerable comparison) is the answer. Only an inert
+      // frame keeps polling, and never past the configured ceiling.
+      if (diff.changed || diff.failed) break;
+      if (Date.now() - startedAt >= budgetMs) break;
     }
-    return compareFrames(before, after, at ? { at, radius: 48 } : {});
+    return diff;
   };
 
   /**

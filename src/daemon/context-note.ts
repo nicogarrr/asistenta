@@ -177,8 +177,10 @@ export function buildContextNote(
   if (skills) {
     let index = '';
     try {
-      // Las skills de programación solo entran si la petición suena a código.
-      index = skillsIndex(skillsForContext(skills.list(), request));
+      // Índice estable: SIN filtro por la petición actual. Antes la pertenencia
+      // cambiaba al alternar código↔charla y rompía la caché del prefijo; unas
+      // pocas líneas de índice (~25 tok cada una) cuestan mucho menos que un fallo.
+      index = skillsIndex(skillsForContext(skills.list(), undefined));
     } catch (err) {
       log.warn('skills index failed', { err: String(err) });
     }
@@ -245,7 +247,12 @@ const VOLATILE_XML_TAGS = [
   'fechas',
 ] as const;
 
-const VOLATILE_TAG_RE = new RegExp(`<(${VOLATILE_XML_TAGS.join('|')})>[\\s\\S]*?<\\/\\1>`, 'g');
+// Acepta atributos (`<apuntes tema="derecho">`): sin ellos, el bloque entero
+// (hasta ~5.6k chars) se quedaba en la parte estable y rompía la caché cada turno.
+const VOLATILE_TAG_RE = new RegExp(
+  `<(${VOLATILE_XML_TAGS.join('|')})(?:\\s[^>]*)?>[\\s\\S]*?<\\/\\1>`,
+  'g',
+);
 const VOLATILE_LINE_RE = /^(?:Ahora:|Episodios recientes:|\[Fecha y hora\b).*$/gm;
 
 export interface SplitContextNote {

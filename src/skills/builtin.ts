@@ -97,9 +97,13 @@ export function looksLikeCoding(request: string | undefined): boolean {
 }
 
 /**
- * Las skills que deben ir en el índice del contexto para esta petición: las de
- * programación solo si la petición suena a código. Sin petición conocida, se
- * ocultan (no hay señal de que se esté programando).
+ * Las skills que deben ir en el índice del contexto, según la petición.
+ *
+ * Sin petición conocida (`undefined`) devuelve TODAS las activas: es el modo que
+ * usa la nota de contexto, que debe ser estable entre turnos. Filtrar por el
+ * mensaje actual hacía que la pertenencia cambiara al alternar código↔charla y
+ * rompía la caché del prefijo. Con petición, las de programación solo entran si
+ * suena a código (selección puntual, no para el índice estable).
  */
 export function skillsForContext<T extends Pick<Skill, 'category' | 'disabled'>>(
   skills: readonly T[],
@@ -107,6 +111,7 @@ export function skillsForContext<T extends Pick<Skill, 'category' | 'disabled'>>
 ): T[] {
   // Una skill desactivada por el dueño («quita la de X») no entra nunca.
   const active = skills.filter((s) => !s.disabled);
+  if (request === undefined) return active;
   if (looksLikeCoding(request)) return active;
   return active.filter((s) => s.category !== CODING_CATEGORY);
 }

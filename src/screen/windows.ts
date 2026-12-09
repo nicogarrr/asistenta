@@ -14,7 +14,13 @@ import {
   splitAsciiSegments,
   winChordVirtualKeys,
 } from './keys.js';
-import { PsHost, PsHostLost, PsScriptError, recordPsLatency } from './ps-host.js';
+import {
+  type PsHost,
+  PsHostLost,
+  PsScriptError,
+  recordPsLatency,
+  sharedPsHost,
+} from './ps-host.js';
 import { psString } from './ps-string.js';
 import {
   type ElementLookup,
@@ -60,7 +66,7 @@ async function spawnPowerShell(script: string): Promise<PsResult> {
  */
 export function defaultRunner(
   env: NodeJS.ProcessEnv = process.env,
-  host: PsHost | null = env.PA_PS_HOST === '0' ? null : new PsHost(),
+  host: PsHost | null = env.PA_PS_HOST === '0' ? null : sharedPsHost(),
   spawnRun: (script: string) => Promise<PsResult> = spawnPowerShell,
 ): (script: string) => Promise<PsResult> {
   let failures = 0;
@@ -132,6 +138,14 @@ export class WindowsScreen implements ScreenBackend {
    * edge the same screen reads at ~1.5k. The computer tool sets this from config.
    */
   #maxEdge = 0;
+  /**
+   * Real desktop size reported by the last successful capture. `screenSize()`
+   * used to spend an extra `PA_SIZE` round trip right before that same capture;
+   * the native width/height the JPEG was taken from are already the answer.
+   * Cache is replaced (invalidated) whenever a capture reports new geometry, so
+   * `assertSameDesktop` still sees a resolution/monitor change.
+   */
+  #nativeSize: { width: number; height: number } | null = null;
 
   /** Applies screenshot scaling to every subsequent capture. 0 disables it. */
   setScaling(maxEdge: number): void {
@@ -165,6 +179,7 @@ export class WindowsScreen implements ScreenBackend {
       if (actual.width !== geometry.width || actual.height !== geometry.height) {
         throw new Error('JPEG y geometría no coinciden; no se puede mapear el cursor.');
       }
+      this.#nativeSize = { width: geometry.nativeWidth, height: geometry.nativeHeight };
       return { image: jpeg, mimeType: 'image/jpeg', ...geometry };
     } finally {
       try {
@@ -176,6 +191,11 @@ export class WindowsScreen implements ScreenBackend {
   }
 
   async screenSize(): Promise<{ width: number; height: number }> {
+    // The capture we just made already knows the native desktop size: reuse it
+    // instead of a `PA_SIZE` round trip. A capture with different geometry
+    // replaces this, which is what keeps resolution-change detection honest.
+    const cached = this.#nativeSize;
+    if (cached) return { width: cached.width, height: cached.height };
     const { stdout } = await this.#physicalPs(
       `$b=[PaDesktop]::Bounds(); Write-Output "PA_SIZE $($b[2])x$($b[3])"`,
     );

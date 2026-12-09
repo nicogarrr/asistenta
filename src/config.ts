@@ -78,7 +78,11 @@ export interface Config {
   computerUse?: boolean;
   /** Con map: true, dibuja el número de cada elemento sobre la captura (Set-of-Mark). */
   computerMarks?: boolean;
-  /** How long to wait after an action before comparing frames. Windows animations land in ~250ms. */
+  /**
+   * Ceiling for the adaptive post-action settle: the diff polls every ~60ms and
+   * stops at the first change, so this is only how long an inert screen is
+   * watched. Windows animations land in ~250ms.
+   */
   verifySettleMs: number;
   /** Cron jobs from PA_CRON, newline separated `schedule<TAB>prompt`. */
   cron: Array<{ schedule: string; prompt: string }>;
@@ -286,7 +290,7 @@ export function loadConfig(): Config {
     verifyActions: flag('PA_VERIFY_ACTIONS', true),
     computerUse: flag('PA_COMPUTER_USE', true),
     computerMarks: flag('PA_COMPUTER_MARKS', true),
-    verifySettleMs: num('PA_VERIFY_SETTLE_MS', 350),
+    verifySettleMs: num('PA_VERIFY_SETTLE_MS', 300),
     cron,
     retry: {
       // Three tries with full jitter. More than that turns a genuinely broken
