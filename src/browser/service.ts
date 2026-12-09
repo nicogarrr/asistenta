@@ -1114,9 +1114,13 @@ export class BrowserService {
   /** Launches in flight, so concurrent callers for one scope share a single browser. */
   readonly #opening = new Map<string, Promise<Session>>();
   readonly #options: Required<
-    Omit<BrowserServiceOptions, 'policy' | 'sharedProfileKey' | 'cdpPort' | 'cdpDeps' | 'opencode'>
+    Omit<
+      BrowserServiceOptions,
+      'policy' | 'sharedProfileKey' | 'cdpPort' | 'cdpDeps' | 'opencode' | 'guardProxyResolve'
+    >
   > & {
     policy: BrowserPolicy;
+    guardProxyResolve?: ProxyResolver;
     sharedProfileKey?: (scope: string) => string | undefined;
     cdpPort?: number;
     cdpDeps?: CdpDeps;
