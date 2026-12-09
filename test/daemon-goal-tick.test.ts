@@ -31,6 +31,7 @@ function fakeThread(key: string, name: string, run?: (p: string) => Promise<unkn
       clearSession: (k: string) => {
         t.cleared.push(k);
       },
+      markAutonomous: () => {},
     },
   };
   return t;

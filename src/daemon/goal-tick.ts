@@ -15,7 +15,7 @@ export interface TickThread {
   key: string;
   name: string;
   agent: Pick<PersonalAgent, 'attachContext' | 'run'>;
-  gate: Pick<Gate, 'clearSession'>;
+  gate: Pick<Gate, 'clearSession' | 'markAutonomous'>;
   /** Cola de turnos del hilo: el tick se encadena aquí, nunca se solapa con una conversación. */
   tail: Promise<unknown>;
   /** /stop la incrementa: un tick encolado antes de /stop no corre. */
@@ -77,6 +77,8 @@ export function createGoalTickExecute<T extends TickThread>(
         );
       });
       let result: AgentRunResult | null = null;
+      // Un tick de objetivo corre sin que nadie mire: no publica ni fusiona (autonomous-ship.ts).
+      thread.gate.markAutonomous(thread.key);
       try {
         thread.agent.attachContext(contextNoteFor(thread, prompt));
         result = await thread.agent.run(prompt);

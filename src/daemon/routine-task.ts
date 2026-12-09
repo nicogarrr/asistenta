@@ -51,6 +51,7 @@ export function createRoutineTask<T extends TickThread>(
           'goal-tick',
         );
       });
+      thread.gate.markAutonomous(thread.key);
       try {
         thread.agent.attachContext(contextNoteFor(thread, prompt));
         const result = await thread.agent.run(prompt);

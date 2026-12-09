@@ -6,6 +6,7 @@ import type { DatabaseSync } from 'node:sqlite';
 import { fileURLToPath } from 'node:url';
 import { COMPUTER_GRANT_WINDOW_MS, unapprovableOperation } from './approval-text.js';
 import { hashArgs } from './audit/calls.js';
+import { autonomousShipDenial } from './autonomous-ship.js';
 import {
   egressHost,
   egressTaintReason,
@@ -1091,6 +1092,8 @@ export class Gate {
   readonly #forcedAsk = new Map<string, (call: ToolCall) => string | null>();
   /** Acciones (huella exacta) que el dueño denegó en este turno: no se repregunta. */
   readonly #denied = new Map<string, Set<string>>();
+  /** Sesiones de un turno que nadie supervisa (rutina, tarea pasada al agente). */
+  readonly #autonomous = new Set<string>();
   /** sessionId -> last outside content read in this session (taint gate). */
   readonly #taint = new Map<string, { source: string; at: number }>();
   #taintGate = true;
@@ -2052,6 +2055,7 @@ export class Gate {
    * standing decision, not part of any one task.
    */
   clearSession(sessionId: string): void {
+    this.#autonomous.delete(sessionId);
     this.#approved.delete(sessionId);
     this.#denied.delete(sessionId);
     this.#unsettled.delete(sessionId);
@@ -2620,7 +2624,24 @@ export class Gate {
     });
   }
 
+  /** Marca la sesión como turno sin supervisión: no podrá fusionar, publicar ni empujar a main. */
+  markAutonomous(sessionId: string): void {
+    this.#autonomous.add(sessionId);
+  }
+
   async check(sessionId: string, call: ToolCall): Promise<Decision> {
+    if (
+      this.#autonomous.has(sessionId) &&
+      call.tool === 'shell' &&
+      typeof call.args.command === 'string'
+    ) {
+      const why = autonomousShipDenial(call.args.command);
+      if (why)
+        return this.#record(call, {
+          verdict: 'deny',
+          reason: `Turno sin supervisión: no se permite publicar ni fusionar (${why}). Pídeselo al dueño en una conversación.`,
+        });
+    }
     const typed = typedLineAfter(this.#typedLine.get(sessionId) ?? '', call);
     if (typed && pastesUnknownNearSecret(typed)) {
       const hidden = this.#rules.find((r) => r.id === 'deny-hidden-cli');
