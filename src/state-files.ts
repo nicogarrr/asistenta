@@ -79,6 +79,11 @@ export const STATE_ENTRIES: readonly StateEntry[] = [
     backup: 'dir',
   },
   {
+    name: 'recall-metrics',
+    what: 'telemetría de recall (recuentos por semana, sin consulta ni contenido): recall-weekly-<semana>.json',
+    backup: 'dir',
+  },
+  {
     name: 'boot-notice.json',
     what: 'hora y resultado del último aviso de arranque (solo si algo falla, una vez por problema; PA_BOOT_NOTICE; lo enseña pa autostart status)',
     backup: 'file',

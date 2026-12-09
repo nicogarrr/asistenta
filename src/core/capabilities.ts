@@ -391,6 +391,24 @@ export const CAPABILITIES: readonly Capability[] = [
     note: 'órdenes al iPhone por correo (atajo «Orden de Asistenta»); cada una pide aprobación.',
   },
   {
+    name: 'gerarai',
+    deferred: {
+      group: 'gerarai',
+      pattern: /gerarai|\btesis\b|mi cartera|alertas? de (?:inversi[óo]n|cartera)/i,
+      purpose: 'ver las tesis, la cartera y las alertas de GerarAI (solo lectura)',
+    },
+    note: 'vista de solo lectura de GerarAI por el enlace /link; no opera ni envía nada.',
+  },
+  {
+    name: 'prepara_viaje',
+    deferred: {
+      group: 'espana',
+      pattern: /\/viaje\b|prep[áa]rame el viaje|trenes? (?:a|de|el)\b|viaje (?:a|en tren)/i,
+      purpose: 'preparar un viaje de un día: trenes Renfe, incidencias DGT, tiempo y agenda',
+    },
+    note: 'plan de viaje de solo lectura (Renfe sin reservar, DGT, tiempo, festivos, calendario).',
+  },
+  {
     name: 'boe',
     deferred: {
       group: 'espana',
