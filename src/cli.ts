@@ -70,6 +70,7 @@ import {
   retryTarget,
   rewindLastTurn,
 } from './retry-turn.js';
+import { arrancaSenuelo, SENUELO_AVISO_FILE } from './senuelo-arranque.js';
 import { fileFallbackText, foldAccents, sliceSafe } from './text.js';
 import { startWebhookServer, webhookConfig } from './webhook.js';
 import './envfile.js';
@@ -12673,6 +12674,29 @@ async function serveCommand(control?: ControlStartup): Promise<number> {
       log.warn('webhook not started', { err: String(err) });
     }
   }
+
+  // Fase 2: señuelo aislado (apagado salvo PA_SENUELO=1; docs en .env.example).
+  await arrancaSenuelo({
+    env: process.env,
+    marcaPath: join(paths.state, SENUELO_AVISO_FILE),
+    ownerChatId: vigilanteOwnerId,
+    enviar: (chatId, text) =>
+      say(
+        {
+          channel: 'telegram',
+          account: telegram.account,
+          chatId,
+          userId: chatId,
+          text: '',
+          authorised: true,
+          messageId: 'senuelo-aviso',
+          receivedAt: new Date().toISOString(),
+        },
+        text,
+        { quote: false },
+      ),
+    log: (nivel, msg, campos) => log[nivel](msg, campos ?? {}),
+  });
 
   log.info('daemon ready', { allowed, threads: threads.size });
 

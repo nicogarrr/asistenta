@@ -78,6 +78,11 @@ export const STATE_ENTRIES: readonly StateEntry[] = [
     what: 'hora y resultado del último aviso de arranque (solo si algo falla, una vez por problema; PA_BOOT_NOTICE; lo enseña pa autostart status)',
     backup: 'file',
   },
+  {
+    name: 'senuelo-aviso.json',
+    what: 'hora del último aviso del señuelo (máx. 1 por hora; solo existe con PA_SENUELO=1)',
+    backup: 'file',
+  },
   { name: 'voice.db', what: 'estado de voz', backup: 'db' },
   {
     name: 'bandeja.db',
