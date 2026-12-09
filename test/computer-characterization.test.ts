@@ -344,7 +344,8 @@ describe('computer · verificación antes/después', () => {
   });
 
   it('veredicto «no ha cambiado» llega tal cual al modelo', async () => {
-    compareFrames.mockResolvedValueOnce({
+    // El settle adaptativo llama a compareFrames varias veces: el veredicto fijo vale para todas.
+    compareFrames.mockResolvedValue({
       changed: false,
       ratio: 0,
       localRatio: 0,
