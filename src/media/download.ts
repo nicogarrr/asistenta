@@ -20,6 +20,7 @@ const FFMPEG: string | null =
 
 import { childEnv } from '../child-env.js';
 import { COOKIE_BROWSERS } from './cookie-browsers.js';
+import { ytdlpProxyArgs } from './ytdlp-guard.js';
 
 /**
  * Download a video or a PDF from a link the user pasted, so it can be sent back to the chat.
@@ -313,6 +314,7 @@ export async function downloadVideo(
     /** Hosts permitidos (PA_FETCH_ALLOWED_HOSTS): enlace inicial y cada redirección. */
     allowHost?: (hostname: string) => boolean;
   } = {},
+  runImpl: typeof run = run,
 ): Promise<DownloadResult> {
   const url = parsePublicUrl(rawUrl);
   if (
@@ -342,9 +344,11 @@ export async function downloadVideo(
   try {
     let tooBig = false;
     // Looks like a real Chrome to sites that fingerprint TLS; null when yt-dlp cannot.
-    let impersonate = await impersonateTarget(ytdlp);
+    let impersonate = await impersonateTarget(ytdlp, runImpl);
     for (const height of HEIGHTS) {
+      const proxyArgs = await ytdlpProxyArgs();
       const args = (imp: string | null): string[] => [
+        ...proxyArgs,
         ...(imp ? ['--impersonate', imp] : []),
         ...(cookies ? ['--cookies-from-browser', cookies] : []),
         '--no-playlist',
@@ -369,7 +373,7 @@ export async function downloadVideo(
         '--',
         finalUrl.toString(),
       ];
-      let res = await run(ytdlp, args(impersonate), VIDEO_TIMEOUT_MS);
+      let res = await runImpl(ytdlp, args(impersonate), VIDEO_TIMEOUT_MS);
       if (
         impersonate &&
         res.code !== 0 &&
@@ -381,7 +385,7 @@ export async function downloadVideo(
           stderr: res.stderr.slice(0, 300),
         });
         impersonate = null;
-        res = await run(ytdlp, args(null), VIDEO_TIMEOUT_MS);
+        res = await runImpl(ytdlp, args(null), VIDEO_TIMEOUT_MS);
       }
       if (res.code === 'ENOENT') {
         return {
@@ -500,7 +504,9 @@ export async function downloadAudio(
   const dir = await mkdtemp(join(tmpdir(), 'asistenta-dl-'));
   try {
     const impersonate = await impersonateTarget(ytdlp, runImpl);
+    const proxyArgs = await ytdlpProxyArgs();
     const args = (imp: string | null): string[] => [
+      ...proxyArgs,
       ...(imp ? ['--impersonate', imp] : []),
       ...(cookies ? ['--cookies-from-browser', cookies] : []),
       '--no-playlist',
