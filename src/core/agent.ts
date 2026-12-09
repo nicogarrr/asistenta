@@ -945,6 +945,12 @@ export class PersonalAgent {
       factMemory?: { existing: () => string[]; write: (facts: string[]) => number };
       deferTools?: boolean;
       /**
+       * Precarga automática de herramientas diferidas por patrón del mensaje
+       * (`ToolLoadout.loadFor`). En harness `lean` se apaga: el modelo decide qué
+       * cargar con `cargar_herramienta`. Por defecto true (comportamiento previo).
+       */
+      autoLoadTools?: boolean;
+      /**
        * Freno de presupuesto diario (F2): lo pone el daemon (cli.ts). Se
        * consulta en cada run; null = freno inactivo o sin modelo barato.
        */
@@ -1252,6 +1258,7 @@ export class PersonalAgent {
       };
     }
     personal.#loadout = loadout;
+    personal.#autoLoadTools = opts.autoLoadTools !== false;
     personal.#baseTools = tools as AgentTool[];
     return personal;
   }
@@ -1462,6 +1469,8 @@ export class PersonalAgent {
   }
 
   #loadout?: ToolLoadout;
+  /** Precarga automática por patrón; se apaga en harness lean (control al modelo). */
+  #autoLoadTools = true;
   /** Base array captured at create(); the non-deferred path mutates it in place. */
   #baseTools: AgentTool[] = [];
 
@@ -1639,8 +1648,12 @@ export class PersonalAgent {
         });
       }
       if (this.#loadout) {
-        const added = this.#loadout.loadFor(prompt);
-        if (added.length) log.info('tools loaded for this message', { added });
+        // En lean no se precarga por patrón: el modelo pide lo que necesita con
+        // cargar_herramienta. En full/deferred sí se mantiene la precarga previa.
+        if (this.#autoLoadTools) {
+          const added = this.#loadout.loadFor(prompt);
+          if (added.length) log.info('tools loaded for this message', { added });
+        }
         this.#agent.state.tools = this.#loadout.active();
       }
       // Where this run's messages begin: a retry rewinds only its own attempt.
