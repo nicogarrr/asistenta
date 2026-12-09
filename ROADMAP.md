@@ -4,6 +4,13 @@ Documento de trabajo. Distingue decisiones tomadas por Nico de recomendaciones
 del equipo (aun por confirmar item a item). Las fases futuras llevan sus
 disparadores: hasta que no se cumplen, no se construye.
 
+> **Corrección (2026-12-07):** la entrada de REA en «Descartado» reflejaba la
+> valoración del informe del 11-oct-2026, pero REA se implementó después y hoy
+> está activo: Asistenta lo usa si está instalado, encendido salvo `PA_REA=0`
+> (README.md, README.es.md, [docs/rea.md](docs/rea.md), `src/mcp/rea.ts`).
+> La entrada se retira de «Descartado» y se recoge en «Decidido por Nico».
+> El resto del documento sigue vigente tal cual.
+
 ## Decidido por Nico
 
 1. **Router de peticiones por niveles 1-4** (complejidad/coste): clasifica cada
@@ -23,6 +30,12 @@ disparadores: hasta que no se cumplen, no se construye.
    en contra).
 4. **PWA de CavaAI** (manifest + service worker + instalable + push; coste 0):
    aprobada, vive en el backlog de CavaAI.
+5. **REA activo** (antes descartado en este mismo documento por la valoración
+   del 11-oct-2026; implementado después): Asistenta usa REA para analizar
+   programas de Windows, apps Electron, .NET y webs. Encendido salvo
+   `PA_REA=0`, solo lectura, solo el dueño y con permiso cada vez. Guías:
+   [docs/rea.md](docs/rea.md) (uso) y [docs/rea-equipo.md](docs/rea-equipo.md)
+   (estudiar otras apps para preparar carriles).
 
 ## Seleccionado para adaptar (recomendacion del equipo, bajo el mandato general)
 
@@ -57,7 +70,6 @@ confirmacion item a item si se quiere.
   pago; verificar coste/disponibilidad actual antes de cualquier uso. Se
   adapta solo el patron.
 - **gods-eye-view**: visual, no aporta evidencia financiera ni capacidad.
-- **REA**: investigacion puntual de apps; no mejora lo existente.
 - **paperclip**: sobreestructura para dos proyectos personales.
 - **karpathy-skills como paquete**: sin licencia formal detectada; se adaptan
   los principios con redaccion propia.
