@@ -29,31 +29,62 @@ export class ChannelRegistry {
 
   async startAll(handlers: ChannelHandlers): Promise<void> {
     this.#handlers = handlers;
+    for (const adapter of this.#adapters.values()) await this.#startOne(adapter, handlers);
+  }
+
+  async #startOne(adapter: ChannelAdapter, handlers: ChannelHandlers): Promise<void> {
     const onTvButton = handlers.onTvButton?.bind(handlers);
     const onFuncionesButton = handlers.onFuncionesButton?.bind(handlers);
     const onUpdateButton = handlers.onUpdateButton?.bind(handlers);
     const onCompraButton = handlers.onCompraButton?.bind(handlers);
     const onConexionesButton = handlers.onConexionesButton?.bind(handlers);
     const onLocationUpdate = handlers.onLocationUpdate?.bind(handlers);
-    for (const adapter of this.#adapters.values()) {
-      await adapter.start({
-        onMessage: (inbound) => handlers.onMessage(inbound),
-        onApprovalNeeded: (req) => this.dispatchApproval(req),
-        onPollingLost: (channel, message) => handlers.onPollingLost?.(channel, message),
-        onPollingRecovered: (channel) => handlers.onPollingRecovered?.(channel),
-        // Los botones del mando de la tele (/tv) llegan por aquí. Antes este objeto
-        // no los pasaba y el adaptador veía `onTvButton` vacío: cada pulsación
-        // contestaba «Este botón ya no sirve» y no mandaba nada a la tele.
-        onTvButton,
-        onFuncionesButton,
-        onUpdateButton,
-        onCompraButton,
-        onConexionesButton,
-        onLocationUpdate,
-        log: (level, msg, fields) => log[level](`[${adapter.name}] ${msg}`, fields ?? {}),
-      });
-      log.info('channel started', { channel: adapter.name });
+    await adapter.start({
+      onMessage: (inbound) => handlers.onMessage(inbound),
+      onApprovalNeeded: (req) => this.dispatchApproval(req),
+      onPollingLost: (channel, message) => handlers.onPollingLost?.(channel, message),
+      onPollingRecovered: (channel) => handlers.onPollingRecovered?.(channel),
+      // Los botones del mando de la tele (/tv) llegan por aquí. Antes este objeto
+      // no los pasaba y el adaptador veía `onTvButton` vacío: cada pulsación
+      // contestaba «Este botón ya no sirve» y no mandaba nada a la tele.
+      onTvButton,
+      onFuncionesButton,
+      onUpdateButton,
+      onCompraButton,
+      onConexionesButton,
+      onLocationUpdate,
+      log: (level, msg, fields) => log[level](`[${adapter.name}] ${msg}`, fields ?? {}),
+    });
+    log.info('channel started', { channel: adapter.name });
+  }
+
+  /**
+   * Añade un canal con el daemon ya en marcha (sin reiniciar): lo registra y lo arranca con
+   * los mismos manejadores que los demás. Si no arranca, no queda registrado a medias y el
+   * error sube. Falla si aún no se ha hecho startAll o si ese (canal, cuenta) ya existe.
+   * Idea de Hermes Agent 1.0 (MIT, © 2025 Nous Research); implementación propia.
+   */
+  async addLive(adapter: ChannelAdapter): Promise<void> {
+    const handlers = this.#handlers;
+    if (!handlers) throw new Error('los canales aún no han arrancado: usa register y startAll');
+    this.register(adapter);
+    try {
+      await this.#startOne(adapter, handlers);
+    } catch (err) {
+      this.#adapters.delete(`${adapter.name}:${adapter.account}`);
+      await adapter.stop().catch(() => {});
+      throw err;
     }
+  }
+
+  /** Quita un canal en marcha: lo para y lo borra del registro. false si no existía. */
+  async removeLive(name: string, account: string): Promise<boolean> {
+    const key = `${name}:${account}`;
+    const adapter = this.#adapters.get(key);
+    if (!adapter) return false;
+    this.#adapters.delete(key);
+    await adapter.stop().catch((err) => log.warn('channel stop failed', { channel: name, err }));
+    return true;
   }
 
   async stopAll(strict = false): Promise<void> {
