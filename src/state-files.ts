@@ -69,6 +69,11 @@ export const STATE_ENTRIES: readonly StateEntry[] = [
     backup: 'file',
   },
   {
+    name: 'selftest',
+    what: 'informes de pa selftest (latest.json/.md, history.jsonl, sello del aviso selftest-aviso.json: máx. 1 aviso/hora)',
+    backup: 'dir',
+  },
+  {
     name: 'boot-notice.json',
     what: 'hora y resultado del último aviso de arranque (solo si algo falla, una vez por problema; PA_BOOT_NOTICE; lo enseña pa autostart status)',
     backup: 'file',
