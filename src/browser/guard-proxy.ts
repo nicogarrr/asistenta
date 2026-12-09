@@ -28,6 +28,13 @@ import { isPublicIp } from '../tools/fetch.js';
 
 export type ProxyResolver = (host: string) => Promise<string[]>;
 
+/** Puertos permitidos por defecto para túneles CONNECT (HTTP/HTTPS/WebSocket). */
+export const DEFAULT_CONNECT_PORTS: readonly number[] = [80, 443, 8080, 8443];
+/** Tiempo máximo para establecer conexión TCP saliente (ms). */
+export const DEFAULT_CONNECT_TIMEOUT_MS = 15_000;
+/** Tiempo máximo de inactividad en un túnel o petición saliente (ms). */
+export const DEFAULT_IDLE_TIMEOUT_MS = 60_000;
+
 const defaultResolver: ProxyResolver = async (host) =>
   (await dnsLookup(host, { all: true })).map((a) => a.address);
 
@@ -65,6 +72,12 @@ export async function startGuardProxy(
   opts: {
     resolve?: ProxyResolver;
     allowPrivate?: boolean;
+    /** Puertos permitidos en CONNECT (por defecto: 80, 443, 8080, 8443). */
+    allowedConnectPorts?: readonly number[];
+    /** Timeout de conexión saliente en ms (por defecto 15000). */
+    connectTimeoutMs?: number;
+    /** Timeout de inactividad del socket saliente en ms (por defecto 60000). */
+    idleTimeoutMs?: number;
     /** El proceso puede terminar aunque el proxy siga abierto (uso compartido, p. ej. yt-dlp). */
     unref?: boolean;
     /** Solo pruebas: abre la conexion saliente (ya validada) hacia otro sitio, p. ej. un fixture local. */
@@ -72,6 +85,9 @@ export async function startGuardProxy(
   } = {},
 ): Promise<GuardProxy> {
   const resolve = opts.resolve ?? defaultResolver;
+  const allowedConnectPorts = new Set(opts.allowedConnectPorts ?? DEFAULT_CONNECT_PORTS);
+  const connectTimeoutMs = Math.max(100, opts.connectTimeoutMs ?? DEFAULT_CONNECT_TIMEOUT_MS);
+  const idleTimeoutMs = Math.max(100, opts.idleTimeoutMs ?? DEFAULT_IDLE_TIMEOUT_MS);
   const sockets = new Set<Socket>();
   // Peticiones HTTP salientes en vuelo: close() las destruye (un destino mudo no las suelta solo).
   // Es el UNICO camino de cierre desde el proxy: asi el test mata el mutante «omitir destroy».
@@ -119,6 +135,7 @@ export async function startGuardProxy(
         {
           host: ip.replace(/^\[(.*)\]$/, '$1'),
           port: target.port || 80,
+          timeout: idleTimeoutMs,
           ...(opts.dial
             ? {
                 createConnection: () =>
@@ -135,6 +152,9 @@ export async function startGuardProxy(
         },
       );
       salientes.add(out);
+      out.setTimeout(idleTimeoutMs, () => {
+        out.destroy(new Error('upstream idle timeout'));
+      });
       out.on('close', () => salientes.delete(out));
       out.on('error', () => {
         if (!res.headersSent) res.writeHead(502);
@@ -154,6 +174,11 @@ export async function startGuardProxy(
       }
       const host = m[1] ?? '';
       const port = Number(m[2]);
+      if (!Number.isInteger(port) || (!opts.allowPrivate && !allowedConnectPorts.has(port))) {
+        log.warn('guard proxy refused CONNECT to disallowed port', { host, port });
+        clientSocket.end('HTTP/1.1 403 Forbidden\r\n\r\n');
+        return;
+      }
       const ip = opts.allowPrivate ? host : await pinned(host, resolve);
       if (!ip) {
         log.warn('guard proxy refused CONNECT to a local or private destination', { host });
@@ -164,20 +189,49 @@ export async function startGuardProxy(
         clientSocket.destroy();
         return;
       }
+      let connected = false;
+      const upstream = opts.dial
+        ? opts.dial(ip, port)
+        : connect({ host: ip.replace(/^\[(.*)\]$/, '$1'), port });
+      const connectTimer = setTimeout(() => {
+        if (connected) return;
+        log.warn('guard proxy upstream CONNECT timed out', { host, port, connectTimeoutMs });
+        upstream.destroy();
+        if (!clientSocket.destroyed) {
+          clientSocket.end('HTTP/1.1 504 Gateway Timeout\r\n\r\n');
+        }
+      }, connectTimeoutMs);
+      connectTimer.unref?.();
       const onUp = (): void => {
+        connected = true;
+        clearTimeout(connectTimer);
+        upstream.setTimeout(idleTimeoutMs, () => {
+          upstream.destroy();
+          clientSocket.destroy();
+        });
+        (clientSocket as unknown as Socket).setTimeout(idleTimeoutMs, () => {
+          upstream.destroy();
+          clientSocket.destroy();
+        });
         clientSocket.write('HTTP/1.1 200 Connection Established\r\n\r\n');
         if (head.length > 0) upstream.write(head);
         upstream.pipe(clientSocket);
         clientSocket.pipe(upstream);
       };
-      const upstream = opts.dial
-        ? opts.dial(ip, port)
-        : connect({ host: ip.replace(/^\[(.*)\]$/, '$1'), port });
       upstream.once('connect', onUp);
       sockets.add(upstream);
-      upstream.on('close', () => sockets.delete(upstream));
-      upstream.on('error', () => clientSocket.destroy());
-      clientSocket.on('error', () => upstream.destroy());
+      upstream.on('close', () => {
+        clearTimeout(connectTimer);
+        sockets.delete(upstream);
+      });
+      upstream.on('error', () => {
+        clearTimeout(connectTimer);
+        clientSocket.destroy();
+      });
+      clientSocket.on('error', () => {
+        clearTimeout(connectTimer);
+        upstream.destroy();
+      });
     })();
   });
 

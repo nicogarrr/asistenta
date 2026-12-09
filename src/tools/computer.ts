@@ -110,6 +110,9 @@ export interface ScreenShot {
   height: number;
   nativeWidth: number;
   nativeHeight: number;
+  /** Optional virtual-desktop origin (can be negative on multi-monitor setups). */
+  originX?: number;
+  originY?: number;
 }
 
 export interface ScreenBackend {
@@ -122,7 +125,7 @@ export interface ScreenBackend {
   key(key: string): Promise<void>;
   /** Rueda del ratón en un punto real: positivo baja, negativo sube (muescas). */
   scroll?(x: number, y: number, notches: number): Promise<void>;
-  screenSize(): Promise<{ width: number; height: number }>;
+  screenSize(): Promise<{ width: number; height: number; originX?: number; originY?: number }>;
   /** Mapa numerado de la ventana activa (solo Windows). */
   uiMap?(mapId: string, limit: number): Promise<UiMap>;
   /** Vuelve a mirar el elemento `n` del mapa justo antes de usarlo. */
@@ -240,8 +243,16 @@ const ComputerParams = lazySchema(() =>
       Type.Literal('scroll'),
       Type.Literal('batch'),
     ]),
-    x: Type.Optional(Type.Number({ description: 'X coordinate in real screen pixels.' })),
-    y: Type.Optional(Type.Number({ description: 'Y coordinate in real screen pixels.' })),
+    x: Type.Optional(
+      Type.Number({
+        description: 'X coordinate in downscaled screenshot pixels (not raw screen pixels).',
+      }),
+    ),
+    y: Type.Optional(
+      Type.Number({
+        description: 'Y coordinate in downscaled screenshot pixels (not raw screen pixels).',
+      }),
+    ),
     toX: Type.Optional(Type.Number()),
     toY: Type.Optional(Type.Number()),
     text: Type.Optional(Type.String({ description: 'Text for the type action.' })),
@@ -314,6 +325,8 @@ const ComputerParams = lazySchema(() =>
 interface Screen {
   width: number;
   height: number;
+  originX?: number;
+  originY?: number;
 }
 
 /**
@@ -323,7 +336,9 @@ interface Screen {
  *
  * Bounds are checked twice, on purpose: once in the space the model was working in
  * (so a wrong click is caught before it becomes a real event) and once in real
- * pixels (so rounding after scaling cannot push it off the edge).
+ * pixels (so rounding after scaling cannot push it off the edge). Multi-monitor
+ * virtual desktops with negative `originX`/`originY` allow negative physical
+ * coordinates inside `[originX, originX + width) × [originY, originY + height)`.
  */
 function coords(
   args: Record<string, unknown>,
@@ -335,13 +350,17 @@ function coords(
   if (!Number.isFinite(x) || !Number.isFinite(y)) {
     throw new Error('esta acción necesita x e y numéricas');
   }
-  if (x < 0 || y < 0 || x >= view.width || y >= view.height) {
+  const vx = view.originX ?? 0;
+  const vy = view.originY ?? 0;
+  if (x < vx || y < vy || x >= vx + view.width || y >= vy + view.height) {
     throw new Error(
       `las coordenadas ${x},${y} quedan fuera de la imagen de ${view.width}x${view.height} que se te mostró`,
     );
   }
-  const real = clampToLastPixel(toRealCoordinates(x, y, view, native), native);
-  if (real.x < 0 || real.y < 0 || real.x >= native.width || real.y >= native.height) {
+  const ox = native.originX ?? 0;
+  const oy = native.originY ?? 0;
+  const real = clampToLastPixel(toRealCoordinates(x - vx, y - vy, view, native), native);
+  if (real.x < ox || real.y < oy || real.x >= ox + native.width || real.y >= oy + native.height) {
     throw new Error(
       `las coordenadas ${real.x},${real.y} quedan fuera de la pantalla de ${native.width}x${native.height}`,
     );
@@ -350,17 +369,21 @@ function coords(
 }
 
 /**
- * A point already proven inside the image can still round up to `native.width`
+ * A point already proven inside the image can still round up to `origin + native.width`
  * (x=1279.7 on a 1280-wide view of a 1920 screen → 1919.55 → 1920): it is on the
  * last pixel the model saw, so it lands on the last real pixel instead of being
  * refused as «fuera de la pantalla». Only the upper edge moves, and only by the
  * rounding; anything outside the image was refused before this runs.
  */
 function clampToLastPixel<T extends { x: number; y: number }>(p: T, native: Screen): T {
+  const ox = native.originX ?? 0;
+  const oy = native.originY ?? 0;
+  const maxX = ox + native.width;
+  const maxY = oy + native.height;
   return {
     ...p,
-    x: p.x >= native.width && native.width > 0 ? native.width - 1 : p.x,
-    y: p.y >= native.height && native.height > 0 ? native.height - 1 : p.y,
+    x: p.x >= maxX && native.width > 0 ? maxX - 1 : p.x,
+    y: p.y >= maxY && native.height > 0 ? maxY - 1 : p.y,
   };
 }
 
@@ -381,17 +404,21 @@ function clampToLastPixel<T extends { x: number; y: number }>(p: T, native: Scre
  *
  * So the model always speaks in "screenshot pixels" and the tool translates. When no
  * screenshot has been taken yet the factor is 1, which is the honest answer.
+ * When `native` carries a virtual-desktop `originX`/`originY`, the result is shifted
+ * into virtual desktop space (supporting negative coordinates on left/top monitors).
  */
 export function toRealCoordinates(
   x: number,
   y: number,
   view: { width: number; height: number },
-  native: { width: number; height: number },
+  native: { width: number; height: number; originX?: number; originY?: number },
 ): { x: number; y: number } {
-  if (view.width <= 0 || view.height <= 0) return { x, y };
+  const ox = native.originX ?? 0;
+  const oy = native.originY ?? 0;
+  if (view.width <= 0 || view.height <= 0) return { x: ox + x, y: oy + y };
   return {
-    x: Math.round((x * native.width) / view.width),
-    y: Math.round((y * native.height) / view.height),
+    x: ox + Math.round((x * native.width) / view.width),
+    y: oy + Math.round((y * native.height) / view.height),
   };
 }
 
@@ -475,15 +502,22 @@ function coordsInRoi(
       `las coordenadas ${viewX},${viewY} (roi + x/y) quedan fuera de la imagen de ${view.width}x${view.height} que se te mostró`,
     );
   }
+  const ox = native.originX ?? 0;
+  const oy = native.originY ?? 0;
   const scaled = clampToLastPixel(
     scaleRegion(
       { x: viewX, y: viewY, width: 0, height: 0 },
       { x: 0, y: 0, width: view.width, height: view.height },
-      { x: 0, y: 0, width: native.width, height: native.height },
+      { x: ox, y: oy, width: native.width, height: native.height },
     ),
     native,
   );
-  if (scaled.x < 0 || scaled.y < 0 || scaled.x >= native.width || scaled.y >= native.height) {
+  if (
+    scaled.x < ox ||
+    scaled.y < oy ||
+    scaled.x >= ox + native.width ||
+    scaled.y >= oy + native.height
+  ) {
     throw new Error(
       `las coordenadas ${scaled.x},${scaled.y} quedan fuera de la pantalla de ${native.width}x${native.height}`,
     );
@@ -931,12 +965,6 @@ export function createComputerTool(
           nativeWidth: shot.nativeWidth,
           nativeHeight: shot.nativeHeight,
         });
-        shareView({
-          width: shot.width,
-          height: shot.height,
-          nativeWidth: shot.nativeWidth,
-          nativeHeight: shot.nativeHeight,
-        });
         const downscaled = shot.width !== shot.nativeWidth || shot.height !== shot.nativeHeight;
         log.debug('screenshot', { bytes: shot.image.length, ...shot, image: undefined });
         const sent =
@@ -982,11 +1010,13 @@ export function createComputerTool(
         const clicks = parseClicks(record.clicks);
         if (record.element !== undefined) {
           const target = await resolveElement(record, 'point');
+          const ox = native.originX ?? 0;
+          const oy = native.originY ?? 0;
           if (
-            target.x < 0 ||
-            target.y < 0 ||
-            target.x >= native.width ||
-            target.y >= native.height
+            target.x < ox ||
+            target.y < oy ||
+            target.x >= ox + native.width ||
+            target.y >= oy + native.height
           ) {
             throw new Error(
               `el elemento ${record.element} (${describeElement(target.el)}) está fuera de la pantalla principal`,
@@ -994,8 +1024,8 @@ export function createComputerTool(
           }
           const at = view
             ? {
-                x: Math.round((target.x * view.width) / native.width),
-                y: Math.round((target.y * view.height) / native.height),
+                x: Math.round(((target.x - ox) * view.width) / native.width),
+                y: Math.round(((target.y - oy) * view.height) / native.height),
               }
             : { x: target.x, y: target.y };
           const check = await act(() => backend.click(target.x, target.y, { button, clicks }), at);
@@ -1056,10 +1086,12 @@ export function createComputerTool(
         const p = coords(record, view ?? native, native);
         // The comparison frames are at the downscaled geometry, so the action point
         // is scaled down with them rather than handed over in native pixels.
+        const ox = native.originX ?? 0;
+        const oy = native.originY ?? 0;
         const at = view
           ? {
-              x: Math.round((p.x * view.width) / native.width),
-              y: Math.round((p.y * view.height) / native.height),
+              x: Math.round(((p.x - ox) * view.width) / native.width),
+              y: Math.round(((p.y - oy) * view.height) / native.height),
             }
           : { x: p.x, y: p.y };
         const check = await act(
@@ -1115,7 +1147,9 @@ export function createComputerTool(
           const target = await resolveElement(record, 'point');
           p = { x: target.x, y: target.y };
           what = ` sobre el elemento ${target.el.n} (${describeElement(target.el)})`;
-          if (p.x < 0 || p.y < 0 || p.x >= native.width || p.y >= native.height) {
+          const ox = native.originX ?? 0;
+          const oy = native.originY ?? 0;
+          if (p.x < ox || p.y < oy || p.x >= ox + native.width || p.y >= oy + native.height) {
             throw new Error(`el elemento ${target.el.n} está fuera de la pantalla principal`);
           }
         } else {
@@ -1123,10 +1157,12 @@ export function createComputerTool(
           p = coords(record, view ?? native, native);
           what = ` en ${p.x},${p.y}`;
         }
+        const scrollOx = native.originX ?? 0;
+        const scrollOy = native.originY ?? 0;
         const at = view
           ? {
-              x: Math.round((p.x * view.width) / native.width),
-              y: Math.round((p.y * view.height) / native.height),
+              x: Math.round(((p.x - scrollOx) * view.width) / native.width),
+              y: Math.round(((p.y - scrollOy) * view.height) / native.height),
             }
           : { x: p.x, y: p.y };
         const wheel = backend.scroll.bind(backend);

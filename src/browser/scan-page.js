@@ -49,14 +49,55 @@
     return ['checkbox', 'radio', 'button', 'submit', 'reset', 'hidden', 'image', 'file'].indexOf(type) === -1;
   }
 
-  function openPanelFor(input) {
+  function collectRoots(root, out, depth) {
+    if (!root || depth > 8 || out.length >= 256) return;
+    out.push(root);
+    var all = root.querySelectorAll ? root.querySelectorAll('*') : [];
+    for (var i = 0; i < all.length && out.length < 256; i++) {
+      var sr = all[i].shadowRoot;
+      if (sr) collectRoots(sr, out, depth + 1);
+    }
+  }
+
+  function queryAllDeep(root, selector, cachedRoots) {
+    var roots = cachedRoots;
+    if (!roots) {
+      roots = [];
+      collectRoots(root, roots, 0);
+    }
+    if (roots.length === 1) {
+      return Array.prototype.slice.call(roots[0].querySelectorAll(selector));
+    }
+    var out = [];
+    for (var r = 0; r < roots.length; r++) {
+      var list = roots[r].querySelectorAll(selector);
+      for (var i = 0; i < list.length; i++) out.push(list[i]);
+    }
+    return out;
+  }
+
+  function deepActiveElement() {
+    var active = global.document.activeElement;
+    var guard = 0;
+    while (active && active.shadowRoot && active.shadowRoot.activeElement && guard < 8) {
+      active = active.shadowRoot.activeElement;
+      guard++;
+    }
+    return active;
+  }
+
+  function openPanelFor(input, cachedRoots) {
     // A plain list (ul/ol/menu) under a field is a suggestion panel only while the field
     // is being used: focused, or declaring itself expanded. Lists marked up as listbox /
     // option / menuitem are panels by their own declaration.
     var engaged =
-      global.document.activeElement === input || input.getAttribute('aria-expanded') === 'true';
-    var candidates = global.document.querySelectorAll(
-      engaged ? '[role=option],[role=menuitem],[role=listbox],ul,ol,menu' : '[role=option],[role=menuitem],[role=listbox]',
+      deepActiveElement() === input || input.getAttribute('aria-expanded') === 'true';
+    var candidates = queryAllDeep(
+      global.document,
+      engaged
+        ? '[role=option],[role=menuitem],[role=listbox],ul,ol,menu'
+        : '[role=option],[role=menuitem],[role=listbox]',
+      cachedRoots,
     );
     var box = input.getBoundingClientRect();
     var best = null;
@@ -168,7 +209,14 @@
       (el.labels && el.labels[0] ? textOf(el.labels[0]) : '');
     var viaId = '';
     if (el.id) {
-      var label = global.document.querySelector('label[for="' + escapeAttr(el.id) + '"]');
+      var ownerRoot = el.getRootNode ? el.getRootNode() : global.document;
+      var label =
+        ownerRoot && ownerRoot.querySelector
+          ? ownerRoot.querySelector('label[for="' + escapeAttr(el.id) + '"]')
+          : null;
+      if (!label && ownerRoot !== global.document) {
+        label = global.document.querySelector('label[for="' + escapeAttr(el.id) + '"]');
+      }
       if (label) viaId = textOf(label);
     }
     var wrapping = el.closest ? textOf(el.closest('label') || el) : '';
@@ -231,10 +279,10 @@
     return raw.replace(/\s+/g, ' ').trim();
   }
 
-  function pageFacts() {
+  function pageFacts(cachedRoots) {
     var doc = global.document;
     var headings = [];
-    var hs = doc.querySelectorAll('h1,h2,h3');
+    var hs = queryAllDeep(doc, 'h1,h2,h3', cachedRoots);
     for (var i = 0; i < hs.length && headings.length < 12; i++) {
       if (!visible(hs[i])) continue;
       var t = readable(hs[i]).slice(0, 70);
@@ -290,13 +338,15 @@
       '[role=menuitem],[role=checkbox],[role=switch],[role=combobox],[role=textbox],[role=searchbox],' +
       '[role=gridcell],[role=radio],[onclick],[contenteditable]';
 
-    var nodes = Array.prototype.slice.call(global.document.querySelectorAll(interesting));
+    var roots = [];
+    collectRoots(global.document, roots, 0);
+    var nodes = queryAllDeep(global.document, interesting, roots);
     // Calendar days and similar picks are often a plain <td>/<li> with a click listener and
     // nothing else to say so: no role, no onclick attribute. A listener cannot be seen from
     // here, so the cursor is the signal (pointer). Only cells and list items, and never
     // inside something that is already listed as clickable.
     var extra = [];
-    var cells = global.document.querySelectorAll('td,li');
+    var cells = queryAllDeep(global.document, 'td,li', roots);
     for (var c = 0; c < cells.length && extra.length < 80; c++) {
       var cell = cells[c];
       if (nodes.indexOf(cell) !== -1) continue;
@@ -308,7 +358,9 @@
       nodes = nodes.concat(extra);
       nodes.sort(function (x, y) {
         if (x === y) return 0;
-        return x.compareDocumentPosition(y) & 4 ? -1 : 1;
+        var pos = x.compareDocumentPosition(y);
+        if (pos & 1) return 0;
+        return pos & 4 ? -1 : 1;
       });
     }
     var elements = [];
@@ -377,7 +429,7 @@
     for (var i = 0; i < elements.length; i++) {
       var el = elements[i]._el;
       if (!el || !isField(el)) continue;
-      var panel = openPanelFor(el);
+      var panel = openPanelFor(el, roots);
       if (!panel) continue;
       // The nearest hit is often one option of the panel; its options are its siblings.
       var role0 = (panel.getAttribute('role') || '').toLowerCase();
@@ -403,7 +455,7 @@
       }
     }
 
-    var facts = args && args.facts ? pageFacts() : null;
+    var facts = args && args.facts ? pageFacts(roots) : null;
 
     return {
       duplicates: duplicates,

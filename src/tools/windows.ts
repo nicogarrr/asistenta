@@ -170,15 +170,36 @@ export interface ControlInfo {
   focused: boolean;
 }
 
+/** Maximum UIA nodes inspected per window so Electron/Office trees cannot hang for 25s. */
+export const MAX_CONTROL_SCAN_NODES = 300;
+/** Maximum UIA tree depth inspected per window. */
+export const MAX_CONTROL_SCAN_DEPTH = 12;
+/** Time budget (ms) for bounded UIA control enumeration inside PowerShell. */
+export const MAX_CONTROL_SCAN_MS = 3500;
+
+/**
+ * Convert UI Automation logical coordinates to physical screen pixels (`* scale`,
+ * matching `src/screen/ui-map.ts`).
+ */
+export function scaleControlBounds(
+  rect: { x: number; y: number; width: number; height: number },
+  scale: number,
+): { x: number; y: number; width: number; height: number } {
+  const k = Number.isFinite(scale) && scale > 0 ? scale : 1;
+  return {
+    x: Math.round(rect.x * k),
+    y: Math.round(rect.y * k),
+    width: Math.round(rect.width * k),
+    height: Math.round(rect.height * k),
+  };
+}
+
 /**
  * DPI scale of a window, as a plain multiplier.
  *
- * This is not optional detail. UI Automation reports `BoundingRectangle` in *logical*
- * pixels, while screen capture and `SetCursorPos` use *physical* pixels. On this
- * machine the display runs at 150%, so a button UI Automation places at x=307 is
- * really at x=205 — and clicking 307 lands somewhere in the middle of the screen,
- * past the element entirely. Before this was corrected, every coordinate the tool
- * returned was wrong by exactly the scaling factor.
+ * UI Automation can report `BoundingRectangle` in logical pixels while screen capture
+ * and `SetCursorPos` use physical pixels. Multiplying logical coordinates by `scale`
+ * (`dpi / 96`, matching `ui-map.ts`) maps them into physical desktop space.
  *
  * Falls back to 1 when the DPI cannot be read, which keeps the tool usable on a
  * 100% display and fails no worse than before.
@@ -207,6 +228,125 @@ export async function dpiScaleFor(handle: number): Promise<number> {
  * A note on coordinates: the centre of the rectangle is what the agent should click,
  * not the top-left corner. Clicking a box corner reliably misses on anything narrow.
  */
+/** Pure builder for the bounded UIA control-enumeration PowerShell script (testable without a screen). */
+export function buildControlsScript(opts: {
+  fgPid: number;
+  targetHandle: number;
+  filter: string;
+  limit: number;
+  maxNodes?: number;
+  maxDepth?: number;
+  deadlineMs?: number;
+}): string {
+  const maxNodes = Math.max(1, Math.trunc(opts.maxNodes ?? MAX_CONTROL_SCAN_NODES));
+  const maxDepth = Math.max(1, Math.trunc(opts.maxDepth ?? MAX_CONTROL_SCAN_DEPTH));
+  const deadlineMs = Math.max(250, Math.trunc(opts.deadlineMs ?? MAX_CONTROL_SCAN_MS));
+  const limit = Math.max(1, Math.min(maxNodes, Math.trunc(opts.limit) || 60));
+  return `
+$ErrorActionPreference='Stop'
+$PA_FOREGROUND_PID = ${opts.fgPid}
+$PaTargetHandle = ${opts.targetHandle}
+Add-Type -AssemblyName UIAutomationClient
+Add-Type -AssemblyName UIAutomationTypes
+$A = [System.Windows.Automation.AutomationElement]
+$win = $null
+if ($PaTargetHandle -ne 0) {
+  # The window already picked in node (title without accents, or by program name).
+  try { $win = $A::FromHandle([IntPtr]$PaTargetHandle) } catch { $win = $null }
+}
+if ($null -eq $win -and '${opts.filter}' -ne '') {
+  $byTitle = New-Object System.Windows.Automation.PropertyCondition(
+    $A::NameProperty, '${opts.filter}')
+  $win = $A::RootElement.FindFirst(
+    [System.Windows.Automation.TreeScope]::Children, $byTitle)
+  if ($null -eq $win -or $win.Current.Name -notlike '*${opts.filter}*') {
+    $win = $null
+  }
+}
+if ($null -eq $win) {
+  $candidates = Get-Process | Where-Object { $_.MainWindowTitle -and $_.MainWindowHandle }
+  $proc = $null
+  if ('${opts.filter}' -eq '') {
+    $proc = $candidates | Where-Object { $_.Id -eq $PA_FOREGROUND_PID } | Select-Object -First 1
+    if ($null -eq $proc) { $proc = $candidates | Select-Object -First 1 }
+  } else {
+    $proc = $candidates | Where-Object { $_.MainWindowTitle -like ('*${opts.filter}*') } | Select-Object -First 1
+  }
+  if ($proc) {
+    try { $win = $A::FromHandle($proc.MainWindowHandle) } catch {}
+  }
+}
+if ($null -eq $win) {
+  try {
+    $focused = $A::FocusedElement
+    if ($focused) {
+      $walker = [System.Windows.Automation.TreeWalker]::ControlViewWalker
+      $top = $walker.GetParent($focused)
+      $win = if ($top) { $top } else { $focused }
+    }
+  } catch {}
+}
+if ($null -eq $win) {
+  Write-Output 'NOTFOUND||0'
+  exit
+}
+Write-Output ("FOUND|" + $win.Current.Name + "|" + $win.Current.NativeWindowHandle)
+try {
+  $cr = New-Object System.Windows.Automation.CacheRequest
+  $cr.TreeScope = [System.Windows.Automation.TreeScope]'Element, Children'
+  foreach ($p in @($A::NameProperty, $A::ControlTypeProperty, $A::BoundingRectangleProperty,
+    $A::IsEnabledProperty, $A::HasKeyboardFocusProperty, $A::AutomationIdProperty,
+    $A::IsOffscreenProperty)) { $cr.Add($p) }
+  $rows = New-Object System.Collections.ArrayList
+  $stack = New-Object System.Collections.Stack
+  $first = $null
+  try { $first = $win.GetUpdatedCache($cr).CachedChildren } catch {}
+  if ($null -ne $first) {
+    $arr = @($first)
+    for ($k = $arr.Count - 1; $k -ge 0; $k--) { $stack.Push(@($arr[$k], 1)) }
+  }
+  $visible = 0
+  $visited = 0
+  $sw = [System.Diagnostics.Stopwatch]::StartNew()
+  while ($stack.Count -gt 0 -and $visited -lt ${maxNodes} -and $sw.ElapsedMilliseconds -le ${deadlineMs}) {
+    $entry = $stack.Pop()
+    $el = $entry[0]
+    $depth = [int]$entry[1]
+    $visited++
+    try {
+      if ($el.Cached.IsOffscreen) { continue }
+      $r = $el.Cached.BoundingRectangle
+      if ($r.Width -gt 0 -and $r.Height -gt 0) {
+        $visible++
+        if ($rows.Count -lt ${limit}) {
+          $type = $el.Cached.ControlType.ProgrammaticName
+          if ($type -like 'ControlType.*') { $type = $type.Substring(12) }
+          $name = ($el.Cached.Name -replace '[\\r\\n|]', ' ').Trim()
+          [void]$rows.Add((@([int]($r.X + $r.Width/2), [int]($r.Y + $r.Height/2), [int]$r.Width, [int]$r.Height,
+            $type, $name, $el.Cached.AutomationId,
+            $(if ($el.Cached.IsEnabled) { '1' } else { '0' }),
+            $(if ($el.Cached.HasKeyboardFocus) { '1' } else { '0' })) -join '|'))
+        }
+      }
+      if ($depth -lt ${maxDepth} -and $visited -lt ${maxNodes}) {
+        $kids = $el.GetUpdatedCache($cr).CachedChildren
+        if ($null -ne $kids) {
+          $arr = @($kids)
+          for ($k = $arr.Count - 1; $k -ge 0; $k--) { $stack.Push(@($arr[$k], $depth + 1)) }
+        }
+      }
+    } catch {
+      # One unreadable element must not cost the remaining nodes.
+    }
+  }
+  Write-Output ("COUNT|" + $visible)
+  foreach ($r in $rows) { Write-Output $r }
+} catch {
+  Write-Output ("ERROR|" + $_.Exception.Message)
+}
+`;
+}
+
 export async function listControls(
   match?: string,
   limit = 60,
@@ -231,101 +371,8 @@ export async function listControls(
   const fgPid = windows
     ? (windows.find((w) => w.focused)?.pid ?? 0)
     : Number((await foregroundPid()).trim()) || 0;
-  const script = `
-$ErrorActionPreference='Stop'
-$PA_FOREGROUND_PID = ${fgPid}
-$PaTargetHandle = ${targetHandle}
-Add-Type -AssemblyName UIAutomationClient
-Add-Type -AssemblyName UIAutomationTypes
-$win = $null
-if ($PaTargetHandle -ne 0) {
-  # The window already picked in node (title without accents, or by program name).
-  try { $win = [System.Windows.Automation.AutomationElement]::FromHandle([IntPtr]$PaTargetHandle) } catch { $win = $null }
-}
-if ($null -eq $win -and '${filter}' -ne '') {
-  # Descendants, not Children: the desktop root's direct children are usually a single
-  # unnamed shell pane, and the real windows sit below it. A Children-only lookup finds
-  # nothing at all on a session whose shell is arranged that way, which is exactly the
-  # kind of "it returned zero results" that gets mistaken for "this app has no tree".
-  $byTitle = New-Object System.Windows.Automation.PropertyCondition(
-    [System.Windows.Automation.AutomationElement]::NameProperty, '${filter}')
-  $win = [System.Windows.Automation.AutomationElement]::RootElement.FindFirst(
-    [System.Windows.Automation.TreeScope]::Descendants, $byTitle)
-  if ($null -eq $win -or $win.Current.Name -notlike '*${filter}*') {
-    $win = $null
-  }
-}
-if ($null -eq $win) {
-  # Fall back to a process handle: Get-Process knows the main window handle even when
-  # the UIA title does not match exactly, and FromHandle is the most reliable entry
-  # point into the tree. With no filter the foreground window wins, because "what
-  # controls does the thing I am looking at have" is the question actually being asked;
-  # taking the first process with a title would answer it about some random window.
-  $candidates = Get-Process | Where-Object { $_.MainWindowTitle -and $_.MainWindowHandle }
-  $proc = $null
-  if ('${filter}' -eq '') {
-    $proc = $candidates | Where-Object { $_.Id -eq $PA_FOREGROUND_PID } | Select-Object -First 1
-    if ($null -eq $proc) { $proc = $candidates | Select-Object -First 1 }
-  } else {
-    $proc = $candidates | Where-Object { $_.MainWindowTitle -like ('*${filter}*') } | Select-Object -First 1
-  }
-  if ($proc) {
-    try { $win = [System.Windows.Automation.AutomationElement]::FromHandle($proc.MainWindowHandle) } catch {}
-  }
-}
-if ($null -eq $win) {
-  # Last resort: the focused element itself, which exists even when the window above
-  # it is not discoverable by title.
-  try {
-    $focused = [System.Windows.Automation.AutomationElement]::FocusedElement
-    if ($focused) {
-      $walker = [System.Windows.Automation.TreeWalker]::ControlViewWalker
-      $top = $walker.GetParent($focused)
-      $win = if ($top) { $top } else { $focused }
-    }
-  } catch {}
-}
-if ($null -eq $win) {
-  Write-Output 'NOTFOUND||0'
-  exit
-}
-# Announced before enumeration, on purpose. Enumerating a control tree throws on
-# individual elements all the time (a window closing mid-walk, a provider that does
-# not implement a property), and with $ErrorActionPreference='Stop' the first such
-# throw used to abandon the script before it printed anything at all — which surfaced
-# as "no windows found" when the window had in fact been located.
-Write-Output ("FOUND|" + $win.Current.Name + "|" + $win.Current.NativeWindowHandle)
-try {
-  $items = $win.FindAll([System.Windows.Automation.TreeScope]::Descendants,
-    [System.Windows.Automation.Condition]::TrueCondition)
-  $rows = New-Object System.Collections.ArrayList
-  $visible = 0
-  for ($i = 0; $i -lt $items.Count; $i++) {
-    $el = $null
-    try {
-      $el = $items.Item($i)
-      $r = $el.Current.BoundingRectangle
-      if ($r.Width -le 0 -or $r.Height -le 0) { continue }
-      $visible++
-      if ($rows.Count -ge ${limit}) { continue }
-      $type = $el.Current.ControlType.ProgrammaticName
-      if ($type -like 'ControlType.*') { $type = $type.Substring(12) }
-      $name = ($el.Current.Name -replace '[\\r\\n|]', ' ').Trim()
-      $rows.Add((@([int]($r.X + $r.Width/2), [int]($r.Y + $r.Height/2), [int]$r.Width, [int]$r.Height,
-        $type, $name, $el.Current.AutomationId,
-        $(if ($el.Current.IsEnabled) { '1' } else { '0' }),
-        $(if ($el.Current.HasKeyboardFocus) { '1' } else { '0' })) -join '|'))
-    } catch {
-      # One unreadable element must not cost the other 200.
-    }
-  }
-  Write-Output ("COUNT|" + $visible)
-  foreach ($r in $rows) { Write-Output $r }
-} catch {
-  Write-Output ("ERROR|" + $_.Exception.Message)
-}
-`;
-  const stdout = await ps(script, 25_000);
+  const script = buildControlsScript({ fgPid, targetHandle, filter, limit });
+  const stdout = await ps(script, 15_000);
 
   const lines = stdout.split(/\r?\n/).filter(Boolean);
   const header = lines[0] ?? '';
@@ -338,10 +385,8 @@ try {
     const parts = header.split('|');
     window = parts[1] ?? '';
     handle = Number(parts[2]) || 0;
-    // Convert from UI Automation's logical pixels to the physical pixels that screen
-    // capture and the mouse actually use. Without this every coordinate on a scaled
-    // display is wrong by the scale factor, which looks exactly like a model that
-    // cannot aim.
+    // Convert from UI Automation's logical pixels to physical pixels (`* scale`,
+    // matching `ui-map.ts`).
     const scale = await dpiScaleFor(handle);
     for (const line of lines.slice(1)) {
       if (line.startsWith('COUNT|')) {
@@ -354,11 +399,17 @@ try {
       }
       const p = line.split('|');
       if (p.length < 9) continue;
+      const scaled = scaleControlBounds(
+        {
+          x: Number(p[0]),
+          y: Number(p[1]),
+          width: Number(p[2]),
+          height: Number(p[3]),
+        },
+        scale,
+      );
       controls.push({
-        x: Math.round(Number(p[0]) / scale),
-        y: Math.round(Number(p[1]) / scale),
-        width: Math.round(Number(p[2]) / scale),
-        height: Math.round(Number(p[3]) / scale),
+        ...scaled,
         type: p[4] ?? '',
         name: p[5] ?? '',
         automationId: p[6] ?? '',

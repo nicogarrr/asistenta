@@ -375,6 +375,63 @@ export interface WaitResult {
   visible: boolean;
 }
 
+/** One open browser tab in a session. */
+export interface TabInfo {
+  index: number;
+  url: string;
+  title: string;
+  active: boolean;
+}
+
+/** A JS dialog (`alert`, `confirm`, `prompt`, `beforeunload`) captured and safely auto-dismissed. */
+export interface DialogRecord {
+  type: string;
+  message: string;
+  defaultValue?: string;
+  action: 'dismissed';
+  at: string;
+}
+
+export type ScrollDirection = 'down' | 'up' | 'left' | 'right' | 'top' | 'bottom';
+
+export interface ScrollOptions {
+  direction?: ScrollDirection;
+  amount?: number;
+  selector?: string;
+}
+
+export interface ScrollResult {
+  scrollX: number;
+  scrollY: number;
+  maxScrollY: number;
+  visible: boolean;
+}
+
+/** Maximum number of open tabs kept alive per headless session. */
+export const MAX_OPEN_TABS = 10;
+
+/**
+ * Video/media domains where the 1Hz automatic advert-skipper is allowed to poll.
+ * Polling on arbitrary banking/docs/news sites wastes CPU and CDP round trips.
+ */
+export const AD_SKIP_DOMAINS: readonly string[] = [
+  'youtube.com',
+  'youtu.be',
+  'twitch.tv',
+  'dailymotion.com',
+  'vimeo.com',
+  'atresplayer.com',
+  'mitele.es',
+  'rtve.es',
+];
+
+/** True when `urlOrHost` belongs to one of the configured video/media ad-skip domains. */
+export function isAdSkipHost(urlOrHost: string): boolean {
+  const host = urlOrHost.includes('://') ? hostOf(urlOrHost) : urlOrHost.trim().toLowerCase();
+  if (!host) return false;
+  return AD_SKIP_DOMAINS.some((domain) => domainCovers(domain, host));
+}
+
 /** One entry of an open suggestion panel. */
 export interface PickOption {
   /** Index within the option locator, so the click addresses the same node. */
@@ -494,6 +551,21 @@ interface Session {
   visible: boolean;
   /** The browser actually running; differs from the requested one after a fallback. */
   channel: BrowserChannel;
+  /**
+   * True ONLY when THIS session's Chromium was launched with `--proxy-server` pointing
+   * at `#guardProxy`. CDP/OpenCode sessions connect to an external Chrome without the
+   * guard proxy, so they MUST keep the `serverAddr()` DNS-rebinding check enabled even
+   * when another scope in the same service launched a proxied Playwright session.
+   */
+  usesGuardProxy: boolean;
+  /** Pages tracked as deliberate tabs (initial page, `newTab()`, or `context.on('page')`). */
+  managedPages: WeakSet<Page>;
+  /** Pages that already have console/dialog/close listeners attached. */
+  wiredPages: WeakSet<Page>;
+  /** Recently auto-dismissed JS dialogs (alert/confirm/prompt/beforeunload). */
+  dialogs: DialogRecord[];
+  /** Unread dialog index for `consumeDialogs()`. */
+  dialogsReadIndex: number;
   /** Solo con CDP: suelta la conexión sin cerrar el Chrome del dueño. */
   release?: () => Promise<void>;
   /** Aviso pendiente para el siguiente resultado de `open`. */
@@ -816,6 +888,17 @@ function childFrames(page: Page): Frame[] {
   if (typeof page.frames !== 'function') return [];
   const main = typeof page.mainFrame === 'function' ? page.mainFrame() : null;
   return page.frames().filter((f) => f !== main && !f.isDetached());
+}
+
+/**
+ * Build a JS expression addressing `frame` via its real index in `page.frames()`,
+ * avoiding index drift when earlier frames are detached or `mainFrame()` is not at 0.
+ */
+export function frameJsExpression(page: Pick<Page, 'frames'>, frame: Frame): string | null {
+  if (typeof page.frames !== 'function') return null;
+  const idx = page.frames().indexOf(frame);
+  if (idx < 0) return null;
+  return `page.frames()[${idx}]`;
 }
 
 /** Pause between passes while waiting for a strategy to find something visible. */
@@ -1185,7 +1268,88 @@ export class BrowserService {
 
   /** Whether this chat has a live browser. Cheap: no filesystem, no launch. */
   isOpen(scope: string): boolean {
-    return this.#sessions.has(scope);
+    const session = this.#sessions.get(scope);
+    if (!session) return false;
+    try {
+      return !session.page.isClosed();
+    } catch {
+      return false;
+    }
+  }
+
+  /** Whether the active session for `scope` routes traffic through `#guardProxy`. */
+  usesGuardProxy(scope: string): boolean {
+    return this.#sessions.get(scope)?.usesGuardProxy ?? false;
+  }
+
+  /** All dialogs captured & auto-dismissed in the current session. */
+  recentDialogs(scope: string): DialogRecord[] {
+    return [...(this.#sessions.get(scope)?.dialogs ?? [])];
+  }
+
+  /** Return and mark as read any newly auto-dismissed dialogs since the previous call. */
+  consumeDialogs(scope: string): DialogRecord[] {
+    const session = this.#sessions.get(scope);
+    if (!session || session.dialogsReadIndex >= session.dialogs.length) return [];
+    const unread = session.dialogs.slice(session.dialogsReadIndex);
+    session.dialogsReadIndex = session.dialogs.length;
+    return unread;
+  }
+
+  /** Evict a closed/crashed session from memory without throwing. */
+  #evictDeadSession(scope: string, session: Session): void {
+    if (this.#sessions.get(scope) !== session) return;
+    this.#sessions.delete(scope);
+    this.#lastUse.delete(scope);
+    if (session.adSkip.timer) {
+      clearTimeout(session.adSkip.timer);
+      session.adSkip.timer = null;
+    }
+    this.#saveGrants(scope, session);
+    for (const [dir, holder] of sharedProfileHolders) {
+      if (holder.service === this && holder.scope === scope) sharedProfileHolders.delete(dir);
+    }
+    log.info('browser dead session evicted', { scope });
+  }
+
+  /** Attach console, dialog auto-dismiss, and close auto-eviction handlers to a page once. */
+  #attachPageListeners(scope: string, session: Session, page: Page): void {
+    if (session.wiredPages.has(page)) return;
+    session.wiredPages.add(page);
+    const captured = session.console;
+    page.on('console', (msg) => {
+      if (captured.length >= 50) return;
+      captured.push(`${msg.type()}: ${msg.text().slice(0, 500)}`);
+    });
+    page.on('dialog', (dialog) => {
+      const record: DialogRecord = {
+        type: dialog.type(),
+        message: dialog.message().slice(0, 300),
+        ...(dialog.defaultValue() ? { defaultValue: dialog.defaultValue().slice(0, 120) } : {}),
+        action: 'dismissed',
+        at: new Date().toISOString(),
+      };
+      if (session.dialogs.length >= 20) {
+        session.dialogs.shift();
+        session.dialogsReadIndex = Math.max(0, session.dialogsReadIndex - 1);
+      }
+      session.dialogs.push(record);
+      log.info('browser dialog auto-dismissed', { scope, type: record.type });
+      void dialog.dismiss().catch(() => undefined);
+    });
+    page.on('close', () => {
+      if (this.#sessions.get(scope) !== session) return;
+      if (session.page === page) {
+        const remaining = session.context.pages().filter((p) => p !== page && !p.isClosed());
+        const next = remaining.at(-1);
+        if (next) {
+          session.page = next;
+          this.#attachPageListeners(scope, session, next);
+          return;
+        }
+        this.#evictDeadSession(scope, session);
+      }
+    });
   }
 
   /**
@@ -1232,24 +1396,58 @@ export class BrowserService {
   }
 
   /**
-   * Pestañas y ventanas emergentes que abre la web (window.open, target=_blank, anuncios):
-   * el agente solo trabaja en `session.page`, así que nadie las miraba ni las cerraba y se
-   * acumulaban (memoria, audio, peticiones) hasta cerrar la sesión. Antes de cada paso se
-   * cierran las que sobran. Con ventana visible no se toca nada: esas pestañas son de Nico.
+   * Pestañas emergentes huérfanas (`about:blank` no gestionadas) y exceso por encima de
+   * `MAX_OPEN_TABS`. Ya NO destruye ciegamente pestañas legítimas abiertas con
+   * `target="_blank"` o `new_tab`, para que la navegación multi-pestaña funcione.
+   * Con ventana visible no se toca nada: esas pestañas son de Nico.
    */
   async #closeExtraPages(session: Session): Promise<void> {
     if (session.visible || session.page.isClosed() !== false) return;
-    const extras = session.context.pages().filter((p) => p !== session.page);
-    if (extras.length === 0) return;
-    await Promise.all(extras.map((p) => p.close().catch(() => undefined)));
-    log.info('browser closed extra pages', { count: extras.length });
+    const allPages = session.context.pages().filter((p) => !p.isClosed());
+    const toClose: Page[] = [];
+    const kept: Page[] = [];
+    for (const p of allPages) {
+      if (p === session.page) {
+        kept.push(p);
+        continue;
+      }
+      let url = '';
+      try {
+        url = p.url();
+      } catch {
+        url = '';
+      }
+      const isBlankStray = (!url || url === 'about:blank') && !session.managedPages.has(p);
+      if (isBlankStray) {
+        toClose.push(p);
+      } else {
+        kept.push(p);
+      }
+    }
+    // Cap total open tabs so popup storms cannot grow memory unboundedly.
+    if (kept.length > MAX_OPEN_TABS) {
+      const overflow = kept.filter((p) => p !== session.page).slice(0, kept.length - MAX_OPEN_TABS);
+      toClose.push(...overflow);
+    }
+    if (toClose.length === 0) return;
+    await Promise.all(toClose.map((p) => p.close().catch(() => undefined)));
+    log.info('browser closed extra pages', { count: toClose.length });
   }
 
   async #openSession(scope: string, opts?: { visible?: boolean }): Promise<Session> {
     const wantVisible = opts?.visible ?? !this.#options.headless;
     const existing = this.#sessions.get(scope);
     if (existing) {
-      if (wantVisible && !existing.visible) {
+      let pageClosed = false;
+      try {
+        pageClosed = existing.page.isClosed();
+      } catch {
+        pageClosed = true;
+      }
+      if (pageClosed) {
+        log.info('browser evicting closed session before reuse', { scope });
+        await this.close(scope);
+      } else if (wantVisible && !existing.visible) {
         // Relaunch rather than promoting a running context: Chromium cannot change
         // headless-ness in place, and a page mid-playback has to reload anyway. The
         // profile on disk keeps the login.
@@ -1303,7 +1501,7 @@ export class BrowserService {
         ? { proxy: { server: (await this.#startGuardProxy()).url } }
         : {}),
     };
-    const { context, channel, release, notice } = await this.#launch(
+    const { context, channel, release, notice, usesGuardProxy } = await this.#launch(
       scope,
       dir,
       launchOptions,
@@ -1330,11 +1528,18 @@ export class BrowserService {
     const idleNote = idleUrl
       ? `El navegador se había cerrado solo tras ${Math.round(this.#options.idleCloseMs / 60_000)} min sin uso (para ahorrar recursos; la sesión iniciada sigue). La última página era ${idleUrl}.`
       : undefined;
+    const managedPages = new WeakSet<Page>();
+    managedPages.add(page);
     const session: Session = {
       context,
       page,
       visible: wantVisible || release !== undefined,
       channel,
+      usesGuardProxy,
+      managedPages,
+      wiredPages: new WeakSet<Page>(),
+      dialogs: [],
+      dialogsReadIndex: 0,
       release,
       notice: [notice, idleNote].filter(Boolean).join(' ') || undefined,
       // Code generation disabled: the sandbox may call the functions it is given, but
@@ -1360,17 +1565,24 @@ export class BrowserService {
     this.#sessions.set(scope, session);
     if (sharedKey) sharedProfileHolders.set(dir, { service: this, scope });
 
-    const captured = session.console;
-    page.on('console', (msg) => {
-      // Bounded: a page that logs in a loop would otherwise grow this array without
-      // limit and ship megabytes of noise on every later call.
-      if (captured.length >= 50) return;
-      captured.push(`${msg.type()}: ${msg.text().slice(0, 500)}`);
+    context.on('close', () => {
+      this.#evictDeadSession(scope, session);
     });
+    context.on('page', (newPage) => {
+      session.managedPages.add(newPage);
+      this.#attachPageListeners(scope, session, newPage);
+      void installPageScan(newPage).catch(() => undefined);
+    });
+    this.#attachPageListeners(scope, session, page);
 
     this.#installPolicy(scope, session);
     this.#startAdSkip(scope, session);
-    log.info('browser opened', { scope, headless: this.#options.headless, channel });
+    log.info('browser opened', {
+      scope,
+      headless: this.#options.headless,
+      channel,
+      usesGuardProxy,
+    });
     return session;
   }
 
@@ -1395,6 +1607,7 @@ export class BrowserService {
     channel: BrowserChannel;
     release?: () => Promise<void>;
     notice?: string;
+    usesGuardProxy: boolean;
   }> {
     // Carga diferida: playwright pesa ~85 ms de arranque y solo se usa al abrir el navegador.
     const { chromium } = await import('playwright');
@@ -1416,6 +1629,7 @@ export class BrowserService {
         return {
           context,
           channel: 'chrome',
+          usesGuardProxy: false,
           // Cierra solo las pestañas que abrió Asistenta y suelta la conexión; Chrome sigue abierto.
           release: async () => {
             for (const pg of context.pages()) {
@@ -1447,6 +1661,7 @@ export class BrowserService {
         return {
           context,
           channel: this.#options.channel === 'chromium' ? 'chrome' : this.#options.channel,
+          usesGuardProxy: false,
           release: () => browser.close(),
         };
       } catch (err) {
@@ -1461,6 +1676,7 @@ export class BrowserService {
           .join(' ');
       }
     }
+    const usesGuardProxy = Boolean(launchOptions?.proxy);
     const wanted = this.#options.channel;
     if (wanted !== 'chromium') {
       try {
@@ -1470,7 +1686,7 @@ export class BrowserService {
           ...launchOptions,
           channel: wanted,
         });
-        return { context, channel: wanted, notice };
+        return { context, channel: wanted, notice, usesGuardProxy };
       } catch (err) {
         if (!isMissingBrowserError(err)) throw err;
         log.warn('browser channel not installed, using bundled chromium', { scope, wanted });
@@ -1480,6 +1696,7 @@ export class BrowserService {
       context: await chromium.launchPersistentContext(dir, launchOptions),
       channel: 'chromium',
       notice,
+      usesGuardProxy,
     };
   }
 
@@ -1620,18 +1837,29 @@ export class BrowserService {
       // The session was closed or replaced while this timer was pending: this poll
       // would evaluate against whatever page is there now, so it stops for good.
       if (this.#sessions.get(scope) !== session) return;
-      session.adSkip.polls++;
+      let pageUrl = '';
       try {
-        const result = await callPageAdClick<typeof AD_ARGS, AdSkipResult>(session.page, AD_ARGS);
-        if (result.clicked > 0) {
-          session.adSkip.skipped += result.clicked;
-          session.adSkip.lastAt = new Date().toISOString();
-          log.info('ad skipped', { buttons: result.clicked });
+        if (session.page.isClosed()) return;
+        pageUrl = session.page.url();
+      } catch {
+        return;
+      }
+      // Strictly gate 1Hz ad-skip polling to video/media domains so ordinary websites
+      // pay zero renderer/CDP polling overhead.
+      if (isAdSkipHost(pageUrl)) {
+        session.adSkip.polls++;
+        try {
+          const result = await callPageAdClick<typeof AD_ARGS, AdSkipResult>(session.page, AD_ARGS);
+          if (result.clicked > 0) {
+            session.adSkip.skipped += result.clicked;
+            session.adSkip.lastAt = new Date().toISOString();
+            log.info('ad skipped', { buttons: result.clicked });
+          }
+        } catch (err) {
+          // Navigating pages make evaluate throw. That is the normal case, not an error
+          // worth surfacing: the next tick tries again.
+          log.debug('ad skip poll skipped', { err });
         }
-      } catch (err) {
-        // Navigating pages make evaluate throw. That is the normal case, not an error
-        // worth surfacing: the next tick tries again.
-        log.debug('ad skip poll skipped', { err });
       }
       session.adSkip.timer = setTimeout(() => void tick(), session.adSkip.intervalMs);
       session.adSkip.timer.unref?.();
@@ -1710,7 +1938,7 @@ export class BrowserService {
     // Cualquier respuesta (subrecurso, redireccion) que llegue de una IP local o privada
     // envenena el host: las siguientes peticiones a ese nombre se abortan en la ruta.
     session.context.on('response', (response) => {
-      if (this.#options.policy.allowPrivateHosts || this.#guardProxy) return;
+      if (this.#options.policy.allowPrivateHosts || session.usesGuardProxy) return;
       const host = hostOf(response.url());
       if (!host) return;
       void response
@@ -1879,8 +2107,9 @@ export class BrowserService {
     // DNS rebinding: la guarda de arriba resolvio el nombre en Node, pero Chromium lo
     // resuelve por su cuenta al conectar. La IP a la que de verdad se conecto manda: si
     // es local o privada, se descarta la pagina y no se devuelve nada de ella.
-    // (Con el proxy guardian la IP remota que ve Chromium es la del proxy: no sirve.)
-    if (!this.#options.policy.allowPrivateHosts && !this.#guardProxy) {
+    // (Solo se omite cuando ESTA sesión usa el proxy guardian; una sesión CDP sin proxy
+    // mantiene la comprobación aunque otra sesión del mismo servicio use el proxy.)
+    if (!this.#options.policy.allowPrivateHosts && !session.usesGuardProxy) {
       const peer = await response?.serverAddr().catch(() => null);
       if (peer && !isPublicIp(peer.ipAddress)) {
         await this.close(scope);
@@ -2118,8 +2347,10 @@ export class BrowserService {
     const frames = childFrames(page);
     for (let i = 0; i < frames.length && i < MAX_SCANNED_FRAMES; i++) {
       const frame = frames[i] as Frame;
+      const rootJs = frameJsExpression(page, frame);
+      if (!rootJs) continue;
       const hit = await firstVisible(
-        rescueAttempts(frame, `page.frames()[${i + 1}]`, target, `iframe ${i + 1}: `),
+        rescueAttempts(frame, rootJs, target, `iframe ${i + 1}: `),
         Date.now() + RESCUE_SLICE_MS,
       );
       if (hit) return hit;

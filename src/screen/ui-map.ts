@@ -106,6 +106,25 @@ export type ElementLookup =
   | { state: 'gone' }
   | { state: 'nomap' };
 
+/** Acciones nativas de UI Automation Control Patterns (sin mover el ratón físico). */
+export type UiaControlPatternAction =
+  | { pattern: 'invoke' }
+  | { pattern: 'toggle' }
+  | { pattern: 'select' }
+  | { pattern: 'setValue'; value: string };
+
+/** Resultado de ejecutar un Control Pattern de UIA; `unsupported` señala fallback al ratón/teclado. */
+export type UiaPatternResult =
+  | { state: 'ok'; pattern: UiaControlPatternAction['pattern']; detail?: string }
+  | {
+      state: 'unsupported';
+      pattern: UiaControlPatternAction['pattern'];
+      fallback: true;
+      reason: string;
+    }
+  | { state: 'gone' }
+  | { state: 'nomap' };
+
 /** Tipos de control que se pueden pulsar, rellenar o elegir. */
 export const ACTIONABLE_TYPES: readonly string[] = [
   'Button',
@@ -317,6 +336,112 @@ try {
   Write-Output ('UIEL OK ' + [int]($r.X + $r.Width / 2) + ' ' + [int]($r.Y + $r.Height / 2))
 } catch { Write-Output 'UIEL GONE' }
 `;
+}
+
+/**
+ * Script de UI Automation Control Patterns (`InvokePattern`, `TogglePattern`,
+ * `SelectionItemPattern`, `ValuePattern`) sobre el elemento `n` del mapa `mapId`.
+ * Activa controles nativos de Windows sin secuestrar el cursor físico ni el foco.
+ * Si el control no soporta el patrón, emite `UIPAT UNSUPPORTED <patron> <motivo>`
+ * para que el llamador pueda hacer fallback a ratón/teclado.
+ */
+export function uiaControlPatternScript(
+  mapId: string,
+  n: number,
+  action: UiaControlPatternAction,
+): string {
+  const index = Math.trunc(n) - 1;
+  let body: string;
+  switch (action.pattern) {
+    case 'invoke':
+      body = `
+  $pat = $null
+  if (-not $el.TryGetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern, [ref]$pat)) {
+    Write-Output 'UIPAT UNSUPPORTED invoke pattern-not-supported'; return
+  }
+  $pat.Invoke()
+  Write-Output 'UIPAT OK invoke'`;
+      break;
+    case 'toggle':
+      body = `
+  $pat = $null
+  if (-not $el.TryGetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern, [ref]$pat)) {
+    Write-Output 'UIPAT UNSUPPORTED toggle pattern-not-supported'; return
+  }
+  $pat.Toggle()
+  $st = ''
+  try { $st = [string]$pat.Current.ToggleState } catch {}
+  Write-Output ('UIPAT OK toggle ' + $st)`;
+      break;
+    case 'select':
+      body = `
+  $pat = $null
+  if (-not $el.TryGetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern, [ref]$pat)) {
+    Write-Output 'UIPAT UNSUPPORTED select pattern-not-supported'; return
+  }
+  $pat.Select()
+  Write-Output 'UIPAT OK select'`;
+      break;
+    case 'setValue': {
+      const safeVal = psQuote(action.value);
+      body = `
+  $pat = $null
+  if (-not $el.TryGetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern, [ref]$pat)) {
+    Write-Output 'UIPAT UNSUPPORTED setValue pattern-not-supported'; return
+  }
+  if ($pat.Current.IsReadOnly) {
+    Write-Output 'UIPAT UNSUPPORTED setValue readonly'; return
+  }
+  $pat.SetValue('${safeVal}')
+  Write-Output 'UIPAT OK setValue'`;
+      break;
+    }
+  }
+  return `
+Add-Type -AssemblyName UIAutomationClient
+Add-Type -AssemblyName UIAutomationTypes
+$els = $global:paMapEls
+if ($global:paMapId -ne '${psQuote(mapId)}' -or $null -eq $els -or ${index} -lt 0 -or ${index} -ge $els.Count) { Write-Output 'UIPAT NOMAP'; return }
+try {
+  $el = $els[${index}]
+  if (-not $el.Current.IsEnabled) { Write-Output 'UIPAT UNSUPPORTED ${action.pattern} disabled'; return }
+  ${body}
+} catch [System.Windows.Automation.ElementNotAvailableException] {
+  Write-Output 'UIPAT GONE'
+} catch {
+  Write-Output ('UIPAT UNSUPPORTED ${action.pattern} ' + ($_.Exception.Message -replace '[\\r\\n]+', ' '))
+}
+`;
+}
+
+/** Lee la salida de `uiaControlPatternScript`. */
+export function parseUiaPatternResult(
+  stdout: string,
+  pattern: UiaControlPatternAction['pattern'],
+): UiaPatternResult {
+  const line = stdout
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .find((l) => l.startsWith('UIPAT '));
+  if (!line) return { state: 'nomap' };
+  const okMatch = /^UIPAT OK (invoke|toggle|select|setValue)(?:\s+(.*))?$/.exec(line);
+  if (okMatch) {
+    const pat = okMatch[1] as UiaControlPatternAction['pattern'];
+    const detail = okMatch[2]?.trim();
+    return detail ? { state: 'ok', pattern: pat, detail } : { state: 'ok', pattern: pat };
+  }
+  const unsupMatch = /^UIPAT UNSUPPORTED (invoke|toggle|select|setValue)\s+(.+)$/.exec(line);
+  if (unsupMatch) {
+    return {
+      state: 'unsupported',
+      pattern: unsupMatch[1] as UiaControlPatternAction['pattern'],
+      fallback: true,
+      reason: unsupMatch[2]?.trim() || 'pattern-not-supported',
+    };
+  }
+  if (line.startsWith('UIPAT GONE')) return { state: 'gone' };
+  if (line.startsWith('UIPAT NOMAP')) return { state: 'nomap' };
+  return { state: 'unsupported', pattern, fallback: true, reason: 'unexpected-output' };
 }
 
 interface RawRow {

@@ -9,6 +9,7 @@ public static class PaDesktop {
   [DllImport("user32.dll")] public static extern bool AreDpiAwarenessContextsEqual(IntPtr a, IntPtr b);
   [DllImport("user32.dll")] public static extern IntPtr MonitorFromPoint(POINT p, uint flags);
   [DllImport("user32.dll", CharSet=CharSet.Auto)] public static extern bool GetMonitorInfo(IntPtr monitor, ref MONITORINFO info);
+  [DllImport("user32.dll")] public static extern int GetSystemMetrics(int index);
   [DllImport("user32.dll", SetLastError=true)] public static extern bool SetCursorPos(int x, int y);
   [StructLayout(LayoutKind.Sequential)] public struct POINT { public int X; public int Y; }
   [StructLayout(LayoutKind.Sequential)] public struct RECT { public int Left, Top, Right, Bottom; }
@@ -17,6 +18,14 @@ public static class PaDesktop {
     MONITORINFO info = new MONITORINFO(); info.Size = Marshal.SizeOf(typeof(MONITORINFO));
     if (!GetMonitorInfo(MonitorFromPoint(new POINT(), 1), ref info)) throw new InvalidOperationException("Primary monitor unavailable");
     return new int[] { info.Monitor.Left, info.Monitor.Top, info.Monitor.Right-info.Monitor.Left, info.Monitor.Bottom-info.Monitor.Top };
+  }
+  public static int[] VirtualBounds() {
+    int left = GetSystemMetrics(76);
+    int top = GetSystemMetrics(77);
+    int width = GetSystemMetrics(78);
+    int height = GetSystemMetrics(79);
+    if (width <= 0 || height <= 0) return Bounds();
+    return new int[] { left, top, width, height };
   }
 }
 '@
@@ -29,12 +38,49 @@ export function physicalScript(script: string): string {
   return `$ErrorActionPreference='Stop'\n${PHYSICAL_DESKTOP}\ntry {\n${script}\n} finally {\n[void][PaDesktop]::SetThreadDpiAwarenessContext($previousContext)\n}`;
 }
 
+export interface VirtualDesktopBounds {
+  left: number;
+  top: number;
+  width: number;
+  height: number;
+}
+
 export interface CaptureGeometry {
   width: number;
   height: number;
   nativeWidth: number;
   nativeHeight: number;
+  /** Optional virtual desktop origin for multi-monitor setups (can be negative). */
+  originX?: number;
+  originY?: number;
 }
+
+/** Whether a physical screen coordinate lies inside the given virtual desktop bounds. */
+export function isWithinVirtualBounds(x: number, y: number, bounds: VirtualDesktopBounds): boolean {
+  return (
+    Number.isFinite(x) &&
+    Number.isFinite(y) &&
+    x >= bounds.left &&
+    y >= bounds.top &&
+    x < bounds.left + bounds.width &&
+    y < bounds.top + bounds.height
+  );
+}
+
+/** Translate downscaled screenshot pixels to physical virtual-desktop pixels (supports negative origin). */
+export function toVirtualCoordinates(
+  x: number,
+  y: number,
+  view: { width: number; height: number },
+  bounds: VirtualDesktopBounds,
+): { x: number; y: number } {
+  if (view.width <= 0 || view.height <= 0) return { x: bounds.left + x, y: bounds.top + y };
+  return {
+    x: bounds.left + Math.round((x * bounds.width) / view.width),
+    y: bounds.top + Math.round((y * bounds.height) / view.height),
+  };
+}
+
 export function parseCaptureGeometry(stdout: string): CaptureGeometry {
   const lines = stdout.trim().split(/\r?\n/);
   const line = lines.filter((value) => value.startsWith('PA_CAPTURE '));
@@ -53,6 +99,18 @@ export function parseCaptureGeometry(stdout: string): CaptureGeometry {
     parsed.height > parsed.nativeHeight
   ) {
     throw new Error('Geometría de captura inválida; pide otra captura.');
+  }
+  if (
+    parsed.originX !== undefined &&
+    (!Number.isSafeInteger(parsed.originX) || parsed.originX < -32768 || parsed.originX > 32768)
+  ) {
+    throw new Error('Origen X de captura inválido; pide otra captura.');
+  }
+  if (
+    parsed.originY !== undefined &&
+    (!Number.isSafeInteger(parsed.originY) || parsed.originY < -32768 || parsed.originY > 32768)
+  ) {
+    throw new Error('Origen Y de captura inválido; pide otra captura.');
   }
   // Independent rounding can differ by one output pixel, not change aspect ratio.
   if (

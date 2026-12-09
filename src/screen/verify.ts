@@ -3,6 +3,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync 
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
+import { inflateSync } from 'node:zlib';
 import { log } from '../log.js';
 import { psString } from './ps-string.js';
 import { clipRegion, type Region, scaleRegion } from './regions.js';
@@ -95,6 +96,12 @@ export async function compareFrames(
     return notCompared(problem);
   }
 
+  // Fast in-process Node.js perceptual diff (exact buffer equality, native PNG, or
+  // baseline JPEG Y-DC luma grid). Avoids spawning a cold powershell.exe process on
+  // every mutating computer action while preserving full System.Drawing fallback.
+  const fast = compareFramesFast(before, after, options);
+  if (fast) return fast;
+
   const dir = mkdtempSync(join(tmpdir(), 'pa-diff-'));
   const a = join(dir, 'a.jpg');
   const b = join(dir, 'b.jpg');
@@ -122,6 +129,543 @@ export async function compareFrames(
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+}
+
+interface LumaGrid {
+  width: number;
+  height: number;
+  srcWidth: number;
+  srcHeight: number;
+  luma: Uint8Array;
+}
+
+/**
+ * Fast in-process Node.js perceptual comparison for identical frames, PNGs, and
+ * baseline JPEGs. Returns `null` when a frame requires the PowerShell/System.Drawing
+ * fallback (e.g. progressive JPEG, interlaced PNG, GIF/TIFF, or mismatched dimensions).
+ */
+export function compareFramesFast(
+  before: Buffer,
+  after: Buffer,
+  options: CompareOptions = {},
+): FrameDiff | null {
+  if (frameProblem('captura anterior', before) || frameProblem('captura posterior', after)) {
+    return null;
+  }
+  if (before.equals(after)) {
+    return verdict(0, 0, -1, -1, options.at);
+  }
+  const targetW = clamp(options.width ?? 320, 32, 1920);
+  const gridA = decodeLumaFast(before, targetW);
+  if (!gridA) return null;
+  const gridB = decodeLumaFast(after, targetW);
+  if (!gridB) return null;
+  if (gridA.width !== gridB.width || gridA.height !== gridB.height) return null;
+  return diffLumaGrids(gridA, gridB, options);
+}
+
+function decodeLumaFast(buf: Buffer, targetLong: number): LumaGrid | null {
+  if (isPng(buf)) return decodePngLuma(buf, targetLong);
+  if (isJpeg(buf)) return decodeJpegDcLuma(buf);
+  return null;
+}
+
+function isPng(buf: Buffer): boolean {
+  return (
+    buf.length >= 24 &&
+    buf[0] === 0x89 &&
+    buf[1] === 0x50 &&
+    buf[2] === 0x4e &&
+    buf[3] === 0x47 &&
+    buf[4] === 0x0d &&
+    buf[5] === 0x0a &&
+    buf[6] === 0x1a &&
+    buf[7] === 0x0a
+  );
+}
+
+function paethPredictor(a: number, b: number, c: number): number {
+  const p = a + b - c;
+  const pa = Math.abs(p - a);
+  const pb = Math.abs(p - b);
+  const pc = Math.abs(p - c);
+  if (pa <= pb && pa <= pc) return a;
+  return pb <= pc ? b : c;
+}
+
+function decodePngLuma(buf: Buffer, targetLong: number): LumaGrid | null {
+  try {
+    let off = 8;
+    let width = 0;
+    let height = 0;
+    let bitDepth = 0;
+    let colorType = 0;
+    let interlace = 0;
+    let palette: Buffer | null = null;
+    const idats: Buffer[] = [];
+    while (off + 12 <= buf.length) {
+      const len = buf.readUInt32BE(off);
+      const type = buf.subarray(off + 4, off + 8).toString('latin1');
+      if (off + 12 + len > buf.length) return null;
+      const data = buf.subarray(off + 8, off + 8 + len);
+      if (type === 'IHDR') {
+        if (len < 13) return null;
+        width = data.readUInt32BE(0);
+        height = data.readUInt32BE(4);
+        bitDepth = data[8] ?? 0;
+        colorType = data[9] ?? 0;
+        const compression = data[10] ?? 0;
+        const filter = data[11] ?? 0;
+        interlace = data[12] ?? 0;
+        if (
+          width <= 0 ||
+          height <= 0 ||
+          width > 16384 ||
+          height > 16384 ||
+          bitDepth !== 8 ||
+          compression !== 0 ||
+          filter !== 0 ||
+          interlace !== 0
+        ) {
+          return null;
+        }
+      } else if (type === 'PLTE') {
+        palette = data;
+      } else if (type === 'IDAT') {
+        idats.push(data);
+      } else if (type === 'IEND') {
+        break;
+      }
+      off += 12 + len;
+    }
+    if (width === 0 || height === 0 || idats.length === 0) return null;
+    const bpp =
+      colorType === 0
+        ? 1
+        : colorType === 2
+          ? 3
+          : colorType === 3
+            ? 1
+            : colorType === 4
+              ? 2
+              : colorType === 6
+                ? 4
+                : 0;
+    if (bpp === 0 || (colorType === 3 && !palette)) return null;
+    const stride = width * bpp;
+    const inflated = inflateSync(Buffer.concat(idats));
+    if (inflated.length < height * (stride + 1)) return null;
+
+    const raw = new Uint8Array(height * stride);
+    for (let y = 0; y < height; y++) {
+      const filterType = inflated[y * (stride + 1)] ?? 0;
+      const srcOff = y * (stride + 1) + 1;
+      const rowOff = y * stride;
+      const prevOff = (y - 1) * stride;
+      for (let x = 0; x < stride; x++) {
+        const val = inflated[srcOff + x] ?? 0;
+        const a = x >= bpp ? (raw[rowOff + x - bpp] ?? 0) : 0;
+        const b = y > 0 ? (raw[prevOff + x] ?? 0) : 0;
+        const c = x >= bpp && y > 0 ? (raw[prevOff + x - bpp] ?? 0) : 0;
+        let recon = val;
+        if (filterType === 1) recon = (val + a) & 0xff;
+        else if (filterType === 2) recon = (val + b) & 0xff;
+        else if (filterType === 3) recon = (val + ((a + b) >> 1)) & 0xff;
+        else if (filterType === 4) recon = (val + paethPredictor(a, b, c)) & 0xff;
+        else if (filterType !== 0) return null;
+        raw[rowOff + x] = recon;
+      }
+    }
+
+    const long = Math.max(width, height);
+    const scale = targetLong / long;
+    const outW = Math.max(16, Math.round(width * scale));
+    const outH = Math.max(16, Math.round(height * scale));
+    const luma = new Uint8Array(outW * outH);
+    const pixelLuma = (px: number, py: number): number => {
+      const idx = py * stride + px * bpp;
+      if (colorType === 0 || colorType === 4) return raw[idx] ?? 0;
+      if (colorType === 3 && palette) {
+        const pi = (raw[idx] ?? 0) * 3;
+        const r = palette[pi] ?? 0;
+        const g = palette[pi + 1] ?? 0;
+        const b = palette[pi + 2] ?? 0;
+        return Math.min(255, Math.round(0.299 * r + 0.587 * g + 0.114 * b));
+      }
+      const r = raw[idx] ?? 0;
+      const g = raw[idx + 1] ?? 0;
+      const b = raw[idx + 2] ?? 0;
+      return Math.min(255, Math.round(0.299 * r + 0.587 * g + 0.114 * b));
+    };
+
+    for (let oy = 0; oy < outH; oy++) {
+      const y0 = Math.floor((oy * height) / outH);
+      const y1 = Math.max(y0 + 1, Math.min(height, Math.floor(((oy + 1) * height) / outH)));
+      for (let ox = 0; ox < outW; ox++) {
+        const x0 = Math.floor((ox * width) / outW);
+        const x1 = Math.max(x0 + 1, Math.min(width, Math.floor(((ox + 1) * width) / outW)));
+        let sum = 0;
+        let count = 0;
+        for (let py = y0; py < y1; py++) {
+          for (let px = x0; px < x1; px++) {
+            sum += pixelLuma(px, py);
+            count++;
+          }
+        }
+        luma[oy * outW + ox] = count > 0 ? Math.round(sum / count) : 0;
+      }
+    }
+    return { width: outW, height: outH, srcWidth: width, srcHeight: height, luma };
+  } catch {
+    return null;
+  }
+}
+
+interface HuffTable {
+  minCode: Int32Array;
+  maxCode: Int32Array;
+  valPtr: Int32Array;
+  values: Uint8Array;
+}
+
+function buildHuffTable(counts: Uint8Array, values: Uint8Array): HuffTable {
+  const minCode = new Int32Array(17);
+  const maxCode = new Int32Array(17).fill(-1);
+  const valPtr = new Int32Array(17);
+  let code = 0;
+  let k = 0;
+  for (let len = 1; len <= 16; len++) {
+    const count = counts[len - 1] ?? 0;
+    if (count > 0) {
+      valPtr[len] = k;
+      minCode[len] = code;
+      code += count;
+      maxCode[len] = code - 1;
+      k += count;
+    }
+    code <<= 1;
+  }
+  return { minCode, maxCode, valPtr, values };
+}
+
+/**
+ * Decode baseline DCT JPEG (SOF0) into its exact 1/8-scale luminance (Y-DC) grid.
+ * Each 8x8 luminance block's DC coefficient directly equals `8 * (meanLuma - 128)`,
+ * yielding a deterministic spatial luma grid in <1ms without external dependencies.
+ */
+function decodeJpegDcLuma(buf: Buffer): LumaGrid | null {
+  try {
+    if (buf.length < 20 || buf[0] !== 0xff || buf[1] !== 0xd8) return null;
+    const quantDc = new Int32Array(4).fill(-1);
+    const dcTables: Array<HuffTable | null> = [null, null, null, null];
+    const acTables: Array<HuffTable | null> = [null, null, null, null];
+    let width = 0;
+    let height = 0;
+    let restartInterval = 0;
+    const components: Array<{ id: number; h: number; v: number; q: number }> = [];
+    let scanOffset = -1;
+    const scanComps: Array<{ compIndex: number; dcId: number; acId: number }> = [];
+
+    let at = 2;
+    while (at + 4 <= buf.length) {
+      if (buf[at++] !== 0xff) return null;
+      while (at < buf.length && buf[at] === 0xff) at++;
+      const marker = buf[at++];
+      if (marker === undefined || marker === 0xd9) break;
+      if (marker === 0x01 || (marker >= 0xd0 && marker <= 0xd7)) continue;
+      if (at + 2 > buf.length) return null;
+      const segLen = buf.readUInt16BE(at);
+      if (segLen < 2 || at + segLen > buf.length) return null;
+      const segStart = at + 2;
+      const segEnd = at + segLen;
+
+      if (marker === 0xdb) {
+        // DQT
+        let p = segStart;
+        while (p < segEnd) {
+          const info = buf[p++] ?? 0;
+          const prec = info >> 4;
+          const id = info & 0x0f;
+          if (id > 3) return null;
+          if (prec === 0) {
+            if (p + 64 > segEnd) return null;
+            quantDc[id] = buf[p] ?? 1;
+            p += 64;
+          } else {
+            if (p + 128 > segEnd) return null;
+            quantDc[id] = buf.readUInt16BE(p);
+            p += 128;
+          }
+        }
+      } else if (marker === 0xc4) {
+        // DHT
+        let p = segStart;
+        while (p < segEnd) {
+          const info = buf[p++] ?? 0;
+          const cls = info >> 4;
+          const id = info & 0x0f;
+          if (id > 3 || (cls !== 0 && cls !== 1) || p + 16 > segEnd) return null;
+          const counts = buf.subarray(p, p + 16);
+          p += 16;
+          let total = 0;
+          for (let i = 0; i < 16; i++) total += counts[i] ?? 0;
+          if (p + total > segEnd) return null;
+          const vals = buf.subarray(p, p + total);
+          p += total;
+          const table = buildHuffTable(counts, vals);
+          if (cls === 0) dcTables[id] = table;
+          else acTables[id] = table;
+        }
+      } else if (marker === 0xc0) {
+        // SOF0 baseline DCT only
+        const precision = buf[segStart] ?? 0;
+        if (precision !== 8) return null;
+        height = buf.readUInt16BE(segStart + 1);
+        width = buf.readUInt16BE(segStart + 3);
+        const nf = buf[segStart + 5] ?? 0;
+        if (width <= 0 || height <= 0 || nf < 1 || nf > 4) return null;
+        components.length = 0;
+        for (let i = 0; i < nf; i++) {
+          const base = segStart + 6 + i * 3;
+          const id = buf[base] ?? 0;
+          const hv = buf[base + 1] ?? 0;
+          const q = buf[base + 2] ?? 0;
+          const h = hv >> 4;
+          const v = hv & 0x0f;
+          if (h < 1 || h > 4 || v < 1 || v > 4 || q > 3) return null;
+          components.push({ id, h, v, q });
+        }
+      } else if (marker === 0xc1 || marker === 0xc2 || marker === 0xc3) {
+        // Progressive / arithmetic / lossless: fall back to System.Drawing
+        return null;
+      } else if (marker === 0xdd) {
+        restartInterval = buf.readUInt16BE(segStart);
+      } else if (marker === 0xda) {
+        // SOS
+        const ns = buf[segStart] ?? 0;
+        if (ns < 1 || ns !== components.length) return null;
+        scanComps.length = 0;
+        for (let i = 0; i < ns; i++) {
+          const cid = buf[segStart + 1 + i * 2] ?? 0;
+          const tdta = buf[segStart + 2 + i * 2] ?? 0;
+          const compIndex = components.findIndex((c) => c.id === cid);
+          if (compIndex < 0) return null;
+          scanComps.push({ compIndex, dcId: tdta >> 4, acId: tdta & 0x0f });
+        }
+        scanOffset = segEnd;
+        break;
+      }
+      at = segEnd;
+    }
+
+    if (width === 0 || height === 0 || scanOffset < 0 || components.length === 0) return null;
+    const yComp = components[0];
+    if (!yComp) return null;
+    const yQuant = quantDc[yComp.q] ?? -1;
+    if (yQuant <= 0) return null;
+    for (const sc of scanComps) {
+      if (!dcTables[sc.dcId] || !acTables[sc.acId]) return null;
+    }
+
+    let maxH = 1;
+    let maxV = 1;
+    for (const c of components) {
+      if (c.h > maxH) maxH = c.h;
+      if (c.v > maxV) maxV = c.v;
+    }
+    const mcuW = maxH * 8;
+    const mcuH = maxV * 8;
+    const mcuCols = Math.ceil(width / mcuW);
+    const mcuRows = Math.ceil(height / mcuH);
+    const gridW = mcuCols * yComp.h;
+    const gridH = mcuRows * yComp.v;
+    if (gridW < 4 || gridH < 4 || gridW * gridH > 1_000_000) return null;
+    const luma = new Uint8Array(gridW * gridH);
+
+    // Entropy bit reader with JPEG 0xFF00 stuffing support.
+    let bytePos = scanOffset;
+    let bitBuf = 0;
+    let bitCount = 0;
+    let eof = false;
+
+    const nextByte = (): number => {
+      if (bytePos >= buf.length) {
+        eof = true;
+        return 0;
+      }
+      const b = buf[bytePos++] ?? 0;
+      if (b === 0xff) {
+        if (bytePos >= buf.length) {
+          eof = true;
+          return 0;
+        }
+        const next = buf[bytePos] ?? 0;
+        if (next === 0x00) {
+          bytePos++;
+          return 0xff;
+        }
+        // Encountered marker (EOI or RST)
+        eof = true;
+        return 0;
+      }
+      return b;
+    };
+
+    const readBit = (): number => {
+      if (bitCount === 0) {
+        bitBuf = nextByte();
+        bitCount = 8;
+      }
+      bitCount--;
+      return (bitBuf >> bitCount) & 1;
+    };
+
+    const readBits = (n: number): number => {
+      let v = 0;
+      for (let i = 0; i < n; i++) v = (v << 1) | readBit();
+      return v;
+    };
+
+    const decodeSymbol = (t: HuffTable): number => {
+      let code = 0;
+      for (let len = 1; len <= 16; len++) {
+        code = (code << 1) | readBit();
+        const max = t.maxCode[len] ?? -1;
+        if (code <= max) {
+          const idx = (t.valPtr[len] ?? 0) + (code - (t.minCode[len] ?? 0));
+          return t.values[idx] ?? -1;
+        }
+      }
+      return -1;
+    };
+
+    const extend = (v: number, s: number): number =>
+      s === 0 ? 0 : v < 1 << (s - 1) ? v - ((1 << s) - 1) : v;
+
+    const pred = new Int32Array(components.length);
+    let mcuDone = 0;
+
+    for (let my = 0; my < mcuRows; my++) {
+      for (let mx = 0; mx < mcuCols; mx++) {
+        if (restartInterval > 0 && mcuDone > 0 && mcuDone % restartInterval === 0) {
+          // Align to restart marker 0xFF 0xD0..0xD7
+          bitCount = 0;
+          bitBuf = 0;
+          eof = false;
+          while (bytePos < buf.length && buf[bytePos] !== 0xff) bytePos++;
+          while (bytePos < buf.length && buf[bytePos] === 0xff) bytePos++;
+          if (bytePos < buf.length) bytePos++;
+          pred.fill(0);
+        }
+        for (const sc of scanComps) {
+          const comp = components[sc.compIndex];
+          const dcTab = dcTables[sc.dcId];
+          const acTab = acTables[sc.acId];
+          if (!comp || !dcTab || !acTab) return null;
+          for (let by = 0; by < comp.v; by++) {
+            for (let bx = 0; bx < comp.h; bx++) {
+              const s = decodeSymbol(dcTab);
+              if (s < 0 || s > 15 || eof) return null;
+              const diff = extend(readBits(s), s);
+              const nextDc = (pred[sc.compIndex] ?? 0) + diff;
+              pred[sc.compIndex] = nextDc;
+
+              if (sc.compIndex === 0) {
+                const gx = mx * yComp.h + bx;
+                const gy = my * yComp.v + by;
+                const val = clamp(Math.round(128 + (nextDc * yQuant) / 8), 0, 255);
+                luma[gy * gridW + gx] = val;
+              }
+
+              // Skip 63 AC coefficients
+              let k = 1;
+              while (k < 64) {
+                const rs = decodeSymbol(acTab);
+                if (rs < 0 || eof) return null;
+                if (rs === 0) break; // EOB
+                const run = rs >> 4;
+                const size = rs & 0x0f;
+                if (size === 0) {
+                  if (run === 15) {
+                    k += 16; // ZRL
+                    continue;
+                  }
+                  break;
+                }
+                k += run;
+                if (k >= 64) return null;
+                readBits(size);
+                k++;
+              }
+            }
+          }
+        }
+        mcuDone++;
+      }
+    }
+
+    return { width: gridW, height: gridH, srcWidth: width, srcHeight: height, luma };
+  } catch {
+    return null;
+  }
+}
+
+function diffLumaGrids(a: LumaGrid, b: LumaGrid, options: CompareOptions): FrameDiff {
+  const W = a.width;
+  const H = a.height;
+  const at = options.at;
+  const radius = clamp(options.radius ?? 40, 4, 400);
+  const scaleX = W / Math.max(1, a.srcWidth);
+  const scaleY = H / Math.max(1, a.srcHeight);
+
+  let roiX1 = 0;
+  let roiY1 = 0;
+  let roiX2 = -1;
+  let roiY2 = -1;
+  let roiArea = 1;
+  if (at) {
+    const roiX = Math.round(at.x * scaleX);
+    const roiY = Math.round(at.y * scaleY);
+    const roiR = Math.max(2, Math.round(radius * Math.max(scaleX, scaleY)));
+    roiX1 = Math.max(0, roiX - roiR);
+    roiY1 = Math.max(0, roiY - roiR);
+    roiX2 = Math.min(W - 1, roiX + roiR);
+    roiY2 = Math.min(H - 1, roiY + roiR);
+    roiArea = Math.max(1, (roiX2 - roiX1 + 1) * (roiY2 - roiY1 + 1));
+  }
+
+  const tol = 12;
+  const flags = new Uint8Array(W * H);
+  for (let i = 0; i < W * H; i++) {
+    if (Math.abs((a.luma[i] ?? 0) - (b.luma[i] ?? 0)) > tol) flags[i] = 1;
+  }
+
+  let clustered = 0;
+  let local = 0;
+  let sumX = 0;
+  let sumY = 0;
+  for (let y = 0; y < H; y++) {
+    for (let x = 0; x < W; x++) {
+      const i = y * W + x;
+      if (flags[i] === 0) continue;
+      const touching =
+        (x > 0 && flags[i - 1] === 1) ||
+        (x < W - 1 && flags[i + 1] === 1) ||
+        (y > 0 && flags[i - W] === 1) ||
+        (y < H - 1 && flags[i + W] === 1);
+      if (!touching) continue;
+      clustered++;
+      if (at && x >= roiX1 && x <= roiX2 && y >= roiY1 && y <= roiY2) local++;
+      sumX += x;
+      sumY += y;
+    }
+  }
+  const total = W * H;
+  const ratio = clustered / total;
+  const localRatio = local / roiArea;
+  const cx = clustered > 0 ? Math.trunc(sumX / clustered) : -1;
+  const cy = clustered > 0 ? Math.trunc(sumY / clustered) : -1;
+  return verdict(ratio, localRatio, cx, cy, at);
 }
 
 /** Why this buffer cannot be compared, in one Spanish sentence, or null if it can. */
@@ -224,6 +768,32 @@ export function firstRealLine(stderr: string): string | null {
 }
 
 export async function compareFiles(
+  fileA: string,
+  fileB: string,
+  options: CompareOptions = {},
+): Promise<FrameDiff> {
+  if (!existsSync(fileA) || !existsSync(fileB))
+    return notCompared('no existe una de las dos capturas en disco');
+
+  // Try fast in-process Node.js comparison first when both files are valid images;
+  // fall back to PowerShell System.Drawing for exotic formats or unreadable files.
+  try {
+    const bufA = readFileSync(fileA);
+    const bufB = readFileSync(fileB);
+    const problem =
+      frameProblem('captura anterior', bufA) ?? frameProblem('captura posterior', bufB);
+    if (problem) return notCompared(problem);
+    const fast = compareFramesFast(bufA, bufB, options);
+    if (fast) return fast;
+  } catch {
+    // Fall through to PowerShell path
+  }
+
+  return compareFilesPowerShell(fileA, fileB, options);
+}
+
+/** Explicit PowerShell System.Drawing comparison path (fallback and benchmark baseline). */
+export async function compareFilesPowerShell(
   fileA: string,
   fileB: string,
   options: CompareOptions = {},
