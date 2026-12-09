@@ -93,6 +93,40 @@ export function parseNager(body: unknown, comunidad: string | null): Festivo[] {
   return out;
 }
 
+export interface FestivosLookupDeps {
+  fetchFn?: typeof fetch;
+  timeoutMs?: number;
+  env?: NodeJS.ProcessEnv;
+}
+
+/**
+ * El festivo de un día concreto (nacional, de la comunidad o local), o null si no
+ * lo es. Lanza si el servicio no responde: quien llama decide qué contar. Lo usa
+ * prepara-viaje; la herramienta `festivos` sigue con su propia caché.
+ */
+export async function getFestivoOn(
+  date: string,
+  deps: FestivosLookupDeps = {},
+): Promise<Festivo | null> {
+  const fetchFn = deps.fetchFn ?? fetch;
+  const env = deps.env ?? process.env;
+  const comunidad = comunidadFromEnv(env);
+  const year = Number(date.slice(0, 4));
+  const res = await fetchFn(`${FESTIVOS_API}/${year}/ES`, {
+    headers: { accept: 'application/json' },
+    signal: AbortSignal.timeout(deps.timeoutMs ?? 10_000),
+  });
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  const list = parseNager((await res.json()) as unknown, comunidad);
+  const hit = list.find((f) => f.date === date);
+  if (hit) return hit;
+  for (const l of festivosLocalesFromEnv(env)) {
+    const d = l.when.length === 5 ? `${year}-${l.when}` : l.when;
+    if (d === date) return { date, name: l.name, where: 'local' };
+  }
+  return null;
+}
+
 const weekday = (date: string): number => new Date(`${date}T12:00:00Z`).getUTCDay();
 /** «YYYY-MM-DD» de una fecha de calendario guardada a mediodía UTC (no es «hoy»). */
 const calendarDay = (d: Date): string =>

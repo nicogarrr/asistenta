@@ -319,6 +319,10 @@ export const TOOL_ABILITIES: Readonly<
     area: 'compras',
     text: 'te digo cuánto has gastado por mes o por comercio, según tus recibos',
   },
+  ahorro: {
+    area: 'compras',
+    text: 'te digo qué suscripciones tienes, cuánto cuestan y cuándo se renuevan, según tus recibos',
+  },
   expertos: {
     area: 'investigar',
     text: 'respondo con tus apuntes por tema (derecho…) y cito archivo y página',
@@ -343,6 +347,10 @@ export const TOOL_ABILITIES: Readonly<
   renfe_cli: {
     area: 'agenda',
     text: 'te digo horarios, precios y retrasos de trenes de Renfe y te aviso si se retrasa uno',
+  },
+  prepara_viaje: {
+    area: 'agenda',
+    text: 'te preparo el día del viaje: trenes, tráfico, tiempo y choques de agenda',
   },
   luz: { area: 'agenda', text: 'te digo las horas más baratas de la luz, hoy y mañana' },
   cuentas: {

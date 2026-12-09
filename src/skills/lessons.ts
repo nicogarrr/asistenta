@@ -85,7 +85,18 @@ const TOOL_FAMILIES: ReadonlyArray<ReadonlySet<string>> = [
   ]),
   new Set(['mail', 'email', 'imap', 'smtp', 'gmail']),
   new Set(['calendar', 'agenda', 'ics', 'gcal']),
-  new Set(['shell', 'exec', 'bash', 'powershell', 'computer', 'desktop', 'file', 'fs', 'write', 'edit']),
+  new Set([
+    'shell',
+    'exec',
+    'bash',
+    'powershell',
+    'computer',
+    'desktop',
+    'file',
+    'fs',
+    'write',
+    'edit',
+  ]),
   new Set(['audio', 'tts', 'stt', 'speaker', 'altavoz', 'spotify', 'music', 'cast', 'youtube']),
   new Set(['telegram', 'whatsapp', 'send', 'message', 'chat']),
   new Set(['weather', 'tiempo']),
@@ -93,7 +104,14 @@ const TOOL_FAMILIES: ReadonlyArray<ReadonlySet<string>> = [
 ];
 
 /** General web/automation tools that can legitimately serve as fallbacks for specialized site tools. */
-const GENERAL_FALLBACK_TOOLS = new Set(['browser', 'fetch', 'web', 'web_search', 'shell', 'computer']);
+const GENERAL_FALLBACK_TOOLS = new Set([
+  'browser',
+  'fetch',
+  'web',
+  'web_search',
+  'shell',
+  'computer',
+]);
 
 function toolFamilyIndex(tool: string): number {
   const lower = tool.toLowerCase();

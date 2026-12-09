@@ -96,6 +96,7 @@ import { fetchIcsText } from './agenda/ics-fetch.js';
 import { readAgendaOverview } from './agenda/overview.js';
 import { readLocalCalendar } from './agenda/sources.js';
 import { buildAgenda, calendarDaysFor } from './agenda/unified.js';
+import { scanMail } from './ahorro/escaner.js';
 import { estimateDueAt, hasDateSignal } from './alerts/due.js';
 import { FollowupTracker, ownerDmFollowups, ownerDmKeyFor } from './alerts/followups.js';
 import {
@@ -363,6 +364,7 @@ import {
 } from './memory/owner-facts.js';
 import { answerOwnerQuestion } from './memory/owner-questions.js';
 import { ownerQuietHours } from './memory/owner-quiet.js';
+import { RecallTelemetry } from './memory/recall-telemetry.js';
 import { aboutTopicAnywhere } from './memory/recuerdas.js';
 import { contradictionsReply } from './memory/review.js';
 import { semanticFromEnv } from './memory/semantic.js';
@@ -377,6 +379,7 @@ import {
   memoryScopesFor,
   panelMemoryEntries,
   panelMemoryReadScopes,
+  panelMemoryScopeDefault,
 } from './memory.js';
 import { browserTransport, buscarProductos } from './mercadona/api.js';
 import {
@@ -575,8 +578,13 @@ import { parseFechaCalendarioDicha, parseTramoCalendario } from './agenda/fecha-
 import { appendEvent, localUidHash } from './agenda/write.js';
 import { AhorroEscaneo } from './ahorro/escaneo.js';
 import { imapMailSource } from './ahorro/fuente-correo.js';
+import {
+  fetchGerarAiResumen,
+  geraraiResumenConfigFromEnv,
+  mockGerarAiResumen,
+} from './alerts/gerarai-resumen.js';
 import { type AlertInbox, startAlertInbox } from './alerts/inbox.js';
-import { handleLinkCommand } from './alerts/link-gerarai.js';
+import { handleLinkCommand, LINK_SECRET_MIN_LENGTH } from './alerts/link-gerarai.js';
 import { approvals } from './approvals/broker.js';
 import {
   ALTAVOZ_USAGE,
@@ -700,6 +708,7 @@ import {
   funcionesText,
   TOOL_ABILITIES,
 } from './funciones.js';
+import { recordIncomingAlert } from './gerarai/ingest.js';
 import { guardarDatosIphone, leerDatos, paraVoz } from './iphone/atajos.js';
 import { OrdenesStore, recetasOrdenes, registrarResultado } from './iphone/ordenes.js';
 import { diagnosticoWda, WdaClient, wdaActivo, wdaUrl } from './iphone/wda.js';
@@ -826,6 +835,7 @@ import {
 import { fsTools } from './tools/fs.js';
 import { createGasolinerasTool } from './tools/gasolineras.js';
 import { createGastosTool, refrescarPaginaGastos } from './tools/gastos.js';
+import { createGerarAiTool } from './tools/gerarai.js';
 import { createGestionTool } from './tools/gestion.js';
 import { createGoalTool } from './tools/goal.js';
 import { createGoogleTool } from './tools/google.js';
@@ -839,6 +849,7 @@ import { createMemoryTool } from './tools/memory.js';
 import { createOcrTool } from './tools/ocr.js';
 import { createOpenGymTool, type GymKind, gymAnswer } from './tools/opengym.js';
 import { createPagoIphoneTool } from './tools/pago-iphone.js';
+import { createPreparaViajeTool, parseViajeArgs, preparaViaje } from './tools/prepara-viaje.js';
 import { createPriceWatchTool } from './tools/price-watch.js';
 import {
   createReminderTool,
@@ -858,9 +869,10 @@ import { createResumenPdfTool } from './tools/resumen-pdf.js';
 import { createResumenVideoTool } from './tools/resumen-video.js';
 import { createRoutineTool } from './tools/rutina.js';
 import { createServiceTool } from './tools/service.js';
-// Renfe stays unregistered on purpose: a tool that only knows one site lets the agent
-// report a booking it never made, which is the exact failure this project exists to
-// remove. The generic browser does the same job against any site.
+// Renfe sigue sin ser herramienta genérica del agente: se ofrece SOLO dentro de
+// prepara-viaje (docs/prepara-viaje.md), de solo lectura y sin compra, porque el
+// navegador genérico fallaba en silencio con el autocompletado de renfe.com.
+// `searchRenfe` se llama desde src/tools/prepara-viaje.ts; `createRenfeTool` no se cablea.
 import { createShellTool } from './tools/shell.js';
 import { sandboxDoctorLines } from './tools/shell-sandbox.js';
 import { createSkillsTool } from './tools/skills.js';
@@ -2296,6 +2308,10 @@ async function serveCommand(control?: ControlStartup): Promise<number> {
   // El modelo se descarga en segundo plano al arrancar; hasta entonces el recall es léxico.
   const semanticRecall = semanticFromEnv(paths.models);
   semanticRecall?.warm?.();
+  // Telemetría de recall en producción (#2459): un evento por recall en
+  // `<estado>/recall-metrics/`, sin la consulta ni el contenido; el volcado
+  // semanal lo agrega (recallWeeklyIfDue, en el tick de 10 minutos).
+  const recallTelemetry = new RecallTelemetry(join(paths.state, 'recall-metrics'));
   // Modelo de usuario que se enriquece solo: cuenta repeticiones de nudges.
   const nudgeTracker = new NudgeTracker(join(paths.state, 'snapshot'));
   const skills = new SkillStore({ dir: paths.procedimientos });
@@ -3321,6 +3337,13 @@ async function serveCommand(control?: ControlStartup): Promise<number> {
     persistenciaUsos: persistenciaUsosEnFichero(join(paths.state, 'conexiones-usos.json')),
   });
 
+  /**
+   * Ahorro: fuente de correo del escáner (solo lectura, pieza A). La comparten el
+   * tick de 6 h y el barrido del vigilante: ambos avanzan la misma marca de escaneo,
+   * así que no se duplican lecturas ni propuestas.
+   */
+  const ahorroFuenteCorreo = imapMailSource();
+
   const threadTools = (thread: Thread): AgentTool[] => {
     const scope = () => thread.key;
     const computerGate: ActionGate = (call) =>
@@ -3468,10 +3491,31 @@ async function serveCommand(control?: ControlStartup): Promise<number> {
         semanticRecall,
         sessions,
         () => curatedFor(() => isOwnerDm(inboundFor(thread), vigilanteOwnerId)),
+        {
+          onRecall: (e) => recallTelemetry.record(e),
+          // Recall transversal al dueño (P1-13): solo en su DM, sus otros
+          // chats; la herramienta filtra, marca y topa (máx. 3).
+          ownerRead: () => (isOwnerDm(inboundFor(thread), vigilanteOwnerId) ? memory.scopes() : []),
+        },
       ),
       createDocsTool(docMemory, scope, {
         // «Guarda mi carpeta de apuntes en mis documentos»: solo el dueño en su chat privado.
         folderAllowed: () => isOwnerDm(inboundFor(thread), vigilanteOwnerId),
+        semantic: semanticRecall,
+        onRecall: (e) => recallTelemetry.record(e),
+        ownerRead: () =>
+          isOwnerDm(inboundFor(thread), vigilanteOwnerId) ? docMemory.scopes() : [],
+      }),
+      // Lectura de GerarAI (tesis, cartera, alertas) con el vínculo /link + HMAC:
+      // solo el dueño en su chat privado. Ver docs/gerarai-cliente.md.
+      createGerarAiTool({
+        docMemory,
+        scopeOf: scope,
+        allowed: () => isOwnerDm(inboundFor(thread), vigilanteOwnerId),
+        getConfig: async () => ({
+          baseUrl: await vaultGet('gerarai:url'),
+          secret: await vaultGet('gerarai:link-secret'),
+        }),
       }),
       createDecisionTool({
         ledger: decisionLedger,
@@ -3649,6 +3693,7 @@ async function serveCommand(control?: ControlStartup): Promise<number> {
       createAhorroTool({
         db: memoryDb,
         allowed: () => isOwnerDm(inboundFor(thread), vigilanteOwnerId),
+        scan: () => scanMail(memoryDb, ahorroFuenteCorreo),
       }),
       createGastosTool({
         db: memoryDb,
@@ -3668,6 +3713,24 @@ async function serveCommand(control?: ControlStartup): Promise<number> {
         vistos: {
           get: (s, name) => traficoVistos.get(s, name),
           set: (s, name, value) => traficoVistos.set(s, name, value),
+        },
+      }),
+      // «/viaje Oviedo Madrid 2026-12-20»: trenes Renfe + tráfico DGT + tiempo +
+      // festivo + choques de agenda, en una sola respuesta. Renfe solo se ofrece
+      // aquí dentro (docs/prepara-viaje.md): sin inicio de sesión ni compra.
+      createPreparaViajeTool({
+        env: process.env,
+        calendarSources: {
+          readLocal: () =>
+            isOwnerDm(inboundFor(thread), vigilanteOwnerId)
+              ? readLocalCalendar(join(paths.state, 'calendar', 'local.ics'))
+              : Promise.resolve(undefined),
+          getUrl: () => vaultGet('calendar:icsUrl'),
+          fetchText: (url) => fetchIcsText(url),
+          readGoogle: () =>
+            isOwnerDm(inboundFor(thread), vigilanteOwnerId)
+              ? googleCalendarReader()()
+              : Promise.resolve(undefined),
         },
       }),
       // Home Assistant local, solo si el dueño puso PA_HA_URL (token en el vault).
@@ -5065,6 +5128,11 @@ async function serveCommand(control?: ControlStartup): Promise<number> {
         const seeding = Date.now() - sinceMs > 10 * 86_400_000;
         return searchMail(account, { since: sinceMs }, seeding ? 200 : 30, 30_000);
       },
+      // Ahorro: escáner de suscripciones (solo lectura, docs/ahorro.md). La primera
+      // pasada solo siembra el historial; las nuevas se proponen en el aviso. Comparte
+      // fuente y marca con el tick de 6 h, y el mismo interruptor (PA_AHORRO_ESCANEO).
+      ahorroMail: ahorroFuenteCorreo,
+      ahorroEnabled: () => envSwitchOn('PA_AHORRO_ESCANEO'),
       send: (text) => {
         // Destinatario fijo: el DM del owner verificado arriba. Un grupo — aunque
         // hable un usuario permitido — NO es destino: la agenda es privada. Sin DM
@@ -6349,6 +6417,34 @@ async function serveCommand(control?: ControlStartup): Promise<number> {
     await say(inbound, marksWithTitles(text, isAgendaTitle), { quote: true, format: 'marks' });
   };
 
+  /**
+   * /viaje <origen> <destino> <fecha> [desde HH:MM] [carreteras]: trenes Renfe,
+   * tráfico DGT, tiempo y choques de agenda, sin pasar por el modelo. El calendario
+   * local y Google solo se leen en el chat privado del dueño, como en la herramienta
+   * `calendar`; fuera de ahí, la agenda sale como «sin calendario».
+   */
+  const cmdViaje = async (inbound: Inbound, args = ''): Promise<void> => {
+    const parsed = parseViajeArgs(args, new Date());
+    if (!parsed.ok) {
+      await say(inbound, parsed.error, { quote: true });
+      return;
+    }
+    const owner = isOwnerDm(inbound, vigilanteOwnerId);
+    const { text } = await preparaViaje(parsed.args, {
+      env: process.env,
+      calendarSources: {
+        readLocal: () =>
+          owner
+            ? readLocalCalendar(join(paths.state, 'calendar', 'local.ics'))
+            : Promise.resolve(undefined),
+        getUrl: () => vaultGet('calendar:icsUrl'),
+        fetchText: (url) => fetchIcsText(url),
+        readGoogle: () => (owner ? googleCalendarReader()() : Promise.resolve(undefined)),
+      },
+    });
+    await say(inbound, text, { quote: true });
+  };
+
   const cmdMemory = async (inbound: Inbound): Promise<void> => {
     // Resolución de inspección: NUNCA crea hilo y, a falta de intención
     // explícita (/topic, respuesta a un mensaje nuestro, hilo de Telegram),
@@ -6952,6 +7048,29 @@ async function serveCommand(control?: ControlStartup): Promise<number> {
     },
     // La línea del día más «lluvia probable de 15:00 a 18:00» si hoy se espera lluvia.
     weather: briefingWeather ? () => briefingWeatherLine(briefingWeather) : undefined,
+    // --- F5: puente GerarAI (solo lectura) -----------------------------------
+    // PA_GERARAI_RESUMEN=1 (o «mock») lo enciende; apagado por defecto. Solo
+    // lee tesis con novedad; si GerarAI cae o falta el secreto, la sección se
+    // omite y el resto del resumen sale igual. Una sola llamada, aquí.
+    gerarai: async () => {
+      const cfg = geraraiResumenConfigFromEnv();
+      if (!cfg) return [];
+      if (cfg.mode === 'mock') return mockGerarAiResumen();
+      if (!cfg.baseUrl) {
+        log.warn('briefing: GerarAI sin URL válida (PA_GERARAI_URL)', {});
+        return [];
+      }
+      const secret = await vaultGet('gerarai:resumen-secret').catch(() => undefined);
+      if (!secret || secret.trim().length < LINK_SECRET_MIN_LENGTH) {
+        log.warn('briefing: GerarAI sin secreto en el vault (gerarai:resumen-secret)', {});
+        return [];
+      }
+      return fetchGerarAiResumen({
+        baseUrl: cfg.baseUrl,
+        secret: secret.trim(),
+        warn: (msg, meta) => log.warn(msg, meta ?? {}),
+      });
+    },
     ...(() => {
       // «excepto festivos»: un festivo no suenan, así que el resumen no las anuncia.
       const isHoliday = createHolidayCheck();
@@ -7160,6 +7279,26 @@ async function serveCommand(control?: ControlStartup): Promise<number> {
   };
 
   /**
+   * Volcado semanal de la telemetría de recall (#2459): misma cadencia que el
+   * resumen semanal (domingo desde las 18:00, sin repetir en 6 días). Agrega
+   * los últimos 7 días en `<estado>/recall-metrics/recall-weekly-<semana>.json`
+   * y poda los eventos de más de 90 días. Solo cuenta como hecho si termina
+   * bien; un fallo se reintenta en el siguiente tick y queda en el log.
+   */
+  const recallWeeklyIfDue = (): void => {
+    if (!isWeeklyDue(new Date(), weeklyState.lastSent('recall-semanal'))) return;
+    try {
+      const dump = recallTelemetry.weeklyDump(new Date());
+      weeklyState.markSent('recall-semanal', Date.now());
+      if (dump)
+        log.info('recall weekly dump written', { file: dump.file, total: dump.summary.total });
+      else log.info('recall weekly dump: no events this week');
+    } catch (err) {
+      log.warn('recall weekly dump failed', { err: String(err) });
+    }
+  };
+
+  /**
    * «Revisar antes de aplicar» (botones de la ficha o `/evolucion revisar|parche|aplicar|
    * descartar [id]`): ver el candidato, su parche entero, aplicarlo como commit local o
    * descartarlo. Aplicar y descartar solo el dueño, en su chat privado.
@@ -7272,6 +7411,7 @@ async function serveCommand(control?: ControlStartup): Promise<number> {
       if (first !== undefined) void backupIfDue(String(first));
       if (envSwitchOn('PA_MEMORY_CONSOLIDATE')) void consolidateIfDue();
       retentionTick();
+      recallWeeklyIfDue();
     },
     10 * 60 * 1000,
   );
@@ -7673,7 +7813,7 @@ async function serveCommand(control?: ControlStartup): Promise<number> {
   // salvo PA_AHORRO_ESCANEO=1; no avisa ni manda nada (src/ahorro/escaneo.ts).
   const ahorroEscaneo = new AhorroEscaneo({
     db: memoryDb,
-    source: imapMailSource(),
+    source: ahorroFuenteCorreo,
     enabled: () => envSwitchOn('PA_AHORRO_ESCANEO'),
     log: (msg, data) => log.info(msg, data),
   });
@@ -11858,6 +11998,24 @@ async function serveCommand(control?: ControlStartup): Promise<number> {
         });
         return Boolean(id);
       },
+      // Alerta entregada: además de reenviarla, queda apuntada en memoria
+      // (tema gerarai) y, si es crítica, en el frente de trabajo. Sin dueño
+      // resuelto no hay ámbito al que apuntarla: solo se reenvía.
+      onDelivered:
+        vigilanteOwnerId === null
+          ? undefined
+          : (alert) => {
+              recordIncomingAlert(
+                { memory, workstreams, scope: panelMemoryScopeDefault(vigilanteOwnerId) },
+                {
+                  id: alert.id,
+                  titulo: alert.title,
+                  severidad: alert.severity,
+                  texto: alert.text,
+                  url: alert.url,
+                },
+              );
+            },
     });
     if (!listener) return;
     alertInbox = listener;
@@ -12290,6 +12448,7 @@ async function serveCommand(control?: ControlStartup): Promise<number> {
       },
     },
     { names: ['agenda'], run: (inbound, args) => cmdAgenda(inbound, args) },
+    { names: ['viaje'], run: (inbound, args) => cmdViaje(inbound, args) },
     { names: ['correo'], run: (inbound, args) => cmdCorreo(inbound, args) },
     { names: ['ocr'], run: (inbound, args) => cmdOcr(inbound, args) },
     { names: ['ojo'], run: (inbound, args) => cmdOjo(inbound, args) },

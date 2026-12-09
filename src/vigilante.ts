@@ -36,6 +36,14 @@ import { createHash } from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
 import { zonedAddDays, zonedDayKey, zonedDayStart } from './agenda/ics.js';
 import type { AgendaItem, AgendaKind, UnifiedAgenda } from './agenda/unified.js';
+import { type MailSource, scanMail } from './ahorro/escaner.js';
+import { redactarPropuesta } from './ahorro/propuesta.js';
+import {
+  initAhorroStore,
+  listSubscriptions,
+  setSubscriptionState,
+  type TrackedSubscription,
+} from './ahorro/registro.js';
 import { localTimeZone } from './datecontext.js';
 import { log } from './log.js';
 import {
@@ -171,10 +179,80 @@ export interface VigilanteDeps {
    * horas de silencio. Con tope de tiempo: una captura u OCR colgados no bloquean el barrido.
    */
   screenScan?: () => Promise<unknown>;
+  /**
+   * Ahorro: escáner de suscripciones (solo lectura, `src/ahorro/`). La primera pasada
+   * solo siembra el historial; después, cada suscripción nueva se propone UNA vez en
+   * el aviso, con importe y motivo, y nunca se cancela nada (ver `docs/ahorro.md`).
+   * Sin él no hay escaneo de ahorro. El lector lo pone el daemon (`cli.ts`).
+   */
+  ahorroMail?: MailSource;
+  /**
+   * Interruptor del escaneo de ahorro (el mismo que el tick de 6 h:
+   * `PA_AHORRO_ESCANEO`). Sin él no se escanea en el barrido; con él, cada barrido
+   * avanza la misma marca que el tick. Ausente = encendido (tests y otros usos).
+   */
+  ahorroEnabled?: () => boolean;
 }
 
 export const CHARGE_SEED_DAYS = 120;
 const CHARGE_RECENT_DAYS = 3;
+
+/** Tope de propuestas de ahorro por aviso: un digest de 10 bajas no se lee. */
+export const MAX_PROPUESTAS_AHORRO = 3;
+
+/** Suscripciones candidatas a proponer que aún no salieron (envío fallido, silencio o tope). */
+const AHORRO_PENDIENTES_KEY = 'ahorro_pendientes';
+
+/** Pendientes guardadas (comercios), o [] si no hay ninguna o el JSON está roto. */
+export function pendientesAhorro(db: DatabaseSync): string[] {
+  try {
+    const row = db
+      .prepare('SELECT value FROM ahorro_settings WHERE key = ?')
+      .get(AHORRO_PENDIENTES_KEY) as { value: string } | undefined;
+    const parsed: unknown = JSON.parse(row?.value ?? '[]');
+    return Array.isArray(parsed)
+      ? [...new Set(parsed.filter((x): x is string => typeof x === 'string'))]
+      : [];
+  } catch {
+    return [];
+  }
+}
+
+export function guardarPendientesAhorro(db: DatabaseSync, merchants: readonly string[]): void {
+  initAhorroStore(db);
+  db.prepare('INSERT OR REPLACE INTO ahorro_settings (key, value) VALUES (?, ?)').run(
+    AHORRO_PENDIENTES_KEY,
+    JSON.stringify([...new Set(merchants)]),
+  );
+}
+
+/**
+ * Suscripciones a proponer en este barrido: las nuevas del escaneo más las pendientes
+ * de un barrido anterior, solo las que siguen en estado «vista» (el dueño puede haber
+ * descartado o marcado en uso una desde la herramienta `ahorro`). Orden estable por
+ * comercio, para que el tope no proponga siempre las mismas.
+ */
+export function candidatasAhorro(
+  db: DatabaseSync,
+  nuevas: readonly string[],
+): TrackedSubscription[] {
+  const wanted = new Set([...pendientesAhorro(db), ...nuevas]);
+  if (wanted.size === 0) return [];
+  return listSubscriptions(db)
+    .filter((s) => s.state === 'vista' && wanted.has(s.merchant))
+    .sort((a, b) => a.merchant.localeCompare(b.merchant));
+}
+
+/** Las que caben en este aviso; el resto queda pendiente para el próximo barrido. */
+export function repartirPropuestas(candidatas: readonly TrackedSubscription[]): {
+  enviar: TrackedSubscription[];
+  pendientes: string[];
+} {
+  return {
+    enviar: candidatas.slice(0, MAX_PROPUESTAS_AHORRO),
+    pendientes: candidatas.slice(MAX_PROPUESTAS_AHORRO).map((s) => s.merchant),
+  };
+}
 
 export interface VigilanteResult {
   /** Hallazgos candidatos vistos en este barrido. */
@@ -473,6 +551,35 @@ async function sweepOnce(deps: VigilanteDeps, timeZone: string): Promise<Vigilan
         log.warn('vigilante: cargos no disponibles en este barrido', { err: String(err) });
       }
     }
+    // Ahorro: escaneo de suscripciones (solo lectura; la primera vez solo siembra el
+    // historial, sin proponer nada). Las candidatas se guardan como pendientes ANTES
+    // de cualquier salida temprana: si este barrido no llega a avisar (silencio,
+    // /ojo off, cierre), el próximo las vuelve a proponer; solo un envío confirmado
+    // las marca como propuestas.
+    let candidatas: TrackedSubscription[] = [];
+    if (deps.ahorroMail && deps.ahorroEnabled?.() !== false) {
+      try {
+        const scan = await withTimeout(
+          scanMail(deps.db, deps.ahorroMail, now()),
+          Math.max(1, deps.agendaTimeoutMs ?? AGENDA_TIMEOUT_MS),
+          'vigilante: ahorro',
+        );
+        if (scan.ok) {
+          candidatas = candidatasAhorro(
+            deps.db,
+            scan.nuevas.map((s) => s.merchant),
+          );
+          guardarPendientesAhorro(
+            deps.db,
+            candidatas.map((s) => s.merchant),
+          );
+        } else {
+          log.warn('vigilante: ahorro no disponible en este barrido', { err: scan.error });
+        }
+      } catch (err) {
+        log.warn('vigilante: ahorro no disponible en este barrido', { err: String(err) });
+      }
+    }
     // /ojo off durante la espera de la agenda: este barrido ya no avisa ni marca.
     if (!getOjoEnabled(deps.db)) return zero;
 
@@ -600,6 +707,11 @@ async function sweepOnce(deps: VigilanteDeps, timeZone: string): Promise<Vigilan
         ? { lost: 0, total: 0 }
         : lostSinceReport(deps.db, deps.downloadsSuppressed?.() ?? 0);
 
+    // Propuestas de ahorro: no críticas, esperan al fin del silencio sin marcarse
+    // (ya están guardadas como pendientes). El tope deja el resto para el próximo barrido.
+    const repartoAhorro = repartirPropuestas(candidatas);
+    const propuestasEnviar = quiet ? [] : repartoAhorro.enviar;
+
     if (
       toSend.length === 0 &&
       remindersToSend.length === 0 &&
@@ -608,7 +720,8 @@ async function sweepOnce(deps: VigilanteDeps, timeZone: string): Promise<Vigilan
       deliveryAlerts.length === 0 &&
       downloads.length === 0 &&
       screenItems.length === 0 &&
-      lostInfo.lost === 0
+      lostInfo.lost === 0 &&
+      propuestasEnviar.length === 0
     ) {
       return { seen: findings.length, fresh: toSend.length, notified: 0 };
     }
@@ -643,6 +756,13 @@ async function sweepOnce(deps: VigilanteDeps, timeZone: string): Promise<Vigilan
     }
     if (conflicts.length > 0) parts.push(formatConflicts(conflicts, timeZone, MAX_TITULO));
     if (chargeAlerts.length > 0) parts.push(formatChargeAlerts(chargeAlerts, timeZone));
+    if (propuestasEnviar.length > 0) {
+      parts.push(
+        `💸 Suscripciones nuevas (inferido del correo, no de tu banco):\n${propuestasEnviar
+          .map((s) => redactarPropuesta({ sub: s, motivo: 'revisar' }))
+          .join('\n\n')}`,
+      );
+    }
     if (deliveryAlerts.length > 0)
       parts.push(deliveryAlerts.map((d) => formatDeliveryAlert(d, nowMs, timeZone)).join('\n'));
     if (downloads.length > 0 || lostInfo.lost > 0) {
@@ -723,6 +843,16 @@ async function sweepOnce(deps: VigilanteDeps, timeZone: string): Promise<Vigilan
       markChargesNotified(
         deps.db,
         chargeAlerts.map((a) => a.msgId),
+      );
+      // Propuestas de ahorro: solo un envío confirmado las marca; el resto queda
+      // pendiente para el próximo barrido. En silencio no se propone nada, así que
+      // las pendientes siguen siendo todas las candidatas (no solo el exceso del tope).
+      for (const s of propuestasEnviar) {
+        setSubscriptionState(deps.db, s.merchant, 'propuesta', now());
+      }
+      guardarPendientesAhorro(
+        deps.db,
+        quiet ? candidatas.map((s) => s.merchant) : repartoAhorro.pendientes,
       );
       markDownloadsNotified(
         deps.db,

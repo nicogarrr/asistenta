@@ -11,8 +11,9 @@ import {
   type NotaBoveda,
   resolverEnlace,
 } from '../memory/obsidian.js';
+import { CROSS_SCOPE_MAX, type RecallEvent, type RecallMode } from '../memory/recall-metrics.js';
 import { type Embedder, hybridRank } from '../memory/semantic.js';
-import type { SessionStore } from '../memory/sessions.js';
+import type { SessionHit, SessionStore } from '../memory/sessions.js';
 import { looksLikeSecret, type MemorySnapshot } from '../memory/snapshot.js';
 import { normalizarTema } from '../memory/temas.js';
 import { isValidISODate, renderTimeline, UNKNOWN_DAY } from '../memory/timeline.js';
@@ -22,6 +23,7 @@ import {
   type MemoryStore,
   memoryScopesFor,
   parseTemaLine,
+  scopesOutside,
   scoreEntry,
 } from '../memory.js';
 import { sliceSafe } from '../text.js';
@@ -208,6 +210,19 @@ function safeError(err: unknown): string {
   return looksLikeSecret(message) ? 'el disco rechazó la escritura' : message;
 }
 
+export interface MemoryToolOpts {
+  /** Telemetría de recall en producción (#2459): un evento por recall con consulta. */
+  onRecall?: (event: Omit<RecallEvent, 'ts'>) => void;
+  /**
+   * Recall transversal al dueño (P1-13): ámbitos de fuera del chat propio
+   * que el dueño puede recordar desde su DM (sus otros chats). El cableado
+   * solo lo devuelve en el DM del dueño; en cualquier otro chat es vacío.
+   */
+  ownerRead?: () => readonly string[];
+  /** Tope de aciertos de fuera del chat propio (por defecto CROSS_SCOPE_MAX). */
+  crossScopeMax?: number;
+}
+
 /** Current facts only: a replaced entry is history, not something to act on. */
 function activeOnly(entries: MemoryEntry[]): MemoryEntry[] {
   return entries.filter((e) => e.supersededBy === null);
@@ -345,6 +360,7 @@ export function createMemoryTool(
   sessions?: SessionStore,
   /** La memoria curada (MEMORIA-CURADA.md): solo el DM del dueño; sin ella las acciones no existen. */
   curatedGetter?: () => CuratedMemory | undefined,
+  opts: MemoryToolOpts = {},
 ): AgentTool<ReturnType<typeof MemoryParams>> {
   return {
     name: 'memory',
@@ -373,6 +389,8 @@ export function createMemoryTool(
       'something durable worth saving; ask the user before saving anything.',
       'action=history searches what was SAID in earlier conversations of this chat',
       '(user messages included), for "what did we decide last week?" questions.',
+      "In the owner's DM, recall and history also reach the owner's other chats",
+      '(up to 3 hits, marked "de otro chat"); anywhere else a chat only sees itself.',
       'action=enlaces follows [[links]] between notes like Obsidian backlinks: with',
       'query=<note or tema> it lists where that note links to and every note that links',
       'to it (with the line), read fresh from the files, so notes the user edits or',
@@ -479,33 +497,59 @@ export function createMemoryTool(
 
         case 'recall': {
           const query = String(args.query ?? '').trim();
+          const started = Date.now();
+          let mode: RecallMode = 'lexical';
+          let fallback = false;
           // Default is current facts only: a replaced entry never comes back
           // as if it were still true. include_superseded adds it WITH its mark.
           let hits: MemoryEntry[];
-          if (query && semantic) {
-            // S5: hybrid lexical+semantic re-rank over the active entries; any
-            // embedder failure falls back to the exact ranking of before.
-            try {
-              hits = await hybridRank({
-                query,
-                items: activeOnly(store.allIn(read)),
-                text: (e) => `${e.text} ${e.tags.join(' ')}`,
-                lexical: scoreEntry,
-                embedder: semantic,
-                limit: 10,
-              });
-            } catch (err) {
-              log.warn('semantic recall unavailable, lexical fallback', { err: safeError(err) });
-              hits = store.recallIn(read, query);
-            }
+          let crossHits: MemoryEntry[] = [];
+          if (query) {
+            const rankIn = async (scopes: readonly string[]): Promise<MemoryEntry[]> => {
+              if (!semantic) return store.recallIn(scopes, query);
+              try {
+                return await hybridRank({
+                  query,
+                  items: activeOnly(store.allIn(scopes)),
+                  text: (e) => `${e.text} ${e.tags.join(' ')}`,
+                  lexical: scoreEntry,
+                  embedder: semantic,
+                  limit: 10,
+                });
+              } catch (err) {
+                fallback = true;
+                log.warn('semantic recall unavailable, lexical fallback', {
+                  err: safeError(err),
+                });
+                return store.recallIn(scopes, query);
+              }
+            };
+            if (semantic) mode = 'hybrid';
+            hits = await rankIn(read);
+            // Recall transversal al dueño (P1-13): en su DM, también los
+            // hechos de sus otros chats, con tope y marcados. Nunca al revés:
+            // lo del dueño no sale en un grupo.
+            const crossMax = opts.crossScopeMax ?? CROSS_SCOPE_MAX;
+            const seen = new Set(hits.map((e) => `${e.id}\n${e.text}`));
+            crossHits = (await rankIn(scopesOutside(read, opts.ownerRead?.() ?? [])))
+              .filter((e) => !seen.has(`${e.id}\n${e.text}`))
+              .slice(0, crossMax);
+            opts.onRecall?.({
+              source: 'memory',
+              mode,
+              ms: Date.now() - started,
+              returned: hits.length + crossHits.length,
+              fallback,
+              crossScope: crossHits.length,
+            });
           } else {
-            hits = query
-              ? store.recallIn(read, query)
-              : args.include_superseded
-                ? store.allIn(read)
-                : activeOnly(store.allIn(read));
+            hits = args.include_superseded ? store.allIn(read) : activeOnly(store.allIn(read));
           }
-          if (hits.length === 0) {
+          const lines = [
+            ...hits.map(renderEntry),
+            ...crossHits.map((e) => `${renderEntry(e)} (de otro chat)`),
+          ];
+          if (lines.length === 0) {
             // Lo que no cabía en la memoria está en el archivo: mejor eso que «no hay nada».
             const archivo = query ? store.buscarArchivo(read, query) : [];
             if (archivo.length > 0) {
@@ -528,8 +572,12 @@ export function createMemoryTool(
             };
           }
           return {
-            content: [{ type: 'text', text: hits.map(renderEntry).join('\n') }],
-            details: { count: hits.length, ids: hits.map((e) => e.id) },
+            content: [{ type: 'text', text: lines.join('\n') }],
+            details: {
+              count: lines.length,
+              ids: [...hits, ...crossHits].map((e) => e.id),
+              ...(crossHits.length > 0 ? { crossScope: crossHits.length } : {}),
+            },
           };
         }
 
@@ -742,8 +790,60 @@ export function createMemoryTool(
           }
           const query = String(args.query ?? '').trim();
           if (!query) throw new Error('la acción history necesita query');
-          const hits = sessions.search(query, scope, 5);
-          if (!hits.length) {
+          const started = Date.now();
+          let mode: RecallMode = 'lexical';
+          let fallback = false;
+          let hits: SessionHit[];
+          const crossHits: SessionHit[] = [];
+          if (semantic) {
+            // Recall semántico de sesiones (P1-13): paráfrasis sobre lo hablado.
+            mode = 'hybrid';
+            try {
+              const r = await sessions.searchHybrid(query, scope, semantic, 5);
+              hits = r.hits;
+              fallback = r.fallback;
+            } catch (err) {
+              log.warn('semantic session recall unavailable, lexical fallback', {
+                err: safeError(err),
+              });
+              fallback = true;
+              hits = sessions.search(query, scope, 5);
+            }
+          } else {
+            hits = sessions.search(query, scope, 5);
+          }
+          // Transversal al dueño, como en recall: en su DM, también sesiones
+          // de sus otros chats, léxico y con tope (el híbrido por ámbito
+          // costaría un embed por chat para un estante secundario).
+          const crossMax = opts.crossScopeMax ?? CROSS_SCOPE_MAX;
+          const seenSessions = new Set(hits.map((h) => h.sessionId));
+          for (const s of scopesOutside(read, opts.ownerRead?.() ?? [])) {
+            if (crossHits.length >= crossMax) break;
+            for (const h of sessions.search(query, s, crossMax)) {
+              if (crossHits.length >= crossMax) break;
+              if (seenSessions.has(h.sessionId)) continue;
+              seenSessions.add(h.sessionId);
+              crossHits.push(h);
+            }
+          }
+          opts.onRecall?.({
+            source: 'sessions',
+            mode,
+            ms: Date.now() - started,
+            returned: hits.length + crossHits.length,
+            fallback,
+            crossScope: crossHits.length,
+          });
+          const renderHit = (h: SessionHit, cross: boolean): string => {
+            const when = new Date(h.at).toLocaleDateString('es-ES', {
+              day: 'numeric',
+              month: 'short',
+              year: 'numeric',
+            });
+            return `- [${when}] ${h.title}${cross ? ' (de otro chat)' : ''}: ${sliceSafe((h.snippet || h.summary).replace(/\s+/g, ' '), 220)}`;
+          };
+          const allHits = [...hits, ...crossHits];
+          if (!allHits.length) {
             return {
               content: [
                 {
@@ -754,22 +854,20 @@ export function createMemoryTool(
               details: { count: 0 },
             };
           }
-          const lines = hits.map((h) => {
-            const when = new Date(h.at).toLocaleDateString('es-ES', {
-              day: 'numeric',
-              month: 'short',
-              year: 'numeric',
-            });
-            return `- [${when}] ${h.title}: ${sliceSafe((h.snippet || h.summary).replace(/\s+/g, ' '), 220)}`;
-          });
           return {
             content: [
               {
                 type: 'text',
-                text: `En conversaciones anteriores de este chat:\n${lines.join('\n')}`,
+                text: `En conversaciones anteriores de este chat:\n${[
+                  ...hits.map((h) => renderHit(h, false)),
+                  ...crossHits.map((h) => renderHit(h, true)),
+                ].join('\n')}`,
               },
             ],
-            details: { count: hits.length },
+            details: {
+              count: allHits.length,
+              ...(crossHits.length > 0 ? { crossScope: crossHits.length } : {}),
+            },
           };
         }
 

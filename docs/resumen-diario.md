@@ -11,6 +11,8 @@ recordatorios que tocan hoy, seguimientos vencidos y, si se configura, el tiempo
 | `PA_BRIEFING_HOUR` | `8` | hora local a partir de la que se manda |
 | `PA_BRIEFING_LAT` / `PA_BRIEFING_LON` | sin tiempo | coordenadas para el tiempo (Open-Meteo, gratis y sin clave) |
 | `PA_BRIEFING_PLACE` | vacío | etiqueta de la línea del tiempo («Madrid») |
+| `PA_GERARAI_RESUMEN` | apagado | `1` lee el resumen de GerarAI; `mock` muestra datos de ejemplo |
+| `PA_GERARAI_URL` | vacío | URL base de tu GerarAI (https) para el puente de solo lectura |
 
 Ritmo, para que no sea spam (`src/briefing-daily.ts`):
 
@@ -43,3 +45,12 @@ El resumen incluye también tus **objetivos** activos (con el siguiente paso) y 
 ## «Tus temas» curados con 👍/👎
 
 Bajo el resumen, cada tema con noticias lleva «👍 Tema» y «👎 Tema». Un 👍 pone el tema por delante (siempre entra en el corte de 3 temas por resumen); dos 👎 lo dejan fuera hasta que le des un 👍 o digas «sígueme el tema de X». Los votos viven en `temas.json` (saldo por tema, de −3 a 3, guardado por una clave corta, no por el nombre). Solo el dueño en el chat privado: el botón equivale a `/noticias mas|menos <clave>`.
+
+## GerarAI (fase 1: contrato + mock)
+
+Apagado por defecto. Con `PA_GERARAI_RESUMEN=1` el resumen añade al final una sección **GerarAI** con tus tesis con novedad o alertas de GerarAI (tu Research OS), como mucho 5. Una tesis con novedad o una alerta bastan para que el resumen se envíe ese día. Es solo lectura: Asistenta no escribe nada en GerarAI ni reenvía su contenido a terceros.
+
+- **Configuración**: `PA_GERARAI_URL` con la URL base de tu GerarAI (https) y el secreto HMAC en el vault (`gerarai:resumen-secret`, 32+ caracteres, distinto del de `/link`); pasos en `docs/SETUP-INTEGRACIONES.md`, apartado 4.
+- **Contrato (propuesto)**: `GET {base}/api/asistenta/resumen`, firmado con HMAC-SHA256 igual que `/link` (cabeceras `X-Asistenta-Timestamp` y `X-Asistenta-Signature`). Respuesta JSON `{ "version": 1, "items": [{ "title", "kind": "alerta" | "novedad", "note", "ticker", "url" }] }`. El código está en `src/alerts/gerarai-resumen.ts`.
+- **El endpoint aún no existe en GerarAI**: definirlo allí es la fase 2, fuera de este repo. Hasta entonces, con `1` la sección se omite sin romper el resumen (GerarAI caído, sin respuesta o con respuesta rara: lo mismo, el resto sale igual).
+- **Modo `mock`**: `PA_GERARAI_RESUMEN=mock` muestra dos tesis de ejemplo para ver la sección sin GerarAI. Salen marcadas como `[demo]` en el texto: nunca son tesis reales.

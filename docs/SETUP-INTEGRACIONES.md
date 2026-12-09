@@ -72,3 +72,25 @@ Si algo falla:
 - «Falta activar la People API» (o Drive/Calendar): repite el paso A.2.
 - «necesito que vuelvas a darle permiso»: repite C y marca todas las casillas.
 - `pa google desconectar` (en el PC) retira el permiso.
+
+## 4. GerarAI en el resumen de la mañana (fase 1: contrato + mock)
+
+Con esto el resumen de la mañana añade al final una sección **GerarAI** con tus tesis con novedad o alertas de GerarAI (tu Research OS). Es solo lectura: Asistenta no escribe nada allí. Apagado por defecto.
+
+**Primero, en GerarAI (fase 2, fuera de Asistenta):** el endpoint `GET /api/asistenta/resumen` aún no existe. Hasta que exista, con `PA_GERARAI_RESUMEN=1` la sección se omite sin romper el resumen, y con `mock` se ven dos tesis de ejemplo marcadas como `[demo]`. Cuando GerarAI lo tenga, deberá:
+
+1. Servir `GET /api/asistenta/resumen` con la respuesta JSON `{ "version": 1, "items": [{ "title", "kind": "alerta" | "novedad", "note", "ticker", "url" }] }`, solo con tesis con novedad o alertas.
+2. Comprobar la firma HMAC-SHA256 de las cabeceras `X-Asistenta-Timestamp` y `X-Asistenta-Signature` (misma firma que `/link`: HMAC del secreto sobre `${timestamp}.`), con una ventana temporal corta, y rechazar lo que no firme.
+3. Usar un secreto **nuevo y distinto** del de `/link` (abajo, `gerarai:resumen-secret`): si un secreto se filtra, se cambia solo ese puente.
+
+**Después, en el PC:**
+
+1. En el `.env` de Asistenta, añade: `PA_GERARAI_URL=https://<tu-gerarai>` (https; en local vale `http://127.0.0.1:<puerto>`) y `PA_GERARAI_RESUMEN=1` (o `mock` para ver la sección con datos de ejemplo).
+2. Guarda el secreto nuevo en el vault, en una terminal: `pa vault set-stdin gerarai:resumen-secret` y pega el secreto (32+ caracteres al azar, el mismo que GerarAI espera). El valor no queda en el historial.
+3. Reinicia Asistenta (`pa restart`). Al día siguiente, si GerarAI devuelve tesis con novedad, salen en la sección **GerarAI** del resumen.
+
+Si algo falla:
+- «GerarAI sin URL válida»: revisa `PA_GERARAI_URL` en el `.env`.
+- «GerarAI sin secreto en el vault»: repite el paso 2 con `pa vault set-stdin gerarai:resumen-secret`.
+- El resumen sale sin la sección y sin error visible: GerarAI está caído, no tiene el endpoint aún o respondió algo raro. Es a propósito: un puente caído nunca tumba el resumen.
+- Si el secreto cambia o se filtra: genera uno nuevo, repite el paso 2 con el mismo nombre y reinicia. No hace falta tocar nada más.

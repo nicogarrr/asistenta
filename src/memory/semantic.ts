@@ -38,8 +38,8 @@ export const SEMANTIC_MODEL = 'Xenova/paraphrase-multilingual-MiniLM-L12-v2';
 export const SEMANTIC_WEIGHT = 4;
 /** Techo de la cache de vectores en memoria (LRU real). */
 export const EMBED_CACHE_MAX = 500;
-/** Techo alto opcional si el llamador pide acotar candidatos; por defecto no trunca. */
-export const SEMANTIC_CANDIDATES = 2_000;
+/** Tope por defecto de candidatos que se embeben por recall (evita embeber todo). */
+export const SEMANTIC_CANDIDATES = 200;
 /**
  * Coseno minimo para que un candidato sin coincidencia lexica sobreviva.
  * MiniLM da ~0.2-0.3 a frases sin relacion; dejar pasar todo lo positivo
@@ -152,9 +152,7 @@ export class EmbeddingCacheStore {
   set(scope: string, entryId: string, hash: string, vector: readonly number[]): void {
     // Drop outdated hashes for the same (scope, entry_id) when content changes.
     this.#db
-      .prepare(
-        `DELETE FROM embedding_cache WHERE scope = ? AND entry_id = ? AND content_hash != ?`,
-      )
+      .prepare(`DELETE FROM embedding_cache WHERE scope = ? AND entry_id = ? AND content_hash != ?`)
       .run(scope, entryId, hash);
     this.#db
       .prepare(
@@ -259,12 +257,22 @@ export interface HybridRankOptions<T> {
   maxCandidates?: number;
 }
 
+export interface HybridHit<T> {
+  item: T;
+  score: number;
+  lexicalScore: number;
+  semanticScore: number;
+}
+
 /**
- * Reordena `items` con lexico + coseno. Solo devuelve score > 0, como el
- * recall lexico actual. Empates: gana el item mas reciente (indice mayor),
- * el mismo desempate que MemoryStore.recall.
+ * Reordena `items` con lexico + coseno y devuelve cada acierto con sus
+ * puntuaciones, para que el llamador que mezcla fuentes (documentos, sesiones)
+ * ordene o fusione sin re-embebir. `hybridRank` es este mismo ranking sin el
+ * detalle. Solo devuelve score > 0, como el recall lexico actual. Empates:
+ * gana el item mas reciente (indice mayor), el mismo desempate que
+ * MemoryStore.recall.
  */
-export async function hybridRank<T>(opts: HybridRankOptions<T>): Promise<T[]> {
+export async function hybridRankDetailed<T>(opts: HybridRankOptions<T>): Promise<HybridHit<T>[]> {
   const { query, items, text, lexical, embedder, limit, cache, maxCandidates } = opts;
   if (items.length === 0) return [];
   const lexicalEntries = items.map((item, index) => ({
@@ -273,8 +281,11 @@ export async function hybridRank<T>(opts: HybridRankOptions<T>): Promise<T[]> {
     lexicalScore: lexical(item, query),
   }));
   let candidates = lexicalEntries;
-  if (maxCandidates !== undefined && items.length > maxCandidates) {
-    const cap = Math.max(1, Math.floor(maxCandidates));
+  // Tope por defecto al número de candidatos que se embeben: sin él, cada recall
+  // embebe toda la estantería y el coste/latencia se dispara. `maxCandidates` lo
+  // sube o baja por llamada; el orden preserva los aciertos léxicos exactos.
+  const cap = Math.max(1, Math.floor(maxCandidates ?? SEMANTIC_CANDIDATES));
+  if (items.length > cap) {
     const sorted = [...lexicalEntries].sort(
       (a, b) => b.lexicalScore - a.lexicalScore || b.index - a.index,
     );
@@ -319,7 +330,47 @@ export async function hybridRank<T>(opts: HybridRankOptions<T>): Promise<T[]> {
     )
     .sort((a, b) => b.score - a.score || b.index - a.index)
     .slice(0, limit)
-    .map((hit) => hit.item);
+    .map(({ item, score, lexicalScore, semanticScore }) => ({
+      item,
+      score,
+      lexicalScore,
+      semanticScore,
+    }));
+}
+
+/**
+ * Reordena `items` con lexico + coseno. Solo devuelve score > 0, como el
+ * recall lexico actual. Empates: gana el item mas reciente (indice mayor),
+ * el mismo desempate que MemoryStore.recall.
+ */
+export async function hybridRank<T>(opts: HybridRankOptions<T>): Promise<T[]> {
+  return (await hybridRankDetailed(opts)).map((hit) => hit.item);
+}
+
+/**
+ * Solape léxico entre un texto y una consulta: cuántos tokens distintos de la
+ * consulta (de más de una letra) aparecen en el texto. Es el puntuador léxico
+ * de los recall híbridos sobre fragmentos y sesiones, donde no hay un
+ * `scoreEntry`/`scoreSkill`: un token compartido es señal suficiente para que
+ * el candidato sobreviva, y el coseno decide el orden.
+ */
+export function sharedTokens(text: string, query: string): number {
+  const words = new Set(
+    text
+      .toLowerCase()
+      .split(/[^\p{L}\p{N}]+/u)
+      .filter((w) => w.length > 1),
+  );
+  let n = 0;
+  for (const token of new Set(
+    query
+      .toLowerCase()
+      .split(/[^\p{L}\p{N}]+/u)
+      .filter((w) => w.length > 1),
+  )) {
+    if (words.has(token)) n++;
+  }
+  return n;
 }
 
 /** Tipo estructural del pipeline: el import pesado queda dentro de la funcion. */

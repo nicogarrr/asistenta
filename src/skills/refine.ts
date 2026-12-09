@@ -129,10 +129,7 @@ export interface CurateSkillsReport {
   officialSkipped: string[];
 }
 
-function lookupLastUsed(
-  lastUsed: CurateSkillsOptions['lastUsed'],
-  id: string,
-): number | undefined {
+function lookupLastUsed(lastUsed: CurateSkillsOptions['lastUsed'], id: string): number | undefined {
   if (!lastUsed) return undefined;
   if (lastUsed instanceof Map) return lastUsed.get(id);
   return (lastUsed as Record<string, number>)[id];

@@ -32,8 +32,8 @@ import { join } from 'node:path';
 import { localDay } from '../datecontext.js';
 import { uniqueTmpPath } from '../fs-tmp.js';
 import { log } from '../log.js';
-import { looksLikeCredential, RECALL_STOPWORDS } from '../memory.js';
 import { looksLikeSecret } from '../memory/snapshot.js';
+import { looksLikeCredential, RECALL_STOPWORDS } from '../memory.js';
 import { foldAccents } from '../text.js';
 import type { Skill, SkillDraft, SkillTrust } from './types.js';
 
