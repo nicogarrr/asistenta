@@ -48,6 +48,38 @@ export interface VaultFile {
 
 const cache = new Map<string, string>();
 
+interface DpapiCacheEntry {
+  path: string;
+  statKey: string;
+  map: Record<string, string>;
+}
+
+let dpapiCache: DpapiCacheEntry | null = null;
+let inFlightDpapiLoad: {
+  path: string;
+  statKey: string;
+  promise: Promise<Record<string, string>>;
+} | null = null;
+let cacheGen = 0;
+
+function statKeyOf(filePath: string): string | null {
+  try {
+    const st = statSync(filePath);
+    return `${st.mtimeMs}:${st.size}:${st.ctimeMs}`;
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException)?.code === 'ENOENT') return null;
+    throw err;
+  }
+}
+
+export type DpapiRunner = (data: Buffer, protect: boolean) => Promise<Buffer>;
+let dpapiRunnerOverride: DpapiRunner | null = null;
+
+/** @internal Sólo para tests unitarios de caché, reintentos y clasificación DPAPI. */
+export function _setDpapiRunnerForTests(runner: DpapiRunner | null): void {
+  dpapiRunnerOverride = runner;
+}
+
 /**
  * Backends. Windows keeps DPAPI (default there). Anywhere else, or when
  * PA_VAULT_BACKEND=portable, secrets come from environment variables
@@ -149,7 +181,64 @@ function writePortableFile(file: string, map: Record<string, string>): void {
  * The base64 payload travels on stdin (`[Console]::In.ReadToEnd()`), NEVER in
  * `-Command` CLI arguments (which are visible in process listings / ETW / WMI).
  */
-async function dpapi(data: Buffer, protect: boolean): Promise<Buffer> {
+const DPAPI_TIMEOUT_MS = 30_000;
+
+class DpapiExecError extends Error {
+  readonly killed: boolean;
+  readonly signal: NodeJS.Signals | null;
+  readonly code: string | number | null;
+  readonly stderr: string;
+
+  constructor(
+    message: string,
+    details: {
+      killed?: boolean;
+      signal?: NodeJS.Signals | null;
+      code?: string | number | null;
+      stderr?: string;
+    },
+  ) {
+    super(message);
+    this.name = 'DpapiExecError';
+    this.killed = Boolean(details.killed);
+    this.signal = details.signal ?? null;
+    this.code = details.code ?? null;
+    this.stderr = details.stderr ?? '';
+  }
+}
+
+function sanitizeDpapiStderr(raw: string): string {
+  return raw
+    .replace(/[A-Za-z0-9+/=]{32,}/g, '[redacted]')
+    .trim()
+    .slice(0, 400);
+}
+
+/** Resuelve la ruta absoluta de Windows PowerShell 5.1 para evitar búsquedas por PATH. */
+export function resolvePowerShellExe(env: NodeJS.ProcessEnv = process.env): string {
+  const root = env.SystemRoot?.trim() || 'C:\\Windows';
+  const abs = join(root, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
+  return existsSync(abs) ? abs : 'powershell.exe';
+}
+
+/** True cuando el error de PowerShell indica timeout o contención transitoria del sistema. */
+export function isTransientDpapiError(err: unknown, stderr = ''): boolean {
+  if (!err || typeof err !== 'object') return /timed?\s*out/i.test(stderr);
+  const e = err as {
+    killed?: boolean;
+    signal?: string | null;
+    code?: string | number | null;
+    stderr?: string;
+    message?: string;
+  };
+  if (e.killed === true) return true;
+  if (e.signal === 'SIGTERM' || e.signal === 'SIGKILL') return true;
+  if (e.code === 'ETIMEDOUT' || e.code === 'EAGAIN' || e.code === 'EBUSY') return true;
+  const combinedStderr = stderr || e.stderr || e.message || '';
+  return /\btimed?\s*out\b/i.test(combinedStderr);
+}
+
+async function dpapiOnce(data: Buffer, protect: boolean): Promise<Buffer> {
   const mode = protect ? 'Protect' : 'Unprotect';
   // Base64 in via stdin, base64 out via stdout: keeps binary safe and off the command line.
   const script = [
@@ -162,20 +251,34 @@ async function dpapi(data: Buffer, protect: boolean): Promise<Buffer> {
   ].join('\n');
   const stdout = await new Promise<string>((resolve, reject) => {
     const child = execFile(
-      'powershell.exe',
-      ['-NoProfile', '-NonInteractive', '-Command', script],
+      resolvePowerShellExe(),
+      ['-NoProfile', '-NonInteractive', '-InputFormat', 'Text', '-Command', script],
       {
         encoding: 'utf8',
         maxBuffer: 4 * 1024 * 1024,
-        // A hung powershell (profile, locked DPAPI, GPO) must fail fast instead of
-        // hanging vault reads, daemon boot, and agent creation with no log at all.
-        timeout: 15_000,
+        // Under heavy CPU load (Chrome/Whisper/Defender) cold PowerShell + CLR can exceed 15s.
+        timeout: DPAPI_TIMEOUT_MS,
         windowsHide: true,
         env: childEnv(),
       },
-      (err, out) => {
-        if (err) reject(err);
-        else resolve(out);
+      (err, out, errOut) => {
+        if (err) {
+          const e = err as NodeJS.ErrnoException & {
+            killed?: boolean;
+            signal?: NodeJS.Signals | null;
+            code?: string | number | null;
+          };
+          reject(
+            new DpapiExecError(e.message, {
+              killed: e.killed,
+              signal: e.signal ?? null,
+              code: e.code ?? null,
+              stderr: sanitizeDpapiStderr(errOut || ''),
+            }),
+          );
+        } else {
+          resolve(out);
+        }
       },
     );
     child.stdin?.on('error', () => {});
@@ -184,22 +287,84 @@ async function dpapi(data: Buffer, protect: boolean): Promise<Buffer> {
   return Buffer.from(stdout.trim(), 'base64');
 }
 
+async function dpapi(data: Buffer, protect: boolean): Promise<Buffer> {
+  const run = dpapiRunnerOverride ?? dpapiOnce;
+  try {
+    return await run(data, protect);
+  } catch (err) {
+    if (!isTransientDpapiError(err)) throw err;
+    await new Promise((r) => setTimeout(r, dpapiRunnerOverride ? 10 : 250));
+    return await run(data, protect);
+  }
+}
+
+function isWindowsLockRetryError(err: unknown): boolean {
+  const code = (err as NodeJS.ErrnoException | null | undefined)?.code;
+  return code === 'EPERM' || code === 'EBUSY' || code === 'EACCES';
+}
+
+async function renameWithWindowsRetry(src: string, dest: string): Promise<void> {
+  const maxAttempts = process.platform === 'win32' ? 6 : 1;
+  for (let attempt = 1; ; attempt++) {
+    try {
+      renameSync(src, dest);
+      return;
+    } catch (err) {
+      if (attempt >= maxAttempts || !isWindowsLockRetryError(err)) throw err;
+      await new Promise((r) => setTimeout(r, attempt * 40));
+    }
+  }
+}
+
 /**
  * Atomic vault write: tmp file + rename, so a crash mid-write leaves the previous
  * vault intact instead of a truncated file. (Also note: `mode: 0o600` is honored
  * on POSIX only; on Windows the file inherits the user ACL, which for a file under
  * the user's own profile is equivalent in practice.)
  */
-function writeVaultFile(payload: VaultFile): void {
+async function writeVaultFile(payload: VaultFile): Promise<void> {
   mkdirSync(dirname(paths.vault), { recursive: true });
   const tmp = uniqueTmpPath(paths.vault);
-  writeFileSync(tmp, JSON.stringify(payload), { encoding: 'utf8', mode: 0o600 });
-  renameSync(tmp, paths.vault);
+  try {
+    writeFileSync(tmp, JSON.stringify(payload), { encoding: 'utf8', mode: 0o600, flag: 'wx' });
+    await renameWithWindowsRetry(tmp, paths.vault);
+  } catch (err) {
+    try {
+      unlinkSync(tmp);
+    } catch {}
+    throw err;
+  }
 }
 
 export function vaultExists(): boolean {
   if (vaultBackend() === 'portable') return true;
   return existsSync(paths.vault);
+}
+
+async function saveDpapiMap(map: Record<string, string>): Promise<void> {
+  const dek = randomBytes(32);
+  try {
+    let wrapped: Buffer;
+    try {
+      wrapped = await dpapi(dek, true);
+    } catch (err) {
+      throw classifyDpapiError(err);
+    }
+    // A fresh DEK per write keeps it forward-secure: overwriting a secret does not
+    // leave the old one recoverable from the wrapped blob.
+    const payload: VaultFile = {
+      version: 1,
+      wrappedDek: wrapped.toString('base64'),
+      ciphertext: encrypt(JSON.stringify(map), dek),
+    };
+    await writeVaultFile(payload);
+    cacheGen++;
+    inFlightDpapiLoad = null;
+    const newStat = statKeyOf(paths.vault);
+    dpapiCache = newStat ? { path: paths.vault, statKey: newStat, map: { ...map } } : null;
+  } finally {
+    dek.fill(0);
+  }
 }
 
 /** Create the vault with an empty secret map. Idempotent: refuses to clobber. */
@@ -210,18 +375,8 @@ async function initVaultUnlocked(): Promise<void> {
     return;
   }
   if (vaultExists()) throw new Error(`vault already exists at ${paths.vault}`);
-  const dek = randomBytes(32);
-  try {
-    const wrapped = await dpapi(dek, true);
-    const payload: VaultFile = {
-      version: 1,
-      wrappedDek: wrapped.toString('base64'),
-      ciphertext: encrypt(JSON.stringify({}), dek),
-    };
-    writeVaultFile(payload);
-  } finally {
-    dek.fill(0);
-  }
+  await saveDpapiMap({});
+  cache.clear();
 }
 
 function encrypt(plaintext: string, dek: Buffer): string {
@@ -245,8 +400,24 @@ function decrypt(encoded: string, dek: Buffer): string {
 
 const VAULT_DAMAGED =
   'La caja fuerte de claves (vault.json) está dañada y no se puede leer. No he tocado nada: si tienes una copia, ponla en su sitio; si no, renómbrala (por ejemplo vault.json.dañado) y abre instalar.bat para guardar tus claves otra vez.';
-const VAULT_OTHER_USER =
+export const VAULT_OTHER_USER =
   'No puedo abrir la caja fuerte de claves con este usuario de Windows (¿vault.json viene de otro PC o de otro usuario?). Ábrela con el usuario que la creó, o renómbrala y abre instalar.bat para guardar tus claves otra vez.';
+export const VAULT_DPAPI_TIMEOUT =
+  'Windows tardó demasiado en responder al abrir la caja fuerte de claves (vault.enc). Tus claves NO están dañadas ni vienen de otro PC: suele pasar cuando el equipo está muy cargado; vuelve a intentarlo en unos segundos.';
+export const VAULT_DPAPI_UNAVAILABLE =
+  'No pude arrancar PowerShell para abrir la caja fuerte de claves (vault.enc). Tus claves NO están dañadas; revisa que Windows PowerShell esté disponible y vuelve a intentarlo.';
+
+/** Clasifica un fallo de PowerShell DPAPI sin enmascarar timeouts ni fallos de arranque. */
+export function classifyDpapiError(err: unknown, stderr = ''): Error {
+  if (isTransientDpapiError(err, stderr)) {
+    return new Error(VAULT_DPAPI_TIMEOUT);
+  }
+  const code = (err as { code?: string | number | null } | null | undefined)?.code;
+  if (code === 'ENOENT' || code === 'EACCES') {
+    return new Error(VAULT_DPAPI_UNAVAILABLE);
+  }
+  return new Error(VAULT_OTHER_USER);
+}
 
 /**
  * vault.json for the DPAPI backend. A damaged or foreign file says so in
@@ -273,34 +444,71 @@ export function parseDpapiVaultFile(text: string): VaultFile {
   return file as VaultFile;
 }
 
-async function loadMap(): Promise<Record<string, string>> {
-  if (vaultBackend() === 'portable') {
-    const map = loadPortableMap();
-    for (const [k, v] of Object.entries(map)) cache.set(k, v);
-    return map;
-  }
-  if (!existsSync(paths.vault))
-    throw new Error(
-      `No hay caja fuerte de claves en ${paths.vault}. Haz doble clic en instalar.bat (o usa pa vault init).`,
-    );
-  const file = parseDpapiVaultFile(readFileSync(paths.vault, 'utf8'));
+async function loadDpapiMapUncached(filePath: string): Promise<Record<string, string>> {
+  const file = parseDpapiVaultFile(readFileSync(filePath, 'utf8'));
   let dek: Buffer;
   try {
     dek = await dpapi(Buffer.from(file.wrappedDek, 'base64'), false);
-  } catch {
-    throw new Error(VAULT_OTHER_USER);
+  } catch (err) {
+    throw classifyDpapiError(err);
   }
-  let map: Record<string, string>;
   try {
-    map = JSON.parse(decrypt(file.ciphertext, dek)) as Record<string, string>;
+    const parsed = JSON.parse(decrypt(file.ciphertext, dek)) as unknown;
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      throw new Error(VAULT_DAMAGED);
+    }
+    return parsed as Record<string, string>;
   } catch {
     // The parser's own words could quote decrypted secrets: never pass them on.
     throw new Error(VAULT_DAMAGED);
   } finally {
     dek.fill(0);
   }
-  for (const [k, v] of Object.entries(map)) cache.set(k, v);
-  return map;
+}
+
+async function loadMap(): Promise<Record<string, string>> {
+  if (vaultBackend() === 'portable') {
+    const map = loadPortableMap();
+    for (const [k, v] of Object.entries(map)) cache.set(k, v);
+    return map;
+  }
+  const filePath = paths.vault;
+  const statKey = statKeyOf(filePath);
+  if (statKey === null) {
+    dpapiCache = null;
+    inFlightDpapiLoad = null;
+    throw new Error(
+      `No hay caja fuerte de claves en ${filePath}. Haz doble clic en instalar.bat (o usa pa vault init).`,
+    );
+  }
+  if (dpapiCache && dpapiCache.path === filePath && dpapiCache.statKey === statKey) {
+    return { ...dpapiCache.map };
+  }
+  if (
+    inFlightDpapiLoad &&
+    inFlightDpapiLoad.path === filePath &&
+    inFlightDpapiLoad.statKey === statKey
+  ) {
+    return { ...(await inFlightDpapiLoad.promise) };
+  }
+  const gen = cacheGen;
+  const promise = loadDpapiMapUncached(filePath).then((loaded) => {
+    const currentStat = statKeyOf(filePath);
+    if (cacheGen === gen && currentStat === statKey) {
+      dpapiCache = { path: filePath, statKey, map: { ...loaded } };
+      cache.clear();
+      for (const [k, v] of Object.entries(loaded)) cache.set(k, v);
+    }
+    return loaded;
+  });
+  inFlightDpapiLoad = { path: filePath, statKey, promise };
+  try {
+    return { ...(await promise) };
+  } finally {
+    if (inFlightDpapiLoad?.promise === promise) {
+      inFlightDpapiLoad = null;
+    }
+  }
 }
 
 /**
@@ -326,20 +534,7 @@ async function saveMap(
     writePortableFile(portableSecretsFile(), merged);
     return;
   }
-  const dek = randomBytes(32);
-  try {
-    const wrapped = await dpapi(dek, true);
-    // A fresh DEK per write keeps it forward-secure: overwriting a secret does not
-    // leave the old one recoverable from the wrapped blob.
-    const payload: VaultFile = {
-      version: 1,
-      wrappedDek: wrapped.toString('base64'),
-      ciphertext: encrypt(JSON.stringify(map), dek),
-    };
-    writeVaultFile(payload);
-  } finally {
-    dek.fill(0);
-  }
+  await saveDpapiMap(map);
 }
 
 export async function unlock(): Promise<void> {
@@ -426,6 +621,10 @@ export async function vaultGet(key: string): Promise<string | undefined> {
   // legibles aunque nunca hayan tocado el fichero.
   const env = process.env[envSecretName(key)];
   if (env !== undefined && env !== '') return env;
+  if (vaultBackend() === 'dpapi') {
+    const map = await loadMap();
+    return map[key];
+  }
   if (cache.has(key)) return cache.get(key);
   const map = await loadMap();
   return map[key];
@@ -477,6 +676,9 @@ export async function vaultSnapshotValues(): Promise<string[]> {
 
 export function clearVaultCache(): void {
   cache.clear();
+  dpapiCache = null;
+  inFlightDpapiLoad = null;
+  cacheGen++;
 }
 
 export interface VaultFieldSource {
