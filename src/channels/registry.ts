@@ -62,6 +62,9 @@ export class ChannelRegistry {
    * Añade un canal con el daemon ya en marcha (sin reiniciar): lo registra y lo arranca con
    * los mismos manejadores que los demás. Si no arranca, no queda registrado a medias y el
    * error sube. Falla si aún no se ha hecho startAll o si ese (canal, cuenta) ya existe.
+   * LÍMITES CONOCIDOS: (1) si addLive coincide con startAll en marcha, el canal podría arrancar
+   * dos veces; hoy nada lo llama (sin cableado en cli.ts), así que quien lo cablee debe esperar
+   * a startAll. (2) removeLive no limpia aprobaciones pendientes de ese canal.
    * Idea de Hermes Agent 1.0 (MIT, © 2025 Nous Research); implementación propia.
    */
   async addLive(adapter: ChannelAdapter): Promise<void> {
