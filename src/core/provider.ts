@@ -525,7 +525,7 @@ export async function createProviderHandle(config: Config): Promise<ProviderHand
  */
 export async function checkProviderKey(config: Config): Promise<void> {
   if (config.provider === 'opencode-local') return;
-  const parsed = parseModelSpec(config.model);
+  const parsed = parseModelSpec(config.model ?? '');
   const profile =
     parsed.profile ??
     providerProfileForUrl(config.baseUrl) ??

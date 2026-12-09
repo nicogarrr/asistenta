@@ -129,12 +129,17 @@ beforeEach(() => {
     // One chunk per text block: deterministic deltas without depending on Math.random.
     tokenSize: { min: 10_000, max: 10_000 },
   });
+  const origSet = faux.setResponses.bind(faux);
+  faux.setResponses = (r) => {
+    pendingResponses = r;
+    origSet(r);
+  };
   const model = faux.getModel();
   providerState.handle = {
     model,
     streamFn: faux.streamSimple,
     modelFor: () => model,
-    models: { completeSimple: async () => fauxAssistantMessage('') },
+    models: { completeSimple: async () => fauxAssistantMessage('Resumen de la conversación previa.') },
     fallbackFor: undefined,
   };
 });
@@ -143,6 +148,24 @@ afterEach(() => {
   vi.useRealTimers();
   vi.restoreAllMocks();
 });
+
+/**
+ * `#compact({force})` ya no reintenta si no hay historial que resumir (un reintento con
+ * el mismo contexto volvería a desbordar). Estos tests necesitan historial real: se
+ * siembran turnos largos y luego se restauran las respuestas programadas del test.
+ */
+let pendingResponses: Parameters<FauxCore['setResponses']>[0] = [];
+
+async function seedHistory(agent: Agent): Promise<void> {
+  const saved = pendingResponses;
+  const big = 'x'.repeat(12_000);
+  for (let i = 0; i < 4; i++) {
+    faux.setResponses([scripted(() => fauxAssistantMessage(`respuesta previa ${i} ${big}`))]);
+    await agent.run(`mensaje previo ${i} ${big}`);
+  }
+  contexts.length = 0;
+  faux.setResponses(saved);
+}
 
 describe('context overflow retry', () => {
   it('a transient error on the post-compaction retry is still retried', async () => {
@@ -162,6 +185,7 @@ describe('context overflow retry', () => {
     const agent = await makeAgent(tool, makeGate({ allow: ['lookup'] }), {
       retry: { attempts: 3, baseDelayMs: 1, maxDelayMs: 1 },
     });
+    await seedHistory(agent);
     const result = await agent.run('resume todo');
     expect(result.error).toBeFalsy();
     expect(result.text).toBe('Respuesta tras compactar.');
@@ -179,6 +203,7 @@ describe('context overflow retry', () => {
     const agent = await makeAgent(tool, makeGate({ allow: ['lookup'] }), {
       retry: { attempts: 3, baseDelayMs: 1, maxDelayMs: 1 },
     });
+    await seedHistory(agent);
     const result = await agent.run('resume todo');
     expect(result.error).toMatch(/context length/);
     expect(contexts).toHaveLength(2);
@@ -200,6 +225,7 @@ describe('context overflow retry', () => {
     const agent = await makeAgent(tool, makeGate({ allow: ['lookup'] }), {
       retry: { attempts: 2, baseDelayMs: 1, maxDelayMs: 1 },
     });
+    await seedHistory(agent);
     const result = await agent.run('resume todo');
     // 1 (503) + retry 1 (overflow) + compaction retry (503) + retry 2 (503) = 4 calls.
     expect(contexts).toHaveLength(4);

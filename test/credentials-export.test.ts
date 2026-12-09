@@ -28,6 +28,7 @@ describe('pa cuentas', () => {
     const outs: string[] = [];
     const copied: Array<[string, number]> = [];
     const rc = await cuentasCommand(['copiar', 'wallapop.es'], {
+      isTty: true,
       vault: v,
       out: (s) => outs.push(s),
       copy: async (s, ms) => {
@@ -44,6 +45,7 @@ describe('pa cuentas', () => {
     const { v } = await seeded();
     const files: string[] = [];
     const rc = await cuentasCommand(['exportar', 'keepass', '/tmp/x.csv'], {
+      isTty: true,
       vault: v,
       out: () => {},
       ask: async () => 'si',
@@ -59,6 +61,7 @@ describe('pa cuentas', () => {
     const outs: string[] = [];
     for (const fmt of ['keepass', 'bitwarden']) {
       const rc = await cuentasCommand(['exportar', fmt, `/tmp/x.${fmt}`], {
+        isTty: true,
         vault: v,
         out: (s) => outs.push(s),
         ask: async () => 'EXPORTAR',
