@@ -252,6 +252,27 @@ describe('tool datos_es', () => {
 });
 
 describe('permisos de datos_es', () => {
+  it('en un hilo normal se llama sin preguntar (solo lectura, host fijo)', async () => {
+    const { Gate } = await import('../src/permissions.js');
+    const { THREAD_ALLOW_TOOLS } = await import('../src/core/toolset.js');
+    const asked: string[] = [];
+    const gate = new Gate({
+      dbPath: ':memory:',
+      approver: async (c) => {
+        asked.push(c.tool);
+        return false;
+      },
+      allow: THREAD_ALLOW_TOOLS,
+    });
+    const call = {
+      tool: 'datos_es',
+      args: { servidor: 'boe', herramienta: 'sumario_boe' },
+      actor: 'local',
+    };
+    expect((await gate.check('s', call)).verdict).toBe('allow');
+    expect(asked).toEqual([]);
+  });
+
   it('es lectura y deja la sesión marcada como contenido externo', async () => {
     const { Gate, externalReadSource } = await import('../src/permissions.js');
     const call = {

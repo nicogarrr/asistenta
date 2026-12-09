@@ -43,6 +43,7 @@ const BEFORE = {
     'gestion',
     'delegate',
     'cargar_herramienta',
+    'datos_es',
   ],
   deferred: ['browser', 'delegate', 'media'],
 };

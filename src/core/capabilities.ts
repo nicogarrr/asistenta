@@ -244,6 +244,7 @@ export const CAPABILITIES: readonly Capability[] = [
   },
   {
     name: 'datos_es',
+    threadAllow: true,
     note: 'datos públicos de España (reforma-digital.es, 21 servidores, sin clave): lectura por red a un host fijo; la respuesta es contenido de un tercero.',
   },
   {
