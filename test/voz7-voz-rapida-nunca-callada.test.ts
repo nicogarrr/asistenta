@@ -113,7 +113,7 @@ describe('/voz nunca se queda callada (voz7)', () => {
     expect(fallo).toContain("linea('ella', texto)");
     expect(html).toContain('Escuchando…');
     expect(html).toContain("decir('Pensando…')");
-    expect(html).toContain("decir('Hablando…')");
+    expect(html).toContain("decir('Hablando… (toca para interrumpir)')");
     expect(html).toContain("Accept: 'application/x-ndjson'");
     expect(html).toContain('id="vertiempos"');
   });

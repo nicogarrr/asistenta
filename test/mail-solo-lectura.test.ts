@@ -44,10 +44,11 @@ vi.mock('imapflow', () => {
           };
         }
         if (prop === 'search') return async () => [1, 2];
-        if (prop === 'fetchOne') {
-          return async (_uid: string, query: Record<string, unknown>) => {
+        // searchMail lee por lotes con `client.fetch(...)` (iterador asíncrono, fase 2).
+        if (prop === 'fetch') {
+          return async function* (_uids: number[], query: Record<string, unknown>) {
             rec.calls.push(`fetchOne:${Object.keys(query).sort().join(',')}`);
-            return {
+            yield {
               uid: 1,
               envelope: { subject: 'hola', from: [{ address: 'a@b.es' }], date: new Date(0) },
               source: Buffer.from('Subject: hola\r\n\r\ncuerpo'),
