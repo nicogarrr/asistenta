@@ -189,7 +189,8 @@ describe('EmailChannel', () => {
     expect(got[0]).toMatchObject({
       channel: 'correo',
       chatId: 'correo:nico@gmail.com',
-      threadId: '<abc123@mail.gmail.com>',
+      threadId: '<x1@mail.gmail.com>',
+      messageId: '<abc123@mail.gmail.com>',
       authorised: true,
     });
     expect(audit).toHaveBeenCalledWith({

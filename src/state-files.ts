@@ -79,6 +79,11 @@ export const STATE_ENTRIES: readonly StateEntry[] = [
     backup: 'dir',
   },
   {
+    name: 'recall-metrics',
+    what: 'telemetría de recall (recuentos por semana, sin consulta ni contenido): recall-weekly-<semana>.json',
+    backup: 'dir',
+  },
+  {
     name: 'boot-notice.json',
     what: 'hora y resultado del último aviso de arranque (solo si algo falla, una vez por problema; PA_BOOT_NOTICE; lo enseña pa autostart status)',
     backup: 'file',
@@ -301,6 +306,13 @@ export const STATE_ENTRIES: readonly StateEntry[] = [
     what: 'secretos cifrados',
     backup: false,
     why: 'un duplicado en la misma máquina no protege nada y multiplica dónde viven los secretos',
+    growth: 'no crece: un solo fichero que se reescribe',
+  },
+  {
+    name: 'secrets.json',
+    what: 'almacén portable de secretos (Linux/macOS/modo portable)',
+    backup: false,
+    why: 'contiene secretos en texto plano; copiarlo a backups o espejos en la nube los expondría',
     growth: 'no crece: un solo fichero que se reescribe',
   },
   {

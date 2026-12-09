@@ -13,8 +13,8 @@ export { decodeTextFile };
 const MAX_READ_BYTES = 512 * 1024;
 /** Lines returned when the caller gives no `limit`; the result says how to page on. */
 export const DEFAULT_READ_LINES = 2000;
-/** Chars returned in one read, whatever the line count (one-line minified files). Kept under MAX_TOOL_RESULT_CHARS (24k) so the generic backstop never cuts a read result. */
-export const MAX_READ_CHARS = 22_000;
+/** Chars returned in one read, whatever the line count (one-line minified files). Kept under MAX_TOOL_RESULT_CHARS (16k) so the generic backstop never cuts a read result. */
+export const MAX_READ_CHARS = 15_000;
 
 const ReadParams = lazySchema(() =>
   Type.Object({
@@ -81,13 +81,8 @@ function guardPath(raw: string): string {
 export const readTool: AgentTool<ReturnType<typeof ReadParams>> = {
   name: 'read',
   label: 'Read',
-  description: [
-    'Read a text file from disk (UTF-8, UTF-16 or Windows-1252/ANSI, detected; a non-UTF-8',
-    'file says its encoding in the header). offset and limit work in lines, so a 50k-line',
-    'log costs the same as a short one: read the slice you need instead of paying for',
-    'the whole file and re-reading it. The result always reports the total line count',
-    'and the range returned, so you can page without guessing.',
-  ].join(' '),
+  description:
+    'Read a text file (UTF-8/UTF-16/Win-1252). Use offset/limit (1-based lines) to page large files.',
   get parameters() {
     return ReadParams();
   },

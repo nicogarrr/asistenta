@@ -103,13 +103,13 @@ describe('herramienta shell con sandbox', () => {
 
   it('off: lanza pwsh con -Command, como siempre', async () => {
     const spawn = fakeSpawn({ out: 'hola' });
-    const tool = createShellTool(config, { spawn: spawn as never, env: {} });
+    const tool = createShellTool(config, { spawn: spawn as never, env: {}, platform: 'win32' });
     const r = await tool.execute('t3', { command: 'echo hola' } as never);
     expect(spawn.mock.calls[0]?.[1]).toEqual([
       '-NoProfile',
       '-NonInteractive',
       '-Command',
-      'echo hola',
+      'try { [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false) } catch {}; $OutputEncoding = [System.Text.UTF8Encoding]::new($false); echo hola',
     ]);
     expect(text(r as never)).toContain('hola');
   });

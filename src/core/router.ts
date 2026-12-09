@@ -184,7 +184,10 @@ export interface FastRoute {
  *   cae en nivel 3 por no tener señales es una frase hablada normal: rápido.
  * - Todo lo demás: principal.
  */
-export function fastRouteFor(prompt: string): FastRoute {
+export function fastRouteFor(prompt: string, opts: { hasImages?: boolean } = {}): FastRoute {
+  if (opts.hasImages) {
+    return { fast: false, reason: 'turno con imágenes: va al principal' };
+  }
   const voz = VOZ_MARCA.test(prompt);
   const body = voz ? prompt.replace(VOZ_MARCA, ' ').trim() : prompt;
   const c = classifyRequest(body);

@@ -1,3 +1,9 @@
+import { resetSharedKeyPoolsForTests } from './core/key-pool.js';
+import {
+  autoDetectProviderProfile,
+  findProviderProfile,
+  VALID_PROVIDER_PRESETS,
+} from './core/providers-catalog.js';
 import { pickFallbackModel, type RetryPolicy } from './core/retry.js';
 import { COOKIE_BROWSERS } from './media/cookie-browsers.js';
 
@@ -228,47 +234,27 @@ export function loadConfig(): Config {
       );
     }
   }
-  // Preset de proveedor: OpenCode Go (suscripcion de Nico) con DeepSeek V4.1
-  // Flash es el default (decision de Nico, 2-nov-2026: «DeepSeek V4 flash
-  // normal, el de open code y no local»). Medido 2026-11-02: deepseek-v4.1-flash
-  // responde en /zen/go/v1 con coste 0 (billing_source=go); /zen/v1 exige
-  // balance Zen («Insufficient account funds») y Nico no tiene.
-  // Ruta nueva de Go (docs de OpenCode, 7-dic-2026): /inference/go/openai/v1; la antigua
-  // /zen/go/v1 sigue aceptada por isOpenCodeEndpoint si un .env la fija.
-  // 'openrouter' conmuta todos los defaults a OpenRouter
-  // (PA_PROVIDER/PA_MODEL/PA_BASE_URL siguen pudiendo anular cada valor por
-  // encima del preset elegido).
-  const providerPreset = str('PA_PROVIDER_PRESET')?.toLowerCase() ?? 'opencode';
-  if (!['opencode', 'openrouter', 'opencode-local'].includes(providerPreset)) {
+  // Preset de proveedor: OpenCode Go (default), o cualquier proveedor del catálogo
+  // universal (openrouter, openai, anthropic, gemini, groq, deepseek, xai, mistral,
+  // cerebras, together, fireworks, deepinfra, sambanova, moonshot, zhipu, qwen,
+  // perplexity, huggingface, ollama, lmstudio, llamacpp, vllm, opencode-local, auto).
+  const rawPreset = str('PA_PROVIDER_PRESET')?.toLowerCase() ?? 'opencode';
+  if (!VALID_PROVIDER_PRESETS.includes(rawPreset)) {
     throw new Error(
-      `PA_PROVIDER_PRESET must be 'opencode', 'openrouter' or 'opencode-local', got ${JSON.stringify(providerPreset)}`,
+      `PA_PROVIDER_PRESET must be one of ${VALID_PROVIDER_PRESETS.join(', ')}, got ${JSON.stringify(rawPreset)}`,
     );
   }
-  const presetDefaults =
-    providerPreset === 'openrouter'
-      ? {
-          provider: 'openrouter',
-          model: 'thinkingmachines/inkling-small:free',
-          baseUrl: 'https://openrouter.ai/api/v1',
-          variant: undefined as string | undefined,
-        }
-      : providerPreset === 'opencode-local'
-        ? {
-            // `opencode serve` local (ver src/core/opencode-local.ts): la unica
-            // via legitima para los modelos -free de Zen desde asistenta.
-            provider: 'opencode-local',
-            model: 'deepseek-v4.1-flash-free',
-            baseUrl: 'http://127.0.0.1:4096',
-            // Modo max: el serve expone variants low|high|max para este modelo
-            // (verificado 2026-10-16 contra /provider en vivo: ~7x mas reasoning).
-            variant: 'max' as string | undefined,
-          }
-        : {
-            provider: 'opencode-go',
-            model: 'deepseek-v4.1-flash',
-            baseUrl: 'https://opencode.ai/inference/go/openai/v1',
-            variant: undefined as string | undefined,
-          };
+  const resolvedProfile =
+    rawPreset === 'auto'
+      ? autoDetectProviderProfile(process.env)
+      : (findProviderProfile(rawPreset) ?? autoDetectProviderProfile(process.env));
+  const providerPreset = resolvedProfile.id;
+  const presetDefaults = {
+    provider: resolvedProfile.providerId,
+    model: resolvedProfile.defaultModel,
+    baseUrl: resolvedProfile.baseUrl,
+    variant: resolvedProfile.variant as string | undefined,
+  };
   cached = {
     providerPreset,
     provider: str('PA_PROVIDER') ?? presetDefaults.provider,
@@ -368,6 +354,7 @@ export function loadConfig(): Config {
 
 export function resetConfigForTests(): void {
   cached = null;
+  resetSharedKeyPoolsForTests();
 }
 
 /** PA_MODELS: lista separada por comas (o espacios), sin vacíos ni repetidos, máx. 8. */

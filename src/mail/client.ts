@@ -218,6 +218,8 @@ function matchesFreeText(message: MailMessage, q: string): boolean {
 
 /** Cuántos correos, como mucho, se leen para un filtro de texto libre. */
 const FREE_TEXT_SCAN = 200;
+/** Máximo de UIDs por lote en `client.fetch(...)` para evitar peticiones IMAP individuales. */
+const FETCH_BATCH_SIZE = 50;
 
 export async function searchMail(
   account: MailAccount,
@@ -237,25 +239,35 @@ export async function searchMail(
       // IMAP hands back uids in ascending order.
       const newestFirst = list.slice().reverse();
       const wanted = Math.max(1, limit);
+      const freeText = query.q?.trim() ?? '';
       // Sin texto libre bastan los `limit` más nuevos. Con texto libre el filtro es
       // local, así que se sigue mirando hacia atrás hasta reunir `limit` aciertos
       // (con techo): antes solo se miraban los `limit` más nuevos y un correo que
       // coincidía pero era algo más antiguo no aparecía nunca.
-      const scan = query.q?.trim() ? Math.max(wanted, FREE_TEXT_SCAN) : wanted;
+      const scan = freeText ? Math.max(wanted, FREE_TEXT_SCAN) : wanted;
+      const targetUids = newestFirst.slice(0, scan);
+      if (targetUids.length === 0) return [];
+      const fetchFields = soloCabeceras
+        ? { uid: true, envelope: true, flags: true }
+        : { uid: true, envelope: true, source: true, flags: true };
+      const batchSize = freeText
+        ? Math.min(FETCH_BATCH_SIZE, Math.max(wanted, 5))
+        : FETCH_BATCH_SIZE;
       const found: MailMessage[] = [];
-      for (const uid of newestFirst.slice(0, scan)) {
-        if (found.length >= wanted) break;
-        const raw = await client.fetchOne(
-          String(uid),
-          soloCabeceras
-            ? { uid: true, envelope: true, flags: true }
-            : { uid: true, envelope: true, source: true, flags: true },
-          { uid: true },
-        );
-        if (!raw) continue;
-        const message = toMessage(raw as never, 'INBOX');
-        if (query.q?.trim() && !matchesFreeText(message, query.q)) continue;
-        found.push(message);
+      for (let i = 0; i < targetUids.length && found.length < wanted; i += batchSize) {
+        const batch = targetUids.slice(i, i + batchSize);
+        const byUid = new Map<number, MailMessage>();
+        for await (const raw of client.fetch(batch, fetchFields, { uid: true })) {
+          if (!raw) continue;
+          byUid.set(raw.uid, toMessage(raw as never, 'INBOX'));
+        }
+        for (const uid of batch) {
+          if (found.length >= wanted) break;
+          const message = byUid.get(uid);
+          if (!message) continue;
+          if (freeText && !matchesFreeText(message, freeText)) continue;
+          found.push(message);
+        }
       }
       return found;
     },
@@ -281,10 +293,12 @@ export async function sendMail(account: MailAccount, req: SendRequest): Promise<
 
   // nodemailer solo se carga al enviar de verdad (no en cada arranque de `pa`).
   const { createTransport } = await import('nodemailer');
+  const smtpSecure =
+    (account as MailAccount & { smtpSecure?: boolean }).smtpSecure ?? account.smtpPort === 465;
   const transport = createTransport({
     host: account.smtpHost,
     port: account.smtpPort,
-    secure: account.smtpPort === 465,
+    secure: smtpSecure,
     auth: { user: account.address, pass: account.password },
     // Sin esto nodemailer espera hasta 2 min a conectar y 10 min a un socket
     // callado: un SMTP colgado dejaba el turno parado ese tiempo.

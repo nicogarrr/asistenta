@@ -100,6 +100,16 @@ export interface ConversationOptions {
   speakerGate?: (samples: Float32Array) => Promise<boolean>;
   /** Called once per utterance rejected by the speaker gate (metrics). */
   onSpeakerRejected?: () => void;
+  /**
+   * Real turns before barge-in auto-re-enables after 2 consecutive self-echo hits.
+   * Default 2 turns (also re-enables earlier once `bargeEchoCooldownMs` of audio elapses).
+   */
+  bargeEchoCooldownTurns?: number;
+  /**
+   * Audio-clock ms before barge-in auto-re-enables after 2 consecutive self-echo hits.
+   * Default 60 000 ms (60 s).
+   */
+  bargeEchoCooldownMs?: number;
 }
 
 export type ConversationState =
@@ -271,6 +281,8 @@ export class ConversationSession {
       | 'onSpeakerRejected'
       | 'onSteer'
       | 'onStop'
+      | 'bargeEchoCooldownTurns'
+      | 'bargeEchoCooldownMs'
     >
   >;
   #transcriber: ConversationOptions['transcriber'];
@@ -297,6 +309,14 @@ export class ConversationSession {
   #lastError = '';
   #generation = 0;
   #bargeIn: BargeInLevel;
+  readonly #configuredBargeIn: BargeInLevel;
+  readonly #bargeEchoCooldownTurns: number;
+  readonly #bargeEchoCooldownMs: number;
+  #bargeCooldownActive = false;
+  #bargeCooldownTurnsLeft = 0;
+  #bargeCooldownUntilSamples = 0;
+  /** Monotonic audio clock across all states (listening, thinking, speaking). */
+  #audioClockSamples = 0;
   #bargeIns = 0;
   /** Interrupciones cuya frase sembrada acabó en turno real (o cierre pedido). */
   #bargeTrue = 0;
@@ -368,6 +388,9 @@ export class ConversationSession {
       maxFailures: opts.maxFailures ?? 3,
     };
     this.#bargeIn = resolveBargeIn(opts.bargeIn);
+    this.#configuredBargeIn = this.#bargeIn;
+    this.#bargeEchoCooldownTurns = Math.max(1, opts.bargeEchoCooldownTurns ?? 2);
+    this.#bargeEchoCooldownMs = Math.max(0, opts.bargeEchoCooldownMs ?? 60_000);
     this.#bargeVad = opts.bargeVad;
     this.#bargeVadProb = opts.bargeVadProb ?? 0.5;
     this.#bargeVadRecheckMs = Math.max(0, opts.bargeVadRecheckMs ?? 1000);
@@ -383,6 +406,15 @@ export class ConversationSession {
 
   state(): ConversationState {
     return this.#state;
+  }
+
+  /** Current barge-in status (active level, originally configured level, and temporary echo-cooldown pause). */
+  bargeInState(): { level: BargeInLevel; configured: BargeInLevel; paused: boolean } {
+    return {
+      level: this.#bargeIn,
+      configured: this.#configuredBargeIn,
+      paused: this.#bargeCooldownActive,
+    };
   }
 
   stats(): {
@@ -461,6 +493,10 @@ export class ConversationSession {
 
   /** Feed microphone audio (16 kHz mono float). Audio outside 'escuchando' is dropped on purpose. */
   feed(pcm: Float32Array): void {
+    if (pcm.length > 0 && this.#state !== 'cerrada') {
+      this.#audioClockSamples += pcm.length;
+      this.#maybeRearmBargeIn();
+    }
     if (this.#state === 'hablando') {
       this.#feedWhileSpeaking(pcm);
       return;
@@ -724,11 +760,18 @@ export class ConversationSession {
       this.#bargeFalseEcho++;
       this.#echoLoops++;
       this.#lastError = 'me he oído a mí mismo; descarto esa frase';
-      // Twice in a row: the speakers feed the microphone. Stop interrupting.
-      if (this.#echoLoops >= 2) {
+      // Twice in a row: pause barge-in temporarily and auto-re-enable after cooldown.
+      if (this.#echoLoops >= 2 && this.#bargeIn !== 'off') {
         this.#bargeIn = 'off';
+        this.#echoLoops = 0;
+        this.#bargeCooldownActive = true;
+        this.#bargeCooldownTurnsLeft = this.#bargeEchoCooldownTurns;
+        this.#bargeCooldownUntilSamples =
+          this.#bargeEchoCooldownMs > 0
+            ? this.#audioClockSamples + msToSamples(this.#bargeEchoCooldownMs)
+            : Number.POSITIVE_INFINITY;
         this.#lastError =
-          'me oigo a mí mismo por los altavoces; dejo de dejarme interrumpir en esta sesión';
+          'me oigo a mí mismo por los altavoces; pauso las interrupciones temporalmente';
       }
       this.#resumeListening();
       return;
@@ -751,9 +794,27 @@ export class ConversationSession {
       this.#lastError = this.#noteError(err);
     }
     if (generation !== this.#generation) return;
+    // A completed real turn advances the echo-cooldown counter so barge-in resumes automatically.
+    this.#maybeRearmBargeIn(true);
     // Interrupted (barge-in) or superseded by a newer turn: that one owns the state now.
     if (mine !== this.#turnSeq || this.#state !== 'respondiendo') return;
     this.#resumeListening(true);
+  }
+
+  /** Re-enables barge-in automatically once the echo cooldown (turns or audio time) has elapsed. */
+  #maybeRearmBargeIn(completedTurn = false): void {
+    if (!this.#bargeCooldownActive || this.#configuredBargeIn === 'off') return;
+    if (completedTurn && this.#bargeCooldownTurnsLeft > 0) {
+      this.#bargeCooldownTurnsLeft--;
+    }
+    const timeReady = this.#audioClockSamples >= this.#bargeCooldownUntilSamples;
+    const turnsReady = this.#bargeCooldownTurnsLeft <= 0;
+    if (!timeReady && !turnsReady) return;
+    this.#bargeCooldownActive = false;
+    this.#bargeCooldownTurnsLeft = 0;
+    this.#bargeCooldownUntilSamples = 0;
+    this.#bargeIn = this.#configuredBargeIn;
+    this.#echoLoops = 0;
   }
 
   /**
@@ -770,6 +831,7 @@ export class ConversationSession {
   ): Promise<SpeakOutcome> {
     const fromListening = this.#state === 'escuchando';
     if (!fromListening && this.#state !== 'respondiendo') return 'fin';
+    this.#maybeRearmBargeIn();
     const generation = this.#generation;
     if (fromListening) this.#resetUtterance();
     const returnTo: ConversationState = fromListening ? 'escuchando' : 'respondiendo';

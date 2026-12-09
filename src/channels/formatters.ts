@@ -24,7 +24,8 @@ const HINT_OVERHEAD = DETAIL_HINT.length + 2;
 
 /**
  * Budget for prose. 300 characters is about five lines on a phone: long enough for
- * a real answer, short enough that it never turns into a wall of text.
+ * a real answer, short enough that it never turns into a wall of text. El botón
+ * «Ver todo» sigue disponibles para respuestas largas.
  */
 const DEFAULT_MAX_CHARS = 300;
 
@@ -224,26 +225,40 @@ export function escapeTelegramHtml(text: string): string {
  */
 const MD_LINK = /\[([^\]\n]+)\]\((https?:\/\/(?:[^\s()<>"]|\([^\s()<>"]*\))+)\)/g;
 
-function boldToHtml(escaped: string): string {
-  return escaped.replace(/\*\*(?=\S)(.+?)(?<=\S)\*\*/g, '<b>$1</b>').replace(/\*\*/g, '');
+/** Italic `*x*` without matching math (`2 * 3`), words (`a*b*c`), or `escapeMarks` (`*\u2060*`). */
+const MD_ITALIC =
+  /(?<!\*|\w|\u2060)\*(?!\*|\s|\u2060)([^*\n]+?)(?<!\s|\*|\u2060)\*(?!\*|\w|\u2060)/g;
+
+/** Strikethrough `~~x~~`. */
+const MD_STRIKE = /~~(?=\S)(.+?)(?<=\S)~~/g;
+
+/** Blockquote line `> text`. */
+const BLOCKQUOTE_LINE = /^>\s?(.*)$/;
+
+function emphasisToHtml(escaped: string): string {
+  return escaped
+    .replace(/\*\*(?=\S)(.+?)(?<=\S)\*\*/g, '<b>$1</b>')
+    .replace(/\*\*/g, '')
+    .replace(MD_STRIKE, '<s>$1</s>')
+    .replace(MD_ITALIC, '<i>$1</i>');
 }
 
-/** Prosa sin código: enlaces → <a>, luego **negrita** (también alrededor o dentro del enlace). */
+/** Prosa sin código: enlaces → <a>, luego **negrita**, ~~tachado~~ y *cursiva*. */
 function proseToHtml(part: string): string {
-  if (part.includes('\uE000')) return boldToHtml(escapeTelegramHtml(part));
+  if (part.includes('\uE000')) return emphasisToHtml(escapeTelegramHtml(part));
   const links: string[] = [];
   const marked = part.replace(MD_LINK, (_m, label: string, url: string) => {
     const href = escapeTelegramHtml(url).replace(/"/g, '&quot;');
-    links.push(`<a href="${href}">${boldToHtml(escapeTelegramHtml(label))}</a>`);
+    links.push(`<a href="${href}">${emphasisToHtml(escapeTelegramHtml(label))}</a>`);
     return `\uE000${links.length - 1}\uE001`;
   });
-  return boldToHtml(escapeTelegramHtml(marked)).replace(
+  return emphasisToHtml(escapeTelegramHtml(marked)).replace(
     /\uE000(\d+)\uE001/g,
     (_m, i: string) => links[Number(i)] ?? '',
   );
 }
 
-/** One prose line: `código` spans first (never bolded inside), then links and **negrita**. */
+/** One prose line: `código` spans first (never formatted inside), then links and emphasis. */
 function inlineToHtml(line: string): string {
   return line
     .split(/(`[^`\n]+`)/)
@@ -256,15 +271,22 @@ function inlineToHtml(line: string): string {
 
 /**
  * Render the marks kept by `cleanForTelegram(text, { keepMarks: true })` as
- * Telegram HTML (`parse_mode: 'HTML'`): `**x**` → <b>, `x` → <code>, fenced blocks
- * → <pre>. EVERYTHING else is escaped, so a `<`, `&` or `>` written by the model or
- * quoted from a mail can never be read as a tag. A fence left open (a cut chunk) is
- * closed at the end; a stray `**` is dropped rather than shown.
+ * Telegram HTML (`parse_mode: 'HTML'`): `**x**` → <b>, `*x*` → <i>, `~~x~~` → <s>,
+ * `> x` → <blockquote>, `x` → <code>, fenced blocks → <pre>. EVERYTHING else is
+ * escaped, so a `<`, `&` or `>` written by the model or quoted from a mail can
+ * never be read as a tag. A fence left open (a cut chunk) is closed at the end;
+ * a stray `**` is dropped rather than shown.
  */
 export function telegramHtml(text: string): string {
   const out: string[] = [];
   let fence: string[] | null = null;
+  let quote: string[] | null = null;
   let lang = '';
+  const closeQuote = () => {
+    if (!quote) return;
+    out.push(`<blockquote>${quote.join('\n')}</blockquote>`);
+    quote = null;
+  };
   const closeFence = () => {
     if (!fence) return;
     const body = escapeTelegramHtml(fence.join('\n'));
@@ -275,6 +297,7 @@ export function telegramHtml(text: string): string {
   };
   for (const line of text.replace(/\r\n?/g, '\n').split('\n')) {
     if (FENCE_LINE.test(line)) {
+      closeQuote();
       if (fence) closeFence();
       else {
         fence = [];
@@ -287,9 +310,20 @@ export function telegramHtml(text: string): string {
       }
       continue;
     }
-    if (fence) fence.push(line);
-    else out.push(inlineToHtml(line));
+    if (fence) {
+      fence.push(line);
+      continue;
+    }
+    const qm = BLOCKQUOTE_LINE.exec(line);
+    if (qm) {
+      quote ??= [];
+      quote.push(inlineToHtml(qm[1] ?? ''));
+      continue;
+    }
+    closeQuote();
+    out.push(inlineToHtml(line));
   }
+  closeQuote();
   closeFence();
   return out.join('\n');
 }
@@ -381,10 +415,13 @@ export function stripMarks(text: string): string {
       }
       if (inFence) return line;
       return line
+        .replace(BLOCKQUOTE_LINE, '$1')
         .replace(MD_LINK, '$1 ($2)')
         .replace(/\*\*(.+?)\*\*/g, '$1')
         .replace(/`([^`]+)`/g, '$1')
-        .replace(/\*\*/g, '');
+        .replace(/\*\*/g, '')
+        .replace(MD_STRIKE, '$1')
+        .replace(MD_ITALIC, '$1');
     })
     .join('\n');
 }

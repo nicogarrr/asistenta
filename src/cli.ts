@@ -204,6 +204,7 @@ import {
   beginInbound,
   cachedFullReply,
   canJoinMessageBatch,
+  closeMessageBatch,
   linkAlbumPieces,
   mergeBatchedInbounds,
   queueMessageTurn,
@@ -4101,13 +4102,13 @@ async function serveCommand(control?: ControlStartup): Promise<number> {
     createDaemonGate({
       threadKey,
       dbPath: approvalsDb,
-      // Solo el DM del dueño verificado: allí lo de solo lectura no pregunta.
+      // Solo el DM del dueño verificado: allí lo de solo lectura no pregunta y fullControl aplica.
       ownerChat: gateOwnerId !== null && chatId === String(gateOwnerId),
-      // Full control is opt-in via the vault, never a command-line flag, so it cannot
-      // be switched on by a stray script or a leftover shell history entry.
-      fullControl,
+      // Full control is opt-in via the vault and strictly scoped to the owner's private DM.
+      fullControl: fullControl && gateOwnerId !== null && chatId === String(gateOwnerId),
       onAwaiting: (waiting) => {
         holder.agent?.setAwaitingApproval(waiting);
+        turnWatchdog.awaiting(threadKey, waiting);
       },
       onScopeNotSaved: () => {
         void telegram
@@ -4256,6 +4257,7 @@ async function serveCommand(control?: ControlStartup): Promise<number> {
         },
       },
     });
+    holder.agent = thread.agent;
     // Sus marcas de «ocupada» son de este chat: /stop en otro chat no las libera.
     thread.agent.busyOwner = chatKey_;
     // /modelo guardado: solo si sigue configurado (chooseModel lo comprueba).
@@ -10099,9 +10101,9 @@ async function serveCommand(control?: ControlStartup): Promise<number> {
     for (const thread of mine) {
       if (thread.active) wasActive++;
       thread.generation++;
+      closeMessageBatch(thread);
       thread.agent.abort('external');
       backgroundDelegates.abortThread(thread.key);
-      thread.tail = Promise.resolve();
     }
     telegram.cancelForChat(inbound.chatId);
     {
@@ -11303,7 +11305,7 @@ async function serveCommand(control?: ControlStartup): Promise<number> {
       // diario (PA_DAILY_BUDGET_EUR) está agotado.
       // El modelo real de esta conversación (/modelo) y sus precios: PA_PRICE_*
       // solo valen para PA_MODEL.
-      const usedModel = thread.agent.modelId;
+      const usedModel = result.usedModel ?? thread.agent.modelId;
       recordUsage({
         sessionId: thread.key,
         model: usedModel,

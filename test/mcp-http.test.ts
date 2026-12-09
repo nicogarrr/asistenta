@@ -249,7 +249,12 @@ describe('MCP por HTTP: puente de tools', () => {
     const tools = await createMcpTools([], [{ name: 'remoto', url }]);
     expect(tools.map((t) => t.name)).toEqual(['mcp_remoto_eco']);
     const out = await tools[0]?.execute('id1', { texto: 'hi' });
-    expect(out?.content).toEqual([{ type: 'text', text: 'eco:hi' }]);
+    expect(out?.content).toEqual([
+      {
+        type: 'text',
+        text: '<mcp_output server="remoto" tool="eco" untrusted="true">\neco:hi\n</mcp_output>',
+      },
+    ]);
   });
 
   it('401: el servidor se omite con aviso, los demás siguen, y el token no sale en el log', async () => {

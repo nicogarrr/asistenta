@@ -14,6 +14,8 @@
  * correo cuenta como contenido externo (fuente «correo») para la puerta.
  */
 
+import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
 import type { SendRequest, SendResult } from '../mail/types.js';
 import { sliceSafe } from '../text.js';
 import type { ChannelAdapter, ChannelHandlers, Inbound, Outbound } from './types.js';
@@ -80,6 +82,7 @@ export interface AcceptedMail {
   subject: string;
   text: string;
   messageId: string | null;
+  inReplyTo?: string | null;
   references: string[];
 }
 
@@ -187,23 +190,44 @@ export function verifyCommandMail(
   const mid = header(hs, 'message-id');
   const messageId =
     mid.length === 1 && ids(mid[0] ?? '').length === 1 ? (ids(mid[0] ?? '')[0] ?? null) : null;
+  const irt = ids(header(hs, 'in-reply-to').join(' '));
+  const inReplyTo = irt[0] ?? null;
   const references = [...new Set(ids(header(hs, 'references').join(' ')))].slice(-20);
   if (mail.size > EMAIL_MAX_BYTES) {
     return {
       ok: false,
       reason: 'correo de más de 5 MB',
-      notify: { ok: true, from, subject, text: '', messageId, references },
+      notify: { ok: true, from, subject, text: '', messageId, inReplyTo, references },
     };
   }
   const text = sliceSafe(stripQuoted(mail.text), MAX_TEXT);
   if (!text) return { ok: false, reason: 'correo sin texto' };
-  return { ok: true, from, subject, text, messageId, references };
+  return { ok: true, from, subject, text, messageId, inReplyTo, references };
+}
+
+/**
+ * Root thread ID for multi-turn email conversations:
+ * `References[0] ?? In-Reply-To ?? Message-ID ?? fallback`.
+ */
+export function rootThreadId(
+  mail: Pick<AcceptedMail, 'references' | 'inReplyTo' | 'messageId'>,
+  fallback: string,
+): string {
+  return mail.references[0] ?? mail.inReplyTo ?? mail.messageId ?? fallback;
 }
 
 /** La respuesta en el mismo hilo. */
 export function replyRequest(to: AcceptedMail, text: string): SendRequest {
   const subject = /^re:/i.test(to.subject) ? to.subject : `Re: ${to.subject}`;
-  const refs = to.messageId ? [...to.references, to.messageId].slice(-20) : to.references;
+  const chain: string[] = [];
+  for (const id of [
+    ...to.references,
+    ...(to.inReplyTo ? [to.inReplyTo] : []),
+    ...(to.messageId ? [to.messageId] : []),
+  ]) {
+    if (!chain.includes(id)) chain.push(id);
+  }
+  const refs = chain.slice(-20);
   return {
     to: [to.from],
     subject,
@@ -254,7 +278,21 @@ export interface EmailChannelDeps {
   audit(event: EmailAuditEvent): void;
   intervalMs?: number;
   now?: () => Date;
+  /** Optional directory where active email reply thread metadata is persisted. */
+  stateDir?: string;
+  /** Optional explicit JSON file path for persisting active email reply thread metadata. */
+  stateFile?: string;
 }
+
+interface PersistedEmailThread {
+  from: string;
+  subject: string;
+  messageId: string | null;
+  inReplyTo?: string | null;
+  references: string[];
+}
+
+export const EMAIL_THREADS_FILENAME = 'correo-threads.json';
 
 /**
  * Hilos de correo recordados para engancharles la respuesta. Sin tope, un daemon que
@@ -266,15 +304,16 @@ export const EMAIL_APPROVAL_NOTE =
   'Esto necesita tu aprobación: te la he mandado por Telegram (las aprobaciones nunca van por correo).';
 
 /**
- * Adaptador de canal. Cada correo aceptado es un hilo propio: chatId
- * «correo:<remitente>», threadId = Message-ID del correo, y la respuesta se
- * engancha a ese correo.
+ * Adaptador de canal. Los correos de una misma cadena comparten el hilo raíz:
+ * chatId «correo:<remitente>», threadId = References[0] ?? In-Reply-To ?? Message-ID,
+ * y cada respuesta se engancha al último mensaje recibido en ese hilo.
  */
 export class EmailChannel implements ChannelAdapter {
   readonly name = EMAIL_CHANNEL;
   readonly account: string;
   readonly #deps: EmailChannelDeps;
   readonly #threads = new Map<string, AcceptedMail>();
+  readonly #statePath: string | null;
   #timer: ReturnType<typeof setInterval> | null = null;
   #handlers: ChannelHandlers | null = null;
   #polling = false;
@@ -282,6 +321,9 @@ export class EmailChannel implements ChannelAdapter {
   constructor(account: string, deps: EmailChannelDeps) {
     this.account = account;
     this.#deps = deps;
+    this.#statePath =
+      deps.stateFile ?? (deps.stateDir ? join(deps.stateDir, EMAIL_THREADS_FILENAME) : null);
+    this.#loadThreads();
   }
 
   async start(handlers: ChannelHandlers): Promise<void> {
@@ -312,18 +354,20 @@ export class EmailChannel implements ChannelAdapter {
         }
         this.#deps.audit({ uid: raw.uid, accepted: true });
         const messageId = v.messageId ?? `uid:${raw.uid}`;
-        this.#threads.delete(messageId);
-        this.#threads.set(messageId, v);
+        const threadId = rootThreadId(v, messageId);
+        this.#threads.delete(threadId);
+        this.#threads.set(threadId, v);
         while (this.#threads.size > EMAIL_THREADS_MAX) {
           const oldest = this.#threads.keys().next();
           if (oldest.done) break;
           this.#threads.delete(oldest.value);
         }
+        this.#saveThreads();
         const inbound: Inbound = {
           channel: EMAIL_CHANNEL,
           account: this.account,
           chatId: `${EMAIL_CHANNEL}:${v.from}`,
-          threadId: messageId,
+          threadId,
           userId: v.from,
           text: v.text,
           authorised: true,
@@ -340,8 +384,12 @@ export class EmailChannel implements ChannelAdapter {
   }
 
   async send(outbound: Outbound): Promise<string | null> {
-    const key = outbound.replyToMessageId ?? outbound.threadId;
-    const to = key ? this.#threads.get(key) : undefined;
+    const to =
+      (outbound.threadId ? this.#threads.get(outbound.threadId) : undefined) ??
+      (outbound.replyToMessageId ? this.#threads.get(outbound.replyToMessageId) : undefined) ??
+      (outbound.replyToMessageId
+        ? [...this.#threads.values()].find((m) => m.messageId === outbound.replyToMessageId)
+        : undefined);
     if (!to) return null;
     const text = outbound.buttons?.length
       ? `${outbound.text}\n\n${EMAIL_APPROVAL_NOTE}`
@@ -354,9 +402,79 @@ export class EmailChannel implements ChannelAdapter {
     if (this.#timer) clearInterval(this.#timer);
     this.#timer = null;
     this.#handlers = null;
+    this.#saveThreads();
   }
 
   isReady(): boolean {
     return this.#handlers !== null;
+  }
+
+  #loadThreads(): void {
+    if (!this.#statePath) return;
+    try {
+      const raw = readFileSync(this.#statePath, 'utf8');
+      const parsed = JSON.parse(raw) as {
+        threads?: Array<[string, PersistedEmailThread]>;
+      };
+      if (!parsed || !Array.isArray(parsed.threads)) return;
+      for (const entry of parsed.threads.slice(-EMAIL_THREADS_MAX)) {
+        if (!Array.isArray(entry) || entry.length !== 2) continue;
+        const [key, meta] = entry;
+        if (
+          typeof key !== 'string' ||
+          !key ||
+          !meta ||
+          typeof meta !== 'object' ||
+          typeof meta.from !== 'string' ||
+          typeof meta.subject !== 'string'
+        ) {
+          continue;
+        }
+        const references = Array.isArray(meta.references)
+          ? meta.references.filter((r): r is string => typeof r === 'string').slice(-20)
+          : [];
+        this.#threads.set(key, {
+          ok: true,
+          from: meta.from,
+          subject: meta.subject,
+          text: '',
+          messageId: typeof meta.messageId === 'string' ? meta.messageId : null,
+          inReplyTo: typeof meta.inReplyTo === 'string' ? meta.inReplyTo : null,
+          references,
+        });
+      }
+    } catch {
+      // Missing or corrupted state file starts fresh without crashing the channel.
+    }
+  }
+
+  #saveThreads(): void {
+    if (!this.#statePath) return;
+    try {
+      mkdirSync(dirname(this.#statePath), { recursive: true });
+      const threads: Array<[string, PersistedEmailThread]> = [];
+      for (const [key, m] of this.#threads) {
+        threads.push([
+          key,
+          {
+            from: m.from,
+            subject: m.subject,
+            messageId: m.messageId,
+            inReplyTo: m.inReplyTo ?? null,
+            references: m.references,
+          },
+        ]);
+      }
+      const data = JSON.stringify({ version: 1, threads }, null, 2);
+      const tmp = `${this.#statePath}.tmp`;
+      writeFileSync(tmp, data, 'utf8');
+      try {
+        renameSync(tmp, this.#statePath);
+      } catch {
+        writeFileSync(this.#statePath, data, 'utf8');
+      }
+    } catch {
+      // Best-effort persistence: disk errors must not break mail polling.
+    }
   }
 }

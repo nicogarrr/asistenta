@@ -1,0 +1,454 @@
+/**
+ * Catálogo universal de proveedores LLM y resolución segura de API keys.
+ *
+ * Permite usar Asistenta con prácticamente cualquier proveedor y API key:
+ * - Cloud: OpenCode Go, OpenRouter, OpenAI, Anthropic (nativo anthropic-messages),
+ *   Google Gemini, Groq, DeepSeek, xAI (Grok), Mistral, Cerebras, Together,
+ *   Fireworks, DeepInfra, SambaNova, Moonshot (Kimi), Zhipu (GLM), Qwen (DashScope),
+ *   Perplexity, HuggingFace.
+ * - Locales sin clave: Ollama, LM Studio, llama.cpp, vLLM, OpenCode Local y
+ *   cualquier endpoint loopback (`127.0.0.1` / `localhost` / `[::1]`).
+ * - Modo `PA_PROVIDER_PRESET=auto`: detecta el proveedor a partir de la clave
+ *   presente en el entorno o del prefijo de `PA_API_KEY`.
+ * - Enrutamiento multi-proveedor heterogéneo: `provider:model` en `PA_MODEL`,
+ *   `PA_MODELO_RAPIDO`, `PA_UTILITY_MODEL`, `PA_FALLBACK_MODEL(S)` o `PA_MODELS`
+ *   (p. ej. `PA_MODELO_RAPIDO=groq:llama-3.3-70b-versatile` o `ollama:qwen3:8b`).
+ *
+ * Invariante de seguridad estricta: la clave de un proveedor NUNCA se envía al
+ * endpoint de otro. Un host custom desconocido falla cerrado salvo `PA_API_KEY`.
+ */
+
+export type ProviderApiKind = 'openai-completions' | 'anthropic-messages';
+
+export interface ProviderProfile {
+  /** ID canónico del preset/proveedor. */
+  readonly id: string;
+  /** Alias aceptados en PA_PROVIDER_PRESET y en `provider:model`. */
+  readonly aliases?: readonly string[];
+  /** Nombre legible para errores y diagnóstico. */
+  readonly label: string;
+  /** ID registrado en pi-ai. */
+  readonly providerId: string;
+  /** Protocolo nativo de pi-ai. */
+  readonly api: ProviderApiKind;
+  /** URL base por defecto. */
+  readonly baseUrl: string;
+  /** Modelo por defecto del preset. */
+  readonly defaultModel: string;
+  /** Variant opcional (solo opencode-local). */
+  readonly variant?: string;
+  /** Variables de entorno aceptadas para su clave (en orden de prioridad). */
+  readonly envKeys: readonly string[];
+  /** Nombre de la entrada en el vault (si aplica). */
+  readonly vaultKey?: string;
+  /** Patrón estricto de host/URL para identificar este proveedor desde `PA_BASE_URL`. */
+  readonly hostPattern?: RegExp;
+  /** True si funciona sin API key (servidores locales). */
+  readonly keyless?: boolean;
+  /** Compat flags específicos de pi-ai para este proveedor. */
+  readonly compat?: Readonly<Record<string, unknown>>;
+}
+
+export const PROVIDER_PROFILES: readonly ProviderProfile[] = [
+  {
+    id: 'opencode',
+    aliases: ['opencode-go'],
+    label: 'OpenCode Go',
+    providerId: 'opencode-go',
+    api: 'openai-completions',
+    baseUrl: 'https://opencode.ai/inference/go/openai/v1',
+    defaultModel: 'deepseek-v4.1-flash',
+    envKeys: ['OPENCODE_GO_API_KEY'],
+    vaultKey: 'provider:apiKey',
+    hostPattern: /^https:\/\/opencode\.ai\/(zen(\/|$)|inference\/go\/openai\/v1$)/,
+  },
+  {
+    id: 'opencode-local',
+    label: 'OpenCode Local',
+    providerId: 'opencode-local',
+    api: 'openai-completions',
+    baseUrl: 'http://127.0.0.1:4096',
+    defaultModel: 'deepseek-v4.1-flash-free',
+    variant: 'max',
+    envKeys: [],
+    keyless: true,
+  },
+  {
+    id: 'openrouter',
+    label: 'OpenRouter',
+    providerId: 'openrouter',
+    api: 'openai-completions',
+    baseUrl: 'https://openrouter.ai/api/v1',
+    defaultModel: 'thinkingmachines/inkling-small:free',
+    envKeys: ['OPENROUTER_API_KEY'],
+    vaultKey: 'provider:openrouterKey',
+    hostPattern: /^https:\/\/openrouter\.ai(\/|$)/,
+  },
+  {
+    id: 'openai',
+    label: 'OpenAI',
+    providerId: 'openai',
+    api: 'openai-completions',
+    baseUrl: 'https://api.openai.com/v1',
+    defaultModel: 'gpt-4.1-mini',
+    envKeys: ['OPENAI_API_KEY'],
+    vaultKey: 'provider:openaiKey',
+    hostPattern: /^https:\/\/api\.openai\.com(\/|$)/,
+  },
+  {
+    id: 'anthropic',
+    aliases: ['claude'],
+    label: 'Anthropic',
+    providerId: 'anthropic',
+    api: 'anthropic-messages',
+    baseUrl: 'https://api.anthropic.com',
+    defaultModel: 'claude-sonnet-4-20250514',
+    envKeys: ['ANTHROPIC_API_KEY'],
+    vaultKey: 'provider:anthropicKey',
+    hostPattern: /^https:\/\/api\.anthropic\.com(\/|$)/,
+  },
+  {
+    id: 'gemini',
+    aliases: ['google'],
+    label: 'Google Gemini',
+    providerId: 'google',
+    api: 'openai-completions',
+    baseUrl: 'https://generativelanguage.googleapis.com/v1beta/openai/',
+    defaultModel: 'gemini-2.5-flash',
+    envKeys: ['GEMINI_API_KEY', 'GOOGLE_API_KEY'],
+    vaultKey: 'provider:geminiKey',
+    hostPattern: /^https:\/\/generativelanguage\.googleapis\.com(\/|$)/,
+    compat: { supportsStore: false },
+  },
+  {
+    id: 'groq',
+    label: 'Groq',
+    providerId: 'groq',
+    api: 'openai-completions',
+    baseUrl: 'https://api.groq.com/openai/v1',
+    defaultModel: 'llama-3.3-70b-versatile',
+    envKeys: ['GROQ_API_KEY'],
+    vaultKey: 'provider:groqKey',
+    hostPattern: /^https:\/\/api\.groq\.com(\/|$)/,
+  },
+  {
+    id: 'deepseek',
+    label: 'DeepSeek',
+    providerId: 'deepseek',
+    api: 'openai-completions',
+    baseUrl: 'https://api.deepseek.com/v1',
+    defaultModel: 'deepseek-chat',
+    envKeys: ['DEEPSEEK_API_KEY'],
+    vaultKey: 'provider:deepseekKey',
+    hostPattern: /^https:\/\/api\.deepseek\.com(\/|$)/,
+    compat: { thinkingFormat: 'deepseek' },
+  },
+  {
+    id: 'xai',
+    aliases: ['grok'],
+    label: 'xAI (Grok)',
+    providerId: 'xai',
+    api: 'openai-completions',
+    baseUrl: 'https://api.x.ai/v1',
+    defaultModel: 'grok-3-mini',
+    envKeys: ['XAI_API_KEY', 'GROK_API_KEY'],
+    vaultKey: 'provider:xaiKey',
+    hostPattern: /^https:\/\/api\.x\.ai(\/|$)/,
+  },
+  {
+    id: 'mistral',
+    label: 'Mistral',
+    providerId: 'mistral',
+    api: 'openai-completions',
+    baseUrl: 'https://api.mistral.ai/v1',
+    defaultModel: 'mistral-small-latest',
+    envKeys: ['MISTRAL_API_KEY'],
+    vaultKey: 'provider:mistralKey',
+    hostPattern: /^https:\/\/api\.mistral\.ai(\/|$)/,
+  },
+  {
+    id: 'cerebras',
+    label: 'Cerebras',
+    providerId: 'cerebras',
+    api: 'openai-completions',
+    baseUrl: 'https://api.cerebras.ai/v1',
+    defaultModel: 'llama-3.3-70b',
+    envKeys: ['CEREBRAS_API_KEY'],
+    vaultKey: 'provider:cerebrasKey',
+    hostPattern: /^https:\/\/api\.cerebras\.ai(\/|$)/,
+  },
+  {
+    id: 'together',
+    label: 'Together AI',
+    providerId: 'together',
+    api: 'openai-completions',
+    baseUrl: 'https://api.together.xyz/v1',
+    defaultModel: 'meta-llama/Llama-3.3-70B-Instruct-Turbo',
+    envKeys: ['TOGETHER_API_KEY'],
+    vaultKey: 'provider:togetherKey',
+    hostPattern: /^https:\/\/api\.together\.xyz(\/|$)/,
+  },
+  {
+    id: 'fireworks',
+    label: 'Fireworks AI',
+    providerId: 'fireworks',
+    api: 'openai-completions',
+    baseUrl: 'https://api.fireworks.ai/inference/v1',
+    defaultModel: 'accounts/fireworks/models/deepseek-v3',
+    envKeys: ['FIREWORKS_API_KEY'],
+    vaultKey: 'provider:fireworksKey',
+    hostPattern: /^https:\/\/api\.fireworks\.ai(\/|$)/,
+  },
+  {
+    id: 'deepinfra',
+    label: 'DeepInfra',
+    providerId: 'deepinfra',
+    api: 'openai-completions',
+    baseUrl: 'https://api.deepinfra.com/v1/openai',
+    defaultModel: 'deepseek-ai/DeepSeek-V3',
+    envKeys: ['DEEPINFRA_API_KEY'],
+    vaultKey: 'provider:deepinfraKey',
+    hostPattern: /^https:\/\/api\.deepinfra\.com(\/|$)/,
+  },
+  {
+    id: 'sambanova',
+    label: 'SambaNova',
+    providerId: 'sambanova',
+    api: 'openai-completions',
+    baseUrl: 'https://api.sambanova.ai/v1',
+    defaultModel: 'Meta-Llama-3.3-70B-Instruct',
+    envKeys: ['SAMBANOVA_API_KEY'],
+    vaultKey: 'provider:sambanovaKey',
+    hostPattern: /^https:\/\/api\.sambanova\.ai(\/|$)/,
+  },
+  {
+    id: 'moonshot',
+    aliases: ['kimi'],
+    label: 'Moonshot (Kimi)',
+    providerId: 'moonshot',
+    api: 'openai-completions',
+    baseUrl: 'https://api.moonshot.ai/v1',
+    defaultModel: 'kimi-k2-0711-preview',
+    envKeys: ['MOONSHOT_API_KEY'],
+    vaultKey: 'provider:moonshotKey',
+    hostPattern: /^https:\/\/api\.moonshot\.(ai|cn)(\/|$)/,
+  },
+  {
+    id: 'zhipu',
+    aliases: ['glm', 'zai'],
+    label: 'Zhipu (GLM)',
+    providerId: 'zhipu',
+    api: 'openai-completions',
+    baseUrl: 'https://open.bigmodel.cn/api/paas/v4',
+    defaultModel: 'glm-4.5-flash',
+    envKeys: ['ZHIPU_API_KEY', 'ZAI_API_KEY'],
+    vaultKey: 'provider:zhipuKey',
+    hostPattern: /^https:\/\/(open\.bigmodel\.cn|api\.z\.ai)(\/|$)/,
+  },
+  {
+    id: 'qwen',
+    aliases: ['dashscope'],
+    label: 'Qwen (DashScope)',
+    providerId: 'qwen',
+    api: 'openai-completions',
+    baseUrl: 'https://dashscope-intl.aliyuncs.com/compatible-mode/v1',
+    defaultModel: 'qwen-plus',
+    envKeys: ['DASHSCOPE_API_KEY', 'QWEN_API_KEY'],
+    vaultKey: 'provider:qwenKey',
+    hostPattern: /^https:\/\/dashscope(?:-intl)?\.aliyuncs\.com(\/|$)/,
+  },
+  {
+    id: 'perplexity',
+    label: 'Perplexity',
+    providerId: 'perplexity',
+    api: 'openai-completions',
+    baseUrl: 'https://api.perplexity.ai',
+    defaultModel: 'sonar',
+    envKeys: ['PERPLEXITY_API_KEY'],
+    vaultKey: 'provider:perplexityKey',
+    hostPattern: /^https:\/\/api\.perplexity\.ai(\/|$)/,
+  },
+  {
+    id: 'huggingface',
+    aliases: ['hf'],
+    label: 'HuggingFace',
+    providerId: 'huggingface',
+    api: 'openai-completions',
+    baseUrl: 'https://router.huggingface.co/v1',
+    defaultModel: 'Qwen/Qwen2.5-72B-Instruct',
+    envKeys: ['HF_TOKEN', 'HUGGINGFACE_API_KEY'],
+    vaultKey: 'provider:hfKey',
+    hostPattern: /^https:\/\/router\.huggingface\.co(\/|$)/,
+  },
+  {
+    id: 'ollama',
+    label: 'Ollama (local)',
+    providerId: 'ollama',
+    api: 'openai-completions',
+    baseUrl: 'http://127.0.0.1:11434/v1',
+    defaultModel: 'qwen3:8b',
+    envKeys: ['OLLAMA_API_KEY'],
+    keyless: true,
+  },
+  {
+    id: 'lmstudio',
+    label: 'LM Studio (local)',
+    providerId: 'lmstudio',
+    api: 'openai-completions',
+    baseUrl: 'http://127.0.0.1:1234/v1',
+    defaultModel: 'local-model',
+    envKeys: ['LMSTUDIO_API_KEY'],
+    keyless: true,
+  },
+  {
+    id: 'llamacpp',
+    aliases: ['llama-cpp', 'llama.cpp'],
+    label: 'llama.cpp (local)',
+    providerId: 'llamacpp',
+    api: 'openai-completions',
+    baseUrl: 'http://127.0.0.1:8080/v1',
+    defaultModel: 'local-model',
+    envKeys: ['PA_API_KEY'],
+    keyless: true,
+  },
+  {
+    id: 'vllm',
+    label: 'vLLM (local)',
+    providerId: 'vllm',
+    api: 'openai-completions',
+    baseUrl: 'http://127.0.0.1:8000/v1',
+    defaultModel: 'local-model',
+    envKeys: ['VLLM_API_KEY', 'PA_API_KEY'],
+    keyless: true,
+  },
+];
+
+const BY_NAME = new Map<string, ProviderProfile>();
+for (const p of PROVIDER_PROFILES) {
+  BY_NAME.set(p.id, p);
+  BY_NAME.set(p.providerId, p);
+  for (const a of p.aliases ?? []) BY_NAME.set(a, p);
+}
+
+/** Todos los nombres/alias válidos para `PA_PROVIDER_PRESET` (más `'auto'`). */
+export const VALID_PROVIDER_PRESETS: readonly string[] = [
+  'auto',
+  ...new Set(PROVIDER_PROFILES.flatMap((p) => [p.id, ...(p.aliases ?? [])])),
+];
+
+/** Busca un perfil por nombre de preset o alias (insensible a mayúsculas). */
+export function findProviderProfile(name: string | undefined): ProviderProfile | undefined {
+  const key = name?.trim().toLowerCase();
+  return key ? BY_NAME.get(key) : undefined;
+}
+
+/** Identifica el proveedor a partir de su URL base (solo hosts oficiales conocidos). */
+export function providerProfileForUrl(baseUrl: string): ProviderProfile | undefined {
+  for (const p of PROVIDER_PROFILES) {
+    if (p.hostPattern?.test(baseUrl)) return p;
+  }
+  return undefined;
+}
+
+/** True si la URL apunta al propio equipo (Ollama, LM Studio, llama.cpp, vLLM). */
+export function isLoopbackEndpoint(baseUrl: string): boolean {
+  try {
+    const u = new URL(baseUrl);
+    if (u.protocol !== 'http:' && u.protocol !== 'https:') return false;
+    const h = u.hostname.toLowerCase();
+    return h === 'localhost' || h === '127.0.0.1' || h === '::1' || h === '[::1]';
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Infere proveedor a partir del prefijo estándar de una API key pegada en `PA_API_KEY`.
+ * Solo cubre prefijos inequívocos; nunca adivina claves ambiguas.
+ */
+export function detectProviderFromApiKey(apiKey: string | undefined): ProviderProfile | undefined {
+  const k = apiKey?.trim() ?? '';
+  if (!k) return undefined;
+  if (k.startsWith('sk-ant-')) return findProviderProfile('anthropic');
+  if (k.startsWith('sk-or-v1-') || k.startsWith('sk-or-')) return findProviderProfile('openrouter');
+  if (k.startsWith('gsk_')) return findProviderProfile('groq');
+  if (k.startsWith('AIza')) return findProviderProfile('gemini');
+  if (k.startsWith('xai-')) return findProviderProfile('xai');
+  if (k.startsWith('hf_')) return findProviderProfile('huggingface');
+  if (k.startsWith('csk-')) return findProviderProfile('cerebras');
+  if (k.startsWith('pplx-')) return findProviderProfile('perplexity');
+  if (k.startsWith('fw_')) return findProviderProfile('fireworks');
+  if (k.startsWith('sk-proj-') || k.startsWith('sk-svcacct-')) return findProviderProfile('openai');
+  return undefined;
+}
+
+/**
+ * Detecta el proveedor automáticamente cuando `PA_PROVIDER_PRESET=auto`:
+ * 1. Prefijo de `PA_API_KEY` (si el usuario pegó cualquier clave conocida en `PA_API_KEY`).
+ * 2. Variable de entorno específica de proveedor presente en `env`.
+ * 3. Fallback conservador a `opencode`.
+ */
+export function autoDetectProviderProfile(
+  env: Record<string, string | undefined> = process.env,
+): ProviderProfile {
+  const fromKey = detectProviderFromApiKey(env.PA_API_KEY);
+  if (fromKey) return fromKey;
+  const checkOrder = [
+    'opencode',
+    'anthropic',
+    'openai',
+    'gemini',
+    'openrouter',
+    'groq',
+    'deepseek',
+    'xai',
+    'mistral',
+    'cerebras',
+    'together',
+    'fireworks',
+    'deepinfra',
+    'sambanova',
+    'moonshot',
+    'zhipu',
+    'qwen',
+    'perplexity',
+    'huggingface',
+  ];
+  for (const id of checkOrder) {
+    const p = findProviderProfile(id);
+    if (p?.envKeys.some((k) => Boolean(env[k]?.trim()))) return p;
+  }
+  return findProviderProfile('opencode') as ProviderProfile;
+}
+
+export interface ParsedModelSpec {
+  /** Perfil del proveedor cuando el spec llevaba prefijo `proveedor:modelo` conocido. */
+  profile?: ProviderProfile;
+  /** ID limpio del modelo para enviar al proveedor (sin prefijo `proveedor:`). */
+  modelId: string;
+  /** Spec original normalizado (clave estable en `/modelo`). */
+  raw: string;
+}
+
+/**
+ * Parsea un spec de modelo que puede llevar prefijo de proveedor conocido para
+ * enrutamiento heterogéneo (`anthropic:claude-sonnet-4-20250514`, `groq:llama-3.3-70b-versatile`,
+ * `ollama:qwen3:8b`, `openai:gpt-4.1-mini`).
+ *
+ * Respeta modelos de OpenRouter con `:` al final (`thinkingmachines/inkling-small:free`)
+ * y nombres de modelos sin prefijo: solo divide cuando lo anterior al primer `:` coincide
+ * exactamente con un proveedor conocido del catálogo.
+ */
+export function parseModelSpec(raw: string): ParsedModelSpec {
+  const trimmed = raw.trim();
+  const colon = trimmed.indexOf(':');
+  if (colon > 0 && colon < trimmed.length - 1) {
+    const prefix = trimmed.slice(0, colon).toLowerCase();
+    const rest = trimmed.slice(colon + 1).trim();
+    const profile = findProviderProfile(prefix);
+    if (profile && rest) {
+      return { profile, modelId: rest, raw: trimmed };
+    }
+  }
+  return { modelId: trimmed, raw: trimmed };
+}

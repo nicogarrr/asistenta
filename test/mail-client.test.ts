@@ -12,7 +12,14 @@ vi.mock('../src/log.js', () => ({
 type Raw = { uid: number; envelope: { subject?: string; date?: Date }; source: string };
 let mailbox: Raw[] = [];
 const search = vi.fn(async () => mailbox.map((m) => m.uid));
-const fetchOne = vi.fn(async (uid: string) => mailbox.find((m) => String(m.uid) === uid) ?? false);
+const fetchBatch = vi.fn(async function* (uids: number[] | string) {
+  const list = Array.isArray(uids) ? uids.map(String) : String(uids).split(',');
+  const set = new Set(list);
+  // IMAP servers typically yield messages in ascending UID order.
+  for (const m of mailbox) {
+    if (set.has(String(m.uid))) yield m;
+  }
+});
 vi.mock('imapflow', () => ({
   ImapFlow: vi.fn(() => ({
     connect: vi.fn(async () => {}),
@@ -20,7 +27,7 @@ vi.mock('imapflow', () => ({
     close: vi.fn(),
     logout: vi.fn(async () => {}),
     search,
-    fetchOne,
+    fetch: fetchBatch,
   })),
 }));
 
@@ -54,7 +61,7 @@ beforeEach(() => {
   vault.clear();
   mailbox = [];
   search.mockClear();
-  fetchOne.mockClear();
+  fetchBatch.mockClear();
   smtpSend.mockClear();
   createTransport.mockClear();
 });
@@ -155,7 +162,8 @@ describe('searchMail', () => {
     mailbox = Array.from({ length: 10 }, (_, i) => msg(i + 1, `factura ${i}`));
     const found = await searchMail(ACCOUNT, { q: 'factura' }, 2);
     expect(found).toHaveLength(2);
-    expect(fetchOne).toHaveBeenCalledTimes(2);
+    expect(fetchBatch).toHaveBeenCalledTimes(1);
+    expect((fetchBatch.mock.calls[0]?.[0] as number[]).length).toBeLessThan(10);
   });
 });
 

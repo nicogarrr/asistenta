@@ -480,7 +480,7 @@ function isSecretFill(c: ToolCall): boolean {
  * Órdenes de la CLI que imprimen o copian un secreto, o que borran o cambian una
  * contraseña guardada (ver la regla deny-secret-cli). Solo el dueño, en su terminal.
  */
-const SECRET_CLI = /\bvault\s+get\b|\bcuentas\s+(copiar|exportar|borrar|cambiar)\b/i;
+const SECRET_CLI = /\bvault\s+get\b|\bcuentas\s+(copiar?|exportar?|borrar?|cambiar?|descartar?)\b/i;
 
 /**
  * Cargar el módulo del vault o del gestor de contraseñas con código propio
@@ -2899,10 +2899,13 @@ export class Gate {
 
     // Solo `ask-shell` (la regla genérica): si otra regla de pregunta casó antes
     // (destructivo, credenciales, dinero), esa manda y se pregunta.
+    // Usa `this.taintOf(sessionId)` (no `tainted`, que es null para no-risky) para
+    // garantizar que PA_APROBAR_SIEMPRE nunca auto-aprueba en una sesión contaminada.
     if (
       this.#autoApproveReads &&
       !forced &&
       !tainted &&
+      !this.taintOf(sessionId) &&
       askRule.id === 'ask-shell' &&
       isReadOnlyShell(argString(call.args, 'command'))
     ) {
@@ -3125,7 +3128,7 @@ const SHELL_READ_COMMANDS = new Set(
 /** Subórdenes que solo leen o que son el mantenimiento normal de Asistenta. */
 const SHELL_READ_SUBCOMMANDS: Record<string, RegExp> = {
   git: /^git\s+(status|log|diff|show|rev-parse|describe|remote\s+-v|branch(\s+(-a|-r|-v|-vv|--show-current|--list))*\s*$|fetch|pull(\s+--ff-only)?\s*$|tag\s*$|stash\s+list|ls-files|blame)\b/i,
-  npm: /^npm\s+(-v|--version|ls|list|outdated|view|run\s+(build|typecheck|lint|lint:check|test)\b)/i,
+  npm: /^npm\s+(-v|--version|ls|list|outdated|view\s+[^\s-]+|run\s+(build|typecheck|lint|lint:check|test))\s*$/i,
   node: /^node\s+(-v|--version)\s*$/i,
   python: /^python3?\s+(-v|--version|-V)\s*$/i,
   pa: /^pa\s+(doctor|status|estado|version|--version|help|--help|logs?|diagnose|diagnostico)\b/i,
@@ -3151,8 +3154,10 @@ export function isReadOnlyShell(command: string): boolean {
     .trim();
   if (!cmd || cmd.length > 400) return false;
   if (isRiskyShell(cmd) || CREDENTIAL_PATH.test(cmd)) return false;
-  // Escribir a fichero, sustituir órdenes o leer secretos del entorno no es mirar.
-  if (/[<>]|`|\$\(|\$env:|%[A-Za-z_]+%|\bvault\b|approvals\.db|secret/i.test(cmd)) {
+  // Escribir a fichero, sustituir órdenes, bloques PowerShell/subexpresiones/.NET o leer secretos no es mirar.
+  if (
+    /[<>`{}()]|::|\$\(|\$env:|%[A-Za-z_]+%|\bvault\b|approvals\.db|panel-token|secret/i.test(cmd)
+  ) {
     return false;
   }
   if (
@@ -3594,7 +3599,7 @@ const PAYMENT_WORD =
  * so reading it through `shell` must ask exactly like reading `id_rsa` does.
  */
 const CREDENTIAL_PATH =
-  /(\.ssh[\\/]|id_rsa|id_ed25519|\.aws[\\/]|credentials(\.json)?|\.netrc|\.npmrc|\.env\b|\.git-credentials|\.gnupg|Kerberos|ticket\.pfx|\.pfx\b|\.p12\b|wallet\.dat|vault\.enc|agent\.db|Login Data|\.kdbx\b|secrets\.json|PA_SECRETS_FILE|NTUSER\.DAT|\bSAM\b)/i;
+  /(\.ssh[\\/]|id_rsa|id_ed25519|\.aws[\\/]|credentials(\.json)?|\.netrc|\.npmrc|\.env\b|\.git-credentials|\.gnupg|Kerberos|ticket\.pfx|\.pfx\b|\.p12\b|wallet\.dat|vault\.enc|panel-token|agent\.db|Login Data|\.kdbx\b|secrets\.json|PA_SECRETS_FILE|NTUSER\.DAT|\bSAM\b)/i;
 
 /**
  * Lexical path normalization for comparisons: lowercase, single separator kind,

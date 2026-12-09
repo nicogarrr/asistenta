@@ -70,64 +70,24 @@ const MemoryParams = lazySchema(() =>
       Type.Literal('curated'),
       Type.Literal('save_curated'),
     ]),
-    text: Type.Optional(
-      Type.String({
-        description:
-          'For remember: one durable fact, in the third person, as a single sentence. ' +
-          'For save_profile: one durable fact about the user. ' +
-          'For suggest_nudge: the user message to analyse. ' +
-          'Not instructions to yourself and not secrets — credentials are refused.',
-      }),
-    ),
+    text: Type.Optional(Type.String({ description: 'Fact or curated text (never secrets).' })),
     query: Type.Optional(
-      Type.String({
-        description:
-          'For recall: what you want to remember. For history: words to look for in ' +
-          'past conversations of this chat. For forget_profile: the text to remove from the profile. ' +
-          'For enlaces: the note to follow (a tema like "salud", a note name, alias or path); ' +
-          'empty lists the most linked notes.',
-      }),
+      Type.String({ description: 'Search text (recall/history/forget_profile/enlaces).' }),
     ),
-    id: Type.Optional(
-      Type.String({
-        description: 'For forget/get/update: the entry id from the context index, recall or list.',
-      }),
-    ),
+    id: Type.Optional(Type.String({ description: 'Entry id (forget/get/update).' })),
     include_superseded: Type.Optional(
-      Type.Boolean({
-        description:
-          'For list/recall without query: also show replaced entries, marked and ' +
-          'linked to their replacement. Default false: current facts only.',
-      }),
+      Type.Boolean({ description: 'Include replaced entries (default false).' }),
     ),
-    from: Type.Optional(
-      Type.String({ description: 'For timeline: first day, YYYY-MM-DD inclusive.' }),
-    ),
-    to: Type.Optional(
-      Type.String({ description: 'For timeline: last day, YYYY-MM-DD inclusive.' }),
-    ),
-    cursor: Type.Optional(
-      Type.String({
-        description:
-          'For timeline: continuation token from a truncated page ("YYYY-MM-DD:offset" or ' +
-          '"unknown:offset"), copied exactly from the page tail.',
-      }),
-    ),
+    from: Type.Optional(Type.String({ description: 'Timeline start YYYY-MM-DD.' })),
+    to: Type.Optional(Type.String({ description: 'Timeline end YYYY-MM-DD.' })),
+    cursor: Type.Optional(Type.String({ description: 'Timeline continuation cursor.' })),
     tags: Type.Optional(Type.Array(Type.String())),
     caduca: Type.Optional(
-      Type.String({
-        description:
-          'For remember/update: last day a TEMPORARY fact is true, YYYY-MM-DD (e.g. "is in ' +
-          'Seville this week" → that Sunday). After it the fact leaves the context index but ' +
-          'stays in list. Omit for permanent facts.',
-      }),
+      Type.String({ description: 'Expiry YYYY-MM-DD for temporary facts; omit if permanent.' }),
     ),
     tema: Type.Optional(
       Type.String({
-        description:
-          'For remember/update: topic file the fact goes to (memoria/notas/<tema>.md), e.g. ' +
-          'salud, trabajo, casa, coches, finanzas, gerarai, amazon, musica. Omit it and a local ' +
-          'keyword classifier picks one (general when nothing fits).',
+        description: 'Topic note (salud, trabajo, casa, finanzas…); auto if omitted.',
       }),
     ),
   }),
@@ -366,46 +326,11 @@ export function createMemoryTool(
     name: 'memory',
     label: 'Memory',
     description: [
-      'Durable notes that survive across days and across restarts.',
-      '',
-      'action=remember stores one fact ("the user prefers short answers in Spanish");',
-      'optional tema puts it in that topic file (salud, trabajo, casa, coches, finanzas…).',
-      'Use it for things that will still matter tomorrow: preferences, recurring',
-      'tasks, where things live, how the user likes things done. Do not use it as a',
-      'scratchpad for what is already in this conversation.',
-      'action=recall searches them; action=list shows the current entries for this chat;',
-      'action=get fetches one entry by its id (from the context index, recall or list);',
-      'action=timeline shows every saved note grouped by day (newest first). Dates are',
-      'registration dates: when the note was saved, not when the fact happened.',
-      'Replaced entries appear marked. from/to (YYYY-MM-DD) bound the range; a truncated',
-      'page ends with a cursor token that continues exactly where it stopped.',
-      'action=update replaces the fact with that id by the new text (the old one stays',
-      'in the file as history, marked as replaced). Use it when a fact changed.',
-      'action=forget deletes by id.',
-      'action=save_profile appends a durable fact about the user to their profile,',
-      'the part of memory that travels to every chat. action=profile shows it.',
-      'action=forget_profile removes every profile entry containing the query text.',
-      'action=suggest_nudge analyses a user message and says whether it revealed',
-      'something durable worth saving; ask the user before saving anything.',
-      'action=history searches what was SAID in earlier conversations of this chat',
-      '(user messages included), for "what did we decide last week?" questions.',
-      "In the owner's DM, recall and history also reach the owner's other chats",
-      '(up to 3 hits, marked "de otro chat"); anywhere else a chat only sees itself.',
-      'action=enlaces follows [[links]] between notes like Obsidian backlinks: with',
-      'query=<note or tema> it lists where that note links to and every note that links',
-      'to it (with the line), read fresh from the files, so notes the user edits or',
-      'writes in Obsidian count. Use it to find related topics before answering.',
-      '',
-      'Corrected entries are history, never current facts: hidden by default, and',
-      'include_superseded=true shows them marked and linked to their replacement.',
-      '',
-      'action=curated shows the curated memory (always in the prompt, hard cap ' +
-        `${CURATED_MAX_BYTES} bytes). action=save_curated REPLACES it with text (the whole file,` +
-        ' short, curated): only right after a memory consolidation or when the owner asks for it' +
-        ' ("memoria curada"/"memoria fija"); otherwise it is refused. Existing memory entries' +
-        ' are never touched.',
-      '',
-      'Credentials, keys and card numbers are refused, not stored.',
+      'Durable memory across sessions (never store credentials/keys/cards).',
+      'Actions: remember (save fact, optional tema/caduca), update (replace by id), recall (search), get/forget (by id), list, timeline (from/to/cursor), history (past chats), enlaces (follow [[links]] by query), save_profile/profile/forget_profile (cross-chat owner profile), suggest_nudge, curated/save_curated ' +
+        `(cap ${CURATED_MAX_BYTES}B, only on owner request or post-consolidation).`,
+      'Superseded entries are hidden unless include_superseded=true.',
+      "In the owner's DM, recall and history also reach the owner's other chats (up to 3 hits, marked 'de otro chat'); elsewhere a chat only sees itself.",
     ].join('\n'),
     parameters: MemoryParams(),
     executionMode: 'parallel',

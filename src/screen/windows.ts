@@ -150,17 +150,29 @@ export class WindowsScreen implements ScreenBackend {
   }> {
     const dir = this.#temp();
     const out = join(dir, `shot-${Date.now()}-${Math.random().toString(36).slice(2, 8)}.jpg`);
-    const { stdout } = await this.#physicalPs(captureScript(out, this.#maxEdge, opts.marks ?? []));
-    if (!existsSync(out)) {
-      throw new Error('screen capture produced no file (is there an interactive desktop session?)');
+    try {
+      const { stdout } = await this.#physicalPs(
+        captureScript(out, this.#maxEdge, opts.marks ?? []),
+      );
+      if (!existsSync(out)) {
+        throw new Error(
+          'screen capture produced no file (is there an interactive desktop session?)',
+        );
+      }
+      const jpeg = readFileSync(out);
+      const geometry = parseCaptureGeometry(stdout);
+      const actual = jpegGeometry(jpeg);
+      if (actual.width !== geometry.width || actual.height !== geometry.height) {
+        throw new Error('JPEG y geometría no coinciden; no se puede mapear el cursor.');
+      }
+      return { image: jpeg, mimeType: 'image/jpeg', ...geometry };
+    } finally {
+      try {
+        rmSync(out, { force: true });
+      } catch {
+        // mejor esfuerzo: dispose() limpia el directorio temporal completo al cerrar
+      }
     }
-    const jpeg = readFileSync(out);
-    const geometry = parseCaptureGeometry(stdout);
-    const actual = jpegGeometry(jpeg);
-    if (actual.width !== geometry.width || actual.height !== geometry.height) {
-      throw new Error('JPEG y geometría no coinciden; no se puede mapear el cursor.');
-    }
-    return { image: jpeg, mimeType: 'image/jpeg', ...geometry };
   }
 
   async screenSize(): Promise<{ width: number; height: number }> {

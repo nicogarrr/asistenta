@@ -236,7 +236,9 @@ async function persist(deps: ServiceToolDeps, s: AdoptedService): Promise<AgentT
   return null;
 }
 
-export function createServiceTool(deps: ServiceToolDeps): AgentTool<ReturnType<typeof Params>> {
+export function createServiceTool(deps: ServiceToolDeps): AgentTool<ReturnType<typeof Params>> & {
+  gateHint: (args: Record<string, unknown>) => Promise<string>;
+} {
   const run = deps.run ?? defaultRunner;
   const probe = deps.probePort ?? defaultProbe;
   const now = deps.now ?? (() => new Date().toISOString());
@@ -250,6 +252,21 @@ export function createServiceTool(deps: ServiceToolDeps): AgentTool<ReturnType<t
   };
 
   return {
+    gateHint: async (args) => {
+      if (args.action !== 'instalar' || typeof args.nombre !== 'string') return '';
+      const name = canonicalServiceName(args.nombre);
+      if (!name) return '';
+      const s = deps.services.read(name);
+      if (!s) return '';
+      const lines = [
+        `Servicio: ${s.name}`,
+        `Método: ${s.method}`,
+        s.method === 'docker' ? `Imagen: ${s.installRef}` : `Comando: ${s.installRef}`,
+      ];
+      if (s.port !== undefined) lines.push(`Puerto: ${s.port}`);
+      if (s.source) lines.push(`Fuente: ${s.source}`);
+      return lines.join('\n');
+    },
     name: 'servicio',
     label: 'Servicio adoptado',
     description: [

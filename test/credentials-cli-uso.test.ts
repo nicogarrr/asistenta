@@ -18,6 +18,7 @@ async function run(argv: string[], vault: VaultOps = memVault()) {
   const lines: string[] = [];
   const copied: string[] = [];
   const code = await cuentasCommand(argv, {
+    isTty: true,
     vault,
     out: (s) => lines.push(s),
     copy: async (s) => {

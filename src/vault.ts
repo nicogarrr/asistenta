@@ -15,12 +15,10 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { dirname, join } from 'node:path';
-import { promisify } from 'node:util';
+import { childEnv } from './child-env.js';
 import { uniqueTmpPath } from './fs-tmp.js';
 import { paths } from './paths.js';
 import { withPortableVaultLock } from './vault-file-lock.js';
-
-const execFileAsync = promisify(execFile);
 
 /**
  * Secret store: AES-256-GCM over a random 32-byte DEK, and the DEK itself is
@@ -147,28 +145,42 @@ function writePortableFile(file: string, map: Record<string, string>): void {
  * DPAPI via PowerShell. .NET's ProtectedData is the only dependency-free path to
  * user-scoped key protection from Node without a native addon, and it is what
  * protects the credential stores of every Windows-native app.
+ *
+ * The base64 payload travels on stdin (`[Console]::In.ReadToEnd()`), NEVER in
+ * `-Command` CLI arguments (which are visible in process listings / ETW / WMI).
  */
 async function dpapi(data: Buffer, protect: boolean): Promise<Buffer> {
   const mode = protect ? 'Protect' : 'Unprotect';
-  // Base64 in, base64 out: keeps binary safe across the process boundary.
-  const script = `
-$ErrorActionPreference = 'Stop'
-Add-Type -AssemblyName System.Security
-$b = [Convert]::FromBase64String('${data.toString('base64')}')
-$out = [System.Security.Cryptography.ProtectedData]::${mode}($b, $null, [System.Security.Cryptography.DataProtectionScope]::CurrentUser)
-[Convert]::ToBase64String($out)
-`;
-  const { stdout } = await execFileAsync(
-    'powershell.exe',
-    ['-NoProfile', '-NonInteractive', '-Command', script],
-    {
-      encoding: 'utf8',
-      maxBuffer: 4 * 1024 * 1024,
-      // A hung powershell (profile, locked DPAPI, GPO) must fail fast instead of
-      // hanging vault reads, daemon boot, and agent creation with no log at all.
-      timeout: 15_000,
-    },
-  );
+  // Base64 in via stdin, base64 out via stdout: keeps binary safe and off the command line.
+  const script = [
+    "$ErrorActionPreference = 'Stop'",
+    'Add-Type -AssemblyName System.Security',
+    '$raw = [Console]::In.ReadToEnd().Trim()',
+    '$b = [Convert]::FromBase64String($raw)',
+    `$out = [System.Security.Cryptography.ProtectedData]::${mode}($b, $null, [System.Security.Cryptography.DataProtectionScope]::CurrentUser)`,
+    '[Convert]::ToBase64String($out)',
+  ].join('\n');
+  const stdout = await new Promise<string>((resolve, reject) => {
+    const child = execFile(
+      'powershell.exe',
+      ['-NoProfile', '-NonInteractive', '-Command', script],
+      {
+        encoding: 'utf8',
+        maxBuffer: 4 * 1024 * 1024,
+        // A hung powershell (profile, locked DPAPI, GPO) must fail fast instead of
+        // hanging vault reads, daemon boot, and agent creation with no log at all.
+        timeout: 15_000,
+        windowsHide: true,
+        env: childEnv(),
+      },
+      (err, out) => {
+        if (err) reject(err);
+        else resolve(out);
+      },
+    );
+    child.stdin?.on('error', () => {});
+    child.stdin?.end(data.toString('base64'), 'utf8');
+  });
   return Buffer.from(stdout.trim(), 'base64');
 }
 
@@ -199,13 +211,17 @@ async function initVaultUnlocked(): Promise<void> {
   }
   if (vaultExists()) throw new Error(`vault already exists at ${paths.vault}`);
   const dek = randomBytes(32);
-  const wrapped = await dpapi(dek, true);
-  const payload: VaultFile = {
-    version: 1,
-    wrappedDek: wrapped.toString('base64'),
-    ciphertext: encrypt(JSON.stringify({}), dek),
-  };
-  writeVaultFile(payload);
+  try {
+    const wrapped = await dpapi(dek, true);
+    const payload: VaultFile = {
+      version: 1,
+      wrappedDek: wrapped.toString('base64'),
+      ciphertext: encrypt(JSON.stringify({}), dek),
+    };
+    writeVaultFile(payload);
+  } finally {
+    dek.fill(0);
+  }
 }
 
 function encrypt(plaintext: string, dek: Buffer): string {
@@ -280,6 +296,8 @@ async function loadMap(): Promise<Record<string, string>> {
   } catch {
     // The parser's own words could quote decrypted secrets: never pass them on.
     throw new Error(VAULT_DAMAGED);
+  } finally {
+    dek.fill(0);
   }
   for (const [k, v] of Object.entries(map)) cache.set(k, v);
   return map;
@@ -309,15 +327,19 @@ async function saveMap(
     return;
   }
   const dek = randomBytes(32);
-  const wrapped = await dpapi(dek, true);
-  // A fresh DEK per write keeps it forward-secure: overwriting a secret does not
-  // leave the old one recoverable from the wrapped blob.
-  const payload: VaultFile = {
-    version: 1,
-    wrappedDek: wrapped.toString('base64'),
-    ciphertext: encrypt(JSON.stringify(map), dek),
-  };
-  writeVaultFile(payload);
+  try {
+    const wrapped = await dpapi(dek, true);
+    // A fresh DEK per write keeps it forward-secure: overwriting a secret does not
+    // leave the old one recoverable from the wrapped blob.
+    const payload: VaultFile = {
+      version: 1,
+      wrappedDek: wrapped.toString('base64'),
+      ciphertext: encrypt(JSON.stringify(map), dek),
+    };
+    writeVaultFile(payload);
+  } finally {
+    dek.fill(0);
+  }
 }
 
 export async function unlock(): Promise<void> {

@@ -45,7 +45,18 @@ const BEFORE = {
     'cargar_herramienta',
     'datos_es',
   ],
-  deferred: ['browser', 'delegate', 'media'],
+  // Núcleo siempre cargado (no diferido): read, list, fetch, done, preguntar, memory, reminder, cargar_herramienta (+ web).
+  // Todo lo demás se carga bajo demanda para recortar ~85 % los tokens de schemas sin romper caché multi-turno.
+  coreEager: [
+    'read',
+    'list',
+    'fetch',
+    'done',
+    'preguntar',
+    'memory',
+    'reminder',
+    'cargar_herramienta',
+  ],
 };
 
 describe('catálogo de capacidades (P1)', () => {
@@ -70,13 +81,18 @@ describe('catálogo de capacidades (P1)', () => {
     expect(THREAD_ALLOW_TOOLS).toContain(LOADER_TOOL_NAME);
   });
 
-  it('DEFERRED_DEFAULTS conserva claves, orden de carga y patrones', () => {
-    expect(Object.keys(DEFERRED_DEFAULTS)).toEqual(BEFORE.deferred);
-    expect(Object.keys(deferredSpecs())).toEqual(BEFORE.deferred);
+  it('DEFERRED_DEFAULTS difiere todas las herramientas de dominio y mantiene patrones clave', () => {
+    const eager = CAPABILITIES.filter((c) => !c.deferred).map((c) => c.name);
+    expect(eager).toEqual(BEFORE.coreEager);
+    expect(Object.keys(DEFERRED_DEFAULTS)).toEqual(Object.keys(deferredSpecs()));
+    expect(Object.keys(DEFERRED_DEFAULTS).length).toBeGreaterThanOrEqual(50);
     expect(DEFERRED_DEFAULTS.browser?.pattern.test('mira en booking.com')).toBe(true);
     expect(DEFERRED_DEFAULTS.media?.pattern.test('mándame una nota de voz')).toBe(true);
     expect(DEFERRED_DEFAULTS.delegate?.pattern.test('hazlo en paralelo')).toBe(true);
     expect(DEFERRED_DEFAULTS.browser?.pattern.test('¿qué tengo hoy?')).toBe(false);
+    expect(DEFERRED_DEFAULTS.tv?.pattern.test('pon la tele y sube el volumen')).toBe(true);
+    expect(DEFERRED_DEFAULTS.correo?.pattern.test('revisa mis correos de hoy')).toBe(true);
+    expect(DEFERRED_DEFAULTS.computer?.pattern.test('hola, qué tal')).toBe(false);
   });
 
   it('ninguna herramienta que mueve la máquina es libre en los hilos', () => {

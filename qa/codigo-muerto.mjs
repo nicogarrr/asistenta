@@ -13,7 +13,7 @@ import ts from 'typescript';
 process.chdir(join(dirname(fileURLToPath(import.meta.url)), '..'));
 const walk = (d) =>
   readdirSync(d).flatMap((n) => {
-    const p = join(d, n);
+    const p = join(d, n).split('\\').join('/');
     return statSync(p).isDirectory()
       ? walk(p)
       : p.endsWith('.ts') && !p.endsWith('.d.ts')

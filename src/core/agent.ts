@@ -3,6 +3,7 @@ import type { AssistantMessage, Model, MutableModels } from '@earendil-works/pi-
 import { appendCallAudit, hashArgs } from '../audit/calls.js';
 import { takePageAfterFailedCall } from '../browser/page-after-call.js';
 import type { Config } from '../config.js';
+import { splitContextNote } from '../daemon/context-note.js';
 import { localDay } from '../datecontext.js';
 import { envSwitchOn } from '../env-flags.js';
 import { log, redact } from '../log.js';
@@ -51,6 +52,7 @@ import {
   startReplay,
 } from './rutas-replay.js';
 import { ToolLoadout } from './toolset.js';
+import { recordUsage } from './usage.js';
 
 /**
  * Owns one Agent instance with the permission gate wired into it.
@@ -88,6 +90,8 @@ export interface AgentRunResult {
    * core/rutas.ts). Solo en memoria; nunca se registra.
    */
   trail?: TrailCall[];
+  /** Modelo real que completó el turno (principal, rápido o respaldo) para atribución de /uso. */
+  usedModel?: string;
   /** Si el turno repitió una ruta aprendida: cuál y cómo fue. */
   route?: { id: string; status: 'ok' | 'mismatch' | 'running'; steps: number; reason?: string };
 }
@@ -468,11 +472,73 @@ export function truncateOldImages(messages: AgentMessage[], keep = 3): AgentMess
  * one-line confirmations) are never touched, and the message itself stays in place so the
  * call/result pairing is intact. Like truncateOldImages, it only rewrites the request copy.
  */
+/**
+ * Separa la nota de contexto en parte estable (se queda en el mensaje `system` inicial
+ * para que `messages[0]` + `tools` + historial previo acierten la caché KV del proveedor
+ * bit a bit) y parte volátil (`Ahora: HH:MM`, tareas abiertas, episodios/apuntes del turno),
+ * que se añade al final del último mensaje de usuario solo en la copia de la petición.
+ *
+ * Nunca muta `agent.state.messages`: el historial persistido queda limpio y sin marcas
+ * caducadas de turnos anteriores.
+ */
+export function optimizeContextForPromptCache(
+  messages: AgentMessage[],
+  isContextNote: (m: AgentMessage) => boolean,
+): AgentMessage[] {
+  let lastNoteIdx = -1;
+  for (let i = messages.length - 1; i >= 0; i--) {
+    const m = messages[i];
+    if (m && isContextNote(m)) {
+      lastNoteIdx = i;
+      break;
+    }
+  }
+  if (lastNoteIdx < 0) return messages;
+  const noteMsg = messages[lastNoteIdx] as { role?: unknown; content?: unknown };
+  if (typeof noteMsg.content !== 'string') return messages;
+  const { stable, dynamic } = splitContextNote(noteMsg.content);
+  if (!dynamic) return messages;
+  let lastUserIdx = -1;
+  for (let i = messages.length - 1; i >= 0; i--) {
+    const m = messages[i] as { role?: unknown } | undefined;
+    if (m?.role === 'user') {
+      lastUserIdx = i;
+      break;
+    }
+  }
+  if (lastUserIdx < 0) return messages;
+  const suffix = `\n\n<turn_context>\n${dynamic}\n</turn_context>`;
+  const out: AgentMessage[] = [];
+  for (let i = 0; i < messages.length; i++) {
+    const m = messages[i] as AgentMessage;
+    if (i === lastNoteIdx) {
+      if (stable) out.push({ ...(m as object), content: stable } as AgentMessage);
+      continue;
+    }
+    if (i === lastUserIdx) {
+      const content = (m as { content?: unknown }).content;
+      if (typeof content === 'string') {
+        out.push({ ...(m as object), content: `${content}${suffix}` } as AgentMessage);
+      } else if (Array.isArray(content)) {
+        out.push({
+          ...(m as object),
+          content: [...content, { type: 'text', text: suffix.trimStart() }],
+        } as AgentMessage);
+      } else {
+        out.push(m);
+      }
+      continue;
+    }
+    out.push(m);
+  }
+  return out;
+}
+
 export function pruneOldToolResults(
   messages: AgentMessage[],
-  keepRecent = 6,
-  minChars = 2000,
-  headChars = 300,
+  keepRecent = 4,
+  minChars = 1200,
+  headChars = 260,
 ): AgentMessage[] {
   let seen = 0;
   const out: AgentMessage[] = [];
@@ -526,7 +592,7 @@ export function resolveIterationBudget(
  * tool without one (or one whose caps add up, like a 50-message mail listing) from
  * putting an unbounded blob in every later call. About 6k tokens.
  */
-export const MAX_TOOL_RESULT_CHARS = 24_000;
+export const MAX_TOOL_RESULT_CHARS = 16_000;
 
 const MAX_TRACKED_STEPS = 200;
 
@@ -955,7 +1021,11 @@ export class PersonalAgent {
       transformContext: async (messages) =>
         truncateOldImages(
           pruneOldToolResults(
-            collapseRouteMessages(messages, replayOf()?.template, replayOf()?.status === 'running'),
+            collapseRouteMessages(
+              optimizeContextForPromptCache(messages, (m) => personal.#contextNotes.has(m)),
+              replayOf()?.template,
+              replayOf()?.status === 'running',
+            ),
           ),
           IMAGES_SENT,
         ),
@@ -1113,6 +1183,16 @@ export class PersonalAgent {
           ]),
         },
       );
+      if (reply.usage) {
+        recordUsage({
+          sessionId,
+          model: reply.model || modelFor(`pa-${sessionId}`).id,
+          inputTokens: reply.usage.input ?? 0,
+          outputTokens: reply.usage.output ?? 0,
+          cacheReadTokens: reply.usage.cacheRead ?? 0,
+          kind: 'summary',
+        });
+      }
       return reply.content
         .map((b) => (b.type === 'text' ? b.text : ''))
         .join('')
@@ -1157,6 +1237,16 @@ export class PersonalAgent {
             ]),
           },
         );
+        if (reply.usage) {
+          recordUsage({
+            sessionId,
+            model: reply.model || modelFor(`pa-${sessionId}`).id,
+            inputTokens: reply.usage.input ?? 0,
+            outputTokens: reply.usage.output ?? 0,
+            cacheReadTokens: reply.usage.cacheRead ?? 0,
+            kind: 'extraction',
+          });
+        }
         const raw = reply.content.map((b) => (b.type === 'text' ? b.text : '')).join('');
         return parseExtractedFacts(raw);
       };
@@ -1277,27 +1367,48 @@ export class PersonalAgent {
     return compactionFor(env, this.#agent.state.model?.contextWindow);
   }
 
-  async #compact(): Promise<void> {
+  async #compact(opts: { force?: boolean } = {}): Promise<boolean> {
+    const force = opts.force === true;
     const raw = compactTokensFromEnv(process.env.PA_COMPACT_TOKENS);
-    if (!this.#summarize || !Number.isFinite(raw) || raw <= 0) return;
-    const trigger = this.compaction.triggerTokens;
-    if (this.#summaryCooldown > 0) {
+    if (!this.#summarize) return false;
+    if (!force && (!Number.isFinite(raw) || raw <= 0)) return false;
+    if (!force && this.#summaryCooldown > 0) {
       this.#summaryCooldown--;
-      return;
+      return false;
     }
+    // Incluye el overhead real de systemPrompt + schemas de herramientas al decidir si
+    // compactar: antes `estimateAll` solo contaba `messages`, provocando desbordamientos
+    // en modelos con ventana pequeña (32k-128k).
+    const est = this.contextEstimate();
+    const overhead = est.system + est.tools;
+    const baseOpts = this.compaction;
+    const effectiveOpts = force
+      ? {
+          triggerTokens: 1,
+          keepRecentTokens: Math.min(
+            8_000,
+            Math.max(2_000, Math.floor(baseOpts.keepRecentTokens / 2)),
+          ),
+        }
+      : {
+          triggerTokens: Math.max(4_000, baseOpts.triggerTokens - overhead),
+          keepRecentTokens: baseOpts.keepRecentTokens,
+        };
     this.#summaryAbort = new AbortController();
     try {
       const r = await compactHistory(
         this.#agent.state.messages,
         this.#summarize,
-        this.compaction,
+        effectiveOpts,
         this.#extractFacts,
       );
-      if (!r.compacted && r.before > trigger) this.#summaryCooldown = SUMMARY_COOLDOWN_TURNS;
+      if (!r.compacted && r.before > effectiveOpts.triggerTokens)
+        this.#summaryCooldown = SUMMARY_COOLDOWN_TURNS;
       if (r.compacted) {
         this.#agent.state.messages = r.messages;
         this.#compactions++;
-        log.info('history summarised', { before: r.before, after: r.after });
+        this.#summaryCooldown = 0;
+        log.info('history summarised', { before: r.before, after: r.after, force });
         if (r.factsFailed) {
           log.warn('fact extraction failed; compaction proceeded without it');
         }
@@ -1305,11 +1416,14 @@ export class PersonalAgent {
           const written = this.#factMemory.write(r.facts);
           log.info('compaction facts stored', { extracted: r.facts.length, written });
         }
+        return true;
       }
+      return false;
     } catch (err) {
       // A /stop during the summary is the user's choice, not a failing model.
       if (!this.#summaryAbort.signal.aborted) this.#summaryCooldown = SUMMARY_COOLDOWN_TURNS;
       log.warn('history summary failed; keeping the full transcript', { err: String(err) });
+      return false;
     }
   }
   /**
@@ -1505,8 +1619,14 @@ export class PersonalAgent {
       }
       const fastId = this.#config.fastModel?.trim() ?? '';
       if (!onBrake && fastId && fastId !== this.#config.model && this.#modelChoice === undefined) {
-        const route = fastRouteFor(prompt);
-        const fast = route.fast ? this.#modelById?.(fastId, `pa-${this.#sessionId}`) : undefined;
+        const hasImages = Boolean(images?.length);
+        const route = fastRouteFor(prompt, { hasImages });
+        const candidate = route.fast
+          ? this.#modelById?.(fastId, `pa-${this.#sessionId}`)
+          : undefined;
+        // Nunca enviar imágenes a un modelo rápido sin soporte de visión.
+        const fast =
+          candidate && (!hasImages || candidate.input?.includes('image')) ? candidate : undefined;
         if (fast) {
           this.#agent.state.model = fast;
           onFast = true;
@@ -1639,7 +1759,8 @@ export class PersonalAgent {
           // Rewind before compacting so the summary never sees the dead attempt,
           // and the retry does not add a second copy of the prompt.
           const next = retryInput();
-          await this.#compact();
+          const compacted = await this.#compact({ force: true });
+          if (!compacted) break;
           attemptStart = this.#agent.state.messages.length;
           result = await this.#attempt(next.text, next.images, hooks, shared);
           continue;
@@ -1647,7 +1768,7 @@ export class PersonalAgent {
         break;
       }
 
-      return { ...result, attempts: attempt + 1 };
+      return { ...result, attempts: attempt + 1, usedModel: this.#agent.state.model?.id };
     } finally {
       if (fellBack || restorePrimary) this.#agent.state.model = primaryModel;
       // Un /steer que llegó tras el último paso no debe aplicarse al turno siguiente.
@@ -1719,13 +1840,14 @@ export class PersonalAgent {
             'describe qué ves en pantalla y pide ayuda o prueba otra estrategia.';
           log.warn('stuck loop detected, aborting', { kind: loop, toolCalls: shared.toolCalls });
           this.#agent.abort();
-        } else if (shared.toolCalls >= this.#runToolCallCeiling) {
-          guardReason =
-            `Te detuve porque superaste el presupuesto de ${this.#runToolCallCeiling} acciones ` +
-            'sin terminar. Resume lo conseguido hasta ahora y qué falta.';
-          log.warn('tool budget exhausted, aborting', { toolCalls: shared.toolCalls });
-          this.#agent.abort();
         }
+      }
+      if (!guardReason && shared.toolCalls >= this.#runToolCallCeiling) {
+        guardReason =
+          `Te detuve porque superaste el presupuesto de ${this.#runToolCallCeiling} acciones ` +
+          'sin terminar. Resume lo conseguido hasta ahora y qué falta.';
+        log.warn('tool budget exhausted, aborting', { toolCalls: shared.toolCalls });
+        this.#agent.abort();
       }
     };
     this.#stepGuard = (tool, args) => {

@@ -95,6 +95,24 @@ export interface AimServer {
   close(): Promise<void>;
 }
 
+export const AIM_PAGE_CSP = [
+  "default-src 'none'",
+  "script-src 'unsafe-inline'",
+  "style-src 'unsafe-inline'",
+  "connect-src 'self' wss:",
+  "base-uri 'none'",
+  "form-action 'none'",
+  "frame-ancestors 'none'",
+].join('; ');
+
+function safeParseUrl(raw: string | undefined): URL | null {
+  try {
+    return new URL(raw ?? '/', 'https://x');
+  } catch {
+    return null;
+  }
+}
+
 function tokenOk(given: string | null, token: string): boolean {
   if (!given) return false;
   const a = Buffer.from(given);
@@ -103,7 +121,7 @@ function tokenOk(given: string | null, token: string): boolean {
 }
 
 export async function startAimServer(opts: AimServerOptions): Promise<AimServer> {
-  const token = opts.token ?? randomBytes(6).toString('hex');
+  const token = opts.token ?? randomBytes(24).toString('hex');
   const log = opts.log ?? (() => {});
   const { cert, key } = makeSelfSignedCert(opts.ips);
   const engine = new AimEngine(opts.sink);
@@ -138,7 +156,8 @@ export async function startAimServer(opts: AimServerOptions): Promise<AimServer>
       rec = undefined;
     }
     if (rec && rec.n >= AIM_MAX_FAILURES) return false;
-    const url = new URL(req.url ?? '/', 'https://x');
+    const url = safeParseUrl(req.url);
+    if (!url) return false;
     const ok = tokenOk(url.searchParams.get('t'), token);
     if (!ok) {
       if (!rec && failures.size >= maxIps) makeRoom(t);
@@ -157,8 +176,8 @@ export async function startAimServer(opts: AimServerOptions): Promise<AimServer>
   };
 
   const server = createServer({ cert, key }, (req, res) => {
-    const url = new URL(req.url ?? '/', 'https://x');
-    if (url.pathname !== '/' || !check(req)) {
+    const url = safeParseUrl(req.url);
+    if (!url || url.pathname !== '/' || !check(req)) {
       res.writeHead(403, { 'content-type': 'text/plain; charset=utf-8' });
       res.end('No');
       return;
@@ -167,14 +186,17 @@ export async function startAimServer(opts: AimServerOptions): Promise<AimServer>
       'content-type': 'text/html; charset=utf-8',
       'cache-control': 'no-store',
       'referrer-policy': 'no-referrer',
+      'content-security-policy': AIM_PAGE_CSP,
+      'x-content-type-options': 'nosniff',
+      'x-frame-options': 'DENY',
     });
     res.end(aimPage());
   });
 
   const wss = new WebSocketServer({ noServer: true, maxPayload: AIM_MSG_MAX });
   server.on('upgrade', (req, socket, head) => {
-    const url = new URL(req.url ?? '/', 'https://x');
-    if (url.pathname !== '/ws' || !check(req) || active) {
+    const url = safeParseUrl(req.url);
+    if (!url || url.pathname !== '/ws' || !check(req) || active) {
       socket.write('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n');
       socket.destroy();
       return;
