@@ -14,6 +14,12 @@ import { withTimeout } from '../utils.js';
 import { AD_ARGS, type AdSkipResult, type MediaState } from './ads.js';
 import { type ChooseResult, chooseSuggestion } from './autocomplete.js';
 import { type CdpDeps, ensureChromeDebugPort } from './chrome-cdp.js';
+import {
+  type GuardProxy,
+  guardProxyEnabled,
+  type ProxyResolver,
+  startGuardProxy,
+} from './guard-proxy.js';
 import { callPageAdClick, callPageMediaState, callPageScan, installPageScan } from './inpage.js';
 import { type OpencodeDeps, opencodeEndpoint } from './opencode.js';
 import {
@@ -204,6 +210,8 @@ export type BrowserBackend = 'playwright' | 'opencode';
 
 export interface BrowserServiceOptions {
   policy: BrowserPolicy;
+  /** Pruebas: resolvedor del proxy guardian (por defecto, el DNS del sistema). */
+  guardProxyResolve?: ProxyResolver;
   /** Default 'chromium', so a bare service behaves as before; the daemon passes config. */
   channel?: BrowserChannel;
   /** Per-call ceiling for navigation and for evaluated code. */
@@ -1101,6 +1109,8 @@ export function formatCompactSnapshot(
 
 export class BrowserService {
   readonly #sessions = new Map<string, Session>();
+  /** Proxy guardian (DNS rebinding): uno por servicio, perezoso, loopback y puerto efimero. */
+  #guardProxy: Promise<GuardProxy> | null = null;
   /** Launches in flight, so concurrent callers for one scope share a single browser. */
   readonly #opening = new Map<string, Promise<Session>>();
   readonly #options: Required<
@@ -1127,6 +1137,7 @@ export class BrowserService {
       timeoutMs: options.timeoutMs ?? 45_000,
       headless: options.headless ?? true,
       profilesDir: options.profilesDir ?? paths.browser,
+      guardProxyResolve: options.guardProxyResolve,
       sharedProfileKey: options.sharedProfileKey,
       cdpPort: options.cdpPort,
       cdpDeps: options.cdpDeps,
@@ -1280,6 +1291,13 @@ export class BrowserService {
       // Ceiling on the launch itself. Page timeouts are set separately below because
       // launchPersistentContext has no navigation-timeout option.
       timeout: this.#options.timeoutMs,
+      // Todo el trafico del navegador pasa por el proxy guardian: el nombre se resuelve una
+      // sola vez, en Node, y solo se conecta a IP publicas (DNS rebinding). Se exenta con
+      // allowPrivateHosts (sandbox QA) y con PA_BROWSER_GUARD_PROXY=0. OJO: un Chrome del
+      // dueño al que nos conectamos por CDP no se lanza aqui y no pasa por el proxy.
+      ...(!this.#options.policy.allowPrivateHosts && guardProxyEnabled()
+        ? { proxy: { server: (await this.#startGuardProxy()).url } }
+        : {}),
     };
     const { context, channel, release, notice } = await this.#launch(
       scope,
@@ -1688,7 +1706,7 @@ export class BrowserService {
     // Cualquier respuesta (subrecurso, redireccion) que llegue de una IP local o privada
     // envenena el host: las siguientes peticiones a ese nombre se abortan en la ruta.
     session.context.on('response', (response) => {
-      if (this.#options.policy.allowPrivateHosts) return;
+      if (this.#options.policy.allowPrivateHosts || this.#guardProxy) return;
       const host = hostOf(response.url());
       if (!host) return;
       void response
@@ -1857,7 +1875,8 @@ export class BrowserService {
     // DNS rebinding: la guarda de arriba resolvio el nombre en Node, pero Chromium lo
     // resuelve por su cuenta al conectar. La IP a la que de verdad se conecto manda: si
     // es local o privada, se descarta la pagina y no se devuelve nada de ella.
-    if (!this.#options.policy.allowPrivateHosts) {
+    // (Con el proxy guardian la IP remota que ve Chromium es la del proxy: no sirve.)
+    if (!this.#options.policy.allowPrivateHosts && !this.#guardProxy) {
       const peer = await response?.serverAddr().catch(() => null);
       if (peer && !isPublicIp(peer.ipAddress)) {
         await this.close(scope);
@@ -2735,10 +2754,24 @@ export class BrowserService {
   }
 
   /** Close everything, so no Chromium outlives the daemon and holds its profile lock. */
+  #startGuardProxy(): Promise<GuardProxy> {
+    this.#guardProxy ??= startGuardProxy({ resolve: this.#options.guardProxyResolve });
+    return this.#guardProxy;
+  }
+
   async closeAll(strict = false): Promise<void> {
-    await Promise.all([...this.#sessions.keys()].map((scope) => this.close(scope, strict)));
-    if (this.#reaper) clearInterval(this.#reaper);
-    this.#reaper = null;
+    try {
+      await Promise.all([...this.#sessions.keys()].map((scope) => this.close(scope, strict)));
+    } finally {
+      // El proxy se cierra aunque falle el cierre estricto de una sesion.
+      if (this.#guardProxy) {
+        const proxy = this.#guardProxy;
+        this.#guardProxy = null;
+        await (await proxy.catch(() => null))?.close().catch(() => undefined);
+      }
+      if (this.#reaper) clearInterval(this.#reaper);
+      this.#reaper = null;
+    }
   }
 
   /** Domains approved for a chat, for the turn summary and for tests. */
