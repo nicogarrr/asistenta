@@ -28,6 +28,6 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - run: scripts/tv/test-tv-token-patch-mock.sh
       - run: scripts/tv/test-tv-rollback-mock.sh
