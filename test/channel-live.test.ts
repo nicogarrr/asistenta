@@ -7,11 +7,14 @@ class Fake implements ChannelAdapter {
   stopped = 0;
   handlers: ChannelHandlers | null = null;
   sent: Outbound[] = [];
-  constructor(
-    readonly name: string,
-    readonly account: string,
-    private failStart = false,
-  ) {}
+  readonly name: string;
+  readonly account: string;
+  private failStart: boolean;
+  constructor(name: string, account: string, failStart = false) {
+    this.name = name;
+    this.account = account;
+    this.failStart = failStart;
+  }
   async start(h: ChannelHandlers): Promise<void> {
     this.started++;
     if (this.failStart) throw new Error('sin red');
@@ -31,7 +34,10 @@ class Fake implements ChannelAdapter {
 
 const inbound = { text: 'hola' } as unknown as Inbound;
 function handlers(got: Inbound[] = []): ChannelHandlers {
-  return { onMessage: (m) => void got.push(m), onPollingLost: () => {} } as ChannelHandlers;
+  return {
+    onMessage: (m: Inbound) => void got.push(m),
+    onPollingLost: () => {},
+  } as unknown as ChannelHandlers;
 }
 
 describe('canal nuevo sin reiniciar', () => {

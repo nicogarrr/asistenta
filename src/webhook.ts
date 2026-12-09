@@ -32,7 +32,7 @@ export interface WebhookConfig {
    * X-Webhook-Timestamp y X-Webhook-Signature-V2. Idea de Hermes Agent 1.0
    * (NousResearch/hermes-agent, MIT, © 2025 Nous Research); implementación propia.
    */
-  signed: boolean;
+  signed?: boolean;
 }
 
 /** null = apagado; { error } = mal configurado (no arranca). */
