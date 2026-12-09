@@ -27,8 +27,8 @@
     "dev": "tsx src/cli.ts"
   },
   "dependencies": {
-    "@earendil-works/pi-agent-core": "0.99.2",
-    "@earendil-works/pi-ai": "0.99.2",
+    "@earendil-works/pi-agent-core": "1.8.0",
+    "@earendil-works/pi-ai": "1.8.0",
     "@huggingface/transformers": "4.3.0",
     "@mozilla/readability": "0.6.0",
     "croner": "10.0.1",
