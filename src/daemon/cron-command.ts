@@ -30,7 +30,7 @@ import {
   parseDeliveryArgs,
   type RoutineDeliveryStore,
 } from '../routine-delivery.js';
-import { formatHistory, type RoutineHistory } from '../routine-history.js';
+import { formatHistory, formatRun, type RoutineHistory } from '../routine-history.js';
 import { type RoutineRunner, validateSchedule } from '../routines.js';
 import { foldAccents, sliceSafe } from '../text.js';
 import { isReminder } from '../tools/reminder.js';
@@ -281,10 +281,49 @@ function goalRoutineCronRefusal(name: string, verb: 'borrar' | 'pausar' | 'reanu
  */
 export const BORRAR_SUB = /^(?:del|rm|borra|borrar|quita|quitar|elimina|eliminar)$/;
 
+/** Resultados que enseña «/cron bandeja»: por defecto y como máximo. */
+const BANDEJA_DEFAULT = 8;
+const BANDEJA_MAX = 20;
+
 export function runCronCommand(deps: CronCommandDeps, args: string): string {
   const [subRaw, ...restParts] = args.trim().split(/\s+/).filter(Boolean);
   const sub = (subRaw ?? '').toLowerCase();
   const rest = restParts.join(' ');
+
+  // «/cron bandeja»: lo último que dejaron todas las rutinas del chat, junto.
+  if (/^(?:bandeja|resultados|inbox)$/.test(sub)) {
+    if (!deps.history) return 'Ahora mismo no tengo el historial de las rutinas.';
+    const history = deps.history;
+    const names = routineNames(deps);
+    if (!names.length) return 'No tienes rutinas programadas.';
+    const asked = Number.parseInt(rest.trim(), 10);
+    const limit = Number.isFinite(asked)
+      ? Math.min(Math.max(asked, 1), BANDEJA_MAX)
+      : BANDEJA_DEFAULT;
+    const rows = names
+      .flatMap((name) => {
+        const routine =
+          deps.store.getRoutine(deps.threadKey, name) ??
+          deps.store.getRoutine(`${deps.chatKey}#main`, name);
+        return routine
+          ? history.list(routine.scope, routine.name).map((run) => ({ name, run }))
+          : [];
+      })
+      .sort((a, b) => b.run.at - a.run.at)
+      .slice(0, limit);
+    if (!rows.length) return 'Todavía no hay resultados de tus rutinas.';
+    const fallos = rows.filter((r) => !r.run.ok).length;
+    const sinEntregar = rows.filter((r) => r.run.entrega === 'pendiente').length;
+    const extra = [
+      fallos ? `${fallos} con fallo` : '',
+      sinEntregar ? `${sinEntregar} sin entregar` : '',
+    ].filter(Boolean);
+    return [
+      `Resultados recientes de tus rutinas (${rows.length}${extra.length ? `, ${extra.join(', ')}` : ''}):`,
+      ...rows.map((r) => `${r.name}: ${formatRun(r.run)}`),
+      'Responde aquí a cualquiera y sigo con ello. Una sola: «/cron historial <rutina>».',
+    ].join('\n');
+  }
 
   // «/cron historial resumen»: las últimas ejecuciones, si fallaron y su salida.
   if (/^(?:historial|historia|ejecuciones|log)$/.test(sub)) {
@@ -668,7 +707,9 @@ export function runCronCommand(deps: CronCommandDeps, args: string): string {
           deps.history?.list(r.scope, r.name)[0]?.ok === false ? ' ❌ la última falló' : ''
         }`,
     ),
-    ...(deps.history ? ['Historial de una: «/cron historial <rutina>».'] : []),
+    ...(deps.history
+      ? ['Historial de una: «/cron historial <rutina>». Lo último de todas: «/cron bandeja».']
+      : []),
   ].join('\n');
 }
 
