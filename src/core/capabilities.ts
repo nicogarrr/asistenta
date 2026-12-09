@@ -243,6 +243,10 @@ export const CAPABILITIES: readonly Capability[] = [
     note: 'Home Assistant de la red de casa (solo con PA_HA_URL): mirar es lectura; encender o apagar pregunta siempre.',
   },
   {
+    name: 'datos_es',
+    note: 'datos públicos de España (reforma-digital.es, 21 servidores, sin clave): lectura por red a un host fijo; la respuesta es contenido de un tercero.',
+  },
+  {
     name: 'luz',
     note: 'precio de la luz por horas (Red Eléctrica, sin clave): lectura por red; el aviso nocturno es una rutina local.',
   },

@@ -789,6 +789,7 @@ import { createCasaTool } from './tools/casa.js';
 import { createCheckoutPage, createCheckoutTool } from './tools/checkout.js';
 import type { ActionGate } from './tools/computer.js';
 import { createConexionesLeerTool } from './tools/conexiones-leer.js';
+import { createDatosEsTool } from './tools/datos-es.js';
 import { createDecisionTool } from './tools/decision.js';
 import { createDeliveriesTool } from './tools/deliveries.js';
 import { createDivisasTool } from './tools/divisas.js';
@@ -3609,6 +3610,7 @@ async function serveCommand(control?: ControlStartup): Promise<number> {
             }),
           ]
         : []),
+      createDatosEsTool(),
       createLuzTool({ store, scopeOf: scope, sync: () => routineRunner.sync() }),
       createAccountsTool(),
       createTasksTool({ board: new TaskBoard(join(paths.state, 'tareas.json')), scopeOf: scope }),

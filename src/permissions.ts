@@ -1866,6 +1866,9 @@ export class Gate {
       }
       // «¿A qué hora pongo la lavadora?»: precio de la luz del servicio fijo de Red Eléctrica.
       // El aviso de cada noche guarda (o quita) una rutina local del dueño.
+      // Datos públicos de España: GET a un host fijo con catálogo cerrado, solo lectura.
+      case 'datos_es':
+        return 'lee';
       case 'luz':
         return argString(c.args, 'aviso') ? 'escribe-local' : 'lee';
       // «¿Ha salido algo en el BOE sobre X?»: solo la API fija del BOE. Encender o quitar
@@ -3385,6 +3388,7 @@ const BOUNDED_EFFECT_TOOLS = new Set([
   'latido',
   'vigilar_precio',
   'gasolineras',
+  'datos_es',
   'boe',
   'temas',
 ]);
@@ -3887,6 +3891,9 @@ export function externalReadSource(call: ToolCall): string | null {
       return argString(call.args, 'action') === 'buscar' ? 'apuntes' : null;
     case 'ocr':
       return 'documento escaneado';
+    // Respuesta de un tercero (reforma-digital.es): tras leerla, la sesión queda marcada.
+    case 'datos_es':
+      return 'datos públicos (reforma-digital.es)';
     // El correo es privado y lo escriben terceros: tras leerlo, la sesión queda marcada.
     case 'correo':
       return 'correo';

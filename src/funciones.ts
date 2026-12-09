@@ -336,6 +336,10 @@ export const TOOL_ABILITIES: Readonly<
     text: 'te aviso si falla el CI de tus repos de GitHub o hay PR, issues o comentarios',
   },
   trafico: { area: 'agenda', text: 'te digo si hay obras, cortes o accidentes en la carretera' },
+  datos_es: {
+    area: 'investigar',
+    text: 'consulto datos públicos de España: BOE, INE, Congreso, Catastro, licitaciones…',
+  },
   luz: { area: 'agenda', text: 'te digo las horas más baratas de la luz, hoy y mañana' },
   cuentas: {
     area: 'agenda',

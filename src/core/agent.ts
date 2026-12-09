@@ -195,6 +195,7 @@ const TOOL_PHRASES: Readonly<Record<string, string>> = {
   github_avisos: 'mirando tus avisos de GitHub',
   trafico: 'consultando el tráfico',
   luz: 'consultando el precio de la luz',
+  datos_es: 'consultando datos públicos',
   cuentas: 'mirando tus cuentas',
   correo_reglas: 'mirando tus reglas de correo',
   objetivo: 'mirando tu objetivo',
