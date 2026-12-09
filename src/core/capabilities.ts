@@ -248,6 +248,10 @@ export const CAPABILITIES: readonly Capability[] = [
     note: 'datos públicos de España (reforma-digital.es, 21 servidores, sin clave): lectura por red a un host fijo; la respuesta es contenido de un tercero.',
   },
   {
+    name: 'renfe_cli',
+    note: 'trenes de Renfe (renfe-cli opcional, o datos_es de reserva): buscar y estado son lectura; el aviso de un tren es una rutina local.',
+  },
+  {
     name: 'luz',
     note: 'precio de la luz por horas (Red Eléctrica, sin clave): lectura por red; el aviso nocturno es una rutina local.',
   },

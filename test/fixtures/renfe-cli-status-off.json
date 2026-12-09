@@ -1,0 +1,19 @@
+{
+  "train": "02070",
+  "on_map": false,
+  "delay_minutes": null,
+  "origin": null,
+  "destination": null,
+  "previous_station": null,
+  "next_station": null,
+  "overdue": null,
+  "reported_at": null,
+  "map_updated": "2026-12-09T02:10:20+01:00",
+  "notice": "Renfe's live map lists no trains right now (it is empty at night). Train 02070 isn't on Renfe's live map, which lists long- and medium-distance trains only while they run: it may not have left yet, may have arrived or been cancelled, or isn't one of those trains, and the map leaves out some trains even while they run. Its delay is unknown, not zero.",
+  "retries": [],
+  "requested_train": "02070",
+  "scheduled_departure": null,
+  "scheduled_arrival": null,
+  "schedule_match": null,
+  "number_segments": []
+}

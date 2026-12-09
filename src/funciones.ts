@@ -340,6 +340,10 @@ export const TOOL_ABILITIES: Readonly<
     area: 'investigar',
     text: 'consulto datos públicos de España: BOE, INE, Congreso, Catastro, licitaciones…',
   },
+  renfe_cli: {
+    area: 'agenda',
+    text: 'te digo horarios, precios y retrasos de trenes de Renfe y te aviso si se retrasa uno',
+  },
   luz: { area: 'agenda', text: 'te digo las horas más baratas de la luz, hoy y mañana' },
   cuentas: {
     area: 'agenda',

@@ -1869,6 +1869,10 @@ export class Gate {
       // Datos públicos de España: GET a un host fijo con catálogo cerrado, solo lectura.
       case 'datos_es':
         return 'lee';
+      case 'renfe_cli': {
+        const a = argString(c.args, 'accion');
+        return a === 'aviso_activar' || a === 'aviso_quitar' ? 'escribe-local' : 'lee';
+      }
       case 'luz':
         return argString(c.args, 'aviso') ? 'escribe-local' : 'lee';
       // «¿Ha salido algo en el BOE sobre X?»: solo la API fija del BOE. Encender o quitar
@@ -3389,6 +3393,7 @@ const BOUNDED_EFFECT_TOOLS = new Set([
   'vigilar_precio',
   'gasolineras',
   'datos_es',
+  'renfe_cli',
   'boe',
   'temas',
 ]);
@@ -3894,6 +3899,8 @@ export function externalReadSource(call: ToolCall): string | null {
     // Respuesta de un tercero (reforma-digital.es): tras leerla, la sesión queda marcada.
     case 'datos_es':
       return 'datos públicos (reforma-digital.es)';
+    case 'renfe_cli':
+      return 'trenes (renfe-cli / Renfe)';
     // El correo es privado y lo escriben terceros: tras leerlo, la sesión queda marcada.
     case 'correo':
       return 'correo';

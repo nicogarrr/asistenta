@@ -837,6 +837,7 @@ import {
   snoozeReminder,
   snoozeWhen,
 } from './tools/reminder.js';
+import { createRenfeCliTool } from './tools/renfe-cli.js';
 import { createResumenPdfTool } from './tools/resumen-pdf.js';
 import { createResumenVideoTool } from './tools/resumen-video.js';
 import { createRoutineTool } from './tools/rutina.js';
@@ -3611,6 +3612,16 @@ async function serveCommand(control?: ControlStartup): Promise<number> {
           ]
         : []),
       createDatosEsTool(),
+      // Trenes: renfe-cli si está instalado (opcional); si no, datos_es. Ver THIRD_PARTY_NOTICES.md.
+      createRenfeCliTool({
+        store,
+        scopeOf: scope,
+        sync: () => routineRunner.sync(),
+        delivery: {
+          set: (s, name, setting) => routineDelivery.set(s, name, setting),
+          commit: (s, name, hash) => routineDelivery.commit(s, name, hash),
+        },
+      }),
       createLuzTool({ store, scopeOf: scope, sync: () => routineRunner.sync() }),
       createAccountsTool(),
       createTasksTool({ board: new TaskBoard(join(paths.state, 'tareas.json')), scopeOf: scope }),

@@ -1,0 +1,18 @@
+{
+  "train": "03081",
+  "on_map": true,
+  "delay_minutes": 12,
+  "origin": { "code": "60000", "name": "Madrid-Puerta de Atocha" },
+  "destination": { "code": "71801", "name": "Barcelona-Sants" },
+  "previous_station": { "code": "65000", "name": "Zaragoza-Delicias" },
+  "next_station": {
+    "code": "78400",
+    "name": "Lleida Pirineus",
+    "expected_arrival": "2026-12-09T10:41:00+01:00"
+  },
+  "overdue": false,
+  "reported_at": "2026-12-09T10:20:00+01:00",
+  "map_updated": "2026-12-09T10:22:00+01:00",
+  "notice": null,
+  "retries": []
+}
