@@ -137,12 +137,13 @@ export function autoupdateDue(state: AutoupdateState, now: number, intervalMin: 
   return Number.isNaN(last) || now - last >= intervalMin * 60_000 || last > now;
 }
 
-/** ¿Sigue vivo el proceso? `kill(pid, 0)` no envía nada: solo pregunta (EPERM = vive, de otro usuario). */
+/** ¿Sigue vivo el proceso? En Windows `kill(pid, 0)` puede dar EPERM en PIDs ya muertos. */
 export function pidAlive(pid: number): boolean {
   try {
     process.kill(pid, 0);
     return true;
   } catch (err) {
+    if (process.platform === 'win32') return false;
     return (err as NodeJS.ErrnoException).code === 'EPERM';
   }
 }

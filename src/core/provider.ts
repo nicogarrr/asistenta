@@ -4,54 +4,43 @@ import { log } from '../log.js';
 import { vaultGet } from '../vault.js';
 import { createGeminiSignatureFetch } from './gemini-signature.js';
 import { createHy4ZeroFetch, HY4, HY4_BASE } from './hy4-zero.js';
-import { KeyPool, parseExtraKeys } from './key-pool.js';
+import { type KeyPool, parseExtraKeys, sharedKeyPool } from './key-pool.js';
 import { resolveModelCaps } from './models.js';
+import {
+  findProviderProfile,
+  isLoopbackEndpoint,
+  type ProviderApiKind,
+  type ProviderProfile,
+  parseModelSpec,
+  providerProfileForUrl,
+} from './providers-catalog.js';
 
 /**
- * Provider wiring.
+ * Provider wiring — universal API key & multi-provider edition.
  *
- * `space-bunny-free` is not in pi-ai's bundled catalog, so we register the model
- * ourselves against the OpenAI-compatible adapter. Two things this file is
- * responsible for that are easy to get wrong:
- *
- * 1. Auth goes through a custom `authContext`, not `process.env`. The key lives in
- *    the vault and is fetched per run, so rotating a secret does not need a restart.
- * 2. `auth` is `{ apiKey: ... }`. Passing the `ApiKeyAuth` object directly compiles
- *    fine and fails at request time with "Provider is not configured".
+ * Soporta cualquier proveedor estándar (OpenCode Go, OpenRouter, OpenAI, Anthropic
+ * nativo, Google Gemini, Groq, DeepSeek, xAI/Grok, Mistral, Cerebras, Together,
+ * Fireworks, DeepInfra, SambaNova, Moonshot/Kimi, Zhipu/GLM, Qwen/DashScope,
+ * Perplexity, HuggingFace), servidores locales sin clave (Ollama, LM Studio,
+ * llama.cpp, vLLM, loopback) y enrutamiento heterogéneo `proveedor:modelo` en
+ * `PA_FALLBACK_MODEL(S)`, `PA_MODELO_RAPIDO`, `PA_UTILITY_MODEL` y `PA_MODELS`.
  */
 export interface ProviderHandle {
   models: MutableModels;
   model: Model<string>;
-  /** Stream function for the agent: adds the per-conversation session header Go requires. */
+  /** Stream function for the agent: adds Go headers, cacheRetention, and Gemini signature fix. */
   streamFn: MutableModels['streamSimple'];
   /** The model with the Go client headers for one session (identity for other endpoints). */
   modelFor: (sessionId?: string) => Model<string>;
-  /**
-   * The configured quota fallback (config.fallbackModel), same endpoint and
-   * auth, with the same per-session Go headers. Undefined when no fallback is
-   * configured: agent code must not invent one.
-   */
+  /** Configured quota fallback (config.fallbackModel). */
   fallbackFor?: (sessionId?: string) => Model<string>;
-  /**
-   * /modelo: un modelo ya registrado en este proveedor (PA_MODEL o
-   * PA_FALLBACK_MODEL) por id, con las mismas cabeceras por sesión. Undefined
-   * si el id no está registrado: nunca se inventa un modelo.
-   */
+  /** /modelo: un modelo ya registrado por id (o spec `proveedor:modelo`), con cabeceras por sesión. */
   modelById?: (id: string, sessionId?: string) => Model<string> | undefined;
-  /**
-   * La cadena de respaldo en orden (PA_FALLBACK_MODEL y luego PA_FALLBACK_MODELS),
-   * con las cabeceras por sesión. Ausente o vacía = sin respaldo.
-   */
+  /** Cadena de respaldo en orden (PA_FALLBACK_MODEL y luego PA_FALLBACK_MODELS). */
   fallbackChainFor?: (sessionId?: string) => Model<string>[];
-  /**
-   * PA_EXTRA_API_KEYS: aparca la clave en uso (429/cuota) y pasa a la siguiente.
-   * false = no queda ninguna libre. Ausente = una sola clave.
-   */
+  /** PA_EXTRA_API_KEYS: aparca la clave en uso (429/cuota) y pasa a la siguiente. */
   rotateKey?: () => boolean;
-  /**
-   * PA_UTILITY_MODEL con las cabeceras por sesión: para resúmenes y extracción de
-   * hechos. Ausente = se usa el principal.
-   */
+  /** PA_UTILITY_MODEL con cabeceras por sesión (resúmenes y extracción de hechos). */
   utilityFor?: (sessionId?: string) => Model<string>;
 }
 
@@ -105,14 +94,12 @@ export function isGoogleEndpoint(baseUrl: string): boolean {
   return /^https:\/\/generativelanguage\.googleapis\.com(\/|$)/.test(baseUrl);
 }
 
-/**
- * OpenCode Go asks API clients to send their own user agent and a stable session id
- * in `x-opencode-session` for each conversation (https://opencode.ai/docs/go/).
- * Without it the endpoint answers 400 MissingSessionID. Only added for Go.
- */
+/** True for Anthropic's native Messages API endpoint. */
+export function isAnthropicEndpoint(baseUrl: string): boolean {
+  return /^https:\/\/api\.anthropic\.com(\/|$)/.test(baseUrl);
+}
+
 export function goHeaders(sessionId: string | undefined): Record<string, string> {
-  // La ruta nueva (/inference/go/openai/v1) exige la sesión (medido 7-dic-2026: sin ella, 400
-  // MissingSessionID): si quien llama no da una, va una fija en vez de omitir la cabecera.
   return {
     'User-Agent': CLIENT_USER_AGENT,
     'x-opencode-session': sessionId || DEFAULT_GO_SESSION,
@@ -121,17 +108,16 @@ export function goHeaders(sessionId: string | undefined): Record<string, string>
 
 export const DEFAULT_GO_SESSION = 'pa-default';
 
-/**
- * Cuota/uso de Go y prueba de clave: 200 con clave válida, 401 con una inválida (medido
- * 7-dic-2026). La ruta nueva de chat NO tiene `{base}/usage` (404).
- */
 export const GO_USAGE_URL = 'https://opencode.ai/inference/go/v1/usage';
 
-/**
- * PA_MODELS (config.extraModels): ids que /modelo puede elegir además de
- * PA_MODEL y PA_FALLBACK_MODEL, sin repetir esos dos. Mismo endpoint y auth;
- * nunca se usan solos: solo si el dueño los elige.
- */
+/** Retención de Prompt Cache: 'short' por defecto (habilita cache_control / prompt_cache_key). */
+export function resolveCacheRetentionEnv(): 'none' | 'short' | 'long' {
+  const raw = process.env.PA_CACHE_RETENTION?.trim().toLowerCase();
+  if (raw === 'none' || raw === 'off' || raw === '0') return 'none';
+  if (raw === 'long') return 'long';
+  return 'short';
+}
+
 export function extraModelIds(
   config: Pick<Config, 'model' | 'fallbackModel' | 'extraModels'>,
 ): string[] {
@@ -146,15 +132,33 @@ export function extraModelIds(
   return out;
 }
 
-function extraModelDef(config: Config, id: string) {
-  const c = resolveModelCaps({ ...config, model: id }, { envOverrides: false });
+function buildModelEntry(opts: {
+  id: string;
+  provider: string;
+  providerPreset?: string;
+  baseUrl: string;
+  api: ProviderApiKind;
+  compat?: Readonly<Record<string, unknown>>;
+  envOverrides: boolean;
+}) {
+  const c = resolveModelCaps(
+    {
+      providerPreset: opts.providerPreset,
+      provider: opts.provider,
+      baseUrl: opts.baseUrl,
+      model: opts.id,
+    },
+    { envOverrides: opts.envOverrides },
+  );
+  const compat =
+    opts.compat ?? (isGoogleEndpoint(opts.baseUrl) ? { supportsStore: false } : undefined);
   return {
-    id,
-    name: id,
-    api: 'openai-completions' as const,
-    provider: config.provider,
-    baseUrl: config.baseUrl,
-    ...(isGoogleEndpoint(config.baseUrl) ? { compat: { supportsStore: false } } : {}),
+    id: opts.id,
+    name: opts.id,
+    api: opts.api,
+    provider: opts.provider,
+    baseUrl: opts.baseUrl,
+    ...(compat ? { compat: { ...compat } } : {}),
     input: (c.supportsImages ? ['text', 'image'] : ['text']) as Array<'text' | 'image'>,
     reasoning: c.reasoning,
     contextWindow: c.contextWindow,
@@ -164,23 +168,29 @@ function extraModelDef(config: Config, id: string) {
 }
 
 /**
- * pi-ai (catálogo, cliente OpenAI) solo se carga al crear el proveedor del modelo:
- * las órdenes `pa …` que no hablan con el modelo no lo pagan al arrancar.
+ * pi-ai solo se carga al crear el proveedor del modelo: las órdenes `pa …` que no
+ * hablan con el modelo no lo pagan al arrancar. El adaptador de Anthropic solo se
+ * importa cuando algún modelo realmente usa `anthropic-messages`.
  */
-async function loadPiAi() {
-  const [core, completions, catalog] = await Promise.all([
+async function loadPiAi(needAnthropic: boolean) {
+  const [core, completions, catalog, anthropic] = await Promise.all([
     import('@earendil-works/pi-ai'),
     import('@earendil-works/pi-ai/api/openai-completions.lazy'),
     import('@earendil-works/pi-ai/models'),
+    needAnthropic ? import('@earendil-works/pi-ai/api/anthropic-messages.lazy') : null,
   ]);
   return {
     createModels: core.createModels,
     envApiKeyAuth: core.envApiKeyAuth,
     normalizeContext: core.normalizeContext,
     openAICompletionsApi: completions.openAICompletionsApi,
+    anthropicMessagesApi: anthropic?.anthropicMessagesApi,
     createProvider: catalog.createProvider,
   };
 }
+
+/** Sentinel usado por servidores locales sin autenticación (Ollama, LM Studio, llama.cpp, vLLM). */
+export const LOCAL_NO_KEY = 'local-no-key';
 
 export async function createProviderHandle(config: Config): Promise<ProviderHandle> {
   if (config.provider === 'opencode-local') {
@@ -200,178 +210,301 @@ export async function createProviderHandle(config: Config): Promise<ProviderHand
       utilityModel: undefined,
     };
   }
-  const { createModels, createProvider, envApiKeyAuth, openAICompletionsApi } = await loadPiAi();
-  // Capacidades del catalogo (env > preset > defaults). El modelo de fallback
-  // puede tener otra ventana/precio y se resuelve por separado.
-  const caps = resolveModelCaps(config);
-  // PA_CONTEXT_WINDOW y compañía describen PA_MODEL: el respaldo usa su
-  // propia ficha del catálogo, no la ventana del principal.
-  const fallbackCaps =
-    config.fallbackModel && config.fallbackModel !== config.model
-      ? resolveModelCaps({ ...config, model: config.fallbackModel }, { envOverrides: false })
-      : caps;
-  // La clave de siempre primero; PA_EXTRA_API_KEYS son de reserva para el MISMO
-  // endpoint y se turnan con 429/cuota (KeyPool). Se lee en cada petición.
-  const keys = new KeyPool([
-    await resolveApiKey(config.baseUrl),
+
+  // Permite `PA_MODEL=anthropic:claude-sonnet-4-20250514` o `groq:llama-3.3-70b-versatile`.
+  const parsedPrimary = parseModelSpec(config.model);
+  const primaryProfile =
+    parsedPrimary.profile ??
+    providerProfileForUrl(config.baseUrl) ??
+    findProviderProfile(config.providerPreset) ??
+    findProviderProfile(config.provider);
+  const primaryBaseUrl = parsedPrimary.profile ? parsedPrimary.profile.baseUrl : config.baseUrl;
+  const primaryProviderId = parsedPrimary.profile
+    ? parsedPrimary.profile.providerId
+    : config.provider;
+  const primaryModelId = parsedPrimary.modelId;
+  const primaryApi: ProviderApiKind =
+    isAnthropicEndpoint(primaryBaseUrl) || primaryProfile?.api === 'anthropic-messages'
+      ? 'anthropic-messages'
+      : 'openai-completions';
+
+  // Recoge todos los modelos secundarios y separa los que van en el proveedor principal
+  // de los modelos cross-provider (`proveedor:modelo`).
+  const allSecondarySpecs = [
+    ...new Set([
+      ...(config.fallbackModel ? [config.fallbackModel] : []),
+      ...fallbackChainIds(config),
+      ...extraModelIds(config),
+      ...utilityModelIds(config),
+      ...fastModelIds(config),
+    ]),
+  ];
+
+  const sameProviderSecondary: string[] = [];
+  const crossByProvider = new Map<
+    string,
+    { profile: ProviderProfile; specs: Array<{ raw: string; modelId: string }> }
+  >();
+  // Mapa de spec original (p. ej. "groq:llama-3.3-70b-versatile" o "back-one") -> { providerId, modelId }
+  const specLookup = new Map<string, { providerId: string; modelId: string; baseUrl: string }>();
+  specLookup.set(config.model, {
+    providerId: primaryProviderId,
+    modelId: primaryModelId,
+    baseUrl: primaryBaseUrl,
+  });
+  specLookup.set(primaryModelId, {
+    providerId: primaryProviderId,
+    modelId: primaryModelId,
+    baseUrl: primaryBaseUrl,
+  });
+
+  for (const rawSpec of allSecondarySpecs) {
+    const parsed = parseModelSpec(rawSpec);
+    if (parsed.profile && parsed.profile.providerId !== primaryProviderId) {
+      const bucket = crossByProvider.get(parsed.profile.providerId) ?? {
+        profile: parsed.profile,
+        specs: [],
+      };
+      if (!bucket.specs.some((s) => s.modelId === parsed.modelId)) {
+        bucket.specs.push({ raw: rawSpec, modelId: parsed.modelId });
+      }
+      crossByProvider.set(parsed.profile.providerId, bucket);
+      specLookup.set(rawSpec, {
+        providerId: parsed.profile.providerId,
+        modelId: parsed.modelId,
+        baseUrl: parsed.profile.baseUrl,
+      });
+    } else {
+      const cleanId = parsed.profile ? parsed.modelId : rawSpec;
+      if (cleanId !== primaryModelId && !sameProviderSecondary.includes(cleanId)) {
+        sameProviderSecondary.push(cleanId);
+      }
+      specLookup.set(rawSpec, {
+        providerId: primaryProviderId,
+        modelId: cleanId,
+        baseUrl: primaryBaseUrl,
+      });
+    }
+  }
+
+  const needAnthropic =
+    primaryApi === 'anthropic-messages' ||
+    [...crossByProvider.values()].some((b) => b.profile.api === 'anthropic-messages');
+
+  const {
+    createModels,
+    createProvider,
+    envApiKeyAuth,
+    openAICompletionsApi,
+    anthropicMessagesApi,
+  } = await loadPiAi(needAnthropic);
+
+  // Claves del proveedor principal: KeyPool compartido por proceso para que un 429
+  // en un hilo ponga la clave en descanso para todos los hilos/subagentes/rutinas.
+  const primaryKey = await resolveApiKey(primaryBaseUrl, primaryProfile);
+  const primaryKeys = sharedKeyPool(`${primaryProviderId}|${primaryBaseUrl}`, [
+    primaryKey,
     ...(hy4 ? [] : parseExtraKeys(process.env.PA_EXTRA_API_KEYS)),
   ]);
 
+  // Claves de proveedores secundarios (cross-provider): cada proveedor tiene su propia
+  // clave aislada. Si un secundario no tiene clave, se avisa y se omite sin tumbar el principal.
+  const authPools = new Map<string, KeyPool>();
+  const envVarFor = (providerId: string): string =>
+    `PA_POOL_KEY_${providerId.toUpperCase().replace(/[^A-Z0-9]+/g, '_')}`;
+  authPools.set(envVarFor(primaryProviderId), primaryKeys);
+
+  const readyCross: Array<{
+    profile: ProviderProfile;
+    specs: Array<{ raw: string; modelId: string }>;
+  }> = [];
+  for (const [, bucket] of crossByProvider) {
+    try {
+      const key = await resolveApiKey(bucket.profile.baseUrl, bucket.profile);
+      const pool = sharedKeyPool(`${bucket.profile.providerId}|${bucket.profile.baseUrl}`, [key]);
+      authPools.set(envVarFor(bucket.profile.providerId), pool);
+      readyCross.push(bucket);
+    } catch (err) {
+      log.warn('cross-provider model skipped: missing API key', {
+        provider: bucket.profile.id,
+        models: bucket.specs.map((s) => s.raw),
+        err: String(err).slice(0, 160),
+      });
+      for (const s of bucket.specs) specLookup.delete(s.raw);
+    }
+  }
+
   const models = createModels({
     authContext: {
-      env: async (name: string) => (name === 'OPENCODE_API_KEY' ? keys.current() : undefined),
+      env: async (name: string) => authPools.get(name)?.current(),
       fileExists: async () => false,
     },
   });
 
+  const primaryCompat = isGoogleEndpoint(primaryBaseUrl)
+    ? { supportsStore: false }
+    : primaryProfile?.compat;
+
+  const primaryModels = [
+    buildModelEntry({
+      id: primaryModelId,
+      provider: primaryProviderId,
+      providerPreset: primaryProfile?.id ?? config.providerPreset,
+      baseUrl: primaryBaseUrl,
+      api: primaryApi,
+      compat: primaryCompat,
+      envOverrides: true,
+    }),
+    ...sameProviderSecondary.map((id) =>
+      buildModelEntry({
+        id,
+        provider: primaryProviderId,
+        providerPreset: primaryProfile?.id ?? config.providerPreset,
+        baseUrl: primaryBaseUrl,
+        api: primaryApi,
+        compat: primaryCompat,
+        envOverrides: false,
+      }),
+    ),
+  ];
+
+  const apiAdapters = (api: ProviderApiKind) =>
+    api === 'anthropic-messages' && anthropicMessagesApi
+      ? { 'anthropic-messages': anthropicMessagesApi() }
+      : { 'openai-completions': openAICompletionsApi() };
+
   const provider = createProvider({
-    id: config.provider,
-    name: config.provider,
-    baseUrl: config.baseUrl,
-    auth: { apiKey: envApiKeyAuth('API key', ['OPENCODE_API_KEY']) },
-    models: [
-      {
-        id: config.model,
-        name: config.model,
-
-        api: 'openai-completions',
-        provider: config.provider,
-        baseUrl: config.baseUrl,
-        // Google rechaza el campo `store` con 400 ("Unknown name store") y la
-        // autodeteccion de pi-ai no conoce ese endpoint: sin override manda
-        // store:false y toda llamada falla. Verificado con llamada real
-        // (400 con store, 200 sin el).
-        ...(isGoogleEndpoint(config.baseUrl) ? { compat: { supportsStore: false } } : {}),
-        // Image input is not optional here: computer use is the whole point.
-        input: (caps.supportsImages ? ['text', 'image'] : ['text']) as Array<'text' | 'image'>,
-        reasoning: caps.reasoning,
-        contextWindow: caps.contextWindow,
-        maxTokens: caps.maxOutput,
-        // Unknown cost, not zero cost. See docs note: budget code must not treat 0 as free.
-        cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
-      },
-      // Quota fallback (P2-17): same endpoint, same auth, same capabilities as
-      // the primary; only the model id changes. Registered here because pi-ai's
-      // catalog does not know this provider's models.
-      ...(config.fallbackModel
-        ? [
-            {
-              id: config.fallbackModel,
-              name: config.fallbackModel,
-              api: 'openai-completions' as const,
-              provider: config.provider,
-              baseUrl: config.baseUrl,
-              ...(isGoogleEndpoint(config.baseUrl) ? { compat: { supportsStore: false } } : {}),
-              input: (fallbackCaps.supportsImages ? ['text', 'image'] : ['text']) as Array<
-                'text' | 'image'
-              >,
-              reasoning: fallbackCaps.reasoning,
-              contextWindow: fallbackCaps.contextWindow,
-              maxTokens: fallbackCaps.maxOutput,
-              cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
-            },
-          ]
-        : []),
-      // PA_FALLBACK_MODELS (el resto de la cadena de respaldo) y PA_MODELS (para
-      // elegir con /modelo), cada uno con su ficha y registrado una sola vez.
-      ...[
-        ...new Set([
-          ...fallbackChainIds(config).filter((id) => id !== config.fallbackModel),
-          ...extraModelIds(config),
-          ...utilityModelIds(config),
-          ...fastModelIds(config),
-        ]),
-      ].map((id) => extraModelDef(config, id)),
-    ],
-    api: { 'openai-completions': openAICompletionsApi() },
+    id: primaryProviderId,
+    name: primaryProviderId,
+    baseUrl: primaryBaseUrl,
+    auth: { apiKey: envApiKeyAuth('API key', [envVarFor(primaryProviderId)]) },
+    models: primaryModels as never,
+    api: apiAdapters(primaryApi) as never,
   });
-
   models.setProvider(provider);
-  const model = models.getModel(config.provider, config.model);
-  if (!model) {
-    throw new Error(`model ${config.provider}/${config.model} not registered`);
+
+  for (const bucket of readyCross) {
+    const p = bucket.profile;
+    const crossProvider = createProvider({
+      id: p.providerId,
+      name: p.providerId,
+      baseUrl: p.baseUrl,
+      auth: { apiKey: envApiKeyAuth(`${p.label} API key`, [envVarFor(p.providerId)]) },
+      models: bucket.specs.map((s) =>
+        buildModelEntry({
+          id: s.modelId,
+          provider: p.providerId,
+          providerPreset: p.id,
+          baseUrl: p.baseUrl,
+          api: p.api,
+          compat: p.compat,
+          envOverrides: false,
+        }),
+      ) as never,
+      api: apiAdapters(p.api) as never,
+    });
+    models.setProvider(crossProvider);
   }
-  const go = isOpenCodeEndpoint(config.baseUrl);
-  // Go needs its client + session headers on whatever model is being streamed,
-  // including a fallback the agent swapped in mid-run. Wrapping the passed
-  // model (instead of always the primary) is what makes the fallback effective
-  // on Go endpoints; for the primary the result is identical to the old
-  // override, since initialState.model carries no headers.
-  const withGoHeaders = (m: Model<string>, sessionId?: string): Model<string> =>
-    go ? ({ ...m, headers: { ...m.headers, ...goHeaders(sessionId) } } as Model<string>) : m;
-  const modelFor = (sessionId?: string): Model<string> => withGoHeaders(model, sessionId);
-  // Gemini 3.x: devolver extra_content.google.thought_signature de cada tool
-  // call (si no, HTTP 400 tras la primera herramienta). Solo endpoints Google.
-  const signatureFetch = isGoogleEndpoint(config.baseUrl)
-    ? createGeminiSignatureFetch()
-    : undefined;
+
+  const model = models.getModel(primaryProviderId, primaryModelId);
+  if (!model) {
+    throw new Error(`model ${primaryProviderId}/${primaryModelId} not registered`);
+  }
+
+  const withHeadersFor = (m: Model<string>, sessionId?: string): Model<string> =>
+    isOpenCodeEndpoint(m.baseUrl)
+      ? ({ ...m, headers: { ...m.headers, ...goHeaders(sessionId) } } as Model<string>)
+      : m;
+
+  const modelFor = (sessionId?: string): Model<string> => withHeadersFor(model, sessionId);
+
+  // Gemini 3.x: devuelve extra_content.google.thought_signature en línea por TransformStream.
+  const hasAnyGoogle =
+    isGoogleEndpoint(primaryBaseUrl) || readyCross.some((b) => isGoogleEndpoint(b.profile.baseUrl));
+  const signatureFetch = hasAnyGoogle ? createGeminiSignatureFetch() : undefined;
   const hy4Fetch = hy4 ? createHy4ZeroFetch() : undefined;
+
   if (hy4Fetch) {
-    // Summaries/fact extraction call models.completeSimple directly. Guard
-    // the shared SDK entry points too, not only the interactive streamFn.
     const rawStream = models.streamSimple.bind(models);
     const rawComplete = models.completeSimple.bind(models);
     models.streamSimple = (m, context, options) =>
-      rawStream(withGoHeaders(m, options?.sessionId), context, { ...options, fetch: hy4Fetch });
+      rawStream(withHeadersFor(m, options?.sessionId), context, { ...options, fetch: hy4Fetch });
     models.completeSimple = (m, context, options) =>
-      rawComplete(withGoHeaders(m, options?.sessionId), context, { ...options, fetch: hy4Fetch });
+      rawComplete(withHeadersFor(m, options?.sessionId), context, { ...options, fetch: hy4Fetch });
   }
 
-  const streamFn: ProviderHandle['streamFn'] = (m, context, options) =>
-    models.streamSimple(
-      withGoHeaders(m, options?.sessionId),
-      context,
-      hy4Fetch
-        ? { ...options, fetch: hy4Fetch }
-        : signatureFetch && !options?.fetch
-          ? { ...options, fetch: signatureFetch }
-          : options,
-    );
-  const fallback = config.fallbackModel
-    ? models.getModel(config.provider, config.fallbackModel)
-    : undefined;
-  if (config.fallbackModel && !fallback) {
-    throw new Error(`fallback model ${config.provider}/${config.fallbackModel} not registered`);
-  }
-  const fallbackFor = fallback
-    ? (sessionId?: string): Model<string> => withGoHeaders(fallback, sessionId)
-    : undefined;
-  log.info('provider ready', {
-    provider: config.provider,
-    model: config.model,
-    baseUrl: config.baseUrl,
-  });
-  const modelById = (id: string, sessionId?: string): Model<string> | undefined => {
-    const m = models.getModel(config.provider, id);
-    return m ? withGoHeaders(m, sessionId) : undefined;
+  const streamFn: ProviderHandle['streamFn'] = (m, context, options) => {
+    const cacheRetention = options?.cacheRetention ?? resolveCacheRetentionEnv();
+    const useGeminiSig = signatureFetch && isGoogleEndpoint(m.baseUrl) && !options?.fetch;
+    const nextOptions = {
+      ...options,
+      cacheRetention,
+      ...(hy4Fetch ? { fetch: hy4Fetch } : useGeminiSig ? { fetch: signatureFetch } : {}),
+    };
+    return models.streamSimple(withHeadersFor(m, options?.sessionId), context, nextOptions);
   };
-  const chain = fallbackChainIds(config)
-    .map((id) => models.getModel(config.provider, id))
-    .filter((m): m is Model<string> => m !== undefined);
-  const fallbackChainFor = chain.length
-    ? (sessionId?: string): Model<string>[] => chain.map((m) => withGoHeaders(m, sessionId))
+
+  const resolveModelBySpec = (spec: string, sessionId?: string): Model<string> | undefined => {
+    const hit = specLookup.get(spec);
+    if (hit) {
+      const m = models.getModel(hit.providerId, hit.modelId);
+      return m ? withHeadersFor(m, sessionId) : undefined;
+    }
+    const direct = models.getModel(primaryProviderId, spec);
+    return direct ? withHeadersFor(direct, sessionId) : undefined;
+  };
+
+  const fallback = config.fallbackModel ? resolveModelBySpec(config.fallbackModel) : undefined;
+  if (config.fallbackModel && !fallback && !parseModelSpec(config.fallbackModel).profile) {
+    throw new Error(`fallback model ${primaryProviderId}/${config.fallbackModel} not registered`);
+  }
+  const fallbackFor =
+    config.fallbackModel && fallback
+      ? (sessionId?: string): Model<string> =>
+          resolveModelBySpec(config.fallbackModel as string, sessionId) ?? fallback
+      : undefined;
+
+  log.info('provider ready', {
+    provider: primaryProviderId,
+    model: primaryModelId,
+    api: primaryApi,
+    baseUrl: primaryBaseUrl,
+    ...(readyCross.length ? { crossProviders: readyCross.map((b) => b.profile.id) } : {}),
+  });
+
+  const modelById = (id: string, sessionId?: string): Model<string> | undefined =>
+    resolveModelBySpec(id, sessionId);
+
+  const chainSpecs = fallbackChainIds(config).filter((s) => resolveModelBySpec(s) !== undefined);
+  const fallbackChainFor = chainSpecs.length
+    ? (sessionId?: string): Model<string>[] =>
+        chainSpecs
+          .map((s) => resolveModelBySpec(s, sessionId))
+          .filter((m): m is Model<string> => m !== undefined)
     : undefined;
+
   const rotateKey =
-    keys.size > 1
+    primaryKeys.size > 1
       ? (): boolean => {
-          const moved = keys.rotate();
+          const moved = primaryKeys.rotate();
           log.warn(
             moved
               ? 'API key out of quota: switching to the next one'
               : 'every API key is out of quota',
-            { key: keys.position, of: keys.size },
+            { key: primaryKeys.position, of: primaryKeys.size },
           );
           return moved;
         }
       : undefined;
+
   const utilityId = config.utilityModel?.trim() ?? '';
-  const utility =
-    utilityId && utilityId !== config.model
-      ? models.getModel(config.provider, utilityId)
-      : undefined;
-  const utilityFor = utility
-    ? (sessionId?: string): Model<string> => withGoHeaders(utility, sessionId)
+  const utilityResolved =
+    utilityId && utilityId !== config.model ? resolveModelBySpec(utilityId) : undefined;
+  const utilityFor = utilityResolved
+    ? (sessionId?: string): Model<string> =>
+        resolveModelBySpec(utilityId, sessionId) ?? utilityResolved
     : undefined;
+
   return {
     models,
     model,
@@ -386,81 +519,117 @@ export async function createProviderHandle(config: Config): Promise<ProviderHand
 }
 
 /**
- * Comprueba que hay clave del modelo SIN abrir nada (ni red ni modelos). `pa chat`
- * la llama antes de reservar recursos: si falta, sale al instante con el mensaje
- * de siempre en vez de retener la consola 15 s (la retención fail-closed de
- * controlled-daemon solo tiene sentido cuando ya se abrió algo). Mismo criterio
- * que createProviderHandle: `opencode-local` no necesita clave aquí.
+ * Comprueba que hay clave del modelo SIN abrir nada (ni red ni modelos).
+ * Los servidores locales (`opencode-local`, Ollama, LM Studio, llama.cpp, vLLM, loopback)
+ * no necesitan clave.
  */
 export async function checkProviderKey(config: Config): Promise<void> {
   if (config.provider === 'opencode-local') return;
-  await resolveApiKey(config.baseUrl);
+  const parsed = parseModelSpec(config.model);
+  const profile =
+    parsed.profile ??
+    providerProfileForUrl(config.baseUrl) ??
+    findProviderProfile(config.providerPreset) ??
+    findProviderProfile(config.provider);
+  const url = parsed.profile ? parsed.profile.baseUrl : config.baseUrl;
+  await resolveApiKey(url, profile);
 }
 
-// Exportada para los tests de orden de resolución (env vs almacén).
-export async function resolveApiKey(baseUrl: string): Promise<string> {
+/**
+ * Resolución segura de API key por endpoint/proveedor.
+ *
+ * Reglas de seguridad inviolables:
+ * - OpenCode (`isOpenCodeEndpoint`): `OPENCODE_GO_API_KEY` > vault `provider:apiKey` (nunca sale a terceros).
+ * - OpenRouter (`isOpenRouterEndpoint`): vault `provider:openrouterKey` > `OPENROUTER_API_KEY` > `PA_API_KEY` (nunca OpenCode).
+ * - Google Gemini (`isGoogleEndpoint`): vault `provider:geminiKey` > `GEMINI_API_KEY` / `GOOGLE_API_KEY` > `PA_API_KEY` (nunca OpenCode).
+ * - Cualquier otro proveedor conocido (OpenAI, Anthropic, Groq, DeepSeek, xAI, Mistral, Cerebras, Together,
+ *   Fireworks, DeepInfra, SambaNova, Moonshot, Zhipu, Qwen, Perplexity, HuggingFace):
+ *   su env específica > su clave en vault > `PA_API_KEY` explícita (nunca OpenCode).
+ * - Locales / loopback (Ollama, LM Studio, llama.cpp, vLLM, `127.0.0.1`, `localhost`):
+ *   env opcional > `PA_API_KEY` opcional > `LOCAL_NO_KEY` (sin exigir clave).
+ * - Endpoint remoto custom desconocido: solo `PA_API_KEY` explícita (falla cerrado).
+ */
+export async function resolveApiKey(
+  baseUrl: string,
+  profileHint?: ProviderProfile,
+): Promise<string> {
+  if (isOpenCodeEndpoint(baseUrl)) {
+    const fromEnv = process.env.OPENCODE_GO_API_KEY?.trim();
+    if (fromEnv) return fromEnv;
+    const fromVault = await vaultGet('provider:apiKey');
+    if (fromVault) return fromVault;
+    throw new Error(
+      'no API key: double-click instalar.bat or run `pa vault set-stdin provider:apiKey` or set OPENCODE_GO_API_KEY',
+    );
+  }
   if (isOpenRouterEndpoint(baseUrl)) {
-    // Nunca la clave de OpenCode contra OpenRouter: seria un 401 y una fuga
-    // del secreto a un tercero. Solo vault provider:openrouterKey o
-    // OPENROUTER_API_KEY, con error claro si falta.
     const fromVault = await vaultGet('provider:openrouterKey');
     if (fromVault) return fromVault;
-    const fromEnv = process.env.OPENROUTER_API_KEY;
+    const fromEnv = process.env.OPENROUTER_API_KEY?.trim() || process.env.PA_API_KEY?.trim();
     if (fromEnv) return fromEnv;
     throw new Error(
       'no OpenRouter API key: run `pa vault set-stdin provider:openrouterKey` or set OPENROUTER_API_KEY',
     );
   }
   if (isGoogleEndpoint(baseUrl)) {
-    // Gemini: nunca la clave de OpenCode. Vault provider:geminiKey o
-    // GEMINI_API_KEY/GOOGLE_API_KEY, con error claro si falta.
     const fromVault = await vaultGet('provider:geminiKey');
     if (fromVault) return fromVault;
-    const fromEnv = process.env.GEMINI_API_KEY ?? process.env.GOOGLE_API_KEY;
+    const fromEnv =
+      process.env.GEMINI_API_KEY?.trim() ||
+      process.env.GOOGLE_API_KEY?.trim() ||
+      process.env.PA_API_KEY?.trim();
     if (fromEnv) return fromEnv;
     throw new Error(
       'no Gemini API key: run `pa vault set-stdin provider:geminiKey` or set GEMINI_API_KEY',
     );
   }
-  if (!isOpenCodeEndpoint(baseUrl)) {
-    // Endpoint OpenAI-compatible custom (Cerebras, vLLM, ...): NUNCA la
-    // clave de OpenCode ni vault provider:apiKey - un typo en PA_BASE_URL
-    // enviaria el secreto OpenCode a un tercero (hallazgo auditor #103).
-    // Falla cerrado si no hay PA_API_KEY explicita.
-    if (process.env.PA_API_KEY) return process.env.PA_API_KEY;
-    throw new Error(
-      `no API key for custom endpoint ${baseUrl}: set PA_API_KEY (the OpenCode key is never sent to third-party endpoints)`,
-    );
+
+  // Servidores locales (Ollama, LM Studio, llama.cpp, vLLM o cualquier loopback): no exigen clave.
+  if (profileHint?.keyless || isLoopbackEndpoint(baseUrl)) {
+    for (const envName of profileHint?.envKeys ?? []) {
+      const val = process.env[envName]?.trim();
+      if (val) return val;
+    }
+    const explicit = process.env.PA_API_KEY?.trim();
+    return explicit || LOCAL_NO_KEY;
   }
-  // La env manda sobre el almacén: una provider:apiKey vieja (p. ej. de la
-  // época zen/v1) no puede tapar una OPENCODE_GO_API_KEY puesta a propósito
-  // en el .env (bloqueo de Nico, 2-nov-2026: el 401 venía de la vieja).
-  const fromEnv = process.env.OPENCODE_GO_API_KEY;
-  if (fromEnv) return fromEnv;
-  const fromVault = await vaultGet('provider:apiKey');
-  if (fromVault) return fromVault;
+
+  // Cualquier otro proveedor cloud conocido (OpenAI, Anthropic, Groq, DeepSeek, xAI, Mistral, etc.)
+  const known =
+    providerProfileForUrl(baseUrl) ??
+    (profileHint?.hostPattern?.test(baseUrl) ? profileHint : undefined);
+  if (known) {
+    for (const envName of known.envKeys) {
+      const val = process.env[envName]?.trim();
+      if (val) return val;
+    }
+    if (known.vaultKey) {
+      const fromVault = await vaultGet(known.vaultKey);
+      if (fromVault) return fromVault;
+    }
+    const explicit = process.env.PA_API_KEY?.trim();
+    if (explicit) return explicit;
+    const hintEnv = known.envKeys[0] ?? 'PA_API_KEY';
+    const hintVault = known.vaultKey ? `run \`pa vault set-stdin ${known.vaultKey}\` or ` : '';
+    throw new Error(`no ${known.label} API key: ${hintVault}set ${hintEnv} (or PA_API_KEY)`);
+  }
+
+  // Endpoint remoto custom desconocido: falla cerrado salvo PA_API_KEY explícita.
+  if (process.env.PA_API_KEY?.trim()) return process.env.PA_API_KEY.trim();
   throw new Error(
-    'no API key: double-click instalar.bat or run `pa vault set-stdin provider:apiKey` or set OPENCODE_GO_API_KEY',
+    `no API key for custom endpoint ${baseUrl}: set PA_API_KEY (the OpenCode key is never sent to third-party endpoints)`,
   );
 }
 
 /**
- * Handle para `opencode serve` local: sin key aqui (la guarda el propio serve),
- * streamFn va al cliente local y completeSimple (resumenes y extraccion de
- * hechos) se rutea por el mismo stream porque serve NO habla OpenAI
- * chat-completions (medido: su API es de sesiones).
+ * Handle para `opencode serve` local: sin key aquí (la guarda el propio serve),
+ * streamFn va al cliente local y completeSimple se rutea por el mismo stream.
+ * Registra también fallbackChain, utilityModel y fastModel (antes omitidos).
  */
 async function createLocalHandle(config: Config): Promise<ProviderHandle> {
   const { createModels, createProvider, envApiKeyAuth, normalizeContext, openAICompletionsApi } =
-    await loadPiAi();
+    await loadPiAi(false);
   const { createOpenCodeLocalStream, DEFAULT_OPENCODE_LOCAL } = await import('./opencode-local.js');
-  const caps = resolveModelCaps(config);
-  // PA_CONTEXT_WINDOW y compañía describen PA_MODEL: el respaldo usa su
-  // propia ficha del catálogo, no la ventana del principal.
-  const fallbackCaps =
-    config.fallbackModel && config.fallbackModel !== config.model
-      ? resolveModelCaps({ ...config, model: config.fallbackModel }, { envOverrides: false })
-      : caps;
   const stream = createOpenCodeLocalStream({
     url: config.baseUrl,
     model: config.model,
@@ -470,49 +639,42 @@ async function createLocalHandle(config: Config): Promise<ProviderHandle> {
   const models = createModels({
     authContext: { env: async () => undefined, fileExists: async () => false },
   });
+  const extraIds = [
+    ...new Set([
+      ...(config.fallbackModel && config.fallbackModel !== config.model
+        ? [config.fallbackModel]
+        : []),
+      ...fallbackChainIds(config),
+      ...extraModelIds(config),
+      ...utilityModelIds(config),
+      ...fastModelIds(config),
+    ]),
+  ];
   const provider = createProvider({
     id: config.provider,
     name: config.provider,
     baseUrl: config.baseUrl,
     auth: { apiKey: envApiKeyAuth('API key', ['OPENCODE_API_KEY']) },
     models: [
-      {
+      buildModelEntry({
         id: config.model,
-        name: config.model,
-        api: 'openai-completions',
         provider: config.provider,
+        providerPreset: 'opencode-local',
         baseUrl: config.baseUrl,
-        input: (caps.supportsImages ? ['text', 'image'] : ['text']) as Array<'text' | 'image'>,
-        reasoning: caps.reasoning,
-        contextWindow: caps.contextWindow,
-        maxTokens: caps.maxOutput,
-        cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
-      },
-      // Quota fallback (P2-17): the local serve exposes the -free siblings on
-      // the same endpoint and auth, so the fallback is the same entry with a
-      // different id. Without this registration the opencode-local preset -
-      // the one with a default fallback - had none (auditor #162).
-      ...(config.fallbackModel
-        ? [
-            {
-              id: config.fallbackModel,
-              name: config.fallbackModel,
-              api: 'openai-completions' as const,
-              provider: config.provider,
-              baseUrl: config.baseUrl,
-              input: (fallbackCaps.supportsImages ? ['text', 'image'] : ['text']) as Array<
-                'text' | 'image'
-              >,
-              reasoning: fallbackCaps.reasoning,
-              contextWindow: fallbackCaps.contextWindow,
-              maxTokens: fallbackCaps.maxOutput,
-              cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
-            },
-          ]
-        : []),
-      // PA_MODELS: otros modelos para elegir con /modelo, cada uno con su ficha.
-      ...extraModelIds(config).map((id) => extraModelDef(config, id)),
-    ],
+        api: 'openai-completions',
+        envOverrides: true,
+      }),
+      ...extraIds.map((id) =>
+        buildModelEntry({
+          id,
+          provider: config.provider,
+          providerPreset: 'opencode-local',
+          baseUrl: config.baseUrl,
+          api: 'openai-completions',
+          envOverrides: false,
+        }),
+      ),
+    ] as never,
     api: { 'openai-completions': openAICompletionsApi() },
   });
   models.setProvider(provider);
@@ -526,8 +688,6 @@ async function createLocalHandle(config: Config): Promise<ProviderHandle> {
   if (config.fallbackModel && !localFallback) {
     throw new Error(`fallback model ${config.provider}/${config.fallbackModel} not registered`);
   }
-  // Los resumenes y la extraccion de hechos llaman a models.completeSimple con
-  // un Context simple: lo normalizamos y lo mandamos por el stream local.
   const originalComplete = models.completeSimple.bind(models);
   models.completeSimple = (async (
     m: Model<string>,
@@ -543,6 +703,14 @@ async function createLocalHandle(config: Config): Promise<ProviderHandle> {
     ).result();
     return result as never;
   }) as typeof models.completeSimple;
+  const localChain = fallbackChainIds(config)
+    .map((id) => models.getModel(config.provider, id))
+    .filter((m): m is Model<string> => m !== undefined);
+  const localUtilityId = config.utilityModel?.trim() ?? '';
+  const localUtility =
+    localUtilityId && localUtilityId !== config.model
+      ? models.getModel(config.provider, localUtilityId)
+      : undefined;
   log.info('provider ready (opencode-local)', {
     provider: config.provider,
     model: config.model,
@@ -555,7 +723,8 @@ async function createLocalHandle(config: Config): Promise<ProviderHandle> {
       stream(m as Model<'openai-completions'>, context as never, options),
     modelFor: () => model,
     modelById: (id: string) => models.getModel(config.provider, id) ?? undefined,
-    // No Go headers here: the local endpoint is never an OpenCode endpoint.
     fallbackFor: localFallback ? () => localFallback : undefined,
+    fallbackChainFor: localChain.length ? () => localChain : undefined,
+    utilityFor: localUtility ? () => localUtility : undefined,
   };
 }

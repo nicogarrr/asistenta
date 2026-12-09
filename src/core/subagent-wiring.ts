@@ -178,7 +178,7 @@ export type CreateChildAgent = (
   tools: AgentTool[],
   gate: Gate,
   actor: string,
-  opts: { sessionId: string; desktop: false; iterationBudget: { max: number } },
+  opts: { sessionId: string; desktop: boolean; iterationBudget: { max: number } },
 ) => Promise<ChildAgent>;
 
 export interface ChildFactoryOptions extends ChildGateOptions {
@@ -209,9 +209,13 @@ export function createChildFactory(
       ...options.config,
       maxToolCalls: Math.max(0, Math.min(spec.maxToolCalls, options.config.maxToolCalls)),
     };
+    const needsDesktop =
+      spec.specialist?.name === 'pc' ||
+      spec.specialist?.name === 'tv' ||
+      spec.toolset.some((t) => t.name === 'computer' || t.name === 'windows');
     const agent = await create(config, spec.toolset, gate, 'subagent', {
       sessionId: `subagent-${Date.now()}-${childSeq++}`,
-      desktop: false,
+      desktop: needsDesktop,
       iterationBudget: { max: config.maxToolCalls },
     });
     // Sus turnos y permisos son del chat que delegó: /stop en otro chat no los suelta.

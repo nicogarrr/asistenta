@@ -369,6 +369,10 @@ async function cuentasRun(
     return 0;
   }
   if (sub === 'copiar' && a1) {
+    if (!(deps.isTty ?? Boolean(process.stdin.isTTY))) {
+      out('copiar solo funciona desde tu terminal interactiva.');
+      return 1;
+    }
     const acc = await cuentaDe(a1, vault, out);
     const pw = acc ? await revealPassword(acc.domain, vault) : undefined;
     if (!acc) return 1;
@@ -381,6 +385,10 @@ async function cuentasRun(
     return 0;
   }
   if (sub === 'exportar' && (a1 === 'keepass' || a1 === 'bitwarden') && a2) {
+    if (!(deps.isTty ?? Boolean(process.stdin.isTTY))) {
+      out('exportar solo funciona desde tu terminal interactiva.');
+      return 1;
+    }
     out('Ojo: el fichero lleva TODAS tus contraseñas en texto plano. Impórtalo y bórralo.');
     const typed = await (deps.ask ?? askLine)('Escribe EXPORTAR para seguir: ');
     if (typed.trim() !== 'EXPORTAR') {

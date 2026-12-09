@@ -1,8 +1,8 @@
 import { cpSync, existsSync, mkdirSync, readdirSync, renameSync, rmSync, statSync } from 'node:fs';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 import { wallClock } from './datecontext.js';
 import { loadDatabaseSync } from './sqlite.js';
-import { backedUp } from './state-files.js';
+import { backedUp, stateEntry } from './state-files.js';
 
 /**
  * Copia de seguridad nocturna del estado de Asistenta (bases de datos y memoria).
@@ -125,9 +125,21 @@ export function runBackup(opts: {
   const databases: string[] = [];
   const copiedDirs: string[] = [];
   try {
+    const secretsBasename = process.env.PA_SECRETS_FILE
+      ? basename(process.env.PA_SECRETS_FILE)
+      : 'secrets.json';
     for (const name of readdirSync(opts.stateDir)) {
       const from = join(opts.stateDir, name);
       if (!statSync(from).isFile()) continue;
+      // Nunca copiar bóvedas de secretos (vault.enc, secrets.json, PA_SECRETS_FILE, panel-token)
+      // ni entradas marcadas explícitamente `backup: false` en state-files.ts.
+      if (
+        name === 'secrets.json' ||
+        name === secretsBasename ||
+        stateEntry(name)?.backup === false
+      ) {
+        continue;
+      }
       // Las bases *.sqlite también entran (no todas acaban en .db).
       if (name.endsWith('.db') || name.endsWith('.sqlite')) {
         copyDb(from, join(tmp, name));

@@ -43,7 +43,7 @@ afterEach(() => {
   rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
 });
 
-const save = (text: string, stamp: string, scope = SCOPE): void =>
+const save = (text: string, stamp: string, scope = SCOPE): void => {
   store.saveRoutine({
     scope,
     name: `recordatorio-1: ${text} @${stamp}`,
@@ -51,6 +51,7 @@ const save = (text: string, stamp: string, scope = SCOPE): void =>
     prompt: text,
     schedule: onceCron(parseLocalStamp(stamp) as Date),
   });
+};
 
 /** Un runner como el del daemon: al sonar entrega y borra el puntual (settleOneShot). */
 function runner(fired: string[]): RoutineRunner {

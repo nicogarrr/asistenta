@@ -80,16 +80,23 @@ export function buildContextNote(
   const memoryEntries = memory.allIn(memoryScopesFor(thread.key).read);
   const renderedMemory = renderMemoryContext(memoryEntries);
   // Perfil v2 por propietario: una sola sección (perfil + memoria) sin duplicar
-  // el PERFIL.md. Si v2 está vacío se usa el perfil legado tal cual.
+  // el PERFIL.md. Solo sustituye al PERFIL.md legado si v2 tiene al menos un hecho
+  // vigente (evita el split-brain donde un OwnerProfile vacío ocultaba PERFIL.md).
   let profileSection = '';
+  let hasProfileV2 = false;
   if (profile) {
     try {
-      profileSection = buildMemoryPromptSection({ profile, memoryBody: renderedMemory?.body });
+      const facts = profile.load();
+      hasProfileV2 = Array.isArray(facts) && facts.some((fact) => fact?.supersededBy === null);
+      if (hasProfileV2) {
+        profileSection = buildMemoryPromptSection({ profile, memoryBody: renderedMemory?.body });
+      }
     } catch {
       profileSection = '';
+      hasProfileV2 = false;
     }
   }
-  if (profileSection) {
+  if (hasProfileV2 && profileSection) {
     parts.push(profileSection);
   } else {
     const frozen = snapshot?.contextNote() ?? '';
@@ -220,4 +227,50 @@ export function buildContextNote(
     }
   }
   return parts.join('\n');
+}
+
+/**
+ * Etiquetas XML volátiles por turno: cambian cada minuto o dependen del mensaje actual.
+ * Sacarlas del mensaje `system` inicial (que `pi-ai` fusiona en `messages[0]`) y
+ * pegarlas al último mensaje de usuario en `transformContext` mantiene `messages[0]`
+ * y TODO el historial previo idénticos bit a bit, maximizando el acierto de Prompt Cache.
+ */
+const VOLATILE_XML_TAGS = [
+  'now',
+  'tareas',
+  'episodios',
+  'otros_hilos',
+  'apuntes',
+  'correccion',
+  'fechas',
+] as const;
+
+const VOLATILE_TAG_RE = new RegExp(`<(${VOLATILE_XML_TAGS.join('|')})>[\\s\\S]*?<\\/\\1>`, 'g');
+const VOLATILE_LINE_RE = /^(?:Ahora:|Episodios recientes:|\[Fecha y hora\b).*$/gm;
+
+export interface SplitContextNote {
+  /** Bloques estables entre turnos (perfil, memoria, rutinas, skills, personalidad, proyecto). */
+  stable: string;
+  /** Bloques volátiles de este turno (hora actual, tareas abiertas, episodios, apuntes del turno). */
+  dynamic: string;
+}
+
+/**
+ * Separa una nota de contexto en parte estable (cacheable en `messages[0]`) y parte
+ * volátil (inyectable solo en el último turno en `transformContext`). Pura y determinista.
+ */
+export function splitContextNote(note: string): SplitContextNote {
+  if (!note.trim()) return { stable: '', dynamic: '' };
+  const dynamicParts: string[] = [];
+  let stable = note.replace(VOLATILE_TAG_RE, (match) => {
+    dynamicParts.push(match.trim());
+    return '';
+  });
+  stable = stable.replace(VOLATILE_LINE_RE, (match) => {
+    dynamicParts.push(match.trim());
+    return '';
+  });
+  stable = stable.replace(/\n{3,}/g, '\n\n').trim();
+  const dynamic = dynamicParts.filter(Boolean).join('\n');
+  return { stable, dynamic };
 }

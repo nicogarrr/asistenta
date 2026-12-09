@@ -73,7 +73,7 @@ describe('PA_PROVIDER_PRESET', () => {
   });
 
   it('preset desconocido falla claro', async () => {
-    process.env.PA_PROVIDER_PRESET = 'groq';
+    process.env.PA_PROVIDER_PRESET = 'proveedor-inexistente';
     await expect(freshConfig()).rejects.toThrow(/PA_PROVIDER_PRESET/);
   });
 });

@@ -104,7 +104,7 @@ interface MessageBatch {
 /** Tanda de mensajes abierta por hilo (a lo sumo una). */
 const openMessageBatches = new WeakMap<QueueableThread, MessageBatch>();
 
-function closeMessageBatch(thread: QueueableThread): void {
+export function closeMessageBatch(thread: QueueableThread): void {
   const box = openMessageBatches.get(thread);
   if (box) {
     box.closed = true;

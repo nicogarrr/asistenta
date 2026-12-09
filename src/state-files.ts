@@ -304,6 +304,13 @@ export const STATE_ENTRIES: readonly StateEntry[] = [
     growth: 'no crece: un solo fichero que se reescribe',
   },
   {
+    name: 'secrets.json',
+    what: 'almacén portable de secretos (Linux/macOS/modo portable)',
+    backup: false,
+    why: 'contiene secretos en texto plano; copiarlo a backups o espejos en la nube los expondría',
+    growth: 'no crece: un solo fichero que se reescribe',
+  },
+  {
     name: 'subtareas-fondo.json',
     what: 'diario de subtareas en segundo plano en curso (core/background-journal.ts)',
     backup: 'file',

@@ -8,17 +8,19 @@ import {
 import { lazySchema, Type } from './lazy-schema.js';
 
 /**
- * Conditional tool loading (P8).
+ * Conditional tool loading (P8 + optimización de tokens y caché).
  *
- * Every tool definition is sent on every request. The browser and media tools alone are
- * about 1.7k tokens, and most chats ("¿qué tengo hoy?", "recuérdame...") never touch
- * them. They are kept out of the request until the message looks like it needs them, or
- * the model asks for them with `cargar_herramienta`.
+ * Every tool definition is sent on every request. Sending ~68 domain tools eagerly burns
+ * ~26-30k tokens on a plain "Hola". Keeping only the core universal tools eager and
+ * deferring domain tools cuts cold-chat tool overhead by ~80-85%.
  *
- * Safety nets, because a keyword list will miss things:
- * - the loader tool is always present while something is still deferred;
- * - once loaded, a tool stays loaded for the rest of the chat;
- * - the loader's description lists what each deferred tool is for.
+ * Cache-stability design:
+ * - The loader tool's description is built ONCE (compact grouped catalog) and stays
+ *   placed right after the base tools so loading a deferred tool NEVER mutates the
+ *   leading `[...base, loader]` prefix (preserving KV/prompt cache).
+ * - Loaded tools are appended in deterministic load order.
+ * - `cargar_herramienta` accepts a single tool name, a comma-separated list ("computer, windows"),
+ *   or a group name ("escritorio", "correo", "dispositivos", ...), loading all in one step.
  */
 export type { DeferredSpec };
 
@@ -27,7 +29,9 @@ export const DEFERRED_DEFAULTS: Record<string, DeferredSpec> = deferredSpecs();
 
 const LoaderParams = lazySchema(() =>
   Type.Object({
-    nombre: Type.String({ description: 'Nombre de la herramienta a cargar.' }),
+    nombre: Type.String({
+      description: 'Nombre de herramienta, lista separada por comas o nombre de grupo a cargar.',
+    }),
   }),
 );
 
@@ -44,8 +48,12 @@ export const THREAD_ALLOW_TOOLS: string[] = threadAllowToolNames();
 export class ToolLoadout {
   readonly #base: AgentTool[];
   readonly #deferred = new Map<string, { tool: AgentTool; spec: DeferredSpec }>();
-  readonly #loaded = new Set<string>();
+  readonly #groups = new Map<string, string[]>();
+  /** Preserva el orden de inserción (append-only) para no invalidar el prefijo en caché. */
+  readonly #loaded: string[] = [];
+  readonly #loadedSet = new Set<string>();
   readonly #extras = new Map<string, AgentTool>();
+  readonly #staticLoaderDesc: string;
   #version = 0;
 
   constructor(
@@ -55,9 +63,46 @@ export class ToolLoadout {
     this.#base = [];
     for (const t of tools) {
       const spec = specs[t.name];
-      if (spec) this.#deferred.set(t.name, { tool: t, spec });
-      else this.#base.push(t);
+      if (spec) {
+        this.#deferred.set(t.name, { tool: t, spec });
+        const g = spec.group?.trim().toLowerCase();
+        if (g) {
+          const list = this.#groups.get(g) ?? [];
+          list.push(t.name);
+          this.#groups.set(g, list);
+        }
+      } else {
+        this.#base.push(t);
+      }
     }
+    this.#staticLoaderDesc = this.#buildStaticCatalogDescription();
+  }
+
+  #buildStaticCatalogDescription(): string {
+    if (this.#deferred.size === 0) return 'Carga herramientas bajo demanda.';
+    // Si son pocas (p.ej. tests o subconjuntos pequeños), incluye su propósito breve.
+    if (this.#deferred.size <= 6) {
+      const items = [...this.#deferred].map(([n, d]) => `${n} (${d.spec.purpose})`);
+      return `Activa herramientas bajo demanda: ${items.join('; ')}. Acepta un nombre o varios separados por comas.`;
+    }
+    // Catálogo agrupado ultra-compacto (~550 chars para ~60 herramientas) y estático:
+    // no cambia al cargar herramientas, manteniendo el prefijo de caché intacto.
+    const byGroup = new Map<string, string[]>();
+    const ungrouped: string[] = [];
+    for (const [name, { spec }] of this.#deferred) {
+      const g = spec.group?.trim().toLowerCase();
+      if (g) {
+        const list = byGroup.get(g) ?? [];
+        list.push(name);
+        byGroup.set(g, list);
+      } else {
+        ungrouped.push(name);
+      }
+    }
+    const segments: string[] = [];
+    for (const [g, list] of byGroup) segments.push(`${g}: ${list.join(', ')}`);
+    if (ungrouped.length) segments.push(`otras: ${ungrouped.join(', ')}`);
+    return `Carga tools por nombre, lista o grupo: ${segments.join(' | ')}.`;
   }
 
   /** Changes whenever the active set changes, so callers can tell cheaply. */
@@ -91,18 +136,30 @@ export class ToolLoadout {
 
   load(name: string): boolean {
     if (!this.#deferred.has(name)) return false;
-    if (!this.#loaded.has(name)) {
-      this.#loaded.add(name);
+    if (!this.#loadedSet.has(name)) {
+      this.#loadedSet.add(name);
+      this.#loaded.push(name);
       this.#version++;
     }
     return true;
+  }
+
+  /** Carga un grupo entero (p. ej. "escritorio") y devuelve las herramientas activadas. */
+  loadGroup(group: string): string[] {
+    const members = this.#groups.get(group.trim().toLowerCase());
+    if (!members) return [];
+    const added: string[] = [];
+    for (const name of members) {
+      if (!this.#loadedSet.has(name) && this.load(name)) added.push(name);
+    }
+    return added;
   }
 
   /** Load every deferred tool whose pattern matches the text. Returns what was added. */
   loadFor(text: string): string[] {
     const added: string[] = [];
     for (const [name, { spec }] of this.#deferred) {
-      if (!this.#loaded.has(name) && spec.pattern.test(text)) {
+      if (!this.#loadedSet.has(name) && spec.pattern.test(text)) {
         this.load(name);
         added.push(name);
       }
@@ -111,35 +168,71 @@ export class ToolLoadout {
   }
 
   #loader(): AgentTool<ReturnType<typeof LoaderParams>> {
-    const pending = [...this.#deferred]
-      .filter(([n]) => !this.#loaded.has(n))
-      .map(([n, d]) => `${n} (${d.spec.purpose})`);
     return {
       name: LOADER_TOOL_NAME,
       label: 'Cargar herramienta',
-      description: `Activa una herramienta que aún no está disponible: ${pending.join('; ')}. Úsala si la necesitas y no la ves; queda disponible en el siguiente paso.`,
+      description: this.#staticLoaderDesc,
       parameters: LoaderParams(),
       executionMode: 'sequential',
       execute: async (_id, args) => {
-        const name = args.nombre.trim().toLowerCase();
-        const ok = this.load(name);
-        const text = ok
-          ? `Herramienta "${name}" cargada. Ya puedes usarla en el siguiente paso.`
-          : `No existe la herramienta "${name}" para cargar. Disponibles: ${pending.join(', ') || 'ninguna'}.`;
-        return { content: [{ type: 'text', text }], details: { loaded: ok, name } };
+        const tokens = args.nombre
+          .split(/[,;\n]+/)
+          .map((s) => s.trim().toLowerCase())
+          .filter(Boolean);
+        const loadedNow: string[] = [];
+        const unknown: string[] = [];
+        for (const token of tokens) {
+          if (this.#deferred.has(token)) {
+            this.load(token);
+            loadedNow.push(token);
+          } else if (this.#groups.has(token)) {
+            const members = this.#groups.get(token) ?? [];
+            for (const m of members) this.load(m);
+            loadedNow.push(...members);
+          } else {
+            unknown.push(token);
+          }
+        }
+        const uniqueLoaded = [...new Set(loadedNow)];
+        if (uniqueLoaded.length > 0 && unknown.length === 0) {
+          const text =
+            uniqueLoaded.length === 1
+              ? `Herramienta "${uniqueLoaded[0]}" cargada. Ya puedes usarla en el siguiente paso.`
+              : `Herramientas cargadas: ${uniqueLoaded.join(', ')}. Ya puedes usarlas en el siguiente paso.`;
+          return {
+            content: [{ type: 'text', text }],
+            details: { loaded: true, names: uniqueLoaded, name: uniqueLoaded[0] },
+          };
+        }
+        const pending = [...this.#deferred]
+          .filter(([n]) => !this.#loadedSet.has(n))
+          .map(([n]) => n);
+        const groups = [...this.#groups.keys()];
+        const partial = uniqueLoaded.length ? `Cargadas: ${uniqueLoaded.join(', ')}. ` : '';
+        const text = `${partial}No existe la herramienta "${unknown.join(', ') || args.nombre.trim()}" para cargar. Disponibles: ${pending.join(', ') || 'ninguna'}${groups.length ? ` (grupos: ${groups.join(', ')})` : ''}.`;
+        return {
+          content: [{ type: 'text', text }],
+          details: { loaded: uniqueLoaded.length > 0, names: uniqueLoaded, unknown },
+        };
       },
     };
   }
 
-  /** Tools to send now: base, plus loaded ones, plus the loader while any is pending. */
+  /**
+   * Tools to send now: base + stable loader (while pending) + loaded in append order + extras.
+   * Keeping the loader right after base with a static description ensures `[...base, loader]`
+   * stays byte-identical across tool loads for prompt caching.
+   */
   active(): AgentTool[] {
-    const loaded = [...this.#deferred].filter(([n]) => this.#loaded.has(n)).map(([, d]) => d.tool);
-    const stillPending = this.#deferred.size > this.#loaded.size;
+    const loaded = this.#loaded
+      .map((n) => this.#deferred.get(n)?.tool)
+      .filter((t): t is AgentTool => t !== undefined);
+    const stillPending = this.#deferred.size > this.#loadedSet.size;
     return [
       ...this.#base,
+      ...(stillPending ? [this.#loader() as AgentTool] : []),
       ...loaded,
       ...this.#extras.values(),
-      ...(stillPending ? [this.#loader() as AgentTool] : []),
     ];
   }
 }

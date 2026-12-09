@@ -64,45 +64,17 @@ const Params = lazySchema(() =>
   Type.Object({
     action: Type.Union([Type.Literal('create'), Type.Literal('list'), Type.Literal('cancel')]),
     text: Type.Optional(
-      Type.String({
-        description:
-          'create: what to remind, in the second person ("apagar el horno"). cancel: a word from the reminder to cancel.',
-      }),
+      Type.String({ description: 'What to remind (2nd person) or cancel word.' }),
     ),
-    at: Type.Optional(
-      Type.String({
-        description:
-          "create, one time: local date and time as YYYY-MM-DDTHH:MM (24h, the user's timezone). Work it out from the <now> block. cancel: when several share the text, the time of the one to remove (HH:MM or YYYY-MM-DDTHH:MM).",
-      }),
-    ),
+    at: Type.Optional(Type.String({ description: 'Local YYYY-MM-DDTHH:MM (or HH:MM on cancel).' })),
     said: Type.Optional(
-      Type.String({
-        description:
-          'create: the user\'s own words for WHEN, verbatim ("mañana a las 9,30", "el viernes a las 8 de la tarde", "dentro de 2 horas", "cada lunes a las 9"). Always pass it with at, in_minutes or schedule: the tool reads it itself and, if it disagrees, the user\'s words win.',
-      }),
+      Type.String({ description: 'User verbatim time phrase ("mañana a las 9", "cada lunes").' }),
     ),
-    in_minutes: Type.Optional(
-      Type.Number({
-        description: 'create, one time: minutes from now (at least 2). Alternative to at.',
-      }),
-    ),
-    schedule: Type.Optional(
-      Type.String({
-        description:
-          'create, repeating: 5-field cron in local time (min hour day-of-month month day-of-week), e.g. "30 8 * * 1" for Mondays at 8:30.',
-      }),
-    ),
-    until: Type.Optional(
-      Type.String({
-        description:
-          'create, repeating only: last local day it may fire, YYYY-MM-DD ("cada día durante una semana", "hasta el viernes"). Omit when it has no end.',
-      }),
-    ),
+    in_minutes: Type.Optional(Type.Number({ description: 'One-shot minutes from now (>=2).' })),
+    schedule: Type.Optional(Type.String({ description: '5-field local cron (repeating).' })),
+    until: Type.Optional(Type.String({ description: 'Last local day YYYY-MM-DD (repeating).' })),
     skip_holidays: Type.Optional(
-      Type.Boolean({
-        description:
-          'create, repeating only: true when the user said «excepto festivos»: it does not fire on public holidays (national + region) and is not moved to another day.',
-      }),
+      Type.Boolean({ description: 'Skip public holidays (repeating).' }),
     ),
   }),
 );

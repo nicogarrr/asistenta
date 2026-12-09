@@ -169,8 +169,9 @@ describe('servidor HTTPS + WebSocket', () => {
     for (let i = 0; i < AIM_MAX_FAILURES; i++)
       await expect(open(srv.port, 'mala')).rejects.toThrow();
     await expect(open(srv.port, 'buena1')).rejects.toThrow(/403/);
+    const port = srv.port;
     const ws = await new Promise<WebSocket>((resolve, reject) => {
-      const w = new WebSocket(`wss://127.0.0.1:${srv.port}/ws?t=buena1`, {
+      const w = new WebSocket(`wss://127.0.0.1:${port}/ws?t=buena1`, {
         rejectUnauthorized: false,
         localAddress: '127.0.0.2',
       });

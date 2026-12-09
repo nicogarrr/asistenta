@@ -9,16 +9,7 @@ import { CAPABILITIES } from '../src/core/capabilities.js';
 // decida si mueve la máquina, si es solo de escritorio, si va libre en hilos o si es diferida.
 // Exentas = herramientas sin metadatos: sin mutex, en todos los modos, la Gate decide, siempre cargadas.
 const EXEMPT: Record<string, string> = {
-  calendar: 'calendario de Google: llamada de red; la Gate pregunta las escrituras',
-  correo: 'Gmail: llamada de red; la Gate marca la sesión al leer y pregunta cada envío',
-  decision: 'registro de decisiones en SQLite propio; no toca la máquina',
-  documents: 'índice de documentos (docs.sqlite); solo lectura/índice',
-  download: 'descarga a la carpeta de descargas; la Gate pregunta por acción',
-  fabrica: 'crea skills/herramientas propuestas; la Gate y el guard de selfimprove deciden',
-  servicio: 'publica servicios en la tailnet; la Gate pregunta por acción',
-  skills: 'lee y guarda skills procedimentales del modelo',
-  vigilar_precio: 'alta/baja de vigilancias de precio; mismas lecturas sin modelo que /vigila',
-  web: 'búsqueda web (red); sin estado de la máquina',
+  web: 'búsqueda web (red); herramienta core siempre cargada, sin estado de la máquina',
 };
 
 const ROOT = join(import.meta.dirname, '..');
