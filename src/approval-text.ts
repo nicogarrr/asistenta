@@ -123,6 +123,18 @@ export function formatApproval(
     const question = `Voy a crear tu cuenta en ${sitio} con tu correo ${shown}. ¿Confirmo?`;
     return withinBudget(question, question, 'cuentas');
   }
+  if (call.tool === 'servicio' && call.args.action === 'instalar' && target) {
+    // Lo declarado para instalar (method + installRef, vía gateHint): nunca se aprueba
+    // un comando local o imagen Docker a ciegas solo por el nombre del servicio.
+    if (hasInvisible(target)) return deniedInvisible('servicio');
+    if (redactSecrets(target) !== target) return deniedAltered('servicio');
+    const raw = ['¿Instalo este servicio?', target, `Motivo: ${reason}`].join('\n');
+    return withinBudget(
+      raw,
+      raw.replace(`Motivo: ${reason}`, `Motivo: ${redactSecrets(reason)}`),
+      'servicio',
+    );
+  }
   if (call.tool === 'objetivo' && call.args.action === 'activar' && target) {
     // El objetivo guardado, palabra por palabra (gateHint de la herramienta): lo que se
     // aprueba es lo que va a trabajar días, no un id.

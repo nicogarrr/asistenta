@@ -109,7 +109,7 @@ describe('herramienta shell con sandbox', () => {
       '-NoProfile',
       '-NonInteractive',
       '-Command',
-      'echo hola',
+      'try { [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false) } catch {}; $OutputEncoding = [System.Text.UTF8Encoding]::new($false); echo hola',
     ]);
     expect(text(r as never)).toContain('hola');
   });

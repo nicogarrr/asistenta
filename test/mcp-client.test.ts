@@ -81,7 +81,11 @@ describe('McpClient', () => {
     expect(tools[0]?.inputSchema).toMatchObject({ type: 'object' });
 
     const result = await client.callTool('echo', { hola: 'mundo' });
-    expect(result).toEqual({ text: JSON.stringify({ hola: 'mundo' }), isError: false });
+    expect(result).toEqual({
+      text: JSON.stringify({ hola: 'mundo' }),
+      isError: false,
+      attachments: [{ type: 'image', mimeType: 'image/png', data: 'AAAA' }],
+    });
   });
 
   it('marca isError cuando la tool remota falla', async () => {
