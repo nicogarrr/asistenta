@@ -272,7 +272,7 @@ describe('P0 Security & Stability Regressions', () => {
       mkdirSync(stateDir, { recursive: true });
       writeFileSync(join(stateDir, 'secrets.json'), '{"apiKey":"TOP-SECRET"}');
       writeFileSync(join(stateDir, 'tareas.json'), '[]');
-      const res = runBackup({ stateDir, backupDir });
+      const res = runBackup({ stateDir, destDir: backupDir });
       expect(existsSync(join(res.dir, 'tareas.json'))).toBe(true);
       expect(existsSync(join(res.dir, 'secrets.json'))).toBe(false);
     } finally {
