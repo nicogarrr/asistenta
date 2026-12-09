@@ -252,7 +252,7 @@ export const TELEGRAM_COMMANDS = [
   },
   {
     command: 'mcp',
-    description: 'Recursos y prompts de tus servidores MCP',
+    description: 'Estado, recursos y prompts de tus servidores MCP',
   },
   {
     command: 'evolucion',
