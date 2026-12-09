@@ -59,6 +59,11 @@ export const STATE_ENTRIES: readonly StateEntry[] = [
   { name: 'goals.db', what: 'objetivos', backup: 'db' },
   { name: 'tareas.json', what: 'tablero semanal de tareas', backup: 'file' },
   {
+    name: 'budget-brake.json',
+    what: 'estado del freno de presupuesto diario (día del override manual)',
+    backup: 'file',
+  },
+  {
     name: 'iphone-ordenes.json',
     what: 'órdenes al iPhone por correo: clave del asunto y órdenes sin confirmar',
     backup: 'file',
