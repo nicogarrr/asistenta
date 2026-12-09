@@ -1,5 +1,5 @@
 import { execFile } from 'node:child_process';
-import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, rmSync } from 'node:fs';
 import { createServer, type Server } from 'node:http';
 import { type AddressInfo, connect } from 'node:net';
 import { tmpdir } from 'node:os';
@@ -157,35 +157,35 @@ d('yt-dlp por el proxy guardian (vector 19)', () => {
   });
 
   it('el cableado: downloadVideo, downloadAudio y getVideoText pasan --proxy', async () => {
-    const dir = mkdtempSync(join(tmpdir(), 'pa-ytg-fake-'));
-    try {
-      const log = join(dir, 'args.txt');
-      const fake = join(dir, 'fake-ytdlp.sh');
-      writeFileSync(fake, `#!/bin/sh\necho "$@" >> ${log}\nexit 1\n`);
-      chmodSync(fake, 0o755);
-      const guard = async () => true;
-      const fetchImpl = (async () => new Response('', { status: 200 })) as typeof fetch;
-      const u = 'https://www.youtube.com/watch?v=dQw4w9WgXcQ';
-      await downloadVideo(u, fake, { guard, fetchImpl });
-      await downloadAudio(u, fake, { guard, fetchImpl });
-      const vistos: string[][] = [];
-      await getVideoText(u, {
-        ytdlp: fake,
-        runImpl: (async (_f: string, a: string[]) => {
-          vistos.push(a);
-          return { stdout: '', stderr: '', code: 1 };
-        }) as never,
-      });
-      const lineas = readFileSync(log, 'utf8')
-        .trim()
-        .split('\n')
-        .filter((l) => !l.includes('--list-impersonate-targets'));
-      const conProxy = lineas.filter((l) => /--proxy http:\/\/127\.0\.0\.1:\d+/.test(l));
-      expect(lineas.length).toBeGreaterThanOrEqual(2);
-      expect(conProxy.length).toBe(lineas.length);
-      expect(vistos[0]).toContain('--proxy');
-    } finally {
-      rmSync(dir, { recursive: true, force: true });
+    const guard = async () => true;
+    const fetchImpl = (async () => new Response('', { status: 200 })) as typeof fetch;
+    const u = 'https://www.youtube.com/watch?v=dQw4w9WgXcQ';
+    const recorder = () => {
+      const calls: string[][] = [];
+      const runImpl = async (_f: string, a: string[]) => {
+        if (!a.includes('--list-impersonate-targets')) calls.push(a);
+        return { stdout: '', stderr: '', code: 1 as const };
+      };
+      return { calls, runImpl };
+    };
+    const v = recorder();
+    await downloadVideo(u, 'yt-dlp-fake-video', { guard, fetchImpl }, v.runImpl);
+    const a = recorder();
+    await downloadAudio(u, 'yt-dlp-fake-audio', { guard, fetchImpl }, a.runImpl);
+    const t = recorder();
+    await getVideoText(u, {
+      ytdlp: 'yt-dlp-fake-text',
+      runImpl: t.runImpl as never,
+    });
+    for (const [nombre, calls] of [
+      ['downloadVideo', v.calls],
+      ['downloadAudio', a.calls],
+      ['getVideoText', t.calls],
+    ] as const) {
+      expect(calls.length, nombre).toBeGreaterThanOrEqual(1);
+      const i = calls[0]?.indexOf('--proxy') ?? -1;
+      expect(i, nombre).toBeGreaterThanOrEqual(0);
+      expect(calls[0]?.[i + 1], nombre).toMatch(/^http:\/\/127\.0\.0\.1:\d+$/);
     }
   });
 });

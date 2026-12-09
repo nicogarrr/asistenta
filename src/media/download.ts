@@ -314,6 +314,7 @@ export async function downloadVideo(
     /** Hosts permitidos (PA_FETCH_ALLOWED_HOSTS): enlace inicial y cada redirección. */
     allowHost?: (hostname: string) => boolean;
   } = {},
+  runImpl: typeof run = run,
 ): Promise<DownloadResult> {
   const url = parsePublicUrl(rawUrl);
   if (
@@ -343,7 +344,7 @@ export async function downloadVideo(
   try {
     let tooBig = false;
     // Looks like a real Chrome to sites that fingerprint TLS; null when yt-dlp cannot.
-    let impersonate = await impersonateTarget(ytdlp);
+    let impersonate = await impersonateTarget(ytdlp, runImpl);
     for (const height of HEIGHTS) {
       const proxyArgs = await ytdlpProxyArgs();
       const args = (imp: string | null): string[] => [
@@ -372,7 +373,7 @@ export async function downloadVideo(
         '--',
         finalUrl.toString(),
       ];
-      let res = await run(ytdlp, args(impersonate), VIDEO_TIMEOUT_MS);
+      let res = await runImpl(ytdlp, args(impersonate), VIDEO_TIMEOUT_MS);
       if (
         impersonate &&
         res.code !== 0 &&
@@ -384,7 +385,7 @@ export async function downloadVideo(
           stderr: res.stderr.slice(0, 300),
         });
         impersonate = null;
-        res = await run(ytdlp, args(null), VIDEO_TIMEOUT_MS);
+        res = await runImpl(ytdlp, args(null), VIDEO_TIMEOUT_MS);
       }
       if (res.code === 'ENOENT') {
         return {

@@ -1,5 +1,5 @@
 import { type ChildProcess, spawn } from 'node:child_process';
-import { mkdtempSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import {
   type AddressInfo,
   connect,
@@ -9,6 +9,7 @@ import {
 } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { afterEach, describe, expect, it } from 'vitest';
 import { type GuardProxy, startGuardProxy } from '../src/browser/guard-proxy.js';
 import { closeYtdlpGuard, ytdlpProxyArgs } from '../src/media/ytdlp-guard.js';
@@ -147,9 +148,26 @@ describe('proxy compartido de yt-dlp: reuso y unref', () => {
     const mod = join(import.meta.dirname, '..', 'src', 'browser', 'guard-proxy.ts');
     writeFileSync(
       f,
-      `import { startGuardProxy } from ${JSON.stringify(mod)};\nawait startGuardProxy({ unref: ${unref} });\nconsole.log('listo');\n`,
+      [
+        "import { existsSync } from 'node:fs';",
+        "import { registerHooks } from 'node:module';",
+        "import { fileURLToPath } from 'node:url';",
+        'registerHooks({',
+        '  resolve(specifier, ctx, next) {',
+        "    if (specifier.endsWith('.js') && ctx.parentURL?.startsWith('file:')) {",
+        "      const u = new URL(specifier.slice(0, -3) + '.ts', ctx.parentURL);",
+        '      if (existsSync(fileURLToPath(u))) return next(u.href, ctx);',
+        '    }',
+        '    return next(specifier, ctx);',
+        '  },',
+        '});',
+        `const { startGuardProxy } = await import(${JSON.stringify(pathToFileURL(mod).href)});`,
+        `await startGuardProxy({ unref: ${unref} });`,
+        "console.log('listo');",
+        '',
+      ].join('\n'),
     );
-    const p = spawn(process.execPath, ['--import', 'tsx', f], {
+    const p = spawn(process.execPath, ['--experimental-strip-types', f], {
       cwd: join(import.meta.dirname, '..'),
     });
     let out = '';
@@ -158,6 +176,7 @@ describe('proxy compartido de yt-dlp: reuso y unref', () => {
     });
     cerrar.push(() => {
       p.kill('SIGKILL');
+      rmSync(dir, { recursive: true, force: true });
     });
     return { p, salida: () => out };
   }
