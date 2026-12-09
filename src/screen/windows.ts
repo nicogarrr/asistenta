@@ -126,6 +126,47 @@ export function mouseButtonFlags(button: string): { down: string; up: string } {
   return flags;
 }
 
+/** Read a non-negative millisecond override from env, clamped to `max`. */
+function envMs(env: NodeJS.ProcessEnv, name: string, fallback: number, max: number): number {
+  const raw = Number(env[name]);
+  if (!Number.isFinite(raw) || raw < 0) return fallback;
+  return Math.min(max, Math.round(raw));
+}
+
+/**
+ * Pausa tras colocar el cursor antes de un clic y entre clics repetidos (ms).
+ * `PA_COMPUTER_CLICK_SETTLE_MS`, por defecto 0: `SetCursorPos` es síncrono y el
+ * `Start-Sleep` fijo de 40 ms delante y detrás era tiempo muerto en cada clic.
+ */
+export function clickSettleMs(env = process.env): number {
+  return envMs(env, 'PA_COMPUTER_CLICK_SETTLE_MS', 0, 1000);
+}
+
+/**
+ * Pausa tras colocar el cursor antes de una muesca de rueda y entre muescas (ms).
+ * `PA_COMPUTER_SCROLL_SETTLE_MS`, por defecto 0: los eventos de rueda se encolan.
+ */
+export function scrollSettleMs(env = process.env): number {
+  return envMs(env, 'PA_COMPUTER_SCROLL_SETTLE_MS', 0, 1000);
+}
+
+/**
+ * Pausa tras colocar el cursor antes de pulsar el botón en un arrastre (ms).
+ * `PA_COMPUTER_DRAG_SETTLE_MS`, por defecto 0.
+ */
+export function dragSettleMs(env = process.env): number {
+  return envMs(env, 'PA_COMPUTER_DRAG_SETTLE_MS', 0, 1000);
+}
+
+/**
+ * Pausa entre los movimientos interpolados de un arrastre (ms).
+ * `PA_COMPUTER_DRAG_STEP_MS`, por defecto 10 (antes 25): da tiempo a que el
+ * destino vea el arrastre sin los ~300 ms fijos de antes.
+ */
+export function dragStepMs(env = process.env): number {
+  return envMs(env, 'PA_COMPUTER_DRAG_STEP_MS', 10, 200);
+}
+
 export class WindowsScreen implements ScreenBackend {
   private readonly runPowerShell: (script: string) => Promise<{ stdout: string; stderr: string }>;
   constructor(runPowerShell?: (script: string) => Promise<{ stdout: string; stderr: string }>) {
@@ -217,10 +258,11 @@ export class WindowsScreen implements ScreenBackend {
     const clicks = Math.max(1, Math.min(5, Math.trunc(Number.isFinite(requested) ? requested : 1)));
     // SetCursorPos + mouse_event rather than SendInput: it does not require this
     // process to be the foreground window.
+    const settle = clickSettleMs();
+    const tap = `[M]::mouse_event(${flags.down},0,0,0,[IntPtr]::Zero); [M]::mouse_event(${flags.up},0,0,0,[IntPtr]::Zero)`;
     const sequence = Array.from(
       { length: clicks },
-      () =>
-        `[M]::mouse_event(${flags.down},0,0,0,[IntPtr]::Zero); [M]::mouse_event(${flags.up},0,0,0,[IntPtr]::Zero); Start-Sleep -Milliseconds 40`,
+      () => (settle > 0 ? `${tap}; Start-Sleep -Milliseconds ${settle}` : tap),
     ).join('\n');
 
     await this.#physicalPs(`
@@ -228,7 +270,7 @@ $ErrorActionPreference='Stop'
 Add-Type -AssemblyName System.Windows.Forms
 ${ADD_TYPE_MOUSE}
 if (-not [PaDesktop]::SetCursorPos(${x}, ${y})) { throw 'No se pudo mover el cursor físico.' }
-Start-Sleep -Milliseconds 40
+${settle > 0 ? `Start-Sleep -Milliseconds ${settle}` : ''}
 ${sequence}
 `);
   }
@@ -242,17 +284,18 @@ ${sequence}
     const n = Math.max(-WHEEL_MAX_NOTCHES, Math.min(WHEEL_MAX_NOTCHES, Math.trunc(notches)));
     if (n === 0) return;
     const delta = -120 * Math.sign(n);
+    const settle = scrollSettleMs();
+    const notch = `[M]::mouse_event(0x0800,0,0,[uint32]${delta >>> 0},[IntPtr]::Zero)`;
     const steps = Array.from(
       { length: Math.abs(n) },
-      () =>
-        `[M]::mouse_event(0x0800,0,0,[uint32]${delta >>> 0},[IntPtr]::Zero); Start-Sleep -Milliseconds 30`,
+      () => (settle > 0 ? `${notch}; Start-Sleep -Milliseconds ${settle}` : notch),
     ).join('\n');
     await this.#physicalPs(`
 $ErrorActionPreference='Stop'
 Add-Type -AssemblyName System.Windows.Forms
 ${ADD_TYPE_MOUSE}
 if (-not [PaDesktop]::SetCursorPos(${x}, ${y})) { throw 'No se pudo mover el cursor físico.' }
-Start-Sleep -Milliseconds 40
+${settle > 0 ? `Start-Sleep -Milliseconds ${settle}` : ''}
 ${steps}
 `);
   }
@@ -266,12 +309,14 @@ if (-not [PaDesktop]::SetCursorPos(${x}, ${y})) { throw 'No se pudo mover el cur
   }
 
   async drag(x: number, y: number, toX: number, toY: number): Promise<void> {
+    const settle = dragSettleMs();
+    const stepMs = dragStepMs();
     const script = `
 $ErrorActionPreference='Stop'
 Add-Type -AssemblyName System.Windows.Forms
 ${ADD_TYPE_MOUSE}
 if (-not [PaDesktop]::SetCursorPos(${x}, ${y})) { throw 'No se pudo mover el cursor físico.' }
-Start-Sleep -Milliseconds 80
+${settle > 0 ? `Start-Sleep -Milliseconds ${settle}` : ''}
 [M]::mouse_event(0x0002,0,0,0,[IntPtr]::Zero)
 try {
   $steps = 12
@@ -280,7 +325,7 @@ try {
     $nx = [int](${x} + (${toX} - ${x}) * $t)
     $ny = [int](${y} + (${toY} - ${y}) * $t)
     if (-not [PaDesktop]::SetCursorPos($nx, $ny)) { throw 'No se pudo arrastrar el cursor físico.' }
-    Start-Sleep -Milliseconds 25
+    ${stepMs > 0 ? `Start-Sleep -Milliseconds ${stepMs}` : ''}
   }
 } finally {
   [M]::mouse_event(0x0004,0,0,0,[IntPtr]::Zero)

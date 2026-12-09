@@ -22,7 +22,7 @@
  */
 
 /** Tope por bloque, contando las etiquetas de apertura y cierre. */
-export const MEMORY_PROMPT_BLOCK_CAP = 6000;
+export const MEMORY_PROMPT_BLOCK_CAP = 3500;
 
 /** Lo minimo que necesita el perfil para decidir y pintar sus hechos. */
 export interface PromptProfile {

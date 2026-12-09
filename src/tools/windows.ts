@@ -1,14 +1,10 @@
-import { execFile } from 'node:child_process';
-import { promisify } from 'node:util';
 import type { AgentTool } from '@earendil-works/pi-agent-core';
-import { childEnv } from '../child-env.js';
 import { lazySchema, Type } from '../core/lazy-schema.js';
 import { log } from '../log.js';
 import { lastSharedView } from '../screen/ui-map.js';
+import { defaultRunner } from '../screen/windows.js';
 import { foldAccents } from '../text.js';
 import { psErrorSummary } from './ps-error.js';
-
-const execFileAsync = promisify(execFile);
 
 /**
  * Windows windows and UI Automation, with nothing installed.
@@ -46,51 +42,90 @@ export interface WindowInfo {
   focused: boolean;
 }
 
+/** One PowerShell call used by this tool; injectable for tests and the benchmark. */
+export type WindowsShellRunner = (
+  script: string,
+  timeoutMs?: number,
+) => Promise<{ stdout: string; stderr: string }>;
+
+let runnerOverride: WindowsShellRunner | null = null;
+let hostRunner: WindowsShellRunner | null = null;
+
+/**
+ * Replace the PowerShell runner used by this tool (tests and `cua-bench.mjs`), or
+ * pass `null` to go back to the shared persistent host.
+ */
+export function setWindowsShellRunner(runner: WindowsShellRunner | null): void {
+  runnerOverride = runner;
+  hostRunner = null;
+}
+
+function shellRunner(): WindowsShellRunner {
+  if (runnerOverride) return runnerOverride;
+  // The shared persistent host (ps-host.ts) with the cold execFile fallback of
+  // `defaultRunner`. Before this, every `windows` query paid 2-4 cold spawns.
+  hostRunner ??= defaultRunner();
+  return hostRunner;
+}
+
 async function ps(script: string, timeoutMs = 20_000): Promise<string> {
-  const { stdout } = await execFileAsync(
-    'powershell.exe',
-    ['-NoProfile', '-NonInteractive', '-Command', script],
-    { encoding: 'utf8', env: childEnv(), timeout: timeoutMs, maxBuffer: 8 * 1024 * 1024 },
-  ).catch((err: unknown) => {
+  try {
+    const { stdout } = await shellRunner()(script, timeoutMs);
+    return stdout;
+  } catch (err) {
     log.warn('powershell helper failed', psErrorSummary(err));
-    return { stdout: '' };
-  });
-  return stdout;
+    return '';
+  }
 }
 
 /**
- * Visible top-level windows.
+ * Visible top-level windows, and the pid of the foreground window in the SAME
+ * PowerShell spawn: these used to be two cold processes per `list` query.
  *
  * `MainWindowTitle` only reports each process's main window, so secondary dialogs and
  * some tool windows are absent. That is a real gap and it is why this is paired with
  * UI Automation rather than used alone: the tree reaches into dialogs that the process
  * list cannot see.
+ *
+ * The foreground probe is a minimal single P/Invoke. If Add-Type is unavailable the
+ * catch leaves the pid at 0 and every window just reports focused: false, which is a
+ * graceful degradation.
  */
-/** Pid of the process owning the foreground window, or 0. */
-async function foregroundPid(): Promise<string> {
-  // Minimal single P/Invoke. If Add-Type is unavailable the result is empty and every
-  // window just reports focused: false, which is a graceful degradation.
-  return ps(`try {
+function windowListScript(): string {
+  return `$fg = 0
+try {
   if (-not ('PaFg' -as [type])) {
     Add-Type -TypeDefinition 'using System;using System.Runtime.InteropServices;public class PaFg{[DllImport("user32.dll")]public static extern IntPtr GetForegroundWindow();[DllImport("user32.dll")]public static extern uint GetWindowThreadProcessId(IntPtr h, out uint p);}'
   }
   $h = [PaFg]::GetForegroundWindow()
-  $p = 0
-  [PaFg]::GetWindowThreadProcessId($h, [ref]$p) | Out-Null
-  Write-Output $p
-} catch { Write-Output 0 }`);
+  [PaFg]::GetWindowThreadProcessId($h, [ref]$fg) | Out-Null
+} catch { $fg = 0 }
+Write-Output "PA_FG $fg"
+Get-Process | Where-Object { $_.MainWindowTitle -and $_.MainWindowHandle } | ForEach-Object {
+  "$($_.ProcessName)|$($_.Id)|$($_.MainWindowHandle)|$($_.MainWindowTitle -replace '[\\r\\n|]', ' ')"
+}`;
+}
+
+/** Reads the `PA_FG <pid>` marker and the window rows out of `windowListScript`. */
+export function parseWindowList(stdout: string): { fgPid: number; rows: string[] } {
+  let fgPid = 0;
+  const rows: string[] = [];
+  for (const line of stdout.split(/\r?\n/)) {
+    const marker = /^PA_FG (-?\d+)\s*$/.exec(line.trim());
+    if (marker) {
+      fgPid = Number(marker[1]) || 0;
+      continue;
+    }
+    if (line) rows.push(line);
+  }
+  return { fgPid, rows };
 }
 
 export async function listWindows(): Promise<WindowInfo[]> {
-  const fgPid = Number((await foregroundPid()).trim()) || 0;
-  const rows = await ps(
-    `Get-Process | Where-Object { $_.MainWindowTitle -and $_.MainWindowHandle } | ForEach-Object {
-  "$($_.ProcessName)|$($_.Id)|$($_.MainWindowHandle)|$($_.MainWindowTitle -replace '[\\r\\n|]', ' ')"
-}`,
-  );
+  const { fgPid, rows } = parseWindowList(await ps(windowListScript()));
 
   const out: WindowInfo[] = [];
-  for (const line of rows.split(/\r?\n/)) {
+  for (const line of rows) {
     const parts = line.split('|');
     if (parts.length < 4 || !parts[3]) continue;
     const pid = Number(parts[1]);
@@ -139,6 +174,17 @@ export function pickWindow(windows: WindowInfo[], match: string): WindowInfo | u
   );
 }
 
+/**
+ * Pause after `AppActivate` before returning, in ms. `PA_COMPUTER_FOCUS_SETTLE_MS`,
+ * default 0: activation is synchronous enough that the fixed 250ms was dead time.
+ * Set it if a slow app needs the window painted before the next action.
+ */
+export function focusSettleMs(env: NodeJS.ProcessEnv = process.env): number {
+  const raw = Number(env.PA_COMPUTER_FOCUS_SETTLE_MS);
+  if (!Number.isFinite(raw) || raw < 0) return 0;
+  return Math.min(2000, Math.round(raw));
+}
+
 export async function activateWindow(match: string): Promise<{ ok: boolean; title: string }> {
   const windows = await listWindows();
   const target = pickWindow(windows, match);
@@ -148,10 +194,11 @@ export async function activateWindow(match: string): Promise<{ ok: boolean; titl
       `no encuentro ninguna ventana con "${match}". Ventanas abiertas: ${names.join(' | ') || '(ninguna)'}`,
     );
   }
+  const settle = focusSettleMs();
   const out = await ps(
     `$ws = New-Object -ComObject WScript.Shell
 $ok = $ws.AppActivate(${target.pid})
-if ($ok) { Start-Sleep -Milliseconds 250 }
+${settle > 0 ? `if ($ok) { Start-Sleep -Milliseconds ${settle} }` : ''}
 Write-Output $(if ($ok) { 'ok' } else { 'refused' })`,
   );
   return { ok: out.trim() === 'ok', title: target.title };
@@ -246,6 +293,17 @@ export function buildControlsScript(opts: {
 $ErrorActionPreference='Stop'
 $PA_FOREGROUND_PID = ${opts.fgPid}
 $PaTargetHandle = ${opts.targetHandle}
+if ($PA_FOREGROUND_PID -le 0 -and '${opts.filter}' -eq '') {
+  # Foreground pid folded into this script: controls with no match used to pay a
+  # second cold PowerShell just to learn which window the user is looking at.
+  try {
+    if (-not ('PaFg' -as [type])) {
+      Add-Type -TypeDefinition 'using System;using System.Runtime.InteropServices;public class PaFg{[DllImport("user32.dll")]public static extern IntPtr GetForegroundWindow();[DllImport("user32.dll")]public static extern uint GetWindowThreadProcessId(IntPtr h, out uint p);}'
+    }
+    $hfg = [PaFg]::GetForegroundWindow()
+    [PaFg]::GetWindowThreadProcessId($hfg, [ref]$PA_FOREGROUND_PID) | Out-Null
+  } catch { $PA_FOREGROUND_PID = 0 }
+}
 Add-Type -AssemblyName UIAutomationClient
 Add-Type -AssemblyName UIAutomationTypes
 $A = [System.Windows.Automation.AutomationElement]
@@ -290,7 +348,19 @@ if ($null -eq $win) {
   Write-Output 'NOTFOUND||0'
   exit
 }
-Write-Output ("FOUND|" + $win.Current.Name + "|" + $win.Current.NativeWindowHandle)
+$paHandle = 0
+try { $paHandle = [int]$win.Current.NativeWindowHandle } catch { $paHandle = 0 }
+$paDpi = 96
+try {
+  if ($paHandle -ne 0) {
+    if (-not ('PaDpiW' -as [type])) {
+      Add-Type -TypeDefinition 'using System;using System.Runtime.InteropServices;public class PaDpiW{[DllImport("user32.dll")]public static extern uint GetDpiForWindow(IntPtr h);}'
+    }
+    $d = [PaDpiW]::GetDpiForWindow([IntPtr]$paHandle)
+    if ($d -gt 0) { $paDpi = [int]$d }
+  }
+} catch { $paDpi = 96 }
+Write-Output ("FOUND|" + $win.Current.Name + "|" + $paHandle + "|" + $paDpi)
 try {
   $cr = New-Object System.Windows.Automation.CacheRequest
   $cr.TreeScope = [System.Windows.Automation.TreeScope]'Element, Children'
@@ -365,12 +435,10 @@ export async function listControls(
   const target = windows ? pickWindow(windows, wanted) : undefined;
   const filter = (target?.title ?? wanted).replace(/'/g, "''");
   const targetHandle = target && Number.isSafeInteger(target.handle) ? target.handle : 0;
-  // Resolved here so the script can prefer the window the user is actually looking
-  // at, and so the foreground probe is a single PowerShell round trip rather than one
-  // per candidate window (listWindows already asked it when there is a match).
-  const fgPid = windows
-    ? (windows.find((w) => w.focused)?.pid ?? 0)
-    : Number((await foregroundPid()).trim()) || 0;
+  // With a match, listWindows already told us which window is focused. Without one,
+  // the pid is computed INSIDE the UIA script, so `controls` with no match costs one
+  // spawn instead of a separate foreground probe plus the UIA script.
+  const fgPid = windows ? (windows.find((w) => w.focused)?.pid ?? 0) : 0;
   const script = buildControlsScript({ fgPid, targetHandle, filter, limit });
   const stdout = await ps(script, 15_000);
 
@@ -379,15 +447,14 @@ export async function listControls(
   const controls: ControlInfo[] = [];
   let visible = 0;
   let window = '';
-  let handle = 0;
   let error = '';
   if (header.startsWith('FOUND|')) {
     const parts = header.split('|');
     window = parts[1] ?? '';
-    handle = Number(parts[2]) || 0;
-    // Convert from UI Automation's logical pixels to physical pixels (`* scale`,
-    // matching `ui-map.ts`).
-    const scale = await dpiScaleFor(handle);
+    // The DPI arrives on the FOUND line: the UIA script reads it in the same spawn,
+    // so `controls` no longer pays a second PowerShell for `dpiScaleFor`.
+    const dpi = Number(parts[3]);
+    const scale = Number.isFinite(dpi) && dpi > 0 ? dpi / 96 : 1;
     for (const line of lines.slice(1)) {
       if (line.startsWith('COUNT|')) {
         visible = Number(line.slice(6)) || 0;

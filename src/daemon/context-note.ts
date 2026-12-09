@@ -241,10 +241,12 @@ const VOLATILE_XML_TAGS = [
   'now',
   'tareas',
   'episodios',
-  'otros_hilos',
+  'otras_conversaciones',
   'apuntes',
   'correccion',
   'fechas',
+  'workstreams',
+  'instintos',
 ] as const;
 
 // Acepta atributos (`<apuntes tema="derecho">`): sin ellos, el bloque entero

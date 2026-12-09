@@ -131,6 +131,8 @@ Pídeselo con tus palabras, por texto o por voz. Algunos ejemplos:
 
 «Pon la uno», «baja el volumen a la mitad», «abre Netflix». Teles LG con webOS: encender por red, volumen, canales y apps. Las órdenes sencillas son directas y no gastan modelo (`/tv`). Guía: [docs/tv-ordenes.md](docs/tv-ordenes.md).
 
+**¿Primera vez? Solo di «Conéctate a la TV».** Busca las teles de la wifi, te las enseña (marca, modelo e IP), elige sola si hay una, empareja con el aviso de la pantalla y la recuerda. También puedes escribir `pa tv setup` (o `pa tv conectar`) en la terminal. Paso a paso: [docs/tv-conectar.md](docs/tv-conectar.md).
+
 ### Correo
 
 «¿Tengo correos del banco?», «contesta al del taller que lo miro el lunes». Lee y envía desde tu propio Gmail. Antes de enviar te enseña el correo exacto (para, asunto y texto) y espera tu sí. Guía: [docs/correo.md](docs/correo.md).
@@ -500,6 +502,7 @@ La suite tiene más de 1.200 archivos de test; el runner ejecuta una fase genera
 - [`docs/diagnose-cli-qa.md`](docs/diagnose-cli-qa.md): diagnóstico local y QA.
 - [`docs/daemon-stop-qa.md`](docs/daemon-stop-qa.md): parada Linux, pruebas y límites.
 - [`docs/tv-ordenes.md`](docs/tv-ordenes.md): órdenes a la tele LG y encendido por red; `pa tv mac auto` lee la MAC de la tele de la red (con la tele encendida).
+- [`docs/tv-conectar.md`](docs/tv-conectar.md): primera conexión («Conéctate a la TV»): descubrimiento, autoselección, emparejamiento por marca y la lista de errores en castellano.
 - [`docs/skills-incluidas.md`](docs/skills-incluidas.md): skills de ingeniería incluidas (diagnosticar bugs, TDD), que solo se cargan al programar.
 - Rutinas programadas: si el PC estaba apagado o dormido a la hora de una rutina, al volver se ejecuta UNA vez con retraso (avisando de la hora a la que tocaba) si no ha pasado la ventana de gracia (mitad del periodo, entre 2 min y 2 h); si ya pasó, no se ejecuta y queda anotada como perdida. Desactivar: `PA_ROUTINE_CATCHUP=0`.
 - Evolución semanal (`src/evolve`): un candidato solo se promueve con la checklist de verificación completa (spec escrita, sin ficheros prohibidos, medición válida, sin más fallos que la base) y deja `state/evolve/promovido-<n>.receipt.md` junto al parche.

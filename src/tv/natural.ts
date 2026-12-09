@@ -31,6 +31,8 @@ export type TvIntent =
   | { action: 'media'; command: 'play' | 'pause' | 'stop' | 'rewind' | 'fastForward' }
   | { action: 'input'; input: string }
   | { action: 'status' }
+  /** «conéctate a la TV», «conecta la televisión»: descubrir y emparejar sin tener nada configurado. */
+  | { action: 'connect' }
   | { action: 'scene'; scene: string; appId?: string }
   | { action: 'key'; name: TvKeyName }
   | { action: 'picture'; pictureMode: string }
@@ -500,6 +502,14 @@ const COLETILLA = /^(?:no|si|vale|bueno|pues|perdona|perdon|gracias|ok|venga|oye
 
 const PON_LA_TELE = new RegExp(`^(?:pon|ponme|ponnos)${YA} ${TV}`);
 
+/**
+ * «conéctate a la TV», «conecta la televisión», «busca la tele», «configura la
+ * tele»: querer conectar con la tele (descubrirla y emparejarla si no lo está).
+ * Solo con la tele como objeto: «conecta el HDMI» o «busca en YouTube» no.
+ */
+const CONECTAR =
+  /^(?:conectate|conectame|conecta|conectar|conecte|vincula|vinculate|vincular|empareja|emparejate|emparejar|configura|configurame|configurar|busca|buscame|buscar|encuentra|encuentrame|encontrar|localiza|localizame|localizar)(?: (?:me|te|nos))?(?: (?:con|a|en))? (?:la |el |mi |nuestra )?(?:tele|television|televisor|tv|pantalla)$/;
+
 /** «<orden> que/porque <motivo>». */
 const MOTIVO = /^(.+?) (?:que|porque|pq|xq) (.+)$/;
 /**
@@ -734,6 +744,9 @@ function parseOne(text: string): TvIntent | null {
   ) {
     return { action: 'power', on: true };
   }
+  // «conéctate a la TV», «conecta la televisión», «configura la tele»: descubrir
+  // y emparejar (la tool lo hace; aquí solo se reconoce la intención).
+  if (CONECTAR.test(t)) return { action: 'connect' };
 
   // "baja a la mitad", "volumen a la mitad": lee el volumen real y lo deja
   // en la mitad; nunca sube. "sube a la mitad" no entra (seria ambiguo).
@@ -1027,6 +1040,8 @@ export function describeTvIntent(i: TvIntent): string {
       return `cambiar a ${i.input.toUpperCase()}`;
     case 'status':
       return 'mirar el estado de la tele';
+    case 'connect':
+      return 'conectar con la tele';
     case 'scene':
       if (i.scene === 'apagar-todo') return 'apagarlo todo';
       return `activar el modo ${i.scene}${i.appId ? ` con ${appLabel(i.appId)}` : ''}`;
