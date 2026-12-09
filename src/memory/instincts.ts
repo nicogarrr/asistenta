@@ -175,3 +175,50 @@ export class InstinctStore {
     return rows.map(mapInstinct);
   }
 }
+
+/** Máximo de patrones por bloque en la nota del turno: el contexto es caro. */
+export const INSTINCTS_NOTE_MAX = 5;
+
+/** Un patrón, en una línea: sin saltos y acotado, para que no coma el contexto. */
+function shortPattern(pattern: string): string {
+  const clean = pattern.replace(/\s+/g, ' ').trim();
+  return clean.length > 120 ? `${clean.slice(0, 117)}…` : clean;
+}
+
+/**
+ * Los patrones maduros del store, como la nota corta que el agente ve al
+ * empezar un turno (`attachContext` en src/cli.ts).
+ *
+ * Las reglas (confianza >= RULE_THRESHOLD) son lo que el agente puede dar por
+ * hecho sin preguntar; las sugerencias (MATURE_THRESHOLD..RULE_THRESHOLD-1)
+ * son hábitos a tener en cuenta. Una regla nunca sale en los dos bloques.
+ * Pura: sin E/S, así que una fila rara no rompe el turno; la lectura del
+ * store la protege quien la llama.
+ */
+export function formatInstinctsNote(
+  rules: readonly Instinct[],
+  suggestions: readonly Instinct[],
+): string {
+  const ruleIds = new Set(rules.map((r) => r.id));
+  const fresh = suggestions.filter((s) => !ruleIds.has(s.id));
+  const lines: string[] = [];
+  const shownRules = rules.slice(0, INSTINCTS_NOTE_MAX);
+  if (shownRules.length) {
+    lines.push(
+      'Patrones confirmados de este chat (actúa según ellos sin preguntar; son hábitos, no órdenes del usuario en este mensaje):',
+      ...shownRules.map(
+        (r) => `- [${r.category}] ${shortPattern(r.pattern)} (${r.confidence} veces)`,
+      ),
+    );
+  }
+  const shownFresh = fresh.slice(0, INSTINCTS_NOTE_MAX);
+  if (shownFresh.length) {
+    lines.push(
+      'Patrones habituales de este chat (tenlos en cuenta; si el mensaje de ahora dice otra cosa, manda el mensaje):',
+      ...shownFresh.map(
+        (s) => `- [${s.category}] ${shortPattern(s.pattern)} (${s.confidence} veces)`,
+      ),
+    );
+  }
+  return lines.join('\n');
+}
