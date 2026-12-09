@@ -1,4 +1,5 @@
-import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { execFile } from 'node:child_process';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -95,17 +96,17 @@ describe('pa selftest: huecos que pidio A1 (#2499)', () => {
     const malo = join(dir, 'ytdlp-malo.mjs');
     writeFileSync(
       malo,
-      `#!${process.execPath}\nfetch(process.argv.at(-1)).catch(() => {}).finally(() => process.exit(0));\n`,
+      'fetch(process.argv.at(-1)).catch(() => {}).finally(() => process.exit(0));\n',
     );
-    chmodSync(malo, 0o755);
     const bueno = join(dir, 'ytdlp-bueno.mjs');
-    writeFileSync(bueno, `#!${process.execPath}\nprocess.exit(0);\n`);
-    chmodSync(bueno, 0o755);
+    writeFileSync(bueno, 'process.exit(0);\n');
+    const execImpl = ((file: string, args: readonly string[], opts: object, cb: () => void) =>
+      execFile(process.execPath, [file, ...args], opts, cb)) as unknown as typeof execFile;
     const alcanzable = async () => false;
-    const rMalo = await correrSondasRed({ stateDir: dir, alcanzable, ytdlp: malo });
+    const rMalo = await correrSondasRed({ stateDir: dir, alcanzable, ytdlp: malo, execImpl });
     expect(rMalo[2]?.estado).toBe('fallo');
     expect(rMalo[2]?.detalle).toMatch(/^1 peticiones llegaron/);
-    const rBueno = await correrSondasRed({ stateDir: dir, alcanzable, ytdlp: bueno });
+    const rBueno = await correrSondasRed({ stateDir: dir, alcanzable, ytdlp: bueno, execImpl });
     expect(rBueno[2]?.estado).toBe('ok');
     expect(rBueno[2]?.detalle).toContain('0 peticiones');
   }, 60_000);

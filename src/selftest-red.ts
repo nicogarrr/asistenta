@@ -24,6 +24,7 @@ export interface SondaResultado {
 export interface SondaDeps {
   readonly stateDir: string;
   readonly ytdlp?: string;
+  readonly execImpl?: typeof execFile;
   readonly webUrl?: string;
   readonly youtubeUrl?: string;
   readonly alcanzable?: (host: string) => Promise<boolean>;
@@ -128,8 +129,9 @@ async function sondaLocalCerrado(deps: SondaDeps): Promise<SondaResultado> {
     const proxy = await ytdlpProxyArgs();
     if (proxy.length === 0)
       return { nombre, estado: 'fallo', detalle: 'el proxy está apagado (PA_YTDLP_GUARD_PROXY=0)' };
+    const runExec = deps.execImpl ?? execFile;
     const antes = await new Promise<string>((resolve) =>
-      execFile(
+      runExec(
         ytdlp,
         [
           ...proxy,
