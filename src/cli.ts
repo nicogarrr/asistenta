@@ -335,7 +335,7 @@ import {
   isImportPaste,
   planImport,
 } from './memory/importar.js';
-import { InstinctStore } from './memory/instincts.js';
+import { formatInstinctsNote, InstinctStore } from './memory/instincts.js';
 import {
   correctionHint,
   forgetLearnedRule,
@@ -10887,8 +10887,20 @@ async function serveCommand(control?: ControlStartup): Promise<number> {
               return '';
             })
           : '';
+      // Instintos maduros de este chat: lo observado bastantes veces por fin
+      // llega al agente (rules/suggest solo los leían los tests). Nunca rompe
+      // el turno: una lectura fallida deja la nota vacía.
+      let instinctsNote = '';
+      try {
+        instinctsNote = formatInstinctsNote(
+          instincts.rules(thread.key),
+          instincts.suggest(thread.key),
+        );
+      } catch (err) {
+        log.warn('instincts note failed', { err: String(err) });
+      }
       thread.agent.attachContext(
-        [contextNote, othersNote, learnHint, apuntesNote]
+        [contextNote, othersNote, learnHint, apuntesNote, instinctsNote]
           .filter((part) => Boolean(part))
           .join('\n\n'),
       );
