@@ -11,7 +11,7 @@ import { checkPatch } from './guard.js';
 import { measure as realMeasure } from './measure.js';
 import { reapAttempt } from './reap.js';
 import { checklistPasses, renderReceipt, verificationChecklist } from './receipt.js';
-import { comparable, judge, touchesForbidden } from './score.js';
+import { checkRegressions, comparable, isGreenKernel, judge, touchesForbidden } from './score.js';
 import { toolchainFingerprint } from './toolchain.js';
 import {
   changedFiles,
@@ -309,6 +309,7 @@ export async function runWeek(opts: EvolveOptions): Promise<WeekReport> {
         }
 
         const candidate = await measure({ cwd: sandbox.dir });
+        const reg = checkRegressions(baseline, candidate);
         let verdict = judge(baseline, candidate, { minGainPct });
         // A discard that never measured the idea (no comparable number, no per-test report)
         // is about the machine, not the idea: it is archived as such so it is not a dead end.
@@ -343,9 +344,19 @@ export async function runWeek(opts: EvolveOptions): Promise<WeekReport> {
             reason: `checklist de verificación incompleta (${missing})`,
           };
         }
-        // Los tests dicen si el código mejora; la batería, si el asistente sigue portándose
-        // bien. Solo se corre cuando tests y checklist ya aprobarían (cuesta llamadas al modelo).
+        // Los tests dicen si el código mejora; la batería, si el asistente se porta mejor.
+        // En un kernel ya verde (failed === 0 && checksFailed === 0) y sin regresiones,
+        // permitimos evaluar la batería aunque la suite no sume tests nuevos: si la batería
+        // mejora (>= 1 caso nuevo pasando y 0 regresiones), el candidato se promueve.
         let batteryAfter: BatteryRun | undefined;
+        const greenBatteryEligible =
+          verdict.kind !== 'promote' &&
+          reg.ok &&
+          isGreenKernel(baseline) &&
+          isGreenKernel(candidate) &&
+          checklistPasses(checklist) &&
+          Boolean(opts.battery && batteryBase);
+
         if (verdict.kind === 'promote') {
           if (!opts.battery || !batteryBase) {
             unmeasured = true;
@@ -360,6 +371,26 @@ export async function runWeek(opts: EvolveOptions): Promise<WeekReport> {
             verdict = bv.ok
               ? { ...verdict, reason: `${verdict.reason}; ${bv.reason}` }
               : { kind: 'discard', delta: verdict.delta, reason: bv.reason };
+          }
+        } else if (greenBatteryEligible && opts.battery && batteryBase) {
+          batteryAfter = await measureBattery(opts.battery, sandbox.dir);
+          const bv = batteryVerdict(batteryBase, batteryAfter);
+          const basePassing = new Set(batteryBase.score.passing);
+          const newlyPassing = batteryAfter.score.passing.filter((cid) => !basePassing.has(cid));
+          if (bv.ok && bv.regressions.length === 0 && newlyPassing.length >= 1) {
+            verdict = {
+              kind: 'promote',
+              delta: newlyPassing.length,
+              reason: `kernel verde sin regresiones; mejora en batería (+${newlyPassing.length} caso(s): ${newlyPassing.slice(0, 3).join(', ')}); ${bv.reason}`,
+            };
+            receiptInput.delta = verdict.delta;
+          } else if (!bv.ok) {
+            verdict = { kind: 'discard', delta: verdict.delta, reason: bv.reason };
+          } else {
+            verdict = {
+              ...verdict,
+              reason: `${verdict.reason}; ${bv.reason} (sin nuevos casos en batería)`,
+            };
           }
         }
         reapNow(sandbox.dir, 'tras medir');

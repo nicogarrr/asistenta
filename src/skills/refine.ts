@@ -19,16 +19,44 @@
  *   bucle no la repone mientras la leccion no cambie.
  * - Nunca lanza: aprender es un extra; la tarea del usuario manda.
  */
+import { foldAccents } from '../text.js';
 import { LESSON_CATEGORY } from './lessons.js';
 import type { SkillStore } from './store.js';
+import type { Skill } from './types.js';
 
 /** Una leccion mejora un skill a partir de su segunda aparicion. */
 export const REFINE_MIN_OCCURRENCES = 2;
 
 const LESSON_NAME = /^Si ([a-z0-9:_-]+) falla, probar ([a-z0-9:_-]+)$/i;
+const DAY_MS = 86_400_000;
+
+function escapeRegex(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+function mentionsTerm(text: string, term: string): boolean {
+  const folded = foldAccents(text);
+  const re = new RegExp(`(?:^|[^a-z0-9_-])${escapeRegex(term)}(?:$|[^a-z0-9_-])`);
+  return re.test(folded);
+}
+
+function skillMatchesLesson(skill: Skill, tool: string, failed: string): boolean {
+  if (skill.disabled || skill.category === LESSON_CATEGORY) return false;
+  const t = foldAccents(tool);
+  const f = foldAccents(failed);
+  if (skill.id === t || skill.id.includes(t) || foldAccents(skill.name).includes(t)) return true;
+  if (skill.tool && (foldAccents(skill.tool) === t || foldAccents(skill.tool).includes(t))) {
+    return true;
+  }
+  if (skill.needs?.some((need) => foldAccents(need) === t || foldAccents(need).includes(t))) {
+    return true;
+  }
+  return skill.steps.some((step) => mentionsTerm(step, f) || mentionsTerm(step, t));
+}
 
 /**
- * Anota en el skill afectado las lecciones reincidentes recien guardadas.
+ * Anota en todos los skills activos afectados las lecciones reincidentes recien
+ * guardadas (casando id, nombre, `tool`, `needs` y `steps`).
  * Devuelve los ids de skills anotados. Nunca lanza.
  */
 export function refineFromLessons(
@@ -40,36 +68,130 @@ export function refineFromLessons(
   for (const id of lessonIds) {
     try {
       const lesson = store.read(id);
-      if (!lesson || lesson.category !== LESSON_CATEGORY) continue;
+      if (!lesson || lesson.category !== LESSON_CATEGORY || lesson.disabled) continue;
       if (lesson.version < REFINE_MIN_OCCURRENCES) continue;
       const m = LESSON_NAME.exec(lesson.name);
       if (!m) continue;
       const [, failed, worked] = m;
       if (!failed || !worked) continue;
       const tool = failed.split(':')[0] ?? failed;
-      const target = store
-        .list()
-        .find(
-          (s) =>
-            s.category !== LESSON_CATEGORY &&
-            (s.id === tool || s.id.includes(tool) || s.name.toLowerCase().includes(tool)),
-        );
-      if (!target) continue;
-      if (target.notes.some((n) => n.includes(failed) && n.includes(worked))) continue;
-      store.save({
-        name: target.name,
-        description: target.description,
-        category: target.category,
-        whenToUse: target.whenToUse,
-        steps: target.steps,
-        notes: [
-          `Leccion aplicada en uso (${day}): si ${failed} falla, prueba ${worked} (vista ${lesson.version} veces).`,
-        ],
-      });
-      refined.push(target.id);
+      const targets = store.list().filter((s) => skillMatchesLesson(s, tool, failed));
+      for (const target of targets) {
+        if (target.notes.some((n) => n.includes(failed) && n.includes(worked))) continue;
+        store.save({
+          name: target.name,
+          description: target.description,
+          category: target.category,
+          whenToUse: target.whenToUse,
+          steps: target.steps,
+          notes: [
+            `Leccion aplicada en uso (${day}): si ${failed} falla, prueba ${worked} (vista ${lesson.version} veces).`,
+          ],
+        });
+        refined.push(target.id);
+      }
     } catch {
       // Una anotacion que no se puede escribir no vale romper la tarea del usuario.
     }
   }
   return refined;
+}
+
+export type SkillLifecycleState = 'active' | 'stale' | 'archived';
+
+export interface CurateSkillsOptions {
+  now?: number;
+  /** Days without activity before an active skill is classified as stale (default 45). */
+  staleDays?: number;
+  /** Days without activity before a stale skill is archived/disabled (default 90). */
+  archiveDays?: number;
+  /** Optional map/record of skillId -> last used timestamp (ms); falls back to skill.updatedAt. */
+  lastUsed?: ReadonlyMap<string, number> | Record<string, number>;
+  /** Report transitions without mutating the store. */
+  dryRun?: boolean;
+}
+
+export interface CuratedSkillTransition {
+  id: string;
+  name: string;
+  from: SkillLifecycleState;
+  to: SkillLifecycleState;
+  daysInactive: number;
+  reason: string;
+}
+
+export interface CurateSkillsReport {
+  checked: number;
+  active: string[];
+  stale: CuratedSkillTransition[];
+  archived: CuratedSkillTransition[];
+  pinnedSkipped: string[];
+  officialSkipped: string[];
+}
+
+function lookupLastUsed(lastUsed: CurateSkillsOptions['lastUsed'], id: string): number | undefined {
+  if (!lastUsed) return undefined;
+  if (lastUsed instanceof Map) return lastUsed.get(id);
+  return (lastUsed as Record<string, number>)[id];
+}
+
+/**
+ * Curador del ciclo de vida de skills (`active -> stale -> archived`).
+ * Respeta siempre `official` y `pinned`; archivar usa `setDisabled(id, true)`
+ * para que la acción sea 100% reversible y el SKILL.md siga en disco.
+ */
+export function curateSkills(
+  store: SkillStore,
+  opts: CurateSkillsOptions = {},
+): CurateSkillsReport {
+  const now = opts.now ?? Date.now();
+  const staleDays = Math.max(1, opts.staleDays ?? 45);
+  const archiveDays = Math.max(staleDays + 1, opts.archiveDays ?? 90);
+  const dryRun = opts.dryRun === true;
+  const report: CurateSkillsReport = {
+    checked: 0,
+    active: [],
+    stale: [],
+    archived: [],
+    pinnedSkipped: [],
+    officialSkipped: [],
+  };
+
+  for (const skill of store.list()) {
+    if (skill.disabled) continue;
+    report.checked++;
+    if (skill.trust === 'official') {
+      report.officialSkipped.push(skill.id);
+      continue;
+    }
+    if (skill.pinned) {
+      report.pinnedSkipped.push(skill.id);
+      continue;
+    }
+    const lastActivity = Math.max(lookupLastUsed(opts.lastUsed, skill.id) ?? 0, skill.updatedAt);
+    const daysInactive = Math.max(0, Math.floor((now - lastActivity) / DAY_MS));
+    if (daysInactive >= archiveDays) {
+      if (!dryRun) store.setDisabled(skill.id, true);
+      report.archived.push({
+        id: skill.id,
+        name: skill.name,
+        from: 'stale',
+        to: 'archived',
+        daysInactive,
+        reason: `sin actividad durante ${daysInactive} días (>= ${archiveDays})`,
+      });
+    } else if (daysInactive >= staleDays) {
+      report.stale.push({
+        id: skill.id,
+        name: skill.name,
+        from: 'active',
+        to: 'stale',
+        daysInactive,
+        reason: `sin actividad durante ${daysInactive} días (>= ${staleDays})`,
+      });
+    } else {
+      report.active.push(skill.id);
+    }
+  }
+  return report;
 }

@@ -18,6 +18,10 @@
  */
 import { randomUUID } from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
+import { looksLikeCredential } from '../memory.js';
+import { foldAccents } from '../text.js';
+import { plainInline } from '../utils.js';
+import { looksLikeSecret } from './snapshot.js';
 
 /**
  * What kind of pattern this is:
@@ -44,12 +48,13 @@ export const RULE_THRESHOLD = 10;
 
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS instincts (
-  id         TEXT PRIMARY KEY,
-  pattern    TEXT,
-  category   TEXT,
-  scope      TEXT,
-  confidence INTEGER DEFAULT 1,
-  last_seen  INTEGER,
+  id                TEXT PRIMARY KEY,
+  pattern           TEXT,
+  canonical_pattern TEXT,
+  category          TEXT,
+  scope             TEXT,
+  confidence        INTEGER DEFAULT 1,
+  last_seen         INTEGER,
   UNIQUE (pattern, category, scope)
 );
 CREATE INDEX IF NOT EXISTS idx_instincts_scope ON instincts(scope, confidence);
@@ -58,6 +63,30 @@ CREATE TABLE IF NOT EXISTS instinct_sweeps (
   last_at INTEGER NOT NULL
 );
 `;
+
+/**
+ * Canonical form of a pattern for deduplication and negative-evidence lookup:
+ * lowercase, accent-folded, punctuation trimmed/stripped, whitespace collapsed.
+ */
+export function canonicalizePattern(pattern: string): string {
+  return foldAccents(pattern)
+    .replace(/[^\p{L}\p{N}]+/gu, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+/** Strip control characters and markup-significant chars so untrusted text cannot inject tags. */
+function sanitizePatternText(pattern: string): string {
+  const noCtrl = Array.from(pattern, (c) => {
+    const code = c.charCodeAt(0);
+    return code < 32 || code === 127 ? ' ' : c;
+  }).join('');
+  return plainInline(noCtrl).replace(/\s+/g, ' ').trim();
+}
+
+function isSensitivePattern(text: string): boolean {
+  return looksLikeCredential(text) || looksLikeSecret(text) !== null;
+}
 
 const DAY_MS = 86_400_000;
 /**
@@ -94,24 +123,98 @@ export class InstinctStore {
   constructor(opts: { db: DatabaseSync }) {
     this.#db = opts.db;
     this.#db.exec(SCHEMA);
+    try {
+      this.#db.exec('ALTER TABLE instincts ADD COLUMN canonical_pattern TEXT');
+    } catch {
+      /* already there */
+    }
+    this.#db.exec(
+      'CREATE INDEX IF NOT EXISTS idx_instincts_canonical ON instincts(scope, category, canonical_pattern)',
+    );
+    // Backfill legacy rows written before canonical_pattern existed.
+    const missing = this.#db
+      .prepare('SELECT id, pattern FROM instincts WHERE canonical_pattern IS NULL')
+      .all() as Array<{ id: string; pattern: string | null }>;
+    if (missing.length > 0) {
+      const update = this.#db.prepare('UPDATE instincts SET canonical_pattern = ? WHERE id = ?');
+      for (const row of missing) {
+        update.run(canonicalizePattern(row.pattern ?? ''), row.id);
+      }
+    }
   }
 
   /**
-   * One observation of a pattern. Idempotent per (pattern, category, scope):
-   * seeing the same thing again raises confidence instead of adding a row.
+   * One observation of a pattern. Canonicalizes phrasing/casing/accents/punctuation
+   * so slight variants strengthen the same instinct instead of forking duplicates.
+   * Refuses credential/secret-shaped text and sanitizes untrusted markup.
    */
   observe(pattern: string, category: InstinctCategory, scope = 'global'): void {
-    const clean = pattern.trim();
-    if (!clean) throw new Error('un patrón vacío no es observable');
+    const raw = pattern.replace(/[\r\n]+/g, ' ').trim();
+    if (!raw) throw new Error('un patrón vacío no es observable');
+    if (isSensitivePattern(raw)) {
+      throw new Error('no se guardan credenciales ni secretos como instintos');
+    }
+    const clean = sanitizePatternText(raw);
+    const canon = canonicalizePattern(clean);
+    if (!clean || !canon) throw new Error('un patrón vacío no es observable');
+    const now = Date.now();
+    const existing = this.#db
+      .prepare(
+        `SELECT id FROM instincts
+         WHERE scope = ? AND category = ? AND canonical_pattern = ?
+         ORDER BY confidence DESC, rowid LIMIT 1`,
+      )
+      .get(scope, category, canon) as { id: string } | undefined;
+    if (existing) {
+      this.#db
+        .prepare('UPDATE instincts SET confidence = confidence + 1, last_seen = ? WHERE id = ?')
+        .run(now, existing.id);
+      return;
+    }
     this.#db
       .prepare(
-        `INSERT INTO instincts (id, pattern, category, scope, confidence, last_seen)
-         VALUES (?, ?, ?, ?, 1, ?)
+        `INSERT INTO instincts (id, pattern, canonical_pattern, category, scope, confidence, last_seen)
+         VALUES (?, ?, ?, ?, ?, 1, ?)
          ON CONFLICT (pattern, category, scope) DO UPDATE SET
            confidence = instincts.confidence + 1,
+           canonical_pattern = excluded.canonical_pattern,
            last_seen = excluded.last_seen`,
       )
-      .run(randomUUID(), clean, category, scope, Date.now());
+      .run(randomUUID(), clean, canon, category, scope, now);
+  }
+
+  /**
+   * Negative evidence decay when the user corrects an assumed instinct.
+   * Lowers confidence on matching patterns in `scope` (by canonical form) and
+   * deletes any that drop to 0. Returns how many instincts were penalized.
+   */
+  penalize(
+    scope: string,
+    pattern: string,
+    opts?: number | { amount?: number; category?: InstinctCategory },
+  ): number {
+    const canon = canonicalizePattern(pattern);
+    if (!canon) return 0;
+    const rawAmount = typeof opts === 'number' ? opts : (opts?.amount ?? 1);
+    const step = Math.max(1, Math.floor(rawAmount));
+    const category = typeof opts === 'object' ? opts?.category : undefined;
+    const result = category
+      ? this.#db
+          .prepare(
+            `UPDATE instincts
+             SET confidence = MAX(confidence - ?, 0)
+             WHERE scope = ? AND category = ? AND (canonical_pattern = ? OR pattern = ?)`,
+          )
+          .run(step, scope, category, canon, pattern.trim())
+      : this.#db
+          .prepare(
+            `UPDATE instincts
+             SET confidence = MAX(confidence - ?, 0)
+             WHERE scope = ? AND (canonical_pattern = ? OR pattern = ?)`,
+          )
+          .run(step, scope, canon, pattern.trim());
+    this.#db.prepare('DELETE FROM instincts WHERE scope = ? AND confidence <= 0').run(scope);
+    return Number(result.changes);
   }
 
   /** Patterns seen often enough to be worth offering to the user. */
@@ -179,9 +282,9 @@ export class InstinctStore {
 /** Máximo de patrones por bloque en la nota del turno: el contexto es caro. */
 export const INSTINCTS_NOTE_MAX = 5;
 
-/** Un patrón, en una línea: sin saltos y acotado, para que no coma el contexto. */
+/** Un patrón, en una línea: sanitizado, sin saltos y acotado, para que no coma el contexto. */
 function shortPattern(pattern: string): string {
-  const clean = pattern.replace(/\s+/g, ' ').trim();
+  const clean = sanitizePatternText(pattern);
   return clean.length > 120 ? `${clean.slice(0, 117)}…` : clean;
 }
 
@@ -199,10 +302,11 @@ export function formatInstinctsNote(
   rules: readonly Instinct[],
   suggestions: readonly Instinct[],
 ): string {
-  const ruleIds = new Set(rules.map((r) => r.id));
-  const fresh = suggestions.filter((s) => !ruleIds.has(s.id));
+  const safeRules = rules.filter((r) => !isSensitivePattern(r.pattern));
+  const ruleIds = new Set(safeRules.map((r) => r.id));
+  const fresh = suggestions.filter((s) => !ruleIds.has(s.id) && !isSensitivePattern(s.pattern));
   const lines: string[] = [];
-  const shownRules = rules.slice(0, INSTINCTS_NOTE_MAX);
+  const shownRules = safeRules.slice(0, INSTINCTS_NOTE_MAX);
   if (shownRules.length) {
     lines.push(
       'Patrones confirmados de este chat (actúa según ellos sin preguntar; son hábitos, no órdenes del usuario en este mensaje):',

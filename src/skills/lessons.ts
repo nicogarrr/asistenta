@@ -49,21 +49,103 @@ export function actionLabel(args: unknown): string {
 }
 
 /** Look-and-bookkeeping tools: one of these working after a failure is not a way around it. */
-const TRIVIAL_FIXES = new Set(['read', 'list', 'memory', 'skills', 'done']);
+const TRIVIAL_FIXES = new Set([
+  'read',
+  'list',
+  'memory',
+  'skills',
+  'done',
+  'status',
+  'help',
+  'notify',
+  'latido',
+  'reminder',
+  'tasks',
+  'notes',
+  'workstreams',
+  'instincts',
+]);
+
+/**
+ * Capability families so unrelated consecutive tool calls (e.g. calendar fails, then
+ * spotify or mail succeeds) do not produce bogus recovery lessons.
+ */
+const TOOL_FAMILIES: ReadonlyArray<ReadonlySet<string>> = [
+  new Set([
+    'fetch',
+    'web',
+    'web_search',
+    'search',
+    'browser',
+    'scrape',
+    'http',
+    'curl',
+    'playwright',
+    'download',
+  ]),
+  new Set(['mail', 'email', 'imap', 'smtp', 'gmail']),
+  new Set(['calendar', 'agenda', 'ics', 'gcal']),
+  new Set([
+    'shell',
+    'exec',
+    'bash',
+    'powershell',
+    'computer',
+    'desktop',
+    'file',
+    'fs',
+    'write',
+    'edit',
+  ]),
+  new Set(['audio', 'tts', 'stt', 'speaker', 'altavoz', 'spotify', 'music', 'cast', 'youtube']),
+  new Set(['telegram', 'whatsapp', 'send', 'message', 'chat']),
+  new Set(['weather', 'tiempo']),
+  new Set(['price', 'watch', 'checkout', 'bank', 'invoice']),
+];
+
+/** General web/automation tools that can legitimately serve as fallbacks for specialized site tools. */
+const GENERAL_FALLBACK_TOOLS = new Set([
+  'browser',
+  'fetch',
+  'web',
+  'web_search',
+  'shell',
+  'computer',
+]);
+
+function toolFamilyIndex(tool: string): number {
+  const lower = tool.toLowerCase();
+  return TOOL_FAMILIES.findIndex((fam) => fam.has(lower));
+}
+
+function areRelatedTools(failed: RunStep, worked: RunStep): boolean {
+  const fTool = failed.tool.toLowerCase();
+  const wTool = worked.tool.toLowerCase();
+  if (fTool === wTool) return true;
+  const fFam = toolFamilyIndex(fTool);
+  const wFam = toolFamilyIndex(wTool);
+  if (fFam >= 0 && wFam >= 0) return fFam === wFam;
+  // A specialized/unknown tool (e.g. `renfe`, `fab_custom`) may fall back to a general web/automation tool.
+  if (fFam < 0 && GENERAL_FALLBACK_TOOLS.has(wTool)) return true;
+  return false;
+}
 
 const key = (s: RunStep): string => (s.action ? `${s.tool}:${s.action}` : s.tool);
 
 /**
- * Failures followed within RECOVERY_WINDOW calls by a success of a DIFFERENT
- * tool/action. The same call succeeding on retry is a flaky tool, not a lesson, and
- * `done` or bookkeeping tools never count as the fix.
+ * Failures followed within RECOVERY_WINDOW calls by a success of a DIFFERENT but
+ * capability-related tool/action. Retrying the same call and succeeding stops the
+ * search (the tool merely flaked), and unrelated or bookkeeping tools never count.
  */
 export function findRecoveries(steps: readonly RunStep[]): Recovery[] {
   const out = new Map<string, Recovery>();
   steps.forEach((failed, i) => {
     if (failed.ok) return;
     for (const worked of steps.slice(i + 1, i + 1 + RECOVERY_WINDOW)) {
-      if (!worked.ok || key(worked) === key(failed) || TRIVIAL_FIXES.has(worked.tool)) continue;
+      if (!worked.ok) continue;
+      if (key(worked) === key(failed)) break;
+      if (TRIVIAL_FIXES.has(worked.tool.toLowerCase())) continue;
+      if (!areRelatedTools(failed, worked)) continue;
       out.set(`${key(failed)}>${key(worked)}`, { failed, worked });
       break;
     }
