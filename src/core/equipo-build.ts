@@ -24,7 +24,16 @@
  * el principio (los subagentes son de solo lectura: repetir no duplica nada).
  */
 
+import { createHash } from 'node:crypto';
 import { sliceSafe } from '../text.js';
+
+/** Clave estable de un build: el mismo objetivo y pistas piden la misma. */
+export function claveBuild(objetivo: string, pistas: string | undefined): string {
+  return createHash('sha256')
+    .update(`${objetivo.trim()}\n${pistas?.trim() ?? ''}`)
+    .digest('hex')
+    .slice(0, 24);
+}
 
 /** Limites duros del equipo. */
 export interface EquipoLimits {
@@ -90,6 +99,27 @@ export interface EquipoFallo {
   error: string;
 }
 
+/** Estado de un build en marcha, tal como lo persiste el diario (equipo-journal). */
+export interface EquipoBuildState {
+  /** sha256(objetivo + '\n' + pistas): el mismo build pide la misma clave. */
+  clave: string;
+  startedAt: number;
+  exploracion?: string;
+  plan?: string[];
+  pasosSinImplementar?: string[];
+  /** Propuestas de los pasos ya implementados (su `paso` dice cuáles son). */
+  propuestas?: PropuestaArchivo[];
+  fallos?: EquipoFallo[];
+  revision?: EquipoRevision;
+}
+
+/** Lo que el orquestador necesita del diario; la implementación real es EquipoJournal. */
+export interface EquipoJournalLike {
+  get(clave: string): EquipoBuildState | undefined;
+  save(state: EquipoBuildState): void;
+  remove(clave: string): void;
+}
+
 /** Resultado de la revisión cruzada de las propuestas contra el plan. */
 export interface EquipoRevision {
   /** true si el revisor devolvió «OK» (sin problemas que señalar). */
@@ -117,6 +147,8 @@ export interface EquipoBuildResult {
   error?: string;
   /** Revisión cruzada de las propuestas (solo si había algo que revisar). */
   revision?: EquipoRevision;
+  /** Fases que NO se repitieron porque el diario ya las tenía hechas (reinicio). */
+  reanudado?: string[];
 }
 
 const PASO_RE = /^\s*(?:#{1,6}\s*)?(?:paso\s+)?(\d{1,2})[.):]\s+(.+)$/i;
@@ -319,7 +351,16 @@ export async function runEquipoBuild(
   objetivo: string,
   pistas: string | undefined,
   runner: EquipoRunner,
-  options: { limits?: Readonly<EquipoLimits>; signal?: AbortSignal } = {},
+  options: {
+    limits?: Readonly<EquipoLimits>;
+    signal?: AbortSignal;
+    /**
+     * Diario de progreso (core/equipo-journal.ts): con él, un build cortado
+     * por un reinicio se retoma por la primera fase sin hacer cuando se pide
+     * el MISMO objetivo. Sin él, el build vive solo en memoria.
+     */
+    journal?: EquipoJournalLike;
+  } = {},
 ): Promise<EquipoBuildResult> {
   const limits = options.limits ?? EQUIPO_DEFAULT_LIMITS;
   const prompts = buildEquipoPrompts(objetivo, pistas, limits);
@@ -336,52 +377,92 @@ export async function runEquipoBuild(
     };
   }
 
-  const explorado = await runner.run({
-    task: prompts.explorer,
-    role: 'explorer',
-    ...(options.signal ? { signal: options.signal } : {}),
-  });
-  if (explorado.error !== undefined || explorado.text.trim() === '') {
-    return {
-      plan: [],
-      pasosSinImplementar: [],
-      propuestas: [],
-      fallos,
-      exploracion: '',
-      error:
-        explorado.error ?? 'El explorador no devolvio nada; sin hechos no hay plan defendible.',
-    };
+  // Diario de progreso: el mismo objetivo retoma el build por la primera fase
+  // sin hacer. Lo guardado son DATOS del orquestador (nunca se ejecutan).
+  const journal = options.journal;
+  const clave = journal ? claveBuild(objetivo, pistas) : undefined;
+  let previo: EquipoBuildState | undefined;
+  try {
+    previo = journal && clave !== undefined ? journal.get(clave) : undefined;
+  } catch {
+    // Un diario roto no puede tumbar el build: se empieza de cero.
+    previo = undefined;
   }
-  const exploracion = cap(explorado.text.trim(), limits.maxContextoChars);
+  const reanudado: string[] = [];
+  const startedAt = previo?.startedAt ?? Date.now();
+  const guarda = (parcial: Omit<EquipoBuildState, 'clave' | 'startedAt'>): void => {
+    if (journal && clave !== undefined) journal.save({ clave, startedAt, ...parcial });
+  };
 
-  const planeado = await runner.run({
-    task: prompts.planner(exploracion),
-    role: 'planner',
-    ...(options.signal ? { signal: options.signal } : {}),
-  });
-  if (planeado.error !== undefined || planeado.text.trim() === '') {
-    return {
-      plan: [],
-      pasosSinImplementar: [],
-      propuestas: [],
-      fallos,
-      exploracion,
-      error: planeado.error ?? 'El planificador no devolvio nada.',
-    };
-  }
-  const { pasos, resto } = parsePlan(planeado.text, limits.maxPasos);
-  if (pasos.length === 0) {
-    return {
-      plan: [],
-      pasosSinImplementar: [],
-      propuestas: [],
-      fallos,
-      exploracion,
-      error: `El planificador no devolvio un plan numerado usable. Respuesta (recortada): ${cap(planeado.text, 800)}`,
-    };
+  let exploracion: string;
+  if (typeof previo?.exploracion === 'string' && previo.exploracion !== '') {
+    exploracion = previo.exploracion;
+    reanudado.push('explorer');
+  } else {
+    const explorado = await runner.run({
+      task: prompts.explorer,
+      role: 'explorer',
+      ...(options.signal ? { signal: options.signal } : {}),
+    });
+    if (explorado.error !== undefined || explorado.text.trim() === '') {
+      return {
+        plan: [],
+        pasosSinImplementar: [],
+        propuestas: [],
+        fallos,
+        exploracion: '',
+        error:
+          explorado.error ?? 'El explorador no devolvio nada; sin hechos no hay plan defendible.',
+      };
+    }
+    exploracion = cap(explorado.text.trim(), limits.maxContextoChars);
+    guarda({ exploracion });
   }
 
-  const propuestas: PropuestaArchivo[] = [];
+  let pasos: string[];
+  let resto: string[];
+  if (Array.isArray(previo?.plan) && previo.plan.length > 0) {
+    pasos = previo.plan;
+    resto = previo.pasosSinImplementar ?? [];
+    reanudado.push('planner');
+  } else {
+    const planeado = await runner.run({
+      task: prompts.planner(exploracion),
+      role: 'planner',
+      ...(options.signal ? { signal: options.signal } : {}),
+    });
+    if (planeado.error !== undefined || planeado.text.trim() === '') {
+      return {
+        plan: [],
+        pasosSinImplementar: [],
+        propuestas: [],
+        fallos,
+        exploracion,
+        error: planeado.error ?? 'El planificador no devolvio nada.',
+      };
+    }
+    const parsed = parsePlan(planeado.text, limits.maxPasos);
+    if (parsed.pasos.length === 0) {
+      return {
+        plan: [],
+        pasosSinImplementar: [],
+        propuestas: [],
+        fallos,
+        exploracion,
+        error: `El planificador no devolvio un plan numerado usable. Respuesta (recortada): ${cap(planeado.text, 800)}`,
+      };
+    }
+    pasos = parsed.pasos;
+    resto = parsed.resto;
+    guarda({ exploracion, plan: pasos, pasosSinImplementar: resto });
+  }
+
+  const propuestas: PropuestaArchivo[] = [...(previo?.propuestas ?? [])];
+  if (propuestas.length > 0) {
+    const hechos = [...new Set(propuestas.map((p) => p.paso))];
+    reanudado.push(`implementer (pasos ${hechos.join(', ')})`);
+  }
+  if (previo?.fallos) fallos.push(...previo.fallos);
   let descartadas = 0;
   const implementa = async (i: number, notaRevision?: string): Promise<void> => {
     const paso = pasos[i] ?? '';
@@ -421,7 +502,16 @@ export async function runEquipoBuild(
       });
       break;
     }
+    // Paso ya implementado antes del reinicio: no se repite.
+    if (propuestas.some((p) => p.paso === i + 1)) continue;
     await implementa(i);
+    guarda({
+      exploracion,
+      plan: pasos,
+      pasosSinImplementar: resto,
+      propuestas: [...propuestas],
+      fallos: [...fallos],
+    });
   }
   if (descartadas > 0) {
     fallos.push({
@@ -434,8 +524,14 @@ export async function runEquipoBuild(
   // propuestas con el plan y los hechos. Sin problemas: «OK» y se acabo. Con
   // problemas: una ronda acotada (maxReparaciones) re-propone los pasos
   // afectados con las notas; no se vuelve a revisar (bucle cerrado).
-  let revision: EquipoRevision | undefined;
-  if (propuestas.length > 0 && limits.maxReparaciones > 0 && !options.signal?.aborted) {
+  let revision: EquipoRevision | undefined = previo?.revision;
+  if (revision) reanudado.push('revision');
+  if (
+    !revision &&
+    propuestas.length > 0 &&
+    limits.maxReparaciones > 0 &&
+    !options.signal?.aborted
+  ) {
     const vista = propuestas
       .map(
         (p) =>
@@ -491,6 +587,10 @@ export async function runEquipoBuild(
     }
   }
 
+  // Build terminado (bien o con incidencias): sale del diario para que la
+  // próxima petición del mismo objetivo empiece de cero, no con datos viejos.
+  // Cortado por la señal NO se borra: queda para retomarlo tras el reinicio.
+  if (!options.signal?.aborted && journal && clave !== undefined) journal.remove(clave);
   return {
     plan: pasos,
     pasosSinImplementar: resto,
@@ -498,5 +598,6 @@ export async function runEquipoBuild(
     fallos,
     exploracion,
     ...(revision ? { revision } : {}),
+    ...(reanudado.length > 0 ? { reanudado } : {}),
   };
 }

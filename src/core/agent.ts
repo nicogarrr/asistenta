@@ -1,3 +1,4 @@
+import { join } from 'node:path';
 import type { Agent, AgentMessage, AgentTool } from '@earendil-works/pi-agent-core';
 import type { AssistantMessage, Model, MutableModels } from '@earendil-works/pi-ai';
 import { appendCallAudit, hashArgs } from '../audit/calls.js';
@@ -8,6 +9,7 @@ import { localDay } from '../datecontext.js';
 import { envSwitchOn } from '../env-flags.js';
 import { log, redact } from '../log.js';
 import { busyBegin } from '../ocupada.js';
+import { STATE_DIR } from '../paths.js';
 import type { Gate, ToolCall as GateCall } from '../permissions.js';
 import { desktopEnabled } from '../platform.js';
 import { actionLabel, type RunStep } from '../skills/lessons.js';
@@ -17,6 +19,7 @@ import { createMultiTool, MULTI_TOOL_NAME } from '../tools/multi.js';
 import { stableStringify } from '../utils.js';
 import { IterationBudget } from './budget.js';
 import { type BudgetBrakeRun, shouldDegradeTurn } from './budget-brake.js';
+import { EquipoJournal } from './equipo-journal.js';
 import { FileWriteTracker } from './filewrites.js';
 import { stepWarning } from './hecho.js';
 import type { ContextComposition } from './history.js';
@@ -1007,6 +1010,8 @@ export class PersonalAgent {
               tools: () => tools,
               consume: () => personal.budget.consume(1),
               guard: (tool, args) => personal.runStepGuard(tool, args),
+              // Diario en el dir de estado: un reinicio retoma el build por donde iba.
+              journal: new EquipoJournal(join(STATE_DIR, 'equipo-builds.json')),
             }),
           ]
         : []),

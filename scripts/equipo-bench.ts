@@ -23,7 +23,10 @@
 import { performance } from 'node:perf_hooks';
 import {
   buildEquipoPrompts,
+  claveBuild,
   EQUIPO_DEFAULT_LIMITS,
+  type EquipoBuildState,
+  type EquipoJournalLike,
   parsePlan,
   parsePropuestas,
   runEquipoBuild,
@@ -64,6 +67,8 @@ export interface EquipoBenchResult {
   orquestacionMs: number;
   hilo: { antes: number; despues: number };
   schemaChars: number;
+  /** Llamadas a subagente: build completo vs. retomado tras caída a mitad. */
+  reanudacion: { completo: number; trasCaida: number };
 }
 
 export async function medirEquipo(): Promise<EquipoBenchResult> {
@@ -123,6 +128,44 @@ export async function medirEquipo(): Promise<EquipoBenchResult> {
     parameters: tool.parameters,
   }).length;
 
+  // 6) Reanudación tras caída: llamadas a subagente con diario en memoria.
+  //    Build completo de 6 pasos = explorer + planner + 6 implementer + revisión.
+  //    Tras una caída con la mitad de los pasos hechos, solo faltan 3 + revisión.
+  const diario = new Map<string, EquipoBuildState>();
+  const journalMem: EquipoJournalLike = {
+    get: (k) => diario.get(k),
+    save: (s) => {
+      diario.set(s.clave, s);
+    },
+    remove: (k) => {
+      diario.delete(k);
+    },
+  };
+  let llamadas = 0;
+  const runnerCuenta = {
+    run: async (req: { task: string; role: 'explorer' | 'planner' | 'implementer' }) => {
+      llamadas++;
+      return runner.run(req);
+    },
+  };
+  llamadas = 0;
+  await runEquipoBuild('reanudacion', undefined, runnerCuenta, { journal: journalMem });
+  const completo = llamadas;
+  // Caída simulada: el diario guardó exploración, plan y los 3 primeros pasos.
+  journalMem.save({
+    clave: claveBuild('reanudacion', undefined),
+    startedAt: Date.now(),
+    exploracion: 'Hechos de prueba.',
+    plan: parsePlan(plan6, L.maxPasos).pasos,
+    propuestas: [1, 2, 3].flatMap(
+      (paso) => parsePropuestas(corpusImplementer(2, 2_000), paso).propuestas,
+    ),
+    fallos: [],
+  });
+  llamadas = 0;
+  await runEquipoBuild('reanudacion', undefined, runnerCuenta, { journal: journalMem });
+  const trasCaida = llamadas;
+
   return {
     prompts: {
       explorer: promptExplorer,
@@ -134,6 +177,7 @@ export async function medirEquipo(): Promise<EquipoBenchResult> {
     orquestacionMs,
     hilo: { antes, despues },
     schemaChars,
+    reanudacion: { completo, trasCaida },
   };
 }
 

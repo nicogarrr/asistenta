@@ -32,8 +32,10 @@ disparadores: hasta que no se cumplen, no se construye.
    `equipo` con `PA_EQUIPO=1` (orquestador sobre `delegate`; no escribe:
    propone plan + archivos y el agente aplica con su puerta de permisos) y
    revision cruzada de las propuestas con una ronda acotada de reparacion.
-   Pendiente de fases siguientes: estado recuperable tras reinicio y LLM
-   local cuando exista.
+   Estado recuperable tras reinicio hecho: diario de builds (equipo-builds.json,
+   escritura atomica, 24 h, 5 builds) que retoma la misma peticion por la
+   primera fase sin hacer (medido: build de 6 pasos = 9 llamadas a subagente;
+   retomado a mitad = 4). Pendiente: LLM local cuando exista.
 4. **PWA de CavaAI** (manifest + service worker + instalable + push; coste 0):
    aprobada, vive en el backlog de CavaAI.
 5. **REA activo** (antes descartado en este mismo documento por la valoración
