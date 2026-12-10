@@ -117,9 +117,10 @@ export interface Config {
   budgetMode?: 'avisar' | 'frenar';
   /**
    * Tope diario estricto de llamadas del juez del ojo cuando usa PA_UTILITY_MODEL
-   * (PA_OJO_UTILITY_DAILY_MAX, ventana rodante de 24 h). 0 o ausente = el ojo solo
-   * funciona por la ruta gratuita: sin límite explícito, fail-closed y no se gasta
-   * un modelo de pago en segundo plano.
+   * (PA_OJO_UTILITY_DAILY_MAX, ventana rodante de 24 h). Entero: 0 o ausente = el
+   * ojo solo funciona por la ruta gratuita (sin límite explícito, fail-closed y no
+   * se gasta un modelo de pago en segundo plano); mínimo 2, porque cada evento
+   * gasta screen + review y la cola reserva margen para ambas antes de empezar.
    */
   ojoUtilityDailyMax?: number;
   /**
@@ -188,6 +189,22 @@ function num(name: string, fallback: number): number {
   // (el bucle hacía 3) o un timeout fraccionario. Se rechaza igual que «abc».
   if (!Number.isFinite(parsed) || parsed <= 0 || !Number.isInteger(parsed)) {
     throw new Error(`${name} must be a positive integer, got ${JSON.stringify(raw)}`);
+  }
+  return parsed;
+}
+
+/**
+ * Tope del juez del ojo con modelo de pago: entero, 0 (ruta gratuita sola) o >= 2.
+ * 1 NO vale: cada evento gasta DOS llamadas (screen + review) y la cola reserva
+ * margen para ambas antes de la screen; con tope 1 la unica llamada del dia se
+ * iria en una screen cuya review no cabria nunca. Decimales fuera, como en num().
+ */
+function ojoDailyCap(name: string, fallback: number): number {
+  const raw = process.env[name]?.trim();
+  if (!raw) return fallback;
+  const parsed = Number(raw);
+  if (!Number.isInteger(parsed) || parsed < 0 || parsed === 1) {
+    throw new Error(`${name} must be an integer: 0 (off) or >= 2, got ${JSON.stringify(raw)}`);
   }
   return parsed;
 }
@@ -288,7 +305,7 @@ export function loadConfig(): Config {
     maxOutputTokens: num('PA_MAX_OUTPUT_TOKENS', 32_000),
     dailyBudgetEur: nonNegativeNum('PA_DAILY_BUDGET_EUR', 0),
     budgetMode: oneOf<'avisar' | 'frenar'>('PA_BUDGET_MODO', ['avisar', 'frenar'], 'avisar'),
-    ojoUtilityDailyMax: nonNegativeNum('PA_OJO_UTILITY_DAILY_MAX', 0),
+    ojoUtilityDailyMax: ojoDailyCap('PA_OJO_UTILITY_DAILY_MAX', 0),
     toolTimeoutMs: num('PA_TOOL_TIMEOUT_MS', 120_000),
     runTimeoutMs: num('PA_RUN_TIMEOUT_MS', 900_000),
     idleTimeoutMs: num('PA_IDLE_TIMEOUT_MS', 180_000),

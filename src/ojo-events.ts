@@ -189,7 +189,11 @@ export class AttentionQueue {
       // comprueba ANTES de CADA llamada, no por evento. Alcanzado el tope, el
       // evento queda pendiente para cuando ruede la ventana: no se pierde.
       const capDia = this.deps.callBudgetPerDay?.();
-      const bajoTope = () => capDia == null || this.count('call', this.deps.now() - DAY) < capDia;
+      const restantes = () =>
+        capDia == null
+          ? Number.POSITIVE_INFINITY
+          : capDia - this.count('call', this.deps.now() - DAY);
+      const bajoTope = () => restantes() >= 1;
       if (
         this.count('call', now - HOUR) >= ATTENTION_LIMITS.callsPerHour - 1 ||
         this.count('notice', now - DAY) >= pace.noticesPerDay ||
@@ -208,8 +212,12 @@ export class AttentionQueue {
         continue;
       }
       const signal = AbortSignal.any([this.abort.signal, AbortSignal.timeout(25_000)]);
-      // Reserve BEFORE each call: errors and timeouts consume quota too.
-      if (!bajoTope()) return;
+      // Reserve BEFORE each call: errors and timeouts consume quota too. Antes de
+      // la screen se exige margen para AMBAS etapas (screen + review): gastar la
+      // última llamada del día en una screen cuya review ya no cabe dejaría el
+      // evento filtrado sin desenlace posible hoy. Sin margen para las dos, el
+      // evento queda pendiente entero para cuando ruede la ventana: no se pierde.
+      if (restantes() < 2) return;
       db.prepare('INSERT INTO attention_budget VALUES (?,?)').run(now, 'call');
       const first = parseAttention(await this.judge('screen', event, signal), event);
       if (!first) {
