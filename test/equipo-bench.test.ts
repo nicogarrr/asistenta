@@ -41,5 +41,9 @@ describe('bench equipo de build', () => {
     // Cada llamada a subagente queda medida (tiempo real y tamaño del prompt).
     expect(r.metricas.llamadas).toBe(9);
     expect(r.metricas.promptCharsMin).toBeGreaterThan(0);
+
+    // El diario acotado: ni un estado saturado ni el peor caso son una losa.
+    expect(r.diario.estadoSaturadoBytes).toBeLessThan(1_000_000);
+    expect(r.diario.peorCasoBytes).toBeLessThan(5_000_000);
   });
 });
