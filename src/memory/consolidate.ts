@@ -32,9 +32,9 @@
  */
 import { copyFileSync, existsSync, mkdirSync } from 'node:fs';
 import { basename, join } from 'node:path';
-import { wallClock } from '../datecontext.js';
+import { localDay, wallClock } from '../datecontext.js';
 import { log } from '../log.js';
-import type { MemoryEntry, MemoryStore } from '../memory.js';
+import { type MemoryEntry, type MemoryStore, memoriaCaducada } from '../memory.js';
 import type { EntityExtractor } from './entity-extract.js';
 import type { EntityGraphStore } from './entity-graph.js';
 import * as review from './review.js';
@@ -497,10 +497,14 @@ export async function linkEntitiesInScopes(
   nowMs: number,
 ): Promise<number> {
   const maxFacts = Math.max(1, Math.floor(opts.maxFacts ?? 150));
+  const today = localDay(nowMs);
   const facts: Array<{ scope: string; id: string; text: string }> = [];
   for (const scope of scopes) {
     for (const entry of store.allIn([scope])) {
       if (entry.supersededBy !== null) continue;
+      // Un hecho con caducidad ya vencida no pasa por el modelo: gastar una
+      // llamada en texto muerto y conservar sus entidades sería doble error.
+      if (memoriaCaducada(entry, today)) continue;
       facts.push({ scope, id: entry.id, text: entry.text });
     }
   }

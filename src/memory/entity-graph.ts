@@ -175,6 +175,29 @@ export class EntityGraphStore {
     return Number(moved.changes);
   }
 
+  /**
+   * Quita los enlaces de un origen (p. ej. al olvidar un hecho). Sin esto el
+   * grafo conservaría nombres derivados de un hecho que el usuario borró:
+   * «ya no sale en recall» no es «no se conserva».
+   */
+  unlinkSource(source: string, sourceId: string): number {
+    const r = this.#db
+      .prepare('DELETE FROM memory_entity_links WHERE source=? AND source_id=?')
+      .run(source, sourceId);
+    return Number(r.changes);
+  }
+
+  /** Borra entidades que se quedaron sin ningún enlace. Devuelve cuántas. */
+  pruneOrphans(): number {
+    const r = this.#db
+      .prepare(
+        'DELETE FROM memory_entities WHERE id NOT IN (SELECT DISTINCT entity_id FROM memory_entity_links)',
+      )
+      .run();
+    this.#canonCache = undefined;
+    return Number(r.changes);
+  }
+
   stats(): { entities: number; links: number } {
     const e = this.#db.prepare('SELECT count(*) AS n FROM memory_entities').get() as { n: number };
     const l = this.#db.prepare('SELECT count(*) AS n FROM memory_entity_links').get() as {

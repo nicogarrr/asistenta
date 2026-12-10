@@ -9,10 +9,12 @@ vi.mock('../src/log.js', () => ({
   redact: (fields: Record<string, unknown>): Record<string, unknown> => fields,
 }));
 
+import type { Config } from '../src/config.js';
 import { linkEntitiesInScopes, runConsolidation } from '../src/memory/consolidate.js';
 import {
   createLlmEntityExtractor,
   EXTRACT_BATCH,
+  entityExtractFreeRoute,
   parseExtractResponse,
 } from '../src/memory/entity-extract.js';
 import { EntityGraphStore } from '../src/memory/entity-graph.js';
@@ -138,7 +140,80 @@ describe('createLlmEntityExtractor', () => {
   });
 });
 
+describe('entityExtractFreeRoute (auditoría R1: precio Y destino verificados)', () => {
+  const cfg = (over: Partial<Config>): Config =>
+    ({
+      provider: 'openrouter',
+      baseUrl: 'https://openrouter.ai/api/v1',
+      model: 'deepseek-v4:free',
+      fallbackModel: undefined,
+      ...over,
+    }) as Config;
+
+  it('la ruta gratuita de verdad pasa; endpoint o proveedor raros, no', () => {
+    expect(entityExtractFreeRoute(cfg({}), 'deepseek-v4:free')).toBe(true);
+    // Endpoint personalizado con modelo ':free': el texto iría a un servidor desconocido.
+    expect(
+      entityExtractFreeRoute(cfg({ baseUrl: 'https://mi-proxy.example/v1' }), 'deepseek-v4:free'),
+    ).toBe(false);
+    // Proveedor desconocido aunque el modelo acabe en :free.
+    expect(
+      entityExtractFreeRoute(cfg({ provider: 'fixture' as Config['provider'] }), 'fixture:free'),
+    ).toBe(false);
+    // Modelo de pago en el endpoint correcto tampoco.
+    expect(entityExtractFreeRoute(cfg({}), 'deepseek-v4')).toBe(false);
+  });
+
+  it('un id cualificado que re-enrutaría el modelo se rechaza', () => {
+    expect(entityExtractFreeRoute(cfg({}), 'openrouter/deepseek-v4:free')).toBe(false);
+    expect(entityExtractFreeRoute(cfg({}), 'a:b:free')).toBe(false);
+    expect(entityExtractFreeRoute(cfg({}), '')).toBe(false);
+  });
+
+  it('opencode-local exige localhost http sin credenciales, como el ojo', () => {
+    const local = cfg({
+      provider: 'opencode-local',
+      baseUrl: 'http://127.0.0.1:4096/v1',
+      model: 'qwen-free',
+    });
+    expect(entityExtractFreeRoute(local, 'qwen-free')).toBe(true);
+    expect(
+      entityExtractFreeRoute({ ...local, baseUrl: 'http://192.168.1.10:4096/v1' }, 'qwen-free'),
+    ).toBe(false);
+    expect(
+      entityExtractFreeRoute(
+        { ...local, baseUrl: 'http://user:pass@127.0.0.1:4096/v1' },
+        'qwen-free',
+      ),
+    ).toBe(false);
+  });
+});
+
 describe('linkEntitiesInScopes (hook de consolidación)', () => {
+  it('un hecho con caducidad VENCIDA no pasa por el extractor (auditoría R2)', async () => {
+    const store = new MemoryStore(dir);
+    const now = Date.now();
+    const ayer = new Date(now - 2 * 86_400_000).toISOString().slice(0, 10);
+    store.remember('chat:1', 'María estuvo en Sevilla esta semana', { caduca: ayer });
+    store.remember('chat:1', 'María prefiere el tren');
+    const g = graph();
+    const seen: string[] = [];
+    await linkEntitiesInScopes(
+      store,
+      ['chat:1'],
+      {
+        graph: g,
+        extract: async (facts) => {
+          seen.push(...facts);
+          return facts.map(() => []);
+        },
+      },
+      now,
+    );
+    expect(seen).toHaveLength(1);
+    expect(seen[0]).toContain('tren');
+  });
+
   it('enlaza hechos vivos con sus entidades; los sustituidos no entran y maxFacts acota', async () => {
     const store = new MemoryStore(dir);
     store.remember('chat:1', 'María se muda a Valencia en octubre');
@@ -242,6 +317,33 @@ describe('recall con grafo (memory action=recall)', () => {
     g.link(id, 'fact', `telegram:999:${ajeno.id}`, 10);
     const r = await recall(mem, g, '¿qué sé de María?');
     expect(r.text).not.toContain('Valencia');
+  });
+
+  it('forget borra el hecho Y sus derivados del grafo (auditoría R3)', async () => {
+    const mem = new MemoryStore(join(dir, 'mem'));
+    const entry = mem.remember('telegram:1', 'Su hermana se muda a Valencia en marzo');
+    const g = graph();
+    const eid = g.upsert('persona', 'María', 1) as number;
+    g.link(eid, 'fact', `telegram:1:${entry.id}`, 10);
+    const tool = createMemoryTool(
+      mem,
+      () => 'telegram:1',
+      undefined,
+      undefined,
+      undefined,
+      () => undefined,
+      { entityGraph: g },
+    );
+    const r = await tool.execute(
+      'f',
+      { action: 'forget', id: entry.id } as never,
+      undefined as never,
+      undefined as never,
+    );
+    expect((r.details as { removed: boolean }).removed).toBe(true);
+    // No queda ni el enlace ni el nombre derivado: no se conserva nada del hecho.
+    expect(g.stats()).toEqual({ entities: 0, links: 0 });
+    expect(g.findInText('María')).toEqual([]);
   });
 
   it('un grafo roto no rompe el recall: contesta como siempre', async () => {

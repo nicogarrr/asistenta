@@ -648,6 +648,16 @@ export function createMemoryTool(
           if (!id) throw new Error('la acción forget necesita el id (mira recall o list)');
           const removed = store.forgetIn(read, id);
           log.info('memory removed', { scope, id, removed });
+          // Olvidar el hecho también borra sus derivados del grafo (nombres
+          // extraídos y enlaces): «ya no sale en recall» no es «no se conserva».
+          if (removed && opts.entityGraph) {
+            try {
+              for (const sc of read) opts.entityGraph.unlinkSource('fact', `${sc}:${id}`);
+              opts.entityGraph.pruneOrphans();
+            } catch (err) {
+              log.warn('entity graph forget cleanup failed', { err: safeError(err) });
+            }
+          }
           return {
             content: [
               { type: 'text', text: removed ? `Olvidado ${id}` : `No había nada con id ${id}` },

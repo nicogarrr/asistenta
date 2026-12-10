@@ -11,6 +11,7 @@
  * - Lotes pequeños con tope: el coste por noche está acotado por maxFacts.
  */
 import type { Config } from '../config.js';
+import { attentionFreeConfig } from '../core/attention-model.js';
 import { createProviderHandle } from '../core/provider.js';
 import { log } from '../log.js';
 
@@ -115,15 +116,29 @@ export function createLlmEntityExtractor(
 }
 
 /**
+ * Ruta efectiva verificada, misma regla que el juez del ojo: el sufijo :free
+ * por sí solo NO verifica precio ni destino — un endpoint personalizado con
+ * un modelo 'x:free' mandaría las memorias a un servidor desconocido. Hacen
+ * falta proveedor + endpoint exactos (attentionFreeConfig) y un id SIN
+ * calificadores que lo re-enruten ('proveedor/modelo:free', 'a:b:free').
+ */
+export function entityExtractFreeRoute(config: Config, selected: string): boolean {
+  if (!attentionFreeConfig(config)) return false;
+  const suffix = config.provider === 'opencode-local' ? '-free' : ':free';
+  if (!selected || !selected.endsWith(suffix)) return false;
+  const base = selected.slice(0, -suffix.length);
+  return base.length > 0 && !base.includes('/') && !base.includes(':');
+}
+
+/**
  * Cableado con el provider de siempre: extractor sobre la ruta GRATUITA
- * (fastModel ?? fallbackModel ?? model, solo si acaba en :free / -free).
- * Sin ruta gratuita clara devuelve undefined y el grafo simplemente no se
- * extrae: la memoria semántica no puede costar dinero por la puerta de atrás.
+ * verificada (fastModel ?? fallbackModel ?? model). Sin ruta gratuita
+ * verificable devuelve undefined y el grafo simplemente no se extrae: la
+ * memoria semántica no puede costar dinero ni salir a un endpoint desconocido.
  */
 export function createEntityExtractorFromConfig(config: Config): EntityExtractor | undefined {
   const selected = config.fastModel ?? config.fallbackModel ?? config.model;
-  const suffix = config.provider === 'opencode-local' ? '-free' : ':free';
-  if (!selected || !selected.endsWith(suffix)) return undefined;
+  if (!entityExtractFreeRoute(config, selected)) return undefined;
   return createLlmEntityExtractor(async (prompt) => {
     const handle = await createProviderHandle({
       ...config,
