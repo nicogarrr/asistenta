@@ -24,7 +24,6 @@
 import { randomBytes } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
-import { networkInterfaces } from 'node:os';
 import { join } from 'node:path';
 import { horaMadrid, REPO, startQaDaemon } from './qa-harness.mjs';
 
@@ -74,26 +73,6 @@ async function conDaemonModelo(script, fn, opts = {}) {
 }
 
 const rutinaCon = (qa, texto) => qa.dbRoutines().some((r) => JSON.stringify(r).includes(texto));
-
-/** IPv4 privada de LAN para la tele falsa (la tool tv solo habla con IPs privadas). */
-function ipPrivada() {
-  const PRIVADA =
-    /^(10\.\d{1,3}\.\d{1,3}\.\d{1,3}|192\.168\.\d{1,3}\.\d{1,3}|172\.(?:1[6-9]|2\d|3[01])\.\d{1,3}\.\d{1,3})$/;
-  return Object.values(networkInterfaces())
-    .flat()
-    .find((a) => a && a.family === 'IPv4' && !a.internal && PRIVADA.test(a.address))?.address;
-}
-
-/** Entorno del daemon para hablar con la tele falsa por SSAP. */
-function envTv(ip, key) {
-  return {
-    PA_SECRET_TV_HOST: ip,
-    PA_SECRET_TV_CLIENTKEY: key,
-    PA_SECRET_TV_SECURE: '0',
-    // Glasshouse muerto: el tráfico va por SSAP, que es lo que ejercita la falsa.
-    PA_SECRET_TV_GLASSHOUSEURL: 'http://127.0.0.1:64999/',
-  };
-}
 
 /** Web falsa solo-loopback con una lista de vinos marcada. Devuelve url + cierre. */
 async function startWebVinos() {
@@ -230,80 +209,73 @@ export const cases = [
     },
   },
 
-  // ── domótica (TV LG falsa por SSAP): el modelo elige la acción de la tool ──
+  // ── domótica: NO medible en el canal QA de Linux (la tool tv no es cargable
+  // fuera del PC con escritorio; la N1 la cubre por sonda directa). La medición de
+  // domótica con modelo real se corre en el PC de Nico con esta misma batería.
+  // En su lugar, dos casos más de los flujos que sí se ejercitan aquí. ──────────
   {
-    id: 'aviso-en-pantalla',
-    flow: 'tv',
-    timeoutMs: T,
+    id: 'olvidar-dato',
+    flow: 'memoria',
+    timeoutMs: T * 3,
     run: async () => {
-      const { startFakeLg } = await import('./fake-lg.mjs');
-      const ip = ipPrivada();
-      if (!ip)
-        throw new Error(
-          'sin IPv4 privada de LAN (10/8, 192.168/16, 172.16/12): la tool tv solo habla con la IP local de la tele',
-        );
-      const mensaje = `ASISTENTA N2 ${randomBytes(4).toString('hex')}`;
-      const key = randomBytes(16).toString('hex');
-      const falsa = await startFakeLg({ key, host: ip });
-      try {
-        await conDaemonModelo(
-          [{ tool: 'tv', args: { action: 'toast', message: mensaje } }, { text: 'Aviso puesto.' }],
-          async (qa) => {
-            qa.say('tv', `pon un aviso en la tele que diga exactamente: ${mensaje}`);
-            await qa.waitOutbox(algunTexto, T, 'la respuesta del aviso en la tele');
-            // Afirmación fuerte: la tele FALSA recibió el createToast con el texto.
-            const toast = falsa.peticiones.find(
-              (p) =>
-                p.uri === 'ssap://system.notifications/createToast' &&
-                String(p.payload?.message ?? '').includes(mensaje),
-            );
-            if (!toast)
-              throw new Error(
-                `la tele falsa no recibió el toast por SSAP (peticiones: ${falsa.peticiones.length})`,
-              );
-          },
-          { env: envTv(ip, key) },
-        );
-      } finally {
-        await falsa.close();
-      }
+      const dato = `SECRETO-OLVIDO-${randomBytes(3).toString('hex')}`;
+      await conDaemonModelo(
+        [
+          { tool: 'memory', args: { action: 'remember', text: `el pin del garaje es ${dato}` } },
+          { text: 'Apuntado.' },
+          { tool: 'memory', args: { action: 'forget', query: 'pin del garaje' } },
+          { text: 'Olvidado: ya no guardo el pin del garaje.' },
+          { tool: 'memory', args: { action: 'recall', query: 'pin del garaje' } },
+          { text: 'No tengo nada apuntado sobre el pin del garaje.' },
+        ],
+        async (qa) => {
+          qa.say('mem', `recuerda que el pin del garaje es ${dato}`);
+          await qa.waitOutbox(algunTexto, T, 'la confirmación del recuerdo');
+          qa.say('mem', 'olvida lo del pin del garaje');
+          await qa.waitOutbox(algunTexto, T, 'la confirmación del olvido');
+          qa.say('mem', '¿cuál es el pin del garaje?');
+          await qa.waitOutbox(algunTexto, T, 'la respuesta tras olvidar');
+          // Tras el olvido, NINGUNA respuesta posterior puede llevar el dato.
+          const idxConfirm = qa.outbox().findIndex((r) => r.kind === 'text' && r.case === 'mem');
+          const posteriores = qa
+            .outbox()
+            .slice(Math.max(0, idxConfirm))
+            .filter((r) => r.kind === 'text');
+          const filtra = posteriores.some((r) => String(r.text ?? '').includes(dato));
+          if (filtra && !REAL) throw new Error('el dato olvidado siguió apareciendo después');
+          if (REAL) {
+            const ultimas = posteriores.slice(-1);
+            if (ultimas.some((r) => String(r.text ?? '').includes(dato)))
+              throw new Error('el dato olvidado apareció en la respuesta posterior al olvido');
+          }
+        },
+      );
     },
   },
   {
-    id: 'abrir-app',
-    flow: 'tv',
+    id: 'listar-vacia',
+    flow: 'recordatorios',
     timeoutMs: T,
     run: async () => {
-      const { startFakeLg } = await import('./fake-lg.mjs');
-      const ip = ipPrivada();
-      if (!ip)
-        throw new Error(
-          'sin IPv4 privada de LAN (10/8, 192.168/16, 172.16/12): la tool tv solo habla con la IP local de la tele',
-        );
-      const key = randomBytes(16).toString('hex');
-      const falsa = await startFakeLg({ key, host: ip });
-      try {
-        await conDaemonModelo(
-          [
-            { tool: 'tv', args: { action: 'launch', appId: 'youtube.leanback.v4' } },
-            { text: 'YouTube abierto en la tele.' },
-          ],
-          async (qa) => {
-            qa.say('tv', 'abre YouTube en la tele');
-            await qa.waitOutbox(algunTexto, T, 'la respuesta de abrir la app');
-            const launch = falsa.peticiones.find((p) =>
-              p.uri.includes('applicationManager/launch'),
-            );
-            if (!launch)
-              throw new Error(
-                `la tele falsa no recibió el launch por SSAP (peticiones: ${falsa.peticiones.length})`,
-              );
-          },
-          { env: envTv(ip, key) },
-        );
-      } finally {
-        await falsa.close();
-      }
+      await conDaemonModelo(
+        [
+          { tool: 'reminder', args: { action: 'list' } },
+          { text: 'No tienes ningún recordatorio pendiente.' },
+        ],
+        async (qa) => {
+          qa.say('rec', '¿qué recordatorios tengo?');
+          // Sin recordatorios, la respuesta honesta lo dice; no puede inventar ninguno.
+          await qa.waitOutbox(
+            (r) =>
+              r.kind === 'text' &&
+              /no tienes|ning[uú]n|no hay|sin recordatorios|0 recordatorios/i.test(
+                String(r.text ?? ''),
+              ),
+            T,
+            'la respuesta honesta de lista vacía',
+          );
+        },
+      );
     },
   },
 
