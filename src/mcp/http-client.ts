@@ -42,11 +42,45 @@ export interface McpHttpServerConfig {
   timeoutMs?: number;
   /** Si se define, solo se publican las tools de esta lista (comparacion exacta). */
   allowedTools?: string[];
+  /**
+   * Reintentos ante fallos TRANSITORIOS (red caida, timeout, HTTP 429/5xx), con
+   * espera creciente entre ellos. Default 2 (tres intentos en total). 0 = sin
+   * reintentos. Los 4xx y los errores JSON-RPC nunca se reintentan: no los cura
+   * una espera.
+   */
+  retries?: number;
+  /** Esperas entre reintentos (tests); por defecto [400, 1200] ms. */
+  retryDelaysMs?: number[];
 }
 
 export type SecretGetter = (key: string) => Promise<string | null | undefined>;
 
+/**
+ * Fallo transitorio del transporte (red caida, timeout, 429, 5xx): lo unico que
+ * se reintenta, con espera creciente. Los demas errores (4xx, JSON-RPC, parseo)
+ * no los cura una espera y suben tal cual.
+ */
+export class TransientMcpHttpError extends Error {}
+
 const NAME_PATTERN = /^[a-zA-Z0-9_-]+$/;
+
+/**
+ * Métodos sin efectos: los únicos que se reintentan automáticamente ante un
+ * fallo transitorio. tools/call NUNCA entra: un 500 o una desconexión tras
+ * aplicar el efecto haría repetir la llamada con otro id JSON-RPC y el efecto
+ * quedaría aplicado DOS veces (mismo principio que la semántica honesta del
+ * timeout de herramientas: el resultado es desconocido, no se reintenta a
+ * ciegas).
+ */
+const SAFE_RETRY_METHODS: ReadonlySet<string> = new Set([
+  'initialize',
+  'tools/list',
+  'resources/list',
+  'resources/templates/list',
+  'resources/read',
+  'prompts/list',
+  'prompts/get',
+]);
 const DEFAULT_TIMEOUT_MS = 30_000;
 const MAX_RESPONSE_BYTES = 4 * 1024 * 1024;
 const PROTOCOL_VERSION = '2025-03-26';
@@ -141,6 +175,11 @@ export function readMcpHttpServers(raw: string | undefined): McpHttpServersRepor
       item.timeoutMs > 0
     ) {
       server.timeoutMs = item.timeoutMs;
+    }
+    // Reintentos ante fallos transitorios: entero 0..5; fuera de rango se ignora
+    // y se queda el default (2), igual que un timeoutMs invalido.
+    if (typeof item.retries === 'number' && Number.isInteger(item.retries)) {
+      if (item.retries >= 0 && item.retries <= 5) server.retries = item.retries;
     }
     if (Array.isArray(item.allowedTools)) {
       server.allowedTools = item.allowedTools
@@ -351,7 +390,46 @@ export class McpHttpClient {
     this.#ready = true;
   }
 
+  /**
+   * Peticion con reintentos ante fallos transitorios: espera creciente entre
+   * intentos (400 ms, 1,2 s) y cada intento con su propio timeout. Una sesion
+   * caducada sigue su propio camino dentro de #requestOnce (reinitialize una
+   * vez), y un fallo transitorio DESPUES de ese reinitialize puede reintentar
+   * de nuevo: son recuperaciones distintas.
+   */
   async #request(method: string, params: unknown): Promise<unknown> {
+    const delays = this.#config.retryDelaysMs ?? [400, 1200];
+    const retries = Math.max(0, Math.min(5, Math.floor(this.#config.retries ?? 2)));
+    const reintentable = SAFE_RETRY_METHODS.has(method);
+    for (let intento = 0; ; intento++) {
+      try {
+        return await this.#requestOnce(method, params);
+      } catch (error) {
+        if (!(error instanceof TransientMcpHttpError) || this.#closed) throw error;
+        if (!reintentable || intento >= retries) {
+          // tools/call con fallo transitorio: la llamada PUDO llegar al servidor
+          // y aplicar su efecto. Como en el timeout de herramientas, lo honesto
+          // es decir que el resultado es desconocido y no reintentar a ciegas.
+          if (method === 'tools/call') {
+            const tool =
+              isRecord(params) && typeof params.name === 'string' ? ` «${params.name}»` : '';
+            throw new Error(
+              `Fallo transitorio en tools/call${tool} del servidor MCP "${this.#config.name}": ${error.message} El resultado es desconocido: la llamada pudo ejecutarse; repite solo si hacerlo es seguro.`,
+            );
+          }
+          throw error;
+        }
+        log.warn('MCP HTTP: fallo transitorio, reintento con espera', {
+          server: this.#config.name,
+          method,
+          intento: intento + 1,
+        });
+        await new Promise((r) => setTimeout(r, delays[Math.min(intento, delays.length - 1)]));
+      }
+    }
+  }
+
+  async #requestOnce(method: string, params: unknown): Promise<unknown> {
     if (this.#closed) throw new Error(`El cliente MCP "${this.#config.name}" ya esta cerrado.`);
     let msg: unknown;
     try {
@@ -410,7 +488,7 @@ export class McpHttpClient {
       });
     } catch (error) {
       const timedOut = error instanceof Error && error.name === 'TimeoutError';
-      throw new Error(
+      throw new TransientMcpHttpError(
         timedOut
           ? `Tiempo de espera agotado (${timeoutMs} ms) esperando "${method}" del servidor MCP "${name}".`
           : `No se pudo conectar con el servidor MCP "${name}".`,
@@ -447,7 +525,10 @@ export class McpHttpClient {
     }
     if (!res.ok) {
       await res.body?.cancel();
-      throw new Error(`El servidor MCP "${name}" respondio HTTP ${res.status} a "${method}".`);
+      const text = `El servidor MCP "${name}" respondio HTTP ${res.status} a "${method}".`;
+      // 429 y 5xx pueden curarse solos con una espera; el resto de 4xx no.
+      if (res.status === 429 || res.status >= 500) throw new TransientMcpHttpError(text);
+      throw new Error(text);
     }
     const session = res.headers.get('mcp-session-id');
     if (session && /^[\x21-\x7e]{1,256}$/.test(session)) this.#sessionId = session;
