@@ -213,6 +213,33 @@ describe('gestion playbook_leer / playbook_guardar', () => {
     expect(list).not.toContain('sitio-54.es');
   });
 
+  it('playbook_guardar sustituye entero y la respuesta dice cuántas notas reemplaza', async () => {
+    await seedVault({});
+    const { run, text } = setup();
+    const first = text(
+      await run({
+        action: 'playbook_guardar',
+        dominio: 'seg-social.es',
+        login: ['flujo viejo'],
+        selectores: ['#viejo'],
+      }),
+    );
+    expect(first).toContain('2 notas');
+    expect(first).not.toContain('sustituye');
+    const second = text(
+      await run({
+        action: 'playbook_guardar',
+        dominio: 'seg-social.es',
+        login: ['flujo nuevo'],
+      }),
+    );
+    expect(second).toContain('1 nota; sustituye al que tenía 2');
+    // Y el contenido viejo no sobrevive al reemplazo.
+    const read = text(await run({ action: 'playbook_leer', dominio: 'seg-social.es' }));
+    expect(read).toContain('flujo nuevo');
+    expect(read).not.toContain('flujo viejo');
+  });
+
   it('dominio inválido se rechaza sin escribir; contenido vacío también', async () => {
     const { run, text, dir } = setup();
     expect(
