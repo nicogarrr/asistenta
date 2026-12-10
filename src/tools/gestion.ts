@@ -561,7 +561,12 @@ export function createGestionTool(deps: GestionToolDeps): AgentTool<ReturnType<t
               extra = '(notas y avances omitidos para que quepa en un mensaje)';
             } else {
               lines = gestion.plan.map((s, i) => stepLine(s, i, mode < 2));
-              extra = mode >= 2 ? '(notas de paso omitidas para que quepa en un mensaje)' : '';
+              // Every dropped piece is confessed: mode 1 drops the ledger,
+              // mode 2 drops the ledger AND the per-step notes.
+              extra =
+                mode >= 2
+                  ? '(notas de paso y avances omitidos para que quepa en un mensaje)'
+                  : '(avances omitidos para que quepa en un mensaje)';
             }
             return [...header, ...lines, mode >= 1 ? extra : ledgerBlock()]
               .filter(Boolean)

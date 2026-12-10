@@ -445,6 +445,35 @@ describe('gestion tool', () => {
     expect(st).toContain('12. [ ] [solo lectura] Paso 12');
   });
 
+  it('estado en modo 1 (sin avances) también lo confiesa: nada cae en silencio', async () => {
+    const { gestor, run, text } = setup();
+    // Con notas de paso largas el estado con avances se pasa, pero SIN
+    // avances ya cabe: gana el modo 1 y el bloque "Últimos avances"
+    // desaparece — el mensaje tiene que confesarlo.
+    const steps = Array.from({ length: 12 }, (_, i) => ({
+      texto: `Paso ${i + 1} ${'x'.repeat(95)}`,
+      efecto: 'lee',
+    }));
+    const made = await run({
+      action: 'preparar',
+      titulo: 'plan máximo',
+      encargo: 'e'.repeat(800),
+      pasos: steps,
+    });
+    expect(made.isError).toBeFalsy();
+    const id = gestor.list(SCOPE)[0]?.id ?? '';
+    await run({ action: 'ejecutar', id });
+    for (let i = 1; i <= 12; i++) {
+      await run({ action: 'paso', id, paso: i, nota: `nota ${i} ${'y'.repeat(95)}` });
+    }
+    const st = text(await run({ action: 'estado', id }));
+    expect(st.length).toBeLessThanOrEqual(MAX_GESTION_CHARS);
+    expect(st).not.toContain('Últimos avances');
+    expect(st).toContain('avances omitidos para que quepa en un mensaje');
+    // Las notas de paso sí sobreviven en modo 1: solo han caído los avances.
+    expect(st).toContain('nota 1');
+  });
+
   it('listar hides finished gestiones and estado renders plan and ledger', async () => {
     const { gestor, run, text } = setup();
     expect(text(await run({ action: 'listar' }))).toContain('No hay gestiones');
