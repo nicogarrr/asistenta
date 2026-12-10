@@ -288,3 +288,106 @@ describe('MCP por HTTP: cableado en cli.ts', () => {
     expect(src).toContain('createMcpTools(mcpServers, mcpHttpServers)');
   });
 });
+
+describe('MCP por HTTP: reintentos ante fallos transitorios', () => {
+  it('500 se reintenta con espera creciente y la llamada acaba entrando', async () => {
+    const seen: Array<{ method: string; headers: IncomingMessage['headers'] }> = [];
+    const inner = mcpHandler(seen);
+    let caidas = 2;
+    let post500 = 0;
+    const url = await fakeServer((body, req, res) => {
+      if (caidas > 0) {
+        caidas--;
+        post500++;
+        res.writeHead(500);
+        res.end();
+        return;
+      }
+      inner(body, req, res);
+    });
+    const client = new McpHttpClient(
+      { name: 'inestable', url, retryDelaysMs: [1, 1] },
+      async () => undefined,
+    );
+    await client.start();
+    expect(await client.callTool('eco', { texto: 'va' })).toEqual({
+      text: 'eco:va',
+      isError: false,
+    });
+    // Los dos 500 cayeron en initialize; el tercer intento ya entró.
+    expect(post500).toBe(2);
+    expect(seen.map((s) => s.method)).toEqual([
+      'initialize',
+      'notifications/initialized',
+      'tools/call',
+    ]);
+    client.close();
+  });
+
+  it('400 NO se reintenta: una espera no lo cura', async () => {
+    let peticiones = 0;
+    const url = await fakeServer((_body, _req, res) => {
+      peticiones++;
+      res.writeHead(400);
+      res.end();
+    });
+    const client = new McpHttpClient(
+      { name: 'roto400', url, retryDelaysMs: [1, 1] },
+      async () => undefined,
+    );
+    await expect(client.start()).rejects.toThrow(/HTTP 400/);
+    expect(peticiones).toBe(1);
+    client.close();
+  });
+
+  it('retries: 0 apaga los reintentos (el 500 sube al primer intento)', async () => {
+    let peticiones = 0;
+    const url = await fakeServer((_body, _req, res) => {
+      peticiones++;
+      res.writeHead(500);
+      res.end();
+    });
+    const client = new McpHttpClient(
+      { name: 'sinre', url, retries: 0, retryDelaysMs: [1, 1] },
+      async () => undefined,
+    );
+    await expect(client.start()).rejects.toThrow(/HTTP 500/);
+    expect(peticiones).toBe(1);
+    client.close();
+  });
+
+  it('servidor caído: agota los reintentos y rinde un error claro, sin colgar la llamada', async () => {
+    // Puerto cerrado: el fetch falla al instante (ECONNREFUSED), como una red caída.
+    const server = createServer();
+    servers.push(server);
+    await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
+    const port = (server.address() as AddressInfo).port;
+    await new Promise<void>((r) => server.close(() => r()));
+    const t0 = Date.now();
+    const client = new McpHttpClient(
+      { name: 'caido', url: `http://127.0.0.1:${port}/mcp`, retryDelaysMs: [30, 40] },
+      async () => undefined,
+    );
+    await expect(client.start()).rejects.toThrow(/No se pudo conectar/);
+    // 2 reintentos = las esperas de 30 y 40 ms corrieron antes de rendirse.
+    expect(Date.now() - t0).toBeGreaterThanOrEqual(60);
+    client.close();
+  });
+
+  it('respeta retries 0..5 en la config y descarta valores fuera de rango o no enteros', () => {
+    const raw = JSON.stringify([
+      { name: 'a', url: 'https://a.ejemplo.com/mcp', retries: 0 },
+      { name: 'b', url: 'https://b.ejemplo.com/mcp', retries: 5 },
+      { name: 'c', url: 'https://c.ejemplo.com/mcp', retries: 7 },
+      { name: 'd', url: 'https://d.ejemplo.com/mcp', retries: 1.5 },
+      { name: 'e', url: 'https://e.ejemplo.com/mcp' },
+    ]);
+    expect(parseMcpHttpServers(raw).map((s) => s.retries)).toEqual([
+      0,
+      5,
+      undefined,
+      undefined,
+      undefined,
+    ]);
+  });
+});

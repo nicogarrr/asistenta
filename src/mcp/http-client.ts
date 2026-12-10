@@ -158,6 +158,11 @@ export function readMcpHttpServers(raw: string | undefined): McpHttpServersRepor
     ) {
       server.timeoutMs = item.timeoutMs;
     }
+    // Reintentos ante fallos transitorios: entero 0..5; fuera de rango se ignora
+    // y se queda el default (2), igual que un timeoutMs invalido.
+    if (typeof item.retries === 'number' && Number.isInteger(item.retries)) {
+      if (item.retries >= 0 && item.retries <= 5) server.retries = item.retries;
+    }
     if (Array.isArray(item.allowedTools)) {
       server.allowedTools = item.allowedTools
         .filter((tool): tool is string => typeof tool === 'string' && tool.trim().length > 0)
