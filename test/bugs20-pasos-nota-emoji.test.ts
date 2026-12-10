@@ -66,7 +66,7 @@ describe('pasos de objetivos y gestiones: nota larga sin medio emoji', () => {
       gestor,
       scopeOf: () => SCOPE,
       playbooks: new PlaybookStore({ dir: mkdtempSync(join(FACTORY_TEST_STATE_DIR, 'bugs20-')) }),
-      routines: { getRoutine: () => null },
+      routines: { getRoutine: () => null, markRoutineRun: () => undefined },
     });
     const r = await tool.execute('c', { action: 'paso', id: g.id, paso: 1, nota: NOTE } as never);
     expect(r.isError).toBeFalsy();

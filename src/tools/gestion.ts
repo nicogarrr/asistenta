@@ -54,6 +54,9 @@ import { vaultList, vaultSnapshotValues } from '../vault.js';
  */
 export const MAX_GESTION_CHARS = 3900;
 
+/** A directory listing stays glanced-at-able: over this, say how many more. */
+export const MAX_PLAYBOOK_LIST_LINES = 50;
+
 const EFFECT_DESCRIPTION =
   'Effect class of the step: lee (read-only) | escribe-local (writes on this PC) | envia-terceros (sends/publishes/books something with third parties) | paga (spends money or credits) | destructivo (deletes or destroys). Declare the WORST thing the step may do.';
 
@@ -69,6 +72,7 @@ const Params = lazySchema(() =>
       Type.Literal('estado'),
       Type.Literal('playbook_leer'),
       Type.Literal('playbook_guardar'),
+      Type.Literal('playbook_listar'),
       Type.Literal('macro'),
     ]),
     id: Type.Optional(
@@ -237,7 +241,8 @@ export function createGestionTool(deps: GestionToolDeps): AgentTool<ReturnType<t
         'preparar, call playbook_leer for every domain you plan to declare in logins - its result ' +
         'content reaches you, preparar details would not, and a plan built on known selectors is a ' +
         'better plan. Credentials never go in or out: reference vault keys by NAME ' +
-        '(site:<dominio>:password); a real value rejects the save and blocks the read.',
+        '(site:<dominio>:password); a real value rejects the save and blocks the read. ' +
+        'playbook_listar shows which sites have one saved (domains and note counts, never content).',
       'macro: run a stored macro (macro/<nombre>) with its typed parameters - the validated ' +
         'prompt comes back in this result content for you to execute live in this chat, each ' +
         'step still governed by the gate. Parameters are task arguments, never secrets.',
@@ -375,6 +380,30 @@ export function createGestionTool(deps: GestionToolDeps): AgentTool<ReturnType<t
           domains: domains.map((domain) => ({ domain, hadPlaybook: hadPlaybook.has(domain) })),
         });
         return reply(formatProposal(gestion, access));
+      }
+
+      if (args.action === 'playbook_listar') {
+        // Metadata only: domain names, dates and note counts. No content rides
+        // here, so there is nothing to revalidate against the vault.
+        const all = deps.playbooks.list();
+        if (all.length === 0) {
+          return reply(
+            'No hay playbooks guardados todavía. Cuando una gestión enseñe algo reusable de un sitio, guárdalo con playbook_guardar.',
+          );
+        }
+        const shown = all.slice(0, MAX_PLAYBOOK_LIST_LINES);
+        const lines = shown.map(
+          (p) =>
+            `- ${p.domain}: ${p.notes} ${p.notes === 1 ? 'nota' : 'notas'}${p.updatedAt ? ` (actualizado ${p.updatedAt.slice(0, 10)})` : ''}`,
+        );
+        if (all.length > shown.length) {
+          lines.push(`…y ${all.length - shown.length} más.`);
+        }
+        return reply(
+          [`Playbooks guardados (${all.length}):`, ...lines, '', 'Léelos con gestion:playbook_leer.'].join(
+            '\n',
+          ),
+        );
       }
 
       if (args.action === 'playbook_leer') {

@@ -29,7 +29,7 @@
  * structured into sections and references go by key name.
  */
 import { randomUUID } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { normalizeDomain } from './login.js';
 
@@ -181,6 +181,15 @@ export function containsVaultValue(content: string, values: readonly string[]): 
   return values.some((v) => v.length > 0 && content.includes(v));
 }
 
+/** What playbook_listar serves: metadata only - never a line of content. */
+export interface PlaybookSummary {
+  /** Canonical domain; doubles as the file name. */
+  domain: string;
+  updatedAt: string;
+  /** Total notes across the three sections. */
+  notes: number;
+}
+
 /** The store: one Markdown file per canonical domain under `dir`. */
 export class PlaybookStore {
   readonly dir: string;
@@ -192,6 +201,36 @@ export class PlaybookStore {
 
   #path(domain: string): string {
     return join(this.dir, `${domain}.md`);
+  }
+
+  /**
+   * Every readable playbook, sorted by domain: metadata only (domain, date,
+   * note count), never content. Anything that is not a canonical-domain .md
+   * file is ignored (tmp files, hand notes, a name no domain can have), and
+   * a file that does not read back is skipped - exactly like read() treats
+   * it as "no playbook".
+   */
+  list(): PlaybookSummary[] {
+    let files: string[];
+    try {
+      files = readdirSync(this.dir);
+    } catch {
+      return [];
+    }
+    const out: PlaybookSummary[] = [];
+    for (const file of files) {
+      if (file.startsWith('.') || !file.endsWith('.md')) continue;
+      const domain = canonicalPlaybookDomain(file.slice(0, -'.md'.length));
+      if (!domain) continue;
+      const pb = this.read(domain);
+      if (!pb) continue;
+      out.push({
+        domain,
+        updatedAt: pb.updatedAt,
+        notes: pb.login.length + pb.selectores.length + pb.quirks.length,
+      });
+    }
+    return out.sort((a, b) => a.domain.localeCompare(b.domain));
   }
 
   /** The playbook for a canonical domain, or null when there is none. */
