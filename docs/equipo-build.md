@@ -55,7 +55,7 @@ siempre, pasando por la puerta de permisos habitual.
 - Un build en marcha sobrevive a un reinicio: el diario (`equipo-builds.json`
   bajo el dir de estado, 0600, escritura atómica, máximo 5 builds, entradas
   de 24 h) guarda cada fase completada CON sus métricas y la misma petición
-  (mismo objetivo y pistas) retoma por la primera fase sin hacer, con los
+  (mismo objetivo, pistas y chat) retoma por la primera fase sin hacer, con los
   tiempos de lo ya hecho. Un build terminado sale del diario; uno cortado
   por `/stop` queda para retomarlo. El diario nunca lanza: no puede tumbar
   ni el build ni el daemon.

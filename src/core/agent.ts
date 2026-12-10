@@ -1012,6 +1012,9 @@ export class PersonalAgent {
               guard: (tool, args) => personal.runStepGuard(tool, args),
               // Diario en el dir de estado: un reinicio retoma el build por donde iba.
               journal: new EquipoJournal(join(STATE_DIR, 'equipo-builds.json')),
+              // La clave del diario mezcla la sesión: dos chats con el mismo
+              // objetivo no comparten el build en marcha.
+              sesion: opts.sessionId,
             }),
           ]
         : []),
