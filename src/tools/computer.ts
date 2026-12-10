@@ -1676,33 +1676,48 @@ export function createComputerTool(
     if (config.verifyActions && targets.length > 0 && !beforeShot && baselineError) {
       uncompared = `la captura previa ha fallado (${baselineError})`;
     } else if (config.verifyActions && beforeShot && targets.length > 0) {
-      // Long enough for a repaint to land — once for the whole batch, which is
-      // where most of the saved latency lives (see `verify`).
-      await sleep(config.verifySettleMs);
-      let after: Screenshot | null = null;
-      try {
-        after = await backend.screenshot();
-      } catch (err) {
-        baseline.clear();
-        // The actions already ran. Throwing here lost the per-item report and the
-        // model, seeing only an error, repeated the whole batch: double clicks,
-        // text typed twice.
-        log.warn('batch verification post-action capture failed', { err });
-        uncompared = `la captura posterior ha fallado (${errorText(err)})`;
-      }
-      if (after) {
-        const afterShot = after;
-        lastAfter = afterShot;
-        baseline.remember(afterShot);
+      // Repintado adaptativo, igual que la verificación de acción suelta (ver
+      // `verify`): sondea cada ~60 ms hasta el tope PA_VERIFY_SETTLE_MS en vez de
+      // dormir el presupuesto entero. La salida temprana exige firma ESTABLE: el
+      // mismo veredicto (done + nº de huellas) en dos sondeos seguidos. Así un
+      // lote cuyas animaciones caen en 120-180 ms no paga 300 ms, pero un cambio
+      // que aterriza tarde sigue contándose (sin firma estable no hay salida), y
+      // "no cambió nada" solo se declara tras el presupuesto completo, como antes.
+      // Peor caso: mismo tiempo de pared que antes + unas capturas extra.
+      const budgetMs = Math.max(0, config.verifySettleMs);
+      const pollMs = 60;
+      const startedAt = Date.now();
+      let firmaPrevia: string | null = null;
+      for (;;) {
+        const remaining = budgetMs - (Date.now() - startedAt);
+        if (remaining > 0) await sleep(Math.min(pollMs, remaining));
+        let after: Screenshot | null = null;
+        try {
+          after = await backend.screenshot();
+        } catch (err) {
+          baseline.clear();
+          // The actions already ran. Throwing here lost the per-item report and the
+          // model, seeing only an error, repeated the whole batch: double clicks,
+          // text typed twice.
+          log.warn('batch verification post-action capture failed', { err });
+          uncompared = `la captura posterior ha fallado (${errorText(err)})`;
+          break;
+        }
+        lastAfter = after;
+        baseline.remember(after);
         // Each pair shares the two frames and differs in the window it checks: a
         // click's window is the 96x96 box around its point (radius 48, matching a
         // standalone click), an untargeted action counts anywhere.
         const pairs = targets.map((target) => ({
           before: beforeShot,
-          after: afterShot,
+          after,
           roi: target.at ? expand({ ...target.at, width: 0, height: 0 }, 48) : undefined,
         }));
         verdict = await verifyBatch(pairs);
+        const firma = `${verdict.done}:${verdict.changed}`;
+        if (verdict.done && firma === firmaPrevia) break; // cambios asentados
+        firmaPrevia = firma;
+        if (Date.now() - startedAt >= budgetMs) break;
       }
     }
 
