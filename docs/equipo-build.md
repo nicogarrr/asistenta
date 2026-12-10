@@ -14,6 +14,11 @@ Una sola llamada a la herramienta `equipo` con el objetivo del build:
    (máximo 6 pasos).
 3. **IMPLEMENTER** propone el cambio de cada paso como bloques por archivo
    (`Archivo: ruta` + bloque de código con el contenido completo).
+4. **REVISIÓN CRUZADA**: un subagente distinto (rol planner, solo lectura)
+   contrasta las propuestas con el plan y los hechos. Si encajan responde
+   «OK»; si no, sus notas van a UNA ronda acotada de re-propuesta de los pasos
+   afectados (`maxReparaciones`, por defecto 1; 0 apaga la revisión). No hay
+   segunda revisión: el bucle está cerrado por construcción.
 
 El resultado llega al hilo principal como **plan + propuestas, sin aplicar**.
 El equipo **no escribe ni ejecuta nada**: aplicar es cosa del agente principal,
@@ -43,6 +48,8 @@ siempre, pasando por la puerta de permisos habitual.
   infla el build.
 - Cada fase consume presupuesto del run como una llamada suelta y pasa por la
   guarda de bucle; `/stop` corta el build al momento.
+- La revisión ve como mucho 4 KB por archivo y sus notas entran recortadas en
+  la re-propuesta: tampoco puede inflar el build ni encadenar rondas.
 - La herramienta es diferida (grupo `dev`): no pesa en el contexto por turno
   hasta que el mensaje la pide.
 

@@ -9,17 +9,23 @@ import {
 } from '../src/core/equipo-build.js';
 import { createEquipoTool, EQUIPO_TOOL_NAME, equipoResultText } from '../src/tools/equipo.js';
 
-/** Runner en memoria: registra las llamadas y responde segun el rol. */
+/** Runner en memoria: registra las llamadas y responde segun el rol.
+ *  La revision (segunda llamada planner en adelante) responde «OK» por defecto. */
 function fakeRunner(respuestas: Partial<Record<string, { text: string; error?: string }>>): {
   runner: EquipoRunner;
   llamadas: Array<{ task: string; role: string }>;
 } {
   const llamadas: Array<{ task: string; role: string }> = [];
+  let plannerCalls = 0;
   return {
     llamadas,
     runner: {
       run: async ({ task, role }) => {
         llamadas.push({ task, role });
+        if (role === 'planner') {
+          plannerCalls++;
+          if (plannerCalls > 1) return respuestas['planner:revision'] ?? { text: 'OK' };
+        }
         const r = respuestas[role];
         if (!r) return { text: '', error: `sin respuesta para ${role}` };
         return r;
@@ -144,6 +150,7 @@ describe('runEquipoBuild', () => {
       'planner',
       'implementer',
       'implementer',
+      'planner', // revision cruzada
     ]);
     expect(r.plan).toHaveLength(2);
     expect(r.propuestas).toHaveLength(2);
@@ -221,6 +228,81 @@ describe('runEquipoBuild', () => {
   });
 });
 
+describe('revision cruzada', () => {
+  /** Runner que distingue la llamada de plan de la de revision (ambas rol planner). */
+  function runnerConRevision(respuestaRevision: { text: string; error?: string }) {
+    const llamadas: Array<{ task: string; role: string }> = [];
+    let plannerCalls = 0;
+    const implementadas: string[] = [];
+    const runner: EquipoRunner = {
+      run: async ({ task, role }) => {
+        llamadas.push({ task, role });
+        if (role === 'explorer') return EXPLORER_OK;
+        if (role === 'planner') {
+          plannerCalls++;
+          return plannerCalls === 1 ? PLANNER_OK : respuestaRevision;
+        }
+        // Implementer: anota si la tarea trae notas de revision.
+        implementadas.push(
+          task.includes('Problemas senalados por la revision') ? 'con-notas' : 'limpia',
+        );
+        return IMPLEMENTER_OK;
+      },
+    };
+    return { runner, llamadas, implementadas };
+  }
+
+  it('con «OK» no repara nada y queda constancia', async () => {
+    const { runner, llamadas, implementadas } = runnerConRevision({ text: 'OK' });
+    const r = await runEquipoBuild('x', undefined, runner);
+    expect(r.revision?.limpia).toBe(true);
+    expect(r.revision?.reparados).toEqual([]);
+    expect(implementadas).toEqual(['limpia', 'limpia']);
+    // explorer + planner + 2 implementer + revision = 5 llamadas.
+    expect(llamadas).toHaveLength(5);
+  });
+
+  it('con problemas que nombran un archivo repara solo ese paso y sustituye su propuesta', async () => {
+    const { runner, implementadas } = runnerConRevision({
+      text: '1. src/a.ts: la funcion f no compila, falta un tipo.',
+    });
+    const r = await runEquipoBuild('x', undefined, runner);
+    expect(r.revision?.limpia).toBe(false);
+    // IMPLEMENTER_OK propone src/a.ts en ambos pasos; las notas nombran src/a.ts,
+    // asi que ambos pasos (1 y 2) tienen un archivo nombrado: se re-proponen esos.
+    expect(implementadas.filter((t) => t === 'con-notas').length).toBeGreaterThanOrEqual(1);
+    expect(r.revision?.reparados).toEqual([1, 2]);
+    // Las propuestas viejas se sustituyeron: mismo numero que sin reparar.
+    expect(r.propuestas).toHaveLength(2);
+  });
+
+  it('con problemas que no nombran archivo re-propone todos los pasos con propuestas', async () => {
+    const { runner, implementadas } = runnerConRevision({
+      text: '1. El plan pide tipos estrictos y las propuestas no los ponen.',
+    });
+    const r = await runEquipoBuild('x', undefined, runner);
+    expect(implementadas.filter((t) => t === 'con-notas')).toHaveLength(2);
+    expect(r.revision?.reparados).toEqual([1, 2]);
+  });
+
+  it('con maxReparaciones 0 no hay revision', async () => {
+    const { runner, llamadas } = runnerConRevision({ text: 'OK' });
+    const r = await runEquipoBuild('x', undefined, runner, {
+      limits: { ...EQUIPO_DEFAULT_LIMITS, maxReparaciones: 0 },
+    });
+    expect(r.revision).toBeUndefined();
+    expect(llamadas).toHaveLength(4); // sin la llamada de revision
+  });
+
+  it('si la revision falla, las propuestas quedan y se anota la incidencia', async () => {
+    const { runner } = runnerConRevision({ text: '', error: 'timeout' });
+    const r = await runEquipoBuild('x', undefined, runner);
+    expect(r.revision).toBeUndefined();
+    expect(r.propuestas).toHaveLength(2);
+    expect(r.fallos.some((f) => f.error.includes('timeout'))).toBe(true);
+  });
+});
+
 describe('tool equipo', () => {
   function fakeDelegate(salida: { text: string; error?: string }) {
     const llamadas: Array<{ task: string; role?: string }> = [];
@@ -262,7 +344,10 @@ describe('tool equipo', () => {
       parameters: {},
       execute: async (_id: string, args: { task: string; role?: string }) => {
         llamadas.push(args);
-        const r = porRol[args.role ?? ''] ?? { text: '' };
+        // La llamada de revision se reconoce por su consigna y responde OK.
+        const r = args.task.includes('Revisa estas propuestas')
+          ? { text: 'OK' }
+          : (porRol[args.role ?? ''] ?? { text: '' });
         return { content: [{ type: 'text', text: r.text }], details: {} };
       },
     };
@@ -274,12 +359,13 @@ describe('tool equipo', () => {
       },
     });
     const r = await equipo.execute('1', { objetivo: 'cambiar f' }, undefined);
-    expect(consumido).toBe(4); // explorer + planner + 2 pasos
+    expect(consumido).toBe(5); // explorer + planner + 2 pasos + revision
     expect(llamadas.map((l) => l.role)).toEqual([
       'explorer',
       'planner',
       'implementer',
       'implementer',
+      'planner',
     ]);
     const text = (r.content[0] as { text: string }).text;
     expect(text).toContain('Plan del equipo');

@@ -108,6 +108,17 @@ export function equipoResultText(result: EquipoBuildResult): string {
   } else {
     out.push('', 'El equipo no produjo ninguna propuesta de archivo aplicable.');
   }
+  if (result.revision) {
+    if (result.revision.limpia) {
+      out.push('', 'Revisión cruzada: OK (otro subagente contrastó las propuestas con el plan).');
+    } else {
+      out.push(
+        '',
+        `Revisión cruzada: señaló problemas${result.revision.reparados.length > 0 ? `; se re-propusieron los pasos ${result.revision.reparados.join(', ')} con sus notas` : ''}. Notas:`,
+        result.revision.notas,
+      );
+    }
+  }
   if (result.fallos.length > 0) {
     out.push('', 'Incidencias:');
     for (const f of result.fallos) {

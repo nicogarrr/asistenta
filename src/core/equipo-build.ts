@@ -38,6 +38,13 @@ export interface EquipoLimits {
   maxContextoChars: number;
   /** Techo del objetivo y de las pistas del usuario. */
   maxObjetivoChars: number;
+  /**
+   * Rondas de reparación tras la revisión cruzada (0 = sin revisión). Una
+   * propuesta revisada no se vuelve a revisar: el bucle está acotado aquí.
+   */
+  maxReparaciones: number;
+  /** Contenido por archivo que ve la revisión cruzada (el resto se recorta). */
+  maxRevisionArchivoChars: number;
 }
 
 export const EQUIPO_DEFAULT_LIMITS: Readonly<EquipoLimits> = Object.freeze({
@@ -46,6 +53,8 @@ export const EQUIPO_DEFAULT_LIMITS: Readonly<EquipoLimits> = Object.freeze({
   maxArchivoChars: 60_000,
   maxContextoChars: 6_000,
   maxObjetivoChars: 2_000,
+  maxReparaciones: 1,
+  maxRevisionArchivoChars: 4_000,
 });
 
 /** Roles que usa el equipo; los mismos que entiende `delegate`. */
@@ -81,6 +90,16 @@ export interface EquipoFallo {
   error: string;
 }
 
+/** Resultado de la revisión cruzada de las propuestas contra el plan. */
+export interface EquipoRevision {
+  /** true si el revisor devolvió «OK» (sin problemas que señalar). */
+  limpia: boolean;
+  /** Problemas concretos que señaló (vacío si limpia). Texto del hijo: datos. */
+  notas: string;
+  /** Pasos re-propuestos con las notas de la revisión (1-based). */
+  reparados: number[];
+}
+
 /** Lo que devuelve `runEquipoBuild`: datos estructurados + texto para el modelo. */
 export interface EquipoBuildResult {
   /** Plan numerado tal como lo devolvio PLANNER (recortado al tope de pasos). */
@@ -96,6 +115,8 @@ export interface EquipoBuildResult {
   exploracion: string;
   /** Error que paro el build antes de terminar (explorer o planner). */
   error?: string;
+  /** Revisión cruzada de las propuestas (solo si había algo que revisar). */
+  revision?: EquipoRevision;
 }
 
 const PASO_RE = /^\s*(?:#{1,6}\s*)?(?:paso\s+)?(\d{1,2})[.):]\s+(.+)$/i;
@@ -362,17 +383,9 @@ export async function runEquipoBuild(
 
   const propuestas: PropuestaArchivo[] = [];
   let descartadas = 0;
-  for (let i = 0; i < pasos.length; i++) {
-    if (options.signal?.aborted) {
-      fallos.push({
-        fase: 'implementer',
-        paso: i + 1,
-        error: 'Build cancelado (senal de parada).',
-      });
-      break;
-    }
+  const implementa = async (i: number, notaRevision?: string): Promise<void> => {
     const paso = pasos[i] ?? '';
-    const contexto = `Plan completo:\n${pasos.map((p, j) => `${j + 1}. ${p}`).join('\n')}\n\nHechos del explorador:\n${exploracion}`;
+    const contexto = `Plan completo:\n${pasos.map((p, j) => `${j + 1}. ${p}`).join('\n')}\n\nHechos del explorador:\n${exploracion}${notaRevision ? `\n\nProblemas senalados por la revision (arreglalos en esta propuesta):\n${cap(notaRevision, limits.maxContextoChars)}` : ''}`;
     const r = await runner.run({
       task: prompts.implementer(paso, i + 1, pasos.length, contexto),
       role: 'implementer',
@@ -384,7 +397,7 @@ export async function runEquipoBuild(
         paso: i + 1,
         error: r.error ?? 'El implementer no devolvio nada.',
       });
-      continue;
+      return;
     }
     const parsed = parsePropuestas(r.text, i + 1, limits, propuestas.length);
     propuestas.push(...parsed.propuestas);
@@ -397,6 +410,18 @@ export async function runEquipoBuild(
           'El implementer no devolvio ningun bloque «Archivo: …» valido; su propuesta no se puede aplicar.',
       });
     }
+  };
+
+  for (let i = 0; i < pasos.length; i++) {
+    if (options.signal?.aborted) {
+      fallos.push({
+        fase: 'implementer',
+        paso: i + 1,
+        error: 'Build cancelado (senal de parada).',
+      });
+      break;
+    }
+    await implementa(i);
   }
   if (descartadas > 0) {
     fallos.push({
@@ -405,5 +430,73 @@ export async function runEquipoBuild(
     });
   }
 
-  return { plan: pasos, pasosSinImplementar: resto, propuestas, fallos, exploracion };
+  // Revision cruzada: otro subagente (rol planner, solo lectura) contrasta las
+  // propuestas con el plan y los hechos. Sin problemas: «OK» y se acabo. Con
+  // problemas: una ronda acotada (maxReparaciones) re-propone los pasos
+  // afectados con las notas; no se vuelve a revisar (bucle cerrado).
+  let revision: EquipoRevision | undefined;
+  if (propuestas.length > 0 && limits.maxReparaciones > 0 && !options.signal?.aborted) {
+    const vista = propuestas
+      .map(
+        (p) =>
+          `Archivo: ${p.path} (paso ${p.paso})\n\`\`\`\n${cap(p.contenido, limits.maxRevisionArchivoChars)}\n\`\`\``,
+      )
+      .join('\n');
+    const rev = await runner.run({
+      task: [
+        'Revisa estas propuestas de cambio contra el plan y los hechos. Si encajan, responde solo «OK».',
+        'Si no, devuelve una lista numerada de problemas concretos: archivo, que falla (plan incumplido, codigo roto, archivo equivocado) y como arreglarlo. No propongas codigo completo.',
+        `Objetivo: ${cap(objetivo.trim(), limits.maxObjetivoChars)}`,
+        '',
+        'Plan:',
+        pasos.map((p, j) => `${j + 1}. ${p}`).join('\n'),
+        '',
+        'Hechos del explorador:',
+        exploracion,
+        '',
+        'Propuestas:',
+        vista,
+      ].join('\n'),
+      role: 'planner',
+      ...(options.signal ? { signal: options.signal } : {}),
+    });
+    if (rev.error !== undefined || rev.text.trim() === '') {
+      fallos.push({
+        fase: 'planner',
+        error: rev.error ?? 'La revision no devolvio nada; las propuestas quedan sin revisar.',
+      });
+    } else if (/^\s*ok\b/i.test(rev.text.trim())) {
+      revision = { limpia: true, notas: '', reparados: [] };
+    } else {
+      const notas = cap(rev.text.trim(), limits.maxContextoChars);
+      // Pasos a reparar: los que tienen un archivo nombrado en las notas; si no
+      // se puede mapear, se re-proponen todos los que tengan propuestas.
+      const conPropuesta = [...new Set(propuestas.map((p) => p.paso))];
+      const nombrados = conPropuesta.filter((paso) =>
+        propuestas.some((p) => p.paso === paso && notas.includes(p.path)),
+      );
+      const aReparar = (nombrados.length > 0 ? nombrados : conPropuesta).slice(0, limits.maxPasos);
+      const reparados: number[] = [];
+      for (const paso of aReparar) {
+        if (options.signal?.aborted) break;
+        // Fuera las propuestas viejas del paso: la re-propuesta las sustituye.
+        for (let k = propuestas.length - 1; k >= 0; k--) {
+          if (propuestas[k]?.paso === paso) propuestas.splice(k, 1);
+        }
+        const antes = propuestas.length;
+        await implementa(paso - 1, notas);
+        if (propuestas.length > antes) reparados.push(paso);
+      }
+      revision = { limpia: false, notas, reparados };
+    }
+  }
+
+  return {
+    plan: pasos,
+    pasosSinImplementar: resto,
+    propuestas,
+    fallos,
+    exploracion,
+    ...(revision ? { revision } : {}),
+  };
 }
