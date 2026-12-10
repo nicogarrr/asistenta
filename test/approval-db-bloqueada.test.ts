@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createDaemonGate } from '../src/daemon/gate.js';
+import { approvalChatOf, Gate } from '../src/permissions.js';
 
 vi.mock('../src/log.js', () => ({
   log: { debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() },
@@ -118,4 +119,34 @@ describe('approvals.db bloqueada', () => {
     expect(d2.verdict).toBe('allow');
     expect(asked).toBe(0);
   }, 40_000);
+
+  it('un INSERT roto tras el DELETE no pierde el «Siempre» viejo (ROLLBACK)', async () => {
+    // El borrado del alcance anterior y el alta del nuevo van en UNA transacción
+    // (BEGIN IMMEDIATE): si el INSERT falla a mitad (disco lleno, índice roto), el
+    // ROLLBACK tiene que devolver la fila vieja. Con las dos escrituras sueltas de
+    // antes, la base se quedaba sin el permiso viejo y sin el nuevo. El trigger
+    // aborta TODO insert y así inyecta el fallo exactamente entre ambas.
+    const chat = approvalChatOf('telegram:dm:1#main');
+    const gate = new Gate({ dbPath: db, approvalChat: chat });
+    gate.setScope('telegram:dm:1#main', 'shell-seguro', 'always');
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    const before = new DatabaseSync(db);
+    const oldRow = before
+      .prepare('SELECT created_at AS c FROM approval_scopes WHERE grant_key = ?')
+      .get('shell-seguro');
+    expect(oldRow?.c).toBeTypeOf('number');
+    before.exec(`CREATE TRIGGER insert_roto BEFORE INSERT ON approval_scopes
+                 BEGIN SELECT RAISE(ABORT, 'insert roto'); END`);
+    before.close();
+    // Mismo chat y misma clave: la reescritura borra la fila vieja y luego inserta.
+    expect(() => gate.setScope('telegram:dm:1#main', 'shell-seguro', 'always')).toThrow();
+    const after = new DatabaseSync(db);
+    const rows = after.prepare('SELECT grant_key AS g, created_at AS c FROM approval_scopes').all();
+    after.exec('DROP TRIGGER insert_roto');
+    after.close();
+    // La fila VIEJA sigue, con su fecha de alta: no es una reinsertada ni se perdió.
+    expect(rows).toHaveLength(1);
+    expect(rows[0]?.g).toBe('shell-seguro');
+    expect(rows[0]?.c).toBe(oldRow?.c);
+  });
 });

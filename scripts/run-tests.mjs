@@ -7,6 +7,11 @@ import { fileURLToPath } from 'node:url';
 import { asegurarDist } from './asegurar-dist.mjs';
 
 export const RESOURCE_TESTS = [
+  // approvals.db cogida por otro proceso (hijo real con BEGIN EXCLUSIVE) más los
+  // ~7 s de espera síncrona del reintento: en paralelo con otras suites el worker
+  // deja de responder y vitest sale 1 con los tests en verde. Serial, como el resto
+  // de esta fase, no estorba a nadie.
+  'test/approval-db-bloqueada.test.ts',
   'test/memory-office.test.ts',
   'test/factory.test.ts',
   'test/diagnose-cli-process.test.ts',
