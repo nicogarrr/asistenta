@@ -137,6 +137,14 @@ describe('parsePropuestas', () => {
 });
 
 describe('runEquipoBuild', () => {
+  it('objetivo vacío: ni una llamada a subagente y error confesado', async () => {
+    const { runner, llamadas } = fakeRunner({});
+    const r = await runEquipoBuild('   ', undefined, runner);
+    expect(llamadas).toHaveLength(0);
+    expect(r.error).toContain('vacío');
+    expect(r.propuestas).toHaveLength(0);
+  });
+
   it('corre explorer -> planner -> implementer por paso, en orden', async () => {
     const { runner, llamadas } = fakeRunner({
       explorer: EXPLORER_OK,
