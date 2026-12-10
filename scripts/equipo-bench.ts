@@ -31,6 +31,7 @@ import {
   parsePropuestas,
   runEquipoBuild,
 } from '../src/core/equipo-build.js';
+import { EQUIPO_JOURNAL_KEEP } from '../src/core/equipo-journal.js';
 import { createEquipoTool, equipoResultText } from '../src/tools/equipo.js';
 
 const L = EQUIPO_DEFAULT_LIMITS;
@@ -71,6 +72,8 @@ export interface EquipoBenchResult {
   reanudacion: { completo: number; trasCaida: number };
   /** Métricas por fase de un build de 6 pasos: una por llamada a subagente. */
   metricas: { llamadas: number; promptCharsMin: number };
+  /** Tamaño del diario en disco: un estado saturado y el peor caso (KEEP builds). */
+  diario: { estadoSaturadoBytes: number; peorCasoBytes: number };
 }
 
 export async function medirEquipo(): Promise<EquipoBenchResult> {
@@ -169,6 +172,23 @@ export async function medirEquipo(): Promise<EquipoBenchResult> {
   await runEquipoBuild('reanudacion', undefined, runnerCuenta, { journal: journalMem });
   const trasCaida = llamadas;
 
+  // 7) Tamaño del diario en disco: un estado saturado (exploración al tope +
+  //    12 propuestas de 60 KB + métricas) y el peor caso (KEEP builds a la vez).
+  const estadoSaturado = JSON.stringify({
+    clave: 'x',
+    startedAt: Date.now(),
+    exploracion: 'x'.repeat(L.maxContextoChars),
+    plan: parsePlan(plan6, L.maxPasos).pasos,
+    propuestas: parsePropuestas(corpusImplementer(), 1).propuestas,
+    fallos: [],
+    metricas: Array.from({ length: 9 }, (_, i) => ({
+      fase: `implementer:${i}`,
+      ms: 1000,
+      promptChars: 6000,
+    })),
+    revision: { limpia: false, notas: 'x'.repeat(L.maxContextoChars), reparados: [1, 2] },
+  }).length;
+
   return {
     prompts: {
       explorer: promptExplorer,
@@ -184,6 +204,10 @@ export async function medirEquipo(): Promise<EquipoBenchResult> {
     metricas: {
       llamadas: metricasBuild.length,
       promptCharsMin: Math.min(...metricasBuild.map((m) => m.promptChars)),
+    },
+    diario: {
+      estadoSaturadoBytes: estadoSaturado,
+      peorCasoBytes: estadoSaturado * EQUIPO_JOURNAL_KEEP,
     },
   };
 }
@@ -207,5 +231,7 @@ export function tablaEquipo(r: EquipoBenchResult): string {
     `| llamadas a subagente, build completo de 6 pasos | ${r.reanudacion.completo} |`,
     `| llamadas retomando tras caída (3 de 6 pasos hechos) | ${r.reanudacion.trasCaida} |`,
     `| métricas por fase registradas en un build de 6 pasos | ${r.metricas.llamadas} |`,
+    `| diario: un estado saturado en disco | ${kb(r.diario.estadoSaturadoBytes)} |`,
+    `| diario: peor caso (${EQUIPO_JOURNAL_KEEP} builds saturados) | ${kb(r.diario.peorCasoBytes)} |`,
   ].join('\n');
 }
