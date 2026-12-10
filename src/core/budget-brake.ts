@@ -75,14 +75,20 @@ export function budgetBrakeDecision(input: BudgetBrakeInput): BudgetBrakeDecisio
 }
 
 /** El modelo barato del freno: rápido, si no el de fondo, si no el de respaldo. */
-export function cheapModelFor(models: {
-  fastModel?: string;
-  utilityModel?: string;
-  fallbackModel?: string;
-}): string | undefined {
+export function cheapModelFor(
+  models: {
+    fastModel?: string;
+    utilityModel?: string;
+    fallbackModel?: string;
+  },
+  primaryModel?: string,
+): string | undefined {
+  const primary = primaryModel?.trim().toLowerCase();
   for (const m of [models.fastModel, models.utilityModel, models.fallbackModel]) {
     const id = m?.trim();
-    if (id) return id;
+    if (!id) continue;
+    if (primary && id.toLowerCase() === primary) continue;
+    return id;
   }
   return undefined;
 }

@@ -196,29 +196,66 @@ export class ToolLoadout {
           .split(/[,;\n]+/)
           .map((s) => s.trim().toLowerCase())
           .filter(Boolean);
+        const baseByLower = new Map(this.#base.map((t) => [t.name.toLowerCase(), t.name]));
+        const extraByLower = new Map([...this.#extras.keys()].map((n) => [n.toLowerCase(), n]));
         const loadedNow: string[] = [];
+        const alreadyActive: string[] = [];
         const unknown: string[] = [];
         for (const token of tokens) {
-          if (this.#deferred.has(token)) {
+          const baseName = baseByLower.get(token);
+          const extraName = extraByLower.get(token);
+          if (baseName) {
+            alreadyActive.push(baseName);
+          } else if (extraName) {
+            alreadyActive.push(extraName);
+          } else if (this.#loadedSet.has(token)) {
+            alreadyActive.push(token);
+          } else if (this.#deferred.has(token)) {
             this.load(token);
             loadedNow.push(token);
           } else if (this.#groups.has(token)) {
             const members = this.#groups.get(token) ?? [];
-            for (const m of members) this.load(m);
-            loadedNow.push(...members);
+            for (const m of members) {
+              if (this.#loadedSet.has(m)) {
+                alreadyActive.push(m);
+              } else {
+                this.load(m);
+                loadedNow.push(m);
+              }
+            }
           } else {
             unknown.push(token);
           }
         }
         const uniqueLoaded = [...new Set(loadedNow)];
+        const uniqueAlready = [...new Set(alreadyActive)];
         if (uniqueLoaded.length > 0 && unknown.length === 0) {
-          const text =
+          const baseText =
             uniqueLoaded.length === 1
               ? `Herramienta "${uniqueLoaded[0]}" cargada. Ya puedes usarla en el siguiente paso.`
               : `Herramientas cargadas: ${uniqueLoaded.join(', ')}. Ya puedes usarlas en el siguiente paso.`;
+          const alreadyNote =
+            uniqueAlready.length > 0
+              ? ` Ya ${uniqueAlready.length === 1 ? 'estaba disponible' : 'estaban disponibles'}: ${uniqueAlready.join(', ')}.`
+              : '';
+          return {
+            content: [{ type: 'text', text: `${baseText}${alreadyNote}` }],
+            details: {
+              loaded: true,
+              names: uniqueLoaded,
+              name: uniqueLoaded[0],
+              ...(uniqueAlready.length > 0 ? { alreadyActive: uniqueAlready } : {}),
+            },
+          };
+        }
+        if (uniqueLoaded.length === 0 && uniqueAlready.length > 0 && unknown.length === 0) {
+          const text =
+            uniqueAlready.length === 1
+              ? `Ya tienes "${uniqueAlready[0]}" disponible; úsala directamente sin cargarla.`
+              : `Ya tienes disponibles: ${uniqueAlready.join(', ')}; úsalas directamente sin cargarlas.`;
           return {
             content: [{ type: 'text', text }],
-            details: { loaded: true, names: uniqueLoaded, name: uniqueLoaded[0] },
+            details: { loaded: false, names: [], alreadyActive: uniqueAlready },
           };
         }
         const pending = [...this.#deferred]
@@ -226,10 +263,18 @@ export class ToolLoadout {
           .map(([n]) => n);
         const groups = [...this.#groups.keys()];
         const partial = uniqueLoaded.length ? `Cargadas: ${uniqueLoaded.join(', ')}. ` : '';
-        const text = `${partial}No existe la herramienta "${unknown.join(', ') || args.nombre.trim()}" para cargar. Disponibles: ${pending.join(', ') || 'ninguna'}${groups.length ? ` (grupos: ${groups.join(', ')})` : ''}.`;
+        const alreadyPrefix = uniqueAlready.length
+          ? `Ya disponibles: ${uniqueAlready.join(', ')}. `
+          : '';
+        const text = `${partial}${alreadyPrefix}No existe la herramienta "${unknown.join(', ') || args.nombre.trim()}" para cargar. Disponibles: ${pending.join(', ') || 'ninguna'}${groups.length ? ` (grupos: ${groups.join(', ')})` : ''}.`;
         return {
           content: [{ type: 'text', text }],
-          details: { loaded: uniqueLoaded.length > 0, names: uniqueLoaded, unknown },
+          details: {
+            loaded: uniqueLoaded.length > 0,
+            names: uniqueLoaded,
+            ...(uniqueAlready.length > 0 ? { alreadyActive: uniqueAlready } : {}),
+            unknown,
+          },
         };
       },
     };

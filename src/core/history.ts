@@ -270,8 +270,17 @@ export function planCut(messages: readonly AgentMessage[], opts: CompactionOptio
 }
 
 const TOOL_RESULT_CHARS = 400;
+const TOOL_RESULT_HEAD_CHARS = 200;
+const TOOL_RESULT_TAIL_CHARS = 160;
 
-/** Plain-text transcript for the summariser. Tool output is cut hard. */
+function sliceTailSafe(text: string, count: number): string {
+  let start = Math.max(0, text.length - Math.max(0, count));
+  const first = text.charCodeAt(start);
+  if (first >= 0xdc00 && first <= 0xdfff) start += 1;
+  return text.slice(start);
+}
+
+/** Plain-text transcript for the summariser. Tool output keeps head + tail. */
 export function renderForSummary(messages: readonly AgentMessage[]): string {
   const out: string[] = [];
   for (const m of messages) {
@@ -297,8 +306,12 @@ export function renderForSummary(messages: readonly AgentMessage[]): string {
       .trim()
       .replace(/[\r\n\u2028\u2029]+/g, ' ⏎ ');
     if (r === 'toolResult' && text.length > TOOL_RESULT_CHARS) {
-      const kept = sliceSafe(text, TOOL_RESULT_CHARS);
-      text = `${kept} [...${text.length - kept.length} caracteres omitidos]`;
+      const head = sliceSafe(text, TOOL_RESULT_HEAD_CHARS);
+      const tail = sliceTailSafe(text, TOOL_RESULT_TAIL_CHARS);
+      const omitted = text.length - head.length - tail.length;
+      if (omitted > 0) {
+        text = `${head} … (${omitted} caracteres omitidos) … ${tail}`;
+      }
     }
     if (text) out.push(`${r === 'toolResult' ? 'resultado' : r}: ${text}`);
   }
@@ -376,25 +389,25 @@ export async function compactHistory(
     : undefined;
   const transcript = renderForSummary(old.filter((m) => !isSummary(m)));
   if (!transcript.trim()) return unchanged;
-  // P6b: hechos duraderos ANTES de resumir (el resumen pierde matices). Un
-  // fallo de extraccion NUNCA bloquea la compactacion: el resumen es lo
+  // P6b: hechos duraderos y resumen corren en paralelo sobre el mismo span.
+  // Un fallo de extraccion NUNCA bloquea la compactacion: el resumen es lo
   // load-bearing para no perder contexto; la extraccion es mejora, no requisito.
-  let facts: string[] = [];
-  let factsFailed = false;
-  if (extractFacts) {
+  const runFacts = async (): Promise<{ facts: string[]; factsFailed: boolean }> => {
+    if (!extractFacts) return { facts: [], factsFailed: false };
     try {
-      facts = await extractFacts(transcript);
+      return { facts: await extractFacts(transcript), factsFailed: false };
     } catch {
-      facts = [];
-      factsFailed = true;
+      return { facts: [], factsFailed: true };
     }
-  }
-  let summary = '';
-  try {
-    summary = (await summarize(summaryPrompt({ previous, transcript, splitTurn }))).trim();
-  } catch {
-    return unchanged;
-  }
+  };
+  const runSummary = async (): Promise<string | null> => {
+    try {
+      return (await summarize(summaryPrompt({ previous, transcript, splitTurn }))).trim();
+    } catch {
+      return null;
+    }
+  };
+  const [{ facts, factsFailed }, summary] = await Promise.all([runFacts(), runSummary()]);
   if (!summary) return unchanged;
   const note = {
     role: 'user',

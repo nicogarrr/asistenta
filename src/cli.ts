@@ -16,8 +16,8 @@ import { RegistroConexiones, vaultTokenStore } from './conexiones/ficha.js';
 import { atenderConexiones, CB_HISTORIAL, crearBotonConexiones } from './conexiones/panel.js';
 import { persistenciaEnFichero, persistenciaUsosEnFichero } from './conexiones/persistencia.js';
 import { manejarTokenPegado } from './conexiones/token-pegado.js';
-import { doneCheckLine } from './core/hecho.js';
 import { resolveHarness } from './core/harness.js';
+import { doneCheckLine } from './core/hecho.js';
 import { resolveModelCaps } from './core/models.js';
 import { RouteStore, routeAfterTurn, routesOn } from './core/rutas.js';
 import { CREADOS_MAX_FIJADOS, CreadosStore } from './creados.js';
@@ -321,7 +321,7 @@ import {
   resumenCarpetaMemoria,
   textoCarpetaMemoria,
 } from './memory/carpeta.js';
-import { isConsolidationDue, runConsolidation } from './memory/consolidate.js';
+import { consolidationDue, runConsolidation } from './memory/consolidate.js';
 import { DecisionLedger } from './memory/decisions.js';
 import { canExtract, DocMemory, extractText as extractDocText } from './memory/docs.js';
 import { upcomingDates } from './memory/fechas.js';
@@ -477,7 +477,7 @@ import { routineHistoryAt } from './routine-history.js';
 import { type ScriptEvent, scriptsCommand, UserScripts } from './scripts-eventos.js';
 import { drainThreadTails } from './shutdown-drain.js';
 import { skillsCatalogReply } from './skills/catalog.js';
-import { refineFromLessons } from './skills/refine.js';
+import { curateSkills, refineFromLessons } from './skills/refine.js';
 import {
   fetchSkillIndex,
   formatSkillSearch,
@@ -928,7 +928,7 @@ import { splitPhrases } from './voice/phrases.js';
 import { createDefaultTts } from './voice/piper.js';
 import { plainVoiceError } from './voice/plain-error.js';
 import { precargarOnnxRuntime } from './voice/sherpa.js';
-import { createMciSpeaker, type Playback } from './voice/speaker.js';
+import { createPersistentMciSpeaker, type Playback } from './voice/speaker.js';
 import { SpeakerVerifier, speakerGateConfigFromEnv } from './voice/speaker-verify.js';
 import { stopSpokenReply } from './voice/stop-speech.js';
 import {
@@ -1657,7 +1657,7 @@ function localBudgetBrake(config: Config): () => BudgetBrakeRun | null {
       today: localDay(),
     });
     if (!decision.active) return null;
-    const cheap = cheapModelFor(config);
+    const cheap = cheapModelFor(config, config.model);
     return cheap ? { model: cheap, reason: decision.reason } : null;
   };
 }
@@ -2336,6 +2336,15 @@ async function serveCommand(control?: ControlStartup): Promise<number> {
   const adoptedServices = new ServiceStore({ dir: join(paths.state, 'services') });
   const actions = new ActionLog({ file: join(paths.state, 'actions.jsonl') });
 
+  // El dueño, como en el vigilante: allowlist de un solo usuario o `vigilante:ownerUserId`.
+  const gateOwnerConfigured = Number((await vaultGet('vigilante:ownerUserId'))?.trim());
+  const gateOwnerId = resolveOwnerUserId(
+    allowed,
+    Number.isSafeInteger(gateOwnerConfigured) && gateOwnerConfigured > 0
+      ? gateOwnerConfigured
+      : null,
+  );
+
   // Canal de QA solo en la sandbox (PA_QA_CHANNEL=1): mismo pipeline, entrada y salida por ficheros.
   // grammY (~35 módulos) solo se carga aquí, al arrancar el canal: `pa ayuda` y las
   // demás órdenes que no abren Telegram no lo pagan (ver channels/telegram-shared.ts).
@@ -2349,6 +2358,7 @@ async function serveCommand(control?: ControlStartup): Promise<number> {
       : new (await import('./channels/telegram.js')).TelegramChannel({
           token,
           allowedUserIds: allowed,
+          ...(gateOwnerId !== null ? { ownerUserId: gateOwnerId } : {}),
           // Reacciones (👎/🤔) a respuestas de antes de un reinicio: telegram-enviados.ts.
           sentTextsFile: join(paths.state, 'telegram-respuestas-recientes.json'),
         });
@@ -2453,7 +2463,7 @@ async function serveCommand(control?: ControlStartup): Promise<number> {
   /** Lo que el agente necesita para degradar un turno, o null si no toca. */
   const budgetBrakeRun = (): BudgetBrakeRun | null => {
     if (!budgetBrakeActive()) return null;
-    const cheap = cheapModelFor(config);
+    const cheap = cheapModelFor(config, config.model);
     return cheap ? { model: cheap, reason: 'presupuesto diario superado' } : null;
   };
 
@@ -2502,12 +2512,14 @@ async function serveCommand(control?: ControlStartup): Promise<number> {
       'Computer Use arranca desactivado: /ordenador off guardado (usa /ordenador on para activarlo)',
     );
   }
+  // Host MCI persistente compartido entre altavoz y sesión de voz (evita cold-start ~2.2s por frase).
+  const pcSpeaker = createPersistentMciSpeaker();
   const altavozPlayer = createAltavozPlayer({
     toPlayable: (bytes, mimeType) => toPlayableAudio(bytes, mimeType),
     playOnPc: async (file, signal) => {
       currentWake()?.suppress(PLAYBACK_SUPPRESS_MS);
       try {
-        const playback = createMciSpeaker().play(file);
+        const playback = pcSpeaker.play(file);
         signal?.addEventListener('abort', () => playback.stop(), { once: true });
         await playback.done;
       } finally {
@@ -2601,7 +2613,11 @@ async function serveCommand(control?: ControlStartup): Promise<number> {
         // gate. The gate allowed every `browser` call and the user was still asked to
         // approve youtube.com, because domain consent was a second, separate prompt
         // the agent could not talk past. Same decision, both layers.
-        autoApprove: fullControl,
+        // Solo el DM del dueño verificado hereda autoApprove; grupos y otros chats preguntan siempre.
+        autoApprove:
+          fullControl &&
+          gateOwnerId !== null &&
+          chatIdOf(threadKey.split('#')[0] ?? '') === String(gateOwnerId),
         // En la sandbox de QA (PA_QA_CHANNEL=1, nunca en el Windows real) el navegador
         // puede abrir fixtures loopback: la bateria e2e ejercita el gestor web contra
         // una web local de mentira. Fuera de la sandbox la guardia SSRF sigue intacta.
@@ -4093,14 +4109,6 @@ async function serveCommand(control?: ControlStartup): Promise<number> {
    * protects, and the approver only fires inside a tool call, which cannot happen
    * until the agent exists.
    */
-  // El dueño, como en el vigilante: allowlist de un solo usuario o `vigilante:ownerUserId`.
-  const gateOwnerConfigured = Number((await vaultGet('vigilante:ownerUserId'))?.trim());
-  const gateOwnerId = resolveOwnerUserId(
-    allowed,
-    Number.isSafeInteger(gateOwnerConfigured) && gateOwnerConfigured > 0
-      ? gateOwnerConfigured
-      : null,
-  );
   const gateFor = (
     threadKey: string,
     chatId: string,
@@ -4136,8 +4144,8 @@ async function serveCommand(control?: ControlStartup): Promise<number> {
           {
             // Un shell arriesgado no admite «Siempre» ni «Por ahora»: no se ofrecen.
             askScope: extra?.conAlcance !== false,
-            // «sí, hazlo» con un 👍 a la pregunta (una sola vez, como «✅ Una vez»).
-            thumbOk: true,
+            // «sí, hazlo» con un 👍 solo cuando es una aprobación estándar con alcance.
+            thumbOk: extra?.conAlcance !== false,
           },
         );
         return choice;
@@ -4223,7 +4231,11 @@ async function serveCommand(control?: ControlStartup): Promise<number> {
     // Tiering del harness por modelo (lección amarga): lean para vanguardia, full
     // para modelos débiles/locales, auto decide. PA_HARNESS lo fuerza.
     const harness = resolveHarness(process.env, config);
-    log.info('harness', { mode: harness.mode, requested: harness.requested, reason: harness.reason });
+    log.info('harness', {
+      mode: harness.mode,
+      requested: harness.requested,
+      reason: harness.reason,
+    });
     thread.agent = await PersonalAgent.create(config, threadTools(thread), gate, 'telegram-user', {
       sessionId: key,
       deferTools: harness.mode === 'lean',
@@ -4485,6 +4497,7 @@ async function serveCommand(control?: ControlStartup): Promise<number> {
       // opening it.
       conversationOn = false;
       endSession('apagado');
+      pcSpeaker.dispose();
       await stopWake();
       // El listener del boton se para antes que los navegadores: sigue siendo
       // una superficie de red abierta, y el corte no deberia dejarla escuchando
@@ -7239,7 +7252,7 @@ async function serveCommand(control?: ControlStartup): Promise<number> {
 
   const consolidateIfDue = async (): Promise<void> => {
     if (!envSwitchOn('PA_MEMORY_CONSOLIDATE')) return;
-    if (!isConsolidationDue(new Date(), weeklyState.lastSent('consolida'))) return;
+    if (!consolidationDue(weeklyState.lastSent('consolida'), new Date())) return;
     // Freno de presupuesto (F2): la consolidación se aplaza, no se pierde. No
     // se marca como hecha: al levantarse el freno toca en el siguiente tick.
     if (budgetBrakeActive()) {
@@ -7252,17 +7265,25 @@ async function serveCommand(control?: ControlStartup): Promise<number> {
         snapshot,
         backupDir: join(paths.state, 'memory-consolidation'),
         embedder: semanticRecall,
+        reviewQueuePath: join(paths.state, 'contradicciones.json'),
       });
-      // Los diarios viejos pasan al archivo del mes (sin perder líneas) y el índice se rehace.
+      // Los diarios viejos pasan al archivo del mes (sin perder líneas), el índice se rehace
+      // y se curan skills/instintos en la misma pasada diaria.
       safeRemember(() => {
         archivarEpisodios(paths.memoria);
         escribirIndiceMemoria(paths.memoria);
+        const lastUsed = Object.fromEntries(
+          Object.entries(skillUsage.all()).map(([id, use]) => [id, Number(use?.last) || 0]),
+        );
+        curateSkills(skills, { lastUsed });
+        instincts.decay(90);
       });
       weeklyState.markSent('consolida', Date.now());
       curatedMemory.grantAfterConsolidation();
       log.info('memory consolidation finished', {
         scopes: report.scopes.length,
         backups: report.backups.length,
+        contradictionsQueued: report.contradictionsQueued ?? 0,
       });
     } catch (err) {
       log.warn('memory consolidation failed', { err: String(err) });
@@ -9255,7 +9276,7 @@ async function serveCommand(control?: ControlStartup): Promise<number> {
         todayCostEur: report.today.costEur,
         overrideDay: brakeStore.overrideDay(),
         today: localDay(),
-        cheapModel: cheapModelFor(config),
+        cheapModel: cheapModelFor(config, config.model),
       }),
     });
     const wakesText = formatWakes(wakesReport(days));
@@ -11050,11 +11071,12 @@ async function serveCommand(control?: ControlStartup): Promise<number> {
       // Instintos maduros de este chat: lo observado bastantes veces por fin
       // llega al agente (rules/suggest solo los leían los tests). Nunca rompe
       // el turno: una lectura fallida deja la nota vacía.
+      const instinctScope = memoryScopesFor(thread.key).write;
       let instinctsNote = '';
       try {
         instinctsNote = formatInstinctsNote(
-          instincts.rules(thread.key),
-          instincts.suggest(thread.key),
+          instincts.rules(instinctScope),
+          instincts.suggest(instinctScope),
         );
       } catch (err) {
         log.warn('instincts note failed', { err: String(err) });
@@ -11148,8 +11170,12 @@ async function serveCommand(control?: ControlStartup): Promise<number> {
         forgetScopes:
           opts.out && opts.panel !== true ? undefined : memoryScopesFor(thread.key).read,
       });
-      if (learnt.outcome)
+      if (learnt.outcome) {
         log.info('correction learned', { thread: thread.name, status: learnt.outcome.status });
+        if (learnt.outcome.status === 'saved') {
+          safeRemember(() => instincts.penalizeMatching(instinctScope, inbound.text));
+        }
+      }
       if (learnt.text !== result.text || learnt.line) {
         result = {
           ...result,
@@ -11224,20 +11250,35 @@ async function serveCommand(control?: ControlStartup): Promise<number> {
       if (config.dailyBudgetEur > 0 && dailyBudgetExceeded(config.dailyBudgetEur)) {
         const budgetDay = localDay();
         if (budgetWarnedDay !== budgetDay) {
-          budgetWarnedDay = budgetDay;
-          // Freno de presupuesto (F2): en modo frenar el aviso trae el cambio
-          // de comportamiento y los botones para levantarlo hoy; en modo
-          // avisar, el texto de siempre.
-          const warning = budgetWarningText({
-            mode: config.budgetMode,
-            budgetEur: config.dailyBudgetEur,
-            todayCostEur: usageToday().costEur,
-            cheapModel: cheapModelFor(config),
-          });
-          void tell(inbound, warning.text, {
-            quote: true,
-            ...(warning.buttons ? { buttons: warning.buttons } : {}),
-          }).catch(() => {});
+          const isOwnerPrivateTurn =
+            gateOwnerId !== null && !inbound.isGroup && inbound.chatId === String(gateOwnerId);
+          if (gateOwnerId !== null) {
+            budgetWarnedDay = budgetDay;
+            // Freno de presupuesto (F2): el aviso de gasto y sus botones van SOLO al DM del dueño.
+            const warning = budgetWarningText({
+              mode: config.budgetMode,
+              budgetEur: config.dailyBudgetEur,
+              todayCostEur: usageToday().costEur,
+              cheapModel: cheapModelFor(config, config.model),
+            });
+            const ownerTarget: Inbound = isOwnerPrivateTurn
+              ? inbound
+              : {
+                  channel: 'telegram',
+                  account: telegram.account,
+                  chatId: String(gateOwnerId),
+                  userId: String(gateOwnerId),
+                  displayName: 'dueño',
+                  text: '',
+                  authorised: true,
+                  messageId: '',
+                  receivedAt: '',
+                };
+            void (isOwnerPrivateTurn ? tell : say)(ownerTarget, warning.text, {
+              quote: isOwnerPrivateTurn,
+              ...(warning.buttons ? { buttons: warning.buttons } : {}),
+            }).catch(() => {});
+          }
         }
       }
 
@@ -11362,7 +11403,7 @@ async function serveCommand(control?: ControlStartup): Promise<number> {
       // worth repeating.
       if (!result.error) {
         for (const { pattern, category } of instinctsFromTurn(inbound.text, toolNames)) {
-          safeRemember(() => instincts.observe(pattern, category, thread.key));
+          safeRemember(() => instincts.observe(pattern, category, instinctScope));
         }
       }
 
@@ -11584,7 +11625,7 @@ async function serveCommand(control?: ControlStartup): Promise<number> {
   let bargeLevel: BargeInLevel = 'altavoces';
   let conversationCount = 0;
   let lastConversationEnd = '';
-  const speaker = createMciSpeaker();
+  const speaker = pcSpeaker;
   // Confirmación por forma (Silero VAD) de los cortes: perezoso, se descarga y
   // carga en el primer candidato ruidoso, y se comparte entre sesiones. Con el
   // corte apagado nunca llega a usarse.
@@ -11728,6 +11769,7 @@ async function serveCommand(control?: ControlStartup): Promise<number> {
     session = created;
     sessionChatKey = chat.key;
     conversationCount++;
+    void pcSpeaker.warmUp().catch(() => {});
     listener.hold(true);
     log.info('voice session opened', { chatId: chat.chatId, n: conversationCount });
     return created;

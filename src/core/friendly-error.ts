@@ -21,12 +21,24 @@ const UNREACHABLE = [
   /network ?error/i,
   /timed? ?out/i,
 ];
-const BAD_KEY = [/invalid api key/i, /unauthori[sz]ed/i, /\b401\b/, /\b403\b/, /forbidden/i];
-const NO_FUNDS = [/insufficient funds/i, /\b402\b/];
+const BAD_KEY = [/invalid[ _]api[ _]key/i, /unauthori[sz]ed/i, /\b401\b/];
+const FORBIDDEN = [/\b403\b/, /forbidden/i];
+const NO_FUNDS = [
+  /insufficient funds/i,
+  /insufficient_quota/i,
+  /billing_hard_limit/i,
+  /credit balance is too low/i,
+  /\b402\b/,
+];
 const RATE_LIMIT = [/\b429\b/, /rate limit/i, /quota/i, /freed?tiererror/i];
-const PROVIDER_DOWN = [/\b5\d\d\b/, /overloaded/i, /unavailable/i, /bad gateway/i];
+const PROVIDER_DOWN = [
+  /(?:status|error|http|code|api)[\s:=]*5\d\d\b|\b5(?:00|02|03|04|20|22|24|25|29)\b/i,
+  /overloaded/i,
+  /unavailable/i,
+  /bad gateway/i,
+];
 const TOO_LONG = [
-  /context length|too many tokens|maximum context|context window|prompt is too long/i,
+  /context length|too many tokens|maximum context|context window|prompt is too long|context_length_exceeded|context_window_exceeded|max_tokens_exceeded/i,
 ];
 const ABORTED = [/\babort(ed)?\b/i];
 
@@ -46,7 +58,10 @@ export function friendlyModelError(raw: string): string {
   if (/^Te detuve\b/.test(error)) return error;
   // La clave mala va antes que la red: un 401 nunca se arregla esperando.
   if (any(BAD_KEY, error)) {
-    return 'No puedo hablar con el modelo: la clave no vale o ha caducado. Revísala con «pa doctor».';
+    return 'No puedo hablar con el modelo: la clave no vale o ha caducado. Revísala con «/estado» o «pa doctor».';
+  }
+  if (any(FORBIDDEN, error)) {
+    return 'No puedo hablar con el modelo: el proveedor ha denegado el acceso o el permiso de esta cuenta. Revísalo con «/estado» o «pa doctor».';
   }
   if (any(NO_FUNDS, error)) {
     return 'No puedo hablar con el modelo: el proveedor dice que no hay saldo en la cuenta.';
@@ -79,7 +94,8 @@ export function friendlyModelError(raw: string): string {
 export function isOutageError(raw: string | null | undefined): boolean {
   const error = (raw ?? '').trim();
   if (!error || /^Te detuve\b/.test(error)) return false;
-  if (any(BAD_KEY, error) || any(NO_FUNDS, error) || any(TOO_LONG, error)) return false;
+  if (any(BAD_KEY, error) || any(FORBIDDEN, error) || any(NO_FUNDS, error) || any(TOO_LONG, error))
+    return false;
   return (
     any(NO_INTERNET, error) ||
     any(RATE_LIMIT, error) ||
@@ -130,7 +146,8 @@ export interface ModelErrorCard {
 export function modelErrorCard(raw: string | null | undefined): ModelErrorCard | null {
   const error = (raw ?? '').trim();
   if (!error || /^Te detuve\b/.test(error)) return null;
-  if (any(BAD_KEY, error) || any(NO_FUNDS, error)) return { kind: 'bloqueante', action: 'estado' };
+  if (any(BAD_KEY, error) || any(FORBIDDEN, error) || any(NO_FUNDS, error))
+    return { kind: 'bloqueante', action: 'estado' };
   if (any(TOO_LONG, error)) return { kind: 'bloqueante', action: 'compactar' };
   if (isOutageError(error)) return { kind: 'pasajero', action: 'reintentar' };
   if (any(ABORTED, error)) return null;

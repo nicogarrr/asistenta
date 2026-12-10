@@ -43,86 +43,38 @@ const SkillsParams = lazySchema(() =>
     ]),
     id: Type.Optional(
       Type.String({
-        description:
-          'For read, improve, disable, enable, pin, unpin and remove: the skill id (the slug of its name, see list).',
+        description: 'read/improve/disable/enable/pin/unpin/remove: skill id (slug).',
       }),
     ),
     name: Type.Optional(
-      Type.String({
-        description:
-          'For save: short human name. The id is derived from it, and saving again with the same name updates that skill.',
-      }),
+      Type.String({ description: 'save: short name (same name updates version).' }),
     ),
-    description: Type.Optional(
-      Type.String({
-        description: 'For save: one line saying what the skill accomplishes.',
-      }),
-    ),
+    description: Type.Optional(Type.String({ description: 'save: one-line summary.' })),
     category: Type.Optional(
-      Type.String({
-        description:
-          'For save: grouping like "sistema", "navegación", "escritorio". Defaults to "general".',
-      }),
+      Type.String({ description: 'save: e.g. sistema, navegación, escritorio (default general).' }),
     ),
-    whenToUse: Type.Optional(
-      Type.String({
-        description:
-          'For save: the request or situation that should trigger this skill. Phrase it as the user would ask.',
-      }),
-    ),
+    whenToUse: Type.Optional(Type.String({ description: 'save: user trigger phrase.' })),
     steps: Type.Optional(
-      Type.Array(
-        Type.String({
-          description: 'For save: one imperative line per step, in the order that worked.',
-        }),
-      ),
+      Type.Array(Type.String(), { description: 'save: ordered imperative steps.' }),
     ),
     outward: Type.Optional(
-      Type.Boolean({
-        description:
-          'For save: true if following it sends, books, buys, posts or switches something outside (default true when unsure). Permissions still ask as always.',
-      }),
+      Type.Boolean({ description: 'save: true if it acts externally (default true).' }),
     ),
     needs: Type.Optional(
-      Type.Array(
-        Type.String({
-          description:
-            'For save: what must be set up, e.g. correo, calendario, navegador, contactos, casa, notas-voz.',
-        }),
-      ),
+      Type.Array(Type.String(), {
+        description: 'save: required setup (correo, navegador, casa...).',
+      }),
     ),
-    tool: Type.Optional(
-      Type.String({ description: 'For save: the factory tool it relies on (fab_<id>), if any.' }),
-    ),
+    tool: Type.Optional(Type.String({ description: 'save: factory tool fab_<id> if any.' })),
     newSteps: Type.Optional(
-      Type.Array(
-        Type.String({
-          description: 'For improve: the complete new step list, replacing the old one.',
-        }),
-      ),
+      Type.Array(Type.String(), { description: 'improve: full replacement steps.' }),
     ),
-    reason: Type.Optional(
-      Type.String({
-        description:
-          'For improve: why the steps change. Kept in ## Notes next to what was removed.',
-      }),
-    ),
-    query: Type.Optional(
-      Type.String({
-        description: 'For search: words to match against name, description and whenToUse.',
-      }),
-    ),
+    reason: Type.Optional(Type.String({ description: 'improve: why steps changed.' })),
+    query: Type.Optional(Type.String({ description: 'search: keywords.' })),
     transcript: Type.Optional(
-      Type.String({
-        description: 'For suggest: the transcript of the task just finished, tool calls included.',
-      }),
+      Type.String({ description: 'suggest: task transcript with tool calls.' }),
     ),
-    result: Type.Optional(
-      Type.String({
-        description:
-          'For suggest: the final outcome text of the task, so failures are not learned from.',
-      }),
-    ),
+    result: Type.Optional(Type.String({ description: 'suggest: final outcome text.' })),
   }),
 );
 
@@ -146,33 +98,14 @@ export function createSkillsTool(deps: SkillsToolDeps): AgentTool<ReturnType<typ
     name: SKILLS_TOOL_NAME,
     label: 'Skills',
     description: [
-      'Procedural memory: reusable recipes ("skills") for how to do a kind of task, each one a',
-      'SKILL.md file the user can read and edit. Episodic memory says what is true about the',
-      'user; a skill says how something was done successfully before.',
-      '',
-      'action=list shows every skill (id, name, when to use). Call it before a task that',
-      'sounds like something already solved once, then action=read the matching one and',
-      'follow its steps.',
-      'action=search finds skills by words from the user request.',
-      'action=save stores a new skill, or updates the skill with the same name (the version',
-      'goes up). One imperative line per step, in the real working order.',
-      'action=improve replaces the steps of an existing skill and records the reason and the',
-      'removed steps in its notes. Only improve from real experience.',
-      'action=suggest analyses a transcript of the task you just finished and answers whether',
-      'it deserves to become a skill, with a draft ready to save. Call suggest right after a',
-      'complex, novel task succeeded (several different tools, an outcome the user may ask',
-      'for again); if it reports worth=true, follow with action=save using its draft.',
-      'When the owner asks for a new ability ("quiero que puedas…"), save it as a skill with',
-      'outward=true unless it only reads, plus needs and tool if any.',
-      'action=disable when the owner says to drop one ("quita la de X"); action=enable brings it',
-      'back; action=remove only when the owner explicitly asks to delete it (it goes to a',
-      'recoverable trash). Disabled skills are not followed.',
-      'action=pin when the owner says to keep one forever ("no la archives nunca", "fija la de X"):',
-      'a pinned skill is never proposed for archiving; action=unpin undoes it.',
-      'action=check runs the self-check of one skill (steps, needs set up, factory tool',
-      'installed). Run it right after saving a new ability and tell the owner what is missing.',
-      'action=accept only when the owner says yes to your «🔁 … ¿Lo guardo como habilidad?»',
-      'offer: it saves that offered recipe (it will ask before acting outward).',
+      'Procedural memory: reusable SKILL.md recipes for tasks.',
+      'list: show all skills (id, name, trigger); read: load steps before repeating a task; search: match keywords.',
+      'save: store or update (version++) a skill with ordered imperative steps; set outward=true unless read-only, plus needs/tool for new abilities ("quiero que puedas…").',
+      'check: run auto-check on a skill (steps, setup, factory tool); run right after saving a new ability and report gaps.',
+      'improve: replace steps with reason from real experience.',
+      'suggest: evaluate transcript+result after a novel multi-tool task; if worth=true, save its draft.',
+      'disable/enable: toggle; remove: move to trash on explicit request; pin/unpin: prevent archive proposals.',
+      'accept: save pending "🔁 … ¿Lo guardo como habilidad?" offer after user says yes.',
     ].join('\n'),
     parameters: SkillsParams(),
     executionMode: 'sequential',

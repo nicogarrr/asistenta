@@ -30,6 +30,11 @@ export const REVIEW_MAX_ITEMS = 100;
 export const CONTRADICTION_OVERLAP = 0.6;
 
 const NEGATION_RE = /(?:^|[^\p{L}\p{N}])(?:no|nunca|jamas)(?=$|[^\p{L}\p{N}])/u;
+const NEGATION_STRIP_RE = new RegExp(NEGATION_RE.source, 'gu');
+
+function stripNegationWords(folded: string): string {
+  return folded.replace(NEGATION_STRIP_RE, ' ').replace(/\s+/g, ' ').trim();
+}
 
 /** Una pareja pendiente de revision. `aId`/`bId` son los ids de memoria, si los hay. */
 export interface ReviewItem {
@@ -104,13 +109,16 @@ function parseItem(value: unknown): ReviewItem | null {
 
 /** Dos textos se contradicen si la polaridad difiere y comparten suficiente lexico. */
 export function isContradiction(a: string, b: string): boolean {
-  const left = typeof a === 'string' ? a : '';
-  const right = typeof b === 'string' ? b : '';
-  if (!foldText(left) || !foldText(right)) return false;
-  const leftNegated = NEGATION_RE.test(foldText(left));
-  const rightNegated = NEGATION_RE.test(foldText(right));
+  const left = foldText(typeof a === 'string' ? a : '');
+  const right = foldText(typeof b === 'string' ? b : '');
+  if (!left || !right) return false;
+  const leftNegated = NEGATION_RE.test(left);
+  const rightNegated = NEGATION_RE.test(right);
   if (leftNegated === rightNegated) return false;
-  return tokenJaccard(left, right) >= CONTRADICTION_OVERLAP;
+  const strippedLeft = stripNegationWords(left);
+  const strippedRight = stripNegationWords(right);
+  if (!strippedLeft || !strippedRight) return false;
+  return tokenJaccard(strippedLeft, strippedRight) >= CONTRADICTION_OVERLAP;
 }
 
 interface QueueRead {

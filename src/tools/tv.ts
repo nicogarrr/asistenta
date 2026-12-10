@@ -174,89 +174,41 @@ const Params = lazySchema(() =>
       Type.Literal('scene'),
       Type.Literal('picture'),
     ]),
-    appId: Type.Optional(
-      Type.String({
-        description:
-          'Para launch: el id de la app (sacalo de action=apps) o su nombre ("Netflix", "YouTube", "Disney+"): se resuelve al id instalado. Para search: busca DENTRO de esa app (YouTube, Netflix: directo, sin teclado).',
-      }),
-    ),
+    appId: Type.Optional(Type.String({ description: 'launch/search: id o nombre.' })),
     contentId: Type.Optional(
       Type.String({
-        description:
-          'Para launch: deeplink al contenido exacto. Netflix: "m=https://www.netflix.com/watch/ID" (el ID sale de la URL del título). YouTube: "v=VIDEO_ID". Otras apps no lo documentan.',
+        description: 'launch: Netflix "m=https://www.netflix.com/watch/ID", YouTube "v=VIDEO_ID".',
       }),
     ),
     name: Type.Optional(
       Type.String({
-        description: 'Para key: HOME, BACK, ENTER, LEFT, RIGHT, UP, DOWN, VOLUP, VOLDOWN.',
+        description: 'key: HOME|BACK|ENTER|LEFT|RIGHT|UP|DOWN|VOLUP|VOLDOWN.',
       }),
     ),
     names: Type.Optional(
-      Type.Array(Type.String(), {
-        description:
-          'Para key: varias teclas seguidas por UNA conexión (navegar menús mucho más rápido), p.ej. ["RIGHT","RIGHT","DOWN","ENTER"]. Máx 40. Si está, se ignora name.',
-      }),
+      Type.Array(Type.String(), { description: 'key ráfaga (máx 40; ignora name).' }),
     ),
     look: Type.Optional(
-      Type.Boolean({
-        description:
-          'Para key/type/search con appId: true devuelve además una captura de la tele tras la acción, para verificar dónde quedó el foco sin gastar otro turno. Por defecto true en ráfagas y type, false en una tecla suelta.',
-      }),
+      Type.Boolean({ description: 'Captura tras acción (default true ráfaga/type).' }),
     ),
-    message: Type.Optional(Type.String({ description: 'Para toast: el texto a mostrar.' })),
-    on: Type.Optional(
-      Type.Boolean({
-        description:
-          'Para power/screen/mute/adTracking: true enciende/activa, false apaga/desactiva.',
-      }),
-    ),
-    level: Type.Optional(
-      Type.Number({ description: 'Para volume: nivel absoluto, entero 0-100.' }),
-    ),
-    input: Type.Optional(
-      Type.String({ description: 'Para input: hdmi1, hdmi2, hdmi3, hdmi4 o tv.' }),
-    ),
-    url: Type.Optional(
-      Type.String({ description: 'Para url: pagina http(s) a abrir en el navegador de la tele.' }),
-    ),
+    message: Type.Optional(Type.String({ description: 'toast.' })),
+    on: Type.Optional(Type.Boolean({ description: 'power/screen/mute/adTracking.' })),
+    level: Type.Optional(Type.Number({ description: 'volume/scene 0-100.' })),
+    input: Type.Optional(Type.String({ description: 'hdmi1-4|tv.' })),
+    url: Type.Optional(Type.String({ description: 'http(s).' })),
     command: Type.Optional(
-      Type.String({
-        description: 'Para media: play, pause, playPause, stop, rewind o fastForward.',
-      }),
+      Type.String({ description: 'media: play|pause|playPause|stop|rewind|fastForward.' }),
     ),
-    steps: Type.Optional(
-      Type.Number({
-        description:
-          'Para volumeStep: pasos relativos del mando, entero -15..15 sin 0 ("sube un poco" = 3, "baja 5" = -5). Va por SSAP, no necesita Glasshouse.',
-      }),
-    ),
-    channel: Type.Optional(
-      Type.String({ description: 'Para channel: up, down o el numero del canal (1-9999).' }),
-    ),
-    scene: Type.Optional(
-      Type.String({
-        description:
-          'Para scene: la rutina. "cine" (enciende si hace falta, quita el silencio, volumen 20 o level, abre appId si se pide y muestra un aviso); "noche" (volumen 8 o level y aviso, sin encender una tele apagada); "apagar-todo" (aviso y apagar la tele si esta encendida).',
-      }),
-    ),
+    steps: Type.Optional(Type.Number({ description: 'volumeStep -15..15 (!=0).' })),
+    channel: Type.Optional(Type.String({ description: 'up|down|1-9999.' })),
+    scene: Type.Optional(Type.String({ description: 'cine|noche|apagar-todo.' })),
     text: Type.Optional(
-      Type.String({
-        description:
-          'Para apps con varias teles: la tele cuya lista quieres ("la del dormitorio"). Para command: la orden tal cual en castellano ("apaga la tele", "abre Netflix", "volumen a 20", "canal 5", "sube el volumen", "silencio", "pausa", "pon el HDMI 2", "que esta viendo"). Para type: el texto a escribir de una vez en el campo enfocado de la tele (buscadores, máx 200): mucho más rápido que teclear letra a letra con key.',
-      }),
+      Type.String({ description: 'command (ES), type (<=200), guide, apps (tele).' }),
     ),
     pictureMode: Type.Optional(
-      Type.String({
-        description:
-          'Para picture: modo de imagen de LG (standard, eco, cinema, vivid, sports, game, filmMaker...). «Pon la imagen en estandar» = standard.',
-      }),
+      Type.String({ description: 'picture: standard|eco|cinema|vivid|sports|game|filmMaker.' }),
     ),
-    mode: Type.Optional(
-      Type.String({
-        description:
-          'Para adblock: off (nada), ads (publi y telemetria) o full (tambien tienda/updates LG).',
-      }),
-    ),
+    mode: Type.Optional(Type.String({ description: 'adblock: off|ads|full.' })),
   }),
 );
 
@@ -334,74 +286,14 @@ export function createTvTool(deps: TvToolDeps): AgentTool<ReturnType<typeof Para
     name: 'tv',
     label: 'Televisor LG',
     description: [
-      'Mira y controla el televisor LG de la casa, que esta emparejada por SSAP.',
-      '',
-      'action=screenshot es lo importante: devuelve la pantalla de la tele ahora mismo, 960x540.',
-      'Usalo ANTES de actuar sobre la tele, igual que computer action=screenshot antes de tocar el PC:',
-      'lanzar una app a ciegas es la forma rapida de dejar al usuario con una pantalla que no entiende.',
-      '',
-      'action=state devuelve lo que la tele mostraba la ULTIMA vez que se miro, sin despertarla:',
-      'sirve para responder "que estaba viendo" sin gastar una captura. No confirma nada del presente.',
-      '',
-      'action=status mira la tele EN VIVO sin captura ni cambiar nada: si esta encendida, en reposo o no responde,',
-      'que app o entrada (HDMI) tiene delante y el volumen. Para "esta encendida?" o "que esta viendo?" usa esto antes que screenshot.',
-      '',
-      'action=inspect consulta inventario, app actual y metricas disponibles SIN cambiar la tele ni capturar imagenes.',
-      'Es una lectura puntual no atomica: no mide mejoras ni certifica que una app se pueda borrar.',
-      'Un dato no disponible NO significa cero, tele apagada ni lista de apps vacia.',
-      'action=apps lista los ids y titulos instalados (los nuestras tienen id tipo org.webosbrew.hbchannel).',
-      '',
-      'LA TELE DE NICO (webOS rooteada): el Home NO es el de LG. Tiene el "Home de Nico"',
-      '(app tld.my.customhome, hecho por nosotros) que sustituye al launcher; un watcher',
-      '(homehook) lo reabre si el Home de LG pasa al frente, asi que la tecla HOME lleva a',
-      'SU Home, no al de LG. Su pantalla: arriba "Para ti" (recomendaciones TMDB; OK abre',
-      'la app del proveedor), abajo un dock de iconos (OK abre, Back pregunta si salir al',
-      'Home de LG, OK largo reordena). Para abrir una app NO navegues el Home a ciegas:',
-      'usa action=launch con el id, que es directo y no depende de donde este el foco.',
-      'Ids verificados en SU tele: Netflix=netflix, Movistar Plus+=com.telefonica.app.nux,',
-      'Nuvio TV=space.nuvio.webos, YouTube AdFree=org.webosbrew.youtube.adfree (su YouTube,',
-      'sin anuncios), IBO Player=iboplayer.lg, Moonlight=com.limelight.webos,',
-      'Asistenta=com.tvweb.dashboard. com.webos.app.home es el Home de LG (casi nunca lo',
-      'querra; si sale, el homehook lo tapa solo al instante).',
-      'action=launch arranca una app, action=key pulsa el mando, action=toast muestra un aviso,',
-      'action=power apaga o enciende (si esta apagada del todo y hay MAC guardada, por red).',
-      'action=type escribe texto en el campo enfocado (buscadores); key con names es una rafaga de teclas.',
-      'Rafagas y type devuelven una captura de la tele (look=true por defecto): mirala para verificar',
-      'donde quedo el foco ANTES de seguir o de dar algo por hecho; navegar a ciegas falla.',
-      'Para buscar contenido (Netflix, Movistar Plus+, YouTube), EN ESTE ORDEN: 1) action=search',
-      '(invisible; con appId busca dentro de esa app, YouTube/Netflix sin teclado); 2) si sabes el titulo exacto, launch con contentId (YouTube:',
-      'v=VIDEO_ID; el ID lo sacas de una busqueda web); 3) solo si las otras no valen: screenshot,',
-      'rafaga hasta el buscador, type, ENTER, verificando con la captura. OJO: apps con teclado propio',
-      '(YouTube) pueden NO aceptar type: si el texto no aparece en la captura, no reintentes type,',
-      'cambia de via. Y si una via falla, prueba la siguiente SIN PREGUNTAR: nunca devuelvas la tarea',
-      'al usuario ("buscalo tu", "prefieres A o B?") pudiendo probar otra via tu mismo.',
-      'action=launch con contentId abre el contenido exacto de una vez (Netflix/YouTube, ver contentId).',
-      'action=search busca texto en la búsqueda universal de la tele (apps y contenido registrado),',
-      'sin tocar nada; lo que devuelve depende de lo que cada app registre en webOS.',
-      'action=guide con text dice QUÉ ECHAN en Movistar Plus+ y en qué canal (fuente pública, sin',
-      'login): úsala cuando pidan un partido, una peli o un programa de Movistar. Luego para verlo:',
-      'abre la app con launch y busca el CANAL por su nombre exacto con type, verificando con look.',
-      'action=volumeHalf lee el volumen real y lo deja en la mitad (nunca sube; si no puede leerlo, no toca nada).',
-      'action=volumeStep sube/baja el volumen por pasos del mando (steps), action=channel cambia de canal (up/down/numero).',
-      'action=command entiende una orden natural en castellano (text) y la ejecuta: "apaga la tele", "abre Netflix",',
-      '"volumen a 20", "canal 5", "sube el volumen", "silencio", "pausa", "pon el HDMI 2". Si no la entiende, lo dice.',
-      'Si aun no hay tele configurada, action=command con "conéctate a la TV" la busca en la wifi, la empareja (acepta',
-      'el aviso en la tele) y la guarda; cualquier otra orden sin tele configurada tambien intenta conectarla sola.',
-      'Con varias teles, nombra cual en la orden ("apaga la tele del dormitorio"); sin nombre va a la activa.',
-      'action=scene scene=cine es el "modo cine": encender si hace falta, quitar silencio, volumen (level, por defecto 20),',
-      'abrir la app que pidan (appId, p.ej. Netflix) y un aviso; devuelve el resultado de cada paso.',
-      'scene=noche baja el volumen (level, por defecto 8) sin encender; scene=apagar-todo avisa y apaga la tele.',
-      'Via Glasshouse (si esta configurado): action=volume con level (0-100, nivel absoluto - "sube el',
-      'volumen a 13" es volume level=13), action=mute, action=input (hdmi1-4/tv), action=url (abrir web),',
-      'action=closeApp, action=screen (panel negro con audio), action=media (play/pause/stop...),',
-      'action=adblock (off/ads/full) y action=adTracking (limitar seguimiento).',
-      '',
-      'LIMITE IMPORTANTE: el contenido con DRM (Netflix, Prime, Disney+, DAZN, Max) puede salir en',
-      'NEGRO (LG bloquea la captura de video protegido en TVs de 2020 en adelante), pero un frame',
-      'negro o minusculo NO prueba DRM ni que la tele este apagada: el tamano comprimido no es',
-      'evidencia concluyente. Afirma solo lo que veas en la imagen; si no se ve, dilo y ya.',
-      'action=power envia la ORDEN (encender pantalla o apagar) sin confirmacion del estado fisico:',
-      'encender no arranca una tele apagada del todo (sin SSAP no llega nada).',
+      'Controla la TV LG (SSAP).',
+      'Lectura: screenshot (960x540; úsalo antes de actuar), status (vivo: energía, app/HDMI, volumen), state (última captura, sin despertar), inspect (métricas puntuales; no disponible != 0), apps (ids).',
+      'Home propio (tld.my.customhome): abre apps con launch (no navegues a ciegas). Ids: Netflix=netflix, Movistar+=com.telefonica.app.nux, Nuvio=space.nuvio.webos, YouTube=org.webosbrew.youtube.adfree, IBO=iboplayer.lg, Moonlight=com.limelight.webos, Asistenta=com.tvweb.dashboard.',
+      'Control: launch (appId/contentId), key (name o ráfaga names), type (texto), toast, power (sin confirmar estado físico; encender sin WoL no despierta). Ráfagas/type traen captura (look=true): verifica foco.',
+      'Para buscar contenido (Netflix/Movistar+/YouTube): 1) action=search (con appId); 2) launch con contentId (YouTube v=VIDEO_ID); 3) screenshot, ráfaga, type, ENTER. Apps con teclado propio (YouTube) pueden rechazar type: si no entra, no reintentes type, cambia de vía. Si falla una vía, prueba la siguiente SIN PREGUNTAR: nunca devuelvas la tarea.',
+      'guide (text) consulta Movistar+ (luego launch + busca canal con type). command (orden ES, auto-empareja). scene: cine/noche/apagar-todo. volumeHalf, volumeStep, channel.',
+      'Glasshouse: volume, mute, input, url, closeApp, screen, media, adblock, adTracking, picture.',
+      'DRM (Netflix/Prime/Disney+/DAZN/Max) puede dar negro; frame negro/pequeño no prueba DRM ni apagado: di solo lo visible.',
     ].join(' '),
     parameters: Params(),
     // Sequential: two captures in one batch can straddle a repaint and report a
