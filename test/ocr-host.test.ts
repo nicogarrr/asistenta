@@ -1,8 +1,18 @@
 import { EventEmitter } from 'node:events';
+import { mkdtempSync, rmSync, unlinkSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { PassThrough } from 'node:stream';
 import { beforeEach, describe, expect, it } from 'vitest';
-import { defaultOcrRunner, ps, setOcrPsRunnerForTests } from '../src/screen/ocr.js';
+import {
+  b64,
+  buildOcrScript,
+  defaultOcrRunner,
+  ps,
+  setOcrPsRunnerForTests,
+} from '../src/screen/ocr.js';
 import { PsHost, resetPsLatency } from '../src/screen/ps-host.js';
+import { isWindows } from './helpers/platform.js';
 
 /**
  * El OCR comparte el host persistente de PowerShell (ps-host.ts): antes cada
@@ -141,9 +151,88 @@ describe('defaultOcrRunner: OCR sobre el host persistente', () => {
     expect(calls).toEqual(['ocr']);
   });
 
+  it('un PAOCR!ERR no tumba el host: el siguiente script corre en el MISMO PowerShell (R2)', async () => {
+    // El comportamiento que rompía la v1: los retornos tempranos del script usaban
+    // `exit 0`, que dentro del ScriptBlock del host habría terminado el proceso.
+    const conErr: Behaviour = (script, id, reply) => {
+      if (script.includes('HOSTREADY')) reply(`HOSTREADY\n\nHOSTDONE ${id} 0\n`);
+      else if (script.includes('falla')) reply(`PAOCR!ERR|NO_ENGINE|eA==\n\nHOSTDONE ${id} 0\n`);
+      else reply(`eco:${script}\n\nHOSTDONE ${id} 0\n`);
+    };
+    let spawned = 0;
+    const host = new PsHost({
+      spawnHost: () => {
+        spawned += 1;
+        return fakeChild(conErr).proc;
+      },
+    });
+    const run = defaultOcrRunner({}, host, contador().spawn);
+    const err = await run('falla', 30_000);
+    expect(err.stdout).toContain('PAOCR!ERR|NO_ENGINE|');
+    // Mismo host, mismo proceso: el script siguiente contesta.
+    expect((await run('sigue', 30_000)).stdout).toBe('eco:sigue\n');
+    expect(spawned).toBe(1);
+    host.close();
+  });
+
   it('ps() usa el runner inyectado y mantiene la firma de siempre', async () => {
     setOcrPsRunnerForTests(async (script) => ({ stdout: `inyectado:${script}`, stderr: '' }));
     expect((await ps('sonda', 30_000)).stdout).toBe('inyectado:sonda');
     setOcrPsRunnerForTests(null);
   });
+});
+
+// Verificación EN WINDOWS pedida por la auditoría (R1): con el host persistente,
+// la imagen se puede borrar justo después de cada lectura (el stream quedó
+// dispuesto) y los handles del PowerShell no crecen con lecturas repetidas.
+// En el sandbox (Linux) se salta: corre en el PC de Nico.
+describe.skipIf(!isWindows)('ocr con host persistente (live, Windows)', () => {
+  it('la imagen se libera al acabar y los handles no crecen con varias lecturas', async () => {
+    const { execFileSync } = await import('node:child_process');
+    const { readFileSync } = await import('node:fs');
+    const dir = mkdtempSync(join(tmpdir(), 'pa-ocr-live-'));
+    try {
+      // PNG 64x64 con texto, pintado con el propio Windows (sin dependencias).
+      const png = join(dir, 'uno.png');
+      const pngPs = png.replace(/\\/g, '\\\\');
+      execFileSync('powershell.exe', [
+        '-NoProfile',
+        '-NonInteractive',
+        '-Command',
+        `Add-Type -AssemblyName System.Drawing; $b = New-Object System.Drawing.Bitmap 64, 64; ` +
+          `$g = [System.Drawing.Graphics]::FromImage($b); $g.Clear([System.Drawing.Color]::White); ` +
+          `$g.DrawString('Hola', [System.Drawing.Font]::new('Arial', 20), [System.Drawing.Brushes]::Black, 4, 4); ` +
+          `$b.Save('${pngPs}'); $g.Dispose(); $b.Dispose()`,
+      ]);
+      const bytes = readFileSync(png);
+      const handles = async () => {
+        const r = await ps(
+          '([System.Diagnostics.Process]::GetCurrentProcess()).HandleCount',
+          10_000,
+        );
+        return Number(r.stdout.trim());
+      };
+      // Primera lectura (arranca el host) y borrado INMEDIATO: si el stream
+      // quedara abierto, unlinkSync falla en Windows con EPERM/EBUSY.
+      const r1 = await ps(buildOcrScript(b64(png)), 30_000);
+      expect(r1.stdout).toContain('PAOCR!OK|');
+      unlinkSync(png);
+      const h1 = await handles();
+      // Cinco lecturas más, cada una con su fichero borrado al instante.
+      for (let i = 0; i < 5; i++) {
+        const copia = join(dir, `c${i}.png`);
+        writeFileSync(copia, bytes);
+        const r = await ps(buildOcrScript(b64(copia)), 30_000);
+        expect(r.stdout).toContain('PAOCR!OK|');
+        unlinkSync(copia);
+      }
+      const h2 = await handles();
+      // Holgura para el jitter del GC de .NET; una fuga de stream+bitmap por
+      // lectura sería un crecimiento claro y monótono.
+      expect(h2 - h1).toBeLessThan(50);
+      setOcrPsRunnerForTests(null);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }, 120_000);
 });

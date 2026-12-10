@@ -108,7 +108,9 @@ foreach ($t in @('Windows.Media.Ocr.OcrEngine','Windows.Media.Ocr.OcrResult','Wi
   $null = [Type]::GetType($t + ', Windows.Foundation, ContentType=WindowsRuntime')
   if ($null -eq [Type]::GetType($t + ', Windows.Foundation, ContentType=WindowsRuntime')) {
     Write-Output ('PAOCR!ERR|WINRT|' + (PaB64 $t))
-    exit 0
+    # Nunca 'exit': dentro del host persistente mataría el PowerShell compartido
+    # (auditoría R2). 'return' sale del script y el host sigue vivo.
+    return
   }
 }
 Add-Type -AssemblyName System.Runtime.WindowsRuntime
@@ -163,7 +165,8 @@ if ($PaChosen -ne '') {
 if ($null -eq $PaEngine) { $PaEngine = [Windows.Media.Ocr.OcrEngine]::TryCreateFromUserProfileLanguages() }
 if ($null -eq $PaEngine) {
   Write-Output ('PAOCR!ERR|NO_ENGINE|' + (PaB64 ($PaInstalled -join ', ')))
-  exit 0
+  # 'return', no 'exit': el host persistente debe sobrevivir a un OCR fallido.
+  return
 }
 `;
 
@@ -176,6 +179,11 @@ if ($null -eq $PaEngine) {
  */
 export function buildOcrScript(imagePathB64: string): string {
   return `${WINRT_BRIDGE}
+# El stream y el bitmap se disponen SIEMPRE (finally): el proceso frio los
+# liberaba al salir, pero el host persistente NO — un stream abierto retiene el
+# handle de la imagen temporal y el bitmap retiene memoria nativa (auditoría R1).
+$PaStream = $null
+$PaBitmap = $null
 try {
 ${ENGINE_SELECTION}
   $PaPath = [System.Text.Encoding]::UTF8.GetString([System.Convert]::FromBase64String('${imagePathB64}'))
@@ -186,7 +194,8 @@ ${ENGINE_SELECTION}
   $PaMax = [int][Windows.Media.Ocr.OcrEngine]::MaxImageDimension
   if ($PaBitmap.PixelWidth -gt $PaMax -or $PaBitmap.PixelHeight -gt $PaMax) {
     Write-Output ('PAOCR!ERR|TOO_BIG|' + (PaB64 ($PaBitmap.PixelWidth.ToString() + 'x' + $PaBitmap.PixelHeight + '|' + $PaMax)))
-    exit 0
+    # 'return', no 'exit' (host persistente); el finally dispone stream y bitmap.
+    return
   }
   $PaResult = PaAwait ($PaEngine.RecognizeAsync($PaBitmap)) ([Windows.Media.Ocr.OcrResult])
 
@@ -239,6 +248,10 @@ ${ENGINE_SELECTION}
   Write-Output ('PAOCR!OK|' + (PaB64 (ConvertTo-Json -InputObject $PaOut -Depth 8 -Compress)))
 } catch {
   Write-Output ('PAOCR!ERR|FAILED|' + (PaB64 ([string]$_.Exception.GetType().Name + ': ' + [string]$_.Exception.Message)))
+} finally {
+  # Todos los caminos (OK, TOO_BIG, FAILED, retornos tempranos) pasan por aquí.
+  if ($null -ne $PaBitmap) { $PaBitmap.Dispose() }
+  if ($null -ne $PaStream) { $PaStream.Dispose() }
 }
 `;
 }
@@ -267,8 +280,9 @@ export type OcrPsRunner = (
  * El camino de siempre: un `powershell.exe` frio por llamada.
  *
  * A non-zero exit is not treated as a failure here: the scripts above report their own
- * problems on stdout as `PAOCR!ERR|...` and then `exit 0` precisely so that a Spanish
- * message can be produced from a known cause instead of from an exit code. What this
+ * problems on stdout as `PAOCR!ERR|...` and `return` (never `exit`: the persistent
+ * host must survive) precisely so that a Spanish message can be produced from a known
+ * cause instead of from an exit code. What this
  * wrapper does catch is the process failing to start or being killed, which is a
  * different failure with a different fix.
  *

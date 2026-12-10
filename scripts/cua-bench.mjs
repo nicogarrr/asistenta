@@ -423,6 +423,34 @@ for (let i = 0; i < OCR_READS; i++) await ocr.ocrImage(ocrImageFile);
 const ocrDeadColdSpawns = ocrColdScripts.length;
 ocr.setOcrPsRunnerForTests(null);
 
+// A failed read (PAOCR!ERR) must NOT kill the shared host: the next read runs
+// in the SAME process (before, 'exit 0' inside the ScriptBlock ended it).
+let ocrErrStarts = 0;
+const ocrErrHost = new pshost.PsHost({
+  spawnHost: () => {
+    ocrErrStarts += 1;
+    let n = 0;
+    return fakeOcrChild((script, id, reply) => {
+      if (script.includes('HOSTREADY')) reply(`HOSTREADY\n\nHOSTDONE ${id} 0\n`);
+      else {
+        n += 1;
+        if (n === 1) reply(`PAOCR!ERR|NO_ENGINE|eA==\n\nHOSTDONE ${id} 0\n`);
+        else reply(`PAOCR!OK|${ocrPayload}\n\nHOSTDONE ${id} 0\n`);
+      }
+    });
+  },
+});
+ocr.setOcrPsRunnerForTests(ocr.defaultOcrRunner({}, ocrErrHost, ocrColdRunner));
+let ocrErrThenOk = false;
+try {
+  await ocr.ocrImage(ocrImageFile); // throws: NO_ENGINE is a reported error
+} catch {
+  const again = await ocr.ocrImage(ocrImageFile); // same host must answer
+  ocrErrThenOk = again.width === 1 && ocrErrStarts === 1;
+}
+ocrErrHost.close();
+ocr.setOcrPsRunnerForTests(null);
+
 const rows = [
   {
     metric: 'compare invocations (5 ROIs, same frames)',
@@ -493,6 +521,11 @@ const rows = [
     metric: `OCR cold spawns, dead host (${OCR_READS} reads)`,
     before: String(ocrBeforeProcesses),
     after: `${ocrDeadColdSpawns} (host off after ${ocrDeadStarts} tries)`,
+  },
+  {
+    metric: 'OCR read after an ERR, same host alive',
+    before: 'host killed (exit 0)',
+    after: String(ocrErrThenOk),
   },
 ];
 

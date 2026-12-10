@@ -115,6 +115,30 @@ describe('formatOcr', () => {
   });
 });
 
+describe('estructura del script (host persistente: auditoría R1/R2)', () => {
+  it('ningún script usa exit: mataría el PowerShell compartido', () => {
+    // `exit` como sentencia (inicio de línea): la palabra puede salir en comentarios.
+    expect(buildOcrScript('eA==')).not.toMatch(/^[ \t]*exit\b/m);
+    expect(buildLanguagesScript()).not.toMatch(/^[ \t]*exit\b/m);
+  });
+
+  it('los retornos tempranos usan return (WINRT, NO_ENGINE, TOO_BIG)', () => {
+    const script = buildOcrScript('eA==');
+    expect(script).toMatch(/PAOCR!ERR\|WINRT\|[\s\S]*?return/);
+    expect(script).toMatch(/PAOCR!ERR\|NO_ENGINE\|[\s\S]*?return/);
+    expect(script).toMatch(/PAOCR!ERR\|TOO_BIG\|[\s\S]*?return/);
+  });
+
+  it('el stream y el bitmap se disponen en un finally (todos los caminos)', () => {
+    const script = buildOcrScript('eA==');
+    expect(script).toContain('} finally {');
+    expect(script).toContain('$PaBitmap.Dispose()');
+    expect(script).toContain('$PaStream.Dispose()');
+    // El finally va DESPUÉS del cuerpo con los retornos: también cubre TOO_BIG.
+    expect(script.indexOf('} finally {')).toBeGreaterThan(script.indexOf('TOO_BIG'));
+  });
+});
+
 describe('ocr availability', () => {
   it('answers with a boolean and never throws, even without an engine', async () => {
     // Checked at startup to decide whether to offer the tool at all. A throw here would
