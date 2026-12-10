@@ -164,6 +164,7 @@ export function createEquipoTool(deps: EquipoToolDeps): AgentTool<ReturnType<typ
     description: [
       'Build grande de código que toca varios archivos: un explorador lee el proyecto, un planificador hace el plan y un implementer propone cada cambio por archivo.',
       'Nada se escribe ni se ejecuta: te devuelve el plan y las propuestas, y los cambios los aplicas tú con `write` (con el permiso de siempre) después de enseñar el plan si procede.',
+      'Si el daemon se reinicia a mitad, vuelve a llamarla con el mismo objetivo: retoma el build por la primera fase sin hacer, sin repetir trabajo.',
       'No la uses para cambios de un solo archivo ni para nada fuera del código.',
     ].join(' '),
     parameters: EquipoParams(),
