@@ -166,7 +166,11 @@ import { type Config, loadConfig, resetConfigForTests } from './config.js';
 import { type ControlStartup, controlledDaemon } from './controlled-daemon.js';
 import type { AgentRunResult } from './core/agent.js';
 import { PersonalAgent } from './core/agent.js';
-import { attentionFreeConfig, createAttentionJudge } from './core/attention-model.js';
+import {
+  attentionAvailable,
+  attentionRoute,
+  createAttentionJudge,
+} from './core/attention-model.js';
 import {
   chatReplyText,
   isOutageError,
@@ -4815,7 +4819,7 @@ async function serveCommand(control?: ControlStartup): Promise<number> {
     timeZone: localTimeZone(),
     enabled: () =>
       getOjoEnabled(memoryDb) &&
-      attentionFreeConfig(config) &&
+      attentionAvailable(config) &&
       // Freno de presupuesto (F2): el ojo se pausa (no juzga: eso gasta modelo)
       // y los eventos quedan pendientes para cuando se levante.
       !budgetBrakeActive() &&
@@ -4824,6 +4828,12 @@ async function serveCommand(control?: ControlStartup): Promise<number> {
         vigilanteOwnerId,
       ) !== null,
     judge: createAttentionJudge(config),
+    // Tope diario estricto solo en la ruta de utilidad (de pago con permiso
+    // explícito); la gratuita se rige por los límites de siempre.
+    callBudgetPerDay: () => {
+      const route = attentionRoute(config);
+      return route?.kind === 'utility' ? route.dailyMax : null;
+    },
     pace: () => currentLimits(memoryDb),
     send: async (text) => {
       const chatId = resolveOwnerDmChatId(
@@ -4979,7 +4989,7 @@ async function serveCommand(control?: ControlStartup): Promise<number> {
   };
   /** Por qué hace falta la conexión IDLE (el ojo, un disparador «correo» o el aviso ligero). */
   const motivosIdle = () => ({
-    ojo: attentionFreeConfig(config),
+    ojo: attentionAvailable(config),
     disparador: hasMailTrigger(),
     ligero: vigilarLigero(mailKv),
   });
@@ -5007,7 +5017,7 @@ async function serveCommand(control?: ControlStartup): Promise<number> {
       );
       await mailTriggers(messages, scope);
       const paso = trasAvisos({
-        ojo: attentionFreeConfig(config) && getOjoEnabled(memoryDb),
+        ojo: attentionAvailable(config) && getOjoEnabled(memoryDb),
         disparador: hasMailTrigger(),
         ligero: vigilarLigero(mailKv),
       });
