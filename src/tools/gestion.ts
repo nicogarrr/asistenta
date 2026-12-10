@@ -187,7 +187,7 @@ export interface GestionToolDeps {
   /** Per-domain playbooks: preparar reads them, playbook_guardar writes them. */
   playbooks: PlaybookStore;
   /** Stored routines, for action=macro: looked up in this chat's scope only. */
-  routines: Pick<Store, 'getRoutine'>;
+  routines: Pick<Store, 'getRoutine' | 'markRoutineRun'>;
   /** Vault key NAMES only, for the access section of preparar. Tests inject this. */
   vaultNames?: () => Promise<string[]>;
   /**
@@ -457,6 +457,11 @@ export function createGestionTool(deps: GestionToolDeps): AgentTool<ReturnType<t
         }
         const built = buildMacroPrompt(routine, argMap);
         if (!built.ok) return reply(built.error, true);
+        // Same contract as the /routine command: handing over the validated
+        // prompt IS the observable replay from here (the live execution in
+        // this chat cannot be), so lastRunAt moves now - never on a rejected
+        // call, or the next prompt would keep claiming "never replayed".
+        deps.routines.markRoutineRun(scope, routine.name);
         // The validated prompt is the result content: the model executes it
         // live in this chat, with the gate watching every step as always.
         return reply(
