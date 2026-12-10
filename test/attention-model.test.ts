@@ -143,6 +143,21 @@ describe('attentionRoute: modelo de utilidad SOLO con tope diario estricto', () 
     expect(attentionRoute(go({ ojoUtilityDailyMax: 20 }))).toBeNull();
   });
 
+  it('un Config externo con tope 1 o fraccionario NO abre la ruta de pago (fail-closed)', () => {
+    // El parser de env (ojoDailyCap) ya exige entero 0 o >=2; un Config que
+    // venga de otro sitio tiene que cumplir el mismo invariante aquí.
+    for (const cap of [1, 1.5, 0.5, 2.5, 3.7, Number.NaN, -3]) {
+      expect(
+        attentionRoute(go({ utilityModel: 'deepseek-flash', ojoUtilityDailyMax: cap })),
+      ).toBeNull(); // 2.5/3.7: un fraccionario >=2 tampoco abre (mutante sin isInteger)
+    }
+    expect(attentionRoute(go({ utilityModel: 'deepseek-flash', ojoUtilityDailyMax: 2 }))).toEqual({
+      kind: 'utility',
+      model: 'deepseek-flash',
+      dailyMax: 2,
+    });
+  });
+
   it('utilityModel explícito con tope > 0 habilita la ruta de utilidad', () => {
     expect(
       attentionRoute(go({ utilityModel: ' deepseek-flash ', ojoUtilityDailyMax: 20 })),
