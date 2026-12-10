@@ -1584,6 +1584,12 @@ export function createComputerTool(
       // items are policed by the same rules as standalone actions rather than
       // riding on the approval of the outer `batch`.
       const decision = await gate({ tool: 'computer', args: item, actor: 'batch' });
+      // La decisión puede llegar después de /stop. El permiso no reanuda el
+      // turno: ni se toma la captura previa ni se empieza el paso cancelado.
+      if (signal?.aborted) {
+        cancelledAt = i;
+        break;
+      }
       if (decision.verdict !== 'allow') {
         results.push({ index: i, action: name, ok: false, error: `blocked: ${decision.reason}` });
         log.info('batch action blocked', { index: i, action: name, reason: decision.reason });
@@ -1623,6 +1629,12 @@ export function createComputerTool(
         baseline.clear();
       } else if (!config.verifyActions && isMutatingAction(name)) {
         baseline.clear();
+      }
+      // La consulta de tamaño o la captura previa también ceden el turno.
+      // Si se pidió parar mientras tanto aún NO hemos llamado a runAction.
+      if (signal?.aborted) {
+        cancelledAt = i;
+        break;
       }
       try {
         const out = await runAction(item, { verifyResult: false });
