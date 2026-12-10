@@ -528,8 +528,12 @@ export function createGestionTool(deps: GestionToolDeps): AgentTool<ReturnType<t
           // longer than MAX_GESTION_CHARS arrives split mid-plan. Degrade in
           // declared steps, each one announced in the message itself - never
           // a silently truncated plan: (1) drop the ledger, (2) drop per-step
-          // notes, (3) collapse finished steps to a count, (4) shorten the
-          // remaining step texts with an ellipsis.
+          // notes. There is no deeper mode on purpose: preparar rejects any
+          // proposal over MAX_GESTION_CHARS, and mode 2 renders that same
+          // header and plan minus notes, ledger and the fixed proposal outro
+          // (~260 chars) - strictly smaller than the approved proposal, so it
+          // always fits. A collapse/ellipsis mode could only fire on a plan
+          // that bypassed preparar, and would hide steps Nico approved.
           const header = [
             `📋 "${gestion.title}" [${STATUS_LABEL[gestion.status]}]`,
             `Lo que pediste: ${gestion.encargo}`,
@@ -545,38 +549,24 @@ export function createGestionTool(deps: GestionToolDeps): AgentTool<ReturnType<t
             return ledger ? `Últimos avances:\n${ledger}` : '';
           };
           const build = (mode: number): string => {
-            let lines: string[];
-            let extra = '';
-            if (mode >= 3) {
-              const done = gestion.plan.filter((s) => s.done).length;
-              const pending = gestion.plan.map((s, i) => ({ s, i })).filter(({ s }) => !s.done);
-              lines = [
-                `  [x] ${done} ${done === 1 ? 'paso hecho' : 'pasos hechos'} (detalle plegado para que quepa)`,
-                ...pending.map(({ s, i }) =>
-                  mode >= 4
-                    ? stepLine({ ...s, text: sliceSafe(s.text, 140) }, i, false)
-                    : stepLine(s, i, false),
-                ),
-              ];
-              extra = '(notas y avances omitidos para que quepa en un mensaje)';
-            } else {
-              lines = gestion.plan.map((s, i) => stepLine(s, i, mode < 2));
-              // Every dropped piece is confessed: mode 1 drops the ledger,
-              // mode 2 drops the ledger AND the per-step notes.
-              extra =
-                mode >= 2
-                  ? '(notas de paso y avances omitidos para que quepa en un mensaje)'
-                  : '(avances omitidos para que quepa en un mensaje)';
-            }
+            // Every dropped piece is confessed: mode 1 drops the ledger,
+            // mode 2 drops the ledger AND the per-step notes.
+            const lines = gestion.plan.map((s, i) => stepLine(s, i, mode < 2));
+            const extra =
+              mode >= 2
+                ? '(notas de paso y avances omitidos para que quepa en un mensaje)'
+                : '(avances omitidos para que quepa en un mensaje)';
             return [...header, ...lines, mode >= 1 ? extra : ledgerBlock()]
               .filter(Boolean)
               .join('\n');
           };
-          for (const mode of [0, 1, 2, 3, 4]) {
+          for (const mode of [0, 1, 2]) {
             const out = build(mode);
             if (out.length <= MAX_GESTION_CHARS) return reply(out);
           }
-          return reply(build(4));
+          // Unreachable for any plan that passed preparar (see above); the
+          // honest floor if a stored plan ever bypassed that budget.
+          return reply(build(2));
         }
         case 'ejecutar': {
           // The Gate already collected Nico's yes (gestion:ejecutar is
