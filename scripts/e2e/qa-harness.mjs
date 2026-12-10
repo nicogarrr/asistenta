@@ -91,9 +91,16 @@ function leeJsonl(file) {
 /**
  * Arranca daemon + fakellm. Devuelve el manejador del caso:
  * { workDir, stateDir, say, waitOutbox, outbox, dbRoutines, stop }.
+ *
+ * Con `opts.modeloReal` NO hay fakellm ni guion: el daemon habla con un modelo de
+ * verdad (PA_BASE_URL/PA_MODEL llegan por opts.env; la clave por el entorno, p. ej.
+ * OPENCODE_GO_API_KEY). Es la vía de la batería agente-independiente (N2): el caso
+ * guioniza el entorno y afirma resultados, nunca la conversación. En ese modo el
+ * daemon tarda lo que tarde el modelo: sube los timeouts de arranque y de outbox.
  */
 export async function startQaDaemon(opts = {}) {
   registraHooks();
+  const real = opts.modeloReal === true;
   const workDir = opts.workDir ?? mkdtempSync(join(tmpdir(), 'pa-e2e-qa-'));
   mkdirSync(workDir, { recursive: true });
   chmodSync(workDir, 0o700);
@@ -108,13 +115,16 @@ export async function startQaDaemon(opts = {}) {
   const requestsLog = join(workDir, 'requests.jsonl');
   const port = 20_000 + Math.floor(Math.random() * 20_000);
 
-  const fakellmLog = openSync(join(workDir, 'fakellm.log'), 'a');
-  const fakellm = spawn(process.execPath, [FAKELLM, String(port), scriptFile, requestsLog], {
-    stdio: ['ignore', 'ignore', fakellmLog],
-  });
-  closeSync(fakellmLog);
-  vivos.add(fakellm);
-  fakellm.on('close', () => vivos.delete(fakellm));
+  let fakellm = null;
+  if (!real) {
+    const fakellmLog = openSync(join(workDir, 'fakellm.log'), 'a');
+    fakellm = spawn(process.execPath, [FAKELLM, String(port), scriptFile, requestsLog], {
+      stdio: ['ignore', 'ignore', fakellmLog],
+    });
+    closeSync(fakellmLog);
+    vivos.add(fakellm);
+    fakellm.on('close', () => vivos.delete(fakellm));
+  }
 
   const daemonLog = openSync(join(workDir, 'daemon.log'), 'a');
   const daemon = spawn(process.execPath, entryArgs(), {
@@ -135,8 +145,8 @@ export async function startQaDaemon(opts = {}) {
       PA_SECRET_PROVIDER_APIKEY: 'fake',
       PA_API_KEY: 'fake',
       PA_PROVIDER_PRESET: 'openrouter',
-      PA_BASE_URL: `http://127.0.0.1:${port}/v1`,
-      PA_MODEL: 'test/model',
+      // Con modelo real el endpoint y el modelo llegan por opts.env; sin él, fakellm.
+      ...(real ? {} : { PA_BASE_URL: `http://127.0.0.1:${port}/v1`, PA_MODEL: 'test/model' }),
       HOME: home,
       // La cache de modelos (whisper del STT) se comparte entre casos de la máquina:
       // una descarga la primera vez y la batería no depende de la red después.
@@ -229,15 +239,16 @@ export async function startQaDaemon(opts = {}) {
     async stop({ remove = true } = {}) {
       if (parado) return;
       parado = true;
-      for (const p of [daemon, fakellm]) {
+      for (const p of [daemon, fakellm].filter(Boolean)) {
         if (p.exitCode === null) p.kill('SIGTERM');
       }
       const t2 = Date.now();
       while (Date.now() - t2 < 5_000) {
-        if (daemon.exitCode !== null && fakellm.exitCode !== null) break;
+        const todosMuertos = [daemon, fakellm].filter(Boolean).every((p) => p.exitCode !== null);
+        if (todosMuertos) break;
         await dormir(100);
       }
-      for (const p of [daemon, fakellm]) {
+      for (const p of [daemon, fakellm].filter(Boolean)) {
         if (p.exitCode === null) p.kill('SIGKILL');
       }
       if (remove) rmSync(workDir, { recursive: true, force: true });
