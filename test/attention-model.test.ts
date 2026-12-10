@@ -10,7 +10,7 @@ vi.mock('../src/core/provider.js', () => ({
   createProviderHandle: (cfg: Record<string, unknown>) => createProviderHandle(cfg),
 }));
 
-const { attentionFreeConfig, createAttentionJudge } = await import(
+const { attentionFreeConfig, attentionRoute, createAttentionJudge } = await import(
   '../src/core/attention-model.js'
 );
 
@@ -123,5 +123,69 @@ describe('createAttentionJudge', () => {
     expect(ctx.systemPrompt).toMatch(/Segunda revision/);
     expect(ctx.messages[0].content[0].text).toBe(JSON.stringify(event));
     expect(opts).toMatchObject({ maxTokens: 250, signal, sessionId: 'attention' });
+  });
+});
+
+describe('attentionRoute: modelo de utilidad SOLO con tope diario estricto', () => {
+  const go = (over: Partial<Config> = {}): Config =>
+    ({
+      provider: 'opencode-go',
+      baseUrl: 'https://opencode.ai/inference/go/openai/v1',
+      model: 'deepseek-principal',
+      ...over,
+    }) as unknown as Config;
+
+  it('fail-closed: utilityModel sin tope (o con tope 0) no habilita la ruta de pago', () => {
+    expect(attentionRoute(go({ utilityModel: 'deepseek-flash' }))).toBeNull();
+    expect(
+      attentionRoute(go({ utilityModel: 'deepseek-flash', ojoUtilityDailyMax: 0 })),
+    ).toBeNull();
+    expect(attentionRoute(go({ ojoUtilityDailyMax: 20 }))).toBeNull();
+  });
+
+  it('utilityModel explícito con tope > 0 habilita la ruta de utilidad', () => {
+    expect(
+      attentionRoute(go({ utilityModel: ' deepseek-flash ', ojoUtilityDailyMax: 20 })),
+    ).toEqual({ kind: 'utility', model: 'deepseek-flash', dailyMax: 20 });
+  });
+
+  it('la ruta gratuita sigue ganando aunque haya utilityModel configurado', () => {
+    expect(
+      attentionRoute(router({ utilityModel: 'deepseek-flash', ojoUtilityDailyMax: 20 })),
+    ).toEqual({ kind: 'free' });
+  });
+
+  it('con ruta de utilidad el juez usa ESE modelo en las dos fases (el tope cuenta sus llamadas)', async () => {
+    completeSimple.mockReset();
+    createProviderHandle.mockClear();
+    completeSimple.mockResolvedValue({ content: [{ type: 'text', text: '{"relevant":false}' }] });
+    const judge = createAttentionJudge(
+      go({ utilityModel: 'deepseek-flash', ojoUtilityDailyMax: 20, variant: 'high' }),
+    );
+    const signal = new AbortController().signal;
+    const event = { source: 'mail', id: 'm1', text: 'Tu pedido talla S', at: 0 } as never;
+    await judge('screen', event, signal);
+    await judge('review', event, signal);
+    expect(createProviderHandle.mock.calls[0]?.[0]).toMatchObject({
+      model: 'deepseek-flash',
+      variant: 'low',
+    });
+    expect(createProviderHandle.mock.calls[1]?.[0]).toMatchObject({
+      model: 'deepseek-flash',
+      variant: 'high',
+    });
+  });
+
+  it('sin ruta (utilityModel sin tope) el juez se niega antes de tocar el proveedor', async () => {
+    createProviderHandle.mockClear();
+    const judge = createAttentionJudge(go({ utilityModel: 'deepseek-flash' }));
+    await expect(
+      judge(
+        'screen',
+        { source: 'mail', id: 'm1', text: 'x', at: 0 } as never,
+        new AbortController().signal,
+      ),
+    ).rejects.toThrow(/ruta gratuita/);
+    expect(createProviderHandle).not.toHaveBeenCalled();
   });
 });

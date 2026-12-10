@@ -116,6 +116,13 @@ export interface Config {
    */
   budgetMode?: 'avisar' | 'frenar';
   /**
+   * Tope diario estricto de llamadas del juez del ojo cuando usa PA_UTILITY_MODEL
+   * (PA_OJO_UTILITY_DAILY_MAX, ventana rodante de 24 h). 0 o ausente = el ojo solo
+   * funciona por la ruta gratuita: sin límite explícito, fail-closed y no se gasta
+   * un modelo de pago en segundo plano.
+   */
+  ojoUtilityDailyMax?: number;
+  /**
    * Which browser the `browser` tool drives. 'chrome' / 'msedge' use the one installed on
    * this PC (a real fingerprint, far fewer anti-bot walls); 'chromium' is the copy bundled
    * with Playwright. If the chosen one is not installed the tool falls back to 'chromium'.
@@ -281,6 +288,7 @@ export function loadConfig(): Config {
     maxOutputTokens: num('PA_MAX_OUTPUT_TOKENS', 32_000),
     dailyBudgetEur: nonNegativeNum('PA_DAILY_BUDGET_EUR', 0),
     budgetMode: oneOf<'avisar' | 'frenar'>('PA_BUDGET_MODO', ['avisar', 'frenar'], 'avisar'),
+    ojoUtilityDailyMax: nonNegativeNum('PA_OJO_UTILITY_DAILY_MAX', 0),
     toolTimeoutMs: num('PA_TOOL_TIMEOUT_MS', 120_000),
     runTimeoutMs: num('PA_RUN_TIMEOUT_MS', 900_000),
     idleTimeoutMs: num('PA_IDLE_TIMEOUT_MS', 180_000),

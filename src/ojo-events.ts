@@ -23,6 +23,12 @@ export interface AttentionDeps {
   send: (text: string) => Promise<boolean>;
   /** Optional pacing; may only be stricter than ATTENTION_LIMITS (clamped here). */
   pace?: () => { noticesPerDay: number; cooldownMs: number };
+  /**
+   * Tope diario estricto de llamadas al juez (ventana rodante de 24 h) cuando la
+   * ruta es de pago con permiso explícito (PA_UTILITY_MODEL + PA_OJO_UTILITY_DAILY_MAX);
+   * null = ruta gratuita, solo aplican los límites de siempre.
+   */
+  callBudgetPerDay?: () => number | null;
 }
 const HOUR = 3_600_000;
 const DAY = 24 * HOUR;
@@ -178,6 +184,12 @@ export class AttentionQueue {
         inQuietHours(now, DEFAULT_QUIET_HOURS, this.deps.timeZone)
       )
         return;
+      // El tope diario de la ruta de utilidad cuenta TODAS las llamadas (las dos
+      // por evento, errores incluidos): cada una cuesta dinero, así que se
+      // comprueba ANTES de CADA llamada, no por evento. Alcanzado el tope, el
+      // evento queda pendiente para cuando ruede la ventana: no se pierde.
+      const capDia = this.deps.callBudgetPerDay?.();
+      const bajoTope = () => capDia == null || this.count('call', this.deps.now() - DAY) < capDia;
       if (
         this.count('call', now - HOUR) >= ATTENTION_LIMITS.callsPerHour - 1 ||
         this.count('notice', now - DAY) >= pace.noticesPerDay ||
@@ -197,6 +209,7 @@ export class AttentionQueue {
       }
       const signal = AbortSignal.any([this.abort.signal, AbortSignal.timeout(25_000)]);
       // Reserve BEFORE each call: errors and timeouts consume quota too.
+      if (!bajoTope()) return;
       db.prepare('INSERT INTO attention_budget VALUES (?,?)').run(now, 'call');
       const first = parseAttention(await this.judge('screen', event, signal), event);
       if (!first) {
@@ -205,6 +218,7 @@ export class AttentionQueue {
         );
         continue;
       }
+      if (!bajoTope()) return;
       db.prepare('INSERT INTO attention_budget VALUES (?,?)').run(this.deps.now(), 'call');
       const evidence = parseAttention(await this.judge('review', event, signal), event);
       if (!evidence) {

@@ -221,3 +221,36 @@ it('events offer() discards for validation count as accepted so cursors advance'
   expect(s.queue.accepted({ ...event, at: Number.NaN })).toBe(true);
   expect(s.queue.accepted({ ...event, id: 'f', at: event.at + 2 * 86_400_000 })).toBe(true);
 });
+
+it('tope diario de la ruta de utilidad: por LLAMADA, y el evento frenado queda pendiente', async () => {
+  let now = event.at;
+  const s = setup({ now: () => now, callBudgetPerDay: () => 3 });
+  await s.queue.offer([event]);
+  // Primer evento completo: screen + review (2 llamadas) y su aviso.
+  expect(s.judge).toHaveBeenCalledTimes(2);
+  expect(s.send).toHaveBeenCalledTimes(1);
+  now += 31 * 60_000; // fuera del cooldown entre avisos
+  await s.queue.offer([{ ...event, id: 'account:inbox:2' }]);
+  // Segundo evento: la screen es la tercera llamada; el tope frena ANTES de la
+  // review, así que el gasto se queda exactamente en el tope y el evento espera.
+  expect(s.judge).toHaveBeenCalledTimes(3);
+  expect(s.send).toHaveBeenCalledTimes(1);
+  const pendientes = s.db
+    .prepare("SELECT count(*) AS n FROM attention_events WHERE state='pending'")
+    .get() as { n: number };
+  expect(pendientes.n).toBe(1);
+  const llamadas = s.db
+    .prepare("SELECT count(*) AS n FROM attention_budget WHERE kind='call'")
+    .get() as { n: number };
+  expect(llamadas.n).toBe(3);
+});
+
+it('sin tope configurado (ruta gratuita) no frena nada nuevo', async () => {
+  let now = event.at;
+  const s = setup({ now: () => now, callBudgetPerDay: () => null });
+  await s.queue.offer([event]);
+  now += 31 * 60_000;
+  await s.queue.offer([{ ...event, id: 'account:inbox:2' }]);
+  expect(s.judge).toHaveBeenCalledTimes(4);
+  expect(s.send).toHaveBeenCalledTimes(2);
+});
