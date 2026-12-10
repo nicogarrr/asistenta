@@ -112,6 +112,8 @@ export interface EquipoBuildState {
   propuestas?: PropuestaArchivo[];
   fallos?: EquipoFallo[];
   revision?: EquipoRevision;
+  /** Métricas de las fases ya hechas: una caída no borra los tiempos medidos. */
+  metricas?: EquipoFaseMetrica[];
 }
 
 /** Lo que el orquestador necesita del diario; la implementación real es EquipoJournal. */
@@ -402,7 +404,8 @@ export async function runEquipoBuild(
     previo = undefined;
   }
   const reanudado: string[] = [];
-  const metricas: EquipoFaseMetrica[] = [];
+  // Las fases de antes de la caída ya traían sus tiempos medidos: se conservan.
+  const metricas: EquipoFaseMetrica[] = [...(previo?.metricas ?? [])];
   /** Cada llamada al subagente se cronometra: nada de tiempos estimados. */
   const corre = (
     fase: string,
@@ -419,8 +422,9 @@ export async function runEquipoBuild(
     });
   };
   const startedAt = previo?.startedAt ?? Date.now();
-  const guarda = (parcial: Omit<EquipoBuildState, 'clave' | 'startedAt'>): void => {
-    if (journal && clave !== undefined) journal.save({ clave, startedAt, ...parcial });
+  const guarda = (parcial: Omit<EquipoBuildState, 'clave' | 'startedAt' | 'metricas'>): void => {
+    if (journal && clave !== undefined)
+      journal.save({ clave, startedAt, ...parcial, metricas: [...metricas] });
   };
 
   let exploracion: string;
