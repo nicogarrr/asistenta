@@ -37,8 +37,9 @@ vi.mock('../src/core/provider.js', () => ({
 }));
 
 const logDebugMock = vi.hoisted(() => vi.fn());
+const logWarnMock = vi.hoisted(() => vi.fn());
 vi.mock('../src/log.js', () => ({
-  log: { debug: logDebugMock, info: vi.fn(), warn: vi.fn(), error: vi.fn() },
+  log: { debug: logDebugMock, info: vi.fn(), warn: logWarnMock, error: vi.fn() },
   logHost: vi.fn(),
   redact: (fields: Record<string, unknown>): Record<string, unknown> => fields,
 }));
@@ -106,6 +107,7 @@ async function makeAgent(
 beforeEach(() => {
   sharedCircuitBreaker.reset();
   logDebugMock.mockReset();
+  logWarnMock.mockReset();
   faux = createFauxCore({
     provider: 'test-provider',
     models: [{ id: 'test-model' }, { id: 'fallback-model' }, { id: 'cheap-model' }],
@@ -302,7 +304,7 @@ describe('2. Esfuerzo dinámico de razonamiento (thinkingLevel)', () => {
 });
 
 describe('3. Timeout genérico de herramientas y exclusiones', () => {
-  it('cancela una herramienta colgada, aborta su signal y devuelve el mensaje en español', async () => {
+  it('una herramienta colgada aborta su signal, pero el mensaje NO afirma que se canceló', async () => {
     let sawAborted = false;
     const seenToolResults: string[] = [];
     const slowTool: AgentTool = {
@@ -325,13 +327,13 @@ describe('3. Timeout genérico de herramientas y exclusiones', () => {
         }),
       (ctx) => {
         seenToolResults.push(JSON.stringify(ctx.messages.at(-1)));
-        return fauxAssistantMessage('La herramienta se canceló por límite.');
+        return fauxAssistantMessage('No sé si llegó a hacerse.');
       },
     ]);
 
     const agent = await makeAgent(
       [slowTool],
-      { toolTimeoutMs: 60, runTimeoutMs: 5_000, idleTimeoutMs: 5_000 },
+      { toolTimeoutMs: 60, runTimeoutMs: 15_000, idleTimeoutMs: 15_000 },
       { allow: ['lenta'] },
     );
     const res = await agent.run('ejecuta lenta');
@@ -339,7 +341,255 @@ describe('3. Timeout genérico de herramientas y exclusiones', () => {
     expect(res.toolErrors).toBe(1);
     expect(sawAborted).toBe(true);
     expect(seenToolResults[0]).toContain('La herramienta lenta tardó demasiado');
-    expect(seenToolResults[0]).toContain('y se canceló.');
+    // La semántica honesta (#2604): sigue en marcha, resultado desconocido y
+    // prohibido reintentar a ciegas. Jamás «se canceló» sin confirmación.
+    expect(seenToolResults[0]).toContain('sigue en marcha');
+    expect(seenToolResults[0]).toContain('resultado es desconocido');
+    expect(seenToolResults[0]).toContain('comprueba primero el estado real');
+    expect(seenToolResults[0]).not.toContain('se canceló.');
+  });
+
+  it('una herramienta que respeta el aborto se reporta detenida, con resultado igualmente desconocido', async () => {
+    const seenToolResults: string[] = [];
+    const obedientTool: AgentTool = {
+      name: 'obediente',
+      label: 'Obediente',
+      description: 'Se detiene al abortar',
+      parameters: { type: 'object', properties: {} },
+      execute: (_id: string, _args: unknown, signal?: AbortSignal) =>
+        new Promise((_resolve, reject) => {
+          signal?.addEventListener('abort', () => reject(new Error('The operation was aborted')));
+        }),
+    } as unknown as AgentTool;
+
+    faux.setResponses([
+      () =>
+        fauxAssistantMessage([fauxToolCall('obediente', {}, { id: 'c1' })], {
+          stopReason: 'toolUse',
+        }),
+      (ctx) => {
+        seenToolResults.push(JSON.stringify(ctx.messages.at(-1)));
+        return fauxAssistantMessage('No sé si llegó a hacerse.');
+      },
+    ]);
+
+    const agent = await makeAgent(
+      [obedientTool],
+      { toolTimeoutMs: 60, runTimeoutMs: 15_000, idleTimeoutMs: 15_000 },
+      { allow: ['obediente'] },
+    );
+    const res = await agent.run('ejecuta obediente');
+    expect(res.error).toBeNull();
+    expect(res.toolErrors).toBe(1);
+    // La llamada terminó, pero el EFECTO sigue siendo desconocido: pudo
+    // completar parte del trabajo antes de parar. Tampoco aquí «se canceló».
+    expect(seenToolResults[0]).toContain('La llamada terminó');
+    expect(seenToolResults[0]).toContain('resultado es desconocido');
+    expect(seenToolResults[0]).not.toContain('sigue en marcha');
+    expect(seenToolResults[0]).not.toContain('se canceló.');
+    // Cobertura del caso de carrera: la herramienta rechaza con su error crudo
+    // en inglés al recibir el aborto, y ese error NO debe filtrarse al modelo:
+    // ganaría la carrera contra el mensaje honesto si no se discriminara.
+    expect(seenToolResults[0]).not.toContain('The operation was aborted');
+  });
+
+  it('una resolución con isError:true durante la gracia tampoco se entrega cruda', async () => {
+    // El mismo caso de carrera en la otra representación de error: pi-agent-core
+    // considera isError:true un fallo aunque la promesa RESUELVA (browser usa ese
+    // canal). Con el timeout ya disparado, el modelo debe oír el mensaje honesto,
+    // no el payload crudo de la herramienta.
+    const seenToolResults: string[] = [];
+    const isErrorTool: AgentTool = {
+      name: 'fallaresuelta',
+      label: 'Falla resolviendo',
+      description: 'Al abortar resuelve con isError:true',
+      parameters: { type: 'object', properties: {} },
+      execute: (_id: string, _args: unknown, signal?: AbortSignal) =>
+        new Promise((resolve) => {
+          signal?.addEventListener('abort', () =>
+            resolve({
+              content: [{ type: 'text', text: 'detalle crudo del fallo interno' }],
+              details: {},
+              isError: true,
+            }),
+          );
+        }),
+    } as unknown as AgentTool;
+
+    faux.setResponses([
+      () =>
+        fauxAssistantMessage([fauxToolCall('fallaresuelta', {}, { id: 'c1' })], {
+          stopReason: 'toolUse',
+        }),
+      (ctx) => {
+        seenToolResults.push(JSON.stringify(ctx.messages.at(-1)));
+        return fauxAssistantMessage('No sé si llegó a hacerse.');
+      },
+    ]);
+
+    const agent = await makeAgent(
+      [isErrorTool],
+      { toolTimeoutMs: 60, runTimeoutMs: 15_000, idleTimeoutMs: 15_000 },
+      { allow: ['fallaresuelta'] },
+    );
+    const res = await agent.run('ejecuta fallaresuelta');
+    expect(res.error).toBeNull();
+    expect(res.toolErrors).toBe(1);
+    expect(seenToolResults[0]).toContain('La llamada terminó');
+    expect(seenToolResults[0]).toContain('resultado es desconocido');
+    expect(seenToolResults[0]).toContain('comprueba primero el estado real');
+    expect(seenToolResults[0]).not.toContain('sigue en marcha');
+    expect(seenToolResults[0]).not.toContain('se canceló.');
+    // El payload crudo del fallo NO se filtra al modelo.
+    expect(seenToolResults[0]).not.toContain('detalle crudo del fallo interno');
+  });
+
+  it('una herramienta que termina DESPUÉS del timeout deja su desenlace tardío en el log', async () => {
+    // El caso demostrado por A3 (#2604): el agente cierra el turno y el trabajo
+    // termina después con efecto real (un remember que se completó). El turno oye
+    // «sigue en marcha / resultado desconocido» y el log recoge el final real.
+    let efectoAplicado = false;
+    const seenToolResults: string[] = [];
+    const lateTool: AgentTool = {
+      name: 'tardia',
+      label: 'Tardía',
+      description: 'Ignora el aborto y termina después',
+      parameters: { type: 'object', properties: {} },
+      execute: (_id: string, _args: unknown, _signal?: AbortSignal) =>
+        new Promise((resolve) => {
+          setTimeout(() => {
+            efectoAplicado = true;
+            resolve({ content: [{ type: 'text', text: 'hecho tarde' }], details: {} });
+          }, 2_000);
+        }),
+    } as unknown as AgentTool;
+
+    faux.setResponses([
+      () =>
+        fauxAssistantMessage([fauxToolCall('tardia', {}, { id: 'c1' })], {
+          stopReason: 'toolUse',
+        }),
+      (ctx) => {
+        seenToolResults.push(JSON.stringify(ctx.messages.at(-1)));
+        return fauxAssistantMessage('No sé si llegó a hacerse.');
+      },
+    ]);
+
+    const agent = await makeAgent(
+      [lateTool],
+      { toolTimeoutMs: 60, runTimeoutMs: 15_000, idleTimeoutMs: 15_000 },
+      { allow: ['tardia'] },
+    );
+    const res = await agent.run('ejecuta tardia');
+    expect(res.error).toBeNull();
+    expect(res.toolErrors).toBe(1);
+    expect(seenToolResults[0]).toContain('sigue en marcha');
+    // El turno cerró con el efecto aún sin aplicar…
+    expect(efectoAplicado).toBe(false);
+    // …pero el trabajo termina después, y su desenlace queda registrado.
+    await new Promise((r) => setTimeout(r, 2_300));
+    expect(efectoAplicado).toBe(true);
+    expect(logWarnMock).toHaveBeenCalledWith(
+      'tool finished after its timeout was reported unknown',
+      expect.objectContaining({ tool: 'tardia' }),
+    );
+  });
+
+  it('el desenlace tardío con isError:true se registra como error, no como «terminó»', async () => {
+    // El log tardío registra el ESTATUS sin copiar el payload: una resolución
+    // tardía con isError:true es un fallo, no un «terminó» genérico.
+    const tardiaFallida: AgentTool = {
+      name: 'tardiafallida',
+      label: 'Tardía fallida',
+      description: 'Ignora el aborto y falla después resolviendo',
+      parameters: { type: 'object', properties: {} },
+      execute: (_id: string, _args: unknown, _signal?: AbortSignal) =>
+        new Promise((resolve) => {
+          setTimeout(() => {
+            resolve({
+              content: [{ type: 'text', text: 'payload que no debe llegar al log' }],
+              details: {},
+              isError: true,
+            });
+          }, 2_000);
+        }),
+    } as unknown as AgentTool;
+
+    faux.setResponses([
+      () =>
+        fauxAssistantMessage([fauxToolCall('tardiafallida', {}, { id: 'c1' })], {
+          stopReason: 'toolUse',
+        }),
+      () => fauxAssistantMessage('No sé si llegó a hacerse.'),
+    ]);
+
+    const agent = await makeAgent(
+      [tardiaFallida],
+      { toolTimeoutMs: 60, runTimeoutMs: 15_000, idleTimeoutMs: 15_000 },
+      { allow: ['tardiafallida'] },
+    );
+    const res = await agent.run('ejecuta tardiafallida');
+    expect(res.error).toBeNull();
+    expect(res.toolErrors).toBe(1);
+    await new Promise((r) => setTimeout(r, 2_300));
+    expect(logWarnMock).toHaveBeenCalledWith(
+      'tool reported an error after its timeout was reported unknown',
+      expect.objectContaining({ tool: 'tardiafallida' }),
+    );
+    expect(logWarnMock).not.toHaveBeenCalledWith(
+      'tool finished after its timeout was reported unknown',
+      expect.objectContaining({ tool: 'tardiafallida' }),
+    );
+    // Sin payload en el log: solo tool y toolCallId.
+    const llamada = logWarnMock.mock.calls.find(
+      (args: unknown[]) =>
+        args[0] === 'tool reported an error after its timeout was reported unknown',
+    );
+    expect(JSON.stringify(llamada)).not.toContain('payload que no debe llegar al log');
+  });
+
+  it('el rechazo tardío no filtra el mensaje de error al log (privacidad)', async () => {
+    // redact solo filtra patrones reconocibles: un error puede arrastrar texto
+    // privado arbitrario. El desenlace tardío registra SOLO metadatos.
+    const PRIVADO = 'calle Falsa 123, DNI 00000000X, teléfono 600111222';
+    const tardiaRechazada: AgentTool = {
+      name: 'tardiarechazada',
+      label: 'Tardía rechazada',
+      description: 'Ignora el aborto y rechaza después con texto privado',
+      parameters: { type: 'object', properties: {} },
+      execute: (_id: string, _args: unknown, _signal?: AbortSignal) =>
+        new Promise((_resolve, reject) => {
+          setTimeout(() => reject(new Error(`falló con datos: ${PRIVADO}`)), 2_000);
+        }),
+    } as unknown as AgentTool;
+
+    faux.setResponses([
+      () =>
+        fauxAssistantMessage([fauxToolCall('tardiarechazada', {}, { id: 'c1' })], {
+          stopReason: 'toolUse',
+        }),
+      () => fauxAssistantMessage('No sé si llegó a hacerse.'),
+    ]);
+
+    const agent = await makeAgent(
+      [tardiaRechazada],
+      { toolTimeoutMs: 60, runTimeoutMs: 15_000, idleTimeoutMs: 15_000 },
+      { allow: ['tardiarechazada'] },
+    );
+    const res = await agent.run('ejecuta tardiarechazada');
+    expect(res.error).toBeNull();
+    expect(res.toolErrors).toBe(1);
+    await new Promise((r) => setTimeout(r, 2_300));
+    // Igualdad exacta de metadatos (no objectContaining): un mutante que reponga
+    // redact({err}) añadiría una clave y esta aserción lo cazaría.
+    expect(logWarnMock).toHaveBeenCalledWith('tool failed after its timeout was reported unknown', {
+      tool: 'tardiarechazada',
+      toolCallId: expect.any(String),
+    });
+    // Ninguna llamada al log puede contener el texto privado del error.
+    for (const args of logWarnMock.mock.calls) {
+      expect(JSON.stringify(args)).not.toContain(PRIVADO);
+    }
   });
 
   it('excluye preguntar y delegate del timeout genérico y da más margen a varias', async () => {

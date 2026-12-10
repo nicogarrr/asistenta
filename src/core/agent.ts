@@ -617,6 +617,41 @@ function toolTimeoutBudgetMs(name: string, baseTimeoutMs: number): number | null
   return Number.isFinite(raw) && raw > 0 ? raw : null;
 }
 
+/**
+ * Gracia tras abortar una herramienta por timeout: si se detiene (o termina) dentro
+ * de ella, el resultado igualmente es desconocido — la herramienta pudo hacer su
+ * efecto antes de parar. Si sigue en marcha, su desenlace tardío queda en el log.
+ */
+const TOOL_ABORT_GRACE_MS = 1_500;
+
+/**
+ * El mensaje que lee el modelo cuando una herramienta supera su timeout. NUNCA dice
+ * «se canceló»: herramientas como browser o memory ignoran la señal de aborto y
+ * terminan DESPUÉS con efecto real (caso demostrado: un remember que se completó
+ * tras cerrarse el turno). Resultado desconocido => no reintentar a ciegas, que
+ * podría duplicar el efecto; si importa, comprobar primero el estado real.
+ */
+function toolTimeoutMessage(name: string, timeoutMs: number, sigueEnMarcha: boolean): string {
+  const s = Math.round(timeoutMs / 1000);
+  return sigueEnMarcha
+    ? `La herramienta ${name} tardó demasiado (${s}s) y sigue en marcha: su resultado es desconocido. No afirmes que se canceló ni la reintentes a ciegas (podrías duplicar su efecto); si importa, comprueba primero el estado real.`
+    : `La herramienta ${name} tardó demasiado (${s}s). La llamada terminó, pero su resultado es desconocido: no afirmes que se canceló ni la reintentes a ciegas; si importa, comprueba primero el estado real.`;
+}
+
+/**
+ * ¿Un resultado de herramienta con `isError: true`? pi-agent-core considera esa
+ * resolución un fallo aunque la promesa no rechace (browser usa ese canal), así
+ * que con el timeout ya disparado se trata como resultado desconocido, igual que
+ * un rechazo. El payload NO se inspecciona más allá del flag.
+ */
+function isErrorResult(result: unknown): boolean {
+  return (
+    typeof result === 'object' &&
+    result !== null &&
+    (result as { isError?: unknown }).isError === true
+  );
+}
+
 /** Envuelve `tool.execute` con un timeout genérico ligado a la señal padre. */
 function withToolTimeout(tool: AgentTool, baseTimeoutMs: number): AgentTool {
   if (wrappedTimeoutTools.has(tool)) return tool;
@@ -633,23 +668,75 @@ function withToolTimeout(tool: AgentTool, baseTimeoutMs: number): AgentTool {
       const onParentAbort = (): void => ctl.abort();
       parentSignal?.addEventListener('abort', onParentAbort, { once: true });
       let timer: ReturnType<typeof setTimeout> | undefined;
+      let timedOut = false;
+      const execPromise = Promise.resolve().then(() =>
+        origExecute(toolCallId, params, ctl.signal, onUpdate),
+      );
+      execPromise.catch(() => undefined);
       const timeoutPromise = new Promise<never>((_resolve, reject) => {
         timer = setTimeout(() => {
+          timedOut = true;
           ctl.abort();
-          reject(
-            new Error(
-              `La herramienta ${tool.name} tardó demasiado (${Math.round(timeoutMs / 1000)}s) y se canceló.`,
+          const sigue = Promise.race([
+            execPromise.then(
+              () => false,
+              () => false,
             ),
-          );
+            new Promise<boolean>((resolve) => {
+              const grace = setTimeout(() => resolve(true), TOOL_ABORT_GRACE_MS);
+              grace.unref?.();
+            }),
+          ]);
+          void sigue.then((sigueEnMarcha) => {
+            if (sigueEnMarcha) {
+              void execPromise.then(
+                (result: unknown) =>
+                  // El estatus importa: una resolución con isError:true no es
+                  // «terminó», es «falló» — y nunca se copia el payload al log.
+                  isErrorResult(result)
+                    ? log.warn('tool reported an error after its timeout was reported unknown', {
+                        tool: tool.name,
+                        toolCallId,
+                      })
+                    : log.warn('tool finished after its timeout was reported unknown', {
+                        tool: tool.name,
+                        toolCallId,
+                      }),
+                // Sin `err`: redact solo filtra patrones reconocibles y un mensaje
+                // de error puede arrastrar texto privado arbitrario al log (mismo
+                // criterio que con el payload isError: solo metadatos).
+                () =>
+                  log.warn('tool failed after its timeout was reported unknown', {
+                    tool: tool.name,
+                    toolCallId,
+                  }),
+              );
+            }
+            reject(new Error(toolTimeoutMessage(tool.name, timeoutMs, sigueEnMarcha)));
+          });
         }, timeoutMs);
         timer.unref();
       });
+      // Si la herramienta termina BIEN dentro de la gracia devolvemos su
+      // resultado y el timeoutPromise rechaza después sin nadie esperándolo:
+      // sin este handler noop sería un unhandled rejection en el daemon.
+      timeoutPromise.catch(() => undefined);
       try {
-        const execPromise = Promise.resolve().then(() =>
-          origExecute(toolCallId, params, ctl.signal, onUpdate),
-        );
-        execPromise.catch(() => undefined);
-        return await Promise.race([execPromise, timeoutPromise]);
+        const result = await Promise.race([execPromise, timeoutPromise]);
+        // La misma carrera del rechazo crudo, en la otra representación: una
+        // promesa que RESUELVE con isError:true durante la gracia. Entregarla
+        // tal cual escondería el «resultado desconocido» (browser falla así).
+        // Disparado el timeout, manda su mensaje; el éxito real sí se conserva.
+        if (timedOut && isErrorResult(result)) return await timeoutPromise;
+        return result;
+      } catch (err) {
+        // Una herramienta que respeta el aborto rechaza ANTES de que llegue el
+        // mensaje de timeout (con su error crudo, en inglés). Disparado ya el
+        // timeout, la palabra la tiene su mensaje: el resultado es desconocido
+        // aunque la herramienta se haya detenido. Un error ANTES del timeout sí
+        // se devuelve tal cual.
+        if (timedOut) return await timeoutPromise;
+        throw err;
       } finally {
         if (timer !== undefined) clearTimeout(timer);
         parentSignal?.removeEventListener('abort', onParentAbort);
