@@ -134,7 +134,9 @@ describe('PlaybookStore', () => {
     const list = playbooks.list();
     expect(list.map((p) => p.domain)).toEqual(['amazon.es', 'seg-social.es']);
     expect(list.find((p) => p.domain === 'seg-social.es')?.notes).toBe(3);
-    expect(list.find((p) => p.domain === 'seg-social.es')?.updatedAt).toBe('2026-10-12T09:00:00.000Z');
+    expect(list.find((p) => p.domain === 'seg-social.es')?.updatedAt).toBe(
+      '2026-10-12T09:00:00.000Z',
+    );
     expect(list.find((p) => p.domain === 'amazon.es')?.notes).toBe(1);
     expect(list.find((p) => p.domain === 'amazon.es')?.updatedAt).toBe('');
   });

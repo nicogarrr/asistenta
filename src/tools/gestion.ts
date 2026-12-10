@@ -400,9 +400,12 @@ export function createGestionTool(deps: GestionToolDeps): AgentTool<ReturnType<t
           lines.push(`…y ${all.length - shown.length} más.`);
         }
         return reply(
-          [`Playbooks guardados (${all.length}):`, ...lines, '', 'Léelos con gestion:playbook_leer.'].join(
-            '\n',
-          ),
+          [
+            `Playbooks guardados (${all.length}):`,
+            ...lines,
+            '',
+            'Léelos con gestion:playbook_leer.',
+          ].join('\n'),
         );
       }
 
