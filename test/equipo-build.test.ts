@@ -194,6 +194,18 @@ describe('runEquipoBuild', () => {
     expect(equipoResultText(r)).toContain('reviewer: timeout');
   });
 
+  it('la revisión también recibe las pistas del usuario', async () => {
+    const { runner, llamadas } = fakeRunner({
+      explorer: EXPLORER_OK,
+      planner: PLANNER_OK,
+      implementer: IMPLEMENTER_OK,
+    });
+    await runEquipoBuild('x', 'usa vitest, no toques cli.ts', runner);
+    const revision = llamadas[llamadas.length - 1];
+    expect(revision?.role).toBe('planner'); // la revisión corre con rol planner
+    expect(revision?.task).toContain('usa vitest, no toques cli.ts');
+  });
+
   it('corre explorer -> planner -> implementer por paso, en orden', async () => {
     const { runner, llamadas } = fakeRunner({
       explorer: EXPLORER_OK,
