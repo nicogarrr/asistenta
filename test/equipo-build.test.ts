@@ -468,6 +468,52 @@ describe('equipoResultText', () => {
     });
   });
 
+  it('un build retomado dice qué fases no se repitieron, sin dar nada por hecho', () => {
+    const text = equipoResultText({
+      plan: ['Paso uno'],
+      pasosSinImplementar: [],
+      propuestas: [],
+      fallos: [],
+      exploracion: 'Hechos.',
+      reanudado: ['explorer', 'planner'],
+    });
+    expect(text).toContain('Build retomado tras un reinicio');
+    expect(text).toContain('explorer, planner');
+    expect(text).not.toMatch(/hecho|aplicado|listo/i);
+  });
+
+  it('las incidencias salen listadas con su fase y su paso', () => {
+    const text = equipoResultText({
+      plan: ['Paso uno', 'Paso dos'],
+      pasosSinImplementar: [],
+      propuestas: [],
+      fallos: [{ fase: 'implementer', paso: 2, error: 'timeout' }],
+      exploracion: 'Hechos.',
+    });
+    expect(text).toContain('Incidencias:');
+    expect(text).toContain('implementer (paso 2): timeout');
+  });
+
+  it('la revisión limpia dice OK y la que señala problemas enseña sus notas', () => {
+    const base = {
+      plan: ['Paso uno'],
+      pasosSinImplementar: [],
+      propuestas: [],
+      fallos: [],
+      exploracion: 'Hechos.',
+    };
+    expect(
+      equipoResultText({ ...base, revision: { limpia: true, notas: '', reparados: [] } }),
+    ).toContain('Revisión cruzada: OK');
+    const conNotas = equipoResultText({
+      ...base,
+      revision: { limpia: false, notas: 'El paso 1 rompe el contrato', reparados: [1] },
+    });
+    expect(conNotas).toContain('señaló problemas');
+    expect(conNotas).toContain('pasos 1');
+    expect(conNotas).toContain('El paso 1 rompe el contrato');
+  });
+
   it('el nombre de la tool es el publico', () => {
     expect(EQUIPO_TOOL_NAME).toBe('equipo');
   });
