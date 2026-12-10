@@ -255,6 +255,16 @@ export interface RoutineRunnerDeps {
    * recordatorios «excepto festivos». Por defecto, los datos de la herramienta de festivos.
    */
   isHoliday?: (day: string) => Promise<boolean>;
+  /**
+   * Fábrica de jobs de croner (tests: un job pausado simula un temporizador
+   * muerto con el proceso vivo, que los fake timers no saben reproducir).
+   * Por defecto, croner real.
+   */
+  cronFactory?: (
+    expr: string,
+    options: ConstructorParameters<typeof Cron>[1],
+    callback: () => void,
+  ) => Cron;
 }
 
 export interface ScheduledRoutine {
@@ -530,10 +540,16 @@ export class RoutineRunner {
   readonly #run: (prompt: string, ctx: RoutineRunContext) => Promise<void>;
   readonly #timeoutMs: number;
   readonly #now: () => Date;
-  readonly #jobs = new Map<string, { job: Cron; schedule: string; startAt: string | null }>();
+  readonly #jobs = new Map<
+    string,
+    { job: Cron; schedule: string; startAt: string | null; registeredAt: string }
+  >();
   readonly #inFlight = new Set<string>();
+  /** Huérfanas cuyo registro ya falló una vez: no se reintenta hasta el próximo sync(). */
+  readonly #orphanNoGo = new Set<string>();
   readonly #catchUp: boolean;
   readonly #isHoliday: (day: string) => Promise<boolean>;
+  readonly #cronFactory: NonNullable<RoutineRunnerDeps['cronFactory']>;
   #catchUpTimer: ReturnType<typeof setInterval> | null = null;
   /** Slots already recovered or reported, so a slot is handled once. */
   readonly #handledSlots = new Set<string>();
@@ -557,6 +573,8 @@ export class RoutineRunner {
     this.#now = deps.now ?? (() => new Date());
     this.#catchUp = deps.catchUp ?? false;
     this.#isHoliday = deps.isHoliday ?? createHolidayCheck({ now: this.#now });
+    this.#cronFactory =
+      deps.cronFactory ?? ((expr, options, callback) => new Cron(expr, options, callback) as Cron);
   }
 
   start(): void {
@@ -587,6 +605,8 @@ export class RoutineRunner {
    */
   sync(): void {
     if (!this.#started) return;
+    // Re-reconciliación completa: los registros rechazados se reintentan.
+    this.#orphanNoGo.clear();
     const wanted = new Map<string, Routine>();
     for (const routine of this.#store.listRoutines()) {
       if (routine.kind !== 'schedule' || !routine.enabled || !routine.schedule) continue;
@@ -726,7 +746,7 @@ export class RoutineRunner {
     return this.#runRoutine(stored);
   }
 
-  #register(routine: Routine): void {
+  #register(routine: Routine): boolean {
     const key = routineKey(routine.scope, routine.name);
     const expr = normalizeExpr(routine.schedule ?? '');
     const parsed = parseSchedule(expr);
@@ -736,7 +756,7 @@ export class RoutineRunner {
         name: routine.name,
         error: parsed.error,
       });
-      return;
+      return false;
     }
     let startAt: Date | null = null;
     const created = Date.parse(routine.createdAt);
@@ -751,7 +771,7 @@ export class RoutineRunner {
     let job: Cron;
     let expected: Date | null = null;
     try {
-      job = new Cron(
+      job = this.#cronFactory(
         expr,
         {
           mode: '5-or-6-parts',
@@ -834,15 +854,48 @@ export class RoutineRunner {
         name: routine.name,
         ...redact({ err }),
       });
-      return;
+      return false;
     }
-    this.#jobs.set(key, { job, schedule: expr, startAt: startAt ? startAt.toISOString() : null });
+    this.#jobs.set(key, {
+      job,
+      schedule: expr,
+      startAt: startAt ? startAt.toISOString() : null,
+      registeredAt: this.#now().toISOString(),
+    });
     log.info('routine scheduled', {
       scope: routine.scope,
       name: routine.name,
       schedule: expr,
       next: localStamp(parsed.next),
     });
+    return true;
+  }
+
+  /**
+   * Latido como watchdog: un hueco vencido más allá de la ventana de asentamiento
+   * (90 s) cuyo timer existía ya cuando llegó su hora delata un temporizador
+   * muerto (un sandbox/sistema que congela el proceso entero, una suspensión del
+   * PC de la que croner no se repone, un timer perdido). El hueco lo recupera el
+   * catch-up, pero el temporizador hay que REARMARLO o la próxima cita también
+   * se pierde sin ruido. Un job registrado DESPUÉS del hueco (reinicio del
+   * daemon, o el registro de una huérfana en esta misma pasada) está sano y no
+   * se toca: el catch-up es su camino normal de recuperación.
+   */
+  #watchdogRearm(
+    key: string,
+    routine: Routine,
+    held: { job: Cron; schedule: string; startAt: string | null; registeredAt: string },
+    slot: Date,
+  ): void {
+    if (Date.parse(held.registeredAt) > slot.getTime()) return;
+    log.warn('routine timer rearmed: its slot went overdue without firing', {
+      scope: routine.scope,
+      name: routine.name,
+      slot: localStamp(slot),
+    });
+    held.job.stop();
+    this.#jobs.delete(key);
+    this.#register(routine);
   }
 
   /** F1: recover the last slot missed while the PC was off or asleep, once. */
@@ -859,14 +912,43 @@ export class RoutineRunner {
     for (const routine of routines) {
       if (routine.kind !== 'schedule' || !routine.enabled || !routine.schedule) continue;
       const key = routineKey(routine.scope, routine.name);
-      if (!this.#jobs.has(key) || this.#inFlight.has(key)) continue;
+      // Punto ciego corregido: una rutina SIN job registrado (su registro falló
+      // al sincronizar, o la fila apareció en el store después del sync) antes se
+      // saltaba en silencio y su hueco vencido jamás se recuperaba ni se logueaba.
+      // Ahora pasa por el mismo camino que las demás y el watchdog la registra.
+      if (this.#inFlight.has(key)) continue;
+      let held = this.#jobs.get(key);
       const created = Date.parse(routine.createdAt);
       const lastRun = routine.lastRunAt ? Date.parse(routine.lastRunAt) : Number.NaN;
+      const updated = Date.parse(routine.updatedAt);
       // Never before the routine existed (plus the self-trigger cooldown), never
-      // a slot that already ran.
+      // a slot that already ran, and never a slot from BEFORE THE LAST EDIT:
+      // findMissedSlot mira con el horario ACTUAL y un hueco anterior a la
+      // edición/reactivación pertenece al horario viejo — dispararlo sería una
+      // ejecución retroactiva de algo que aún no estaba activo (hallazgo de la
+      // auditoría). El suelo vale para TODA la vida del job, no solo al registrar.
       const floor = Number.isFinite(created) ? created + SELF_TRIGGER_COOLDOWN_MS - 1 : 0;
-      const since = Math.max(floor, Number.isFinite(lastRun) ? lastRun : 0);
+      const since = Math.max(
+        floor,
+        Number.isFinite(lastRun) ? lastRun : 0,
+        Number.isFinite(updated) ? updated : 0,
+      );
       if (!since) continue;
+      if (!held) {
+        // Registro del huérfano para sus citas FUTURAS (una vez: si croner la
+        // rechaza nos rendimos hasta el próximo sync, que lo reintenta).
+        if (this.#orphanNoGo.has(key)) continue;
+        log.warn('routine had no live timer: registering it from the catch-up pass', {
+          scope: routine.scope,
+          name: routine.name,
+        });
+        if (!this.#register(routine)) {
+          this.#orphanNoGo.add(key);
+          continue;
+        }
+        held = this.#jobs.get(key);
+        if (!held) continue; // #register anunció éxito: no debería pasar
+      }
       const missed = findMissedSlot(routine.schedule, new Date(since), now);
       if (!missed) continue;
       const slotIso = missed.slot.toISOString();
@@ -875,6 +957,7 @@ export class RoutineRunner {
       if (this.#offCadence(routine, missed.slot)) continue;
       if (this.#handledSlots.size > 1000) this.#handledSlots.clear();
       this.#handledSlots.add(handled);
+      this.#watchdogRearm(key, routine, held, missed.slot);
       if (!missed.withinGrace) {
         this.#missed.set(key, slotIso);
         log.warn('routine slot missed beyond its grace window, not run', {
