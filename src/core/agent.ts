@@ -24,8 +24,8 @@ import {
   compactionFor,
   compactTokensFromEnv,
   contextComposition,
-  DEFAULT_COMPACTION,
   estimateAll,
+  estimateTokens,
   extractionPrompt,
   parseExtractedFacts,
   type Summarize,
@@ -189,11 +189,14 @@ const TOOL_PHRASES: Readonly<Record<string, string>> = {
   compra: 'mirando tu lista de la compra',
   repartos: 'mirando tus repartos',
   festivos: 'consultando los festivos',
+  prepara_viaje: 'preparando tu viaje',
+  renfe_cli: 'consultando trenes de Renfe',
   conexiones_leer: 'mirando tus cuentas conectadas',
   tiempo: 'consultando el tiempo',
   aire: 'consultando la calidad del aire',
   entregable: 'preparando un documento',
   gastos: 'mirando tus gastos',
+  ahorro: 'mirando tus suscripciones y cargos',
   expertos: 'consultando a un experto',
   divisas: 'consultando el cambio de divisas',
   pagina_viva: 'vigilando una página',
@@ -1384,10 +1387,19 @@ export class PersonalAgent {
       return false;
     }
     // Incluye el overhead real de systemPrompt + schemas de herramientas al decidir si
-    // compactar: antes `estimateAll` solo contaba `messages`, provocando desbordamientos
-    // en modelos con ventana pequeña (32k-128k).
+    // compactar: con pi 1.8.0 `messages[0]` ya lleva el systemPrompt (y las notas están
+    // en `messages`), así que solo se descuenta de `triggerTokens` lo que `estimateAll`
+    // no incluye ya.
     const est = this.contextEstimate();
-    const overhead = est.system + est.tools;
+    const systemInMessages = this.#agent.state.messages.reduce(
+      (n, m) =>
+        n +
+        ((m as { role?: unknown }).role === 'system' && !this.#contextNotes.has(m)
+          ? estimateTokens(m)
+          : 0),
+      0,
+    );
+    const overhead = Math.max(0, est.system - systemInMessages) + est.tools;
     const baseOpts = this.compaction;
     const effectiveOpts = force
       ? {
@@ -1446,11 +1458,27 @@ export class PersonalAgent {
     const before = estimateAll(this.#agent.state.messages);
     if (!this.#summarize)
       return { compacted: false, before, after: before, reason: 'sin modelo para resumir' };
+    // Con pi 1.8.0 planCut nunca corta dentro del bloque system inicial, así que un
+    // historial no-system que cabe entero en la cola reciente acabaría partiendo el
+    // ÚLTIMO turno (y resumiendo un «hola»). El system (prompt y notas) se conserva
+    // igual y no cuenta como historial: si no hay nada más allá de la cola, no hay nada
+    // que resumir, sin gastar una llamada al modelo.
+    const nonSystemTokens = this.#agent.state.messages.reduce(
+      (n, m) => n + ((m as { role?: unknown }).role === 'system' ? 0 : estimateTokens(m)),
+      0,
+    );
+    if (nonSystemTokens <= this.compaction.keepRecentTokens)
+      return {
+        compacted: false,
+        before,
+        after: before,
+        reason: 'no hay bastante historial que resumir',
+      };
     this.#summaryAbort = new AbortController();
     const r = await compactHistory(
       this.#agent.state.messages,
       this.#summarize,
-      { ...DEFAULT_COMPACTION, triggerTokens: 1 },
+      { ...this.compaction, triggerTokens: 1 },
       this.#extractFacts,
     );
     if (!r.compacted)
@@ -1653,6 +1681,11 @@ export class PersonalAgent {
         if (this.#autoLoadTools) {
           const added = this.#loadout.loadFor(prompt);
           if (added.length) log.info('tools loaded for this message', { added });
+        }
+        // Una ruta aprendida ejecuta pasos de `browser` sin preguntar al modelo:
+        // asegura `browser` en el loadout activo aunque autoLoadTools esté apagado.
+        if (this.#replay) {
+          this.#loadout.load('browser');
         }
         this.#agent.state.tools = this.#loadout.active();
       }

@@ -31,7 +31,11 @@ import {
   marksScript,
   parseElement,
   parseMap,
+  parseUiaPatternResult,
+  type UiaControlPatternAction,
+  type UiaPatternResult,
   type UiMap,
+  uiaControlPatternScript,
 } from './ui-map.js';
 import { jpegGeometry, parseCaptureGeometry, physicalScript } from './windows-geometry.js';
 
@@ -186,7 +190,7 @@ export class WindowsScreen implements ScreenBackend {
    * Cache is replaced (invalidated) whenever a capture reports new geometry, so
    * `assertSameDesktop` still sees a resolution/monitor change.
    */
-  #nativeSize: { width: number; height: number } | null = null;
+  #nativeSize: { width: number; height: number; originX?: number; originY?: number } | null = null;
 
   /** Applies screenshot scaling to every subsequent capture. 0 disables it. */
   setScaling(maxEdge: number): void {
@@ -202,6 +206,9 @@ export class WindowsScreen implements ScreenBackend {
     /** Real desktop size, needed to convert image coordinates into real ones. */
     nativeWidth: number;
     nativeHeight: number;
+    /** Virtual desktop origin (can be negative on multi-monitor setups). */
+    originX?: number;
+    originY?: number;
   }> {
     const dir = this.#temp();
     const out = join(dir, `shot-${Date.now()}-${Math.random().toString(36).slice(2, 8)}.jpg`);
@@ -220,7 +227,12 @@ export class WindowsScreen implements ScreenBackend {
       if (actual.width !== geometry.width || actual.height !== geometry.height) {
         throw new Error('JPEG y geometría no coinciden; no se puede mapear el cursor.');
       }
-      this.#nativeSize = { width: geometry.nativeWidth, height: geometry.nativeHeight };
+      this.#nativeSize = {
+        width: geometry.nativeWidth,
+        height: geometry.nativeHeight,
+        ...(geometry.originX !== undefined ? { originX: geometry.originX } : {}),
+        ...(geometry.originY !== undefined ? { originY: geometry.originY } : {}),
+      };
       return { image: jpeg, mimeType: 'image/jpeg', ...geometry };
     } finally {
       try {
@@ -231,18 +243,45 @@ export class WindowsScreen implements ScreenBackend {
     }
   }
 
-  async screenSize(): Promise<{ width: number; height: number }> {
+  async screenSize(): Promise<{
+    width: number;
+    height: number;
+    originX?: number;
+    originY?: number;
+  }> {
     // The capture we just made already knows the native desktop size: reuse it
     // instead of a `PA_SIZE` round trip. A capture with different geometry
     // replaces this, which is what keeps resolution-change detection honest.
     const cached = this.#nativeSize;
-    if (cached) return { width: cached.width, height: cached.height };
+    if (cached) {
+      return {
+        width: cached.width,
+        height: cached.height,
+        ...(cached.originX !== undefined ? { originX: cached.originX } : {}),
+        ...(cached.originY !== undefined ? { originY: cached.originY } : {}),
+      };
+    }
     const { stdout } = await this.#physicalPs(
-      `$b=[PaDesktop]::Bounds(); Write-Output "PA_SIZE $($b[2])x$($b[3])"`,
+      `$b=[PaDesktop]::VirtualBounds(); Write-Output "PA_SIZE $($b[2])x$($b[3])@$($b[0]),$($b[1])"`,
     );
-    const match = /^PA_SIZE ([1-9]\d*)x([1-9]\d*)\s*$/m.exec(stdout);
+    const match = /^PA_SIZE ([1-9]\d*)x([1-9]\d*)(?:@(-?\d+),(-?\d+))?\s*$/m.exec(stdout);
     if (!match) throw new Error('No se pudo verificar el tamaño físico de pantalla.');
-    return { width: Number(match[1]), height: Number(match[2]) };
+    const width = Number(match[1]);
+    const height = Number(match[2]);
+    const originX = match[3] !== undefined ? Number(match[3]) : undefined;
+    const originY = match[4] !== undefined ? Number(match[4]) : undefined;
+    this.#nativeSize = {
+      width,
+      height,
+      ...(originX !== undefined ? { originX } : {}),
+      ...(originY !== undefined ? { originY } : {}),
+    };
+    return {
+      width,
+      height,
+      ...(originX !== undefined ? { originX } : {}),
+      ...(originY !== undefined ? { originY } : {}),
+    };
   }
 
   async click(
@@ -260,9 +299,8 @@ export class WindowsScreen implements ScreenBackend {
     // process to be the foreground window.
     const settle = clickSettleMs();
     const tap = `[M]::mouse_event(${flags.down},0,0,0,[IntPtr]::Zero); [M]::mouse_event(${flags.up},0,0,0,[IntPtr]::Zero)`;
-    const sequence = Array.from(
-      { length: clicks },
-      () => (settle > 0 ? `${tap}; Start-Sleep -Milliseconds ${settle}` : tap),
+    const sequence = Array.from({ length: clicks }, () =>
+      settle > 0 ? `${tap}; Start-Sleep -Milliseconds ${settle}` : tap,
     ).join('\n');
 
     await this.#physicalPs(`
@@ -286,9 +324,8 @@ ${sequence}
     const delta = -120 * Math.sign(n);
     const settle = scrollSettleMs();
     const notch = `[M]::mouse_event(0x0800,0,0,[uint32]${delta >>> 0},[IntPtr]::Zero)`;
-    const steps = Array.from(
-      { length: Math.abs(n) },
-      () => (settle > 0 ? `${notch}; Start-Sleep -Milliseconds ${settle}` : notch),
+    const steps = Array.from({ length: Math.abs(n) }, () =>
+      settle > 0 ? `${notch}; Start-Sleep -Milliseconds ${settle}` : notch,
     ).join('\n');
     await this.#physicalPs(`
 $ErrorActionPreference='Stop'
@@ -468,6 +505,16 @@ Add-Type -AssemblyName System.Windows.Forms
     return parseElement(stdout, mapDpiFix(mapId));
   }
 
+  /** Ejecuta un Control Pattern nativo de UIA sobre el elemento `n` sin mover el ratón físico. */
+  async controlPattern(
+    mapId: string,
+    n: number,
+    action: UiaControlPatternAction,
+  ): Promise<UiaPatternResult> {
+    const { stdout } = await this.#physicalPs(uiaControlPatternScript(mapId, n, action));
+    return parseUiaPatternResult(stdout, action.pattern);
+  }
+
   async #physicalPs(script: string): Promise<{ stdout: string; stderr: string }> {
     return this.runPowerShell(physicalScript(script));
   }
@@ -618,7 +665,9 @@ ${marksScript(marks)}if ($scale -lt 1.0) {
 }
 $bmp.Save(${path}, [System.Drawing.Imaging.ImageFormat]::Jpeg)
 $bmp.Dispose()
-Write-Output ('PA_CAPTURE ' + (@{width=$tw;height=$th;nativeWidth=$w;nativeHeight=$h} | ConvertTo-Json -Compress))
+$geo = @{width=$tw;height=$th;nativeWidth=$w;nativeHeight=$h}
+if ($b[0] -ne 0 -or $b[1] -ne 0) { $geo.originX=$b[0]; $geo.originY=$b[1] }
+Write-Output ('PA_CAPTURE ' + ($geo | ConvertTo-Json -Compress))
 `;
 }
 

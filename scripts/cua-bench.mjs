@@ -29,6 +29,18 @@
  *    processes (a foreground probe + a Get-Process list, and for controls a UIA
  *    script plus a separate DPI probe). AFTER one shared persistent host and the
  *    folded probes cost: list = 1, controls (no match) = 1, controls (match) = 2.
+ *
+ * 5) FrameBaseline. BEFORE every verified action captured its own `before` frame
+ *    (2 captures per action). AFTER the post-action frame is remembered and, when
+ *    it is fresh and from the same virtual desktop, reused as the next `before`
+ *    (N + 1 captures for N actions). Reuses and the stale/origin guards are
+ *    counted below.
+ *
+ * 6) VirtualBounds multi-monitor derivation. A synthetic capture from a desktop
+ *    at origin (-1920,0), 3840x1080 shows that WindowsScreen.screenSize() and
+ *    screenshot() carry the virtual origin, and that a model click at (100,50)
+ *    on the left monitor maps to physical (-1620,150) instead of primary-only
+ *    coordinates.
  */
 
 import { writeFileSync } from 'node:fs';
@@ -37,18 +49,21 @@ import { deflateSync } from 'node:zlib';
 let verify;
 let windows;
 let windowsTool;
+let geometry;
 try {
   verify = await import('../dist/screen/verify.js');
   windows = await import('../dist/screen/windows.js');
   windowsTool = await import('../dist/tools/windows.js');
+  geometry = await import('../dist/screen/windows-geometry.js');
 } catch (err) {
   console.error('No puedo importar desde ../dist. Ejecuta primero `npm run build`.');
   console.error(String(err));
   process.exit(1);
 }
 
-const { buildCompareScript, compareFrames, compareFramesMany } = verify;
-const { WindowsScreen } = windows;
+const { buildCompareScript, compareFrames, compareFramesMany, FrameBaseline } = verify;
+const { captureScript, WindowsScreen } = windows;
+const { isWithinVirtualBounds, toVirtualCoordinates } = geometry;
 
 // --- Synthetic frames: grayscale PNG, so the fast in-process path is measured --
 function crc32(buf) {
@@ -218,6 +233,107 @@ await windowsTool.activateWindow('notepad');
 const focusSpawns = winScripts.length;
 windowsTool.setWindowsShellRunner(null);
 
+// --- 5) FrameBaseline: reuse the last full frame as the next `before` --------
+// BEFORE: every verified action captured a fresh `before` and an `after`
+//         (2 captures per action). AFTER: the post-action frame is remembered
+//         and the next action reuses it while it is fresh and from the same
+//         geometry, so N actions need N + 1 captures and N - 1 reuses.
+const ACTIONS = 5;
+const baselineShot = (tag) => ({
+  image: Buffer.from(`frame-${tag}`),
+  mimeType: 'image/jpeg',
+  width: WIDTH,
+  height: HEIGHT,
+  nativeWidth: native.width,
+  nativeHeight: native.height,
+});
+const capturesBefore = ACTIONS * 2;
+const baseline = new FrameBaseline();
+let capturesAfter = 0;
+let reuseHits = 0;
+const BASE_NOW = 1_000_000;
+for (let i = 0; i < ACTIONS; i++) {
+  const now = BASE_NOW + i * 100;
+  const reused = baseline.reuse({ nativeWidth: native.width, nativeHeight: native.height }, now);
+  if (reused) reuseHits += 1;
+  else capturesAfter += 1; // fresh `before`
+  capturesAfter += 1; // post-action `after`, remembered below
+  baseline.remember(baselineShot(i), now);
+}
+const staleMiss =
+  baseline.reuse(
+    { nativeWidth: native.width, nativeHeight: native.height },
+    BASE_NOW + (ACTIONS - 1) * 100 + 501,
+  ) === null;
+const originBaseline = new FrameBaseline();
+originBaseline.remember({ ...baselineShot('left'), originX: -1920, originY: 0 }, BASE_NOW);
+const sameOriginReused =
+  originBaseline.reuse(
+    { nativeWidth: native.width, nativeHeight: native.height, originX: -1920, originY: 0 },
+    BASE_NOW + 100,
+  ) !== null;
+originBaseline.remember({ ...baselineShot('left'), originX: -1920, originY: 0 }, BASE_NOW);
+const otherOriginRejected =
+  originBaseline.reuse(
+    { nativeWidth: native.width, nativeHeight: native.height, originX: 0, originY: 0 },
+    BASE_NOW + 100,
+  ) === null;
+
+// --- 6) VirtualBounds multi-monitor derivation -------------------------------
+// The same desktop calls PA_SIZE/PA_CAPTURE; a left monitor makes the virtual
+// origin negative, so the model's (100,50) is shifted instead of clamped.
+const multiNative = { width: 3840, height: 1080, originX: -1920, originY: 0 };
+const multiView = { width: 1280, height: 360 };
+const multiRunner = async (script) => {
+  if (script.includes('PA_SIZE')) {
+    return {
+      stdout:
+        `PA_SIZE ${multiNative.width}x${multiNative.height}` +
+        `@${multiNative.originX},${multiNative.originY}\n`,
+      stderr: '',
+    };
+  }
+  const file = /\$bmp\.Save\('([^']+)'/.exec(script)?.[1];
+  if (file) {
+    writeFileSync(file, jpegHeader(multiView.width, multiView.height));
+    const capture = {
+      ...multiView,
+      nativeWidth: multiNative.width,
+      nativeHeight: multiNative.height,
+      originX: multiNative.originX,
+      originY: multiNative.originY,
+    };
+    return { stdout: `PA_CAPTURE ${JSON.stringify(capture)}\n`, stderr: '' };
+  }
+  return { stdout: '', stderr: '' };
+};
+const multiScreen = new WindowsScreen(multiRunner);
+const multiSize = await multiScreen.screenSize();
+const multiShot = await multiScreen.screenshot();
+await multiScreen.dispose();
+const virtualBounds = {
+  left: multiShot.originX ?? 0,
+  top: multiShot.originY ?? 0,
+  width: multiShot.nativeWidth,
+  height: multiShot.nativeHeight,
+};
+const physical = toVirtualCoordinates(
+  100,
+  50,
+  { width: multiShot.width, height: multiShot.height },
+  virtualBounds,
+);
+const insideVirtual = isWithinVirtualBounds(physical.x, physical.y, virtualBounds);
+const insidePrimaryOnly = isWithinVirtualBounds(physical.x, physical.y, {
+  left: 0,
+  top: 0,
+  width: 1920,
+  height: 1080,
+});
+const captureScriptUsesVirtual = /\[PaDesktop\]::(?:Virtual)?Bounds\(\)/.test(
+  captureScript('bench-shot.jpg', 1280),
+);
+
 // --- report ------------------------------------------------------------------
 const rows = [
   {
@@ -265,6 +381,21 @@ const rows = [
     before: '3',
     after: String(focusSpawns),
   },
+  {
+    metric: `captures for ${ACTIONS} verified actions`,
+    before: String(capturesBefore),
+    after: String(capturesAfter),
+  },
+  {
+    metric: `FrameBaseline reuse hits (${ACTIONS} actions)`,
+    before: '0',
+    after: String(reuseHits),
+  },
+  {
+    metric: 'virtual origin (click 100,50 on left monitor)',
+    before: '0 (primary only)',
+    after: `${physical.x},${physical.y}`,
+  },
 ];
 
 console.log('\nComputer Use bench (imported from dist)\n');
@@ -277,5 +408,16 @@ console.log(
 console.log(
   `screenSize: ${coldSize.width}x${coldSize.height}, then ` +
     `${afterFirst.width}x${afterFirst.height}, ${afterSecond.width}x${afterSecond.height}`,
+);
+console.log(
+  `FrameBaseline: ${capturesBefore} -> ${capturesAfter} captures for ${ACTIONS} actions, ` +
+    `${reuseHits} reuse(s); stale rejected=${staleMiss}, ` +
+    `same origin reused=${sameOriginReused}, other origin rejected=${otherOriginRejected}.`,
+);
+console.log(
+  `VirtualBounds: ${multiSize.width}x${multiSize.height}@${multiSize.originX},${multiSize.originY} ` +
+    `(capture origin ${multiShot.originX},${multiShot.originY}); click 100,50 -> ` +
+    `${physical.x},${physical.y} inside virtual=${insideVirtual}, ` +
+    `inside primary-only=${insidePrimaryOnly}; capture script uses virtual bounds=${captureScriptUsesVirtual}.`,
 );
 console.log('\nReference: before = 5 cold diffs / after = 1 diff for the whole batch.');

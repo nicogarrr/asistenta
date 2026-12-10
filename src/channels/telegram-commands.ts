@@ -177,11 +177,6 @@ export const TELEGRAM_COMMAND_CATALOG: readonly TelegramCommandEntry[] = [
     group: 'encargos',
   },
   {
-    command: 'precios',
-    description: 'Errores de precio en Amazon.es: estado',
-    group: 'encargos',
-  },
-  {
     command: 'dejar_de_vigilar',
     description: 'Dejar de vigilar una página',
     group: 'encargos',

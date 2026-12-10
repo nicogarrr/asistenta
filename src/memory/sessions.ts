@@ -33,7 +33,13 @@ import type { DatabaseSync } from 'node:sqlite';
 import { log } from '../log.js';
 import { memoryScopesFor, RECALL_STOPWORDS } from '../memory.js';
 import { foldAccents, sliceSafe } from '../text.js';
-import { type Embedder, hybridRankDetailed, sharedTokens } from './semantic.js';
+import {
+  type Embedder,
+  type EmbeddingCacheStore,
+  fuseRrf,
+  hybridRankDetailed,
+  sharedTokens,
+} from './semantic.js';
 
 /** One conversation. `endedAt` stays null while the session is still open. */
 export interface Session {
@@ -294,9 +300,11 @@ export class SessionStore {
   readonly ftsAvailable: boolean;
 
   readonly #db: DatabaseSync;
+  readonly #embeddingCache?: EmbeddingCacheStore;
 
-  constructor(opts: { db: DatabaseSync }) {
+  constructor(opts: { db: DatabaseSync; embeddingCache?: EmbeddingCacheStore }) {
     this.#db = opts.db;
+    this.#embeddingCache = opts.embeddingCache;
     this.#db.exec(BASE_SCHEMA);
     this.ftsAvailable = false;
     try {
@@ -422,7 +430,7 @@ export class SessionStore {
     const lexical = this.search(query, scope, 50);
     const seen = new Set(lexical.map((h) => h.sessionId));
     const candidates: SessionHit[] = [...lexical];
-    for (const s of this.recent(scope, 200)) {
+    for (const s of this.#recentForSearch(scope, 200)) {
       if (seen.has(s.id)) continue;
       seen.add(s.id);
       candidates.push({
@@ -443,7 +451,10 @@ export class SessionStore {
         text,
         lexical: (h, q) => sharedTokens(text(h), q),
         embedder,
-        limit: cap,
+        limit: candidates.length,
+        cache: this.#embeddingCache,
+        scope: 'sessions',
+        entryId: (h) => h.sessionId,
       });
     } catch (err) {
       log.warn('semantic session recall unavailable, lexical fallback', {
@@ -451,15 +462,30 @@ export class SessionStore {
       });
       return { hits: lexical.slice(0, cap), fallback: true };
     }
-    const seenIds = new Set(lexical.map((h) => h.sessionId));
-    const hits = [...lexical.slice(0, cap)];
-    for (const hit of ranked) {
-      if (hits.length >= cap) break;
-      if (seenIds.has(hit.item.sessionId)) continue;
-      seenIds.add(hit.item.sessionId);
-      hits.push(hit.item);
-    }
+    const hits = fuseRrf({
+      lexical,
+      ranked,
+      lexicalId: (h) => h.sessionId,
+      semanticId: (h) => h.sessionId,
+      toOutput: (hit) => hit.item,
+      limit: cap,
+    });
     return { hits, fallback: false };
+  }
+
+  /** Recent sessions matching the same thread+#main scope visibility used by `search`. */
+  #recentForSearch(scope: string | undefined, limit: number): Session[] {
+    const cap = Math.max(1, Math.floor(limit));
+    const { filter, scopes } = scopeFilter(scope);
+    const rows = this.#db
+      .prepare(
+        `SELECT s.id, s.scope, s.title, s.started_at, s.ended_at, s.summary
+           FROM sessions s
+          WHERE 1=1${filter}
+          ORDER BY s.started_at DESC, s.rowid DESC LIMIT ?`,
+      )
+      .all(...scopes, cap) as SessionRow[];
+    return rows.map(mapSession);
   }
 
   /**

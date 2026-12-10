@@ -150,8 +150,19 @@ function buildModelEntry(opts: {
     },
     { envOverrides: opts.envOverrides },
   );
-  const compat =
+  const deepSeekV4Compat = /^deepseek-v4/i.test(opts.id.trim())
+    ? {
+        supportsStore: false,
+        supportsStrictMode: true,
+        maxTokensField: 'max_tokens',
+        requiresReasoningContentOnAssistantMessages: true,
+        thinkingFormat: 'deepseek',
+      }
+    : undefined;
+  const baseCompat =
     opts.compat ?? (isGoogleEndpoint(opts.baseUrl) ? { supportsStore: false } : undefined);
+  const compat =
+    deepSeekV4Compat || baseCompat ? { ...deepSeekV4Compat, ...baseCompat } : undefined;
   return {
     id: opts.id,
     name: opts.id,
@@ -163,7 +174,12 @@ function buildModelEntry(opts: {
     reasoning: c.reasoning,
     contextWindow: c.contextWindow,
     maxTokens: c.maxOutput,
-    cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+    cost: {
+      input: c.inputPerMTok,
+      output: c.outputPerMTok,
+      cacheRead: c.cacheReadPerMTok ?? c.inputPerMTok,
+      cacheWrite: 0,
+    },
   };
 }
 
