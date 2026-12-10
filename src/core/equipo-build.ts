@@ -604,7 +604,11 @@ export async function runEquipoBuild(
       task: [
         'Revisa estas propuestas de cambio contra el plan y los hechos. Si encajan, responde solo «OK».',
         'Si no, devuelve una lista numerada de problemas concretos: archivo, que falla (plan incumplido, codigo roto, archivo equivocado) y como arreglarlo. No propongas codigo completo.',
-        `Objetivo: ${cap(objetivo.trim(), limits.maxObjetivoChars)}`,
+        `Objetivo: ${cap(objetivo.trim(), limits.maxObjetivoChars)}${
+          pistas?.trim()
+            ? `\nZona o archivos a mirar primero: ${cap(pistas.trim(), limits.maxObjetivoChars)}`
+            : ''
+        }`,
         '',
         'Plan:',
         pasos.map((p, j) => `${j + 1}. ${p}`).join('\n'),
