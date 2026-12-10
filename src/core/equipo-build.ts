@@ -446,6 +446,7 @@ export async function runEquipoBuild(
         exploracion: '',
         error:
           explorado.error ?? 'El explorador no devolvio nada; sin hechos no hay plan defendible.',
+        ...(metricas.length > 0 ? { metricas } : {}),
       };
     }
     exploracion = cap(explorado.text.trim(), limits.maxContextoChars);
@@ -472,6 +473,7 @@ export async function runEquipoBuild(
         fallos,
         exploracion,
         error: planeado.error ?? 'El planificador no devolvio nada.',
+        ...(metricas.length > 0 ? { metricas } : {}),
       };
     }
     const parsed = parsePlan(planeado.text, limits.maxPasos);
@@ -483,6 +485,7 @@ export async function runEquipoBuild(
         fallos,
         exploracion,
         error: `El planificador no devolvio un plan numerado usable. Respuesta (recortada): ${cap(planeado.text, 800)}`,
+        ...(metricas.length > 0 ? { metricas } : {}),
       };
     }
     pasos = parsed.pasos;
