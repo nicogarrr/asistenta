@@ -4,6 +4,7 @@ import { lazySchema, Type } from '../core/lazy-schema.js';
 import { localDay } from '../datecontext.js';
 import { log } from '../log.js';
 import { CURATED_MAX_BYTES, type CuratedMemory } from '../memoria-curada.js';
+import type { EntityGraphStore } from '../memory/entity-graph.js';
 import { detectMemoryWorthy } from '../memory/nudges.js';
 import {
   enlacesInversos,
@@ -177,7 +178,15 @@ export interface MemoryToolOpts {
   crossScopeMax?: number;
   /** Caché persistente en SQLite para reutilizar embeddings entre arranques. */
   embeddingCache?: EmbeddingCacheStore;
+  /**
+   * Grafo de entidades (persona/proyecto/fecha): en recall, las entidades de
+   * la consulta tiran de los hechos enlazados aunque no compartan léxico.
+   */
+  entityGraph?: EntityGraphStore;
 }
+
+/** Hechos extra que el grafo puede anexar a un recall (encima del híbrido). */
+const GRAPH_RECALL_MAX = 3;
 
 /** Current facts only: a replaced entry is history, not something to act on. */
 function activeOnly(entries: MemoryEntry[]): MemoryEntry[] {
@@ -450,6 +459,42 @@ export function createMemoryTool(
             };
             if (semantic) mode = 'hybrid';
             hits = await rankIn(read);
+            // Grafo de entidades: «María» en la consulta rescata los hechos
+            // enlazados a María aunque digan «su hermana» y no la nombren.
+            // Solo scopes propios (read): el transversal sigue saliendo solo
+            // por rankIn, como antes. El grafo es un extra: si falla, el
+            // recall se queda como estaba.
+            const graph = opts.entityGraph;
+            if (graph) {
+              try {
+                const entityIds = graph.findInText(query).map((e) => e.id);
+                const links = graph.linksFor(entityIds, 'fact', 30);
+                const inHits = new Set(hits.map((e) => e.id));
+                const wanted: Array<{ scope: string; id: string }> = [];
+                for (const l of links) {
+                  // El ámbito lleva ':' dentro ('telegram:1'): se corta por el
+                  // ÚLTIMO ':', que es el separador con el id del hecho.
+                  const cut = l.sourceId.lastIndexOf(':');
+                  if (cut <= 0) continue;
+                  const sc = l.sourceId.slice(0, cut);
+                  const id = l.sourceId.slice(cut + 1);
+                  if (!read.includes(sc) || inHits.has(id)) continue;
+                  wanted.push({ scope: sc, id });
+                  inHits.add(id); // un hecho enlazado a dos entidades entra una vez
+                  if (wanted.length >= GRAPH_RECALL_MAX) break;
+                }
+                for (const w of wanted) {
+                  const entry = activeOnly(store.allIn([w.scope])).find(
+                    (e) => e.id === w.id && !memoriaCaducada(e, today),
+                  );
+                  if (entry) hits.push(entry);
+                }
+              } catch (err) {
+                log.warn('entity graph recall unavailable, continuing without graph', {
+                  err: safeError(err),
+                });
+              }
+            }
             // Recall transversal al dueño (P1-13): en su DM, también los
             // hechos de sus otros chats, con tope y marcados. Nunca al revés:
             // lo del dueño no sale en un grupo.

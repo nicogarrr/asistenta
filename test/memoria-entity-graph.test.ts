@@ -1,0 +1,259 @@
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+vi.mock('../src/log.js', () => ({
+  log: { debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() },
+  redact: (fields: Record<string, unknown>): Record<string, unknown> => fields,
+}));
+
+import { linkEntitiesInScopes, runConsolidation } from '../src/memory/consolidate.js';
+import {
+  createLlmEntityExtractor,
+  EXTRACT_BATCH,
+  parseExtractResponse,
+} from '../src/memory/entity-extract.js';
+import { EntityGraphStore } from '../src/memory/entity-graph.js';
+import { MemorySnapshot } from '../src/memory/snapshot.js';
+import { MemoryStore } from '../src/memory.js';
+import { createMemoryTool } from '../src/tools/memory.js';
+
+const dbs: DatabaseSync[] = [];
+let dir = '';
+
+beforeEach(() => {
+  dir = mkdtempSync(join(tmpdir(), 'pa-egraph-'));
+});
+afterEach(() => {
+  for (const db of dbs.splice(0)) db.close();
+  rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
+});
+
+function graph(): EntityGraphStore {
+  const db = new DatabaseSync(':memory:');
+  dbs.push(db);
+  return new EntityGraphStore(db);
+}
+
+describe('EntityGraphStore', () => {
+  it('upsert es idempotente por canónico (tildes y mayúsculas fuera) y cuenta menciones', () => {
+    const g = graph();
+    const a = g.upsert('persona', 'María García', 1000);
+    const b = g.upsert('persona', 'maria garcia', 2000);
+    const c = g.upsert('persona', 'Máría García', 3000);
+    expect(a).toBe(b);
+    expect(b).toBe(c);
+    expect(g.stats().entities).toBe(1);
+    expect(g.findInText('¿qué sé de María García?')[0]?.mentions).toBe(3);
+  });
+
+  it('rechaza tipos desconocidos y nombres que no dan canónico usable', () => {
+    const g = graph();
+    expect(g.upsert('lugar', 'Madrid', 1)).toBeNull();
+    expect(g.upsert('persona', 'al', 1)).toBeNull();
+    expect(g.upsert('persona', '   ', 1)).toBeNull();
+    expect(g.stats().entities).toBe(0);
+  });
+
+  it('findInText exige borde de palabra: «ana» no casa dentro de «banana»', () => {
+    const g = graph();
+    g.upsert('persona', 'Ana', 1);
+    g.upsert('proyecto', 'CavaAI', 1);
+    expect(g.findInText('me como una banana')).toEqual([]);
+    expect(g.findInText('llamé a Ana por lo de CavaAI').map((e) => e.name)).toEqual([
+      'Ana',
+      'CavaAI',
+    ]);
+  });
+
+  it('merge mueve los enlaces al ganador, sin duplicar, y borra al perdedor', () => {
+    const g = graph();
+    const win = g.upsert('persona', 'Nico Iglesias', 1) as number;
+    const lose = g.upsert('persona', 'Nico', 1) as number;
+    g.link(win, 'fact', 'chat:1:a', 10);
+    g.link(lose, 'fact', 'chat:1:b', 20);
+    g.link(lose, 'fact', 'chat:1:a', 30); // misma tripleta que el ganador: choca
+    expect(g.merge(win, lose)).toBe(1);
+    expect(g.stats().entities).toBe(1);
+    const links = g.linksFor([win]);
+    expect(links.map((l) => l.sourceId).sort()).toEqual(['chat:1:a', 'chat:1:b']);
+    // Y «Nico» suelto ya no casa con nada: su entidad se fusionó (v1 no hace
+    // matching parcial: «Nico» no es «Nico Iglesias»).
+    expect(g.findInText('hola Nico')).toEqual([]);
+  });
+});
+
+describe('parseExtractResponse', () => {
+  it('parsea JSON limpio y con ruido alrededor; lo roto devuelve vacío', () => {
+    const ok = parseExtractResponse(
+      '[{"i":1,"entities":[{"kind":"persona","name":"María"}]},{"i":2,"entities":[]}]',
+      2,
+    );
+    expect(ok[0]).toEqual([{ kind: 'persona', name: 'María' }]);
+    expect(ok[1]).toEqual([]);
+    const conRuido = parseExtractResponse('Claro, aquí va: [{"i":1,"entities":[]}] Fin.', 1);
+    expect(conRuido).toEqual([[]]);
+    expect(parseExtractResponse('no json', 2)).toEqual([[], []]);
+    expect(parseExtractResponse('[{"i":1,"entities":', 2)).toEqual([[], []]);
+  });
+
+  it('defiende los límites: índice fuera de rango, tipo raro, nombre corto y tope por hecho', () => {
+    const out = parseExtractResponse(
+      JSON.stringify([
+        { i: 99, entities: [{ kind: 'persona', name: 'Fuera De Rango' }] },
+        { i: 1, entities: [{ kind: 'lugar', name: 'Madrid' }] },
+        { i: 1, entities: [{ kind: 'persona', name: 'al' }] },
+        {
+          i: 2,
+          entities: Array.from({ length: 8 }, (_, n) => ({ kind: 'persona', name: `Per${n}sona` })),
+        },
+      ]),
+      2,
+    );
+    expect(out[0]).toEqual([]); // tipo raro y nombre corto fuera
+    expect(out[1]).toHaveLength(5); // tope por hecho
+  });
+});
+
+describe('createLlmEntityExtractor', () => {
+  it('un fallo del modelo deja el lote sin entidades, nunca rompe', async () => {
+    const extract = createLlmEntityExtractor(async () => {
+      throw new Error('modelo caído');
+    });
+    expect(await extract(['María viene el lunes'])).toEqual([[]]);
+  });
+
+  it('trocea en lotes de EXTRACT_BATCH', async () => {
+    let llamadas = 0;
+    const extract = createLlmEntityExtractor(async () => {
+      llamadas++;
+      return '[]';
+    });
+    const facts = Array.from({ length: EXTRACT_BATCH + 1 }, (_, n) => `hecho ${n}`);
+    const out = await extract(facts);
+    expect(llamadas).toBe(2);
+    expect(out).toHaveLength(EXTRACT_BATCH + 1);
+  });
+});
+
+describe('linkEntitiesInScopes (hook de consolidación)', () => {
+  it('enlaza hechos vivos con sus entidades; los sustituidos no entran y maxFacts acota', async () => {
+    const store = new MemoryStore(dir);
+    store.remember('chat:1', 'María se muda a Valencia en octubre');
+    store.remember('chat:1', 'el proyecto CavaAI factura por uso');
+    const viejo = store.remember('chat:1', 'Nico vive en Madrid');
+    store.remember('chat:1', 'Nico vive en Oviedo', { supersedes: [viejo.id] });
+    const g = graph();
+    const seen: string[] = [];
+    const linked = await linkEntitiesInScopes(
+      store,
+      ['chat:1'],
+      {
+        graph: g,
+        maxFacts: 2,
+        extract: async (facts) => {
+          seen.push(...facts);
+          return facts.map((f) =>
+            f.includes('María')
+              ? [{ kind: 'persona' as const, name: 'María' }]
+              : f.includes('CavaAI')
+                ? [{ kind: 'proyecto' as const, name: 'CavaAI' }]
+                : [],
+          );
+        },
+      },
+      Date.now(),
+    );
+    // maxFacts 2: solo los 2 hechos más nuevos pasan por el modelo.
+    expect(seen).toHaveLength(2);
+    expect(seen.some((f) => f.includes('vive en Madrid'))).toBe(false); // sustituido fuera
+    const maria = g.findInText('María')[0];
+    const links = g.linksFor(maria ? [maria.id] : [], 'fact');
+    expect(linked).toBeGreaterThan(0);
+    for (const l of links) expect(l.sourceId.startsWith('chat:1:')).toBe(true);
+  });
+
+  it('runConsolidation rellena el grafo en los scopes tocados y lo reporta', async () => {
+    const store = new MemoryStore(join(dir, 'mem'));
+    const snap = new MemorySnapshot({ dir: join(dir, 'snap') });
+    store.remember('chat:1', 'María prefiere el tren');
+    store.remember('chat:1', 'Maria prefiere el tren');
+    const g = graph();
+    const report = await runConsolidation({
+      store,
+      snapshot: snap,
+      backupDir: join(dir, 'backups'),
+      now: new Date(2026, 9, 19, 3, 5),
+      entities: {
+        graph: g,
+        extract: async (facts) =>
+          facts.map((f) =>
+            f.includes('tren') ? [{ kind: 'persona' as const, name: 'María' }] : [],
+          ),
+      },
+    });
+    expect(report.entitiesLinked).toBe(1); // la fusión dejó UNA bala de María
+    expect(g.findInText('María')).toHaveLength(1);
+  });
+});
+
+describe('recall con grafo (memory action=recall)', () => {
+  async function recall(
+    mem: MemoryStore,
+    g: EntityGraphStore,
+    query: string,
+  ): Promise<{ text: string; isError: boolean }> {
+    const tool = createMemoryTool(
+      mem,
+      () => 'telegram:1',
+      undefined,
+      undefined,
+      undefined,
+      () => undefined,
+      { entityGraph: g },
+    );
+    const r = await tool.execute(
+      't',
+      { action: 'recall', query } as never,
+      undefined as never,
+      undefined as never,
+    );
+    return { text: (r.content[0] as { text: string }).text, isError: !!r.isError };
+  }
+
+  it('«su hermana» sale al preguntar por María aunque el hecho no la nombre', async () => {
+    const mem = new MemoryStore(join(dir, 'mem'));
+    const entry = mem.remember('telegram:1', 'Su hermana se muda a Valencia en marzo');
+    const g = graph();
+    const id = g.upsert('persona', 'María', 1) as number;
+    g.link(id, 'fact', `telegram:1:${entry.id}`, 10);
+    const r = await recall(mem, g, '¿qué sé de María?');
+    expect(r.isError).toBe(false);
+    expect(r.text).toContain('Valencia');
+  });
+
+  it('un hecho enlazado de OTRO chat no se anexa al recall de este', async () => {
+    const mem = new MemoryStore(join(dir, 'mem'));
+    const ajeno = mem.remember('telegram:999', 'Su hermana se muda a Valencia en marzo');
+    const g = graph();
+    const id = g.upsert('persona', 'María', 1) as number;
+    g.link(id, 'fact', `telegram:999:${ajeno.id}`, 10);
+    const r = await recall(mem, g, '¿qué sé de María?');
+    expect(r.text).not.toContain('Valencia');
+  });
+
+  it('un grafo roto no rompe el recall: contesta como siempre', async () => {
+    const mem = new MemoryStore(join(dir, 'mem'));
+    mem.remember('telegram:1', 'María prefiere el tren');
+    const roto = {
+      findInText: () => {
+        throw new Error('tabla rota');
+      },
+    } as unknown as EntityGraphStore;
+    const r = await recall(mem, roto, 'María');
+    expect(r.isError).toBe(false);
+    expect(r.text).toContain('tren');
+  });
+});

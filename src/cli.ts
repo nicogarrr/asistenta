@@ -717,6 +717,8 @@ import {
   mcpCommandText,
   mcpResourcesDoctorLines,
 } from './mcp/tools.js';
+import { createEntityExtractorFromConfig } from './memory/entity-extract.js';
+import { EntityGraphStore } from './memory/entity-graph.js';
 import { ESPEJO_PERFIL, OwnerProfile } from './memory/profile.js';
 import { esTemaConocido, textoMemoriaPorTemas, textoTemaMemoria } from './memory/temas-comando.js';
 import {
@@ -2219,6 +2221,9 @@ async function serveCommand(control?: ControlStartup): Promise<number> {
   setUndoDir(join(paths.state, 'undo'));
   // Las tres bases con espera si otro proceso las tiene cogidas (backup, pa mcp…).
   const memoryDb = openSqlite(join(paths.state, 'memory.db'), { wal: true });
+  // Grafo ligero persona/proyecto/fecha sobre los hechos (src/memory/entity-graph.ts):
+  // la consolidación nocturna lo alimenta con el modelo barato y el recall lo lee.
+  const entityGraph = new EntityGraphStore(memoryDb);
   const goalsDb = openSqlite(join(paths.state, 'goals.db'), { wal: true });
   const sessions = new SessionStore({ db: memoryDb });
   const instincts = new InstinctStore({ db: memoryDb });
@@ -3524,6 +3529,7 @@ async function serveCommand(control?: ControlStartup): Promise<number> {
           // Recall transversal al dueño (P1-13): solo en su DM, sus otros
           // chats; la herramienta filtra, marca y topa (máx. 3).
           ownerRead: () => (isOwnerDm(inboundFor(thread), vigilanteOwnerId) ? memory.scopes() : []),
+          entityGraph,
         },
       ),
       createDocsTool(docMemory, scope, {
@@ -7270,12 +7276,16 @@ async function serveCommand(control?: ControlStartup): Promise<number> {
       return;
     }
     try {
+      // Grafo de entidades: solo con ruta gratuita clara (0 €); sin ella la
+      // pasada consolida como siempre y el grafo espera.
+      const entityExtractor = createEntityExtractorFromConfig(config);
       const report = await runConsolidation({
         store: memory,
         snapshot,
         backupDir: join(paths.state, 'memory-consolidation'),
         embedder: semanticRecall,
         reviewQueuePath: join(paths.state, 'contradicciones.json'),
+        entities: entityExtractor ? { graph: entityGraph, extract: entityExtractor } : undefined,
       });
       // Los diarios viejos pasan al archivo del mes (sin perder líneas), el índice se rehace
       // y se curan skills/instintos en la misma pasada diaria.

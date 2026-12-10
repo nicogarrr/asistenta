@@ -35,6 +35,8 @@ import { basename, join } from 'node:path';
 import { wallClock } from '../datecontext.js';
 import { log } from '../log.js';
 import type { MemoryEntry, MemoryStore } from '../memory.js';
+import type { EntityExtractor } from './entity-extract.js';
+import type { EntityGraphStore } from './entity-graph.js';
 import * as review from './review.js';
 import type { Embedder } from './semantic.js';
 import { cosine } from './semantic.js';
@@ -470,6 +472,54 @@ export interface ConsolidationReport {
   reclasificados?: number;
   /** Contradicciones nuevas enviadas a la cola de revision. */
   contradictionsQueued?: number;
+  /** Enlaces entidad-hecho escritos en el grafo (si se paso `entities`). */
+  entitiesLinked?: number;
+}
+
+export interface EntityLinkingOpts {
+  graph: EntityGraphStore;
+  extract: EntityExtractor;
+  /** Hechos como mucho por pasada (coste del modelo barato acotado). */
+  maxFacts?: number;
+}
+
+/**
+ * Grafo de entidades: persona/proyecto/fecha de los hechos que la pasada
+ * dejo escritos en los scopes tocados. El perfil queda fuera a proposito:
+ * habla del propio usuario y el extractor lo descartaria. El grafo es un
+ * extra sobre la consolidacion: se enlaza lo mas reciente primero y cualquier
+ * fallo del extractor ya viene acotado (lote vacio), nunca rompe la pasada.
+ */
+export async function linkEntitiesInScopes(
+  store: MemoryStore,
+  scopes: readonly string[],
+  opts: EntityLinkingOpts,
+  nowMs: number,
+): Promise<number> {
+  const maxFacts = Math.max(1, Math.floor(opts.maxFacts ?? 150));
+  const facts: Array<{ scope: string; id: string; text: string }> = [];
+  for (const scope of scopes) {
+    for (const entry of store.allIn([scope])) {
+      if (entry.supersededBy !== null) continue;
+      facts.push({ scope, id: entry.id, text: entry.text });
+    }
+  }
+  // Lo nuevo primero: con tope, el grafo cubre lo que mas se consulta.
+  const batch = facts.slice(-maxFacts);
+  if (batch.length === 0) return 0;
+  const extracted = await opts.extract(batch.map((f) => f.text));
+  let linked = 0;
+  for (let i = 0; i < batch.length; i++) {
+    const fact = batch[i];
+    if (!fact) continue;
+    for (const ent of extracted[i] ?? []) {
+      const entityId = opts.graph.upsert(ent.kind, ent.name, nowMs);
+      if (entityId == null) continue;
+      opts.graph.link(entityId, 'fact', `${fact.scope}:${fact.id}`, nowMs);
+      linked++;
+    }
+  }
+  return linked;
 }
 
 interface PendingContradiction {
@@ -553,6 +603,8 @@ export async function runConsolidation(opts: {
   now?: Date;
   /** Ruta opcional de la cola de contradicciones para revision manual. */
   reviewQueuePath?: string;
+  /** Grafo de entidades (extractor con LLM barato). Sin el, la pasada no lo toca. */
+  entities?: EntityLinkingOpts;
 }): Promise<ConsolidationReport> {
   const now = opts.now ?? new Date();
   const dest = join(opts.backupDir, dayStamp(now));
@@ -646,6 +698,21 @@ export async function runConsolidation(opts: {
 
   if (reviewQueuePath) {
     report.contradictionsQueued = queueContradictions(reviewQueuePath, pendingContradictions);
+  }
+
+  // Grafo de entidades sobre los scopes que la pasada escribio. Un fallo aqui
+  // no puede ensuciar una consolidacion que ya termino bien: se anota y listo.
+  if (opts.entities) {
+    try {
+      report.entitiesLinked = await linkEntitiesInScopes(
+        opts.store,
+        report.scopes.map((r) => r.scope),
+        opts.entities,
+        now.getTime(),
+      );
+    } catch (err) {
+      log.warn('entity graph linking failed', { err: String(err) });
+    }
   }
 
   log.info('memory consolidation done', {
