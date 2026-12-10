@@ -26,6 +26,7 @@ import {
   openSync,
   readFileSync,
   rmSync,
+  statSync,
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -74,9 +75,13 @@ function entryArgs() {
 
 const dormir = (ms) => new Promise((r) => setTimeout(r, ms));
 
-function leeJsonl(file) {
+function leeJsonl(file, desdeByte = 0) {
   if (!existsSync(file)) return [];
-  return readFileSync(file, 'utf8')
+  // desdeByte es un offset en BYTES (statSync.size): cortar el buffer y decodificar
+  // después; cortar el string UTF-8 descuadra en cuanto hay un acento.
+  return readFileSync(file)
+    .subarray(desdeByte)
+    .toString('utf8')
     .split('\n')
     .filter((l) => l.trim())
     .map((l) => {
@@ -165,6 +170,13 @@ export async function startQaDaemon(opts = {}) {
   const inbox = join(stateDir, 'qa', 'inbox.jsonl');
   const outbox = join(stateDir, 'qa', 'outbox.jsonl');
   const daemonLogPath = join(workDir, 'daemon.log');
+  // Con workDir reutilizado (p. ej. recuerdo-tras-reinicio) el log y los buzones ya
+  // traen contenido del arranque anterior. La espera de arranque y el outbox solo
+  // miran lo escrito DESPUÉS de este spawn; si no, el harness resuelve al instante
+  // con el "daemon ready" viejo y el say() llega antes de que el canal QA fije su
+  // offset del inbox: el mensaje se salta y el caso muere por timeout.
+  const logBase = existsSync(daemonLogPath) ? statSync(daemonLogPath).size : 0;
+  const outboxBase = existsSync(outbox) ? statSync(outbox).size : 0;
 
   const logTail = () => {
     try {
@@ -174,14 +186,21 @@ export async function startQaDaemon(opts = {}) {
     }
   };
 
+  const bootListo = () => {
+    try {
+      return readFileSync(daemonLogPath).subarray(logBase).toString('utf8').includes('daemon ready');
+    } catch {
+      return false;
+    }
+  };
   const t0 = Date.now();
-  while (!existsSync(inbox)) {
+  while (!bootListo()) {
     if (daemon.exitCode !== null) {
       throw new Error(`el daemon murió al arrancar (exit ${daemon.exitCode}):\n${logTail()}`);
     }
     if (Date.now() - t0 > (opts.bootTimeoutMs ?? 60_000)) {
       throw new Error(
-        `el daemon no creó el inbox en ${opts.bootTimeoutMs ?? 60_000} ms:\n${logTail()}`,
+        `el daemon no llegó a daemon ready en ${opts.bootTimeoutMs ?? 60_000} ms:\n${logTail()}`,
       );
     }
     await dormir(250);
@@ -198,7 +217,7 @@ export async function startQaDaemon(opts = {}) {
     },
     /** Registros del outbox hasta ahora (parseados). */
     outbox() {
-      return leeJsonl(outbox);
+      return leeJsonl(outbox, outboxBase);
     },
     /** Espera un registro del outbox que cumpla el predicado o lanza con contexto. */
     async waitOutbox(pred, timeoutMs = 60_000, que = 'un registro del outbox') {

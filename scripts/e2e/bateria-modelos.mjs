@@ -568,6 +568,8 @@ export const cases = [
       // lleva como marca y el caso lo sustituye leyendo goals.db (el fakellm relee
       // el fichero del guion en CADA petición).
       const guion = [
+        // gestion y browser son tools diferidas: hay que cargarlas antes de usarlas.
+        { tool: 'cargar_herramienta', args: { nombre: 'gestion' } },
         {
           tool: 'gestion',
           args: {
