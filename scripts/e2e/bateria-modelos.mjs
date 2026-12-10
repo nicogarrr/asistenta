@@ -72,7 +72,12 @@ async function conDaemonModelo(script, fn, opts = {}) {
   await qa.stop();
 }
 
-const rutinaCon = (qa, texto) => qa.dbRoutines().some((r) => JSON.stringify(r).includes(texto));
+// El modelo guarda las rutinas con su propia capitalización («Regar las plantas»)
+// y la comprobación busca el texto del caso en minúsculas: el includes sensible
+// a mayúsculas hacía fallar los casos con modelo real (5/5 rojos midiendo N=5
+// con DeepSeek). La comparación es insensible a mayúsculas.
+export const rutinaCon = (qa, texto) =>
+  qa.dbRoutines().some((r) => JSON.stringify(r).toLowerCase().includes(texto.toLowerCase()));
 
 /** Web falsa solo-loopback con una lista de vinos marcada. Devuelve url + cierre. */
 async function startWebVinos() {
