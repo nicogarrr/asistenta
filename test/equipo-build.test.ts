@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  buildEquipoPrompts,
   EQUIPO_DEFAULT_LIMITS,
   type EquipoRunner,
   parsePlan,
@@ -143,6 +144,17 @@ describe('runEquipoBuild', () => {
     expect(llamadas).toHaveLength(0);
     expect(r.error).toContain('vacío');
     expect(r.propuestas).toHaveLength(0);
+  });
+
+  it('las pistas llegan a explorer, planner e implementer, no solo al explorer', () => {
+    const prompts = buildEquipoPrompts('migrar a ESM', 'usa vitest, no toques cli.ts');
+    for (const prompt of [
+      prompts.explorer,
+      prompts.planner('hechos'),
+      prompts.implementer('paso', 1, 1, 'contexto'),
+    ]) {
+      expect(prompt).toContain('usa vitest, no toques cli.ts');
+    }
   });
 
   it('corre explorer -> planner -> implementer por paso, en orden', async () => {
