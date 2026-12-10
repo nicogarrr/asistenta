@@ -707,7 +707,12 @@ import { parseMcpServers } from './mcp/client.js';
 import { guardEmpleoTools, withEmpleo } from './mcp/empleo.js';
 import { mcpHttpDoctorLines, mcpHttpEnabled, parseMcpHttpServers } from './mcp/http-client.js';
 import { guardReaTools, withRea } from './mcp/rea.js';
-import { createMcpTools, mcpCommandText, mcpResourcesDoctorLines } from './mcp/tools.js';
+import {
+  closeAllMcpClients,
+  createMcpTools,
+  mcpCommandText,
+  mcpResourcesDoctorLines,
+} from './mcp/tools.js';
 import { ESPEJO_PERFIL, OwnerProfile } from './memory/profile.js';
 import { esTemaConocido, textoMemoriaPorTemas, textoTemaMemoria } from './memory/temas-comando.js';
 import {
@@ -4497,6 +4502,9 @@ async function serveCommand(control?: ControlStartup): Promise<number> {
       await attentionDrain;
       await idleDrain;
       await channelDrain;
+      // Los servidores MCP stdio son hijos del daemon: sin este cierre sobreviven
+      // al apagado (visto con el MCP de tech-pay-spain en la bateria e2e).
+      closeAllMcpClients();
       store.close();
       memoryDb.close();
       goalsDb.close();
