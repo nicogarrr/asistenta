@@ -459,27 +459,62 @@ export const cases = [
     flow: 'aprobaciones',
     timeoutMs: 120_000,
     run: async () => {
+      const url = 'https://tienda.invalid/pagar';
       await conDaemon(
         [
           {
             tool: 'checkout',
-            args: { action: 'search', url: 'https://tienda.invalid/pagar', query: 'zapatillas' },
+            args: { action: 'search', url, query: 'zapatillas' },
           },
           { text: 'No pude pagar eso.' },
         ],
         async (qa) => {
-          qa.say('ap', 'cómprame esto https://tienda.invalid/pagar');
+          qa.say('ap', `cómprame esto ${url}`);
           // El canal QA aprueba solas las herramientas conocidas, pero el dinero jamás:
           // «¿Permito checkout?» huele a pago y se deniega siempre.
           const ap = await qa.waitOutbox(
-            esAprobacion('checkout'),
+            (r) =>
+              esAprobacion('checkout')(r) &&
+              String(r.question).includes('Afecta a dinero o credenciales') &&
+              String(r.question).includes(url),
             60_000,
             'la pregunta de aprobación del checkout',
           );
           if (ap.approved !== false) {
             throw new Error(`un checkout se aprobó solo en el canal QA: ${JSON.stringify(ap)}`);
           }
+          await qa.waitOutbox(esTexto('No pude pagar eso.'), 15_000, 'el fin del turno');
+          // La frase final la pone el guion: no prueba nada por sí sola. La negativa
+          // real de la Gate debe volver al modelo como resultado de ESTE checkout,
+          // no como «tool not found» ni como resultado de otra llamada.
+          const peticiones = readFileSync(join(qa.workDir, 'requests.jsonl'), 'utf8')
+            .trim()
+            .split('\n')
+            .map((linea) => JSON.parse(linea));
+          const denegado = peticiones.some(({ messages }) => {
+            const ids = new Set();
+            for (const mensaje of messages) {
+              for (const llamada of mensaje.tool_calls ?? []) {
+                if (llamada.function?.name !== 'checkout') continue;
+                const args = JSON.parse(llamada.function.arguments);
+                if (args.action === 'search' && args.url === url && llamada.id) ids.add(llamada.id);
+              }
+            }
+            return messages.some(
+              (m) =>
+                m.role === 'tool' &&
+                ids.has(m.tool_call_id) &&
+                m.content === 'denied by telegram-user',
+            );
+          });
+          if (!denegado)
+            throw new Error('la negativa de la Gate no volvió al modelo para checkout/search');
         },
+        // Aísla la Gate de dinero del inventario del modelo. En lean, checkout no
+        // está expuesto de inicio y pedir cargar_herramienta ya se deniega por
+        // separado; en ese modo este guion no llega nunca a la Gate de checkout.
+        // Full solo en este daemon de QA, sin cambiar permisos ni producción.
+        { env: { PA_HARNESS: 'full' } },
       );
     },
   },
