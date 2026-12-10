@@ -441,6 +441,9 @@ describe('gestion tool', () => {
     expect(st.length).toBeLessThanOrEqual(MAX_GESTION_CHARS);
     // Lo plegado se confiesa en el propio mensaje: nunca un plan cortado en silencio.
     expect(st).toContain('para que quepa en un mensaje');
+    // La confesión nombra las DOS piezas caídas: el mutante que confiesa solo
+    // las notas de paso sin los avances muere aquí (reserva del auditor).
+    expect(st).toContain('notas de paso y avances omitidos');
     // Y los pasos pendientes siguen visibles con su numeración real.
     expect(st).toContain('12. [ ] [solo lectura] Paso 12');
   });
@@ -472,6 +475,38 @@ describe('gestion tool', () => {
     expect(st).toContain('avances omitidos para que quepa en un mensaje');
     // Las notas de paso sí sobreviven en modo 1: solo han caído los avances.
     expect(st).toContain('nota 1');
+  });
+
+  it('estado nunca pliega pasos: el presupuesto de preparar garantiza que el modo 2 cabe', async () => {
+    // Invariante: preparar rechaza cualquier propuesta > MAX_GESTION_CHARS y
+    // el modo 2 (plan sin notas ni avances) es estrictamente más corto que la
+    // propuesta aprobada (mismo encabezado y plan, sin el cierre fijo de la
+    // propuesta). Este test barre TODOS los tamaños de plan que preparar
+    // admite y exige que el estado quepa con cada paso íntegro: si alguien
+    // inflara el encabezado o recortara pasos, saltaría aquí.
+    for (let n = 1; n <= 20; n++) {
+      const { gestor, run, text } = setup();
+      const steps = Array.from({ length: n }, (_, i) => ({
+        texto: `Paso ${i + 1} ${'x'.repeat(190)}`,
+        efecto: 'lee',
+      }));
+      const made = await run({
+        action: 'preparar',
+        titulo: 't'.repeat(120),
+        encargo: 'e'.repeat(1000),
+        pasos: steps,
+      });
+      if (made.isError) continue; // este tamaño ya no cabe ni en la propuesta
+      const id = gestor.list(SCOPE)[0]?.id ?? '';
+      await run({ action: 'ejecutar', id });
+      for (let i = 1; i <= n; i++) {
+        await run({ action: 'paso', id, paso: i, nota: `nota ${i} ${'y'.repeat(190)}` });
+      }
+      const st = text(await run({ action: 'estado', id }));
+      expect(st.length).toBeLessThanOrEqual(MAX_GESTION_CHARS);
+      // Cada paso visible e íntegro, con su numeración real.
+      expect(st).toContain(`Paso ${n} ${'x'.repeat(190)}`);
+    }
   });
 
   it('listar hides finished gestiones and estado renders plan and ledger', async () => {
