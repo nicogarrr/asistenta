@@ -374,6 +374,35 @@ describe('MCP por HTTP: reintentos ante fallos transitorios', () => {
     client.close();
   });
 
+  it('tools/call con 500 NO se reintenta: el efecto se aplica una vez y el resultado es desconocido', async () => {
+    // El caso de la auditoría: el servidor aplica el efecto y responde 500
+    // antes de confirmar. Reintentar con otro id lo aplicaría dos veces.
+    const seen: Array<{ method: string; headers: IncomingMessage['headers'] }> = [];
+    const inner = mcpHandler(seen);
+    let efectos = 0;
+    const url = await fakeServer((body, req, res) => {
+      if (body.method === 'tools/call') {
+        efectos++;
+        seen.push({ method: 'tools/call', headers: req.headers });
+        res.writeHead(500);
+        res.end();
+        return;
+      }
+      inner(body, req, res);
+    });
+    const client = new McpHttpClient(
+      { name: 'efectos', url, retryDelaysMs: [1, 1] },
+      async () => undefined,
+    );
+    await client.start();
+    await expect(client.callTool('eco', { texto: 'una' })).rejects.toThrow(
+      /resultado es desconocido/,
+    );
+    expect(efectos).toBe(1);
+    expect(seen.filter((s) => s.method === 'tools/call')).toHaveLength(1);
+    client.close();
+  });
+
   it('respeta retries 0..5 en la config y descarta valores fuera de rango o no enteros', () => {
     const raw = JSON.stringify([
       { name: 'a', url: 'https://a.ejemplo.com/mcp', retries: 0 },

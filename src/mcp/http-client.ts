@@ -63,6 +63,24 @@ export type SecretGetter = (key: string) => Promise<string | null | undefined>;
 export class TransientMcpHttpError extends Error {}
 
 const NAME_PATTERN = /^[a-zA-Z0-9_-]+$/;
+
+/**
+ * Métodos sin efectos: los únicos que se reintentan automáticamente ante un
+ * fallo transitorio. tools/call NUNCA entra: un 500 o una desconexión tras
+ * aplicar el efecto haría repetir la llamada con otro id JSON-RPC y el efecto
+ * quedaría aplicado DOS veces (mismo principio que la semántica honesta del
+ * timeout de herramientas: el resultado es desconocido, no se reintenta a
+ * ciegas).
+ */
+const SAFE_RETRY_METHODS: ReadonlySet<string> = new Set([
+  'initialize',
+  'tools/list',
+  'resources/list',
+  'resources/templates/list',
+  'resources/read',
+  'prompts/list',
+  'prompts/get',
+]);
 const DEFAULT_TIMEOUT_MS = 30_000;
 const MAX_RESPONSE_BYTES = 4 * 1024 * 1024;
 const PROTOCOL_VERSION = '2025-03-26';
@@ -382,12 +400,25 @@ export class McpHttpClient {
   async #request(method: string, params: unknown): Promise<unknown> {
     const delays = this.#config.retryDelaysMs ?? [400, 1200];
     const retries = Math.max(0, Math.min(5, Math.floor(this.#config.retries ?? 2)));
+    const reintentable = SAFE_RETRY_METHODS.has(method);
     for (let intento = 0; ; intento++) {
       try {
         return await this.#requestOnce(method, params);
       } catch (error) {
-        if (!(error instanceof TransientMcpHttpError) || intento >= retries || this.#closed)
+        if (!(error instanceof TransientMcpHttpError) || this.#closed) throw error;
+        if (!reintentable || intento >= retries) {
+          // tools/call con fallo transitorio: la llamada PUDO llegar al servidor
+          // y aplicar su efecto. Como en el timeout de herramientas, lo honesto
+          // es decir que el resultado es desconocido y no reintentar a ciegas.
+          if (method === 'tools/call') {
+            const tool =
+              isRecord(params) && typeof params.name === 'string' ? ` «${params.name}»` : '';
+            throw new Error(
+              `Fallo transitorio en tools/call${tool} del servidor MCP "${this.#config.name}": ${error.message} El resultado es desconocido: la llamada pudo ejecutarse; repite solo si hacerlo es seguro.`,
+            );
+          }
           throw error;
+        }
         log.warn('MCP HTTP: fallo transitorio, reintento con espera', {
           server: this.#config.name,
           method,
