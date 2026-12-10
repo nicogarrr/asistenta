@@ -26,6 +26,7 @@ import {
   openSync,
   readFileSync,
   rmSync,
+  statSync,
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -74,9 +75,13 @@ function entryArgs() {
 
 const dormir = (ms) => new Promise((r) => setTimeout(r, ms));
 
-function leeJsonl(file) {
+function leeJsonl(file, desdeByte = 0) {
   if (!existsSync(file)) return [];
-  return readFileSync(file, 'utf8')
+  // desdeByte es un offset en BYTES (statSync.size): cortar el buffer y decodificar
+  // después; cortar el string UTF-8 descuadra en cuanto hay un acento.
+  return readFileSync(file)
+    .subarray(desdeByte)
+    .toString('utf8')
     .split('\n')
     .filter((l) => l.trim())
     .map((l) => {
@@ -91,9 +96,16 @@ function leeJsonl(file) {
 /**
  * Arranca daemon + fakellm. Devuelve el manejador del caso:
  * { workDir, stateDir, say, waitOutbox, outbox, dbRoutines, stop }.
+ *
+ * Con `opts.modeloReal` NO hay fakellm ni guion: el daemon habla con un modelo de
+ * verdad (PA_BASE_URL/PA_MODEL llegan por opts.env; la clave por el entorno, p. ej.
+ * OPENCODE_GO_API_KEY). Es la vía de la batería agente-independiente (N2): el caso
+ * guioniza el entorno y afirma resultados, nunca la conversación. En ese modo el
+ * daemon tarda lo que tarde el modelo: sube los timeouts de arranque y de outbox.
  */
 export async function startQaDaemon(opts = {}) {
   registraHooks();
+  const real = opts.modeloReal === true;
   const workDir = opts.workDir ?? mkdtempSync(join(tmpdir(), 'pa-e2e-qa-'));
   mkdirSync(workDir, { recursive: true });
   chmodSync(workDir, 0o700);
@@ -108,18 +120,25 @@ export async function startQaDaemon(opts = {}) {
   const requestsLog = join(workDir, 'requests.jsonl');
   const port = 20_000 + Math.floor(Math.random() * 20_000);
 
-  const fakellmLog = openSync(join(workDir, 'fakellm.log'), 'a');
-  const fakellm = spawn(process.execPath, [FAKELLM, String(port), scriptFile, requestsLog], {
-    stdio: ['ignore', 'ignore', fakellmLog],
-  });
-  closeSync(fakellmLog);
-  vivos.add(fakellm);
-  fakellm.on('close', () => vivos.delete(fakellm));
+  let fakellm = null;
+  if (!real) {
+    const fakellmLog = openSync(join(workDir, 'fakellm.log'), 'a');
+    fakellm = spawn(process.execPath, [FAKELLM, String(port), scriptFile, requestsLog], {
+      stdio: ['ignore', 'ignore', fakellmLog],
+    });
+    closeSync(fakellmLog);
+    vivos.add(fakellm);
+    fakellm.on('close', () => vivos.delete(fakellm));
+  }
 
   const daemonLog = openSync(join(workDir, 'daemon.log'), 'a');
   const daemon = spawn(process.execPath, entryArgs(), {
     cwd: REPO,
     stdio: ['ignore', daemonLog, daemonLog],
+    // Grupo de procesos propio (POSIX): el daemon lanza hijos que sobreviven a su
+    // SIGTERM (p. ej. el MCP stdio de vendor/tech-pay-spain) y el stop tiene que
+    // llevarse el grupo entero; si no, el runner declara fuga aunque el caso pasara.
+    detached: process.platform !== 'win32',
     env: {
       ...process.env,
       PA_STATE_DIR: stateDir,
@@ -135,8 +154,8 @@ export async function startQaDaemon(opts = {}) {
       PA_SECRET_PROVIDER_APIKEY: 'fake',
       PA_API_KEY: 'fake',
       PA_PROVIDER_PRESET: 'openrouter',
-      PA_BASE_URL: `http://127.0.0.1:${port}/v1`,
-      PA_MODEL: 'test/model',
+      // Con modelo real el endpoint y el modelo llegan por opts.env; sin él, fakellm.
+      ...(real ? {} : { PA_BASE_URL: `http://127.0.0.1:${port}/v1`, PA_MODEL: 'test/model' }),
       HOME: home,
       // La cache de modelos (whisper del STT) se comparte entre casos de la máquina:
       // una descarga la primera vez y la batería no depende de la red después.
@@ -151,6 +170,13 @@ export async function startQaDaemon(opts = {}) {
   const inbox = join(stateDir, 'qa', 'inbox.jsonl');
   const outbox = join(stateDir, 'qa', 'outbox.jsonl');
   const daemonLogPath = join(workDir, 'daemon.log');
+  // Con workDir reutilizado (p. ej. recuerdo-tras-reinicio) el log y los buzones ya
+  // traen contenido del arranque anterior. La espera de arranque y el outbox solo
+  // miran lo escrito DESPUÉS de este spawn; si no, el harness resuelve al instante
+  // con el "daemon ready" viejo y el say() llega antes de que el canal QA fije su
+  // offset del inbox: el mensaje se salta y el caso muere por timeout.
+  const logBase = existsSync(daemonLogPath) ? statSync(daemonLogPath).size : 0;
+  const outboxBase = existsSync(outbox) ? statSync(outbox).size : 0;
 
   const logTail = () => {
     try {
@@ -160,14 +186,21 @@ export async function startQaDaemon(opts = {}) {
     }
   };
 
+  const bootListo = () => {
+    try {
+      return readFileSync(daemonLogPath).subarray(logBase).toString('utf8').includes('daemon ready');
+    } catch {
+      return false;
+    }
+  };
   const t0 = Date.now();
-  while (!existsSync(inbox)) {
+  while (!bootListo()) {
     if (daemon.exitCode !== null) {
       throw new Error(`el daemon murió al arrancar (exit ${daemon.exitCode}):\n${logTail()}`);
     }
     if (Date.now() - t0 > (opts.bootTimeoutMs ?? 60_000)) {
       throw new Error(
-        `el daemon no creó el inbox en ${opts.bootTimeoutMs ?? 60_000} ms:\n${logTail()}`,
+        `el daemon no llegó a daemon ready en ${opts.bootTimeoutMs ?? 60_000} ms:\n${logTail()}`,
       );
     }
     await dormir(250);
@@ -184,7 +217,7 @@ export async function startQaDaemon(opts = {}) {
     },
     /** Registros del outbox hasta ahora (parseados). */
     outbox() {
-      return leeJsonl(outbox);
+      return leeJsonl(outbox, outboxBase);
     },
     /** Espera un registro del outbox que cumpla el predicado o lanza con contexto. */
     async waitOutbox(pred, timeoutMs = 60_000, que = 'un registro del outbox') {
@@ -229,17 +262,34 @@ export async function startQaDaemon(opts = {}) {
     async stop({ remove = true } = {}) {
       if (parado) return;
       parado = true;
-      for (const p of [daemon, fakellm]) {
-        if (p.exitCode === null) p.kill('SIGTERM');
-      }
+      // Al daemon se le manda la señal al GRUPO (lleva detached propio): mueren él y
+      // sus hijos (MCP stdio y demás). En Windows taskkill /T /F es la forma directa.
+      const mataDaemon = (signal) => {
+        if (daemon.exitCode !== null) return;
+        if (process.platform === 'win32') {
+          spawn('taskkill', ['/pid', String(daemon.pid), '/T', '/F'], { stdio: 'ignore' });
+          return;
+        }
+        try {
+          process.kill(-daemon.pid, signal);
+        } catch {
+          try {
+            daemon.kill(signal);
+          } catch {
+            // ya estaba muerto
+          }
+        }
+      };
+      mataDaemon('SIGTERM');
+      if (fakellm && fakellm.exitCode === null) fakellm.kill('SIGTERM');
       const t2 = Date.now();
       while (Date.now() - t2 < 5_000) {
-        if (daemon.exitCode !== null && fakellm.exitCode !== null) break;
+        const todosMuertos = [daemon, fakellm].filter(Boolean).every((p) => p.exitCode !== null);
+        if (todosMuertos) break;
         await dormir(100);
       }
-      for (const p of [daemon, fakellm]) {
-        if (p.exitCode === null) p.kill('SIGKILL');
-      }
+      mataDaemon('SIGKILL');
+      if (fakellm && fakellm.exitCode === null) fakellm.kill('SIGKILL');
       if (remove) rmSync(workDir, { recursive: true, force: true });
     },
   };
