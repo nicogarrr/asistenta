@@ -130,6 +130,10 @@ export async function startQaDaemon(opts = {}) {
   const daemon = spawn(process.execPath, entryArgs(), {
     cwd: REPO,
     stdio: ['ignore', daemonLog, daemonLog],
+    // Grupo de procesos propio (POSIX): el daemon lanza hijos que sobreviven a su
+    // SIGTERM (p. ej. el MCP stdio de vendor/tech-pay-spain) y el stop tiene que
+    // llevarse el grupo entero; si no, el runner declara fuga aunque el caso pasara.
+    detached: process.platform !== 'win32',
     env: {
       ...process.env,
       PA_STATE_DIR: stateDir,
@@ -239,18 +243,34 @@ export async function startQaDaemon(opts = {}) {
     async stop({ remove = true } = {}) {
       if (parado) return;
       parado = true;
-      for (const p of [daemon, fakellm].filter(Boolean)) {
-        if (p.exitCode === null) p.kill('SIGTERM');
-      }
+      // Al daemon se le manda la señal al GRUPO (lleva detached propio): mueren él y
+      // sus hijos (MCP stdio y demás). En Windows taskkill /T /F es la forma directa.
+      const mataDaemon = (signal) => {
+        if (daemon.exitCode !== null) return;
+        if (process.platform === 'win32') {
+          spawn('taskkill', ['/pid', String(daemon.pid), '/T', '/F'], { stdio: 'ignore' });
+          return;
+        }
+        try {
+          process.kill(-daemon.pid, signal);
+        } catch {
+          try {
+            daemon.kill(signal);
+          } catch {
+            // ya estaba muerto
+          }
+        }
+      };
+      mataDaemon('SIGTERM');
+      if (fakellm && fakellm.exitCode === null) fakellm.kill('SIGTERM');
       const t2 = Date.now();
       while (Date.now() - t2 < 5_000) {
         const todosMuertos = [daemon, fakellm].filter(Boolean).every((p) => p.exitCode !== null);
         if (todosMuertos) break;
         await dormir(100);
       }
-      for (const p of [daemon, fakellm].filter(Boolean)) {
-        if (p.exitCode === null) p.kill('SIGKILL');
-      }
+      mataDaemon('SIGKILL');
+      if (fakellm && fakellm.exitCode === null) fakellm.kill('SIGKILL');
       if (remove) rmSync(workDir, { recursive: true, force: true });
     },
   };
