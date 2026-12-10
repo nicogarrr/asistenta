@@ -418,6 +418,22 @@ describe('tool equipo', () => {
   });
 });
 
+describe('métricas en builds que fallan', () => {
+  it('un fallo del planner devuelve y enseña los tiempos medidos hasta el fallo', async () => {
+    const { runner } = fakeRunner({
+      explorer: EXPLORER_OK,
+      planner: { text: '', error: 'timeout' },
+    });
+    const r = await runEquipoBuild('x', undefined, runner);
+    expect(r.error).toBe('timeout');
+    expect(r.metricas?.map((m) => m.fase)).toEqual(['explorer', 'planner']);
+    const text = equipoResultText(r);
+    expect(text).toContain('Tiempos medidos hasta el fallo');
+    expect(text).toContain('explorer');
+    expect(text).toContain('planner');
+  });
+});
+
 describe('equipoResultText', () => {
   it('nunca presenta las propuestas como aplicadas', async () => {
     const { runner } = fakeRunner({

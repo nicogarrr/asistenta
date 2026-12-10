@@ -79,6 +79,13 @@ export function equipoResultText(result: EquipoBuildResult): string {
     out.push(`El equipo de build no terminó: ${result.error}`);
     if (result.exploracion !== '')
       out.push('', 'Lo que exploró antes de fallar:', result.exploracion);
+    if (result.metricas && result.metricas.length > 0) {
+      const totalMs = result.metricas.reduce((a, m) => a + m.ms, 0);
+      out.push(
+        '',
+        `Tiempos medidos hasta el fallo (total ${fmtDur(totalMs)}): ${result.metricas.map((m) => `${m.fase} ${fmtDur(m.ms)}`).join(' · ')}.`,
+      );
+    }
     out.push('', 'No se aplicó nada. Puedes reintentar o hacerlo tú paso a paso.');
     return out.join('\n');
   }
