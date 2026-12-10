@@ -28,7 +28,7 @@ async function arrancaFakellm(dir: string): Promise<{ port: number; scriptFile: 
   // Espera al listen: fakellm anuncia el puerto por stderr.
   await new Promise<void>((resolve, reject) => {
     const t = setTimeout(() => reject(new Error('fakellm no arrancó en 10 s')), 10_000);
-    hijo!.stderr!.on('data', () => {
+    hijo?.stderr?.on('data', () => {
       clearTimeout(t);
       resolve();
     });
