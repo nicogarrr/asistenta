@@ -181,6 +181,19 @@ describe('runEquipoBuild', () => {
     expect(equipoResultText(r)).toContain('sin revisar');
   });
 
+  it('un fallo de la revisión se anota como reviewer, no como planner', async () => {
+    const { runner } = fakeRunner({
+      explorer: EXPLORER_OK,
+      planner: PLANNER_OK,
+      implementer: IMPLEMENTER_OK,
+      'planner:revision': { text: '', error: 'timeout' },
+    });
+    const r = await runEquipoBuild('x', undefined, runner);
+    expect(r.revision).toBeUndefined();
+    expect(r.fallos.map((f) => f.fase)).toEqual(['reviewer']);
+    expect(equipoResultText(r)).toContain('reviewer: timeout');
+  });
+
   it('corre explorer -> planner -> implementer por paso, en orden', async () => {
     const { runner, llamadas } = fakeRunner({
       explorer: EXPLORER_OK,

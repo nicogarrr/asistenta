@@ -620,7 +620,7 @@ export async function runEquipoBuild(
     });
     if (rev.error !== undefined || rev.text.trim() === '') {
       fallos.push({
-        fase: 'planner',
+        fase: 'reviewer',
         error: rev.error ?? 'La revision no devolvio nada; las propuestas quedan sin revisar.',
       });
     } else if (/^\s*ok\b/i.test(rev.text.trim())) {
