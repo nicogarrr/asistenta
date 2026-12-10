@@ -18,6 +18,7 @@ import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import type { SendRequest, SendResult } from '../mail/types.js';
 import { sliceSafe } from '../text.js';
+import { stripMarks } from './formatters.js';
 import type { ChannelAdapter, ChannelHandlers, Inbound, Outbound } from './types.js';
 
 export const EMAIL_CHANNEL = 'correo';
@@ -391,9 +392,8 @@ export class EmailChannel implements ChannelAdapter {
         ? [...this.#threads.values()].find((m) => m.messageId === outbound.replyToMessageId)
         : undefined);
     if (!to) return null;
-    const text = outbound.buttons?.length
-      ? `${outbound.text}\n\n${EMAIL_APPROVAL_NOTE}`
-      : outbound.text;
+    const body = outbound.format === 'marks' ? stripMarks(outbound.text) : outbound.text;
+    const text = outbound.buttons?.length ? `${body}\n\n${EMAIL_APPROVAL_NOTE}` : body;
     const r = await this.#deps.send(replyRequest(to, text));
     return r.ok ? (r.id ?? null) : null;
   }

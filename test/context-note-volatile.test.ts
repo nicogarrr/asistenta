@@ -6,11 +6,11 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { buildContextNote, splitContextNote } from '../src/daemon/context-note.js';
 import { otherThreadsNote, type ThreadSummary } from '../src/daemon/other-threads.js';
 import { Store } from '../src/db.js';
-import { MemoryStore } from '../src/memory.js';
 import { notaEpisodiosRecientes, registrarEpisodio } from '../src/memory/carpeta.js';
 import { formatInstinctsNote } from '../src/memory/instincts.js';
 import { LEARN_HINT } from '../src/memory/learned-rules.js';
 import { WorkstreamStore } from '../src/memory/workstreams.js';
+import { MemoryStore } from '../src/memory.js';
 
 // El prefijo estable (messages[0]) solo cachea si NADA volátil se cuela en él.
 // Estos tests fijan los dos escapes que rompían la caché cada turno: el bloque
@@ -77,7 +77,7 @@ describe('splitContextNote: bloques volátiles por turno', () => {
 describe('splitContextNote: más bloques volátiles por turno', () => {
   const SCOPE = 'vol:test#main';
 
-  it('mueve SOLO el índice <workstreams> y deja <anticipation> (constante) estable', () => {
+  it('mueve <workstreams> y <anticipation> a la mitad volátil para no mutar messages[0]', () => {
     const dir = tmp();
     const store = new Store(join(dir, 'db.sqlite'));
     const memory = new MemoryStore(join(dir, 'memory'));
@@ -99,9 +99,10 @@ describe('splitContextNote: más bloques volátiles por turno', () => {
       expect(stable).not.toContain('objetivo con detalle');
       expect(dynamic).toContain('<workstreams>');
       expect(dynamic).toContain('plan de la mudanza');
-      // Las reglas de anticipación no cambian entre turnos: siguen cacheables.
-      expect(stable).toContain('<anticipation>');
-      expect(dynamic).not.toContain('<anticipation>');
+      // <anticipation> solo aparece cuando hay frentes abiertos: moverlo a dynamic
+      // evita mutar messages[0] al abrir o cerrar frentes.
+      expect(stable).not.toContain('<anticipation>');
+      expect(dynamic).toContain('<anticipation>');
     } finally {
       wsDb.close();
       store.close();

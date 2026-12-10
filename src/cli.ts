@@ -462,27 +462,6 @@ import {
   writePausa,
 } from './pausa-pc.js';
 import { Gate, runPermisosCommand } from './permissions.js';
-import { PRECIOS_SOLO_DUENO, preciosAccion } from './precios/comando.js';
-import { fuentesDesde } from './precios/fuentes.js';
-import { PlanPrecios } from './precios/planificador.js';
-import {
-  configPrecios,
-  conRespaldo,
-  leerFichaNavegador,
-  leerFuenteHttp,
-  leerHistorialNavegador,
-  leerHttp,
-  leerListadoNavegador,
-  type NavegadorPrecios,
-} from './precios/red.js';
-import { CONFIG_REGLA } from './precios/regla.js';
-import {
-  categoriasDesde,
-  type Respuesta,
-  rapidasDesde,
-  textoEstado,
-  VigilantePrecios,
-} from './precios/vigilante.js';
 import { AskFirstStore, askFirstFromText, runAskFirstCommand } from './preguntar-antes.js';
 import { migrateLocalPresetPin } from './preset-migration.js';
 import { deepResearch, renderReport } from './research/deep-research.js';
@@ -889,7 +868,11 @@ import { createWindowsTool, listWindows } from './tools/windows.js';
 import { startTvButtonListener, type TvButtonListener } from './tv/button-listener.js';
 import { tvFastPathIntent } from './tv/fast-path.js';
 import { tvRequest } from './tv/lgtv.js';
-import { describeTvIntent, tvIntentNotice } from './tv/natural.js';
+import {
+  describeTvIntent,
+  wantsTvScreenshot as naturalWantsTvScreenshot,
+  tvIntentNotice,
+} from './tv/natural.js';
 import { screenTvCapture } from './tv/screen-tv.js';
 import { staleGuardedCaster, staleTvOrderNotice } from './tv/stale-order.js';
 import {
@@ -2025,6 +2008,23 @@ export function wantsScreenshot(text: string): boolean {
       t,
     )
   );
+}
+
+const TV_SCREENSHOT_PC = /\b(?:pc|ordenador|portatil|escritorio|monitor|windows|movil|iphone)\b/;
+const TV_SCREENSHOT_VIDEO =
+  /\b(?:pon|ponme|ponnos|reproduce|reproduceme|mira|ver)\b[^.?]{0,30}\b(?:video|peli|pelicula|serie|documental|capitulo|episodio)\b/;
+
+/**
+ * ¿El mensaje pide la pantalla de la TELE (no la del PC)? Cubre «enséñame la pantalla
+ * de la TV», «captura de la tele» y también «ponme un vídeo»: el vídeo se ve en la
+ * tele y la captura del escritorio no viene a cuento. Exportada para probarla.
+ */
+export function wantsTvScreenshot(text: string): boolean {
+  if (naturalWantsTvScreenshot(text)) return true;
+  const t = foldAccents(text);
+  if (t.length > 120 || /[\r\n]/.test(t)) return false;
+  if (TV_SCREENSHOT_PC.test(t)) return false;
+  return TV_SCREENSHOT_VIDEO.test(t);
 }
 
 /**
@@ -6492,8 +6492,8 @@ async function serveCommand(control?: ControlStartup): Promise<number> {
   };
 
   /**
-   * HTML crudo de una ficha, por el MISMO camino con control SSRF (fetchPage). Solo lo
-   * usa la lectura estructurada de tiendas de la vigilancia de precios; el extractor
+   * HTML crudo de una ficha, por el MISMO camino con control SSRF (fetchPage). Lo usan
+   * las lecturas estructuradas de tiendas (páginas vigiladas y /compara); el extractor
    * con consenso necesita el marcado (JSON-LD/meta), no el texto plano.
    */
   const fetchPageHtml = async (url: string): Promise<string> =>
@@ -7860,124 +7860,6 @@ async function serveCommand(control?: ControlStartup): Promise<number> {
       })().catch(() => null),
     10 * 60 * 1000,
   ).unref();
-  // Vigilante de errores de precio de Amazon.es (src/precios, docs/PRECIOS.md): listados por
-  // HTTP; la ficha, en el Chrome de Asistenta, porque Amazon esconde el precio a quien no es
-  // un navegador real. Encendido salvo PA_PRECIOS=0 o «/precios off»; de noche, más despacio.
-  const preciosConf = configPrecios();
-  const preciosCats = categoriasDesde(preciosConf.categorias);
-  const preciosRapidas = rapidasDesde(preciosConf.rapidas);
-  // Listados y fichas en el Chrome de Asistenta (perfil del dueño: menos captchas, y la ficha
-  // enseña el precio); si falla, petición normal y el Chrome descansa 6 h.
-  const preciosNav: NavegadorPrecios = {
-    execJs: (scope, code) => browserFor(scope).execJs(scope, code),
-  };
-  const conChrome = (
-    leer: (nav: NavegadorPrecios, scope: string) => (url: string) => Promise<Respuesta>,
-  ) =>
-    conRespaldo(async (url) => {
-      const owner = briefingOwner();
-      if (!owner) throw new Error('todavía no sé cuál es el chat del dueño');
-      return leer(preciosNav, `telegram:dm:${owner}#precios`)(url);
-    }, leerHttp());
-  const preciosListado = conChrome(leerListadoNavegador);
-  const preciosFicha = conChrome(leerFichaNavegador);
-  const preciosHistorial = conChrome(leerHistorialNavegador);
-  const vigilantePrecios = new VigilantePrecios({
-    archivo: join(paths.state, 'precios-amazon.json'),
-    categorias: preciosCats.categorias,
-    cfg: { ...CONFIG_REGLA, ratio: preciosConf.ratio, sinMarca: preciosConf.sinMarca },
-    paginas: preciosConf.paginas,
-    rapidas: preciosRapidas,
-    paginasRapido: preciosConf.paginasRapido,
-    tz: localTimeZone(),
-    leerListado: (url) => preciosListado(url),
-    leerFicha: (url) => preciosFicha(url),
-    leerHistorial: (url) => preciosHistorial(url),
-    // Chollos públicos (RSS de Chollometro por defecto) solo como pistas; PA_PRECIOS_FUENTES.
-    fuentes: fuentesDesde(preciosConf.fuentes),
-    leerFuente: leerFuenteHttp(),
-    avisar: async (text, buttons) => {
-      const owner = briefingOwner();
-      if (!owner) throw new Error('no sé cuál es el chat del dueño');
-      await telegram.send({
-        channel: 'telegram',
-        account: telegram.account,
-        chatId: owner,
-        text,
-        ...(buttons?.length ? { buttons } : {}),
-      });
-    },
-  });
-  const preciosEncendido = (): boolean => vigilantePrecios.leer().encendido ?? preciosConf.activo;
-  const preciosEstado = (): string => {
-    const guardado = vigilantePrecios.leer();
-    return textoEstado(guardado, {
-      activo: preciosEncendido(),
-      motivoApagado:
-        guardado.encendido === false ? 'lo apagaste con /precios off' : preciosConf.motivoApagado,
-      categorias: preciosCats.categorias,
-      desconocidas: preciosCats.desconocidas,
-      cadaMin: preciosConf.cadaMin,
-      now: Date.now(),
-      tz: localTimeZone(),
-      ratio: preciosConf.ratio,
-      navegador: preciosFicha.fallo() ?? preciosListado.fallo(),
-      rapidas: preciosRapidas,
-      rapidoMin: preciosConf.rapidoMin,
-    });
-  };
-  const barridoPrecios = async (rapido = false): Promise<void> => {
-    if (!preciosEncendido() || !briefingOwner()) return;
-    const r = await vigilantePrecios.barrer({ rapido });
-    if (r) {
-      log.info('precios: barrido de Amazon.es', {
-        rapido,
-        paginas: r.paginas,
-        vistos: r.vistos,
-        candidatos: r.candidatos,
-        avisos: r.avisos,
-        errores: r.errores.slice(0, 3),
-      });
-    }
-  };
-  // Barrido normal cada PA_PRECIOS_CADA_MIN y rápido de las búsquedas caras (ghd, Dyson,
-  // whisky…) cada ~PA_PRECIOS_RAPIDO_MIN ±25 %: los errores de precio duran poco. También de
-  // noche, al doble de intervalo; el aviso de error de precio sale aunque sea de madrugada.
-  new PlanPrecios({
-    barrer: (rapido) => barridoPrecios(rapido),
-    cadaMin: preciosConf.cadaMin,
-    rapidoMin: preciosRapidas.length ? preciosConf.rapidoMin : 0,
-    silencio: (now) => inQuietHours(now, ownerQuiet(), localTimeZone()),
-    // A las 21:00, una línea «Precios hoy: …» para saber que sigue vivo (PA_PRECIOS_RESUMEN_DIARIO=0 la quita).
-    cadaTick: async () => {
-      const owner = briefingOwner();
-      if (!preciosConf.resumenDiario || !preciosEncendido() || !owner) return;
-      await vigilantePrecios.resumenDiario(async (text) => {
-        await telegram.send({
-          channel: 'telegram',
-          account: telegram.account,
-          chatId: owner,
-          text,
-        });
-      });
-    },
-  }).arrancar();
-  /** /precios [on|off|ahora]: estado del vigilante de errores de precio de Amazon.es. */
-  const cmdPrecios = async (inbound: Inbound, args: string): Promise<void> => {
-    if (!isOwnerDm(inbound, vigilanteOwnerId)) {
-      return void (await say(inbound, PRECIOS_SOLO_DUENO, { quote: true }));
-    }
-    const a = preciosAccion(args);
-    if (a === 'on') vigilantePrecios.encender(true);
-    if (a === 'off') vigilantePrecios.encender(false);
-    if (a === 'ahora') {
-      await say(inbound, '🔎 Barriendo Amazon.es ahora (tarda un par de minutos)…', {
-        quote: true,
-      });
-      await vigilantePrecios.barrer().catch(() => null);
-    }
-    await say(inbound, preciosEstado(), { quote: true });
-  };
   // Avisos de GitHub (CI en rojo en main, PR/issue/comentario nuevos): apagado salvo
   // PA_GITHUB_AVISOS=dueño/repo o «avísame de dueño/repo» en el chat (herramienta github_avisos).
   // Sin modelo; sondeo con ETag y espera larga (github-avisos.ts). Sin repos no arranca.
@@ -10660,11 +10542,19 @@ async function serveCommand(control?: ControlStartup): Promise<number> {
      * to see the machine while the agent is still working on it.
      */
     if (!out && wantsScreenshot(inbound.text)) {
-      void sendScreenShot(inbound, 'Así está el PC ahora mismo.', thread.key).catch(
-        (err: unknown) => {
-          log.warn('auto screenshot failed', { err });
-        },
-      );
+      if (wantsTvScreenshot(inbound.text)) {
+        // «enséñame la pantalla de la tele» (o «ponme un vídeo»): la captura es de la
+        // TELE por SSAP, no del escritorio del PC.
+        void cmdScreenTv(inbound).catch((err: unknown) => {
+          log.warn('auto tv screenshot failed', { err });
+        });
+      } else {
+        void sendScreenShot(inbound, 'Así está el PC ahora mismo.', thread.key).catch(
+          (err: unknown) => {
+            log.warn('auto screenshot failed', { err });
+          },
+        );
+      }
     }
 
     // Telegram expires the typing indicator after ~5s, so it is refreshed while a run
@@ -12399,7 +12289,6 @@ async function serveCommand(control?: ControlStartup): Promise<number> {
     { names: ['vigilancias'], run: (inbound) => cmdVigilancias(inbound) },
     { names: ['dejar_de_vigilar'], run: (inbound, args) => cmdDejarDeVigilar(inbound, args) },
     { names: ['precio'], run: (inbound, args) => cmdPrecio(inbound, args) },
-    { names: ['precios'], run: (inbound, args) => cmdPrecios(inbound, args) },
     { names: ['compara'], run: (inbound, args) => cmdCompara(inbound, args) },
     { names: ['investiga'], run: (inbound, args) => cmdInvestiga(inbound, args) },
     { names: ['resolver', 'resolve'], run: (inbound, args) => cmdResolve(inbound, args) },

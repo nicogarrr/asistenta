@@ -37,7 +37,7 @@ export interface UsageInput {
   model: string;
   inputTokens: number;
   outputTokens: number;
-  /** Tokens de entrada servidos desde cache; se facturan a precio de entrada. */
+  /** Tokens de entrada servidos desde cache; se facturan a cacheReadPerMTok (o inputPerMTok). */
   cacheReadTokens?: number;
   kind: UsageKind;
   /**
@@ -123,15 +123,18 @@ function rawCost(
   usage: Pick<UsageInput, 'inputTokens' | 'outputTokens' | 'cacheReadTokens'>,
   caps: ModelCaps,
 ): number {
-  const input = nonNegativeInt(usage.inputTokens) + nonNegativeInt(usage.cacheReadTokens);
+  const input = nonNegativeInt(usage.inputTokens);
+  const cacheRead = nonNegativeInt(usage.cacheReadTokens);
   const output = nonNegativeInt(usage.outputTokens);
-  return (input * caps.inputPerMTok) / 1_000_000 + (output * caps.outputPerMTok) / 1_000_000;
+  const cacheRate = caps.cacheReadPerMTok ?? caps.inputPerMTok;
+  return (
+    (input * caps.inputPerMTok + cacheRead * cacheRate + output * caps.outputPerMTok) / 1_000_000
+  );
 }
 
 /**
  * Coste de un consumo con las capacidades/precios dados, redondeado a centimos.
- * Las lecturas de cache se cobran al precio de entrada: el catalogo no tiene
- * una tarifa de cache separada.
+ * Las lecturas de cache usan `cacheReadPerMTok` si existe, o `inputPerMTok`.
  */
 export function eurFor(
   usage: Pick<UsageInput, 'inputTokens' | 'outputTokens' | 'cacheReadTokens'>,

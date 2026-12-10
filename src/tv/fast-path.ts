@@ -17,9 +17,17 @@
  * Nunca con hora o condición («a las 9», «cuando…»), ni si nombra el PC.
  */
 import { APP_ALIASES, normalizeTvText } from './apps.js';
-import { parseTvCommand, searchTextAsWritten, type TvIntent, tvOrderHasTime } from './natural.js';
+import {
+  parseTvCommand,
+  searchTextAsWritten,
+  type TvIntent,
+  tvOrderHasTime,
+  wantsTvScreenshot,
+} from './natural.js';
 import { TV_LINK_SOURCE } from './search-recipes.js';
 import { extractTvTarget, withoutTvPlace } from './target.js';
+
+export { wantsTvScreenshot };
 
 /** Ventana tras una orden de tele en la que lo siguiente se entiende como de la tele. */
 export const TV_CONTEXT_MS = 3 * 60_000;

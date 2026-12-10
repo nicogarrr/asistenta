@@ -2164,14 +2164,25 @@ export class TelegramChannel implements ChannelAdapter {
    * edición se registra y no se propaga: la respuesta ya está entregada y la
    * limpieza no debe tumbar el turno.
    */
-  async finishDraft(chatId: number, messageId: string, text: string): Promise<void> {
+  async finishDraft(
+    chatId: number,
+    messageId: string,
+    text: string,
+    opts?: {
+      format?: Outbound['format'];
+      buttons?: Outbound['buttons'];
+      buttonsPerRow?: number;
+    },
+  ): Promise<void> {
     const ref = parseMessageRef(String(chatId), messageId);
     await this.#draftGate.run(async () => {
       let unchanged = false;
       let threadId: number | undefined;
+      const rich = opts?.format === 'marks';
+      const buttons = usableButtons(opts?.buttons ?? []);
       for (const [key, draft] of this.#drafts) {
         if (draft.chatId === chatId && draft.messageId === messageId) {
-          unchanged = draft.text === text;
+          unchanged = draft.text === text && !rich && buttons.length === 0;
           threadId = draft.threadId;
           this.#drafts.delete(key);
           break;
@@ -2181,26 +2192,79 @@ export class TelegramChannel implements ChannelAdapter {
       // Telegram rechaza más de 4096 caracteres: una respuesta final larga se
       // quedaba en el borrador a medias (solo un log). Ahora el borrador recibe el
       // primer trozo y el resto llega en mensajes nuevos.
-      const [first = text, ...rest] = chunkText(text, 4000, { utf16: true });
-      await this.#throttled(() =>
-        withTimeout(
-          this.#bot.api.editMessageText(ref.chatId, ref.messageId, first),
-          20_000,
-          'editMessageText timed out',
-        ),
-      ).catch((err: unknown) => {
-        log.warn('draft final edit failed', { error: describeError(err) });
-      });
-      for (const part of rest) {
-        await this.#throttled(() =>
+      const [first = text, ...rest] = chunkText(text, 4000, { marks: rich, utf16: true });
+      const keyboard = buttons.length ? buildKeyboard(buttons, opts?.buttonsPerRow) : undefined;
+      const withHtmlFallback = async <T>(
+        chunk: string,
+        fn: (rendered: string, parseMode?: 'HTML') => Promise<T>,
+      ): Promise<T> => {
+        if (!rich) return fn(chunk);
+        try {
+          return await fn(telegramHtml(chunk), 'HTML');
+        } catch (err) {
+          if (!isEntityParseError(err)) throw err;
+          log.warn('telegram rejected the HTML, sending plain text', {
+            error: describeError(err),
+          });
+          return fn(stripMarks(chunk));
+        }
+      };
+      const firstMarkup = rest.length === 0 ? keyboard : undefined;
+      let firstEdited = false;
+      await withHtmlFallback(first, (rendered, parseMode) => {
+        const editOpts: { parse_mode?: 'HTML'; reply_markup?: InlineKeyboard } = {};
+        if (parseMode) editOpts.parse_mode = parseMode;
+        if (firstMarkup) editOpts.reply_markup = firstMarkup;
+        return this.#throttled(() =>
           withTimeout(
-            this.#bot.api.sendMessage(ref.chatId, part, { message_thread_id: threadId }),
+            Object.keys(editOpts).length > 0
+              ? this.#bot.api.editMessageText(ref.chatId, ref.messageId, rendered, editOpts)
+              : this.#bot.api.editMessageText(ref.chatId, ref.messageId, rendered),
             20_000,
-            'sendMessage timed out',
+            'editMessageText timed out',
           ),
-        ).catch((err: unknown) => {
-          log.warn('draft final rest failed', { error: describeError(err) });
+        );
+      })
+        .then(() => {
+          firstEdited = true;
+        })
+        .catch((err: unknown) => {
+          log.warn('draft final edit failed', { error: describeError(err) });
         });
+      if (firstEdited && firstMarkup) {
+        bindMoreButtons(buttons, String(ref.chatId), () =>
+          this.#clearKeyboard(ref.chatId, ref.messageId),
+        );
+        if (hasOpenQuickReply(buttons))
+          this.#openQuickReplies.set(String(ref.chatId), ref.messageId);
+      }
+      for (const [index, part] of rest.entries()) {
+        const partMarkup = index === rest.length - 1 ? keyboard : undefined;
+        await withHtmlFallback(part, (rendered, parseMode) =>
+          this.#throttled(() =>
+            withTimeout(
+              this.#bot.api.sendMessage(ref.chatId, rendered, {
+                message_thread_id: threadId,
+                ...(parseMode ? { parse_mode: parseMode } : {}),
+                ...(partMarkup ? { reply_markup: partMarkup } : {}),
+              }),
+              20_000,
+              'sendMessage timed out',
+            ),
+          ),
+        )
+          .then((sent) => {
+            if (sent?.message_id && partMarkup) {
+              bindMoreButtons(buttons, String(ref.chatId), () =>
+                this.#clearKeyboard(ref.chatId, sent.message_id),
+              );
+              if (hasOpenQuickReply(buttons))
+                this.#openQuickReplies.set(String(ref.chatId), sent.message_id);
+            }
+          })
+          .catch((err: unknown) => {
+            log.warn('draft final rest failed', { error: describeError(err) });
+          });
       }
     });
   }

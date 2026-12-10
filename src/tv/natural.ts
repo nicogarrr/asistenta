@@ -19,6 +19,7 @@
  */
 import { APP_ALIASES, APP_NAMES, normalizeTvText } from './apps.js';
 import { netflixTitle, TV_LINK_SOURCE, youtubeVideoId } from './search-recipes.js';
+import { withoutTvPlace } from './target.js';
 
 export type TvIntent =
   | { action: 'power'; on: boolean }
@@ -1066,4 +1067,59 @@ export function tvIntentNotice(i: TvIntent): string | null {
     return `Pediste ${verbo} ${i.requested}, pero de una vez ${i.steps > 0 ? 'subo' : 'bajo'} como mucho ${max}: lo he ${hecho} ${max}.`;
   }
   return null;
+}
+
+const SCREENSHOT_PC =
+  /\b(?:ordenador|pc|port[aá]til|escritorio|windows|m[oó]vil|iphone|chrome|navegador|correo|telegram)\b/i;
+const SCREENSHOT_TV_NOUN = '(?:(?:la|el|mi|nuestra|esa|esta) )?(?:tele|tv|television|televisor)';
+const SCREENSHOT_SHOT_NOUN =
+  '(?:(?:una?|la) )?(?:(?:captura|pantallazo|foto|imagen|screenshot)(?: de (?:la )?pantalla)?|pantalla)';
+const SCREENSHOT_REQ_VERB =
+  '(?:(?:(?:me|nos) )?(?:puedes|podrias|quiero|quisiera) )?(?:(?:ver|mirar|mira(?:me)?|(?:(?:me|nos) )?(?:da(?:me|nos|s)?|manda(?:me|nos|s)?|envia(?:me|nos|s)?|haz(?:me|nos)?|haces|hacer|saca(?:me|nos|s)?|sacar|toma(?:me|s)?|tomar|pasa(?:me|nos|s)?|pasar|muestra(?:me|nos|s)?|mostrar(?:me|nos)?|ensena(?:me|nos|s)?|ensenar(?:me|nos)?)|a ver) )?';
+const SCREENSHOT_NOUN_RE = new RegExp(
+  `^${SCREENSHOT_REQ_VERB}${SCREENSHOT_SHOT_NOUN}(?: (?:de(?:l)?|en))? ${SCREENSHOT_TV_NOUN}(?: ahora(?: mismo)?| ya)?$`,
+);
+const SCREENSHOT_DIRECT_RE = new RegExp(
+  `^(?:(?:me|nos) )?(?:(?:puedes|podrias) )?(?:(?:(?:me|nos) )?(?:ensena(?:me|nos|s)?|ensenar(?:me|nos)?|muestra(?:me|nos|s)?|mostrar(?:me|nos)?|captura(?:me|s|r)?)|a ver) ${SCREENSHOT_TV_NOUN}(?: ahora(?: mismo)?| ya)?$`,
+);
+const SCREENSHOT_WHATS_ON_RE = new RegExp(
+  `^(?:(?:me|nos) )?(?:(?:puedes|podrias) )?(?:(?:(?:me|nos) )?(?:ensena(?:me|nos|s)?|ensenar(?:me|nos)?|muestra(?:me|nos|s)?|mostrar(?:me|nos)?|mira(?:me|s)?)|a ver) (?:que (?:hay|se ve|sale|esta puesto)|lo que (?:hay|se ve|sale)) en (?:(?:la )?pantalla de )?${SCREENSHOT_TV_NOUN}(?: ahora(?: mismo)?| ya)?$`,
+);
+
+function matchesTvScreenshot(raw: string): boolean {
+  const cleaned = normalizeTvText(raw)
+    .replace(/\bporf(?:a|i|is)(?:vor)?\b|\bpor favor\b|\bx ?fa(?:vor)?\b|\bplis\b|\bplease\b/g, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .replace(/(?:^| )(?:muchas )?gracias$/, '')
+    .replace(/^(?:(?:oye|oiga|eh|ey|hey|venga|vale|ok|okay|bueno|pues) )+/, '')
+    .replace(/^asistenta /, '')
+    .trim();
+  if (!cleaned) return false;
+  if (
+    DEFERRED.test(cleaned) ||
+    esCondicion(cleaned) ||
+    PREGUNTA.test(cleaned) ||
+    COMPOUND.test(cleaned) ||
+    OTRO_APARATO.test(cleaned)
+  ) {
+    return false;
+  }
+  return (
+    SCREENSHOT_NOUN_RE.test(cleaned) ||
+    SCREENSHOT_DIRECT_RE.test(cleaned) ||
+    SCREENSHOT_WHATS_ON_RE.test(cleaned)
+  );
+}
+
+/**
+ * ¿Pide una captura de la pantalla de la tele (para mandar foto real, sin pasar por el modelo)?
+ */
+export function wantsTvScreenshot(raw: string): boolean {
+  const trimmed = raw.trim();
+  if (!trimmed || trimmed.length > 100 || /[\r\n]/.test(trimmed)) return false;
+  if (SCREENSHOT_PC.test(trimmed)) return false;
+  if (matchesTvScreenshot(trimmed)) return true;
+  const withoutPlace = withoutTvPlace(trimmed);
+  return withoutPlace !== trimmed && matchesTvScreenshot(withoutPlace);
 }

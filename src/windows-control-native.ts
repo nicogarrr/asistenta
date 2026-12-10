@@ -57,16 +57,27 @@ try {
  [Console]::Out.WriteLine('LOCKED');[Console]::Out.Flush()
  while($null -ne [Console]::In.ReadLine()){}
  $handle.Dispose();exit 0
-} catch { [Console]::Error.WriteLine(('Control nativo rechazado: '+$_.Exception.GetType().Name));exit 1 }
+} catch { $m=$_.Exception.Message;$why=if($m -match '^(reparse|type|owner|shared|parent missing|another ready)$'){$m}else{$_.Exception.GetType().Name};[Console]::Error.WriteLine(('Control nativo rechazado: '+$why));exit 1 }
 `;
 function options(state: string, mode: string, leaf = '') {
   if (process.platform !== 'win32') throw new Error('Control DACL requiere Windows nativo.');
   return {
     encoding: 'utf8' as const,
     windowsHide: true,
-    timeout: 10_000,
+    timeout: 25_000,
     env: childEnv({ PA_CONTROL_STATE: state, PA_CONTROL_MODE: mode, PA_CONTROL_LEAF: leaf }),
   };
+}
+const SAFE_REASON =
+  /Control nativo rechazado: (reparse|type|owner|shared|parent missing|another ready|[A-Za-z0-9]+Exception)\b/;
+function extractSafeReason(text: string): string | null {
+  return text.match(SAFE_REASON)?.[1] ?? null;
+}
+function isTimeoutResult(result: ReturnType<typeof spawnSync>): boolean {
+  return (
+    (result.error as NodeJS.ErrnoException | undefined)?.code === 'ETIMEDOUT' ||
+    result.signal === 'SIGTERM'
+  );
 }
 const args = () => [
   '-NoProfile',
@@ -93,18 +104,29 @@ export function windowsNative(
     throw new Error('Archivo de control inválido.');
   if (mode === 'empty' && !/^[a-f0-9]{64}\.tmp$/.test(leaf))
     throw new Error('Temporal de control inválido.');
-  const result = spawnSync(executable(), args(), options(state, mode, leaf));
+  let result = spawnSync(executable(), args(), options(state, mode, leaf));
+  if (isTimeoutResult(result)) {
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 300);
+    result = spawnSync(executable(), args(), options(state, mode, leaf));
+  }
   if (
     (mode === 'probe' || mode === 'confirm') &&
     result.status === 3 &&
-    result.stdout.trim() === 'BUSY'
+    String(result.stdout ?? '').trim() === 'BUSY'
   )
     return 'busy';
   if (result.status === 4) throw Object.assign(new Error('Metadata ausente.'), { code: 'ENOENT' });
-  if (result.error || result.status !== 0)
+  if (isTimeoutResult(result)) {
+    throw new Error('Control nativo sin respuesta (timeout); no se ha detenido ningún proceso.');
+  }
+  if (result.error || result.status !== 0) {
+    const reason = extractSafeReason(String(result.stderr ?? ''));
     throw new Error(
-      'DACL, propietario o control nativo no verificables; no se ha detenido ningún proceso.',
+      reason
+        ? `DACL, propietario o control nativo no verificables (${reason}); no se ha detenido ningún proceso.`
+        : 'DACL, propietario o control nativo no verificables; no se ha detenido ningún proceso.',
     );
+  }
   return 'free';
 }
 export async function windowsOwnership(
@@ -125,28 +147,35 @@ export async function windowsOwnership(
   );
   await new Promise<void>((resolve, reject) => {
     let output = '';
+    let diagnostic = '';
     const timer = setTimeout(() => {
+      child.removeListener('error', onError);
+      child.removeListener('close', onClose);
       child.stdin.end();
       reject(new Error('Control nativo sin respuesta.'));
-    }, 12_000);
-    const fail = () => {
+    }, 25_000);
+    const fail = (code?: number | null) => {
       clearTimeout(timer);
-      const kind =
-        diagnostic.match(/Control nativo rechazado: ([A-Za-z]+Exception)/)?.[1] ?? 'no disponible';
+      if (output.trim() === 'BUSY' || code === 3) {
+        reject(new Error('Control ocupado: ya hay otra instancia de Asistenta en marcha.'));
+        return;
+      }
+      const kind = extractSafeReason(diagnostic) ?? 'no disponible';
       reject(new Error(`Control ocupado o DACL no verificable (${kind}).`));
     };
-    child.once('error', fail);
-    child.once('exit', fail);
-    let diagnostic = '';
+    const onError = () => fail();
+    const onClose = (code: number | null) => fail(code);
+    child.once('error', onError);
+    child.once('close', onClose);
     child.stderr.on('data', (chunk) => {
       diagnostic = (diagnostic + String(chunk)).slice(0, 2048);
     });
     child.stdout.on('data', (chunk) => {
-      output += String(chunk);
+      output = (output + String(chunk)).slice(0, 2048);
       if (output.trim() !== 'LOCKED') return;
       clearTimeout(timer);
-      child.removeListener('error', fail);
-      child.removeListener('exit', fail);
+      child.removeListener('error', onError);
+      child.removeListener('close', onClose);
       // Losing ownership must not leave a daemon running beside a replacement.
       child.once('exit', () => {
         if (!expected) process.exit(1);

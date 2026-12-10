@@ -353,6 +353,10 @@ export const TOOL_ABILITIES: Readonly<
     text: 'te preparo el día del viaje: trenes, tráfico, tiempo y choques de agenda',
   },
   luz: { area: 'agenda', text: 'te digo las horas más baratas de la luz, hoy y mañana' },
+  gerarai: {
+    area: 'investigar',
+    text: 'leo tus informes y resúmenes guardados y te los resumo, sin cambiar nada',
+  },
   cuentas: {
     area: 'agenda',
     text: 'guardo tus cuentas y contraseñas fuertes en un gestor cifrado',

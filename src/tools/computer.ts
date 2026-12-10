@@ -14,6 +14,8 @@ import {
   marksOf,
   shareMap,
   shareView,
+  type UiaControlPatternAction,
+  type UiaPatternResult,
   type UiElement,
   type UiMap,
 } from '../screen/ui-map.js';
@@ -21,11 +23,17 @@ import {
   type BatchVerdict,
   captureRoi,
   compareFrames,
+  FrameBaseline,
   type FrameDiff,
   notCompared,
   type Screenshot,
   verifyBatch,
 } from '../screen/verify.js';
+import {
+  isWithinVirtualBounds,
+  toVirtualCoordinates,
+  type VirtualDesktopBounds,
+} from '../screen/windows-geometry.js';
 
 function errorText(err: unknown): string {
   return err instanceof Error ? err.message : String(err);
@@ -65,10 +73,23 @@ function sleep(ms: number): Promise<void> {
  */
 export type Action =
   | { action: 'screenshot'; roi?: Region }
-  | { action: 'click'; x: number; y: number; button?: string; clicks?: number; roi?: Region }
+  | {
+      action: 'click';
+      x: number;
+      y: number;
+      button?: string;
+      clicks?: number;
+      roi?: Region;
+      pattern?: UiaControlPatternAction['pattern'];
+    }
   | { action: 'move'; x: number; y: number }
   | { action: 'drag'; x: number; y: number; toX: number; toY: number }
-  | { action: 'type'; text: string; secret?: boolean }
+  | {
+      action: 'type';
+      text: string;
+      secret?: boolean;
+      pattern?: UiaControlPatternAction['pattern'];
+    }
   | { action: 'key'; key: string }
   | { action: 'scroll'; x: number; y: number; amount?: number }
   | { action: 'batch'; actions: Array<Record<string, unknown>> };
@@ -130,6 +151,12 @@ export interface ScreenBackend {
   uiMap?(mapId: string, limit: number): Promise<UiMap>;
   /** Vuelve a mirar el elemento `n` del mapa justo antes de usarlo. */
   elementLookup?(mapId: string, n: number, op: 'point' | 'focus'): Promise<ElementLookup>;
+  /** Ejecuta un Control Pattern nativo de UIA sobre el elemento `n` del mapa (solo Windows). */
+  controlPattern?(
+    mapId: string,
+    n: number,
+    action: UiaControlPatternAction,
+  ): Promise<UiaPatternResult>;
 }
 
 /**
@@ -296,6 +323,22 @@ const ComputerParams = lazySchema(() =>
           'it the keyboard focus first. Do not pass x/y with it.',
       }),
     ),
+    pattern: Type.Optional(
+      Type.Union(
+        [
+          Type.Literal('invoke'),
+          Type.Literal('toggle'),
+          Type.Literal('select'),
+          Type.Literal('setValue'),
+        ],
+        {
+          description:
+            'For click or type with element on Windows: optional UIA Control Pattern ' +
+            '(invoke, toggle, select, setValue) to activate the control natively without ' +
+            'moving the mouse; falls back to click/type if unsupported.',
+        },
+      ),
+    ),
     roi: Type.Optional(RegionParams()),
     send: Type.Optional(
       Type.Boolean({
@@ -340,6 +383,15 @@ interface Screen {
  * virtual desktops with negative `originX`/`originY` allow negative physical
  * coordinates inside `[originX, originX + width) × [originY, originY + height)`.
  */
+function virtualBoundsOf(native: Screen): VirtualDesktopBounds {
+  return {
+    left: native.originX ?? 0,
+    top: native.originY ?? 0,
+    width: native.width,
+    height: native.height,
+  };
+}
+
 function coords(
   args: Record<string, unknown>,
   view: Screen,
@@ -357,10 +409,8 @@ function coords(
       `las coordenadas ${x},${y} quedan fuera de la imagen de ${view.width}x${view.height} que se te mostró`,
     );
   }
-  const ox = native.originX ?? 0;
-  const oy = native.originY ?? 0;
   const real = clampToLastPixel(toRealCoordinates(x - vx, y - vy, view, native), native);
-  if (real.x < ox || real.y < oy || real.x >= ox + native.width || real.y >= oy + native.height) {
+  if (!isWithinVirtualBounds(real.x, real.y, virtualBoundsOf(native))) {
     throw new Error(
       `las coordenadas ${real.x},${real.y} quedan fuera de la pantalla de ${native.width}x${native.height}`,
     );
@@ -413,13 +463,7 @@ export function toRealCoordinates(
   view: { width: number; height: number },
   native: { width: number; height: number; originX?: number; originY?: number },
 ): { x: number; y: number } {
-  const ox = native.originX ?? 0;
-  const oy = native.originY ?? 0;
-  if (view.width <= 0 || view.height <= 0) return { x: ox + x, y: oy + y };
-  return {
-    x: ox + Math.round((x * native.width) / view.width),
-    y: oy + Math.round((y * native.height) / view.height),
-  };
+  return toVirtualCoordinates(x, y, view, virtualBoundsOf(native));
 }
 
 /**
@@ -512,17 +556,37 @@ function coordsInRoi(
     ),
     native,
   );
-  if (
-    scaled.x < ox ||
-    scaled.y < oy ||
-    scaled.x >= ox + native.width ||
-    scaled.y >= oy + native.height
-  ) {
+  if (!isWithinVirtualBounds(scaled.x, scaled.y, virtualBoundsOf(native))) {
     throw new Error(
       `las coordenadas ${scaled.x},${scaled.y} quedan fuera de la pantalla de ${native.width}x${native.height}`,
     );
   }
   return { x: scaled.x, y: scaled.y, viewX, viewY };
+}
+
+function parsePattern(value: unknown): UiaControlPatternAction['pattern'] | null {
+  if (value === undefined || value === null || value === '') return null;
+  const pattern = String(value).trim();
+  if (
+    pattern === 'invoke' ||
+    pattern === 'toggle' ||
+    pattern === 'select' ||
+    pattern === 'setValue'
+  ) {
+    return pattern;
+  }
+  throw new Error(`pattern desconocido "${String(value)}": usa invoke, toggle, select o setValue`);
+}
+
+function buildUiaPatternAction(
+  pattern: UiaControlPatternAction['pattern'],
+  text?: string,
+): UiaControlPatternAction {
+  if (pattern === 'setValue') {
+    if (!text) throw new Error('el patrón setValue necesita text');
+    return { pattern: 'setValue', value: text };
+  }
+  return { pattern };
 }
 
 /**
@@ -622,23 +686,45 @@ export function createComputerTool(
    * of: after a resolution, scaling or primary-monitor change (docking a laptop,
    * a TV taking over as display) the same image pixel lands somewhere else.
    */
-  let viewNative: { width: number; height: number } | null = null;
+  let viewNative: { width: number; height: number; originX?: number; originY?: number } | null =
+    null;
   /** The post-action frame `verify` captured last, reused by `look` instead of a new capture. */
   let lastAfter: Screenshot | null = null;
+  /** Remembers the last verified full-frame post-action capture as `before` for the next verify pass. */
+  const baseline = new FrameBaseline();
   /** El último mapa de la ventana activa: los números que el modelo usa con `element`. */
   let lastMap: UiMap | null = null;
   let mapSeq = 0;
 
-  /**
-   * El elemento `n` del último mapa, donde está AHORA. Con el PowerShell persistente se
-   * vuelve a preguntar a Windows (si la ventana se movió, vale el sitio nuevo; si el
-   * elemento ya no está, se dice en vez de clicar a ciegas). Sin él, el rectángulo del
-   * mapa, solo si es reciente.
-   */
-  const resolveElement = async (
+  const recordView = (shot: ScreenShot): void => {
+    view = { width: shot.width, height: shot.height };
+    viewNative = {
+      width: shot.nativeWidth,
+      height: shot.nativeHeight,
+      ...(shot.originX !== undefined ? { originX: shot.originX } : {}),
+      ...(shot.originY !== undefined ? { originY: shot.originY } : {}),
+    };
+    shareView({
+      width: shot.width,
+      height: shot.height,
+      nativeWidth: shot.nativeWidth,
+      nativeHeight: shot.nativeHeight,
+    });
+  };
+
+  const viewPointFor = (p: { x: number; y: number }, native: Screen): { x: number; y: number } => {
+    if (!view) return { x: p.x, y: p.y };
+    const ox = native.originX ?? 0;
+    const oy = native.originY ?? 0;
+    return {
+      x: Math.round(((p.x - ox) * view.width) / native.width),
+      y: Math.round(((p.y - oy) * view.height) / native.height),
+    };
+  };
+
+  const validateElementRef = (
     record: Record<string, unknown>,
-    op: 'point' | 'focus',
-  ): Promise<{ el: UiElement; x: number; y: number }> => {
+  ): { n: number; mapId: string; el: UiElement } => {
     const n = strictNumber(record.element);
     if (!Number.isInteger(n) || n < 1) {
       throw new Error('element tiene que ser el número de un elemento del último mapa (1, 2, 3…)');
@@ -653,8 +739,46 @@ export function createComputerTool(
         `el último mapa tiene ${lastMap.elements.length} elementos; no existe el ${n}`,
       );
     }
+    return { n, mapId: lastMap.id, el };
+  };
+
+  /**
+   * Runs a UIA Control Pattern directly against the cached element when supported;
+   * throws if the element disappeared and returns null to fall back to mouse/keyboard.
+   */
+  const tryControlPattern = async (
+    ref: { n: number; mapId: string; el: UiElement },
+    uiaAction: UiaControlPatternAction,
+  ): Promise<Extract<UiaPatternResult, { state: 'ok' }> | null> => {
+    if (!backend.controlPattern) return null;
+    const res = await backend.controlPattern(ref.mapId, ref.n, uiaAction);
+    if (res.state === 'ok') return res;
+    if (res.state === 'gone') {
+      throw new Error(
+        `el elemento ${ref.n} (${describeElement(ref.el)}) ya no está en pantalla: haz otra captura con map: true`,
+      );
+    }
+    log.debug('uia controlPattern fallback', {
+      n: ref.n,
+      pattern: uiaAction.pattern,
+      state: res.state,
+    });
+    return null;
+  };
+
+  /**
+   * El elemento `n` del último mapa, donde está AHORA. Con el PowerShell persistente se
+   * vuelve a preguntar a Windows (si la ventana se movió, vale el sitio nuevo; si el
+   * elemento ya no está, se dice en vez de clicar a ciegas). Sin él, el rectángulo del
+   * mapa, solo si es reciente.
+   */
+  const resolveElement = async (
+    record: Record<string, unknown>,
+    op: 'point' | 'focus',
+  ): Promise<{ el: UiElement; x: number; y: number }> => {
+    const { n, mapId, el } = validateElementRef(record);
     const found: ElementLookup = backend.elementLookup
-      ? await backend.elementLookup(lastMap.id, n, op)
+      ? await backend.elementLookup(mapId, n, op)
       : { state: 'nomap' };
     if (found.state === 'gone') {
       throw new Error(
@@ -668,7 +792,7 @@ export function createComputerTool(
           `haz click con element: ${n} y después type sin element`,
       );
     }
-    if (Date.now() - lastMap.takenAt > MAP_STALE_MS) {
+    if (Date.now() - (lastMap?.takenAt ?? 0) > MAP_STALE_MS) {
       throw new Error(
         `el mapa tiene más de ${Math.round(MAP_STALE_MS / 1000)} s: haz otra captura con map: true`,
       );
@@ -684,7 +808,7 @@ export function createComputerTool(
    */
   const captureWithMap = async (
     drawMarks: boolean,
-  ): Promise<{ shot: Screenshot; mapText: string; mapDetails: Record<string, unknown> }> => {
+  ): Promise<{ shot: ScreenShot; mapText: string; mapDetails: Record<string, unknown> }> => {
     if (!backend.uiMap) {
       return {
         shot: await backend.screenshot(),
@@ -715,9 +839,11 @@ export function createComputerTool(
         mapDetails: { mapError: failure },
       };
     }
+    const shotOx = shot.originX ?? 0;
+    const shotOy = shot.originY ?? 0;
     const toView = (x: number, y: number) => ({
-      x: Math.round((x * shot.width) / shot.nativeWidth),
-      y: Math.round((y * shot.height) / shot.nativeHeight),
+      x: Math.round(((x - shotOx) * shot.width) / shot.nativeWidth),
+      y: Math.round(((y - shotOy) * shot.height) / shot.nativeHeight),
     });
     return {
       shot,
@@ -742,7 +868,7 @@ export function createComputerTool(
    * the coordinate space for the next click, like any screenshot.
    */
   const lookAfter = async (withMap = false): Promise<ContentBlock[]> => {
-    let shot = lastAfter;
+    let shot: ScreenShot | null = lastAfter;
     let mapText = '';
     if (withMap) {
       // `look` + `map`: la pantalla de después CON su mapa nuevo, para seguir por número
@@ -752,6 +878,7 @@ export function createComputerTool(
         const mapped = await captureWithMap(true);
         shot = mapped.shot;
         mapText = mapped.mapText;
+        baseline.clear();
       } catch (err) {
         return [
           { type: 'text', text: `No he podido capturar la pantalla después (${errorText(err)}).` },
@@ -767,14 +894,7 @@ export function createComputerTool(
         ];
       }
     }
-    view = { width: shot.width, height: shot.height };
-    viewNative = { width: shot.nativeWidth, height: shot.nativeHeight };
-    shareView({
-      width: shot.width,
-      height: shot.height,
-      nativeWidth: shot.nativeWidth,
-      nativeHeight: shot.nativeHeight,
-    });
+    recordView(shot);
     return [
       {
         type: 'text',
@@ -786,9 +906,21 @@ export function createComputerTool(
   };
 
   /** Refuse to map coordinates from a screenshot of a desktop that no longer exists. */
-  const assertSameDesktop = (native: { width: number; height: number }): void => {
+  const assertSameDesktop = (native: {
+    width: number;
+    height: number;
+    originX?: number;
+    originY?: number;
+  }): void => {
     if (!view || !viewNative) return;
-    if (viewNative.width === native.width && viewNative.height === native.height) return;
+    if (
+      viewNative.width === native.width &&
+      viewNative.height === native.height &&
+      (viewNative.originX ?? 0) === (native.originX ?? 0) &&
+      (viewNative.originY ?? 0) === (native.originY ?? 0)
+    ) {
+      return;
+    }
     throw new Error(
       `la pantalla ha cambiado de ${viewNative.width}x${viewNative.height} a ` +
         `${native.width}x${native.height} desde tu última captura (resolución, escala o ` +
@@ -812,29 +944,47 @@ export function createComputerTool(
   const verify = async (
     action: () => Promise<void>,
     at?: { x: number; y: number },
+    nativeSize?: Screen,
   ): Promise<FrameDiff | null> => {
     if (!config.verifyActions) {
       // The diff is what is optional, not the action: `PA_VERIFY_ACTIONS=0` buys
       // back the two captures per action, it must not disable clicking.
+      baseline.clear();
       await action();
       return null;
     }
-    let before: Buffer;
-    try {
-      // Captured at the downscaled size on purpose: this frame is never shown to the
-      // model, and comparing two frames of the same small geometry keeps the
-      // thresholds in one coordinate space. Diffing the model's downscaled image would
-      // inject resampler noise into every comparison, which is exactly the noise a
-      // perceptual diff exists to reject.
-      before = (await backend.screenshot()).image;
-    } catch (err) {
-      // The capture is what failed, not the action: run it anyway. Returning here
-      // without acting reported "Clicked"/"Pressed" for an action that never
-      // happened, and the model carried on as if it had.
-      log.warn('verification baseline capture failed', { err });
-      await action();
-      return notCompared(`la captura previa ha fallado (${errorText(err)})`);
+    let before: Buffer | null = null;
+    if (baseline.has) {
+      const size = nativeSize ?? (await backend.screenSize().catch(() => null));
+      if (size) {
+        const reused = baseline.reuse({
+          nativeWidth: size.width,
+          nativeHeight: size.height,
+          ...(size.originX !== undefined ? { originX: size.originX } : {}),
+          ...(size.originY !== undefined ? { originY: size.originY } : {}),
+        });
+        if (reused) before = reused.image;
+      }
     }
+    if (!before) {
+      try {
+        // Captured at the downscaled size on purpose: this frame is never shown to the
+        // model, and comparing two frames of the same small geometry keeps the
+        // thresholds in one coordinate space. Diffing the model's downscaled image would
+        // inject resampler noise into every comparison, which is exactly the noise a
+        // perceptual diff exists to reject.
+        before = (await backend.screenshot()).image;
+      } catch (err) {
+        // The capture is what failed, not the action: run it anyway. Returning here
+        // without acting reported "Clicked"/"Pressed" for an action that never
+        // happened, and the model carried on as if it had.
+        baseline.clear();
+        log.warn('verification baseline capture failed', { err });
+        await action();
+        return notCompared(`la captura previa ha fallado (${errorText(err)})`);
+      }
+    }
+    baseline.clear();
     await action();
     // Adaptive settle: poll every ~60ms up to the configured budget and stop at
     // the first real change. Animations land in 150-250ms, but an instant repaint
@@ -851,10 +1001,12 @@ export function createComputerTool(
       try {
         shot = await backend.screenshot();
       } catch (err) {
+        baseline.clear();
         log.warn('verification post-action capture failed', { err });
         return notCompared(`la captura posterior ha fallado (${errorText(err)})`);
       }
       lastAfter = shot;
+      baseline.remember(shot);
       diff = await compareFrames(before, shot.image, at ? { at, radius: 48 } : {});
       // A change (or an unanswerable comparison) is the answer. Only an inert
       // frame keeps polling, and never past the configured ceiling.
@@ -885,16 +1037,18 @@ export function createComputerTool(
     const act = async (
       action: () => Promise<void>,
       at?: { x: number; y: number },
+      nativeSize?: Screen,
     ): Promise<FrameDiff | null> => {
       if (!opts.verifyResult) {
         await action();
         return null;
       }
-      return verify(action, at);
+      return verify(action, at, nativeSize);
     };
 
     switch (record.action) {
       case 'screenshot': {
+        baseline.clear();
         const roi = parseRegionField(record.roi, 'roi');
         const wantsMap = record.map === true;
         if (roi && wantsMap) {
@@ -923,7 +1077,12 @@ export function createComputerTool(
               width: Math.max(1, Math.round(native.width * scale)),
               height: Math.max(1, Math.round(native.height * scale)),
             };
-            viewNative = { width: native.width, height: native.height };
+            viewNative = {
+              width: native.width,
+              height: native.height,
+              ...(native.originX !== undefined ? { originX: native.originX } : {}),
+              ...(native.originY !== undefined ? { originY: native.originY } : {}),
+            };
           }
           log.debug('screenshot roi', {
             ...cropped,
@@ -970,14 +1129,7 @@ export function createComputerTool(
           ? await captureWithMap(record.send !== true)
           : { shot: await backend.screenshot(), mapText: '', mapDetails: {} };
         const { shot, mapText, mapDetails } = mapped;
-        view = { width: shot.width, height: shot.height };
-        viewNative = { width: shot.nativeWidth, height: shot.nativeHeight };
-        shareView({
-          width: shot.width,
-          height: shot.height,
-          nativeWidth: shot.nativeWidth,
-          nativeHeight: shot.nativeHeight,
-        });
+        recordView(shot);
         const downscaled = shot.width !== shot.nativeWidth || shot.height !== shot.nativeHeight;
         log.debug('screenshot', { bytes: shot.image.length, ...shot, image: undefined });
         const sent =
@@ -1007,6 +1159,8 @@ export function createComputerTool(
             height: shot.height,
             nativeWidth: shot.nativeWidth,
             nativeHeight: shot.nativeHeight,
+            ...(shot.originX !== undefined ? { originX: shot.originX } : {}),
+            ...(shot.originY !== undefined ? { originY: shot.originY } : {}),
             sent,
             ...scaling,
             ...mapDetails,
@@ -1021,27 +1175,109 @@ export function createComputerTool(
         const roi = parseRegionField(record.roi, 'roi');
         const button = parseButton(record.button);
         const clicks = parseClicks(record.clicks);
+        const pattern = parsePattern(record.pattern);
+        if (pattern && record.element === undefined) {
+          throw new Error('pattern necesita element del último mapa');
+        }
         if (record.element !== undefined) {
+          if (pattern) {
+            const ref = validateElementRef(record);
+            const uiaText = textArg(record.text);
+            const uiaAction = buildUiaPatternAction(pattern, uiaText);
+            const at = viewPointFor({ x: ref.el.x, y: ref.el.y }, native);
+            let usedPattern: Extract<UiaPatternResult, { state: 'ok' }> | null = null;
+            let fallbackTarget: { el: UiElement; x: number; y: number } | null = null;
+            const check = await act(
+              async () => {
+                const patOk = await tryControlPattern(ref, uiaAction);
+                if (patOk) {
+                  usedPattern = patOk;
+                  return;
+                }
+                const target = await resolveElement(record, 'point');
+                if (!isWithinVirtualBounds(target.x, target.y, virtualBoundsOf(native))) {
+                  throw new Error(
+                    `el elemento ${record.element} (${describeElement(target.el)}) está fuera de la pantalla principal`,
+                  );
+                }
+                fallbackTarget = target;
+                await backend.click(target.x, target.y, { button, clicks });
+                if (pattern === 'setValue' && uiaText) {
+                  await backend.type(uiaText);
+                }
+              },
+              at,
+              native,
+            );
+            const okPat = usedPattern as Extract<UiaPatternResult, { state: 'ok' }> | null;
+            if (okPat) {
+              log.info('click controlPattern', {
+                n: ref.el.n,
+                pattern: okPat.pattern,
+                changed: check?.changed ?? null,
+              });
+              return {
+                content: [
+                  {
+                    type: 'text',
+                    text: `Patrón ${okPat.pattern}${okPat.detail ? ` (${okPat.detail})` : ''} en el elemento ${ref.el.n} (${describeElement(ref.el)})${
+                      check ? `\n${check.verdict}` : ''
+                    }`,
+                  },
+                ],
+                details: {
+                  element: ref.el.n,
+                  pattern: okPat.pattern,
+                  ...(okPat.detail ? { detail: okPat.detail } : {}),
+                  uia: true,
+                  fallback: false,
+                  verified: verifiedOf(check),
+                  localRatio: check?.localRatio ?? null,
+                },
+                at,
+              };
+            }
+            const fb = fallbackTarget as { el: UiElement; x: number; y: number } | null;
+            if (!fb) throw new Error('el patrón UIA no devolvió resultado ni destino');
+            log.info('click element fallback', {
+              n: fb.el.n,
+              x: fb.x,
+              y: fb.y,
+              pattern,
+              changed: check?.changed ?? null,
+            });
+            return {
+              content: [
+                {
+                  type: 'text',
+                  text: `Clic en el elemento ${fb.el.n} (${describeElement(fb.el)}) en ${fb.x},${fb.y}${
+                    check ? `\n${check.verdict}` : ''
+                  }`,
+                },
+              ],
+              details: {
+                x: fb.x,
+                y: fb.y,
+                element: fb.el.n,
+                fallback: true,
+                verified: verifiedOf(check),
+                localRatio: check?.localRatio ?? null,
+              },
+              at: viewPointFor({ x: fb.x, y: fb.y }, native),
+            };
+          }
           const target = await resolveElement(record, 'point');
-          const ox = native.originX ?? 0;
-          const oy = native.originY ?? 0;
-          if (
-            target.x < ox ||
-            target.y < oy ||
-            target.x >= ox + native.width ||
-            target.y >= oy + native.height
-          ) {
+          if (!isWithinVirtualBounds(target.x, target.y, virtualBoundsOf(native))) {
             throw new Error(
               `el elemento ${record.element} (${describeElement(target.el)}) está fuera de la pantalla principal`,
             );
           }
-          const at = view
-            ? {
-                x: Math.round(((target.x - ox) * view.width) / native.width),
-                y: Math.round(((target.y - oy) * view.height) / native.height),
-              }
-            : { x: target.x, y: target.y };
-          const check = await act(() => backend.click(target.x, target.y, { button, clicks }), at);
+          const at = viewPointFor({ x: target.x, y: target.y }, native);
+          const check = await act(
+            () => backend.click(target.x, target.y, { button, clicks }),
+            at,
+            native,
+          );
           log.info('click element', {
             n: target.el.n,
             x: target.x,
@@ -1073,7 +1309,7 @@ export function createComputerTool(
           // standalone path below: the comparison frames are captured at that
           // geometry.
           const at = { x: p.viewX, y: p.viewY };
-          const check = await act(() => backend.click(p.x, p.y, { button, clicks }), at);
+          const check = await act(() => backend.click(p.x, p.y, { button, clicks }), at, native);
           log.info('click roi', { ...p, changed: check?.changed ?? null });
           return {
             content: [
@@ -1099,14 +1335,7 @@ export function createComputerTool(
         const p = coords(record, view ?? native, native);
         // The comparison frames are at the downscaled geometry, so the action point
         // is scaled down with them rather than handed over in native pixels.
-        const ox = native.originX ?? 0;
-        const oy = native.originY ?? 0;
-        const at = view
-          ? {
-              x: Math.round(((p.x - ox) * view.width) / native.width),
-              y: Math.round(((p.y - oy) * view.height) / native.height),
-            }
-          : { x: p.x, y: p.y };
+        const at = viewPointFor(p, native);
         const check = await act(
           () =>
             backend.click(p.x, p.y, {
@@ -1114,6 +1343,7 @@ export function createComputerTool(
               clicks,
             }),
           at,
+          native,
         );
         log.info('click', { ...p, changed: check?.changed ?? null });
         return {
@@ -1131,6 +1361,7 @@ export function createComputerTool(
 
       case 'move': {
         rejectRoi(record, 'move');
+        baseline.clear();
         const native = await backend.screenSize();
         assertSameDesktop(native);
         const p = coords(record, view ?? native, native);
@@ -1160,9 +1391,7 @@ export function createComputerTool(
           const target = await resolveElement(record, 'point');
           p = { x: target.x, y: target.y };
           what = ` sobre el elemento ${target.el.n} (${describeElement(target.el)})`;
-          const ox = native.originX ?? 0;
-          const oy = native.originY ?? 0;
-          if (p.x < ox || p.y < oy || p.x >= ox + native.width || p.y >= oy + native.height) {
+          if (!isWithinVirtualBounds(p.x, p.y, virtualBoundsOf(native))) {
             throw new Error(`el elemento ${target.el.n} está fuera de la pantalla principal`);
           }
         } else {
@@ -1170,16 +1399,9 @@ export function createComputerTool(
           p = coords(record, view ?? native, native);
           what = ` en ${p.x},${p.y}`;
         }
-        const scrollOx = native.originX ?? 0;
-        const scrollOy = native.originY ?? 0;
-        const at = view
-          ? {
-              x: Math.round(((p.x - scrollOx) * view.width) / native.width),
-              y: Math.round(((p.y - scrollOy) * view.height) / native.height),
-            }
-          : { x: p.x, y: p.y };
+        const at = viewPointFor(p, native);
         const wheel = backend.scroll.bind(backend);
-        const check = await act(() => wheel(p.x, p.y, amount), at);
+        const check = await act(() => wheel(p.x, p.y, amount), at, native);
         return {
           content: [
             {
@@ -1200,7 +1422,7 @@ export function createComputerTool(
         assertSameDesktop(native);
         const from = coords(record, view ?? native, native);
         const to = coords({ x: record.toX, y: record.toY }, view ?? native, native);
-        const check = await act(() => backend.drag(from.x, from.y, to.x, to.y));
+        const check = await act(() => backend.drag(from.x, from.y, to.x, to.y), undefined, native);
         return {
           content: [
             {
@@ -1221,10 +1443,74 @@ export function createComputerTool(
         // typed that on the real desktop.
         const text = textArg(record.text);
         if (!text) throw new Error('la acción type necesita texto');
+        const pattern = parsePattern(record.pattern);
+        if (pattern && record.element === undefined) {
+          throw new Error('pattern necesita element del último mapa');
+        }
         // Characters as a person counts them (code points): `text.length` counts an
         // emoji as 2, so «Escritos N» disagreed with the «Parcial: … N de M» that
         // the Windows backend reports, and the model resumed from the wrong place.
         const chars = Array.from(text).length;
+        if (pattern) {
+          const ref = validateElementRef(record);
+          const uiaAction = buildUiaPatternAction(pattern, text);
+          let usedPattern: Extract<UiaPatternResult, { state: 'ok' }> | null = null;
+          const check = await act(async () => {
+            const patOk = await tryControlPattern(ref, uiaAction);
+            if (patOk) {
+              usedPattern = patOk;
+              return;
+            }
+            await resolveElement(record, 'focus');
+            await backend.type(text);
+          });
+          const okPat = usedPattern as Extract<UiaPatternResult, { state: 'ok' }> | null;
+          if (okPat) {
+            log.info('type controlPattern', {
+              n: ref.el.n,
+              pattern: okPat.pattern,
+              chars,
+              changed: check?.changed ?? null,
+            });
+            return {
+              content: [
+                {
+                  type: 'text',
+                  text: `Patrón ${okPat.pattern} (${chars} caracteres) en el elemento ${ref.el.n} (${describeElement(ref.el)})${
+                    check ? `\n${check.verdict}` : ''
+                  }`,
+                },
+              ],
+              details: {
+                chars,
+                element: ref.el.n,
+                pattern: okPat.pattern,
+                uia: true,
+                fallback: false,
+                verified: verifiedOf(check),
+              },
+              at: null,
+            };
+          }
+          log.info('typed (pattern fallback)', { chars, pattern, changed: check?.changed ?? null });
+          return {
+            content: [
+              {
+                type: 'text',
+                text: `Escritos ${chars} caracteres en el elemento ${ref.el.n} (${describeElement(ref.el)})${
+                  check ? `\n${check.verdict}` : ''
+                }`,
+              },
+            ],
+            details: {
+              chars,
+              element: ref.el.n,
+              fallback: true,
+              verified: verifiedOf(check),
+            },
+            at: null,
+          };
+        }
         // Con element, el foco del teclado va antes a ese campo (sin clicar nada).
         const into = record.element !== undefined ? await resolveElement(record, 'focus') : null;
         const check = await act(() => backend.type(text));
@@ -1346,16 +1632,32 @@ export function createComputerTool(
         before === null &&
         baselineError === null
       ) {
+        if (baseline.has) {
+          const size = await backend.screenSize().catch(() => null);
+          if (size) {
+            before = baseline.reuse({
+              nativeWidth: size.width,
+              nativeHeight: size.height,
+              ...(size.originX !== undefined ? { originX: size.originX } : {}),
+              ...(size.originY !== undefined ? { originY: size.originY } : {}),
+            });
+          }
+        }
         // The baseline only feeds the final diff. A failed capture must not stop
         // the batch: the action has not run yet, and reporting it as FAILED made
         // a flaky capture block every desktop sequence. Not retried on later
         // items: a baseline taken after item 0 ran would compare the wrong frames.
-        try {
-          before = await backend.screenshot();
-        } catch (err) {
-          baselineError = errorText(err);
-          log.warn('batch verification baseline capture failed', { err });
+        if (!before) {
+          try {
+            before = await backend.screenshot();
+          } catch (err) {
+            baselineError = errorText(err);
+            log.warn('batch verification baseline capture failed', { err });
+          }
         }
+        baseline.clear();
+      } else if (!config.verifyActions && isMutatingAction(name)) {
+        baseline.clear();
       }
       try {
         const out = await runAction(item, { verifyResult: false });
@@ -1416,6 +1718,7 @@ export function createComputerTool(
       try {
         after = await backend.screenshot();
       } catch (err) {
+        baseline.clear();
         // The actions already ran. Throwing here lost the per-item report and the
         // model, seeing only an error, repeated the whole batch: double clicks,
         // text typed twice.
@@ -1425,6 +1728,7 @@ export function createComputerTool(
       if (after) {
         const afterShot = after;
         lastAfter = afterShot;
+        baseline.remember(afterShot);
         // Each pair shares the two frames and differs in the window it checks: a
         // click's window is the 96x96 box around its point (radius 48, matching a
         // standalone click), an untargeted action counts anywhere.

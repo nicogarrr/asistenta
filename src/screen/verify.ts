@@ -1577,6 +1577,9 @@ export interface Screenshot {
   /** Real desktop size the frame was taken from, for scaleRegion translations. */
   nativeWidth: number;
   nativeHeight: number;
+  /** Virtual desktop origin (can be negative on multi-monitor setups). */
+  originX?: number;
+  originY?: number;
   /** Set when a requested ROI crop could not be performed and the full frame is returned instead. */
   detail?: string;
 }
@@ -1593,6 +1596,9 @@ export interface TimedScreenshot extends Screenshot {
 export interface BaselineGeometry {
   nativeWidth: number;
   nativeHeight: number;
+  /** Virtual desktop origin; omitted means the default (0,0). */
+  originX?: number;
+  originY?: number;
 }
 
 /**
@@ -1616,6 +1622,10 @@ export function reusableBaseline(
   if (native.nativeWidth <= 0 || native.nativeHeight <= 0) return null;
   if (previous.nativeWidth !== native.nativeWidth) return null;
   if (previous.nativeHeight !== native.nativeHeight) return null;
+  // Same monitor layout: a frame from the left monitor is not a valid baseline
+  // for the right one, even when both are the same size.
+  if ((previous.originX ?? 0) !== (native.originX ?? 0)) return null;
+  if ((previous.originY ?? 0) !== (native.originY ?? 0)) return null;
   if (now - previous.takenAt > Math.max(0, maxAgeMs)) return null;
   return {
     image: previous.image,
@@ -1624,6 +1634,8 @@ export function reusableBaseline(
     height: previous.height,
     nativeWidth: previous.nativeWidth,
     nativeHeight: previous.nativeHeight,
+    ...(previous.originX !== undefined ? { originX: previous.originX } : {}),
+    ...(previous.originY !== undefined ? { originY: previous.originY } : {}),
     ...(previous.detail ? { detail: previous.detail } : {}),
   };
 }

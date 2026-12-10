@@ -16,7 +16,7 @@
 import type { AgentTool } from '@earendil-works/pi-agent-core';
 import { lazySchema, Type } from '../core/lazy-schema.js';
 import { log } from '../log.js';
-import { type Embedder, hybridRank } from '../memory/semantic.js';
+import { type Embedder, type EmbeddingCacheStore, hybridRank } from '../memory/semantic.js';
 import { decideToSave } from '../skills/autocreate.js';
 import type { RepeatTracker } from '../skills/repeats.js';
 import { checkSkill, type SelfCheckEnv } from '../skills/selfcheck.js';
@@ -130,6 +130,8 @@ export interface SkillsToolDeps {
   store: SkillStore;
   /** S5: present only when PA_SEMANTIC_RECALL=1; failures fall back to lexical. */
   semantic?: Embedder;
+  /** Caché persistente en SQLite para reutilizar embeddings de habilidades entre arranques. */
+  embeddingCache?: EmbeddingCacheStore;
   /** Para el auto-chequeo: qué hay configurado y qué herramientas hay cargadas. */
   checkEnv?: () => SelfCheckEnv | Promise<SelfCheckEnv>;
   /** Recetas repetidas: la oferta «¿la guardo como habilidad?» pendiente de un sí. */
@@ -139,7 +141,7 @@ export interface SkillsToolDeps {
 }
 
 export function createSkillsTool(deps: SkillsToolDeps): AgentTool<ReturnType<typeof SkillsParams>> {
-  const { store, semantic, checkEnv, repeats } = deps;
+  const { store, semantic, embeddingCache, checkEnv, repeats } = deps;
   return {
     name: SKILLS_TOOL_NAME,
     label: 'Skills',
@@ -347,11 +349,14 @@ export function createSkillsTool(deps: SkillsToolDeps): AgentTool<ReturnType<typ
             try {
               hits = await hybridRank({
                 query,
-                items: store.list(),
+                items: store.list().filter((s) => !s.disabled),
                 text: (s) => `${s.name} ${s.description} ${s.whenToUse} ${s.category}`,
                 lexical: scoreSkill,
                 embedder: semantic,
                 limit: 10,
+                cache: embeddingCache,
+                scope: 'skills',
+                entryId: (s) => s.id,
               });
             } catch (err) {
               log.warn('semantic skill search unavailable, lexical fallback', { err: String(err) });

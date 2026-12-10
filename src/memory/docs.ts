@@ -10,6 +10,8 @@ import { withTimeout } from '../utils.js';
 import { extractOfficeText, officeKind } from './office.js';
 import {
   type Embedder,
+  type EmbeddingCacheStore,
+  fuseRrf,
   hybridRankDetailed,
   SEMANTIC_CANDIDATES,
   sharedTokens,
@@ -93,6 +95,8 @@ export interface DocMemoryOptions {
   pdfjsLoader?: () => Promise<PdfjsLike>;
   /** Test-only: shorten the extraction budget so timeout tests stay fast. */
   extractTimeoutMs?: number;
+  /** Optional persistent SQLite vector cache to skip re-embedding unchanged chunks. */
+  embeddingCache?: EmbeddingCacheStore;
 }
 
 /** A document bigger than this extracts more noise than signal in one pass. */
@@ -265,6 +269,7 @@ export class DocMemory {
   readonly #now: () => number;
   readonly #pdfjsLoader?: () => Promise<PdfjsLike>;
   readonly #extractTimeoutMs: number;
+  readonly #embeddingCache?: EmbeddingCacheStore;
 
   constructor(options: DocMemoryOptions) {
     mkdirSync(options.directory, { recursive: true });
@@ -304,6 +309,7 @@ export class DocMemory {
     this.#now = options.now ?? Date.now;
     this.#pdfjsLoader = options.pdfjsLoader;
     this.#extractTimeoutMs = options.extractTimeoutMs ?? EXTRACT_TIMEOUT_MS;
+    this.#embeddingCache = options.embeddingCache;
   }
 
   /** Index one downloaded document under a scope. Returns null when there was
@@ -607,7 +613,8 @@ export class DocMemory {
     embedder: Embedder,
     limit = DEFAULT_SEARCH_LIMIT,
   ): Promise<DocHybridResult> {
-    const lexical = this.searchIn(scopes, query, limit);
+    const cap = Math.max(1, Math.floor(limit));
+    const lexical = this.searchIn(scopes, query, cap);
     const seenTexts = new Set<string>();
     const candidates: DocChunkCandidate[] = [];
     for (const c of this.chunksForSearch(scopes, query)) {
@@ -631,7 +638,9 @@ export class DocMemory {
         text: (c) => c.text,
         lexical: (c, q) => sharedTokens(c.text, q),
         embedder,
-        limit,
+        limit: candidates.length,
+        cache: this.#embeddingCache,
+        scope: 'docs',
       });
     } catch (err) {
       log.warn('semantic doc recall unavailable, lexical fallback', {
@@ -639,24 +648,24 @@ export class DocMemory {
       });
       return { hits: lexical, fallback: true };
     }
-    const seenDocs = new Set(lexical.map((h) => h.docId));
-    const hits = [...lexical];
-    for (const hit of ranked) {
-      if (hits.length >= limit) break;
-      if (seenDocs.has(hit.item.docId)) continue;
-      seenDocs.add(hit.item.docId);
-      hits.push({
+    const hits = fuseRrf({
+      lexical,
+      ranked,
+      lexicalId: (h) => h.docId,
+      semanticId: (c) => c.docId,
+      toOutput: (hit, rrfScore) => ({
         docId: hit.item.docId,
         title: hit.item.title,
         at: new Date(hit.item.at).toISOString(),
         // Sin marca FTS: el fragmento entero recortado es la cita.
         snippet: sliceSafe(hit.item.text.replace(/\s+/g, ' '), 240),
-        // Puntuación híbrida, no bm25: menor (más negativo) es mejor, como en search.
-        rank: -hit.score,
+        // Puntuación RRF, no bm25: menor (más negativo) es mejor, como en search.
+        rank: -rrfScore,
         mimeType: hit.item.mimeType,
         truncated: hit.item.truncated,
-      });
-    }
+      }),
+      limit: cap,
+    });
     return { hits, fallback: false };
   }
 

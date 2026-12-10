@@ -50,10 +50,12 @@ export interface ModelCaps {
   contextWindow: number;
   /** Tope de tokens de salida por respuesta. */
   maxOutput: number;
-  /** EUR por millon de tokens de entrada (incluye lecturas de cache). */
+  /** EUR por millon de tokens de entrada. */
   inputPerMTok: number;
   /** EUR por millon de tokens de salida. */
   outputPerMTok: number;
+  /** EUR por millon de tokens leidos de cache; si falta, se aplica inputPerMTok. */
+  cacheReadPerMTok?: number;
   supportsImages: boolean;
   reasoning: boolean;
 }
@@ -68,12 +70,13 @@ export interface ModelConfigLike {
 
 const OPENCODE_CAPS: ModelCaps = {
   id: 'deepseek-v4.1-flash',
-  contextWindow: 1_048_576,
-  maxOutput: 32_000,
-  inputPerMTok: 0,
-  outputPerMTok: 0,
+  contextWindow: 1_000_000,
+  maxOutput: 384_000,
+  inputPerMTok: 0.15,
+  outputPerMTok: 0.6,
+  cacheReadPerMTok: 0.003,
   supportsImages: true,
-  reasoning: false,
+  reasoning: true,
 };
 
 const OPENCODE_LOCAL_CAPS: ModelCaps = {
@@ -102,6 +105,7 @@ const OPENAI_DEFAULT: ModelCaps = {
   maxOutput: 32_768,
   inputPerMTok: 0.37,
   outputPerMTok: 1.48,
+  cacheReadPerMTok: 0.0925,
   supportsImages: true,
   reasoning: false,
 };
@@ -112,6 +116,7 @@ const ANTHROPIC_DEFAULT: ModelCaps = {
   maxOutput: 16_384,
   inputPerMTok: 2.75,
   outputPerMTok: 13.8,
+  cacheReadPerMTok: 0.275,
   supportsImages: true,
   reasoning: true,
 };
@@ -122,6 +127,7 @@ const GEMINI_DEFAULT: ModelCaps = {
   maxOutput: 65_536,
   inputPerMTok: 0.14,
   outputPerMTok: 0.55,
+  cacheReadPerMTok: 0.035,
   supportsImages: true,
   reasoning: true,
 };
@@ -142,6 +148,7 @@ const DEEPSEEK_DEFAULT: ModelCaps = {
   maxOutput: 8_192,
   inputPerMTok: 0.25,
   outputPerMTok: 1.0,
+  cacheReadPerMTok: 0.025,
   supportsImages: false,
   reasoning: false,
 };
@@ -207,13 +214,20 @@ export const MODEL_CATALOG: Readonly<Record<ModelPreset, Readonly<Record<string,
     '*': OPENROUTER_CAPS,
   },
   openai: {
-    'gpt-4.1': { ...OPENAI_DEFAULT, id: 'gpt-4.1', inputPerMTok: 1.85, outputPerMTok: 7.4 },
+    'gpt-4.1': {
+      ...OPENAI_DEFAULT,
+      id: 'gpt-4.1',
+      inputPerMTok: 1.85,
+      outputPerMTok: 7.4,
+      cacheReadPerMTok: 0.4625,
+    },
     'gpt-4.1-mini': OPENAI_DEFAULT,
     'gpt-4.1-nano': {
       ...OPENAI_DEFAULT,
       id: 'gpt-4.1-nano',
       inputPerMTok: 0.09,
       outputPerMTok: 0.37,
+      cacheReadPerMTok: 0.0225,
     },
     'gpt-4o': {
       ...OPENAI_DEFAULT,
@@ -222,6 +236,7 @@ export const MODEL_CATALOG: Readonly<Record<ModelPreset, Readonly<Record<string,
       maxOutput: 16_384,
       inputPerMTok: 2.3,
       outputPerMTok: 9.2,
+      cacheReadPerMTok: 0.575,
     },
     'gpt-4o-mini': {
       ...OPENAI_DEFAULT,
@@ -230,6 +245,7 @@ export const MODEL_CATALOG: Readonly<Record<ModelPreset, Readonly<Record<string,
       maxOutput: 16_384,
       inputPerMTok: 0.14,
       outputPerMTok: 0.55,
+      cacheReadPerMTok: 0.035,
     },
     'o3-mini': {
       ...OPENAI_DEFAULT,
@@ -240,6 +256,7 @@ export const MODEL_CATALOG: Readonly<Record<ModelPreset, Readonly<Record<string,
       reasoning: true,
       inputPerMTok: 1.0,
       outputPerMTok: 4.05,
+      cacheReadPerMTok: 0.25,
     },
     'o4-mini': {
       ...OPENAI_DEFAULT,
@@ -249,6 +266,7 @@ export const MODEL_CATALOG: Readonly<Record<ModelPreset, Readonly<Record<string,
       reasoning: true,
       inputPerMTok: 1.0,
       outputPerMTok: 4.05,
+      cacheReadPerMTok: 0.25,
     },
     '*': OPENAI_DEFAULT,
   },
@@ -259,6 +277,7 @@ export const MODEL_CATALOG: Readonly<Record<ModelPreset, Readonly<Record<string,
       id: 'claude-opus-4-20250514',
       inputPerMTok: 13.8,
       outputPerMTok: 69.0,
+      cacheReadPerMTok: 1.38,
     },
     'claude-3-7-sonnet-latest': { ...ANTHROPIC_DEFAULT, id: 'claude-3-7-sonnet-latest' },
     'claude-3-5-haiku-latest': {
@@ -267,6 +286,7 @@ export const MODEL_CATALOG: Readonly<Record<ModelPreset, Readonly<Record<string,
       reasoning: false,
       inputPerMTok: 0.74,
       outputPerMTok: 3.7,
+      cacheReadPerMTok: 0.074,
     },
     '*': ANTHROPIC_DEFAULT,
   },
@@ -277,12 +297,14 @@ export const MODEL_CATALOG: Readonly<Record<ModelPreset, Readonly<Record<string,
       id: 'gemini-2.5-flash-lite',
       inputPerMTok: 0.09,
       outputPerMTok: 0.37,
+      cacheReadPerMTok: 0.0225,
     },
     'gemini-2.5-pro': {
       ...GEMINI_DEFAULT,
       id: 'gemini-2.5-pro',
       inputPerMTok: 1.15,
       outputPerMTok: 9.2,
+      cacheReadPerMTok: 0.2875,
     },
     '*': GEMINI_DEFAULT,
   },
@@ -305,6 +327,7 @@ export const MODEL_CATALOG: Readonly<Record<ModelPreset, Readonly<Record<string,
       reasoning: true,
       inputPerMTok: 0.5,
       outputPerMTok: 2.0,
+      cacheReadPerMTok: 0.05,
     },
     '*': DEEPSEEK_DEFAULT,
   },
@@ -426,12 +449,12 @@ export function resolveModelCaps(
   const contextWindow =
     (env ? envNumber('PA_CONTEXT_WINDOW', 1) : undefined) ?? entry.contextWindow;
   const maxOutput = (env ? envNumber('PA_MAX_OUTPUT_TOKENS', 1) : undefined) ?? entry.maxOutput;
-  const inputPerMTok =
-    (env ? envNumber('PA_PRICE_INPUT_PER_MTOK', 0) : undefined) ?? entry.inputPerMTok;
+  const envInput = env ? envNumber('PA_PRICE_INPUT_PER_MTOK', 0) : undefined;
+  const inputPerMTok = envInput ?? entry.inputPerMTok;
   const outputPerMTok =
     (env ? envNumber('PA_PRICE_OUTPUT_PER_MTOK', 0) : undefined) ?? entry.outputPerMTok;
 
-  return {
+  const caps: ModelCaps = {
     ...entry,
     id: requested || entry.id,
     contextWindow,
@@ -439,4 +462,6 @@ export function resolveModelCaps(
     inputPerMTok,
     outputPerMTok,
   };
+  if (envInput !== undefined) delete caps.cacheReadPerMTok;
+  return caps;
 }

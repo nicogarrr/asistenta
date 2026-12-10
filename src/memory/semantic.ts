@@ -281,16 +281,17 @@ export async function hybridRankDetailed<T>(opts: HybridRankOptions<T>): Promise
     lexicalScore: lexical(item, query),
   }));
   let candidates = lexicalEntries;
-  // Tope por defecto al número de candidatos que se embeben: sin él, cada recall
-  // embebe toda la estantería y el coste/latencia se dispara. `maxCandidates` lo
-  // sube o baja por llamada; el orden preserva los aciertos léxicos exactos.
-  const cap = Math.max(1, Math.floor(maxCandidates ?? SEMANTIC_CANDIDATES));
-  if (items.length > cap) {
-    const sorted = [...lexicalEntries].sort(
-      (a, b) => b.lexicalScore - a.lexicalScore || b.index - a.index,
-    );
-    const chosen = new Set(sorted.slice(0, cap).map((hit) => hit.index));
-    candidates = lexicalEntries.filter((entry) => chosen.has(entry.index));
+  // Optional candidate cap: omitted scores all items so paraphrases are never dropped;
+  // when provided, preserves top lexical hits and newest entries up to `maxCandidates`.
+  if (maxCandidates !== undefined && Number.isFinite(maxCandidates)) {
+    const cap = Math.max(1, Math.floor(maxCandidates));
+    if (items.length > cap) {
+      const sorted = [...lexicalEntries].sort(
+        (a, b) => b.lexicalScore - a.lexicalScore || b.index - a.index,
+      );
+      const chosen = new Set(sorted.slice(0, cap).map((hit) => hit.index));
+      candidates = lexicalEntries.filter((entry) => chosen.has(entry.index));
+    }
   }
   const texts = candidates.map((c) => text(c.item));
   const scope = opts.scope ?? 'default';
@@ -345,6 +346,104 @@ export async function hybridRankDetailed<T>(opts: HybridRankOptions<T>): Promise
  */
 export async function hybridRank<T>(opts: HybridRankOptions<T>): Promise<T[]> {
   return (await hybridRankDetailed(opts)).map((hit) => hit.item);
+}
+
+/** Standard Reciprocal Rank Fusion damping constant. */
+export const RRF_K = 60;
+
+export interface RrfMergeOptions<L, S> {
+  lexical: readonly L[];
+  ranked: readonly HybridHit<S>[];
+  lexicalId: (item: L) => string;
+  semanticId: (item: S) => string;
+  toOutput: (hit: HybridHit<S>, rrfScore: number) => L;
+  limit: number;
+  k?: number;
+}
+
+/**
+ * Merges lexical hits with `hybridRankDetailed` hits via Reciprocal Rank Fusion
+ * (`1 / (k + rank)`), preserving lexical hit objects (snippets) on collisions
+ * so semantic matches survive even when `lexical.length >= limit`.
+ */
+export function fuseRrf<L, S>(opts: RrfMergeOptions<L, S>): L[] {
+  const cap = Math.max(1, Math.floor(opts.limit));
+  const k = opts.k ?? RRF_K;
+  const merged = new Map<
+    string,
+    { out: L; rrf: number; semScore: number; bestRank: number; lexRank: number }
+  >();
+  for (let i = 0; i < opts.lexical.length; i++) {
+    const item = opts.lexical[i] as L;
+    const id = opts.lexicalId(item);
+    if (merged.has(id)) continue;
+    const rank = i + 1;
+    merged.set(id, {
+      out: item,
+      rrf: 1 / (k + rank),
+      semScore: 0,
+      bestRank: rank,
+      lexRank: rank,
+    });
+  }
+  // Deduplicate semantic hits by id (e.g. multiple chunks of one doc) and keep
+  // pure-lexical items without cosine support from double-counting against paraphrases.
+  const strongById = new Map<string, HybridHit<S>>();
+  for (const hit of opts.ranked) {
+    if (hit.semanticScore < SEMANTIC_MIN_COSINE) continue;
+    const id = opts.semanticId(hit.item);
+    const prev = strongById.get(id);
+    if (
+      !prev ||
+      hit.semanticScore > prev.semanticScore ||
+      (hit.semanticScore === prev.semanticScore && hit.score > prev.score)
+    ) {
+      strongById.set(id, hit);
+    }
+  }
+  const strongSemantic = [...strongById.values()].sort(
+    (a, b) => b.semanticScore - a.semanticScore || b.score - a.score,
+  );
+  const seenSemIds = new Set(strongById.keys());
+  const partialTail: HybridHit<S>[] = [];
+  for (const hit of opts.ranked) {
+    if (hit.semanticScore >= SEMANTIC_MIN_COSINE) continue;
+    const id = opts.semanticId(hit.item);
+    if (merged.has(id) || seenSemIds.has(id)) continue;
+    seenSemIds.add(id);
+    partialTail.push(hit);
+  }
+  const semList = [...strongSemantic, ...partialTail].slice(0, cap);
+  for (let j = 0; j < semList.length; j++) {
+    const hit = semList[j] as HybridHit<S>;
+    const id = opts.semanticId(hit.item);
+    const rank = j + 1;
+    const contrib = 1 / (k + rank);
+    const existing = merged.get(id);
+    if (existing) {
+      existing.rrf += contrib;
+      existing.semScore = Math.max(existing.semScore, hit.semanticScore);
+      existing.bestRank = Math.min(existing.bestRank, rank);
+    } else {
+      merged.set(id, {
+        out: opts.toOutput(hit, contrib),
+        rrf: contrib,
+        semScore: hit.semanticScore,
+        bestRank: rank,
+        lexRank: Number.POSITIVE_INFINITY,
+      });
+    }
+  }
+  return [...merged.values()]
+    .sort(
+      (a, b) =>
+        b.rrf - a.rrf ||
+        b.semScore - a.semScore ||
+        a.bestRank - b.bestRank ||
+        a.lexRank - b.lexRank,
+    )
+    .slice(0, cap)
+    .map((entry) => entry.out);
 }
 
 /**

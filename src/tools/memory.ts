@@ -1,3 +1,4 @@
+import { localDay } from '../datecontext.js';
 import { resolve, sep } from 'node:path';
 import type { AgentTool, AgentToolResult } from '@earendil-works/pi-agent-core';
 import { lazySchema, Type } from '../core/lazy-schema.js';
@@ -12,7 +13,7 @@ import {
   resolverEnlace,
 } from '../memory/obsidian.js';
 import { CROSS_SCOPE_MAX, type RecallEvent, type RecallMode } from '../memory/recall-metrics.js';
-import { type Embedder, hybridRank } from '../memory/semantic.js';
+import { type Embedder, type EmbeddingCacheStore, hybridRank } from '../memory/semantic.js';
 import type { SessionHit, SessionStore } from '../memory/sessions.js';
 import { looksLikeSecret, type MemorySnapshot } from '../memory/snapshot.js';
 import { normalizarTema } from '../memory/temas.js';
@@ -21,6 +22,7 @@ import {
   looksLikeCredential,
   type MemoryEntry,
   type MemoryStore,
+  memoriaCaducada,
   memoryScopesFor,
   parseTemaLine,
   scopesOutside,
@@ -181,6 +183,8 @@ export interface MemoryToolOpts {
   ownerRead?: () => readonly string[];
   /** Tope de aciertos de fuera del chat propio (por defecto CROSS_SCOPE_MAX). */
   crossScopeMax?: number;
+  /** Caché persistente en SQLite para reutilizar embeddings entre arranques. */
+  embeddingCache?: EmbeddingCacheStore;
 }
 
 /** Current facts only: a replaced entry is history, not something to act on. */
@@ -430,16 +434,20 @@ export function createMemoryTool(
           let hits: MemoryEntry[];
           let crossHits: MemoryEntry[] = [];
           if (query) {
+            const today = localDay();
             const rankIn = async (scopes: readonly string[]): Promise<MemoryEntry[]> => {
               if (!semantic) return store.recallIn(scopes, query);
               try {
                 return await hybridRank({
                   query,
-                  items: activeOnly(store.allIn(scopes)),
+                  items: activeOnly(store.allIn(scopes)).filter((e) => !memoriaCaducada(e, today)),
                   text: (e) => `${e.text} ${e.tags.join(' ')}`,
                   lexical: scoreEntry,
                   embedder: semantic,
                   limit: 10,
+                  cache: opts.embeddingCache,
+                  scope: scopes[0] ?? 'default',
+                  entryId: (e) => e.id,
                 });
               } catch (err) {
                 fallback = true;

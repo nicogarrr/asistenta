@@ -1,6 +1,7 @@
 import type { AgentTool } from '@earendil-works/pi-agent-core';
 import { lazySchema, Type } from '../core/lazy-schema.js';
-import { AMAZON_ORIGIN } from '../precios/amazon.js';
+
+const AMAZON_ORIGIN = 'https://www.amazon.es';
 
 /**
  * Pagar desde el iPhone (Nico, 7 nov: «Todo» a la idea 5). Asistenta deja el carrito o

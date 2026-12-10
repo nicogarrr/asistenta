@@ -27,7 +27,6 @@ recomendaciones del equipo y lo descartado.
 - [OCR de PDF y fotos por Telegram](ocr-telegram.md)
 - [PDF a texto: tablas comprobadas](pdf-texto.md)
 - [Vigilar precios desde el chat](vigilar-precio.md)
-- [Vigilante de errores de precio — Amazon.es](PRECIOS.md)
 - [Pedido semanal de Mercadona](MERCADONA.md)
 - [`/consumo`: tokens y coste estimado](consumo.md)
 - [Copias de seguridad](copias-de-seguridad.md)

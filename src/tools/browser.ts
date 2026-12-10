@@ -2,9 +2,11 @@ import type { AgentTool } from '@earendil-works/pi-agent-core';
 import { notePageAfterFailedCall } from '../browser/page-after-call.js';
 import {
   type BrowserService,
+  type DialogRecord,
   type ExecJsResult,
   expandRef,
   looksLikeCssSelector,
+  type ScrollDirection,
   type TargetResult,
   type WaitResult,
 } from '../browser/service.js';
@@ -106,9 +108,36 @@ const BrowserParams = lazySchema(() =>
       Type.Literal('pick'),
       Type.Literal('screenshot'),
       Type.Literal('media'),
+      Type.Literal('tabs'),
+      Type.Literal('scroll'),
       Type.Literal('back'),
       Type.Literal('close'),
     ]),
+    sub: Type.Optional(
+      Type.Union(
+        [Type.Literal('list'), Type.Literal('new'), Type.Literal('switch'), Type.Literal('close')],
+        { description: 'For tabs: list (default) | new | switch | close.' },
+      ),
+    ),
+    index: Type.Optional(
+      Type.Number({ description: 'For tabs with sub=switch or sub=close: 0-based tab index.' }),
+    ),
+    direction: Type.Optional(
+      Type.Union(
+        [
+          Type.Literal('down'),
+          Type.Literal('up'),
+          Type.Literal('left'),
+          Type.Literal('right'),
+          Type.Literal('top'),
+          Type.Literal('bottom'),
+        ],
+        { description: 'For scroll: down (default) | up | left | right | top | bottom.' },
+      ),
+    ),
+    amount: Type.Optional(
+      Type.Number({ description: 'For scroll: pixels to scroll (default 600).' }),
+    ),
     what: Type.Optional(
       Type.String({
         description:
@@ -126,11 +155,13 @@ const BrowserParams = lazySchema(() =>
           'locked (no click/choose/fill/press) until you open or go back.',
       }),
     ),
-    url: Type.Optional(Type.String({ description: 'For open. Must be http(s).' })),
+    url: Type.Optional(
+      Type.String({ description: 'For open (and optionally tabs sub=new). Must be http(s).' }),
+    ),
     selector: Type.Optional(
       Type.String({
         description:
-          'CSS or text target for click/fill/press/wait. A selector from the snapshot is ' +
+          'CSS or text target for click/fill/press/wait/scroll. A selector from the snapshot is ' +
           'best, but plain visible text also works: click/fill accept "Buscar" as well as ' +
           '"#buscar", and if the selector is stale they fall back to role, text and label.',
       }),
@@ -446,7 +477,8 @@ export async function challengeNote(
   scope: string,
   sendImage?: (png: Buffer) => Promise<boolean>,
 ): Promise<{ text: string; kind: string } | null> {
-  const found = await service.detectChallenge(scope);
+  const found =
+    typeof service.detectChallenge === 'function' ? await service.detectChallenge(scope) : null;
   if (!found) return null;
   let host = found.url;
   try {
@@ -557,10 +589,12 @@ export function createBrowserTool(
       '4. action=screenshot only when you need to see something a selector cannot',
       '   express (canvas, a video, a rendered image, an unexpected layout).',
       '',
-      'BEFORE SAYING SOMETHING IS NOT THERE: scroll (action=press key="End" or "PageDown")',
+      'BEFORE SAYING SOMETHING IS NOT THERE: scroll (action=scroll direction=down or action=press key="End")',
       'and press any "Ver más" / "Cargar más" / "Siguiente", then snapshot again, until the',
       'page stops showing anything new. Only then say it is not there, and say what you',
       'checked. A first screen without the thing is not proof that it does not exist.',
+      '',
+      'TABS: action=tabs with sub=list (default) | new (optional url) | switch (index) | close (optional index).',
       '',
       'DROPDOWNS AND AUTOCOMPLETE - USE action=choose, NOT fill plus a click:',
       '  action=choose selector="#origen" text="Madrid"',
@@ -699,7 +733,12 @@ export function createBrowserTool(
           if (info.note) body.push(info.note);
           if (note) body.unshift(note.text);
           return {
-            content: [{ type: 'text', text: `${body.join('\n')}${visibleNote(info.visible)}` }],
+            content: [
+              {
+                type: 'text',
+                text: `${body.join('\n')}${dialogsNote(service, scope)}${visibleNote(info.visible)}`,
+              },
+            ],
             details: note ? { ...info, captcha: note.kind } : info,
           };
         }
@@ -744,7 +783,7 @@ export function createBrowserTool(
             content: [
               {
                 type: 'text',
-                text: `${note ? `${note.text}\n` : ''}${said}${visibleNote(result.visible)}`,
+                text: `${note ? `${note.text}\n` : ''}${said}${dialogsNote(service, scope)}${visibleNote(result.visible)}`,
               },
             ],
             details: { ...result, ...(note ? { captcha: note.kind } : {}) },
@@ -829,7 +868,7 @@ export function createBrowserTool(
               content: [
                 {
                   type: 'text',
-                  text: `${describeTarget(resolved, { done: 'filled', missing: 'encontrar el campo para escribir en' })}${visibleNote(resolved.visible)}`,
+                  text: `${describeTarget(resolved, { done: 'filled', missing: 'encontrar el campo para escribir en' })}${dialogsNote(service, scope)}${visibleNote(resolved.visible)}`,
                 },
               ],
               details: { ...resolved, ...secretDetails },
@@ -885,7 +924,7 @@ export function createBrowserTool(
             content: [
               {
                 type: 'text',
-                text: `${text.text}${resolved.how === 'selector' ? '' : ` (resolved as ${resolved.how})`}${visibleNote(resolved.visible)}`,
+                text: `${text.text}${resolved.how === 'selector' ? '' : ` (resolved as ${resolved.how})`}${dialogsNote(service, scope)}${visibleNote(resolved.visible)}`,
               },
             ],
             details: { ...resolved, ...secretDetails, filled: text.text },
@@ -901,7 +940,7 @@ export function createBrowserTool(
           const option = record.option === undefined ? undefined : String(record.option);
           const r = await service.autocomplete(scope, selector, value, option);
           return {
-            content: [{ type: 'text', text: r.message }],
+            content: [{ type: 'text', text: `${r.message}${dialogsNote(service, scope)}` }],
             details: { selector, ok: r.ok, value: r.value, suggestions: r.suggestions },
           };
         }
@@ -909,34 +948,30 @@ export function createBrowserTool(
         case 'press': {
           const target = requireTarget(record);
           const key = String(record.key ?? 'Enter');
-          const resolved = await service.resolveTarget(scope, target, {
+          const result = await service.press(scope, target, key, {
             timeoutMs: readTimeout(record),
           });
-          if (!resolved.ok) {
+          if (!result.ok) {
             return {
               content: [
                 {
                   type: 'text',
-                  text: `${describeTarget(resolved, { done: 'pressed', missing: 'encontrar el elemento' })}${visibleNote(resolved.visible)}`,
+                  text: `${result.reason ?? `No he podido encontrar el elemento "${target}".`}${dialogsNote(service, scope)}${visibleNote(result.visible)}`,
                 },
               ],
-              details: { ...resolved, key },
+              details: { ...result, target, key },
             };
           }
-          const text = await service.execJs(
-            scope,
-            `await ${resolved.locatorJs}.press(${JSON.stringify(key)});
-return 'pressed ' + ${JSON.stringify(key)} + ' on ' + ${JSON.stringify(resolved.how)} + ' (${resolved.how})';`,
-          );
           const note = await challengeNote(service, scope, sendImage);
+          const actionText = `pressed ${key} on ${result.how}`;
           return {
             content: [
               {
                 type: 'text',
-                text: `${note ? `${note.text}\n` : ''}${text.text}${visibleNote(resolved.visible)}`,
+                text: `${note ? `${note.text}\n` : ''}${actionText}${dialogsNote(service, scope)}${visibleNote(result.visible)}`,
               },
             ],
-            details: { ...resolved, key, ...(note ? { captcha: note.kind } : {}) },
+            details: { ...result, target, key, ...(note ? { captcha: note.kind } : {}) },
           };
         }
 
@@ -954,7 +989,7 @@ return 'pressed ' + ${JSON.stringify(key)} + ' on ' + ${JSON.stringify(resolved.
             content: [
               {
                 type: 'text',
-                text: `${describeWait(result)}${visibleNote(result.visible)}`,
+                text: `${describeWait(result)}${dialogsNote(service, scope)}${visibleNote(result.visible)}`,
               },
             ],
             details: { ...result },
@@ -1056,6 +1091,12 @@ return 'pressed ' + ${JSON.stringify(key)} + ' on ' + ${JSON.stringify(resolved.
           };
         }
 
+        case 'tabs':
+          return executeTabs(service, scope, record);
+
+        case 'scroll':
+          return executeScroll(service, scope, record);
+
         case 'back': {
           const info = await service.back(scope);
           const visible = windowVisible(service, scope);
@@ -1063,7 +1104,7 @@ return 'pressed ' + ${JSON.stringify(key)} + ' on ' + ${JSON.stringify(resolved.
             content: [
               {
                 type: 'text',
-                text: `Now at ${info.url}\nTitle: ${info.title}${visibleNote(visible)}`,
+                text: `Now at ${info.url}\nTitle: ${info.title}${dialogsNote(service, scope)}${visibleNote(visible)}`,
               },
             ],
             details: { ...info, visible },
@@ -1265,4 +1306,135 @@ function describeWait(result: WaitResult): string {
     return `"${result.waitedFor}" ha aparecido y es visible (${result.waitedMs}ms). Ya puedes actuar sobre él.`;
   }
   return result.reason ?? `"${result.waitedFor}" no ha aparecido.`;
+}
+
+/**
+ * Format any JS dialogs (alert/confirm/prompt/beforeunload) that were auto-dismissed
+ * since the previous action. Tolerates mocks that omit `consumeDialogs` or return non-arrays.
+ */
+function dialogsNote(service: BrowserService, scope: string): string {
+  let dialogs: DialogRecord[] | undefined;
+  try {
+    dialogs = service.consumeDialogs?.(scope);
+  } catch {
+    return '';
+  }
+  if (!Array.isArray(dialogs) || dialogs.length === 0) return '';
+  const lines = dialogs.map((d) => {
+    const msg = d.message ? `: "${d.message}"` : '';
+    const def = d.defaultValue ? ` (default="${d.defaultValue}")` : '';
+    return `- [${d.type}]${msg}${def} (${d.action})`;
+  });
+  return `\nDiálogos JS cerrados automáticamente (${dialogs.length}):\n${lines.join('\n')}`;
+}
+
+const SCROLL_DIRECTIONS = new Set<ScrollDirection>([
+  'down',
+  'up',
+  'left',
+  'right',
+  'top',
+  'bottom',
+]);
+
+async function executeTabs(
+  service: BrowserService,
+  scope: string,
+  record: Record<string, unknown>,
+) {
+  const sub = String(record.sub ?? 'list');
+  const preDialogs = sub === 'close' ? dialogsNote(service, scope) : '';
+  let text: string;
+  let details: Record<string, unknown>;
+  switch (sub) {
+    case 'list': {
+      const tabs = await service.listTabs(scope);
+      text =
+        tabs.length === 0
+          ? 'No hay pestañas abiertas.'
+          : tabs
+              .map(
+                (t) =>
+                  `[${t.index}]${t.active ? ' *' : '  '} ${t.url || 'about:blank'}${t.title ? ` — ${t.title}` : ''}`,
+              )
+              .join('\n');
+      details = { sub, tabs, count: tabs.length };
+      break;
+    }
+    case 'new': {
+      const rawUrl = record.url === undefined ? '' : String(record.url).trim();
+      const tab = await service.newTab(scope, rawUrl || undefined);
+      text = `Opened tab [${tab.index}]: ${tab.url || 'about:blank'}${tab.title ? ` — ${tab.title}` : ''}`;
+      details = { sub, tab };
+      break;
+    }
+    case 'switch': {
+      const idx = Number(record.index);
+      if (record.index === undefined || !Number.isInteger(idx) || idx < 0) {
+        throw new Error('la acción tabs con sub="switch" necesita index (entero >= 0)');
+      }
+      const tab = await service.switchTab(scope, idx);
+      text = `Switched to tab [${tab.index}]: ${tab.url || 'about:blank'}${tab.title ? ` — ${tab.title}` : ''}`;
+      details = { sub, tab };
+      break;
+    }
+    case 'close': {
+      const idx = record.index === undefined ? undefined : Number(record.index);
+      if (idx !== undefined && (!Number.isInteger(idx) || idx < 0)) {
+        throw new Error('index debe ser un número entero >= 0');
+      }
+      const closed = await service.closeTab(scope, idx);
+      text = `Closed tab [${closed.closed}]; ${closed.remaining} tab(s) remaining.`;
+      details = { sub, ...closed };
+      break;
+    }
+    default:
+      throw new Error(`tabs sub-acción desconocida: "${sub}". Usa list, new, switch o close.`);
+  }
+  const visible = windowVisible(service, scope);
+  const dialogs = `${preDialogs}${dialogsNote(service, scope)}`;
+  return {
+    content: [{ type: 'text' as const, text: `${text}${dialogs}${visibleNote(visible)}` }],
+    details: { ...details, visible },
+  };
+}
+
+async function executeScroll(
+  service: BrowserService,
+  scope: string,
+  record: Record<string, unknown>,
+) {
+  const rawDir = record.direction === undefined ? undefined : String(record.direction);
+  if (rawDir !== undefined && !SCROLL_DIRECTIONS.has(rawDir as ScrollDirection)) {
+    throw new Error(
+      `direction inválida para scroll: "${rawDir}". Usa down, up, left, right, top o bottom.`,
+    );
+  }
+  const direction = rawDir as ScrollDirection | undefined;
+  const amount = record.amount === undefined ? undefined : Number(record.amount);
+  if (amount !== undefined && (!Number.isFinite(amount) || amount < 0)) {
+    throw new Error('amount debe ser un número >= 0');
+  }
+  const rawSel =
+    typeof record.selector === 'string' && record.selector.trim()
+      ? record.selector.trim()
+      : typeof record.with === 'string' && record.with.trim()
+        ? record.with.trim()
+        : undefined;
+  const result = await service.scroll(scope, { direction, amount, selector: rawSel });
+  const label = direction ?? (rawSel ? 'into view' : 'down');
+  return {
+    content: [
+      {
+        type: 'text' as const,
+        text: `Scrolled (${label}): scrollX=${result.scrollX}, scrollY=${result.scrollY}/${result.maxScrollY}${dialogsNote(service, scope)}${visibleNote(result.visible)}`,
+      },
+    ],
+    details: {
+      ...result,
+      direction: direction ?? (rawSel ? undefined : 'down'),
+      ...(amount !== undefined ? { amount } : {}),
+      ...(rawSel ? { selector: rawSel } : {}),
+    },
+  };
 }

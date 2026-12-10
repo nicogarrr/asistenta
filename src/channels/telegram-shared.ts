@@ -38,7 +38,7 @@ const BUTTON_COMMANDS: ReadonlyMap<string, ReadonlySet<string>> = new Map([
   // «🔕 Silenciar 1 día» en un aviso de precio: calla la página 24 h, no borra nada.
   ['vigila', new Set(['enlace', 'silenciar', 'avisar'])],
   // Solo lectura: enseña la ficha de precio de una página vigilada.
-  // …y «🔕 Silenciar 1 día» / «🔔 Avisar otra vez» de un aviso del vigilante de precios.
+  // …y «🔕 Silenciar 1 día» / «🔔 Avisar otra vez» de una página vigilada.
   ['precio', new Set(['', 'silenciar', 'avisar'])],
   // Botones de un recordatorio que acaba de avisar: no borran nada (+1h crea otro).
   ['recordatorios', new Set(['hecho', 'pospone', 'manana'])],

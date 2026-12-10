@@ -159,6 +159,20 @@ export interface ContextComposition {
   tools: number;
 }
 
+function noteText(m: AgentMessage): string {
+  return blocks(m)
+    .map((b) => (b.type === 'text' && typeof b.text === 'string' ? b.text : ''))
+    .join('\n');
+}
+
+function isNoteTextInSystemPrompt(m: AgentMessage, systemPrompt: string): boolean {
+  const text = noteText(m);
+  if (!text) return false;
+  if (systemPrompt === text) return true;
+  if (systemPrompt.includes(`\n\n${text}`) || systemPrompt.startsWith(`${text}\n\n`)) return true;
+  return text.length >= 8 && systemPrompt.includes(text);
+}
+
 /**
  * Reparte el contexto en sus cuatro partes: el prompt base, las notas de
  * memoria/rutinas/fecha (mensajes system que `isNote` reconoce), el resto del
@@ -172,10 +186,18 @@ export function contextComposition(
   tools: readonly unknown[],
 ): ContextComposition {
   let memory = 0;
+  let memoryInSystem = 0;
   let history = 0;
   for (const m of messages) {
-    if (isNote(m)) memory += estimateTokens(m);
-    else history += estimateTokens(m);
+    if (isNote(m)) {
+      const tokens = estimateTokens(m);
+      memory += tokens;
+      if (role(m) === 'system' && isNoteTextInSystemPrompt(m, systemPrompt)) {
+        memoryInSystem += tokens;
+      }
+    } else if (role(m) !== 'system') {
+      history += estimateTokens(m);
+    }
   }
   let toolChars = 0;
   try {
@@ -184,7 +206,7 @@ export function contextComposition(
     toolChars = 0;
   }
   return {
-    system: Math.ceil(systemPrompt.length / 4),
+    system: Math.max(0, Math.ceil(systemPrompt.length / 4) - memoryInSystem),
     memory,
     history,
     tools: Math.ceil(toolChars / 4),
@@ -216,25 +238,32 @@ export interface CutPlan {
  */
 export function planCut(messages: readonly AgentMessage[], opts: CompactionOptions): CutPlan {
   if (estimateAll(messages) <= opts.triggerTokens) return { cut: 0, splitTurn: false };
+  let firstNonSystem = 0;
+  while (
+    firstNonSystem < messages.length &&
+    role(messages[firstNonSystem] as AgentMessage) === 'system'
+  ) {
+    firstNonSystem++;
+  }
   let kept = 0;
   let idx = messages.length;
-  while (idx > 0 && kept < opts.keepRecentTokens) {
+  while (idx > firstNonSystem && kept < opts.keepRecentTokens) {
     idx--;
     kept += estimateTokens(messages[idx] as AgentMessage);
   }
   // First choice: a user message (whole turns stay whole). Look forward from idx first,
   // so the kept tail is never bigger than asked, then backward.
-  for (let i = Math.max(idx, 1); i < messages.length; i++) {
+  for (let i = Math.max(idx, firstNonSystem + 1); i < messages.length; i++) {
     const m = messages[i] as AgentMessage;
     if (role(m) === 'user' && !isSummary(m)) return { cut: i, splitTurn: false };
   }
-  for (let i = idx - 1; i > 0; i--) {
+  for (let i = idx - 1; i > firstNonSystem; i--) {
     const m = messages[i] as AgentMessage;
     if (role(m) === 'user' && !isSummary(m)) return { cut: i, splitTurn: false };
   }
   // No user boundary: cut before an assistant message at or after idx.
   for (let i = idx; i < messages.length; i++) {
-    if (role(messages[i] as AgentMessage) === 'assistant' && i > 0)
+    if (role(messages[i] as AgentMessage) === 'assistant' && i > firstNonSystem)
       return { cut: i, splitTurn: true };
   }
   return { cut: 0, splitTurn: false };

@@ -27,6 +27,23 @@ export type { DeferredSpec };
 /** Derivado del catálogo de capacidades (core/capabilities.ts). */
 export const DEFERRED_DEFAULTS: Record<string, DeferredSpec> = deferredSpecs();
 
+const MCP_EMPLEO_SPEC: DeferredSpec = {
+  group: 'empleo',
+  pattern: /\b(empleo|sueldo|salario|trabajo|vacante|n[oó]mina|oferta|tech\s*pay)\b/i,
+  purpose: 'salarios y empleo tech en España',
+};
+
+const MCP_OTHER_SPEC: DeferredSpec = {
+  group: 'mcp',
+  pattern: /\bmcp\b/i,
+  purpose: 'herramientas MCP externas',
+};
+
+function autoMcpDeferredSpec(name: string): DeferredSpec | undefined {
+  if (!name.startsWith('mcp_')) return undefined;
+  return name.startsWith('mcp_empleo_') ? MCP_EMPLEO_SPEC : MCP_OTHER_SPEC;
+}
+
 const LoaderParams = lazySchema(() =>
   Type.Object({
     nombre: Type.String({
@@ -62,7 +79,7 @@ export class ToolLoadout {
   ) {
     this.#base = [];
     for (const t of tools) {
-      const spec = specs[t.name];
+      const spec = specs[t.name] ?? autoMcpDeferredSpec(t.name);
       if (spec) {
         this.#deferred.set(t.name, { tool: t, spec });
         const g = spec.group?.trim().toLowerCase();

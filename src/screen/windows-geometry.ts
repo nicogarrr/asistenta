@@ -14,17 +14,21 @@ public static class PaDesktop {
   [StructLayout(LayoutKind.Sequential)] public struct POINT { public int X; public int Y; }
   [StructLayout(LayoutKind.Sequential)] public struct RECT { public int Left, Top, Right, Bottom; }
   [StructLayout(LayoutKind.Sequential)] public struct MONITORINFO { public int Size; public RECT Monitor; public RECT Work; public uint Flags; }
-  public static int[] Bounds() {
+  public static int[] PrimaryBounds() {
     MONITORINFO info = new MONITORINFO(); info.Size = Marshal.SizeOf(typeof(MONITORINFO));
     if (!GetMonitorInfo(MonitorFromPoint(new POINT(), 1), ref info)) throw new InvalidOperationException("Primary monitor unavailable");
     return new int[] { info.Monitor.Left, info.Monitor.Top, info.Monitor.Right-info.Monitor.Left, info.Monitor.Bottom-info.Monitor.Top };
+  }
+  // Alias histórico: todo el escritorio virtual (varios monitores), no solo el primario.
+  public static int[] Bounds() {
+    return VirtualBounds();
   }
   public static int[] VirtualBounds() {
     int left = GetSystemMetrics(76);
     int top = GetSystemMetrics(77);
     int width = GetSystemMetrics(78);
     int height = GetSystemMetrics(79);
-    if (width <= 0 || height <= 0) return Bounds();
+    if (width <= 0 || height <= 0) return PrimaryBounds();
     return new int[] { left, top, width, height };
   }
 }

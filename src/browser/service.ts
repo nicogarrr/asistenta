@@ -1989,7 +1989,14 @@ export class BrowserService {
       // source of pointless prompts: every pre-roll on YouTube opens
       // tpc.googlesyndication.com in a frame, so the user was asked to approve an ad
       // server mid-song. A frame cannot navigate the user's browser anywhere new.
-      const isTopLevel = request.frame() === session.page.mainFrame();
+      const frame = request.frame();
+      const isTopLevel =
+        frame === session.page.mainFrame() ||
+        session.context
+          .pages()
+          .some(
+            (p) => !p.isClosed() && typeof p.mainFrame === 'function' && frame === p.mainFrame(),
+          );
       if (!isTopLevel) return route.continue();
 
       if (this.#granted(session, host)) return route.continue();
@@ -2073,7 +2080,7 @@ export class BrowserService {
     return result;
   }
 
-  async #openInner(scope: string, url: string, opts?: { visible?: boolean }): Promise<OpenResult> {
+  async #validatePublicUrl(url: string): Promise<string> {
     const host = hostOf(url);
     if (!host) throw new Error(`no es una URL valida: ${url}`);
 
@@ -2095,11 +2102,15 @@ export class BrowserService {
           'Si de verdad lo necesitas, quitalo de la lista de denegados.',
       );
     }
+    return host;
+  }
 
-    const session = await this.#session(scope, { visible: opts?.visible });
-    const allowed = await this.#allowHost(scope, session, host, `abrir ${host} en el navegador`);
-    if (!allowed) throw new Error(`el usuario no autorizo el dominio ${host}`);
-
+  async #navigateSessionPage(
+    scope: string,
+    session: Session,
+    url: string,
+    host: string,
+  ): Promise<OpenResult> {
     const response = await session.page.goto(url, {
       waitUntil: 'domcontentloaded',
       timeout: this.#options.timeoutMs,
@@ -2170,6 +2181,14 @@ export class BrowserService {
       statusAfterRetry: rootStatus,
       note: `${url} devolvio HTTP ${status} y la pagina principal (${root}) tampoco ha cargado (HTTP ${rootStatus ?? 'sin respuesta'}). El sitio no esta respondiendo o esa URL no es real. No sigas por aqui: prueba con otra pagina, o di al usuario que el sitio no carga.`,
     };
+  }
+
+  async #openInner(scope: string, url: string, opts?: { visible?: boolean }): Promise<OpenResult> {
+    const host = await this.#validatePublicUrl(url);
+    const session = await this.#session(scope, { visible: opts?.visible });
+    const allowed = await this.#allowHost(scope, session, host, `abrir ${host} en el navegador`);
+    if (!allowed) throw new Error(`el usuario no autorizo el dominio ${host}`);
+    return this.#navigateSessionPage(scope, session, url, host);
   }
 
   /**
@@ -2460,6 +2479,55 @@ export class BrowserService {
       candidates: [],
       visible: session.visible,
       ...(pageChanged === undefined ? {} : { pageChanged }),
+    };
+  }
+
+  /**
+   * Press a key on the resolved target directly via Playwright without JS string interpolation.
+   */
+  async press(
+    scope: string,
+    target: string,
+    key: string,
+    opts?: { timeoutMs?: number },
+  ): Promise<{
+    ok: boolean;
+    how: string;
+    candidates?: string[];
+    reason?: string;
+    visible: boolean;
+  }> {
+    const session = await this.#session(scope);
+    const started = Date.now();
+    const found = await this.#resolveLocator(session, target, resolveBudget(opts?.timeoutMs));
+    if (!found) {
+      const missing = await this.#missingTarget(session, target, started, 'pulsar en');
+      return {
+        ok: false,
+        how: missing.how,
+        candidates: missing.candidates,
+        reason: missing.error,
+        visible: session.visible,
+      };
+    }
+    try {
+      await found.locator.press(key);
+    } catch (err) {
+      const candidates = await this.#scan(session, 60)
+        .then((scan) => closestCandidates(target, scan.elements))
+        .catch(() => [] as string[]);
+      return {
+        ok: false,
+        how: found.how,
+        candidates,
+        reason: `No he podido pulsar "${key}" en "${target}": ${messageOf(err)}`,
+        visible: session.visible,
+      };
+    }
+    return {
+      ok: true,
+      how: found.how,
+      visible: session.visible,
     };
   }
 
@@ -2943,6 +3011,256 @@ export class BrowserService {
     const next = session.tail.then(run, run);
     session.tail = next.catch(() => {});
     return next;
+  }
+
+  /** Wait until any in-flight browser launch for `scope` finishes. */
+  async #awaitOpening(scope: string): Promise<void> {
+    for (;;) {
+      const pending = this.#opening.get(scope);
+      if (!pending) break;
+      await pending.catch(() => undefined);
+    }
+  }
+
+  /** List all open (non-closed) tabs in the session's browser context. */
+  async listTabs(scope: string): Promise<TabInfo[]> {
+    await this.#awaitOpening(scope);
+    if (!this.#sessions.has(scope)) return [];
+    const session = await this.#session(scope);
+    const pages = session.context.pages().filter((p) => !p.isClosed());
+    return Promise.all(
+      pages.map(async (p, index) => {
+        let url = '';
+        try {
+          url = p.url();
+        } catch {
+          url = '';
+        }
+        return {
+          index,
+          url,
+          title: await p.title().catch(() => ''),
+          active: p === session.page,
+        };
+      }),
+    );
+  }
+
+  /** Open a new browser tab (capped at MAX_OPEN_TABS), make it active, and optionally navigate. */
+  async newTab(scope: string, url?: string): Promise<TabInfo> {
+    const host = url !== undefined ? await this.#validatePublicUrl(url) : undefined;
+    const session = await this.#session(scope);
+    const openPages = session.context.pages().filter((p) => !p.isClosed());
+    if (openPages.length >= MAX_OPEN_TABS) {
+      throw new Error(
+        `Máximo de ${MAX_OPEN_TABS} pestañas abiertas alcanzado. Cierra una antes de abrir otra.`,
+      );
+    }
+    if (host !== undefined) {
+      const allowed = await this.#allowHost(scope, session, host, `abrir ${host} en el navegador`);
+      if (!allowed) throw new Error(`el usuario no autorizo el dominio ${host}`);
+    }
+    const prevPage = session.page;
+    const page = await session.context.newPage();
+    session.managedPages.add(page);
+    this.#attachPageListeners(scope, session, page);
+    if (typeof page.addInitScript === 'function' && typeof page.addScriptTag === 'function') {
+      await installPageScan(page).catch(() => undefined);
+    }
+    session.page = page;
+    if (url !== undefined && host !== undefined) {
+      try {
+        await this.#navigateSessionPage(scope, session, url, host);
+      } catch (err) {
+        if (this.#sessions.get(scope) === session) {
+          if (!page.isClosed()) await page.close().catch(() => undefined);
+          if (!prevPage.isClosed()) session.page = prevPage;
+        }
+        throw err;
+      }
+    }
+    const pages = session.context.pages().filter((p) => !p.isClosed());
+    const idx = pages.indexOf(page);
+    return {
+      index: idx >= 0 ? idx : Math.max(0, pages.length - 1),
+      url: page.url(),
+      title: await page.title().catch(() => ''),
+      active: session.page === page,
+    };
+  }
+
+  /** Switch the active session page to the open tab at `index` and bring it to front. */
+  async switchTab(scope: string, index: number): Promise<TabInfo> {
+    await this.#awaitOpening(scope);
+    if (!this.#sessions.has(scope)) {
+      throw new Error('No hay ningún navegador abierto en esta sesión.');
+    }
+    const session = await this.#session(scope);
+    const pages = session.context.pages().filter((p) => !p.isClosed());
+    if (!Number.isInteger(index) || index < 0 || index >= pages.length) {
+      throw new Error(
+        `Índice de pestaña fuera de rango (${index}); abiertas: ${pages.length} (0-${Math.max(0, pages.length - 1)}).`,
+      );
+    }
+    const target = pages[index];
+    if (!target) {
+      throw new Error(`No existe la pestaña en el índice ${index}.`);
+    }
+    session.managedPages.add(target);
+    this.#attachPageListeners(scope, session, target);
+    session.page = target;
+    if (typeof target.bringToFront === 'function') {
+      await target.bringToFront();
+    }
+    return {
+      index,
+      url: target.url(),
+      title: await target.title().catch(() => ''),
+      active: true,
+    };
+  }
+
+  /** Close the tab at `index` (or active tab), switching to a remaining page or evicting session. */
+  async closeTab(scope: string, index?: number): Promise<{ closed: number; remaining: number }> {
+    await this.#awaitOpening(scope);
+    const session = this.#sessions.get(scope);
+    if (!session) {
+      throw new Error('No hay ningún navegador abierto en esta sesión.');
+    }
+    this.#lastUse.set(scope, Date.now());
+    const pages = session.context.pages().filter((p) => !p.isClosed());
+    if (pages.length === 0) {
+      await this.close(scope);
+      throw new Error('No hay pestañas abiertas para cerrar.');
+    }
+    let targetIndex: number;
+    if (index === undefined) {
+      const activeIdx = pages.indexOf(session.page);
+      targetIndex = activeIdx >= 0 ? activeIdx : 0;
+    } else {
+      if (!Number.isInteger(index) || index < 0 || index >= pages.length) {
+        throw new Error(
+          `Índice de pestaña fuera de rango (${index}); abiertas: ${pages.length} (0-${Math.max(0, pages.length - 1)}).`,
+        );
+      }
+      targetIndex = index;
+    }
+    const target = pages[targetIndex];
+    if (!target) {
+      throw new Error(`No existe la pestaña en el índice ${targetIndex}.`);
+    }
+    await target.close().catch(() => undefined);
+    const remaining = session.context.pages().filter((p) => p !== target && !p.isClosed());
+    if (remaining.length === 0) {
+      if (this.#sessions.get(scope) === session) {
+        await this.close(scope);
+      }
+      return { closed: targetIndex, remaining: 0 };
+    }
+    if (session.page === target || session.page.isClosed()) {
+      const next = remaining.at(-1);
+      if (next) {
+        session.managedPages.add(next);
+        this.#attachPageListeners(scope, session, next);
+        session.page = next;
+      }
+    }
+    return { closed: targetIndex, remaining: remaining.length };
+  }
+
+  /** Scroll the active page or a scrollable/target element. */
+  async scroll(scope: string, opts: ScrollOptions = {}): Promise<ScrollResult> {
+    const session = await this.#session(scope);
+    const direction: ScrollDirection = opts.direction ?? 'down';
+    const amount =
+      opts.amount !== undefined && Number.isFinite(opts.amount) && opts.amount > 0
+        ? Math.round(opts.amount)
+        : 600;
+    const rawSelector = opts.selector?.trim();
+    if (rawSelector) {
+      return this.#scrollSelector(session, rawSelector, opts.direction, amount);
+    }
+    const metrics = await session.page.evaluate(
+      ({ dir, px }) => {
+        const doc = document.scrollingElement || document.documentElement || document.body;
+        const maxY = doc ? Math.max(0, doc.scrollHeight - window.innerHeight) : 0;
+        if (dir === 'down') window.scrollBy({ top: px, behavior: 'instant' });
+        else if (dir === 'up') window.scrollBy({ top: -px, behavior: 'instant' });
+        else if (dir === 'right') window.scrollBy({ left: px, behavior: 'instant' });
+        else if (dir === 'left') window.scrollBy({ left: -px, behavior: 'instant' });
+        else if (dir === 'top') {
+          window.scrollTo({ left: window.scrollX, top: 0, behavior: 'instant' });
+        } else if (dir === 'bottom') {
+          window.scrollTo({ left: window.scrollX, top: maxY, behavior: 'instant' });
+        }
+        return {
+          scrollX: Math.round(window.scrollX),
+          scrollY: Math.round(window.scrollY),
+          maxScrollY: Math.round(maxY),
+        };
+      },
+      { dir: direction, px: amount },
+    );
+    return { ...metrics, visible: session.visible };
+  }
+
+  async #scrollSelector(
+    session: Session,
+    rawSelector: string,
+    direction: ScrollDirection | undefined,
+    amount: number,
+  ): Promise<ScrollResult> {
+    const target = expandRef(rawSelector);
+    const found = await this.#resolveLocator(session, target, resolveBudget(undefined));
+    if (!found) {
+      throw new Error(`No se encontró el elemento "${rawSelector}" para hacer scroll.`);
+    }
+    if (direction !== undefined) {
+      const containerResult = await found.locator
+        .evaluate(
+          (el, { dir, px }) => {
+            const style = getComputedStyle(el);
+            const isHoriz = dir === 'left' || dir === 'right';
+            const overflow = isHoriz ? style.overflowX : style.overflowY;
+            const canScroll =
+              /(auto|scroll|overlay)/.test(overflow) &&
+              (isHoriz ? el.scrollWidth > el.clientWidth : el.scrollHeight > el.clientHeight);
+            if (!canScroll) return null;
+            if (dir === 'down') el.scrollBy({ top: px, behavior: 'instant' });
+            else if (dir === 'up') el.scrollBy({ top: -px, behavior: 'instant' });
+            else if (dir === 'right') el.scrollBy({ left: px, behavior: 'instant' });
+            else if (dir === 'left') el.scrollBy({ left: -px, behavior: 'instant' });
+            else if (dir === 'top') el.scrollTo({ top: 0, behavior: 'instant' });
+            else if (dir === 'bottom') {
+              el.scrollTo({
+                top: Math.max(0, el.scrollHeight - el.clientHeight),
+                behavior: 'instant',
+              });
+            }
+            return {
+              scrollX: Math.round(el.scrollLeft),
+              scrollY: Math.round(el.scrollTop),
+              maxScrollY: Math.max(0, Math.round(el.scrollHeight - el.clientHeight)),
+            };
+          },
+          { dir: direction, px: amount },
+        )
+        .catch(() => null);
+      if (containerResult) {
+        return { ...containerResult, visible: session.visible };
+      }
+    }
+    await found.locator.scrollIntoViewIfNeeded();
+    const metrics = await session.page.evaluate(() => {
+      const doc = document.scrollingElement || document.documentElement || document.body;
+      const maxY = doc ? Math.max(0, doc.scrollHeight - window.innerHeight) : 0;
+      return {
+        scrollX: Math.round(window.scrollX),
+        scrollY: Math.round(window.scrollY),
+        maxScrollY: Math.round(maxY),
+      };
+    });
+    return { ...metrics, visible: session.visible };
   }
 
   /** Go back. Returns where the browser ended up, which may be nowhere. */
