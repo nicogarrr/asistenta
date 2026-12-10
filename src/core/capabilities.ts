@@ -260,6 +260,18 @@ export const CAPABILITIES: readonly Capability[] = [
         'pasar una tarea larga a un especialista (correo, calendario, notas, web, pc, tv, hogar) o a un subagente aislado',
     },
   },
+  {
+    name: 'equipo',
+    threadAllow: true,
+    note: 'orquestador EXPLORER->PLANNER->IMPLEMENTER sobre delegate; no escribe: propone y el agente aplica con su puerta. Solo existe con PA_EQUIPO=1.',
+    deferred: {
+      group: 'dev',
+      pattern:
+        /build grande|refactor|migra(r|ci[óo]n)?\b|multi-?archivo|varios archivos|equipo de build|implementa(r)? (un|una|el|la)? ?(feature|m[óo]dulo|sistema)|reescribe/i,
+      purpose:
+        'build grande de código en varios archivos: explora, planifica y propone cada cambio sin escribir nada',
+    },
+  },
   { name: LOADER_TOOL_NAME, threadAllow: true },
   {
     name: 'computer',

@@ -12,6 +12,7 @@ import type { Gate, ToolCall as GateCall } from '../permissions.js';
 import { desktopEnabled } from '../platform.js';
 import { actionLabel, type RunStep } from '../skills/lessons.js';
 import { extractDoneSummary, isTerminalToolName } from '../tools/done.js';
+import { createEquipoTool, EQUIPO_TOOL_NAME } from '../tools/equipo.js';
 import { createMultiTool, MULTI_TOOL_NAME } from '../tools/multi.js';
 import { stableStringify } from '../utils.js';
 import { IterationBudget } from './budget.js';
@@ -979,20 +980,37 @@ export class PersonalAgent {
     // Se añade aquí, y no en cli.ts, porque necesita la puerta y el presupuesto del agente.
     const multiOn =
       process.env.PA_MULTI === '1' && !baseTools.some((t) => t.name === MULTI_TOOL_NAME);
+    // `equipo` (PA_EQUIPO=1): orquestador EXPLORER->PLANNER->IMPLEMENTER para builds
+    // grandes, sobre la `delegate` del hilo (mismo pool y mismos límites). No escribe:
+    // devuelve plan y propuestas; aplicar sigue siendo cosa del agente con su `write`.
+    // Se añade aquí, y no en cli.ts, porque necesita el presupuesto y la guarda del run.
+    const equipoOn =
+      process.env.PA_EQUIPO === '1' && !baseTools.some((t) => t.name === EQUIPO_TOOL_NAME);
     const multiSession = opts.sessionId ?? 'default';
-    const tools: AgentTool[] = multiOn
-      ? [
-          ...baseTools,
-          createMultiTool({
-            tools: () => tools,
-            check: (c) => gate.check(multiSession, c),
-            settle: (c, isError, text) => gate.settle(multiSession, c, isError, text),
-            actor,
-            consume: () => personal.budget.consume(1),
-            guard: (tool, args) => personal.runStepGuard(tool, args),
-          }),
-        ]
-      : baseTools;
+    const tools: AgentTool[] = [
+      ...(multiOn
+        ? [
+            ...baseTools,
+            createMultiTool({
+              tools: () => tools,
+              check: (c) => gate.check(multiSession, c),
+              settle: (c, isError, text) => gate.settle(multiSession, c, isError, text),
+              actor,
+              consume: () => personal.budget.consume(1),
+              guard: (tool, args) => personal.runStepGuard(tool, args),
+            }),
+          ]
+        : baseTools),
+      ...(equipoOn
+        ? [
+            createEquipoTool({
+              tools: () => tools,
+              consume: () => personal.budget.consume(1),
+              guard: (tool, args) => personal.runStepGuard(tool, args),
+            }),
+          ]
+        : []),
+    ];
     const loadout = opts.deferTools ? new ToolLoadout(tools) : undefined;
     let seenVersion = 0;
     // The session id is captured per instance, never read from a module global: a

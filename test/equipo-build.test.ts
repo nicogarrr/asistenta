@@ -1,0 +1,331 @@
+import { describe, expect, it } from 'vitest';
+import {
+  EQUIPO_DEFAULT_LIMITS,
+  type EquipoRunner,
+  parsePlan,
+  parsePropuestas,
+  runEquipoBuild,
+  validarRutaPropuesta,
+} from '../src/core/equipo-build.js';
+import { createEquipoTool, EQUIPO_TOOL_NAME, equipoResultText } from '../src/tools/equipo.js';
+
+/** Runner en memoria: registra las llamadas y responde segun el rol. */
+function fakeRunner(respuestas: Partial<Record<string, { text: string; error?: string }>>): {
+  runner: EquipoRunner;
+  llamadas: Array<{ task: string; role: string }>;
+} {
+  const llamadas: Array<{ task: string; role: string }> = [];
+  return {
+    llamadas,
+    runner: {
+      run: async ({ task, role }) => {
+        llamadas.push({ task, role });
+        const r = respuestas[role];
+        if (!r) return { text: '', error: `sin respuesta para ${role}` };
+        return r;
+      },
+    },
+  };
+}
+
+const EXPLORER_OK = { text: 'Hechos: src/a.ts exporta f(); lo usan src/b.ts y src/c.ts.' };
+const PLANNER_OK = { text: '1. Cambiar f() en src/a.ts\n2. Actualizar los usos en src/b.ts' };
+const IMPLEMENTER_OK = {
+  text: 'Archivo: src/a.ts\n```ts\nexport function f() {\n  return 2;\n}\n```\n\nPrueba: test/a.test.ts',
+};
+
+describe('parsePlan', () => {
+  it('acepta «1.», «2)», «Paso 3:» y encabezados markdown', () => {
+    const { pasos, resto } = parsePlan(
+      'Intro que se ignora.\n1. Primero\n2) Segundo\nPaso 3: Tercero\n## 4. Cuarto',
+    );
+    expect(pasos).toEqual(['Primero', 'Segundo', 'Tercero', 'Cuarto']);
+    expect(resto).toEqual([]);
+  });
+
+  it('junta las lineas de continuacion con su paso', () => {
+    const { pasos } = parsePlan('1. Cambiar f\narchivos: src/a.ts\n2. Probar');
+    expect(pasos[0]).toBe('Cambiar f\narchivos: src/a.ts');
+    expect(pasos[1]).toBe('Probar');
+  });
+
+  it('corta en el tope y devuelve el resto', () => {
+    const texto = Array.from({ length: 8 }, (_, i) => `${i + 1}. Paso ${i + 1}`).join('\n');
+    const { pasos, resto } = parsePlan(texto, EQUIPO_DEFAULT_LIMITS.maxPasos);
+    expect(pasos).toHaveLength(EQUIPO_DEFAULT_LIMITS.maxPasos);
+    expect(resto).toEqual(['Paso 7', 'Paso 8']);
+  });
+
+  it('sin numeracion no hay pasos', () => {
+    expect(parsePlan('Un parrafo sin numerar.\nOtro parrafo.').pasos).toEqual([]);
+  });
+});
+
+describe('validarRutaPropuesta', () => {
+  it('acepta rutas relativas limpias y normaliza separadores', () => {
+    expect(validarRutaPropuesta('src/core/a.ts')).toBe('src/core/a.ts');
+    expect(validarRutaPropuesta('src\\tools\\b.ts')).toBe('src/tools/b.ts');
+    expect(validarRutaPropuesta('  "src/c.ts"  ')).toBe('src/c.ts');
+  });
+
+  it('rechaza absolutas, unidad Windows, home y salidas del repo', () => {
+    expect(validarRutaPropuesta('/etc/passwd')).toBeNull();
+    expect(validarRutaPropuesta('C:\\Windows\\x.ts')).toBeNull();
+    expect(validarRutaPropuesta('~/.ssh/id')).toBeNull();
+    expect(validarRutaPropuesta('../fuera.ts')).toBeNull();
+    expect(validarRutaPropuesta('src/../../fuera.ts')).toBeNull();
+  });
+
+  it('rechaza secretos y estado del propio agente', () => {
+    expect(validarRutaPropuesta('.env')).toBeNull();
+    expect(validarRutaPropuesta('config/.env.local')).toBeNull();
+    expect(validarRutaPropuesta('src/vault.ts')).toBeNull();
+    expect(validarRutaPropuesta('datos/credentials/x.json')).toBeNull();
+    expect(validarRutaPropuesta('cert/clave.pem')).toBeNull();
+    // Pero un nombre que solo contiene «vault» no es el vault.
+    expect(validarRutaPropuesta('src/core/vault-file-lock.ts')).toBe('src/core/vault-file-lock.ts');
+  });
+});
+
+describe('parsePropuestas', () => {
+  it('parsea el contrato «Archivo: …» + bloque de codigo', () => {
+    const { propuestas, descartadas } = parsePropuestas(IMPLEMENTER_OK.text, 1);
+    expect(descartadas).toBe(0);
+    expect(propuestas).toHaveLength(1);
+    expect(propuestas[0]?.path).toBe('src/a.ts');
+    expect(propuestas[0]?.contenido).toContain('return 2;');
+    expect(propuestas[0]?.paso).toBe(1);
+    expect(propuestas[0]?.recortado).toBe(false);
+  });
+
+  it('acepta la cabecera ```path=… sin linea «Archivo:»', () => {
+    const { propuestas } = parsePropuestas('```path=src/b.ts\ncontenido\n```', 2);
+    expect(propuestas[0]?.path).toBe('src/b.ts');
+    expect(propuestas[0]?.paso).toBe(2);
+  });
+
+  it('descarta rutas hostiles y contenido vacio, y los cuenta', () => {
+    const { propuestas, descartadas } = parsePropuestas(
+      'Archivo: ../fuera.ts\n```\nmalo\n```\nArchivo: src/ok.ts\n```\n   \n```',
+      1,
+    );
+    expect(propuestas).toHaveLength(0);
+    expect(descartadas).toBe(2);
+  });
+
+  it('un bloque sin cerrar al final se descarta contado', () => {
+    const { propuestas, descartadas } = parsePropuestas('Archivo: src/a.ts\n```ts\nsin cerrar', 1);
+    expect(propuestas).toHaveLength(0);
+    expect(descartadas).toBe(1);
+  });
+
+  it('respeta el tope de archivos', () => {
+    const bloques = [0, 1, 2].map((i) => `Archivo: src/f${i}.ts\n\`\`\`\nx${i}\n\`\`\``).join('\n');
+    const { propuestas, descartadas } = parsePropuestas(bloques, 1, {
+      ...EQUIPO_DEFAULT_LIMITS,
+      maxArchivos: 2,
+    });
+    expect(propuestas).toHaveLength(2);
+    expect(descartadas).toBe(1);
+  });
+});
+
+describe('runEquipoBuild', () => {
+  it('corre explorer -> planner -> implementer por paso, en orden', async () => {
+    const { runner, llamadas } = fakeRunner({
+      explorer: EXPLORER_OK,
+      planner: PLANNER_OK,
+      implementer: IMPLEMENTER_OK,
+    });
+    const r = await runEquipoBuild('cambiar f', undefined, runner);
+    expect(r.error).toBeUndefined();
+    expect(llamadas.map((l) => l.role)).toEqual([
+      'explorer',
+      'planner',
+      'implementer',
+      'implementer',
+    ]);
+    expect(r.plan).toHaveLength(2);
+    expect(r.propuestas).toHaveLength(2);
+    // El planner recibe los hechos del explorador; el implementer, su paso.
+    expect(llamadas[1]?.task).toContain('src/a.ts exporta f()');
+    expect(llamadas[2]?.task).toContain('Paso 1: Cambiar f() en src/a.ts');
+  });
+
+  it('si el explorador falla, para y no llama al planner', async () => {
+    const { runner, llamadas } = fakeRunner({
+      explorer: { text: '', error: 'timeout' },
+      planner: PLANNER_OK,
+    });
+    const r = await runEquipoBuild('x', undefined, runner);
+    expect(r.error).toBe('timeout');
+    expect(llamadas).toHaveLength(1);
+    expect(r.propuestas).toHaveLength(0);
+  });
+
+  it('si el planner no numera, es un error con su respuesta recortada', async () => {
+    const { runner } = fakeRunner({
+      explorer: EXPLORER_OK,
+      planner: { text: 'haría varias cosas sin orden' },
+    });
+    const r = await runEquipoBuild('x', undefined, runner);
+    expect(r.error).toMatch(/plan numerado/i);
+    expect(r.error).toContain('haría varias cosas');
+  });
+
+  it('un paso implementer que falla se anota y el build sigue', async () => {
+    let n = 0;
+    const { runner, llamadas } = fakeRunner({
+      explorer: EXPLORER_OK,
+      planner: PLANNER_OK,
+      implementer: IMPLEMENTER_OK,
+    });
+    const original = runner.run;
+    runner.run = async (req) => {
+      if (req.role === 'implementer') {
+        n++;
+        if (n === 1) {
+          llamadas.push({ task: req.task, role: req.role });
+          return { text: '', error: 'caido' };
+        }
+      }
+      return original(req);
+    };
+    const r = await runEquipoBuild('x', undefined, runner);
+    expect(llamadas.filter((l) => l.role === 'implementer')).toHaveLength(2);
+    expect(r.fallos.some((f) => f.fase === 'implementer' && f.paso === 1)).toBe(true);
+    expect(r.propuestas).toHaveLength(1);
+  });
+
+  it('los pasos por encima del tope quedan listados sin implementar', async () => {
+    const plan = Array.from({ length: 8 }, (_, i) => `${i + 1}. Paso ${i + 1}`).join('\n');
+    const { runner, llamadas } = fakeRunner({
+      explorer: EXPLORER_OK,
+      planner: { text: plan },
+      implementer: IMPLEMENTER_OK,
+    });
+    const r = await runEquipoBuild('x', undefined, runner);
+    expect(llamadas.filter((l) => l.role === 'implementer')).toHaveLength(
+      EQUIPO_DEFAULT_LIMITS.maxPasos,
+    );
+    expect(r.pasosSinImplementar).toEqual(['Paso 7', 'Paso 8']);
+  });
+
+  it('con la señal ya abortada no llama a nadie', async () => {
+    const { runner, llamadas } = fakeRunner({ explorer: EXPLORER_OK });
+    const ac = new AbortController();
+    ac.abort();
+    const r = await runEquipoBuild('x', undefined, runner, { signal: ac.signal });
+    expect(r.error).toMatch(/cancelado/i);
+    expect(llamadas).toHaveLength(0);
+  });
+});
+
+describe('tool equipo', () => {
+  function fakeDelegate(salida: { text: string; error?: string }) {
+    const llamadas: Array<{ task: string; role?: string }> = [];
+    const tool = {
+      name: 'delegate',
+      label: 'Delegar',
+      description: '',
+      parameters: {},
+      execute: async (_id: string, args: { task: string; role?: string }) => {
+        llamadas.push(args);
+        return {
+          content: [{ type: 'text', text: salida.text }],
+          details: salida.error !== undefined ? { error: salida.error } : {},
+        };
+      },
+    };
+    return { tool, llamadas };
+  }
+
+  it('sin delegate disponible avisa y no hace nada', async () => {
+    const equipo = createEquipoTool({ tools: () => [] });
+    const r = await equipo.execute('1', { objetivo: 'x' }, undefined);
+    const text = (r.content[0] as { text: string }).text;
+    expect(text).toContain('delegate');
+    expect((r.details as { error?: string }).error).toBe('delegate-unavailable');
+  });
+
+  it('orquesta por delegate y consume presupuesto por fase', async () => {
+    const porRol: Record<string, { text: string }> = {
+      explorer: EXPLORER_OK,
+      planner: PLANNER_OK,
+      implementer: IMPLEMENTER_OK,
+    };
+    const llamadas: Array<{ task: string; role?: string }> = [];
+    const delegate = {
+      name: 'delegate',
+      label: 'Delegar',
+      description: '',
+      parameters: {},
+      execute: async (_id: string, args: { task: string; role?: string }) => {
+        llamadas.push(args);
+        const r = porRol[args.role ?? ''] ?? { text: '' };
+        return { content: [{ type: 'text', text: r.text }], details: {} };
+      },
+    };
+    let consumido = 0;
+    const equipo = createEquipoTool({
+      tools: () => [delegate as never],
+      consume: () => {
+        consumido++;
+      },
+    });
+    const r = await equipo.execute('1', { objetivo: 'cambiar f' }, undefined);
+    expect(consumido).toBe(4); // explorer + planner + 2 pasos
+    expect(llamadas.map((l) => l.role)).toEqual([
+      'explorer',
+      'planner',
+      'implementer',
+      'implementer',
+    ]);
+    const text = (r.content[0] as { text: string }).text;
+    expect(text).toContain('Plan del equipo');
+    expect(text).toContain('src/a.ts');
+    expect(text).toContain('NADA escrito');
+  });
+
+  it('la guarda de bucle para el build antes de llamar al hijo', async () => {
+    const { tool, llamadas } = fakeDelegate({ text: 'nunca' });
+    const equipo = createEquipoTool({
+      tools: () => [tool as never],
+      guard: () => 'demasiadas acciones seguidas',
+    });
+    const r = await equipo.execute('1', { objetivo: 'x' }, undefined);
+    expect(llamadas).toHaveLength(0);
+    expect((r.content[0] as { text: string }).text).toContain('demasiadas acciones');
+  });
+});
+
+describe('equipoResultText', () => {
+  it('nunca presenta las propuestas como aplicadas', async () => {
+    const { runner } = fakeRunner({
+      explorer: EXPLORER_OK,
+      planner: PLANNER_OK,
+      implementer: IMPLEMENTER_OK,
+    });
+    const r = await runEquipoBuild('x', undefined, runner);
+    const text = equipoResultText(r);
+    expect(text).not.toMatch(/hecho|aplicado|listo/i);
+    expect(text).toContain('`write`');
+  });
+
+  it('marca el contenido recortado como no aplicable sin revisar', () => {
+    const grande = { text: `Archivo: src/g.ts\n\`\`\`ts\n${'x'.repeat(70_000)}\n\`\`\`` };
+    const { runner } = fakeRunner({
+      explorer: EXPLORER_OK,
+      planner: { text: '1. Unico' },
+      implementer: grande,
+    });
+    return runEquipoBuild('x', undefined, runner).then((r) => {
+      expect(r.propuestas[0]?.recortado).toBe(true);
+      expect(equipoResultText(r)).toContain('RECORTADO');
+    });
+  });
+
+  it('el nombre de la tool es el publico', () => {
+    expect(EQUIPO_TOOL_NAME).toBe('equipo');
+  });
+});

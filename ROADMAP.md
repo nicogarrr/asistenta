@@ -23,11 +23,16 @@ disparadores: hasta que no se cumplen, no se construye.
    **spec antes de codigo**, dentro del ciclo semanal de auto-mejora
    (evolve): complementa score.ts; "listo" sin prueba verificable no cuenta y
    cada entrega deja receipt.
-3. **Multi-agente (orquestador + EXPLORER/PLANNER/IMPLEMENTER, patron Hermes)**
-   como FASE FUTURA decidida; hoy NO se construye. Disparadores: (a) Asistenta
-   hace builds grandes multi-archivo de forma habitual y (b) hay un LLM local
-   gratuito disponible, que elimina el coste de tokens (el argumento principal
-   en contra).
+3. **Multi-agente (orquestador + EXPLORER/PLANNER/IMPLEMENTER, patron Hermes)**.
+   FASE ACTIVADA (10-dic-2026, orden directa de Nico de construirlo ya al
+   maximo): el disparador (a) —builds grandes multi-archivo habituales— se
+   cumple, y el coste de tokens se acota por construccion (contexto por fase
+   con tope de 6 KB, subagentes de solo lectura, resultado acotado; medidas
+   en [docs/equipo-build.md](docs/equipo-build.md)). Fase 1 merged: tool
+   `equipo` con `PA_EQUIPO=1` (orquestador sobre `delegate`; no escribe:
+   propone plan + archivos y el agente aplica con su puerta de permisos).
+   Pendiente de fases siguientes: revision cruzada de propuestas, estado
+   recuperable tras reinicio y LLM local cuando exista.
 4. **PWA de CavaAI** (manifest + service worker + instalable + push; coste 0):
    aprobada, vive en el backlog de CavaAI.
 5. **REA activo** (antes descartado en este mismo documento por la valoración
