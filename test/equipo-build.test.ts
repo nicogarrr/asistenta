@@ -157,6 +157,30 @@ describe('runEquipoBuild', () => {
     }
   });
 
+  it('cancelado tras el último paso confiesa que la revisión no se hizo', async () => {
+    const ctrl = new AbortController();
+    let implementaciones = 0;
+    const base = fakeRunner({
+      explorer: EXPLORER_OK,
+      planner: PLANNER_OK,
+      implementer: IMPLEMENTER_OK,
+    });
+    const runner: EquipoRunner = {
+      run: async (req) => {
+        const r = await base.runner.run(req);
+        if (req.role === 'implementer') {
+          implementaciones++;
+          if (implementaciones === 2) ctrl.abort(); // tras el último paso, antes de revisar
+        }
+        return r;
+      },
+    };
+    const r = await runEquipoBuild('x', undefined, runner, { signal: ctrl.signal });
+    expect(r.revision).toBeUndefined();
+    expect(r.fallos.map((f) => f.fase)).toContain('reviewer');
+    expect(equipoResultText(r)).toContain('sin revisar');
+  });
+
   it('corre explorer -> planner -> implementer por paso, en orden', async () => {
     const { runner, llamadas } = fakeRunner({
       explorer: EXPLORER_OK,
