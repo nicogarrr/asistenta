@@ -69,6 +69,8 @@ export interface EquipoBenchResult {
   schemaChars: number;
   /** Llamadas a subagente: build completo vs. retomado tras caída a mitad. */
   reanudacion: { completo: number; trasCaida: number };
+  /** Métricas por fase de un build de 6 pasos: una por llamada a subagente. */
+  metricas: { llamadas: number; promptCharsMin: number };
 }
 
 export async function medirEquipo(): Promise<EquipoBenchResult> {
@@ -118,6 +120,7 @@ export async function medirEquipo(): Promise<EquipoBenchResult> {
   const antes = exploracionGrande.length + plan6.length + 6 * crudoImplementer.length;
   const build = await runEquipoBuild('x', undefined, runner);
   const despues = equipoResultText(build).length;
+  const metricasBuild = build.metricas ?? [];
 
   // 5) Peso del schema de la tool (cuando está cargada; diferida = 0 por turno).
   const tool = createEquipoTool({ tools: () => [] });
@@ -178,6 +181,10 @@ export async function medirEquipo(): Promise<EquipoBenchResult> {
     hilo: { antes, despues },
     schemaChars,
     reanudacion: { completo, trasCaida },
+    metricas: {
+      llamadas: metricasBuild.length,
+      promptCharsMin: Math.min(...metricasBuild.map((m) => m.promptChars)),
+    },
   };
 }
 
@@ -197,5 +204,8 @@ export function tablaEquipo(r: EquipoBenchResult): string {
     `| hilo principal ANTES (delegate sueltos, crudo) | ${kb(r.hilo.antes)} |`,
     `| hilo principal DESPUÉS (una llamada equipo, acotada) | ${kb(r.hilo.despues)} |`,
     `| schema de la tool cuando está cargada | ${kb(r.schemaChars)} |`,
+    `| llamadas a subagente, build completo de 6 pasos | ${r.reanudacion.completo} |`,
+    `| llamadas retomando tras caída (3 de 6 pasos hechos) | ${r.reanudacion.trasCaida} |`,
+    `| métricas por fase registradas en un build de 6 pasos | ${r.metricas.llamadas} |`,
   ].join('\n');
 }

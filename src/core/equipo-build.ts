@@ -25,6 +25,7 @@
  */
 
 import { createHash } from 'node:crypto';
+import { performance } from 'node:perf_hooks';
 import { sliceSafe } from '../text.js';
 
 /** Clave estable de un build: el mismo objetivo y pistas piden la misma. */
@@ -120,6 +121,16 @@ export interface EquipoJournalLike {
   remove(clave: string): void;
 }
 
+/** Medida real de una llamada a subagente dentro del build. */
+export interface EquipoFaseMetrica {
+  /** Fase medida: explorer, planner, implementer:<paso> o revision. */
+  fase: string;
+  /** Duración real de la llamada al subagente, en ms. */
+  ms: number;
+  /** Tamaño del prompt enviado (chars): el coste de tokens de esa fase. */
+  promptChars: number;
+}
+
 /** Resultado de la revisión cruzada de las propuestas contra el plan. */
 export interface EquipoRevision {
   /** true si el revisor devolvió «OK» (sin problemas que señalar). */
@@ -149,6 +160,8 @@ export interface EquipoBuildResult {
   revision?: EquipoRevision;
   /** Fases que NO se repitieron porque el diario ya las tenía hechas (reinicio). */
   reanudado?: string[];
+  /** Medida real por llamada a subagente (duración y tamaño del prompt). */
+  metricas?: EquipoFaseMetrica[];
 }
 
 const PASO_RE = /^\s*(?:#{1,6}\s*)?(?:paso\s+)?(\d{1,2})[.):]\s+(.+)$/i;
@@ -389,6 +402,22 @@ export async function runEquipoBuild(
     previo = undefined;
   }
   const reanudado: string[] = [];
+  const metricas: EquipoFaseMetrica[] = [];
+  /** Cada llamada al subagente se cronometra: nada de tiempos estimados. */
+  const corre = (
+    fase: string,
+    req: { task: string; role: EquipoRole; signal?: AbortSignal },
+  ): Promise<{ text: string; error?: string }> => {
+    const t0 = performance.now();
+    return runner.run(req).then((r) => {
+      metricas.push({
+        fase,
+        ms: Math.round(performance.now() - t0),
+        promptChars: req.task.length,
+      });
+      return r;
+    });
+  };
   const startedAt = previo?.startedAt ?? Date.now();
   const guarda = (parcial: Omit<EquipoBuildState, 'clave' | 'startedAt'>): void => {
     if (journal && clave !== undefined) journal.save({ clave, startedAt, ...parcial });
@@ -399,7 +428,7 @@ export async function runEquipoBuild(
     exploracion = previo.exploracion;
     reanudado.push('explorer');
   } else {
-    const explorado = await runner.run({
+    const explorado = await corre('explorer', {
       task: prompts.explorer,
       role: 'explorer',
       ...(options.signal ? { signal: options.signal } : {}),
@@ -426,7 +455,7 @@ export async function runEquipoBuild(
     resto = previo.pasosSinImplementar ?? [];
     reanudado.push('planner');
   } else {
-    const planeado = await runner.run({
+    const planeado = await corre('planner', {
       task: prompts.planner(exploracion),
       role: 'planner',
       ...(options.signal ? { signal: options.signal } : {}),
@@ -467,7 +496,7 @@ export async function runEquipoBuild(
   const implementa = async (i: number, notaRevision?: string): Promise<void> => {
     const paso = pasos[i] ?? '';
     const contexto = `Plan completo:\n${pasos.map((p, j) => `${j + 1}. ${p}`).join('\n')}\n\nHechos del explorador:\n${exploracion}${notaRevision ? `\n\nProblemas senalados por la revision (arreglalos en esta propuesta):\n${cap(notaRevision, limits.maxContextoChars)}` : ''}`;
-    const r = await runner.run({
+    const r = await corre(`implementer:${i + 1}`, {
       task: prompts.implementer(paso, i + 1, pasos.length, contexto),
       role: 'implementer',
       ...(options.signal ? { signal: options.signal } : {}),
@@ -538,7 +567,7 @@ export async function runEquipoBuild(
           `Archivo: ${p.path} (paso ${p.paso})\n\`\`\`\n${cap(p.contenido, limits.maxRevisionArchivoChars)}\n\`\`\``,
       )
       .join('\n');
-    const rev = await runner.run({
+    const rev = await corre('revision', {
       task: [
         'Revisa estas propuestas de cambio contra el plan y los hechos. Si encajan, responde solo «OK».',
         'Si no, devuelve una lista numerada de problemas concretos: archivo, que falla (plan incumplido, codigo roto, archivo equivocado) y como arreglarlo. No propongas codigo completo.',
@@ -599,5 +628,6 @@ export async function runEquipoBuild(
     exploracion,
     ...(revision ? { revision } : {}),
     ...(reanudado.length > 0 ? { reanudado } : {}),
+    ...(metricas.length > 0 ? { metricas } : {}),
   };
 }
