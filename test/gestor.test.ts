@@ -417,6 +417,34 @@ describe('gestion tool', () => {
     expect(gestor.read(id)?.ledger).toHaveLength(1);
   });
 
+  it('estado stays one Telegram piece even with a maximal plan, degrading honestly', async () => {
+    const { gestor, run, text } = setup();
+    // El plan más grande que preparar admite en un mensaje; las notas de paso
+    // y los avances son los que desbordan el estado.
+    const steps = Array.from({ length: 12 }, (_, i) => ({
+      texto: `Paso ${i + 1} ${'x'.repeat(180)}`,
+      efecto: 'lee',
+    }));
+    const made = await run({
+      action: 'preparar',
+      titulo: 'plan máximo',
+      encargo: 'e'.repeat(800),
+      pasos: steps,
+    });
+    expect(made.isError).toBeFalsy();
+    const id = gestor.list(SCOPE)[0]?.id ?? '';
+    await run({ action: 'ejecutar', id });
+    for (let i = 1; i <= 10; i++) {
+      await run({ action: 'paso', id, paso: i, nota: `nota ${i} ${'y'.repeat(180)}` });
+    }
+    const st = text(await run({ action: 'estado', id }));
+    expect(st.length).toBeLessThanOrEqual(MAX_GESTION_CHARS);
+    // Lo plegado se confiesa en el propio mensaje: nunca un plan cortado en silencio.
+    expect(st).toContain('para que quepa en un mensaje');
+    // Y los pasos pendientes siguen visibles con su numeración real.
+    expect(st).toContain('12. [ ] [solo lectura] Paso 12');
+  });
+
   it('listar hides finished gestiones and estado renders plan and ledger', async () => {
     const { gestor, run, text } = setup();
     expect(text(await run({ action: 'listar' }))).toContain('No hay gestiones');
