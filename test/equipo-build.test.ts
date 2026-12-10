@@ -285,6 +285,39 @@ describe('revision cruzada', () => {
     expect(r.revision?.reparados).toEqual([1, 2]);
   });
 
+  it('SELECTIVIDAD (mata el mutante R2): las notas nombran solo src/b.ts y SOLO se re-propone ese paso', async () => {
+    // Cada paso propone un archivo distinto: si el mapeo notas->paso se rompe
+    // y se re-proponen todos, este test falla (reparados seria [1, 2]).
+    const llamadas: Array<{ task: string; role: string }> = [];
+    let plannerCalls = 0;
+    const runner: EquipoRunner = {
+      run: async ({ task, role }) => {
+        llamadas.push({ task, role });
+        if (role === 'explorer') return EXPLORER_OK;
+        if (role === 'planner') {
+          plannerCalls++;
+          return plannerCalls === 1
+            ? PLANNER_OK
+            : { text: '1. src/b.ts: los usos de f no compilan, falta el tipo.' };
+        }
+        // El prompt lleva «Paso N: <texto>»; el contexto trae el plan con «2. ...».
+        if (task.includes('Paso 2:')) {
+          return {
+            text: 'Archivo: src/b.ts\n```ts\nimport { f } from "./a.js";\nexport const g = f();\n```',
+          };
+        }
+        return IMPLEMENTER_OK; // propone src/a.ts
+      },
+    };
+    const r = await runEquipoBuild('x', undefined, runner);
+    expect(r.revision?.reparados).toEqual([2]);
+    // Paso 1 NO se re-hizo: 2 implementer de la pasada inicial + 1 re-propuesta.
+    expect(llamadas.filter((l) => l.role === 'implementer')).toHaveLength(3);
+    // La propuesta del paso 1 sobrevive; la del paso 2 se sustituyó.
+    expect(r.propuestas.map((p) => p.path).sort()).toEqual(['src/a.ts', 'src/b.ts']);
+    expect(r.propuestas.find((p) => p.path === 'src/b.ts')?.paso).toBe(2);
+  });
+
   it('con maxReparaciones 0 no hay revision', async () => {
     const { runner, llamadas } = runnerConRevision({ text: 'OK' });
     const r = await runEquipoBuild('x', undefined, runner, {
