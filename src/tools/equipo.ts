@@ -15,6 +15,7 @@ import type { AgentTool } from '@earendil-works/pi-agent-core';
 import {
   EQUIPO_DEFAULT_LIMITS,
   type EquipoBuildResult,
+  type EquipoJournalLike,
   type EquipoRunner,
   runEquipoBuild,
 } from '../core/equipo-build.js';
@@ -53,6 +54,8 @@ export interface EquipoToolDeps {
   consume?: () => void;
   /** Guardas de bucle del run, como en `varias`: motivo de parada o null. */
   guard?: (tool: string, args: Record<string, unknown>) => string | null;
+  /** Diario de builds en marcha: un reinicio retoma el mismo objetivo por donde iba. */
+  journal?: EquipoJournalLike;
 }
 
 interface DelegateDetails {
@@ -78,6 +81,12 @@ export function equipoResultText(result: EquipoBuildResult): string {
       out.push('', 'Lo que exploró antes de fallar:', result.exploracion);
     out.push('', 'No se aplicó nada. Puedes reintentar o hacerlo tú paso a paso.');
     return out.join('\n');
+  }
+  if (result.reanudado && result.reanudado.length > 0) {
+    out.push(
+      `Build retomado tras un reinicio: ya estaban hechas estas fases y no se repitieron: ${result.reanudado.join(', ')}.`,
+      '',
+    );
   }
   out.push('Plan del equipo (sin aplicar todavía):');
   for (const [i, paso] of result.plan.entries()) out.push(`${i + 1}. ${paso}`);
@@ -169,6 +178,7 @@ export function createEquipoTool(deps: EquipoToolDeps): AgentTool<ReturnType<typ
       };
       const result = await runEquipoBuild(args.objetivo, args.pistas, runner, {
         ...(signal ? { signal } : {}),
+        ...(deps.journal ? { journal: deps.journal } : {}),
       });
       return {
         content: [{ type: 'text', text: equipoResultText(result) }],
