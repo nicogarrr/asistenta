@@ -70,12 +70,15 @@ siempre, pasando por la puerta de permisos habitual.
 
 Runner: `npx vitest run test/equipo-bench.test.ts`. Valores de referencia
 (10 dic 2026, Node 24): prompt PLANNER con exploración de 100 KB = 6,3 KB
-(tope aplicado); parseo de 720 KB de texto hijo ≈ 0,2 ms; orquestación de 6
-pasos ≈ 0,3 ms; texto al hilo principal 124,8 KB (flujo manual) → 25,1 KB
+(tope aplicado); parseo de 720 KB de texto hijo ≈ 0,1 ms; orquestación de 6
+pasos ≈ 0,3 ms; texto al hilo principal 124,8 KB (flujo manual) → 25,4 KB
 (equipo) ≈ −80 %; schema de la tool cargada = 1,0 KB. Reanudación medida en
 llamadas a subagente: build completo de 6 pasos = 9 (explorer + planner +
 6 implementer + revisión); retomado tras caída con 3 de 6 pasos hechos = 4
-(3 implementer + revisión); con la revisión ya hecha = 0.
+(3 implementer + revisión); con la revisión ya hecha = 0; objetivo vacío =
+0 (confiesa el error sin gastar llamadas). Diario: un estado saturado ocupa
+733,8 KB y el peor caso (5 builds saturados) 3.669,1 KB; un build de 6 pasos
+guarda 8 veces (explorer + planner + cada paso) y escribe 92,4 KB en total.
 
 ## Activación
 
