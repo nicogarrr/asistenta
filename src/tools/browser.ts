@@ -636,8 +636,27 @@ export function createBrowserTool(
           if (result.ok && result.pageChanged === false) said += `\n${NO_CHANGE_NOTE}`;
           const expected = record.expect === undefined ? '' : String(record.expect);
           if (expected) {
-            await new Promise((r) => setTimeout(r, 800));
-            if (await service.pageShows(scope, expected).catch(() => false)) {
+            // Corroboración adaptativa: antes un sleep fijo de 800 ms y UNA sola
+            // lectura. Ahora sondeo cada ~100 ms con el MISMO presupuesto de
+            // 800 ms: si la página muestra lo esperado enseguida (lo habitual tras
+            // un clic), se responde en ~100 ms en vez de 800. NO_CORROBORADA solo
+            // se declara tras agotar el presupuesto, como antes, y la última
+            // comprobación cae en el borde (equivalente a la lectura única vieja).
+            const budgetMs = 800;
+            const pollMs = 100;
+            const t0 = Date.now();
+            let corroborada = false;
+            for (;;) {
+              const remaining = budgetMs - (Date.now() - t0);
+              if (remaining > 0)
+                await new Promise((r) => setTimeout(r, Math.min(pollMs, remaining)));
+              if (await service.pageShows(scope, expected).catch(() => false)) {
+                corroborada = true;
+                break;
+              }
+              if (Date.now() - t0 >= budgetMs) break;
+            }
+            if (corroborada) {
               said += `\nSELECCION_CORROBORADA: la página muestra "${expected}".`;
             } else {
               selectionLocked.add(scope);
