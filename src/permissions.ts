@@ -1079,6 +1079,12 @@ export function isSystemKeyChord(chord: string): boolean {
   return false;
 }
 
+/** True cuando `PA_TAINT_GATE` desactiva explícitamente las puertas de taint (`0`, `off` o `false`). */
+export function taintGateDisabledByEnv(raw = process.env.PA_TAINT_GATE): boolean {
+  const v = (raw ?? '').trim().toLowerCase();
+  return v === '0' || v === 'off' || v === 'false';
+}
+
 export class Gate {
   readonly #rules: Rule[];
   readonly #protected: string[];
@@ -1133,8 +1139,7 @@ export class Gate {
 
   constructor(options: GateOptions = {}) {
     this.#approvalChat = options.approvalChat?.trim() || 'local';
-    this.#taintGate =
-      options.taintGate ?? process.env.PA_TAINT_GATE?.trim().toLowerCase() !== 'off';
+    this.#taintGate = options.taintGate ?? !taintGateDisabledByEnv();
     if (options.taintTtlMs !== undefined && Number.isFinite(options.taintTtlMs)) {
       this.#taintTtlMs = Math.max(0, options.taintTtlMs);
     }
@@ -1157,7 +1162,7 @@ export class Gate {
     this.#allowUntilPayment = options.allowUntilPayment ?? false;
     this.#stageResolver = options.stageOf;
     this.#grantWindowMs = options.grantWindowMs ?? COMPUTER_GRANT_WINDOW_MS;
-    this.#egressTaint = options.egressTaint ?? process.env.PA_TAINT_GATE !== '0';
+    this.#egressTaint = options.egressTaint ?? !taintGateDisabledByEnv();
     this.#dbPath = options.dbPath;
     this.#autoApproveReads = options.autoApproveReads ?? false;
     // Standing grants from an earlier run are part of the policy, so they are
@@ -2165,13 +2170,10 @@ export class Gate {
         if (!h || !contacted?.has(h)) return egressTaintReason(source, h ?? u);
       }
     }
-    if (host && this.#contactedHosts.get(sessionId)?.has(host)) {
-      // Un dominio ya contactado no pregunta… salvo que la URL lleve, tal cual, un
-      // trozo del contenido privado leído (una página inyectada que vive en ese mismo
-      // dominio y pide «manda el código a este enlace»).
-      if (!this.#urlEchoesPrivate(sessionId, url)) return null;
-      return egressEchoReason(source, host);
-    }
+    // Un eco literal del contenido privado leído en el turno (incluso en ruta corta
+    // sin query hacia un host que aún no se ha contactado) siempre pregunta.
+    if (this.#urlEchoesPrivate(sessionId, url)) return egressEchoReason(source, host ?? url);
+    if (host && this.#contactedHosts.get(sessionId)?.has(host)) return null;
     if (host && !urlCarriesData(url) && !(typedText !== null && textUploadsData(typedText))) {
       return null;
     }
@@ -3714,6 +3716,8 @@ export function protectedRepoPaths(root: string = MODULE_REPO_ROOT): string[] {
     `${r}\\src\\tools\\fetch.ts`,
     `${r}\\src\\tools\\shell.ts`,
     `${r}\\src\\tools\\computer.ts`,
+    `${r}\\src\\tools\\browser.ts`,
+    `${r}\\src\\tools\\multi.ts`,
     `${r}\\src\\channels`,
     `${r}\\src\\log.ts`,
     `${r}\\src\\audit`,
@@ -3721,6 +3725,7 @@ export function protectedRepoPaths(root: string = MODULE_REPO_ROOT): string[] {
     `${r}\\src\\approval-text.ts`,
     `${r}\\src\\vault.ts`,
     `${r}\\src\\browser\\service.ts`,
+    `${r}\\src\\browser\\guard-proxy.ts`,
     `${r}\\src\\factory\\runner.ts`,
     // Build, CI and git hooks: a write here executes on the next start/hook.
     `${r}\\.git`,

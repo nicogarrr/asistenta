@@ -116,12 +116,10 @@ const BrowserParams = lazySchema(() =>
     sub: Type.Optional(
       Type.Union(
         [Type.Literal('list'), Type.Literal('new'), Type.Literal('switch'), Type.Literal('close')],
-        { description: 'For tabs: list (default) | new | switch | close.' },
+        { description: 'tabs: list|new|switch|close.' },
       ),
     ),
-    index: Type.Optional(
-      Type.Number({ description: 'For tabs with sub=switch or sub=close: 0-based tab index.' }),
-    ),
+    index: Type.Optional(Type.Number({ description: 'tabs switch/close: 0-based index.' })),
     direction: Type.Optional(
       Type.Union(
         [
@@ -132,104 +130,55 @@ const BrowserParams = lazySchema(() =>
           Type.Literal('top'),
           Type.Literal('bottom'),
         ],
-        { description: 'For scroll: down (default) | up | left | right | top | bottom.' },
+        { description: 'scroll: down|up|left|right|top|bottom.' },
       ),
     ),
-    amount: Type.Optional(
-      Type.Number({ description: 'For scroll: pixels to scroll (default 600).' }),
-    ),
+    amount: Type.Optional(Type.Number({ description: 'scroll px (default 600).' })),
     what: Type.Optional(
       Type.String({
-        description:
-          'For media: state | skip_ad | play | pause | mute | unmute | seek. Adverts are ' +
-          'skipped automatically in the background; skip_ad is for reporting on one.',
+        description: 'media: state|skip_ad|play|pause|mute|unmute|seek (ads auto-skip).',
       }),
     ),
-    to: Type.Optional(Type.Number({ description: 'For media with what=seek: seconds.' })),
+    to: Type.Optional(Type.Number({ description: 'media seek: seconds.' })),
     expect: Type.Optional(
       Type.String({
         description:
-          'For click on a selection (store, address, date, plan, option): the text the ' +
-          'page MUST show afterwards if the selection matches the user request (e.g. the ' +
-          'requested city). The tool checks it itself; if it is missing, the session is ' +
-          'locked (no click/choose/fill/press) until you open or go back.',
+          'click selection check: text page MUST show after; missing locks click/choose/fill/press until open/back.',
       }),
     ),
-    url: Type.Optional(
-      Type.String({ description: 'For open (and optionally tabs sub=new). Must be http(s).' }),
-    ),
+    url: Type.Optional(Type.String({ description: 'open/tabs new: http(s) url.' })),
     selector: Type.Optional(
       Type.String({
         description:
-          'CSS or text target for click/fill/press/wait/scroll. A selector from the snapshot is ' +
-          'best, but plain visible text also works: click/fill accept "Buscar" as well as ' +
-          '"#buscar", and if the selector is stale they fall back to role, text and label.',
+          'CSS or visible text for click/fill/press/wait/scroll (snapshot ref or "#id"/"Buscar").',
       }),
     ),
-    text: Type.Optional(Type.String({ description: 'For fill and choose: the text to type.' })),
+    text: Type.Optional(Type.String({ description: 'fill/choose: text to type.' })),
     secret_key: Type.Optional(
       Type.String({
         description:
-          'For fill: a vault key site:<dominio>:<campo> (e.g. site:seg-social.es:password). ' +
-          'The daemon types the secret straight from the vault, masked end to end: the value ' +
-          'never appears to you, in the result or in the transcript. Use it for logins. ' +
-          'Mutually exclusive with text.',
+          'fill: vault key site:<domain>:<field>, typed masked end-to-end (mutually exclusive with text).',
       }),
     ),
     option: Type.Optional(
-      Type.String({
-        description:
-          'For choose: the suggestion to pick, if not just the typed text (e.g. "Madrid Chamartín"). Needed when several suggestions match.',
-      }),
+      Type.String({ description: 'choose: suggestion to pick when ambiguous.' }),
     ),
-    key: Type.Optional(Type.String({ description: 'For press, e.g. "Enter".' })),
+    key: Type.Optional(Type.String({ description: 'press: e.g. "Enter".' })),
     with: Type.Optional(
-      Type.String({
-        description:
-          'For wait/wait_for: what to wait for, a CSS selector or the visible text. For pick: ' +
-          'the label to choose from the suggestions, e.g. "Madrid-Chamartín".',
-      }),
+      Type.String({ description: 'wait/wait_for: selector/text. pick: option label.' }),
     ),
-    from: Type.Optional(
-      Type.String({
-        description: 'For pick: the field to write in, a selector or its label. Required by pick.',
-      }),
-    ),
+    from: Type.Optional(Type.String({ description: 'pick: field selector/label (required).' })),
     timeoutMs: Type.Optional(
-      Type.Number({
-        description: 'For wait, pick, click and fill. Default 3000, maximum 30000.',
-      }),
+      Type.Number({ description: 'wait/pick/click/fill ms (3000..30000).' }),
     ),
-    fullPage: Type.Optional(Type.Boolean({ description: 'For screenshot.' })),
-    full: Type.Optional(
-      Type.Boolean({
-        description:
-          'For snapshot: list every element of the page, not only the ones in view. Use it ' +
-          'when the snapshot says «+N fuera de la vista» and what you need is not listed.',
-      }),
-    ),
-    mobile: Type.Optional(
-      Type.Boolean({
-        description:
-          'For screenshot: capture at phone width (390×844) to check how the page looks on a phone. The page size is put back afterwards.',
-      }),
-    ),
-    send: Type.Optional(
-      Type.Boolean({
-        description:
-          'For screenshot: also send the image to the user in the chat. Use it when the user asks for a capture of what you are doing in the browser.',
-      }),
-    ),
+    fullPage: Type.Optional(Type.Boolean({ description: 'screenshot full page.' })),
+    full: Type.Optional(Type.Boolean({ description: 'snapshot: list off-screen elements.' })),
+    mobile: Type.Optional(Type.Boolean({ description: 'screenshot at 390x844.' })),
+    send: Type.Optional(Type.Boolean({ description: 'screenshot: also send image to chat.' })),
     visible: Type.Optional(
       Type.Boolean({
         description:
-          'For open. Put the window on screen instead of headless. Pass ' +
-          'visible: true whenever the user might want to WATCH the task happen - it is the ' +
-          'default you should use when the user says "you do it" or "let me see". Without ' +
-          'it the browser is headless and the user sees NOTHING at all. Every result tells ' +
-          'you which one is in use. Also REQUIRED for any media: a headless browser has no ' +
-          'audio output, so a video "plays" in silence and you would be lying if you said ' +
-          'the user can hear it.',
+          'open: visible window (default headless). Required when user wants to watch or hear media.',
       }),
     ),
   }),
@@ -569,101 +518,17 @@ export function createBrowserTool(
     name: 'browser',
     label: 'Browser',
     description: [
-      'Control a real browser. Prefer this over the computer tool for any web page:',
-      'it has the DOM, so you target elements instead of guessing pixels.',
-      '',
-      'How to work:',
-      '1. action=open with the url. NEVER invent a deep url from memory: go to the site',
-      '   root (https://site.com) and navigate from there with links and searches. If a url',
-      '   404s, the browser has already retried from the home page for you and the result',
-      '   says so (retryFromRoot).',
-      '2. action=snapshot to read the page: title, headings, prices, the opening text, then',
-      '   the interactive elements in view, one line each: ref[kind] value="..." "name".',
-      '   The ref (e12, or a short selector like input#q) goes straight into selector=.',
-      '   Refs stay the same for the same element across snapshots. Elements out of view are',
-      '   counted at the end; full: true lists them all. If a field has suggestions open it',
-      '   says so on that field line and at the top of the snapshot.',
-      '3. action=click / fill / press with a selector from that snapshot. You may also pass',
-      '   the visible text instead of a selector; it is resolved by role, then text, then',
-      '   label, then by similarity, and a miss lists the closest things that do exist.',
-      '4. action=screenshot only when you need to see something a selector cannot',
-      '   express (canvas, a video, a rendered image, an unexpected layout).',
-      '',
-      'BEFORE SAYING SOMETHING IS NOT THERE: scroll (action=scroll direction=down or action=press key="End")',
-      'and press any "Ver más" / "Cargar más" / "Siguiente", then snapshot again, until the',
-      'page stops showing anything new. Only then say it is not there, and say what you',
-      'checked. A first screen without the thing is not proof that it does not exist.',
-      '',
-      'TABS: action=tabs with sub=list (default) | new (optional url) | switch (index) | close (optional index).',
-      '',
-      'DROPDOWNS AND AUTOCOMPLETE - USE action=choose, NOT fill plus a click:',
-      '  action=choose selector="#origen" text="Madrid"',
-      '  action=choose selector="#origen" text="Madrid" option="Madrid-Chamartin"',
-      'It types, waits for the suggestions to appear, picks the one that matches by text and',
-      'reads the field back to verify it. If several suggestions match it hands the list',
-      'back instead of guessing, so repeat it with option set to the one you want. It is',
-      'safe to call twice. This is not optional on any site with a suggestion box: those',
-      'panels appear a few hundred milliseconds after the field is focused, and reading the',
-      'page too early is why an agent decides there is nothing to click.',
-      '',
-      'WAITING - USE action=wait, NOT a blind sleep:',
-      '  action=wait with="#results" timeoutMs=4000     (a CSS selector)',
-      '  action=wait with="Sin resultados" timeoutMs=2000 (visible text)',
-      'It polls the page until the element exists and is visible, and tells you how long it',
-      'took. If it never appears it does not throw: it tells you what it waited for and what',
-      'is on the page now, which is what you need to decide the next step. Default 3000ms,',
-      'maximum 30000. action=wait_for is the same action under the other name.',
-      '',
-      'VISIBLE OR NOT - the user must never be left watching nothing:',
-      'The browser is HEADLESS unless you pass visible: true, and a headless browser shows',
-      'the user nothing at all. Pass visible: true on the first open whenever the user asked',
-      'you to do something they might want to see ("busca un tren", "reservame esto", "hazlo',
-      'tu"), and keep it for the rest of the task. Every result repeats whether the window',
-      'is visible, so you can check instead of guessing. If it is headless and you want the',
-      'user to see something, either reopen with visible: true or send a screenshot.',
-      '',
-      'LOGINS: never ask the user for a password or type one they pasted. Credentials',
-      'live in the vault as site:<dominio>:username and site:<dominio>:password; fill with',
-      'secret_key types them straight from the vault, masked - you never see the value. If',
-      'the key is missing the error names the exact `pa vault set` command for the user.',
-      '',
-      'CAPTCHAS: after open / click / press / snapshot the result may start with',
-      '"captcha_detectado". That means a human check (Cloudflare, reCAPTCHA, hCaptcha...) is',
-      'blocking the page. Do NOT try to solve or bypass it and do not retry in a loop: the',
-      'user has already been sent a screenshot and the page is open on their screen. Tell',
-      'them plainly that it is waiting for them, and continue only after they say it is done.',
-      '',
-      'action=media controls playback on any page with a video element. what=state',
-      'reports what is playing, whether an advert is on screen and how many adverts have',
-      'already been skipped automatically; what=skip_ad presses the skip button right now and',
-      'reports which selector matched. Also play | pause | mute | unmute | seek.',
-      '',
-      'ADVERTS ARE SKIPPED FOR YOU. A background watcher presses the skip button the moment',
-      'it appears, so you do not have to ask and the agent does not have to notice. Call',
-      'what=state only if the user asks whether there was an advert, and what=skip_ad only if',
-      'the watcher is somehow not keeping up.',
-      '',
-      'WHEN SEARCHING A VIDEO SITE: go straight to the video if you already know it. If',
-      'you must search, NEVER click a result marked "Patrocinado", "Ad", "Anuncio" or',
-      '"Sponsored" - that is paid placement, not what the user asked for. Pick the',
-      'result whose title matches the request and whose channel looks like the real one.',
-      '',
-      'IMPORTANT - SOUND: a headless browser has NO audio output device. Music and',
-      'video can play in the DOM and be completely silent on the PC. Whenever the user',
-      'wants to hear something (a song, a video, a sound), pass visible: true so a real',
-      'window opens with real audio. Never claim something is audible unless you opened',
-      'a visible window, and never claim an action worked without checking.',
-      '',
-      'REPORTING: a tool result that says ok:false is not the end of the task. Read what it',
-      'says, then act on the candidates it lists. Do not claim you did something you did',
-      'not verify, and never say you finished because a tool returned data.',
-      '',
-      'AFTER A SELECTION, VERIFY IT: when you pick a place, store, product, size or option, read the',
-      'page back (snapshot or the summary panel) and compare what it now shows with what the user',
-      'asked for. A map or a search box showing the right place does not prove the selection that',
-      'was actually saved. If the page shows something different (another city, another item), stop',
-      'and say so; do not continue the order on the wrong selection.',
-      'Never type credentials or card numbers into a page.',
+      'Control a real browser (prefer over computer: uses DOM).',
+      'Flow: 1) action=open at site root (never guess deep URLs; 404s auto-retry root); pass visible: true if the user wants to watch or hear media (headless has no audio and shows nothing).',
+      '2) action=snapshot to read page text and elements (ref/selector); full: true lists off-screen elements.',
+      '3) action=click/fill/press/choose/pick/scroll/back/tabs/close using snapshot refs or visible text.',
+      '4) action=screenshot only for canvas/video/rendered UI (send=true to show user).',
+      'BEFORE SAYING SOMETHING IS NOT THERE: scroll down and click "Ver más"/"Siguiente", then snapshot again until nothing new loads.',
+      'Autocomplete/dropdowns: use action=choose (selector, text, option if ambiguous) or action=pick (from, with) instead of fill+click.',
+      'Waiting: action=wait (or wait_for) with selector/text instead of blind delays.',
+      'Logins & payments: never ask for or type passwords/cards; use fill secret_key (site:<domain>:<field>) for vault logins. Verify selections via snapshot or expect= before continuing.',
+      'Captchas: if result starts with "captcha_detectado", stop and tell the user (screenshot and visible window are already handed over); never bypass.',
+      'Media: ads auto-skip in background; when searching videos, never click "Patrocinado"/"Ad"/"Sponsored". Never claim success on ok:false or unverified actions.',
     ].join('\n'),
     parameters: BrowserParams(),
     // Sequential: the page is one shared object, and two actions in flight at once

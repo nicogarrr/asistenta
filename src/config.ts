@@ -1,3 +1,4 @@
+import { sharedCircuitBreaker } from './core/circuit-breaker.js';
 import { resetSharedKeyPoolsForTests } from './core/key-pool.js';
 import {
   autoDetectProviderProfile,
@@ -359,6 +360,7 @@ export function loadConfig(): Config {
 export function resetConfigForTests(): void {
   cached = null;
   resetSharedKeyPoolsForTests();
+  sharedCircuitBreaker.reset();
 }
 
 /** PA_MODELS: lista separada por comas (o espacios), sin vacíos ni repetidos, máx. 8. */

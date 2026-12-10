@@ -416,6 +416,8 @@ export const TOOL_ABILITIES: Readonly<
   preguntar: null,
   // Agrupa pasos de otras herramientas (PA_MULTI=1): no es una funcion para el usuario.
   varias: null,
+  // Orquestación interna de equipo de build (PA_EQUIPO=1): no es una función directa.
+  equipo: null,
   cargar_herramienta: null,
 };
 

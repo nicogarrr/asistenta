@@ -1,7 +1,7 @@
-import { localDay } from '../datecontext.js';
 import { resolve, sep } from 'node:path';
 import type { AgentTool, AgentToolResult } from '@earendil-works/pi-agent-core';
 import { lazySchema, Type } from '../core/lazy-schema.js';
+import { localDay } from '../datecontext.js';
 import { log } from '../log.js';
 import { CURATED_MAX_BYTES, type CuratedMemory } from '../memoria-curada.js';
 import { detectMemoryWorthy } from '../memory/nudges.js';
@@ -72,26 +72,18 @@ const MemoryParams = lazySchema(() =>
       Type.Literal('curated'),
       Type.Literal('save_curated'),
     ]),
-    text: Type.Optional(Type.String({ description: 'Fact or curated text (never secrets).' })),
+    text: Type.Optional(Type.String({ description: 'Fact/curated text (no secrets).' })),
     query: Type.Optional(
-      Type.String({ description: 'Search text (recall/history/forget_profile/enlaces).' }),
+      Type.String({ description: 'Query (recall/history/forget_profile/enlaces).' }),
     ),
     id: Type.Optional(Type.String({ description: 'Entry id (forget/get/update).' })),
-    include_superseded: Type.Optional(
-      Type.Boolean({ description: 'Include replaced entries (default false).' }),
-    ),
-    from: Type.Optional(Type.String({ description: 'Timeline start YYYY-MM-DD.' })),
-    to: Type.Optional(Type.String({ description: 'Timeline end YYYY-MM-DD.' })),
-    cursor: Type.Optional(Type.String({ description: 'Timeline continuation cursor.' })),
+    include_superseded: Type.Optional(Type.Boolean({ description: 'Include replaced.' })),
+    from: Type.Optional(Type.String({ description: 'Start YYYY-MM-DD.' })),
+    to: Type.Optional(Type.String({ description: 'End YYYY-MM-DD.' })),
+    cursor: Type.Optional(Type.String({ description: 'Cursor.' })),
     tags: Type.Optional(Type.Array(Type.String())),
-    caduca: Type.Optional(
-      Type.String({ description: 'Expiry YYYY-MM-DD for temporary facts; omit if permanent.' }),
-    ),
-    tema: Type.Optional(
-      Type.String({
-        description: 'Topic note (salud, trabajo, casa, finanzas…); auto if omitted.',
-      }),
-    ),
+    caduca: Type.Optional(Type.String({ description: 'Expiry YYYY-MM-DD.' })),
+    tema: Type.Optional(Type.String({ description: 'Topic (auto if omitted).' })),
   }),
 );
 
@@ -331,10 +323,9 @@ export function createMemoryTool(
     label: 'Memory',
     description: [
       'Durable memory across sessions (never store credentials/keys/cards).',
-      'Actions: remember (save fact, optional tema/caduca), update (replace by id), recall (search), get/forget (by id), list, timeline (from/to/cursor), history (past chats), enlaces (follow [[links]] by query), save_profile/profile/forget_profile (cross-chat owner profile), suggest_nudge, curated/save_curated ' +
-        `(cap ${CURATED_MAX_BYTES}B, only on owner request or post-consolidation).`,
-      'Superseded entries are hidden unless include_superseded=true.',
-      "In the owner's DM, recall and history also reach the owner's other chats (up to 3 hits, marked 'de otro chat'); elsewhere a chat only sees itself.",
+      'Actions: remember (tema/caduca), update (id), recall (query), get/forget (id), list, timeline (from/to/cursor), history, enlaces ([[links]]), save_profile/profile/forget_profile, suggest_nudge, curated/save_curated ' +
+        `(cap ${CURATED_MAX_BYTES}B, owner request/post-consolidation).`,
+      "Superseded hidden unless include_superseded=true. Owner DM recall/history reach other chats (<=3 hits, 'de otro chat').",
     ].join('\n'),
     parameters: MemoryParams(),
     executionMode: 'parallel',

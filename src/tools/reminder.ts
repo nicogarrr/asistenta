@@ -64,18 +64,14 @@ const Params = lazySchema(() =>
   Type.Object({
     action: Type.Union([Type.Literal('create'), Type.Literal('list'), Type.Literal('cancel')]),
     text: Type.Optional(
-      Type.String({ description: 'What to remind (2nd person) or cancel word.' }),
+      Type.String({ description: 'Reminder text (2nd person) or cancel query.' }),
     ),
     at: Type.Optional(Type.String({ description: 'Local YYYY-MM-DDTHH:MM (or HH:MM on cancel).' })),
-    said: Type.Optional(
-      Type.String({ description: 'User verbatim time phrase ("mañana a las 9", "cada lunes").' }),
-    ),
-    in_minutes: Type.Optional(Type.Number({ description: 'One-shot minutes from now (>=2).' })),
+    said: Type.Optional(Type.String({ description: 'Verbatim time phrase ("mañana a las 9").' })),
+    in_minutes: Type.Optional(Type.Number({ description: 'Minutes from now (>=2).' })),
     schedule: Type.Optional(Type.String({ description: '5-field local cron (repeating).' })),
-    until: Type.Optional(Type.String({ description: 'Last local day YYYY-MM-DD (repeating).' })),
-    skip_holidays: Type.Optional(
-      Type.Boolean({ description: 'Skip public holidays (repeating).' }),
-    ),
+    until: Type.Optional(Type.String({ description: 'Last day YYYY-MM-DD.' })),
+    skip_holidays: Type.Optional(Type.Boolean({ description: 'Skip holidays (repeating).' })),
   }),
 );
 
@@ -773,19 +769,10 @@ export function createReminderTool(deps: ReminderDeps): AgentTool<ReturnType<typ
     name: 'reminder',
     label: 'Reminder',
     description: [
-      'Reminders the user asked for: a message in this chat at the time they said.',
-      'action=create with text plus ONE of: at (YYYY-MM-DDTHH:MM local), in_minutes (>= 2),',
-      "or schedule (5-field cron). For one-time reminders also pass said: the user's own words",
-      'for when, verbatim («mañana a las 9,30»); the tool reads them and they win over at.',
-      'Repeating: schedule (5-field cron, like every Monday 8:30; add until',
-      '(YYYY-MM-DD, last day) when it should stop). Spanish night hours: «12 de la noche» or',
-      '«medianoche» is 00:00 (the night after that day), «la una de la noche» is 01:00,',
-      '«las 3 de la noche» is 03:00, «9 de la noche» is 21:00.',
-      "action=list shows this chat's reminders with their next time; action=cancel with a",
-      'word from the text removes it. Say back the exact time you set, in local time.',
-      'If the user wants YOU to do something on a repeating schedule and report the',
-      'result («every Monday at 9 review my spending and tell me»), use rutina instead.',
-      'Never claim a reminder exists unless this tool said it was created.',
+      'Chat reminders at the requested local time.',
+      'create: text + ONE of at (YYYY-MM-DDTHH:MM), in_minutes (>=2), or schedule (5-field cron; optional until YYYY-MM-DD, skip_holidays).',
+      'Also pass said (verbatim time phrase; overrides at). Spanish nights: «12 de la noche»/«medianoche» = 00:00 (next night), «la una de la noche» = 01:00, «las 3 de la noche» = 03:00, «9 de la noche» = 21:00.',
+      'list: show reminders; cancel: remove by text (and optional at=HH:MM). Reply with exact local time; use rutina for repeating agent tasks. Never claim created unless confirmed.',
     ].join('\n'),
     parameters: Params(),
     executionMode: 'sequential',

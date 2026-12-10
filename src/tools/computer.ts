@@ -245,15 +245,13 @@ export function normalizeAction(text: string): Action | null {
 const RegionParams = lazySchema(() =>
   Type.Object(
     {
-      x: Type.Number({ description: 'Left edge in screenshot pixels.' }),
-      y: Type.Number({ description: 'Top edge in screenshot pixels.' }),
-      width: Type.Number({ description: 'Width in screenshot pixels.' }),
-      height: Type.Number({ description: 'Height in screenshot pixels.' }),
+      x: Type.Number(),
+      y: Type.Number(),
+      width: Type.Number(),
+      height: Type.Number(),
     },
     {
-      description:
-        'Region of interest in screenshot pixels. With screenshot, only that region is captured. ' +
-        'With click, x/y are relative to the roi top-left.',
+      description: 'Region {x,y,width,height} in screenshot px; click x/y become roi-relative.',
     },
   ),
 );
@@ -270,57 +268,37 @@ const ComputerParams = lazySchema(() =>
       Type.Literal('scroll'),
       Type.Literal('batch'),
     ]),
-    x: Type.Optional(
-      Type.Number({
-        description: 'X coordinate in downscaled screenshot pixels (not raw screen pixels).',
-      }),
-    ),
-    y: Type.Optional(
-      Type.Number({
-        description: 'Y coordinate in downscaled screenshot pixels (not raw screen pixels).',
-      }),
-    ),
+    x: Type.Optional(Type.Number({ description: 'Screenshot px (not raw screen).' })),
+    y: Type.Optional(Type.Number({ description: 'Screenshot px (not raw screen).' })),
     toX: Type.Optional(Type.Number()),
     toY: Type.Optional(Type.Number()),
-    text: Type.Optional(Type.String({ description: 'Text for the type action.' })),
+    text: Type.Optional(Type.String({ description: 'Text for type.' })),
     secret: Type.Optional(
       Type.Boolean({
         description:
-          'For type: mark the text as a secret (credential or token). A secret type is ' +
-          'never approved through a chat question - the approval is denied and the vault ' +
-          'flow must type it instead. Never ask the user to paste the secret.',
+          'type: credential/token (denied in chat; use vault instead, never ask user to paste).',
       }),
     ),
     key: Type.Optional(
       Type.String({
-        description:
-          'Chord for the key action, e.g. "enter", "ctrl+s", "alt+F4", "shift+tab". Not SendKeys syntax.',
+        description: 'Chord for key, e.g. "enter", "ctrl+s", "alt+F4", "shift+tab".',
       }),
     ),
     button: Type.Optional(Type.String()),
     clicks: Type.Optional(Type.Number()),
     amount: Type.Optional(
       Type.Number({
-        description:
-          'For scroll: mouse-wheel notches over x/y or element; positive scrolls down, ' +
-          'negative up. Default 3, at most 25.',
+        description: 'scroll notches at x/y or element (+ down, - up; default 3, max 25).',
       }),
     ),
     map: Type.Optional(
       Type.Boolean({
-        description:
-          'For screenshot: also return a numbered map of the buttons, fields, menus and tabs ' +
-          'of the active window, read from Windows itself, with each number drawn on the ' +
-          'image. Then use element instead of x/y. With look: true on any other action, the ' +
-          'screen after it comes with a fresh map too.',
+        description: 'screenshot: include numbered Windows UI map (also with look: true).',
       }),
     ),
     element: Type.Optional(
       Type.Number({
-        description:
-          'For click, type and scroll: the number of an element in the last map (screenshot with ' +
-          'map: true). Click lands on its exact centre, even if the window moved; type gives ' +
-          'it the keyboard focus first. Do not pass x/y with it.',
+        description: 'click/type/scroll: element N from last map (do not pass x/y).',
       }),
     ),
     pattern: Type.Optional(
@@ -333,33 +311,20 @@ const ComputerParams = lazySchema(() =>
         ],
         {
           description:
-            'For click or type with element on Windows: optional UIA Control Pattern ' +
-            '(invoke, toggle, select, setValue) to activate the control natively without ' +
-            'moving the mouse; falls back to click/type if unsupported.',
+            'UIA pattern with element on Windows (invoke|toggle|select|setValue); falls back if unsupported.',
         },
       ),
     ),
     roi: Type.Optional(RegionParams()),
-    send: Type.Optional(
-      Type.Boolean({
-        description:
-          'For screenshot: also push the image to the user chat. Use it whenever they ' +
-          'asked for a capture, so the picture arrives in the chat and not only in your ' +
-          'context.',
-      }),
-    ),
+    send: Type.Optional(Type.Boolean({ description: 'screenshot: also send image to chat.' })),
     look: Type.Optional(
       Type.Boolean({
-        description:
-          'For click, move, drag, type, key and batch: also return a screenshot of the screen ' +
-          'after the action, so you can check the result and find the next target in the same ' +
-          'call instead of a separate screenshot. Its coordinates are what the next click uses.',
+        description: 'Return post-action screenshot (sets coords for next click).',
       }),
     ),
     actions: Type.Optional(
       Type.Array(Type.Record(Type.String(), Type.Unknown()), {
-        description:
-          'For the batch action: the actions to run in order, each like a single action.',
+        description: 'batch: ordered action objects.',
       }),
     ),
   }),
@@ -1776,26 +1741,11 @@ export function createComputerTool(
     name: 'computer',
     label: 'Computer',
     description: [
-      'Control the desktop. Actions: screenshot (returns the screen as an image),',
-      'click (x, y), move (x, y), drag (x,y to toX,toY), type (text), key (chord),',
-      'scroll (x, y or element, amount: wheel notches, positive = down),',
-      'batch (actions: [...]) runs several actions in one call, in order, and stops at the first failure.',
-      'Coordinates are pixels in the screenshot you were shown, origin top-left.',
-      'Optional roi {x, y, width, height} on screenshot and click: screenshot then returns only',
-      'that region, and click x/y become relative to the roi top-left. Keep passing the same roi',
-      'to clicks after a roi screenshot.',
-      'For key, use chords like "enter", "ctrl+s", "alt+F4", "shift+tab" — not symbols.',
-      'Always screenshot first; never guess coordinates.',
-      'On Windows, screenshot with map: true also lists the buttons, fields, menus and tabs of',
-      'the active window, numbered. Then click or type with element: N instead of x/y: it',
-      'lands on the exact control. Prefer it whenever the target is in the map.',
-      'With a map you can fill several fields and press a button in ONE batch of element',
-      'actions; add look: true and map: true to see the result with its new map.',
-      'Every click, drag, type and keypress returns a VERIFICACION line saying whether',
-      'the screen really changed (once for a whole batch). If it says it did not, do not',
-      'repeat the action: take a fresh screenshot and locate the element again, because the',
-      'coordinates were wrong.',
-      'Add look: true to an action or batch to get the screen after it in the same call.',
+      'Control the desktop. Actions: screenshot, click (x,y), move (x,y), drag (x,y,toX,toY), type (text), key (chord: "enter", "ctrl+s", "alt+F4", "shift+tab"), scroll (x,y or element, amount), batch (actions: [...], runs in order and stops on first error).',
+      'Always screenshot first; never guess coordinates. Coordinates are screenshot pixels (top-left origin); with roi {x,y,width,height}, keep passing the same roi to clicks (x/y become roi-relative).',
+      'On Windows, screenshot with map: true numbers active UI controls so click/type/scroll can target element: N (exact center even if window moved; prefer over x/y) or fill/click multiple controls in one batch.',
+      'Add look: true to an action or batch to get the post-action screenshot (and fresh map if map: true) in the same call.',
+      'Every mutating action or batch returns a VERIFICACION line; if unchanged, take a fresh screenshot and relocate the target instead of repeating blind coordinates.',
     ].join(' '),
     parameters: ComputerParams(),
     // Sequential on purpose: two input actions in one batch can interleave and fight

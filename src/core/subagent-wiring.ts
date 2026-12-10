@@ -53,6 +53,7 @@ export const SUBAGENT_DENIED_TOOLS: readonly string[] = Object.freeze([
   'preguntar',
   'ask',
   'delegate',
+  'varias',
   'cargar_herramienta',
 ]);
 

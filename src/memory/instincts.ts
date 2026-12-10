@@ -18,7 +18,7 @@
  */
 import { randomUUID } from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
-import { looksLikeCredential } from '../memory.js';
+import { looksLikeCredential, RECALL_STOPWORDS } from '../memory.js';
 import { foldAccents } from '../text.js';
 import { plainInline } from '../utils.js';
 import { looksLikeSecret } from './snapshot.js';
@@ -86,6 +86,25 @@ function sanitizePatternText(pattern: string): string {
 
 function isSensitivePattern(text: string): boolean {
   return looksLikeCredential(text) || looksLikeSecret(text) !== null;
+}
+
+function significantTokens(text: string): Set<string> {
+  const canon = canonicalizePattern(text);
+  if (!canon) return new Set();
+  const out = new Set<string>();
+  for (const token of canon.split(' ')) {
+    if (token.length <= 1 || RECALL_STOPWORDS.has(token)) continue;
+    out.add(token);
+  }
+  return out;
+}
+
+function countSharedTokens(left: ReadonlySet<string>, right: ReadonlySet<string>): number {
+  let shared = 0;
+  for (const token of left) {
+    if (right.has(token)) shared += 1;
+  }
+  return shared;
 }
 
 const DAY_MS = 86_400_000;
@@ -215,6 +234,41 @@ export class InstinctStore {
           .run(step, scope, canon, pattern.trim());
     this.#db.prepare('DELETE FROM instincts WHERE scope = ? AND confidence <= 0').run(scope);
     return Number(result.changes);
+  }
+
+  /**
+   * Penalizes active instincts in `scope` whose significant tokens overlap
+   * with a user correction `hintText`. Returns total instincts penalized.
+   */
+  penalizeMatching(
+    scope: string,
+    hintText: string,
+    opts?: { amount?: number; minOverlap?: number },
+  ): number {
+    const hintTokens = significantTokens(hintText);
+    if (hintTokens.size === 0) return 0;
+    const hasExplicitMin = opts?.minOverlap !== undefined;
+    const minOverlap = Math.max(1, Math.floor(opts?.minOverlap ?? 2));
+    const amount = opts?.amount ?? 1;
+    const active = this.#atLeast(1, scope);
+    let penalized = 0;
+    for (const inst of active) {
+      const instTokens = significantTokens(inst.pattern);
+      if (instTokens.size === 0) continue;
+      const shared = countSharedTokens(hintTokens, instTokens);
+      if (shared === 0) continue;
+      const union = hintTokens.size + instTokens.size - shared;
+      const jaccard = union > 0 ? shared / union : 0;
+      const meetsOverlap =
+        shared >= minOverlap ||
+        (!hasExplicitMin && instTokens.size <= 2 && shared >= 1 && jaccard >= 0.5);
+      if (!meetsOverlap) continue;
+      penalized += this.penalize(scope, inst.pattern, {
+        amount,
+        category: inst.category,
+      });
+    }
+    return penalized;
   }
 
   /** Patterns seen often enough to be worth offering to the user. */

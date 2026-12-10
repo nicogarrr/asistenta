@@ -41,7 +41,7 @@ export interface MultiDeps {
   /** Las herramientas del agente en este momento (se lee en cada llamada). */
   tools: () => readonly AgentTool[];
   check: (call: ToolCall) => Promise<Decision>;
-  settle: (call: ToolCall, isError: boolean, resultText: string) => void;
+  settle: (call: ToolCall, isError: boolean, resultText: string, pageUrl?: string) => void;
   actor: string;
   /** Cada paso gasta una iteración del presupuesto, como una llamada suelta. */
   consume?: () => void;
@@ -137,15 +137,20 @@ export function createMultiTool(deps: MultiDeps): AgentTool<ReturnType<typeof Mu
         try {
           const result = await tool.execute(`${id}:${i}`, callArgs as never, signal);
           const text = textOf(result);
+          const rawPageUrl =
+            (result as { details?: { pageUrl?: unknown; url?: unknown } } | undefined)?.details
+              ?.pageUrl ?? (result as { details?: { url?: unknown } } | undefined)?.details?.url;
+          const pageUrl =
+            typeof rawPageUrl === 'string' && rawPageUrl.trim() ? rawPageUrl : undefined;
           // Una herramienta puede devolver el fallo como resultado (isError) sin lanzar:
           // es un fallo igual, no un éxito para la puerta ni para los pasos siguientes.
           if ((result as { isError?: unknown } | undefined)?.isError === true) {
-            deps.settle(call, true, '');
+            deps.settle(call, true, '', pageUrl);
             out.push(`[${tag}] ERROR: ${cap(text) || '(sin texto)'}`);
             stopped = `${tag}: devolvió un error`;
             break;
           }
-          deps.settle(call, false, text);
+          deps.settle(call, false, text, pageUrl);
           out.push(`[${tag}] ${cap(text) || '(sin texto)'}`);
         } catch (err) {
           const msg = err instanceof Error ? err.message : String(err);

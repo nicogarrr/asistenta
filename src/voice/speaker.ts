@@ -156,6 +156,12 @@ public static class PaMciHost {
             break;
           }
         }
+        if (queue.IsCompleted) {
+          mciSendString("stop " + alias, null, 0, IntPtr.Zero);
+          mciSendString("close " + alias, null, 0, IntPtr.Zero);
+          quit = true;
+          break;
+        }
         statusBuf.Clear();
         var rc = mciSendString("status " + alias + " mode", statusBuf, statusBuf.Capacity, IntPtr.Zero);
         var mode = statusBuf.ToString().Trim().ToLowerInvariant();
@@ -180,6 +186,8 @@ export interface PersistentSpeakerOptions {
   idleTimeoutMs?: number;
   /** Max duration for one playback before timing out. Default 120 s. */
   maxPlayMs?: number;
+  /** Timeout for a PING / warm-up handshake. Default 20 s. */
+  pingTimeoutMs?: number;
   /** Custom child launcher for tests/benchmarks. */
   launchHost?: SpeakerHostLauncher;
 }
@@ -199,6 +207,14 @@ interface PendingPing {
   reject: (err: Error) => void;
 }
 
+const NOOP_ERROR = (): void => {};
+
+function isWritableStdin(stdin: ChildProcess['stdin'] | null | undefined): boolean {
+  if (!stdin) return false;
+  const stream = stdin as { destroyed?: boolean; writableEnded?: boolean };
+  return !stream.destroyed && !stream.writableEnded;
+}
+
 function defaultLaunchHost(initialFile?: string): ChildProcess {
   const encoded = Buffer.from(SPEAKER_HOST_SCRIPT, 'utf16le').toString('base64');
   return spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-EncodedCommand', encoded], {
@@ -215,8 +231,10 @@ function defaultLaunchHost(initialFile?: string): ChildProcess {
 export class PersistentSpeakerHost implements Speaker {
   readonly #idleTimeoutMs: number;
   readonly #maxPlayMs: number;
+  readonly #pingTimeoutMs: number;
   readonly #launchHost: SpeakerHostLauncher;
   #child: ChildProcess | null = null;
+  #cleanupChild: (() => void) | null = null;
   #stdoutBuf = '';
   #stderr = '';
   #active: ActivePlay | null = null;
@@ -224,10 +242,13 @@ export class PersistentSpeakerHost implements Speaker {
   #idleTimer: ReturnType<typeof setTimeout> | null = null;
   #playSeq = 0;
   #disposing = false;
+  #warmed = false;
+  #warmUpPromise: Promise<void> | null = null;
 
   constructor(opts: PersistentSpeakerOptions = {}) {
     this.#idleTimeoutMs = opts.idleTimeoutMs ?? DEFAULT_IDLE_MS;
     this.#maxPlayMs = opts.maxPlayMs ?? MAX_PLAY_MS;
+    this.#pingTimeoutMs = opts.pingTimeoutMs ?? PING_TIMEOUT_MS;
     this.#launchHost = opts.launchHost ?? defaultLaunchHost;
   }
 
@@ -235,21 +256,55 @@ export class PersistentSpeakerHost implements Speaker {
     return this.#child !== null;
   }
 
-  /** Pre-starts the PowerShell host and compiles Add-Type ahead of the first phrase. */
+  /** Pre-starts the PowerShell host and compiles Add-Type ahead of the first phrase. Idempotent. */
   warmUp(): Promise<void> {
-    return this.ping();
+    if (this.#child && this.#warmed) {
+      this.#scheduleIdleDispose();
+      return Promise.resolve();
+    }
+    if (this.#warmUpPromise) {
+      return this.#warmUpPromise;
+    }
+    const pending = this.ping()
+      .then(() => {
+        if (this.#warmUpPromise === pending) {
+          this.#warmed = true;
+          this.#warmUpPromise = null;
+        }
+      })
+      .catch((err) => {
+        if (this.#warmUpPromise === pending) {
+          this.#warmed = false;
+          this.#warmUpPromise = null;
+        }
+        throw err;
+      });
+    this.#warmUpPromise = pending;
+    return pending;
   }
 
   /** Sends a PING round-trip to verify the host is warm and responsive. */
   ping(): Promise<void> {
-    const child = this.#ensureHost();
-    this.#clearIdleTimer();
     return new Promise<void>((resolve, reject) => {
+      let child: ChildProcess;
+      try {
+        child = this.#ensureHost();
+      } catch (err) {
+        reject(err instanceof Error ? err : new Error(String(err)));
+        return;
+      }
+      this.#clearIdleTimer();
+      if (!isWritableStdin(child.stdin)) {
+        this.#resetChild();
+        reject(new Error('el host de audio no tiene entrada disponible'));
+        return;
+      }
       const timer = setTimeout(() => {
         const idx = this.#pings.indexOf(entry);
         if (idx >= 0) this.#pings.splice(idx, 1);
+        this.#resetChild();
         reject(new Error('el host de audio no respondió a tiempo'));
-      }, PING_TIMEOUT_MS);
+      }, this.#pingTimeoutMs);
       timer.unref?.();
       const entry: PendingPing = {
         timer,
@@ -270,6 +325,7 @@ export class PersistentSpeakerHost implements Speaker {
         const idx = this.#pings.indexOf(entry);
         if (idx >= 0) this.#pings.splice(idx, 1);
         clearTimeout(timer);
+        this.#resetChild();
         reject(err instanceof Error ? err : new Error(String(err)));
       }
     });
@@ -286,10 +342,20 @@ export class PersistentSpeakerHost implements Speaker {
 
     this.#clearIdleTimer();
     if (this.#active && !this.#active.settled) {
+      this.#active.stopped = true;
       this.#settleActive('resolve');
     }
 
-    const child = this.#ensureHost(cleanFile);
+    let child: ChildProcess;
+    try {
+      child = this.#ensureHost(cleanFile);
+    } catch (err) {
+      return {
+        done: Promise.reject(err instanceof Error ? err : new Error(String(err))),
+        stop: () => {},
+      };
+    }
+
     const id = ++this.#playSeq;
     let resolveDone!: () => void;
     let rejectDone!: (err: Error) => void;
@@ -338,18 +404,25 @@ export class PersistentSpeakerHost implements Speaker {
   /** Stops the background host cleanly and releases resources. Idempotent. */
   dispose(): void {
     this.#clearIdleTimer();
-    const child = this.#child;
     this.#disposing = true;
+    this.#warmed = false;
+    this.#warmUpPromise = null;
+    const child = this.#child;
+    this.#child = null;
+    if (child) {
+      this.#detachChild();
+    }
     if (this.#active && !this.#active.settled) {
       this.#active.stopped = true;
       this.#settleActive('resolve');
     }
     this.#failAllPings(new Error('el host de audio se ha cerrado'));
     if (child) {
-      this.#child = null;
       try {
-        child.stdin?.write('QUIT\n');
-        child.stdin?.end();
+        if (isWritableStdin(child.stdin)) {
+          child.stdin?.write('QUIT\n');
+          child.stdin?.end();
+        }
       } catch {
         // already closed
       }
@@ -359,6 +432,7 @@ export class PersistentSpeakerHost implements Speaker {
         // already dead
       }
     }
+    this.#clearIdleTimer();
     this.#disposing = false;
   }
 
@@ -366,6 +440,7 @@ export class PersistentSpeakerHost implements Speaker {
     if (this.#child) return this.#child;
     const child = this.#launchHost(initialFile);
     this.#child = child;
+    this.#warmed = false;
     this.#stdoutBuf = '';
     this.#stderr = '';
 
@@ -375,31 +450,34 @@ export class PersistentSpeakerHost implements Speaker {
       handle?.unref?.();
     }
 
-    child.stdin?.on('error', () => {
-      // Ignore EPIPE when the host exits concurrently.
-    });
-    child.stdout?.on('data', (chunk: Buffer | string) => {
+    const onStdout = (chunk: Buffer | string): void => {
       if (this.#child !== child) return;
       this.#onStdout(typeof chunk === 'string' ? chunk : chunk.toString('utf8'));
-    });
-    child.stderr?.on('data', (chunk: Buffer | string) => {
+    };
+    const onStderr = (chunk: Buffer | string): void => {
       if (this.#child !== child) return;
       const text = typeof chunk === 'string' ? chunk : chunk.toString('utf8');
       this.#stderr = (this.#stderr + text).slice(-500);
-    });
-    child.on('error', (err) => {
+    };
+    const onError = (err: Error): void => {
       if (this.#child !== child) return;
+      this.#detachChild();
       this.#child = null;
+      this.#warmed = false;
+      this.#warmUpPromise = null;
       this.#clearIdleTimer();
       this.#failAllPings(err);
       if (this.#active && !this.#active.settled) {
         if (this.#active.stopped) this.#settleActive('resolve');
         else this.#settleActive('reject', err);
       }
-    });
-    child.on('close', (code) => {
+    };
+    const onClose = (code: number | null): void => {
       if (this.#child !== child) return;
+      this.#detachChild();
       this.#child = null;
+      this.#warmed = false;
+      this.#warmUpPromise = null;
       this.#clearIdleTimer();
       const msg = this.#stderr.trim() || `el reproductor salió con ${code}`;
       this.#failAllPings(new Error(msg));
@@ -410,9 +488,31 @@ export class PersistentSpeakerHost implements Speaker {
           this.#settleActive('reject', new Error(msg));
         }
       }
-    });
+    };
+
+    child.stdin?.on?.('error', NOOP_ERROR);
+    child.stdout?.on?.('data', onStdout);
+    child.stderr?.on?.('data', onStderr);
+    child.on?.('error', onError);
+    child.on?.('close', onClose);
+
+    this.#cleanupChild = () => {
+      child.stdout?.off?.('data', onStdout);
+      child.stderr?.off?.('data', onStderr);
+      child.off?.('close', onClose);
+      child.off?.('error', onError);
+      if (child.listenerCount?.('error') === 0) {
+        child.on?.('error', NOOP_ERROR);
+      }
+    };
 
     return child;
+  }
+
+  #detachChild(): void {
+    const cleanup = this.#cleanupChild;
+    this.#cleanupChild = null;
+    cleanup?.();
   }
 
   #onStdout(chunk: string): void {
@@ -428,8 +528,14 @@ export class PersistentSpeakerHost implements Speaker {
         next?.resolve();
         continue;
       }
-      if (line === 'OK' || line === 'STOPPED') {
+      if (line === 'OK') {
         if (this.#active && !this.#active.settled) {
+          this.#settleActive('resolve');
+        }
+        continue;
+      }
+      if (line === 'STOPPED') {
+        if (this.#active && !this.#active.settled && this.#active.stopped) {
           this.#settleActive('resolve');
         }
         continue;
@@ -445,6 +551,7 @@ export class PersistentSpeakerHost implements Speaker {
   }
 
   #writeCommand(child: ChildProcess, command: string): boolean {
+    if (!isWritableStdin(child.stdin)) return false;
     try {
       child.stdin?.write(command);
       return true;
@@ -478,7 +585,15 @@ export class PersistentSpeakerHost implements Speaker {
 
   #scheduleIdleDispose(): void {
     this.#clearIdleTimer();
-    if (!this.#child || this.#active || this.#pings.length > 0 || this.#idleTimeoutMs <= 0) return;
+    if (
+      this.#disposing ||
+      !this.#child ||
+      this.#active ||
+      this.#pings.length > 0 ||
+      this.#idleTimeoutMs <= 0
+    ) {
+      return;
+    }
     this.#idleTimer = setTimeout(() => {
       if (!this.#active && this.#pings.length === 0) {
         this.dispose();
@@ -488,10 +603,20 @@ export class PersistentSpeakerHost implements Speaker {
   }
 
   #resetChild(): void {
+    this.#clearIdleTimer();
+    this.#warmed = false;
+    this.#warmUpPromise = null;
     const child = this.#child;
+    if (!child) return;
     this.#child = null;
+    this.#detachChild();
+    this.#failAllPings(new Error('el host de audio se ha cerrado'));
+    if (this.#active && !this.#active.settled) {
+      if (this.#active.stopped) this.#settleActive('resolve');
+      else this.#settleActive('reject', new Error('el host de audio se ha cerrado'));
+    }
     try {
-      child?.kill();
+      child.kill();
     } catch {
       // ignore
     }

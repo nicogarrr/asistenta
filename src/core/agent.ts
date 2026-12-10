@@ -1,5 +1,5 @@
 import { join } from 'node:path';
-import type { Agent, AgentMessage, AgentTool } from '@earendil-works/pi-agent-core';
+import type { Agent, AgentMessage, AgentTool, ThinkingLevel } from '@earendil-works/pi-agent-core';
 import type { AssistantMessage, Model, MutableModels } from '@earendil-works/pi-ai';
 import { appendCallAudit, hashArgs } from '../audit/calls.js';
 import { takePageAfterFailedCall } from '../browser/page-after-call.js';
@@ -19,6 +19,7 @@ import { createMultiTool, MULTI_TOOL_NAME } from '../tools/multi.js';
 import { stableStringify } from '../utils.js';
 import { IterationBudget } from './budget.js';
 import { type BudgetBrakeRun, shouldDegradeTurn } from './budget-brake.js';
+import { circuitModelKey, classifyCircuitError, sharedCircuitBreaker } from './circuit-breaker.js';
 import { EquipoJournal } from './equipo-journal.js';
 import { FileWriteTracker } from './filewrites.js';
 import { stepWarning } from './hecho.js';
@@ -45,7 +46,7 @@ import {
   retryRecoveryNote,
   sleep,
 } from './retry.js';
-import { classifyRequest, fastRouteFor, iterationBudgetFor } from './router.js';
+import { classifyRequest, fastRouteFor, iterationBudgetFor, type RequestLevel } from './router.js';
 import { type RouteMatch, refsOf, routesOn, type TrailCall } from './rutas.js';
 import {
   collapseRouteMessages,
@@ -602,6 +603,76 @@ export function resolveIterationBudget(
 export const MAX_TOOL_RESULT_CHARS = 16_000;
 
 const MAX_TRACKED_STEPS = 200;
+const TOOL_TIMEOUT_EXCLUDED = new Set(['preguntar', 'delegate']);
+const DEFAULT_TOOL_TIMEOUT_MS = 120_000;
+const MULTI_TOOL_TIMEOUT_CAP_MS = 360_000;
+const wrappedTimeoutTools = new WeakSet<object>();
+
+function toolTimeoutBudgetMs(name: string, baseTimeoutMs: number): number | null {
+  if (TOOL_TIMEOUT_EXCLUDED.has(name)) return null;
+  const raw =
+    name === MULTI_TOOL_NAME
+      ? Math.min(baseTimeoutMs * 3, MULTI_TOOL_TIMEOUT_CAP_MS)
+      : baseTimeoutMs;
+  return Number.isFinite(raw) && raw > 0 ? raw : null;
+}
+
+/** Envuelve `tool.execute` con un timeout genérico ligado a la señal padre. */
+function withToolTimeout(tool: AgentTool, baseTimeoutMs: number): AgentTool {
+  if (wrappedTimeoutTools.has(tool)) return tool;
+  const timeoutMs = toolTimeoutBudgetMs(tool.name, baseTimeoutMs);
+  if (timeoutMs === null) return tool;
+  const origExecute = tool.execute;
+  const wrapped: AgentTool = {
+    ...tool,
+    execute: async (toolCallId, params, parentSignal, onUpdate) => {
+      if (parentSignal?.aborted) {
+        throw new Error('Operación cancelada.');
+      }
+      const ctl = new AbortController();
+      const onParentAbort = (): void => ctl.abort();
+      parentSignal?.addEventListener('abort', onParentAbort, { once: true });
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const timeoutPromise = new Promise<never>((_resolve, reject) => {
+        timer = setTimeout(() => {
+          ctl.abort();
+          reject(
+            new Error(
+              `La herramienta ${tool.name} tardó demasiado (${Math.round(timeoutMs / 1000)}s) y se canceló.`,
+            ),
+          );
+        }, timeoutMs);
+        timer.unref();
+      });
+      try {
+        const execPromise = Promise.resolve().then(() =>
+          origExecute(toolCallId, params, ctl.signal, onUpdate),
+        );
+        execPromise.catch(() => undefined);
+        return await Promise.race([execPromise, timeoutPromise]);
+      } finally {
+        if (timer !== undefined) clearTimeout(timer);
+        parentSignal?.removeEventListener('abort', onParentAbort);
+      }
+    },
+  };
+  wrappedTimeoutTools.add(wrapped);
+  return wrapped;
+}
+
+/** Saludos y cortesías breves que no requieren herramientas ni razonamiento previo. */
+const PURE_GREETING_RE = /^\s*(hola|buenas|hey|gracias|ok|vale|s[ií]|no|perfecto|genial)[!.\s]*$/iu;
+
+/**
+ * Mapea la complejidad de la petición al esfuerzo de razonamiento del modelo.
+ * Conserva al menos `'low'` para preguntas reales de nivel 1 (que pueden usar
+ * herramientas/memoria) y reserva `'off'` solo para saludos puros sin imágenes.
+ */
+function effortForRequest(level: RequestLevel, hasImages: boolean, prompt = ''): ThinkingLevel {
+  if (level === 1 && !hasImages && PURE_GREETING_RE.test(prompt)) return 'off';
+  if (level <= 2) return 'low';
+  return 'high';
+}
 
 /** El texto de un resultado de herramienta (solo para buscar avisos, nunca se guarda). */
 function resultTextOf(result: unknown): string {
@@ -990,14 +1061,15 @@ export class PersonalAgent {
     const equipoOn =
       process.env.PA_EQUIPO === '1' && !baseTools.some((t) => t.name === EQUIPO_TOOL_NAME);
     const multiSession = opts.sessionId ?? 'default';
-    const tools: AgentTool[] = [
+    const rawTools: AgentTool[] = [
       ...(multiOn
         ? [
             ...baseTools,
             createMultiTool({
               tools: () => tools,
               check: (c) => gate.check(multiSession, c),
-              settle: (c, isError, text) => gate.settle(multiSession, c, isError, text),
+              settle: (c, isError, text, pageUrl) =>
+                gate.settle(multiSession, c, isError, text, pageUrl),
               actor,
               consume: () => personal.budget.consume(1),
               guard: (tool, args) => personal.runStepGuard(tool, args),
@@ -1019,6 +1091,8 @@ export class PersonalAgent {
           ]
         : []),
     ];
+    const toolTimeoutMs = config.toolTimeoutMs ?? DEFAULT_TOOL_TIMEOUT_MS;
+    const tools: AgentTool[] = rawTools.map((t) => withToolTimeout(t, toolTimeoutMs));
     const loadout = opts.deferTools ? new ToolLoadout(tools) : undefined;
     let seenVersion = 0;
     // The session id is captured per instance, never read from a module global: a
@@ -1343,8 +1417,9 @@ export class PersonalAgent {
    * array, so the next message sees them without a restart.
    */
   registerFactoryTool(tool: AgentTool): void {
-    if (this.#loadout) this.#loadout.registerExtra(tool);
-    else if (!this.#baseTools.some((t) => t.name === tool.name)) this.#baseTools.push(tool);
+    const wrapped = withToolTimeout(tool, this.#config.toolTimeoutMs ?? DEFAULT_TOOL_TIMEOUT_MS);
+    if (this.#loadout) this.#loadout.registerExtra(wrapped);
+    else if (!this.#baseTools.some((t) => t.name === wrapped.name)) this.#baseTools.push(wrapped);
   }
 
   unregisterFactoryTool(name: string): void {
@@ -1582,6 +1657,136 @@ export class PersonalAgent {
     }
   }
 
+  #applyRouteForTurn(
+    prompt: string,
+    hasImages: boolean,
+    primaryModel: Model<string>,
+  ): { onFast: boolean; restorePrimary: boolean } {
+    let onFast = false;
+    let onBrake = false;
+    let restorePrimary = false;
+    const brake = this.#budgetBrake?.() ?? null;
+    if (brake) {
+      const degrade = shouldDegradeTurn({
+        brakeActive: true,
+        cheapModel: brake.model,
+        modelChoice: this.#modelChoice,
+        awaitingApproval: this.awaitingApproval,
+      });
+      const candidate = degrade.degrade
+        ? this.#modelById?.(degrade.model as string, `pa-${this.#sessionId}`)
+        : undefined;
+      const cheap =
+        candidate &&
+        candidate.id !== primaryModel.id &&
+        (!hasImages || candidate.input?.includes('image')) &&
+        !sharedCircuitBreaker.isOpen(circuitModelKey(candidate))
+          ? candidate
+          : undefined;
+      if (cheap) {
+        this.#agent.state.model = cheap;
+        onFast = true;
+        restorePrimary = true;
+        onBrake = true;
+      }
+      log.info('model route', {
+        model: cheap ? cheap.id : primaryModel.id,
+        fast: Boolean(cheap),
+        brake: true,
+        reason: cheap
+          ? brake.reason
+          : degrade.degrade
+            ? 'modelo barato no apto (mismo id, sin visión o circuito abierto)'
+            : degrade.reason,
+      });
+    }
+    const fastId = this.#config.fastModel?.trim() ?? '';
+    if (!onBrake && fastId && fastId !== this.#config.model && this.#modelChoice === undefined) {
+      const route = fastRouteFor(prompt, { hasImages });
+      const candidate = route.fast ? this.#modelById?.(fastId, `pa-${this.#sessionId}`) : undefined;
+      // Nunca enviar imágenes a un modelo rápido sin soporte de visión.
+      const fast =
+        candidate &&
+        candidate.id !== primaryModel.id &&
+        (!hasImages || candidate.input?.includes('image')) &&
+        !sharedCircuitBreaker.isOpen(circuitModelKey(candidate))
+          ? candidate
+          : undefined;
+      if (fast) {
+        this.#agent.state.model = fast;
+        onFast = true;
+        restorePrimary = true;
+      }
+      log.info('model route', {
+        model: fast ? fastId : primaryModel.id,
+        fast: Boolean(fast),
+        reason: route.reason,
+      });
+    }
+    return { onFast, restorePrimary };
+  }
+
+  #selectCircuitFallback(chain: Model<string>[]): {
+    chainAt: number;
+    fellBack: boolean;
+    restorePrimary: boolean;
+  } {
+    const current = this.#agent.state.model;
+    const curKey = circuitModelKey(current);
+    if (!sharedCircuitBreaker.isOpen(curKey)) {
+      return { chainAt: -1, fellBack: false, restorePrimary: false };
+    }
+    if (chain.length > 0) {
+      const candidates = [current, ...chain];
+      const pickedKey = sharedCircuitBreaker.pickAvailable(candidates.map(circuitModelKey));
+      if (pickedKey && pickedKey !== curKey) {
+        const idx = chain.findIndex((m) => circuitModelKey(m) === pickedKey);
+        if (idx >= 0) {
+          const next = chain[idx] as Model<string>;
+          this.#agent.state.model = next;
+          log.warn('circuit breaker open: skipping primary model to fallback', {
+            from: current.id,
+            to: next.id,
+          });
+          return { chainAt: idx, fellBack: true, restorePrimary: true };
+        }
+      }
+      return { chainAt: -1, fellBack: false, restorePrimary: false };
+    }
+    if (this.#fallbackFor) {
+      const fb = this.#fallbackFor(`pa-${this.#sessionId}`);
+      const fbKey = circuitModelKey(fb);
+      if (fbKey !== curKey && sharedCircuitBreaker.pickAvailable([curKey, fbKey]) === fbKey) {
+        this.#agent.state.model = fb;
+        log.warn('circuit breaker open: skipping primary model to fallback', {
+          from: current.id,
+          to: fb.id,
+        });
+        return { chainAt: -1, fellBack: true, restorePrimary: true };
+      }
+    }
+    return { chainAt: -1, fellBack: false, restorePrimary: false };
+  }
+
+  #pickNextChainIndex(chain: Model<string>[], startAfter: number): number {
+    const remaining = chain.slice(startAfter + 1);
+    if (remaining.length === 0) return -1;
+    const pickedKey = sharedCircuitBreaker.pickAvailable(remaining.map(circuitModelKey));
+    const rel = remaining.findIndex((m) => circuitModelKey(m) === pickedKey);
+    return startAfter + 1 + (rel >= 0 ? rel : 0);
+  }
+
+  #recordCircuitOutcome(model: Model<string>, error: string | null): void {
+    if (this.#externalAbort) return;
+    const key = circuitModelKey(model);
+    if (!error) {
+      sharedCircuitBreaker.recordSuccess(key);
+      return;
+    }
+    const kind = classifyCircuitError(error);
+    if (kind) sharedCircuitBreaker.recordFailure(key, kind);
+  }
+
   async #runTurn(
     prompt: string,
     images?: Array<{ type: 'image'; mimeType: string; data: string }>,
@@ -1633,6 +1838,27 @@ export class PersonalAgent {
     // back again (loudly) if the quota is still dead.
     let fellBack = false;
     const primaryModel = this.#agent.state.model;
+    const prevThinkingLevel = this.#agent.state.thinkingLevel;
+    let thinkingAdjusted = false;
+    const hasImages = Boolean(images?.length);
+    const syncThinkingLevel = (): void => {
+      if (this.#config.variant?.trim()) return;
+      const activeModel = this.#agent.state.model;
+      if (activeModel?.reasoning === true) {
+        const nextLevel = effortForRequest(routing.level, hasImages, prompt);
+        this.#agent.state.thinkingLevel = nextLevel;
+        thinkingAdjusted = true;
+        log.debug('thinking level adjusted', {
+          model: activeModel.id,
+          requestLevel: routing.level,
+          hasImages,
+          thinkingLevel: nextLevel,
+        });
+      } else if (thinkingAdjusted) {
+        this.#agent.state.thinkingLevel = prevThinkingLevel;
+        thinkingAdjusted = false;
+      }
+    };
     // Ruta rápida (PA_MODELO_RAPIDO): lo fácil va al modelo rápido solo en ESTE run y
     // se restaura en finally; /modelo manda sobre ella.
     let onFast = false;
@@ -1650,56 +1876,14 @@ export class PersonalAgent {
       const slim = forgetUnsentImages(this.#agent.state.messages);
       if (slim) this.#agent.state.messages = slim;
       await this.#compact();
-      // Freno de presupuesto diario (F2): con el freno activo, el turno nuevo va
-      // al modelo barato. Reutiliza la maquinaria de la ruta rápida (onFast /
-      // restorePrimary): si el barato falla, el turno se repite UNA vez con el
-      // principal, como en la ruta rápida; el freno nunca deja un turno sin
-      // respuesta. La ruta rápida no se evalúa además: el freno ya eligió.
-      let onBrake = false;
-      const brake = this.#budgetBrake?.() ?? null;
-      if (brake) {
-        const degrade = shouldDegradeTurn({
-          brakeActive: true,
-          cheapModel: brake.model,
-          modelChoice: this.#modelChoice,
-          awaitingApproval: this.awaitingApproval,
-        });
-        const cheap = degrade.degrade
-          ? this.#modelById?.(degrade.model as string, `pa-${this.#sessionId}`)
-          : undefined;
-        if (cheap) {
-          this.#agent.state.model = cheap;
-          onFast = true;
-          restorePrimary = true;
-          onBrake = true;
-        }
-        log.info('model route', {
-          model: cheap ? (degrade.model as string) : primaryModel.id,
-          fast: Boolean(cheap),
-          brake: true,
-          reason: cheap ? brake.reason : degrade.reason,
-        });
-      }
-      const fastId = this.#config.fastModel?.trim() ?? '';
-      if (!onBrake && fastId && fastId !== this.#config.model && this.#modelChoice === undefined) {
-        const hasImages = Boolean(images?.length);
-        const route = fastRouteFor(prompt, { hasImages });
-        const candidate = route.fast
-          ? this.#modelById?.(fastId, `pa-${this.#sessionId}`)
-          : undefined;
-        // Nunca enviar imágenes a un modelo rápido sin soporte de visión.
-        const fast =
-          candidate && (!hasImages || candidate.input?.includes('image')) ? candidate : undefined;
-        if (fast) {
-          this.#agent.state.model = fast;
-          onFast = true;
-          restorePrimary = true;
-        }
-        log.info('model route', {
-          model: fast ? fastId : primaryModel.id,
-          fast: Boolean(fast),
-          reason: route.reason,
-        });
+      const routed = this.#applyRouteForTurn(prompt, hasImages, primaryModel);
+      onFast = routed.onFast;
+      restorePrimary = routed.restorePrimary;
+      if (!onFast) {
+        const cb = this.#selectCircuitFallback(chain);
+        chainAt = cb.chainAt;
+        fellBack = cb.fellBack;
+        restorePrimary = restorePrimary || cb.restorePrimary;
       }
       if (this.#loadout) {
         // En lean no se precarga por patrón: el modelo pide lo que necesita con
@@ -1718,7 +1902,13 @@ export class PersonalAgent {
       // Where this run's messages begin: a retry rewinds only its own attempt.
       const runStart = this.#agent.state.messages.length;
       let attemptStart = runStart;
+      syncThinkingLevel();
       let result = await this.#attempt(prompt, images, hooks, shared);
+      let outcomeRecorded = false;
+      if (!result.error) {
+        this.#recordCircuitOutcome(this.#agent.state.model, null);
+        outcomeRecorded = true;
+      }
       const retryInput = (): {
         text: string;
         images: typeof images;
@@ -1742,15 +1932,27 @@ export class PersonalAgent {
         !this.#runAbort.signal.aborted &&
         Date.now() < shared.deadline;
       if (escalateFast) {
+        this.#recordCircuitOutcome(this.#agent.state.model, result.error);
         onFast = false;
         this.#agent.state.model = primaryModel;
+        const cb = this.#selectCircuitFallback(chain);
+        if (cb.fellBack) {
+          chainAt = cb.chainAt;
+          fellBack = true;
+        }
         log.warn('fast model failed: this run goes to the main model', {
           from: this.#config.fastModel,
-          to: primaryModel.id,
+          to: this.#agent.state.model.id,
           error: result.error?.slice(0, 120),
         });
+        syncThinkingLevel();
         const next = retryInput();
+        outcomeRecorded = false;
         result = await this.#attempt(next.text, next.images, hooks, shared);
+        if (!result.error) {
+          this.#recordCircuitOutcome(this.#agent.state.model, null);
+          outcomeRecorded = true;
+        }
       }
 
       // Un solo reintento por desbordamiento de contexto, pero ese reintento sigue
@@ -1771,46 +1973,66 @@ export class PersonalAgent {
           // uso se queda sin cuota, o tras dos fallos seguidos (caído), al siguiente
           // de la cadena (PA_FALLBACK_MODEL, luego PA_FALLBACK_MODELS).
           const quota = isQuotaError(result.error);
+          let switchedTarget = false;
           if (quota && this.#rotateKey?.()) {
             extraAttempts++;
             failsHere = 0;
-          } else if (chain.length > chainAt + 1 && (quota || failsHere >= 2)) {
-            chainAt++;
-            if (chainAt > 0) extraAttempts++;
-            failsHere = 0;
-            fellBack = true;
-            const next = chain[chainAt] as Model<string>;
-            this.#agent.state.model = next;
-            log.warn(
-              quota
-                ? 'model out of quota: falling back for this run'
-                : 'model keeps failing: falling back for this run',
-              { to: next.id, step: chainAt + 1, of: chain.length },
-            );
-          } else if (!chain.length && !fellBack && this.#fallbackFor && (quota || attempt >= 2)) {
-            fellBack = true;
-            this.#agent.state.model = this.#fallbackFor(`pa-${this.#sessionId}`);
-            log.warn(
-              quota
-                ? 'primary model quota exhausted: falling back for this run'
-                : 'primary model keeps failing: falling back for this run',
-              { from: this.#config.model, to: this.#config.fallbackModel },
-            );
+            switchedTarget = true;
+            outcomeRecorded = true;
+          } else {
+            if (!outcomeRecorded) {
+              this.#recordCircuitOutcome(this.#agent.state.model, result.error);
+              outcomeRecorded = true;
+            }
+            const nextIdx = quota || failsHere >= 2 ? this.#pickNextChainIndex(chain, chainAt) : -1;
+            if (nextIdx >= 0) {
+              chainAt = nextIdx;
+              if (chainAt > 0) extraAttempts++;
+              failsHere = 0;
+              fellBack = true;
+              switchedTarget = true;
+              const next = chain[chainAt] as Model<string>;
+              this.#agent.state.model = next;
+              log.warn(
+                quota
+                  ? 'model out of quota: falling back for this run'
+                  : 'model keeps failing: falling back for this run',
+                { to: next.id, step: chainAt + 1, of: chain.length },
+              );
+            } else if (!chain.length && !fellBack && this.#fallbackFor && (quota || attempt >= 2)) {
+              fellBack = true;
+              switchedTarget = true;
+              this.#agent.state.model = this.#fallbackFor(`pa-${this.#sessionId}`);
+              log.warn(
+                quota
+                  ? 'primary model quota exhausted: falling back for this run'
+                  : 'primary model keeps failing: falling back for this run',
+                { from: this.#config.model, to: this.#config.fallbackModel },
+              );
+            }
           }
-          const delay = Math.max(
-            retryDelay(attempt, this.#config.retry),
-            Math.min(retryAfterMs(result.error) ?? 0, this.#config.retry.maxDelayMs),
-          );
+          const delay = switchedTarget
+            ? 0
+            : Math.max(
+                retryDelay(attempt, this.#config.retry),
+                Math.min(retryAfterMs(result.error) ?? 0, this.#config.retry.maxDelayMs),
+              );
           log.warn('retrying after a transient provider failure', {
             attempt,
             of: this.#config.retry.attempts,
             delayMs: delay,
             error: result.error?.slice(0, 120),
           });
-          await sleep(delay, this.#runAbort.signal);
+          if (delay > 0) await sleep(delay, this.#runAbort.signal);
           if (this.#externalAbort || this.#runAbort.signal.aborted) break;
+          syncThinkingLevel();
           const next = retryInput();
+          outcomeRecorded = false;
           result = await this.#attempt(next.text, next.images, hooks, shared);
+          if (!result.error) {
+            this.#recordCircuitOutcome(this.#agent.state.model, null);
+            outcomeRecorded = true;
+          }
         }
 
         // Desbordamiento de contexto: no es un fallo terminal. Se compacta una vez y
@@ -1834,14 +2056,24 @@ export class PersonalAgent {
           const compacted = await this.#compact({ force: true });
           if (!compacted) break;
           attemptStart = this.#agent.state.messages.length;
+          outcomeRecorded = false;
           result = await this.#attempt(next.text, next.images, hooks, shared);
+          if (!result.error) {
+            this.#recordCircuitOutcome(this.#agent.state.model, null);
+            outcomeRecorded = true;
+          }
           continue;
         }
         break;
       }
 
+      if (!outcomeRecorded && result.error) {
+        this.#recordCircuitOutcome(this.#agent.state.model, result.error);
+      }
+
       return { ...result, attempts: attempt + 1, usedModel: this.#agent.state.model?.id };
     } finally {
+      if (thinkingAdjusted) this.#agent.state.thinkingLevel = prevThinkingLevel;
       if (fellBack || restorePrimary) this.#agent.state.model = primaryModel;
       // Un /steer que llegó tras el último paso no debe aplicarse al turno siguiente.
       this.#agent.clearSteeringQueue();
@@ -2044,16 +2276,19 @@ export class PersonalAgent {
       }
     });
 
+    let stalledByWatchdog = false;
     const idleCeilingMs = this.#config.idleTimeoutMs;
+    const watchdogPollMs = Math.max(20, Math.min(10_000, Math.floor(idleCeilingMs / 2)));
     const watchdog = setInterval(() => {
       const idleMs = Date.now() - lastActivity;
       // A running tool or a pending human approval is not a stall: the silence is
       // expected. Only a quiet run with nothing in flight gets aborted.
       if (idleMs > idleCeilingMs && activeTools === 0 && this.#approvalsWaiting === 0) {
         log.warn('no agent activity for too long, aborting the stall', { idleMs, idleCeilingMs });
+        stalledByWatchdog = true;
         this.#agent.abort();
       }
-    }, 10_000);
+    }, watchdogPollMs);
     watchdog.unref();
 
     // Lo que QUEDA del plazo de la corrida: un reintento no reinicia el reloj
@@ -2082,6 +2317,9 @@ export class PersonalAgent {
       off();
     }
     this.#stepGuard = null;
+    if (stalledByWatchdog && !this.#externalAbort && !guardReason) {
+      error = 'idle_stall: model stopped streaming (timeout)';
+    }
 
     // Cierre del flujo normal. Solo se anuncia un intento que termino bien: en
     // un error o aborto ya puede haber deltas sueltos, pero darlo por completo
@@ -2110,7 +2348,7 @@ export class PersonalAgent {
       // The guard aborted a stuck or over-budget run. Give the model one last turn
       // with no tools so it must report instead of acting: that turns a silent
       // spin into a message the user can act on.
-      const report = await this.#reportAfterGuard(guardReason);
+      const report = await this.#reportAfterGuard(guardReason, shared);
       if (report) {
         finalText = report;
         error = null;
@@ -2136,7 +2374,7 @@ export class PersonalAgent {
     };
   }
 
-  async #reportAfterGuard(reason: string): Promise<string> {
+  async #reportAfterGuard(reason: string, shared: AttemptState): Promise<string> {
     const agent = this.#agent;
     const previousTools = agent.state.tools;
     let summary = '';
@@ -2151,8 +2389,14 @@ export class PersonalAgent {
         if (event.type === 'message_update' && event.assistantMessageEvent.type === 'text_delta') {
           summary += event.assistantMessageEvent.delta;
         }
+        if (event.type === 'message_end' && event.message.role === 'assistant') {
+          shared.inputTokens += event.message.usage?.input ?? 0;
+          shared.outputTokens += event.message.usage?.output ?? 0;
+          shared.cacheReadTokens += event.message.usage?.cacheRead ?? 0;
+        }
       });
       let reportTimer: ReturnType<typeof setTimeout> | undefined;
+      let timedOut = false;
       try {
         // Bounded: if the provider is down (the likely reason we are here), this
         // must fail fast instead of hanging the chat queue forever.
@@ -2164,12 +2408,24 @@ export class PersonalAgent {
             .catch(() => undefined),
           new Promise<void>((resolve) => {
             reportTimer = setTimeout(() => {
+              timedOut = true;
               agent.abort();
               resolve();
             }, 60_000);
             reportTimer.unref();
           }),
         ]);
+        if (timedOut) {
+          let idleTimer: ReturnType<typeof setTimeout> | undefined;
+          await Promise.race([
+            agent.waitForIdle().catch(() => undefined),
+            new Promise<void>((resolve) => {
+              idleTimer = setTimeout(resolve, 3_000);
+              idleTimer.unref();
+            }),
+          ]);
+          clearTimeout(idleTimer);
+        }
       } finally {
         clearTimeout(reportTimer);
         off();

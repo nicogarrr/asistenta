@@ -84,6 +84,8 @@ export interface TelegramOptions {
   token: string;
   /** Telegram numeric user ids allowed to talk to the agent. */
   allowedUserIds: number[];
+  /** Telegram numeric user id of the owner, the only one allowed to resolve approvals. */
+  ownerUserId?: number;
   account?: string;
   /** How long an approval stays answerable. */
   approvalTtlMs?: number;
@@ -299,7 +301,11 @@ export class TelegramChannel implements ChannelAdapter {
   readonly account: string;
 
   readonly #bot: Bot;
-  readonly #options: Required<Omit<TelegramOptions, 'account' | 'sentTextsFile'>>;
+  readonly #options: Required<
+    Omit<TelegramOptions, 'account' | 'sentTextsFile' | 'ownerUserId'>
+  > & {
+    ownerUserId?: number;
+  };
   /** Approval id -> resolver, so an inline button can answer it. */
   readonly #approvals = new Map<
     string,
@@ -352,6 +358,7 @@ export class TelegramChannel implements ChannelAdapter {
     this.#options = {
       token: options.token,
       allowedUserIds: options.allowedUserIds,
+      ownerUserId: options.ownerUserId,
       approvalTtlMs: options.approvalTtlMs ?? 300_000,
       approvalNudgeMs:
         options.approvalNudgeMs ??
@@ -587,6 +594,7 @@ export class TelegramChannel implements ChannelAdapter {
       ?.message_id;
     if (
       !isGroup &&
+      this.#canApprove(user.id) &&
       repliedTo !== undefined &&
       isThumbsUp(text) &&
       this.#tryThumbApprove(String(ctx.chat?.id ?? ''), String(repliedTo))
@@ -1031,7 +1039,12 @@ export class TelegramChannel implements ChannelAdapter {
     // Un 👍 a una pregunta de aprobación pendiente es «sí, hazlo» (una vez), no una
     // reacción más: se resuelve la aprobación y no se abre turno. Un ❤️ u otro
     // positivo NO aprueba (isThumbsUp), y una compra nunca entra aquí (thumbOk).
-    if (added.some(isThumbsUp) && this.#tryThumbApprove(chatId, messageId)) {
+    if (
+      r.chat.type === 'private' &&
+      this.#canApprove(user.id) &&
+      added.some(isThumbsUp) &&
+      this.#tryThumbApprove(chatId, messageId)
+    ) {
       handlers.log('info', REACTION_LOG_MSG, { emoji: '👍', messageId });
       return;
     }
@@ -1225,6 +1238,17 @@ export class TelegramChannel implements ChannelAdapter {
   }
 
   /** Returns a refusal message when the sender may not act, else null. */
+  /** Solo el dueño puede decidir una aprobación (compatibilidad: único usuario o lista sin ownerUserId). */
+  #canApprove(userId: number): boolean {
+    if (this.#options.ownerUserId !== undefined) {
+      return userId === this.#options.ownerUserId;
+    }
+    if (this.#options.allowedUserIds.length === 1) {
+      return userId === this.#options.allowedUserIds[0];
+    }
+    return this.#options.allowedUserIds.includes(userId);
+  }
+
   #authorise(userId: number, label: string, handlers: ChannelHandlers): string | null {
     if (!this.#options.allowedUserIds.includes(userId)) {
       handlers.log('warn', 'unauthorised sender', { userId, label });
@@ -1314,6 +1338,12 @@ export class TelegramChannel implements ChannelAdapter {
     const entry = parsed ? this.#approvals.get(parsed.id) : undefined;
     if (!parsed || !entry || entry.expires < Date.now()) {
       await ctx.answerCallbackQuery({ text: NOT_PENDING }).catch(() => {});
+      return;
+    }
+
+    if (!this.#canApprove(userId)) {
+      handlers.log('warn', 'approval pressed by non-owner', { id: parsed.id, userId });
+      await ctx.answerCallbackQuery({ text: 'Solo el dueño puede aprobar esto.' }).catch(() => {});
       return;
     }
 

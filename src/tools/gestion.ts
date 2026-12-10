@@ -58,7 +58,7 @@ export const MAX_GESTION_CHARS = 3900;
 export const MAX_PLAYBOOK_LIST_LINES = 50;
 
 const EFFECT_DESCRIPTION =
-  'Effect class of the step: lee (read-only) | escribe-local (writes on this PC) | envia-terceros (sends/publishes/books something with third parties) | paga (spends money or credits) | destructivo (deletes or destroys). Declare the WORST thing the step may do.';
+  'Worst effect: lee | escribe-local | envia-terceros | paga | destructivo.';
 
 const Params = lazySchema(() =>
   Type.Object({
@@ -77,75 +77,47 @@ const Params = lazySchema(() =>
     ]),
     id: Type.Optional(
       Type.String({
-        description:
-          'Gestion id (from preparar/listar). Optional for paso/completar/cancelar/estado: the active gestion of this chat.',
+        description: 'Gestion id (optional for paso/completar/cancelar/estado: active in chat).',
       }),
     ),
-    titulo: Type.Optional(Type.String({ description: 'preparar: short title, in Spanish.' })),
-    encargo: Type.Optional(Type.String({ description: "preparar: the user's request, verbatim." })),
+    titulo: Type.Optional(Type.String({ description: 'preparar: short Spanish title.' })),
+    encargo: Type.Optional(Type.String({ description: 'preparar: verbatim user request.' })),
     pasos: Type.Optional(
       Type.Array(
         Type.Object({
-          texto: Type.String({ description: 'The step, in Spanish.' }),
+          texto: Type.String({ description: 'Spanish step.' }),
           efecto: Type.String({ description: EFFECT_DESCRIPTION }),
         }),
-        { description: 'preparar: the plan, one step per entry, in order.' },
+        { description: 'preparar: ordered steps.' },
       ),
     ),
     logins: Type.Optional(
-      Type.Array(
-        Type.String({ description: 'A domain the plan must log into, e.g. seg-social.es.' }),
-        {
-          description:
-            'preparar: sites the plan must log into. Credentials live in the vault as ' +
-            'site:<dominio>:username and site:<dominio>:password; the proposal lists every ' +
-            'missing key with the exact `pa vault set` command so Nico can store it. Values ' +
-            'never pass through here.',
-        },
-      ),
-    ),
-    paso: Type.Optional(Type.Number({ description: 'paso: 1-based step number completed.' })),
-    nota: Type.Optional(
-      Type.String({ description: 'paso: one line on what happened in that step.' }),
-    ),
-    dominio: Type.Optional(
-      Type.String({
+      Type.Array(Type.String(), {
         description:
-          'playbook_leer/playbook_guardar: the site domain (e.g. seg-social.es). Canonicalized ' +
-          'with the vault login convention, so www./URL/port forms land on the same playbook.',
+          'preparar: login domains (vault keys site:<domain>:username|password; values never pass here).',
       }),
     ),
+    paso: Type.Optional(Type.Number({ description: 'paso: 1-based step number.' })),
+    nota: Type.Optional(Type.String({ description: 'paso: one-line outcome.' })),
+    dominio: Type.Optional(
+      Type.String({ description: 'playbook_leer/playbook_guardar: domain (canonicalized).' }),
+    ),
     login: Type.Optional(
-      Type.Array(Type.String({ description: 'One line of the login flow that worked.' }), {
+      Type.Array(Type.String(), {
         description:
-          'playbook_guardar: login flow notes. Vault key NAMES only as references ' +
-          '(site:<dominio>:username|password); a real value here rejects the whole save.',
+          'playbook_guardar: login flow notes; vault key names only (real values reject save).',
       }),
     ),
     selectores: Type.Optional(
-      Type.Array(Type.String(), {
-        description:
-          'playbook_guardar: selectors that worked, one line each: what it is + the selector.',
-      }),
+      Type.Array(Type.String(), { description: 'playbook_guardar: working selectors.' }),
     ),
     quirks: Type.Optional(
-      Type.Array(Type.String(), {
-        description:
-          'playbook_guardar: quirks and waits (iframes, captcha, multi-step flows, timeouts).',
-      }),
+      Type.Array(Type.String(), { description: 'playbook_guardar: waits/iframes/quirks.' }),
     ),
-    macro: Type.Optional(
-      Type.String({
-        description:
-          'macro: the stored macro name, always with its namespace (macro/<nombre>). If unsure, ask the user which routine they mean.',
-      }),
-    ),
+    macro: Type.Optional(Type.String({ description: 'macro: name as macro/<nombre>.' })),
     parametros: Type.Optional(
       Type.Array(Type.Object({ nombre: Type.String(), valor: Type.String() }), {
-        description:
-          'macro: one entry per declared parameter (nombre, valor). Every value is validated ' +
-          'against its declared type before anything runs. Values are task arguments, never ' +
-          'secrets - credentials stay in the vault as always.',
+        description: 'macro: [{nombre, valor}] typed non-secret args.',
       }),
     ),
   }),
@@ -231,23 +203,10 @@ export function createGestionTool(deps: GestionToolDeps): AgentTool<ReturnType<t
     name: 'gestion',
     label: 'Gestión',
     description: [
-      'Universal errand runner: the user asks "hazme X en esta web/programa" and you run it live in this chat.',
-      'preparar: build the plan and show it, each step with its effect class (lee / escribe-local / envia-terceros / paga / destructivo). Nothing runs until the user says yes.',
-      'ejecutar: start the approved errand - ONLY after the user said an explicit yes to the plan just shown; the gate still asks them.',
-      'Then work the steps with the normal tools, calling paso as each one completes, and completar at the end.',
-      'Never claim an errand is active unless ejecutar said so.',
-      'Site knowledge goes to a PLAYBOOK, not a skill: after a gestión taught you how a site works ' +
-        '(login flow, selectors that worked, quirks/waits), save it with playbook_guardar. BEFORE ' +
-        'preparar, call playbook_leer for every domain you plan to declare in logins - its result ' +
-        'content reaches you, preparar details would not, and a plan built on known selectors is a ' +
-        'better plan. Credentials never go in or out: reference vault keys by NAME ' +
-        '(site:<dominio>:password); a real value rejects the save and blocks the read. ' +
-        'playbook_listar shows which sites have one saved (domains and note counts, never content). ' +
-        'playbook_guardar REPLACES the whole playbook of that domain: read it first with ' +
-        'playbook_leer and include every note you want to keep, or the old ones are gone.',
-      'macro: run a stored macro (macro/<nombre>) with its typed parameters - the validated ' +
-        'prompt comes back in this result content for you to execute live in this chat, each ' +
-        'step still governed by the gate. Parameters are task arguments, never secrets.',
+      'Universal errand runner ("hazme X en esta web/programa").',
+      'preparar: show plan with effect classes (lee/escribe-local/envia-terceros/paga/destructivo) and wait. ejecutar: start ONLY after explicit user yes (gate still asks). Run steps with normal tools, mark each via paso, close with completar (cancelar/listar/estado manage errands). Never claim active unless ejecutar confirmed.',
+      'Playbooks (site knowledge, never secrets): call playbook_leer before preparar for each login domain; playbook_listar lists domains/counts; playbook_guardar REPLACES the domain playbook (read first to keep notes; reference vault keys like site:<dominio>:password, never real values).',
+      'macro: returns validated prompt for macro/<nombre> with typed non-secret params to run live under the gate.',
     ].join('\n'),
     parameters: Params(),
     executionMode: 'sequential',
