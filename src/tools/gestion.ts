@@ -242,7 +242,9 @@ export function createGestionTool(deps: GestionToolDeps): AgentTool<ReturnType<t
         'content reaches you, preparar details would not, and a plan built on known selectors is a ' +
         'better plan. Credentials never go in or out: reference vault keys by NAME ' +
         '(site:<dominio>:password); a real value rejects the save and blocks the read. ' +
-        'playbook_listar shows which sites have one saved (domains and note counts, never content).',
+        'playbook_listar shows which sites have one saved (domains and note counts, never content). ' +
+        'playbook_guardar REPLACES the whole playbook of that domain: read it first with ' +
+        'playbook_leer and include every note you want to keep, or the old ones are gone.',
       'macro: run a stored macro (macro/<nombre>) with its typed parameters - the validated ' +
         'prompt comes back in this result content for you to execute live in this chat, each ' +
         'step still governed by the gate. Parameters are task arguments, never secrets.',
@@ -465,10 +467,17 @@ export function createGestionTool(deps: GestionToolDeps): AgentTool<ReturnType<t
             true,
           );
         }
+        // A save REPLACES the whole playbook (see the module doc): say plainly
+        // how many notes the previous one had, so a dropped note is visible in
+        // the reply instead of vanishing silently.
+        const previous = deps.playbooks.read(domain);
+        const previousNotes = previous
+          ? previous.login.length + previous.selectores.length + previous.quirks.length
+          : 0;
         deps.playbooks.save(pb);
         const notes = pb.login.length + pb.selectores.length + pb.quirks.length;
         return reply(
-          `Playbook de ${domain} guardado (${notes} ${notes === 1 ? 'nota' : 'notas'}). La próxima gestión en ${domain} lo leerá al preparar el plan.`,
+          `Playbook de ${domain} guardado (${notes} ${notes === 1 ? 'nota' : 'notas'}${previous ? `; sustituye al que tenía ${previousNotes}` : ''}). La próxima gestión en ${domain} lo leerá al preparar el plan.`,
         );
       }
 
