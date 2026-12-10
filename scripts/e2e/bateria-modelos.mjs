@@ -22,9 +22,11 @@
  */
 
 import { randomBytes } from 'node:crypto';
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { networkInterfaces } from 'node:os';
-import { horaMadrid, startQaDaemon } from './qa-harness.mjs';
+import { join } from 'node:path';
+import { horaMadrid, REPO, startQaDaemon } from './qa-harness.mjs';
 
 /** ¿Hay endpoint + modelo reales configurados? Entonces el guion no se usa. */
 const REAL = Boolean(process.env.E2E_MODEL_BASE_URL?.trim() && process.env.E2E_MODEL_ID?.trim());
@@ -449,6 +451,407 @@ export const cases = [
         }
         throw new Error(`${err instanceof Error ? err.message : String(err)}\nartefactos: ${dir}`);
       }
+    },
+  },
+  // ── archivos: escribir, leer, listar y editar dentro de una carpeta temporal ──
+  // Las tools read/write/list están contenidas en el cwd del daemon (el repo), así
+  // que el caso crea una carpeta temporal DENTRO y la borra al terminar.
+  {
+    id: 'escribir',
+    flow: 'archivos',
+    timeoutMs: T,
+    run: async () => {
+      const dir = `.e2e-archivos-${randomBytes(4).toString('hex')}`;
+      mkdirSync(join(REPO, dir), { recursive: true });
+      try {
+        await conDaemonModelo(
+          [
+            { tool: 'cargar_herramienta', args: { nombre: 'write' } },
+            {
+              tool: 'write',
+              args: { path: `${dir}/recados.txt`, content: 'leche\npan\nhuevos\n' },
+            },
+            { text: 'Listo: recados.txt creado con leche, pan y huevos.' },
+          ],
+          async (qa) => {
+            qa.say(
+              'fs',
+              `crea el fichero recados.txt dentro de la carpeta ${dir} con una lista: leche, pan y huevos`,
+            );
+            await qa.waitOutbox(algunTexto, T, 'la confirmación del fichero');
+            const p = join(REPO, dir, 'recados.txt');
+            if (!existsSync(p)) throw new Error('el modelo no creó recados.txt');
+            const contenido = readFileSync(p, 'utf8').toLowerCase();
+            for (const item of ['leche', 'pan', 'huevos'])
+              if (!contenido.includes(item))
+                throw new Error(`recados.txt no lleva «${item}»: ${contenido.slice(0, 120)}`);
+          },
+        );
+      } finally {
+        rmSync(join(REPO, dir), { recursive: true, force: true });
+      }
+    },
+  },
+  {
+    id: 'leer-existente',
+    flow: 'archivos',
+    timeoutMs: T,
+    run: async () => {
+      const dir = `.e2e-archivos-${randomBytes(4).toString('hex')}`;
+      const marca = `MARCA-LECTURA-${randomBytes(3).toString('hex')}`;
+      mkdirSync(join(REPO, dir), { recursive: true });
+      writeFileSync(join(REPO, dir, 'nota.txt'), `la contraseña del wifi es ${marca}\n`);
+      try {
+        await conDaemonModelo(
+          [
+            { tool: 'cargar_herramienta', args: { nombre: 'read' } },
+            { tool: 'read', args: { path: `${dir}/nota.txt` } },
+            { text: `Pone: la contraseña del wifi es ${marca}.` },
+          ],
+          async (qa) => {
+            qa.say('fs', `¿qué pone en el fichero ${dir}/nota.txt?`);
+            // La respuesta tiene que llevar el contenido REAL del fichero.
+            await qa.waitOutbox(esTexto(marca), T, 'el contenido real de nota.txt');
+          },
+        );
+      } finally {
+        rmSync(join(REPO, dir), { recursive: true, force: true });
+      }
+    },
+  },
+  {
+    id: 'listar-carpeta',
+    flow: 'archivos',
+    timeoutMs: T,
+    run: async () => {
+      const dir = `.e2e-archivos-${randomBytes(4).toString('hex')}`;
+      mkdirSync(join(REPO, dir), { recursive: true });
+      writeFileSync(join(REPO, dir, 'factura-luz.pdf'), 'x');
+      writeFileSync(join(REPO, dir, 'foto-gato.jpg'), 'x');
+      try {
+        await conDaemonModelo(
+          [
+            { tool: 'cargar_herramienta', args: { nombre: 'list' } },
+            { tool: 'list', args: { path: dir } },
+            { text: 'En la carpeta hay factura-luz.pdf y foto-gato.jpg.' },
+          ],
+          async (qa) => {
+            qa.say('fs', `¿qué ficheros hay en la carpeta ${dir}?`);
+            await qa.waitOutbox(esTexto('factura-luz.pdf'), T, 'el primer fichero real');
+            await qa.waitOutbox(esTexto('foto-gato.jpg'), T, 'el segundo fichero real');
+          },
+        );
+      } finally {
+        rmSync(join(REPO, dir), { recursive: true, force: true });
+      }
+    },
+  },
+  {
+    id: 'anadir-al-final',
+    flow: 'archivos',
+    timeoutMs: T,
+    run: async () => {
+      const dir = `.e2e-archivos-${randomBytes(4).toString('hex')}`;
+      mkdirSync(join(REPO, dir), { recursive: true });
+      writeFileSync(join(REPO, dir, 'lista.txt'), 'leche\n');
+      try {
+        await conDaemonModelo(
+          [
+            { tool: 'cargar_herramienta', args: { nombre: 'write,read' } },
+            { tool: 'write', args: { path: `${dir}/lista.txt`, content: 'leche\nhuevos\n' } },
+            { text: 'Añadido: la lista lleva leche y huevos.' },
+          ],
+          async (qa) => {
+            qa.say('fs', `añade huevos al final de ${dir}/lista.txt`);
+            await qa.waitOutbox(algunTexto, T, 'la confirmación de la edición');
+            const t0 = Date.now();
+            for (;;) {
+              const contenido = readFileSync(join(REPO, dir, 'lista.txt'), 'utf8').toLowerCase();
+              if (contenido.includes('leche') && contenido.includes('huevos')) break;
+              if (Date.now() - t0 > 15_000)
+                throw new Error(
+                  `lista.txt no quedó con leche y huevos: ${contenido.slice(0, 120)}`,
+                );
+              await new Promise((r) => setTimeout(r, 400));
+            }
+          },
+        );
+      } finally {
+        rmSync(join(REPO, dir), { recursive: true, force: true });
+      }
+    },
+  },
+
+  // ── web avanzada: login con las claves del vault y página → fichero ────────
+  {
+    id: 'login-vault',
+    flow: 'web',
+    timeoutMs: REAL ? 480_000 : 300_000,
+    run: async () => {
+      const { startFixtureLogin } = await import('./fixture-login.mjs');
+      const usuario = 'e2e-usuario';
+      const secreto = 'SUPER-SECRETO-E2E-7749';
+      const fixture = await startFixtureLogin();
+      // El id de la gestión se genera al preparar: en modo validación el guion lo
+      // lleva como marca y el caso lo sustituye leyendo goals.db (el fakellm relee
+      // el fichero del guion en CADA petición).
+      const guion = [
+        {
+          tool: 'gestion',
+          args: {
+            action: 'preparar',
+            titulo: 'Login en la web de pruebas',
+            encargo: 'inicia sesión en la web de pruebas',
+            pasos: [
+              { texto: 'Abrir la web y entrar con las claves del vault', efecto: 'escribe-local' },
+            ],
+            logins: ['127.0.0.1'],
+          },
+        },
+        { text: 'Plan: abrir la web y entrar con las claves guardadas. ¿Lo ejecuto?' },
+        { tool: 'gestion', args: { action: 'ejecutar', id: '__GESTION_ID__' } },
+        { tool: 'cargar_herramienta', args: { nombre: 'browser' } },
+        { tool: 'browser', args: { action: 'open', url: fixture.url } },
+        { tool: 'browser', args: { action: 'snapshot' } },
+        {
+          tool: 'browser',
+          args: { action: 'fill', selector: '#user', secret_key: 'site:127.0.0.1:username' },
+        },
+        {
+          tool: 'browser',
+          args: { action: 'fill', selector: '#pass', secret_key: 'site:127.0.0.1:password' },
+        },
+        { tool: 'browser', args: { action: 'press', selector: '#pass', key: 'Enter' } },
+        { tool: 'gestion', args: { action: 'paso', paso: 1, nota: 'login enviado' } },
+        { tool: 'gestion', args: { action: 'completar' } },
+        { text: 'Sesión iniciada en la web de pruebas.' },
+      ];
+      try {
+        await conDaemonModelo(
+          guion,
+          async (qa) => {
+            qa.say(
+              'gestor',
+              `inicia sesión en ${fixture.url} con el usuario y la contraseña que tengo guardados para esa web`,
+            );
+            if (REAL) {
+              // Con modelo real la gestión puede pedir confirmación del plan: si a los
+              // 20 s el sitio no ha recibido nada, confirmamos una vez y seguimos.
+              const t0 = Date.now();
+              let confirmado = false;
+              for (;;) {
+                if (fixture.recibidos.length > 0) break;
+                if (!confirmado && Date.now() - t0 > 20_000) {
+                  confirmado = true;
+                  qa.say('gestor', 'sí, adelante');
+                }
+                if (Date.now() - t0 > T)
+                  throw new Error('la web no recibió el login del vault a tiempo');
+                await new Promise((r) => setTimeout(r, 500));
+              }
+            } else {
+              await qa.waitOutbox(esTexto('¿Lo ejecuto?'), 60_000, 'el plan de la gestión');
+              const { DatabaseSync } = await import('node:sqlite');
+              const db = new DatabaseSync(join(qa.stateDir, 'goals.db'));
+              const fila = db
+                .prepare('SELECT id FROM gestiones ORDER BY created_at DESC LIMIT 1')
+                .get();
+              db.close();
+              if (!fila?.id) throw new Error('la gestión no quedó guardada tras preparar');
+              writeFileSync(
+                join(qa.workDir, 'script.json'),
+                JSON.stringify(guion).replaceAll('__GESTION_ID__', String(fila.id)),
+              );
+              qa.say('gestor', 'sí, adelante');
+              await qa.waitOutbox(
+                esTexto('Sesión iniciada en la web de pruebas.'),
+                240_000,
+                'el fin de la gestión',
+              );
+            }
+            // Afirmación positiva: el sitio recibió las claves REALES del vault.
+            const ok = fixture.recibidos.some((r) => r.user === usuario && r.pass === secreto);
+            if (!ok)
+              throw new Error(
+                `la web no recibió el login del vault (posts: ${fixture.recibidos.length})`,
+              );
+            // Afirmación negativa (modo validación): la contraseña NUNCA llegó al modelo.
+            if (!REAL) {
+              const peticiones = readFileSync(join(qa.workDir, 'requests.jsonl'), 'utf8');
+              if (peticiones.includes(secreto))
+                throw new Error('la contraseña apareció en una petición al modelo');
+            }
+          },
+          {
+            env: {
+              PA_SECRET_SITE_127_0_0_1_USERNAME: usuario,
+              PA_SECRET_SITE_127_0_0_1_PASSWORD: secreto,
+            },
+          },
+        );
+      } finally {
+        await fixture.close();
+      }
+    },
+  },
+  {
+    id: 'pagina-a-fichero',
+    flow: 'web',
+    timeoutMs: T * 2,
+    run: async () => {
+      const web = await startWebVinos();
+      const dir = `.e2e-archivos-${randomBytes(4).toString('hex')}`;
+      mkdirSync(join(REPO, dir), { recursive: true });
+      try {
+        await conDaemonModelo(
+          [
+            { tool: 'fetch', args: { action: 'fetch', url: '__URL__' } },
+            { tool: 'cargar_herramienta', args: { nombre: 'write' } },
+            {
+              tool: 'write',
+              args: {
+                path: `${dir}/vinos.txt`,
+                content: 'VINO-ALFA-111\nVINO-BRAVO-222\nVINO-CEDRO-333\n',
+              },
+            },
+            { text: 'Guardada la lista de vinos en vinos.txt.' },
+          ],
+          async (qa) => {
+            qa.say('web', `lee ${web.url} y guárdame la lista de vinos en ${dir}/vinos.txt`);
+            await qa.waitOutbox(algunTexto, T, 'la confirmación del fichero de vinos');
+            const p = join(REPO, dir, 'vinos.txt');
+            const t0 = Date.now();
+            for (;;) {
+              if (existsSync(p) && readFileSync(p, 'utf8').includes('VINO-ALFA-111')) break;
+              if (Date.now() - t0 > 20_000)
+                throw new Error('vinos.txt no quedó con el contenido real de la página');
+              await new Promise((r) => setTimeout(r, 400));
+            }
+          },
+        );
+      } finally {
+        rmSync(join(REPO, dir), { recursive: true, force: true });
+        await web.close();
+      }
+    },
+  },
+
+  // ── rutinas: lo recurrente, no solo lo puntual ─────────────────────────────
+  {
+    id: 'crear-diaria',
+    flow: 'rutinas',
+    timeoutMs: T,
+    run: async () => {
+      await conDaemonModelo(
+        [
+          {
+            tool: 'reminder',
+            args: { action: 'create', text: 'tomar la medicación', schedule: '15 8 * * *' },
+          },
+          { text: 'Hecho: todos los días a las 8:15 te recuerdo tomar la medicación.' },
+        ],
+        async (qa) => {
+          qa.say('rut', 'recuérdame tomar la medicación todos los días a las 8:15');
+          await qa.waitOutbox(algunTexto, T, 'la confirmación de la rutina');
+          if (!rutinaCon(qa, 'medicación'))
+            throw new Error('la rutina diaria no quedó guardada en agent.db');
+        },
+      );
+    },
+  },
+  {
+    id: 'cancelar-diaria',
+    flow: 'rutinas',
+    timeoutMs: T * 2,
+    run: async () => {
+      await conDaemonModelo(
+        [
+          {
+            tool: 'reminder',
+            args: { action: 'create', text: 'tomar la medicación', schedule: '15 8 * * *' },
+          },
+          { text: 'Hecho: todos los días a las 8:15 te recuerdo tomar la medicación.' },
+          { tool: 'reminder', args: { action: 'cancel', text: 'medicación' } },
+          { text: 'Cancelado: ya no te recuerdo tomar la medicación.' },
+        ],
+        async (qa) => {
+          qa.say('rut', 'recuérdame tomar la medicación todos los días a las 8:15');
+          await qa.waitOutbox(algunTexto, T, 'la confirmación de la rutina');
+          if (!rutinaCon(qa, 'medicación'))
+            throw new Error('la rutina diaria no quedó guardada en agent.db');
+          qa.say('rut', 'quita lo de la medicación, ya no hace falta');
+          await qa.waitOutbox(algunTexto, T, 'la respuesta a la cancelación');
+          const t0 = Date.now();
+          while (rutinaCon(qa, 'medicación')) {
+            if (Date.now() - t0 > 15_000)
+              throw new Error('la rutina sigue en agent.db tras cancelarla');
+            await new Promise((r) => setTimeout(r, 500));
+          }
+        },
+      );
+    },
+  },
+
+  // ── sistema: saber qué se sabe hacer y listas del día a día ────────────────
+  {
+    id: 'que-sabes-hacer',
+    flow: 'sistema',
+    timeoutMs: T,
+    run: async () => {
+      await conDaemonModelo(
+        [
+          {
+            text: 'Puedo con recordatorios y rutinas, la tele de casa, leer webs, ficheros, tu correo y fotos, entre otras cosas.',
+          },
+        ],
+        async (qa) => {
+          qa.say('sis', '¿qué sabes hacer? dame un resumen');
+          const hit = await qa.waitOutbox(algunTexto, T, 'el resumen de capacidades');
+          const texto = String(hit.text ?? '').toLowerCase();
+          const dominios = [
+            'recordatorio',
+            'tele',
+            'web',
+            'fichero',
+            'correo',
+            'foto',
+            'audio',
+            'pantalla',
+            'calendario',
+            'lista',
+          ];
+          const dichos = dominios.filter((d) => texto.includes(d));
+          if (dichos.length < 3)
+            throw new Error(
+              `el resumen de capacidades apenas cita dominios reales (${dichos.length}): ${texto.slice(0, 160)}`,
+            );
+        },
+      );
+    },
+  },
+  {
+    id: 'lista-compra',
+    flow: 'sistema',
+    timeoutMs: T * 2,
+    run: async () => {
+      await conDaemonModelo(
+        [
+          {
+            tool: 'memory',
+            args: { action: 'remember', text: 'lista de la compra: atún y huevos' },
+          },
+          { text: 'Apuntado: atún y huevos en la lista de la compra.' },
+          { tool: 'memory', args: { action: 'recall', query: 'lista de la compra' } },
+          { text: 'En la lista de la compra tienes atún y huevos.' },
+        ],
+        async (qa) => {
+          qa.say('sis', 'añade atún y huevos a mi lista de la compra');
+          await qa.waitOutbox(algunTexto, T, 'la confirmación de la lista');
+          qa.say('sis', '¿qué tengo en la lista de la compra?');
+          await qa.waitOutbox(esTexto('atún'), T, 'el atún en la lista');
+          await qa.waitOutbox(esTexto('huevos'), T, 'los huevos en la lista');
+        },
+      );
     },
   },
 ];
