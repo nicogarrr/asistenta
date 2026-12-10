@@ -14,6 +14,7 @@ import {
   type EquipoBuildState,
   EquipoJournal,
 } from '../src/core/equipo-journal.js';
+import { createEquipoTool } from '../src/tools/equipo.js';
 
 let dir: string;
 let journal: EquipoJournal;
@@ -186,5 +187,71 @@ describe('reanudación de un build', () => {
     const r = await runEquipoBuild('o', undefined, runner, { journal: roto });
     expect(llamadas.length).toBe(5);
     expect(r.plan.length).toBe(2);
+  });
+});
+
+describe('tool equipo con diario (e2e)', () => {
+  const EXPLORER = 'Hechos: src/a.ts exporta f().';
+  const PLAN = '1. Cambiar f()\n2. Probar f()';
+  const ARCHIVO = 'Archivo: src/a.ts\n```ts\nexport const f = 1;\n```';
+
+  function delegateQueCaeEnElPaso2(ctrl: AbortController) {
+    const llamadas: Array<{ task: string; role?: string }> = [];
+    const tool = {
+      name: 'delegate',
+      label: 'Delegar',
+      description: '',
+      parameters: {},
+      execute: async (_id: string, args: { task: string; role?: string }) => {
+        llamadas.push(args);
+        if (args.task.includes('Revisa estas propuestas')) {
+          return { content: [{ type: 'text', text: 'OK' }], details: {} };
+        }
+        if (args.role === 'explorer') {
+          return { content: [{ type: 'text', text: EXPLORER }], details: {} };
+        }
+        if (args.role === 'planner') {
+          return { content: [{ type: 'text', text: PLAN }], details: {} };
+        }
+        // Segundo paso del implementer: aquí «cae» el daemon (la llamada muere
+        // con él y la señal corta lo que quede de build).
+        if (llamadas.filter((l) => l.role === 'implementer').length === 2) {
+          ctrl.abort();
+          return { content: [{ type: 'text', text: '' }], details: { error: 'murió' } };
+        }
+        return { content: [{ type: 'text', text: ARCHIVO }], details: {} };
+      },
+    };
+    return { tool, llamadas };
+  }
+
+  it('cae a mitad, retoma la misma petición y lo confiesa en el texto', async () => {
+    const ctrl1 = new AbortController();
+    const caida = delegateQueCaeEnElPaso2(ctrl1);
+    const equipo1 = createEquipoTool({
+      tools: () => [caida.tool as never],
+      journal,
+    });
+    const r1 = await equipo1.execute('1', { objetivo: 'cambiar f' }, ctrl1.signal);
+    expect((r1.content[0] as { text: string }).text).toContain('Incidencias');
+    // El diario guardó lo hecho: exploración, plan y el paso 1.
+    expect(journal.get(claveBuild('cambiar f', undefined))).toBeDefined();
+
+    // Misma petición tras el reinicio: solo repite lo que faltaba.
+    const ctrl2 = new AbortController();
+    const retoma = delegateQueCaeEnElPaso2(ctrl2);
+    const equipo2 = createEquipoTool({
+      tools: () => [retoma.tool as never],
+      journal,
+    });
+    const r2 = await equipo2.execute('2', { objetivo: 'cambiar f' }, ctrl2.signal);
+    const roles = retoma.llamadas.map((l) => l.role ?? 'revision');
+    expect(roles).toEqual(['implementer', 'planner']); // paso 2 + revisión
+    const text = (r2.content[0] as { text: string }).text;
+    expect(text).toContain('Build retomado tras un reinicio');
+    expect(text).toContain('explorer');
+    expect(text).toContain('implementer');
+    // Build terminado: el diario queda vacío para no retomar resultados viejos.
+    expect(journal.get(claveBuild('cambiar f', undefined))).toBeUndefined();
   });
 });
