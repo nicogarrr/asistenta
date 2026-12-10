@@ -5,9 +5,10 @@
  * corre dentro de un turno: un reinicio del daemon (autoactualización,
  * apagón) lo perdía entero y el usuario solo veía que «no llegó nada». Este
  * diario guarda cada fase completada; la próxima llamada a `equipo` con el
- * MISMO objetivo retoma el build por la primera fase sin hacer, en vez de
- * repetirlo todo. Las fases son de solo lectura, así que rehacer una fase es
- * seguro: lo que nunca se repite es una fase ya terminada.
+ * MISMO objetivo, pistas y chat retoma el build por la primera fase sin
+ * hacer, en vez de repetirlo todo. Las fases son de solo lectura, así que
+ * rehacer una fase es seguro: lo que nunca se repite es una fase ya
+ * terminada.
  *
  * Un build terminado (bien o con error) sale del diario: retomaría un
  * resultado viejo. La entrada vive como mucho 24 h (mismo criterio que el
