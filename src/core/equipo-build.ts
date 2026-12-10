@@ -95,7 +95,7 @@ export interface PropuestaArchivo {
   recortado: boolean;
 }
 
-export type EquipoFase = 'explorer' | 'planner' | 'implementer';
+export type EquipoFase = 'explorer' | 'planner' | 'implementer' | 'reviewer';
 
 export interface EquipoFallo {
   fase: EquipoFase;
