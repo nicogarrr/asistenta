@@ -74,7 +74,8 @@ siempre, pasando por la puerta de permisos habitual.
 
 Runner: `npx vitest run test/equipo-bench.test.ts`. Valores de referencia
 (10 dic 2026, Node 24): prompt PLANNER con exploración de 100 KB = 6,3 KB
-(tope aplicado); parseo de 720 KB de texto hijo ≈ 0,1 ms; orquestación de 6
+(tope aplicado; con pistas de 1 MB queda en 8.355 chars, tope de pistas
+aplicado); parseo de 720 KB de texto hijo ≈ 0,1 ms; orquestación de 6
 pasos ≈ 0,3 ms; texto al hilo principal 124,8 KB (flujo manual) → 25,4 KB
 (equipo) ≈ −80 %; schema de la tool cargada = 1,0 KB. Reanudación medida en
 llamadas a subagente: build completo de 6 pasos = 9 (explorer + planner +
