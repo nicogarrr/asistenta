@@ -30,9 +30,10 @@ disparadores: hasta que no se cumplen, no se construye.
    con tope de 6 KB, subagentes de solo lectura, resultado acotado; medidas
    en [docs/equipo-build.md](docs/equipo-build.md)). Fase 1 merged: tool
    `equipo` con `PA_EQUIPO=1` (orquestador sobre `delegate`; no escribe:
-   propone plan + archivos y el agente aplica con su puerta de permisos).
-   Pendiente de fases siguientes: revision cruzada de propuestas, estado
-   recuperable tras reinicio y LLM local cuando exista.
+   propone plan + archivos y el agente aplica con su puerta de permisos) y
+   revision cruzada de las propuestas con una ronda acotada de reparacion.
+   Pendiente de fases siguientes: estado recuperable tras reinicio y LLM
+   local cuando exista.
 4. **PWA de CavaAI** (manifest + service worker + instalable + push; coste 0):
    aprobada, vive en el backlog de CavaAI.
 5. **REA activo** (antes descartado en este mismo documento por la valoración

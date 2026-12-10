@@ -59,7 +59,7 @@ function medir(reps: number, f: () => void): number {
 }
 
 export interface EquipoBenchResult {
-  prompts: { explorer: number; planner: number; implementer: number };
+  prompts: { explorer: number; planner: number; implementer: number; revision: number };
   parser: { planMs: number; propuestasMs: number };
   orquestacionMs: number;
   hilo: { antes: number; despues: number };
@@ -85,10 +85,15 @@ export async function medirEquipo(): Promise<EquipoBenchResult> {
   const planMs = medir(200, () => parsePlan(planGrande, L.maxPasos));
   const propuestasMs = medir(50, () => parsePropuestas(textoHijo, 1));
 
-  // 3) Orquestación completa con runner instantáneo.
+  // 3) Orquestación completa con runner instantáneo (incluye revisión cruzada,
+  //    que aquí responde «OK»). Se registran los prompts reales por fase.
   const plan6 = corpusPlan(6);
+  const promptPorFase = new Map<string, number>();
   const runner = {
-    run: async ({ role }: { task: string; role: string }) => {
+    run: async ({ task, role }: { task: string; role: string }) => {
+      const fase = task.includes('Revisa estas propuestas') ? 'revision' : role;
+      promptPorFase.set(fase, Math.max(promptPorFase.get(fase) ?? 0, task.length));
+      if (fase === 'revision') return { text: 'OK' };
       if (role === 'explorer') return { text: 'Hechos de prueba.' };
       if (role === 'planner') return { text: plan6 };
       return { text: corpusImplementer(2, 2_000) };
@@ -119,7 +124,12 @@ export async function medirEquipo(): Promise<EquipoBenchResult> {
   }).length;
 
   return {
-    prompts: { explorer: promptExplorer, planner: promptPlanner, implementer: promptImplementer },
+    prompts: {
+      explorer: promptExplorer,
+      planner: promptPlanner,
+      implementer: promptImplementer,
+      revision: promptPorFase.get('revision') ?? 0,
+    },
     parser: { planMs, propuestasMs },
     orquestacionMs,
     hilo: { antes, despues },
@@ -136,6 +146,7 @@ export function tablaEquipo(r: EquipoBenchResult): string {
     `| prompt EXPLORER (chars) | ${r.prompts.explorer} |`,
     `| prompt PLANNER con exploración de 100 KB (chars) | ${r.prompts.planner} |`,
     `| prompt IMPLEMENTER con contexto de 100 KB (chars) | ${r.prompts.implementer} |`,
+    `| prompt REVISIÓN (máximo observado, 12 propuestas) | ${r.prompts.revision} |`,
     `| parsePlan, plan de 500 pasos | ${ms(r.parser.planMs)} |`,
     `| parsePropuestas, 720 KB de texto hijo | ${ms(r.parser.propuestasMs)} |`,
     `| orquestación completa (6 pasos, runner instantáneo) | ${ms(r.orquestacionMs)} |`,
