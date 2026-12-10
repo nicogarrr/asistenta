@@ -218,6 +218,13 @@ export async function startAimServer(opts: AimServerOptions): Promise<AimServer>
 
   await new Promise<void>((resolve, reject) => {
     server.once('error', reject);
+    // Bind 0.0.0.0 A PROPOSITO (revision del R2 de la auditoria 12-oct): la
+    // pagina del puntero la abre Safari en el iPhone, que alcanza el PC por su
+    // IP de la wifi - con bind a 127.0.0.1 el movil no podria conectar y la
+    // funcion entera moriria. La defensa real no es el bind sino las tres
+    // capas de `check`: solo IPs de LAN (isLanAddress), token aleatorio de
+    // 24 bytes en la URL y bloqueo por IP a los 5 fallos. Este servidor lo
+    // arranca `pa aim` a mano, no el daemon: no esta expuesto 24/7.
     server.listen(opts.port ?? 8443, opts.host ?? '0.0.0.0', () => resolve());
   });
   const addr = server.address();
