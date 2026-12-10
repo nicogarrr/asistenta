@@ -39,7 +39,8 @@ function isState(value: unknown): value is EquipoBuildState {
     (s.plan === undefined ||
       (Array.isArray(s.plan) && s.plan.every((p) => typeof p === 'string'))) &&
     (s.propuestas === undefined || Array.isArray(s.propuestas)) &&
-    (s.fallos === undefined || Array.isArray(s.fallos))
+    (s.fallos === undefined || Array.isArray(s.fallos)) &&
+    (s.metricas === undefined || Array.isArray(s.metricas))
   );
 }
 

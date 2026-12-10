@@ -175,6 +175,27 @@ describe('reanudación de un build', () => {
     expect(llamadas[0]).toBe('explorer');
   });
 
+  it('las métricas de antes de la caída se conservan al retomar', async () => {
+    journal.save(
+      state({
+        clave: claveBuild('o', undefined),
+        exploracion: 'e',
+        plan: ['Cambiar f()'],
+        propuestas: [{ path: 'src/a.ts', contenido: 'x', paso: 1, recortado: false }],
+        metricas: [
+          { fase: 'explorer', ms: 1200, promptChars: 300 },
+          { fase: 'implementer:1', ms: 3400, promptChars: 6000 },
+        ],
+      }),
+    );
+    const { runner, llamadas } = okRunner();
+    const r = await runEquipoBuild('o', undefined, runner, { journal });
+    // Solo falta la revisión: las dos fases hechas traen su tiempo de antes.
+    expect(llamadas).toEqual(['revision']);
+    expect(r.metricas?.map((m) => m.fase)).toEqual(['explorer', 'implementer:1', 'revision']);
+    expect(r.metricas?.[0]?.ms).toBe(1200);
+  });
+
   it('un journal que lanza al leer no tumba el build', async () => {
     const roto: EquipoJournalLike = {
       get: () => {
