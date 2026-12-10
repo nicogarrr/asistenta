@@ -296,6 +296,97 @@ export const cases = [
     },
   },
   {
+    id: 'dispara-tarde-tras-caida',
+    flow: 'recordatorios',
+    timeoutMs: 480_000,
+    run: async () => {
+      // Catch-up (ver cli.ts): si el daemon estaba CAÍDO cuando tocaba disparar, al
+      // arrancar el recordatorio vencido suena enseguida en vez de perderse.
+      // Distinto de sobrevive-reinicio: allí el daemon vuelve ANTES de la hora;
+      // aquí la hora pasa con el daemon parado. El disparo es plantilla del daemon
+      // (sin LLM), así que el segundo arranque va con guion vacío.
+      const qa1 = await startQaDaemon({ script: [] });
+      const dir = qa1.workDir;
+      let qa2 = null;
+      try {
+        // Misma cuenta que enUnRato pero conservando el instante exacto: la hora
+        // hablada es HH:MM redondeada hacia arriba, y el catch-up la compara con
+        // ese minuto — dormir hasta 10 s después de ESE minuto, no de "ahora+180".
+        const dispara = Math.ceil((Date.now() + 180_000) / 60_000) * 60_000;
+        const at = horaMadrid(new Date(dispara));
+        qa1.setScript([
+          { tool: 'reminder', args: { action: 'create', text: 'revisar el horno', at } },
+          { text: 'Hecho: te recuerdo revisar el horno.' },
+        ]);
+        qa1.say('rec', `recuérdame revisar el horno a las ${at.slice(11)}`);
+        await qa1.waitOutbox(
+          esTexto('Hecho: te recuerdo revisar el horno'),
+          60_000,
+          'la confirmación del recordatorio',
+        );
+        // El catch-up lee la fecha de `name`; el planificador normal, `schedule`.
+        // Comprueba ambos: una fila que solo contenga el texto podría vencer
+        // antes o después del minuto que este caso pretende cruzar.
+        const [mes, dia, hora, minuto] = [
+          at.slice(5, 7),
+          at.slice(8, 10),
+          at.slice(11, 13),
+          at.slice(14, 16),
+        ].map(Number);
+        const nombre = `recordatorio-1: revisar el horno @${at.replace('T', ' ')}`;
+        const cron = `${minuto} ${hora} ${dia} ${mes} *`;
+        const exacto = qa1
+          .dbRoutines()
+          .filter(
+            (r) =>
+              r.name === nombre &&
+              r.schedule === cron &&
+              r.prompt === 'revisar el horno' &&
+              r.kind === 'schedule' &&
+              r.enabled === 1,
+          );
+        if (exacto.length !== 1) {
+          throw new Error(`no quedó un único recordatorio activo para ${at} (${cron})`);
+        }
+        // Cae ANTES de que toque: con el daemon parado el disparo no puede ocurrir.
+        await qa1.stop({ remove: false });
+        const paradoEn = Date.now();
+        if (paradoEn >= dispara) throw new Error('el minuto venció antes de completar la parada');
+        await new Promise((r) => setTimeout(r, dispara + 10_000 - paradoEn));
+        if (Date.now() < dispara) throw new Error('el reloj retrocedió antes de cruzar el minuto');
+        // Arranca ya vencido: el catch-up tiene que soltarlo al poco del ready.
+        // OJO con el texto: el disparo A TIEMPO dice «⏰ Recordatorio: …», pero el
+        // catch-up dice «⏰ Te lo recuerdo con retraso, era para …: <texto>»
+        // y puede salir antes que el mensaje «Asistenta lista ✅». No confundas
+        // la entrega tardía con un disparo normal o con la respuesta del guion.
+        qa2 = await startQaDaemon({ script: [], workDir: dir });
+        await qa2.waitOutbox(
+          (r) =>
+            r.kind === 'text' &&
+            String(r.text ?? '').includes('con retraso') &&
+            String(r.text ?? '').includes('revisar el horno'),
+          90_000,
+          'el disparo por catch-up tras la caída',
+        );
+        await qa2.stop();
+      } catch (err) {
+        try {
+          await qa1.stop({ remove: false });
+        } catch {
+          /* ya parado */
+        }
+        if (qa2) {
+          try {
+            await qa2.stop({ remove: false });
+          } catch {
+            /* ya parado */
+          }
+        }
+        throw new Error(`${err instanceof Error ? err.message : String(err)}\nartefactos: ${dir}`);
+      }
+    },
+  },
+  {
     id: 'recuerdo-tras-reinicio',
     flow: 'memoria',
     timeoutMs: 240_000,
