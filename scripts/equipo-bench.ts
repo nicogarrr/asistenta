@@ -66,7 +66,14 @@ function medir(reps: number, f: () => void): number {
 }
 
 export interface EquipoBenchResult {
-  prompts: { explorer: number; planner: number; implementer: number; revision: number };
+  prompts: {
+    explorer: number;
+    planner: number;
+    implementer: number;
+    revision: number;
+    /** Planner con pistas saturadas (1 MB): el tope maxObjetivoChars aguanta. */
+    plannerConPistas: number;
+  };
   parser: { planMs: number; propuestasMs: number };
   orquestacionMs: number;
   hilo: { antes: number; despues: number };
@@ -87,6 +94,12 @@ export async function medirEquipo(): Promise<EquipoBenchResult> {
   const prompts = buildEquipoPrompts('Objetivo de prueba con algo de texto', undefined);
   const promptExplorer = prompts.explorer.length;
   const promptPlanner = prompts.planner(exploracionGrande).length;
+  // Las pistas entran en las tres fases (#2588): saturadas no pueden inflar el prompt.
+  const promptsConPistas = buildEquipoPrompts(
+    'Objetivo de prueba con algo de texto',
+    'p'.repeat(1_000_000),
+  );
+  const promptPlannerConPistas = promptsConPistas.planner(exploracionGrande).length;
   const promptImplementer = prompts.implementer(
     'Paso 1 de prueba',
     1,
@@ -222,6 +235,7 @@ export async function medirEquipo(): Promise<EquipoBenchResult> {
       planner: promptPlanner,
       implementer: promptImplementer,
       revision: promptPorFase.get('revision') ?? 0,
+      plannerConPistas: promptPlannerConPistas,
     },
     parser: { planMs, propuestasMs },
     orquestacionMs,
@@ -248,6 +262,7 @@ export function tablaEquipo(r: EquipoBenchResult): string {
     '| --- | --- |',
     `| prompt EXPLORER (chars) | ${r.prompts.explorer} |`,
     `| prompt PLANNER con exploración de 100 KB (chars) | ${r.prompts.planner} |`,
+    `| prompt PLANNER con pistas de 1 MB (chars) | ${r.prompts.plannerConPistas} |`,
     `| prompt IMPLEMENTER con contexto de 100 KB (chars) | ${r.prompts.implementer} |`,
     `| prompt REVISIÓN (máximo observado, 12 propuestas) | ${r.prompts.revision} |`,
     `| parsePlan, plan de 500 pasos | ${ms(r.parser.planMs)} |`,
