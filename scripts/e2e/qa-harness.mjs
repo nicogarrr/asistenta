@@ -121,6 +121,10 @@ export async function startQaDaemon(opts = {}) {
   mkdirSync(home, { recursive: true });
   const scriptFile = join(workDir, 'script.json');
   writeFileSync(scriptFile, JSON.stringify(opts.script ?? []));
+  // Índice del fakellm a cero: es un FICHERO (<script>.idx) para que setScript
+  // pueda reiniciarlo, y un workDir reutilizado entre corridas traería el índice
+  // viejo (el e2e largo se valida en piezas sobre el mismo workDir).
+  writeFileSync(`${scriptFile}.idx`, '0');
   const requestsLog = join(workDir, 'requests.jsonl');
   const port = 20_000 + Math.floor(Math.random() * 20_000);
 
@@ -226,6 +230,10 @@ export async function startQaDaemon(opts = {}) {
      */
     setScript(script) {
       writeFileSync(scriptFile, JSON.stringify(script ?? []));
+      // Reinicia el índice del fakellm: el guion nuevo se consume desde su primera
+      // entrada, no desde donde quedara el anterior. Llamar sin llamadas LLM en
+      // vuelo (uso actual: justo tras daemon-ready, antes de say()).
+      writeFileSync(`${scriptFile}.idx`, '0');
     },
     /** Mete una línea en el buzón del canal QA. */
     say(caseName, text, extra = {}) {

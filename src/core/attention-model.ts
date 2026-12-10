@@ -46,8 +46,14 @@ export type AttentionRoute =
 export function attentionRoute(config: Config): AttentionRoute | null {
   if (attentionFreeConfig(config)) return { kind: 'free' };
   const model = config.utilityModel?.trim() ?? '';
-  if (model && (config.ojoUtilityDailyMax ?? 0) > 0) {
-    return { kind: 'utility', model, dailyMax: config.ojoUtilityDailyMax as number };
+  // El tope exige el mismo invariante que ojoDailyCap (config.ts): entero 0 o
+  // >= 2 (con 1, la única llamada del día se iría en una screen cuya review
+  // nunca cabría). El parser de env ya lo garantiza; aquí se repite porque un
+  // Config construido por otro camino (tests, MCP, un llamador futuro) no debe
+  // colar un tope de 1 o fraccionario: fail-closed, la ruta de pago no abre.
+  const cap = config.ojoUtilityDailyMax ?? 0;
+  if (model && Number.isInteger(cap) && cap >= 2) {
+    return { kind: 'utility', model, dailyMax: cap };
   }
   return null;
 }
