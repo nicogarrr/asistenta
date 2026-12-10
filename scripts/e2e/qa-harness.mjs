@@ -32,12 +32,16 @@ import {
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { argsFuentesTs } from './node-ts.mjs';
 
 export const REPO = resolve(fileURLToPath(new URL('../..', import.meta.url)));
 const FAKELLM = join(REPO, 'scripts', 'qa-daemon', 'fakellm.mjs');
 const PRELOAD = join(REPO, 'scripts', 'qa-daemon', 'preload.mjs');
+// `--import` exige una URL: con una ruta Windows (C:\...) Node falla con
+// ERR_UNSUPPORTED_ESM_URL_SCHEME y la batería entera queda 0/20. El entry point
+// (dist/cli.js o src/cli.ts) va como argumento posicional y ahí sí vale la ruta.
+const PRELOAD_URL = pathToFileURL(PRELOAD).href;
 
 /** Procesos vivos lanzados por el harness en ESTE proceso; se recogen al salir. */
 const vivos = new Set();
@@ -69,8 +73,8 @@ function entryArgs() {
   const forced = process.env.PA_E2E_ENTRY?.trim();
   const useDist = forced ? forced === 'dist' : existsSync(join(REPO, 'dist', 'cli.js'));
   return useDist
-    ? ['--import', PRELOAD, join(REPO, 'dist', 'cli.js'), 'serve']
-    : [...argsFuentesTs(REPO), '--import', PRELOAD, join(REPO, 'src', 'cli.ts'), 'serve'];
+    ? ['--import', PRELOAD_URL, join(REPO, 'dist', 'cli.js'), 'serve']
+    : [...argsFuentesTs(REPO), '--import', PRELOAD_URL, join(REPO, 'src', 'cli.ts'), 'serve'];
 }
 
 const dormir = (ms) => new Promise((r) => setTimeout(r, ms));
