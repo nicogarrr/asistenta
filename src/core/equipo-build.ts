@@ -1,0 +1,409 @@
+/**
+ * Equipo de build: orquestador EXPLORER -> PLANNER -> IMPLEMENTER para builds
+ * grandes multi-archivo (ROADMAP.md, «Multi-agente», patron Hermes).
+ *
+ * Lo que NO es: un segundo agente con permisos. No crea hijos ni habla con el
+ * modelo: recibe un `EquipoRunner` ya cableado (en la practica, la tool
+ * `delegate` del hilo) y lo llama en secuencia con los prompts de cada fase.
+ * Asi hereda enteros los limites del pool de subagentes (profundidad,
+ * concurrencia, timeout, herramientas de solo lectura) sin duplicarlos aqui.
+ *
+ * Contrato de efectos, deliberadamente estricto:
+ * - El orquestador NO escribe. Las fases devuelven texto; la fase IMPLEMENTER
+ *   devuelve propuestas por archivo que se parsean de forma defensiva
+ *   (`parsePropuestas` + `validarRutaPropuesta`) y se devuelven al llamador.
+ *   Quien aplica es el agente principal, con su herramienta `write` y su
+ *   puerta de permisos de siempre: el equipo no abre ninguna via de escritura
+ *   que no existiera ya.
+ * - Nada de lo que devuelve un subagente se ejecuta: el plan y las propuestas
+ *   son DATOS (texto del modelo hijo), nunca comandos.
+ * - Los textos que entran en la siguiente fase van recortados (sliceSafe):
+ *   un EXPLORER verboso no puede inflar el prompt del PLANNER sin tope.
+ *
+ * Persistencia: ninguna. Si el proceso cae a mitad, el build se repite desde
+ * el principio (los subagentes son de solo lectura: repetir no duplica nada).
+ */
+
+import { sliceSafe } from '../text.js';
+
+/** Limites duros del equipo. */
+export interface EquipoLimits {
+  /** Pasos del plan que se implementan como mucho (el resto queda listado). */
+  maxPasos: number;
+  /** Archivos propuestos aceptados en total; los demas se descartan contados. */
+  maxArchivos: number;
+  /** Caracteres de contenido aceptados por archivo propuesto. */
+  maxArchivoChars: number;
+  /** Techo del texto de una fase que entra en el prompt de la siguiente. */
+  maxContextoChars: number;
+  /** Techo del objetivo y de las pistas del usuario. */
+  maxObjetivoChars: number;
+}
+
+export const EQUIPO_DEFAULT_LIMITS: Readonly<EquipoLimits> = Object.freeze({
+  maxPasos: 6,
+  maxArchivos: 12,
+  maxArchivoChars: 60_000,
+  maxContextoChars: 6_000,
+  maxObjetivoChars: 2_000,
+});
+
+/** Roles que usa el equipo; los mismos que entiende `delegate`. */
+export type EquipoRole = 'explorer' | 'planner' | 'implementer';
+
+/** Llamada a un subagente ya cableado (pool, aislamiento y timeout incluidos). */
+export interface EquipoRunner {
+  run(request: {
+    task: string;
+    role: EquipoRole;
+    signal?: AbortSignal;
+  }): Promise<{ text: string; error?: string }>;
+}
+
+/** Un archivo propuesto por la fase IMPLEMENTER, ya validado. */
+export interface PropuestaArchivo {
+  /** Ruta relativa al repo, normalizada con '/'. Nunca absoluta ni con '..'. */
+  path: string;
+  /** Contenido completo propuesto para el archivo (texto, nunca se ejecuta). */
+  contenido: string;
+  /** Paso del plan que la produjo (1-based). */
+  paso: number;
+  /** true si el contenido llego al tope y se recorto: NO aplicar sin revisar. */
+  recortado: boolean;
+}
+
+export type EquipoFase = 'explorer' | 'planner' | 'implementer';
+
+export interface EquipoFallo {
+  fase: EquipoFase;
+  /** Paso del plan (1-based); solo en fase implementer. */
+  paso?: number;
+  error: string;
+}
+
+/** Lo que devuelve `runEquipoBuild`: datos estructurados + texto para el modelo. */
+export interface EquipoBuildResult {
+  /** Plan numerado tal como lo devolvio PLANNER (recortado al tope de pasos). */
+  plan: string[];
+  /** Pasos del plan que no se implementaron por el tope `maxPasos`. */
+  pasosSinImplementar: string[];
+  propuestas: PropuestaArchivo[];
+  fallos: EquipoFallo[];
+  /**
+   * Resumen de EXPLORER (recortado): los hechos sobre los que se planifico.
+   * El llamador lo ensena para que el resultado sea auditable.
+   */
+  exploracion: string;
+  /** Error que paro el build antes de terminar (explorer o planner). */
+  error?: string;
+}
+
+const PASO_RE = /^\s*(?:#{1,6}\s*)?(?:paso\s+)?(\d{1,2})[.):]\s+(.+)$/i;
+const ARCHIVO_RE = /^\s*(?:archivo|file)\s*:\s*(\S.+?)\s*$/i;
+/** ```lang, ```path=ruta o ```lang path=ruta: apertura de bloque de codigo. */
+const FENCE_PATH_RE = /^\s*```(?:[\w-]+\s+)?(?:path|archivo)=["']?([^\s"']+)["']?\s*$/;
+const FENCE_RE = /^\s*```[\w-]*\s*$/;
+
+function cap(text: string, max: number): string {
+  return text.length > max ? `${sliceSafe(text, max)}… [recortado]` : text;
+}
+
+/**
+ * Plan numerado -> pasos. Acepta «1.», «1)», «Paso 1:» y encabezados
+ * «## 1.»; ignora lo que no sea una linea numerada. Devuelve como mucho
+ * `max` pasos y el resto en `resto` (el llamador los lista como pendientes).
+ */
+export function parsePlan(
+  texto: string,
+  max: number = EQUIPO_DEFAULT_LIMITS.maxPasos,
+): { pasos: string[]; resto: string[] } {
+  const pasos: string[] = [];
+  let actual: string | null = null;
+  const cierra = (): void => {
+    if (actual !== null && actual.trim() !== '') pasos.push(actual.trim());
+    actual = null;
+  };
+  for (const linea of texto.split('\n')) {
+    const m = PASO_RE.exec(linea);
+    if (m) {
+      cierra();
+      actual = m[2] ?? '';
+    } else if (actual !== null && linea.trim() !== '') {
+      // Continuacion del paso anterior (archivos, riesgos...): se conserva.
+      actual += `\n${linea.trim()}`;
+    }
+  }
+  cierra();
+  if (pasos.length <= max) return { pasos, resto: [] };
+  return { pasos: pasos.slice(0, max), resto: pasos.slice(max) };
+}
+
+/**
+ * Una ruta propuesta por el hijo es DATO hostil: puede apuntar fuera del
+ * repo, a un secreto o a un fichero del propio agente. Se normaliza y se
+ * rechaza todo lo que no sea una ruta relativa limpia dentro del proyecto.
+ * Devuelve la ruta normalizada o null si no es aceptable.
+ */
+export function validarRutaPropuesta(raw: string): string | null {
+  // Sin espacios extremos ni comillas que el modelo ponga alrededor.
+  const limpia = raw.trim().replace(/^["'`]+|["'`]+$/g, '');
+  if (limpia === '' || limpia.length > 200) return null;
+  // Separadores Windows -> POSIX antes de validar.
+  const p = limpia.replace(/\\/g, '/');
+  if (p.startsWith('/') || /^[a-zA-Z]:\//.test(p) || p.startsWith('~')) return null;
+  const partes = p.split('/').filter((s) => s !== '' && s !== '.');
+  if (partes.length === 0 || partes.some((s) => s === '..')) return null;
+  const normalizada = partes.join('/');
+  const baja = normalizada.toLowerCase();
+  // Secretos y estado del propio agente: ni propuestas ni lectura accidental.
+  const nombre = partes[partes.length - 1]?.toLowerCase() ?? '';
+  if (
+    nombre === '.env' ||
+    nombre.startsWith('.env.') ||
+    baja.includes('/.env') ||
+    baja.startsWith('.env') ||
+    /(^|\/)(vault|secretos?|credenciales|credentials)(\/|\.|$)/.test(baja) ||
+    /\.(pem|key|p12|pfx)$/.test(nombre)
+  ) {
+    return null;
+  }
+  return normalizada;
+}
+
+/**
+ * Propuestas por archivo del texto de un IMPLEMENTER.
+ *
+ * Contrato pedido al hijo: una linea «Archivo: ruta/relativa» seguida de un
+ * bloque ``` con el contenido. Se acepta ademas ```path=ruta por tolerancia.
+ * Todo lo que no encaje en el contrato se ignora (es prosa del modelo), y
+ * cada ruta pasa por `validarRutaPropuesta`: una propuesta con ruta mala se
+ * descarta contada, nunca se corrige «a ojo».
+ */
+export function parsePropuestas(
+  texto: string,
+  paso: number,
+  limits: Readonly<EquipoLimits> = EQUIPO_DEFAULT_LIMITS,
+  ya: number = 0,
+): { propuestas: PropuestaArchivo[]; descartadas: number } {
+  const propuestas: PropuestaArchivo[] = [];
+  let descartadas = 0;
+  const lineas = texto.split('\n');
+  let rutaPendiente: string | null = null;
+  let enBloque = false;
+  let cuerpo: string[] = [];
+
+  const cierraBloque = (): void => {
+    enBloque = false;
+    if (rutaPendiente !== null) {
+      const path = validarRutaPropuesta(rutaPendiente);
+      const contenido = cuerpo.join('\n');
+      if (path === null || contenido.trim() === '') {
+        descartadas++;
+      } else if (ya + propuestas.length >= limits.maxArchivos) {
+        descartadas++;
+      } else {
+        const recortado = contenido.length > limits.maxArchivoChars;
+        propuestas.push({
+          path,
+          contenido: recortado ? sliceSafe(contenido, limits.maxArchivoChars) : contenido,
+          paso,
+          recortado,
+        });
+      }
+      rutaPendiente = null;
+    }
+    cuerpo = [];
+  };
+
+  for (const linea of lineas) {
+    if (enBloque) {
+      if (/^\s*```/.test(linea)) cierraBloque();
+      else cuerpo.push(linea);
+      continue;
+    }
+    const fencePath = FENCE_PATH_RE.exec(linea);
+    if (fencePath || FENCE_RE.test(linea)) {
+      // Cabecera ```path=...: sirve de ruta si no hubo linea «Archivo:».
+      if (rutaPendiente === null && fencePath?.[1]) rutaPendiente = fencePath[1];
+      enBloque = true;
+      cuerpo = [];
+      continue;
+    }
+    const cab = ARCHIVO_RE.exec(linea);
+    if (cab) {
+      // Dos cabeceras seguidas sin bloque: la primera quedo sin contenido.
+      if (rutaPendiente !== null) descartadas++;
+      rutaPendiente = cab[1] ?? null;
+    }
+  }
+  // Al final del texto: un bloque sin cerrar o una cabecera sin bloque se
+  // descartan contados (contenido dudoso o ausente).
+  if (rutaPendiente !== null) descartadas++;
+  return { propuestas, descartadas };
+}
+
+/** Prompts de cada fase. El objetivo y las fases anteriores entran recortados. */
+export function buildEquipoPrompts(
+  objetivo: string,
+  pistas: string | undefined,
+  limits: Readonly<EquipoLimits> = EQUIPO_DEFAULT_LIMITS,
+): {
+  explorer: string;
+  planner: (exploracion: string) => string;
+  implementer: (paso: string, n: number, total: number, contexto: string) => string;
+} {
+  const meta = cap(objetivo.trim(), limits.maxObjetivoChars);
+  const donde = pistas?.trim()
+    ? `\nZona o archivos a mirar primero: ${cap(pistas.trim(), limits.maxObjetivoChars)}`
+    : '';
+  return {
+    explorer: [
+      'Explora el codigo de este proyecto para preparar un build. Devuelve SOLO hechos comprobados:',
+      'archivos y funciones que importan para el objetivo, como se conectan, convenciones que hay que respetar y lo que no pudiste comprobar.',
+      `Objetivo: ${meta}${donde}`,
+    ].join(' '),
+    planner: (exploracion) =>
+      [
+        'Planifica este build de codigo. Devuelve un plan numerado y minimo:',
+        `${limits.maxPasos} pasos como mucho, cada paso con lo que cambiar y los archivos afectados, ordenado para poder aplicarse en secuencia.`,
+        'No escribas codigo ni ejecutes nada.',
+        `Objetivo: ${meta}`,
+        '',
+        'Hechos del explorador:',
+        cap(exploracion, limits.maxContextoChars),
+      ].join('\n'),
+    implementer: (paso, n, total, contexto) =>
+      [
+        `Implementa el paso ${n} de ${total} de este build. NO puedes escribir ni ejecutar:`,
+        'devuelve el cambio como bloques por archivo con este formato exacto, un archivo tras otro:',
+        'una linea «Archivo: ruta/relativa/al/proyecto» y debajo un bloque ``` con el contenido completo del archivo.',
+        'Quien te delega aplica los cambios; propone solo lo del paso indicado y di al final que prueba lo cubre.',
+        `Objetivo: ${meta}`,
+        `Paso ${n}: ${paso}`,
+        '',
+        'Contexto:',
+        cap(contexto, limits.maxContextoChars),
+      ].join('\n'),
+  };
+}
+
+/**
+ * Corre el build completo: EXPLORER -> PLANNER -> IMPLEMENTER por paso.
+ * Secuencial a proposito: cada fase necesita la anterior, y el pool ya limita
+ * la concurrencia global. Los fallos de un paso IMPLEMENTER se anotan y el
+ * build sigue con el siguiente; los de EXPLORER/PLANNER paran el build (sin
+ * exploracion no hay plan defendible).
+ */
+export async function runEquipoBuild(
+  objetivo: string,
+  pistas: string | undefined,
+  runner: EquipoRunner,
+  options: { limits?: Readonly<EquipoLimits>; signal?: AbortSignal } = {},
+): Promise<EquipoBuildResult> {
+  const limits = options.limits ?? EQUIPO_DEFAULT_LIMITS;
+  const prompts = buildEquipoPrompts(objetivo, pistas, limits);
+  const fallos: EquipoFallo[] = [];
+
+  if (options.signal?.aborted) {
+    return {
+      plan: [],
+      pasosSinImplementar: [],
+      propuestas: [],
+      fallos,
+      exploracion: '',
+      error: 'Build cancelado antes de empezar.',
+    };
+  }
+
+  const explorado = await runner.run({
+    task: prompts.explorer,
+    role: 'explorer',
+    ...(options.signal ? { signal: options.signal } : {}),
+  });
+  if (explorado.error !== undefined || explorado.text.trim() === '') {
+    return {
+      plan: [],
+      pasosSinImplementar: [],
+      propuestas: [],
+      fallos,
+      exploracion: '',
+      error:
+        explorado.error ?? 'El explorador no devolvio nada; sin hechos no hay plan defendible.',
+    };
+  }
+  const exploracion = cap(explorado.text.trim(), limits.maxContextoChars);
+
+  const planeado = await runner.run({
+    task: prompts.planner(exploracion),
+    role: 'planner',
+    ...(options.signal ? { signal: options.signal } : {}),
+  });
+  if (planeado.error !== undefined || planeado.text.trim() === '') {
+    return {
+      plan: [],
+      pasosSinImplementar: [],
+      propuestas: [],
+      fallos,
+      exploracion,
+      error: planeado.error ?? 'El planificador no devolvio nada.',
+    };
+  }
+  const { pasos, resto } = parsePlan(planeado.text, limits.maxPasos);
+  if (pasos.length === 0) {
+    return {
+      plan: [],
+      pasosSinImplementar: [],
+      propuestas: [],
+      fallos,
+      exploracion,
+      error: `El planificador no devolvio un plan numerado usable. Respuesta (recortada): ${cap(planeado.text, 800)}`,
+    };
+  }
+
+  const propuestas: PropuestaArchivo[] = [];
+  let descartadas = 0;
+  for (let i = 0; i < pasos.length; i++) {
+    if (options.signal?.aborted) {
+      fallos.push({
+        fase: 'implementer',
+        paso: i + 1,
+        error: 'Build cancelado (senal de parada).',
+      });
+      break;
+    }
+    const paso = pasos[i] ?? '';
+    const contexto = `Plan completo:\n${pasos.map((p, j) => `${j + 1}. ${p}`).join('\n')}\n\nHechos del explorador:\n${exploracion}`;
+    const r = await runner.run({
+      task: prompts.implementer(paso, i + 1, pasos.length, contexto),
+      role: 'implementer',
+      ...(options.signal ? { signal: options.signal } : {}),
+    });
+    if (r.error !== undefined || r.text.trim() === '') {
+      fallos.push({
+        fase: 'implementer',
+        paso: i + 1,
+        error: r.error ?? 'El implementer no devolvio nada.',
+      });
+      continue;
+    }
+    const parsed = parsePropuestas(r.text, i + 1, limits, propuestas.length);
+    propuestas.push(...parsed.propuestas);
+    descartadas += parsed.descartadas;
+    if (parsed.propuestas.length === 0) {
+      fallos.push({
+        fase: 'implementer',
+        paso: i + 1,
+        error:
+          'El implementer no devolvio ningun bloque «Archivo: …» valido; su propuesta no se puede aplicar.',
+      });
+    }
+  }
+  if (descartadas > 0) {
+    fallos.push({
+      fase: 'implementer',
+      error: `${descartadas} propuesta(s) de archivo descartadas: ruta no valida, contenido vacio o tope de ${limits.maxArchivos} archivos.`,
+    });
+  }
+
+  return { plan: pasos, pasosSinImplementar: resto, propuestas, fallos, exploracion };
+}

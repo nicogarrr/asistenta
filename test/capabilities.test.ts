@@ -42,6 +42,7 @@ const BEFORE = {
     'objetivo',
     'gestion',
     'delegate',
+    'equipo',
     'cargar_herramienta',
     'datos_es',
   ],

@@ -1,0 +1,67 @@
+# Equipo de build (EXPLORER → PLANNER → IMPLEMENTER)
+
+Modo multi-agente para builds grandes de código que tocan varios archivos
+(ROADMAP.md, «Multi-agente», patrón Hermes). Apagado por defecto: se enciende
+con `PA_EQUIPO=1`.
+
+## Qué hace
+
+Una sola llamada a la herramienta `equipo` con el objetivo del build:
+
+1. **EXPLORER** lee el proyecto (solo lectura) y devuelve hechos: archivos,
+   funciones, convenciones y lo que no pudo comprobar.
+2. **PLANNER** recibe el objetivo y esos hechos, y devuelve un plan numerado
+   (máximo 6 pasos).
+3. **IMPLEMENTER** propone el cambio de cada paso como bloques por archivo
+   (`Archivo: ruta` + bloque de código con el contenido completo).
+
+El resultado llega al hilo principal como **plan + propuestas, sin aplicar**.
+El equipo **no escribe ni ejecuta nada**: aplicar es cosa del agente principal,
+que enseña el plan si procede y escribe cada archivo con su `write` de
+siempre, pasando por la puerta de permisos habitual.
+
+## Qué NO es
+
+- No es un segundo agente con permisos. Es una orquestación sobre la
+  herramienta `delegate` ya existente: mismo pool de subagentes, mismos
+  límites (profundidad, concurrencia 2, timeout de 5 min por fase), mismas
+  herramientas de solo lectura.
+- No sirve para cambios de un archivo (usa las herramientas normales) ni para
+  nada que no sea código.
+- No recuerda nada entre builds: cada llamada empieza de cero. Si el proceso
+  cae a mitad, el build se repite entero (los subagentes son de solo lectura:
+  repetir no duplica efectos).
+
+## Defensas
+
+- Las rutas propuestas se validan (`validarRutaPropuesta`): solo relativas al
+  proyecto, sin `..`, sin absolutas, sin `~`, y nunca secretos (`.env`,
+  vault, credenciales, claves). Una propuesta con ruta mala se descarta
+  contada, nunca se «corrige».
+- El texto de cada fase entra recortado en la siguiente (6 KB de contexto,
+  60 KB por archivo propuesto, 12 archivos, 6 pasos): un hijo verboso no
+  infla el build.
+- Cada fase consume presupuesto del run como una llamada suelta y pasa por la
+  guarda de bucle; `/stop` corta el build al momento.
+- La herramienta es diferida (grupo `dev`): no pesa en el contexto por turno
+  hasta que el mensaje la pide.
+
+## Medidas (scripts/equipo-bench.ts, corpus sintético)
+
+Runner: `npx vitest run test/equipo-bench.test.ts`. Valores de referencia
+(10 dic 2026, Node 24): prompt PLANNER con exploración de 100 KB = 6,3 KB
+(tope aplicado); parseo de 720 KB de texto hijo ≈ 0,2 ms; orquestación de 6
+pasos ≈ 0,3 ms; texto al hilo principal 124,8 KB (flujo manual) → 25,1 KB
+(equipo) ≈ −80 %; schema de la tool cargada = 0,9 KB.
+
+## Activación
+
+```sh
+# .env
+PA_EQUIPO=1
+```
+
+Tras activarla, pide el build en lenguaje normal («refactoriza X en varios
+archivos», «migra Y»): el patrón de carga diferida ofrece `equipo` al modelo,
+y el resultado siempre dice qué se propuso, qué quedó fuera y qué falló, sin
+dar nada por aplicado.
