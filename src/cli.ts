@@ -2224,6 +2224,10 @@ async function serveCommand(control?: ControlStartup): Promise<number> {
   // Grafo ligero persona/proyecto/fecha sobre los hechos (src/memory/entity-graph.ts):
   // la consolidación nocturna lo alimenta con el modelo barato y el recall lo lee.
   const entityGraph = new EntityGraphStore(memoryDb);
+  // Que olvidar un hecho borre también sus derivados del grafo, desde todas
+  // las superficies (tool, /memoria olvidar, panel, reglas): el camino común
+  // de borrado es el propio almacén.
+  memory.attachEntityGraph(entityGraph);
   const goalsDb = openSqlite(join(paths.state, 'goals.db'), { wal: true });
   const sessions = new SessionStore({ db: memoryDb });
   const instincts = new InstinctStore({ db: memoryDb });

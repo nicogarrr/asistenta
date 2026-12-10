@@ -10,6 +10,7 @@ vi.mock('../src/log.js', () => ({
 }));
 
 import type { Config } from '../src/config.js';
+import { olvidarRecuerdoPanel } from '../src/memoria-panel.js';
 import { linkEntitiesInScopes, runConsolidation } from '../src/memory/consolidate.js';
 import {
   createLlmEntityExtractor,
@@ -323,6 +324,7 @@ describe('recall con grafo (memory action=recall)', () => {
     const mem = new MemoryStore(join(dir, 'mem'));
     const entry = mem.remember('telegram:1', 'Su hermana se muda a Valencia en marzo');
     const g = graph();
+    mem.attachEntityGraph(g);
     const eid = g.upsert('persona', 'María', 1) as number;
     g.link(eid, 'fact', `telegram:1:${entry.id}`, 10);
     const tool = createMemoryTool(
@@ -344,6 +346,86 @@ describe('recall con grafo (memory action=recall)', () => {
     // No queda ni el enlace ni el nombre derivado: no se conserva nada del hecho.
     expect(g.stats()).toEqual({ entities: 0, links: 0 });
     expect(g.findInText('María')).toEqual([]);
+  });
+
+  describe('R3: todas las superficies que prometen olvidar limpian el grafo', () => {
+    const SIEMBRA = 'Su hermana María se muda a Valencia en marzo';
+
+    function sembrada(): { mem: MemoryStore; g: EntityGraphStore; id: string } {
+      const mem = new MemoryStore(join(dir, `mem-${Math.random().toString(36).slice(2)}`));
+      const entry = mem.remember('telegram:1', SIEMBRA);
+      const g = graph();
+      mem.attachEntityGraph(g);
+      const eid = g.upsert('persona', 'María', 1) as number;
+      g.link(eid, 'fact', `telegram:1:${entry.id}`, 10);
+      return { mem, g, id: entry.id };
+    }
+
+    it('el panel: olvidarRecuerdoPanel confirma «Olvidado» y no queda nada', () => {
+      const { mem, g, id } = sembrada();
+      const r = olvidarRecuerdoPanel(mem, ['telegram:1'], id);
+      expect(r).toEqual({ ok: true, mensaje: 'Olvidado.' });
+      expect(g.stats()).toEqual({ entities: 0, links: 0 });
+      expect(g.findInText('María')).toEqual([]);
+    });
+
+    it('la ruta slash: forgetIn directo limpia sin pasar por la tool', () => {
+      const { mem, g, id } = sembrada();
+      expect(mem.forgetIn(['telegram:1'], id)).toBe(true);
+      expect(g.stats()).toEqual({ entities: 0, links: 0 });
+    });
+
+    it('el borrado por texto (forgetMatching) limpia todos los que quita', () => {
+      const { mem, g } = sembrada();
+      const quitados = mem.forgetMatching('telegram:1', 'maria se muda');
+      expect(quitados).toHaveLength(1);
+      expect(g.stats()).toEqual({ entities: 0, links: 0 });
+    });
+
+    it('clear limpia los derivados de todos los hechos del ámbito', () => {
+      const { mem, g } = sembrada();
+      expect(mem.clear('telegram:1')).toBe(1);
+      expect(g.stats()).toEqual({ entities: 0, links: 0 });
+    });
+
+    it('corregir un hecho (mismo id) retira los nombres del texto viejo', () => {
+      const { mem, g, id } = sembrada();
+      mem.remember('telegram:1', 'Pedro vino ayer a comer', { id });
+      // «María» ya no está en ningún hecho: ni su enlace ni su nombre sobreviven.
+      expect(g.stats()).toEqual({ entities: 0, links: 0 });
+      expect(g.findInText('María')).toEqual([]);
+    });
+
+    it('una entidad enlazada a OTRO hecho vivo no se poda al olvidar uno', () => {
+      const { mem, g, id } = sembrada();
+      const otra = mem.remember('telegram:1', 'María prefiere el tren');
+      g.link(g.upsert('persona', 'María', 2) as number, 'fact', `telegram:1:${otra.id}`, 20);
+      expect(mem.forgetIn(['telegram:1'], id)).toBe(true);
+      // María sigue: la enlaza el otro hecho, que sigue vivo.
+      expect(g.stats().entities).toBe(1);
+      expect(g.stats().links).toBe(1);
+      expect(g.findInText('María')).toHaveLength(1);
+    });
+
+    it('sin grafo enchufado el borrado funciona igual (fail-open)', () => {
+      const mem = new MemoryStore(join(dir, 'mem-sin'));
+      const entry = mem.remember('telegram:1', SIEMBRA);
+      expect(mem.forgetIn(['telegram:1'], entry.id)).toBe(true);
+      expect(mem.all('telegram:1')).toEqual([]);
+    });
+
+    it('un grafo que falla NUNCA impide olvidar (la privacidad manda)', () => {
+      const mem = new MemoryStore(join(dir, 'mem-fallo'));
+      const entry = mem.remember('telegram:1', SIEMBRA);
+      mem.attachEntityGraph({
+        unlinkSource: () => {
+          throw new Error('sqlite roto');
+        },
+        pruneOrphans: () => 0,
+      } as unknown as EntityGraphStore);
+      expect(mem.forgetIn(['telegram:1'], entry.id)).toBe(true);
+      expect(mem.all('telegram:1')).toEqual([]);
+    });
   });
 
   it('un grafo roto no rompe el recall: contesta como siempre', async () => {

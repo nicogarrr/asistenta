@@ -18,6 +18,7 @@ import { join } from 'node:path';
 import { localDay, localTimeZone } from './datecontext.js';
 import { writeFileReplacing } from './fs-tmp.js';
 import { log } from './log.js';
+import type { EntityGraphStore } from './memory/entity-graph.js';
 import {
   ETIQUETA_ASISTENTA,
   esLineaRelacionadoAuto,
@@ -766,6 +767,12 @@ export class MemoryStore {
   readonly porTema: boolean;
   readonly #sinChat: string;
   readonly #alEscribir: (() => void) | undefined;
+  /**
+   * Grafo de entidades derivado (opcional, se enchufa con attachEntityGraph).
+   * Olvidar un hecho tiene que borrar también lo que el grafo sacó de él
+   * (nombres y enlaces): «ya no sale en recall» no es «no se conserva».
+   */
+  #entityGraph: EntityGraphStore | null = null;
   readonly obsidian: boolean;
   /** Raíz de la bóveda de Obsidian para seguir enlaces (undefined = solo esta carpeta). */
   readonly boveda: string | undefined;
@@ -1295,6 +1302,9 @@ export class MemoryStore {
       };
       doc.entries[index] = corrected;
       this.#save(scope, doc);
+      // El texto viejo ya no existe: sus derivados tampoco pueden quedarse.
+      // La consolidación volverá a enlazar lo que diga el texto nuevo.
+      this.#olvidarDerivados(scope, [id]);
       return corrected;
     }
     const entry: MemoryEntry = {
@@ -1338,6 +1348,33 @@ export class MemoryStore {
     return this.remember(scope, text, { ...opts, ...(tema ? { tema } : {}), supersedes: [oldId] });
   }
 
+  /**
+   * Enchufa el grafo de entidades derivado para que TODOS los borrados de
+   * este almacén (tool, /memoria olvidar, panel, reglas aprendidas, borrado
+   * por texto) limpien también los derivados del hecho. Sin esto cada
+   * superficie tendría que acordarse de limpiar por su cuenta, y cualquiera
+   * que no lo hiciera conservaría nombres de un hecho olvidado.
+   */
+  attachEntityGraph(graph: EntityGraphStore | null): void {
+    this.#entityGraph = graph;
+  }
+
+  /**
+   * Borra los derivados del grafo de los hechos dados. Fail-open a
+   * propósito: olvidar es una promesa de privacidad y un fallo del índice
+   * derivado nunca puede impedir que el hecho se borre.
+   */
+  #olvidarDerivados(scope: string, ids: readonly string[]): void {
+    const graph = this.#entityGraph;
+    if (!graph || ids.length === 0) return;
+    try {
+      for (const id of ids) graph.unlinkSource('fact', `${scope}:${id}`);
+      graph.pruneOrphans();
+    } catch (err) {
+      log.warn('memoria: no se pudieron borrar los derivados del grafo', { err: String(err) });
+    }
+  }
+
   forget(scope: string, id: string): boolean {
     return withFileLock(this.#lockFile(scope), () => {
       const doc = this.#load(scope);
@@ -1346,6 +1383,7 @@ export class MemoryStore {
       if (doc.entries.length === before) return false;
       unlinkRemoved(doc, new Set([id]));
       this.#save(scope, doc);
+      this.#olvidarDerivados(scope, [id]);
       return true;
     });
   }
@@ -1370,6 +1408,7 @@ export class MemoryStore {
       doc.entries = doc.entries.filter((e) => !gone.has(e.id));
       unlinkRemoved(doc, gone);
       this.#save(scope, doc);
+      this.#olvidarDerivados(scope, removed);
       return removed;
     });
   }
@@ -1378,8 +1417,10 @@ export class MemoryStore {
     return withFileLock(this.#lockFile(scope), () => {
       const doc = this.#load(scope);
       const removed = doc.entries.length;
+      const ids = doc.entries.map((e) => e.id);
       doc.entries = [];
       this.#save(scope, doc);
+      this.#olvidarDerivados(scope, ids);
       return removed;
     });
   }
