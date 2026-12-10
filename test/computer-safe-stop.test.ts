@@ -72,6 +72,46 @@ describe('computer · parada segura', () => {
     expect(text).toMatch(/2 ok, 2 sin ejecutar/);
   });
 
+  it.each(['gate', 'captura previa'])(
+    'no empieza el paso si se aborta durante %s',
+    async (punto) => {
+      const ctrl = new AbortController();
+      const { backend, calls } = backendWith();
+      const screenshot = backend.screenshot.bind(backend);
+      backend.screenshot = async (...args) => {
+        const frame = await screenshot(...args);
+        if (punto === 'captura previa') ctrl.abort();
+        return frame;
+      };
+      const gate: ActionGate = async (call) => {
+        await Promise.resolve();
+        if (punto === 'gate') ctrl.abort();
+        return allow(call);
+      };
+      const tool = createComputerTool(
+        { ...config, verifyActions: true, verifySettleMs: 0 },
+        backend,
+        gate,
+      );
+      const r = await tool.execute(
+        't',
+        {
+          action: 'batch',
+          actions: [
+            { action: 'key', key: 'a' },
+            { action: 'key', key: 'b' },
+          ],
+        },
+        ctrl.signal,
+      );
+      expect(calls).toEqual([]);
+      const { results, verified } = r.details as { results: BatchItemResult[]; verified: unknown };
+      expect(results).toHaveLength(2);
+      expect(results.every((item) => !item.ok && item.error?.includes('cancelada'))).toBe(true);
+      expect(verified).toBeNull();
+    },
+  );
+
   it('un batch que llega ya abortado no ejecuta nada', async () => {
     const ctrl = new AbortController();
     ctrl.abort();
