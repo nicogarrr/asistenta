@@ -3,7 +3,7 @@
 // can snapshot the real state dir.
 // biome-ignore assist/source/organizeImports: orden de carga exigido - fija PA_STATE_DIR antes de que vault.js cargue paths.ts
 import { FACTORY_TEST_STATE_DIR } from './factory-test-env.js';
-import { mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -50,7 +50,7 @@ function setup() {
     gestor,
     scopeOf: () => 'scope',
     playbooks,
-    routines: { getRoutine: () => null },
+    routines: { getRoutine: () => null, markRoutineRun: () => undefined },
   });
   const run = (args: Record<string, unknown>) => tool.execute('c', args as never);
   const text = (r: { content: { type: string; text?: string }[] }) =>
@@ -108,6 +108,38 @@ describe('PlaybookStore', () => {
     expect(playbooks.read('../../etc')).toBeNull();
     expect(readdirSync(dir)).toEqual([]);
   });
+
+  it('lista metadatos ordenados por dominio; ignora lo que no es playbook', () => {
+    const { playbooks, dir } = setup();
+    expect(playbooks.list()).toEqual([]);
+    playbooks.save({
+      domain: 'seg-social.es',
+      updatedAt: '2026-10-12T09:00:00.000Z',
+      login: ['va con site:seg-social.es:password'],
+      selectores: ['botón Entrar: #entrar', 'menú: nav.main'],
+      quirks: [],
+    });
+    playbooks.save({
+      domain: 'amazon.es',
+      updatedAt: '',
+      login: [],
+      selectores: [],
+      quirks: ['captcha al segundo intento'],
+    });
+    // Nada de esto es un playbook: fichero oculto, nota suelta y un nombre
+    // que ningún dominio canónico puede tener.
+    writeFileSync(join(dir, '.oculto.md'), 'x', 'utf8');
+    writeFileSync(join(dir, 'notas.txt'), 'x', 'utf8');
+    writeFileSync(join(dir, 'BAD!.md'), 'x', 'utf8');
+    const list = playbooks.list();
+    expect(list.map((p) => p.domain)).toEqual(['amazon.es', 'seg-social.es']);
+    expect(list.find((p) => p.domain === 'seg-social.es')?.notes).toBe(3);
+    expect(list.find((p) => p.domain === 'seg-social.es')?.updatedAt).toBe(
+      '2026-10-12T09:00:00.000Z',
+    );
+    expect(list.find((p) => p.domain === 'amazon.es')?.notes).toBe(1);
+    expect(list.find((p) => p.domain === 'amazon.es')?.updatedAt).toBe('');
+  });
 });
 
 describe('gestion playbook_leer / playbook_guardar', () => {
@@ -135,6 +167,50 @@ describe('gestion playbook_leer / playbook_guardar', () => {
     const read = text(await run({ action: 'playbook_leer', dominio: 'www.seg-social.es' }));
     expect(read).toContain('botón Entrar: #entrar');
     expect(read).toContain('si sale captcha');
+  });
+
+  it('playbook_listar: vacío lo dice claro; con datos lista dominios y notas', async () => {
+    await seedVault({});
+    const { run, text } = setup();
+    expect(text(await run({ action: 'playbook_listar' }))).toContain('No hay playbooks');
+    const saved = await run({
+      action: 'playbook_guardar',
+      dominio: 'seg-social.es',
+      login: ['va con site:seg-social.es:password del vault'],
+      selectores: ['botón Entrar: #entrar'],
+    });
+    expect(saved.isError).toBeFalsy();
+    const list = text(await run({ action: 'playbook_listar' }));
+    expect(list).toContain('Playbooks guardados (1)');
+    expect(list).toContain('- seg-social.es: 2 notas (actualizado ');
+    // Solo metadatos: el contenido de las notas nunca viaja en el listado.
+    expect(list).not.toContain('#entrar');
+    // Una nota suelta sale en singular.
+    const one = await run({
+      action: 'playbook_guardar',
+      dominio: 'amazon.es',
+      quirks: ['captcha al segundo intento'],
+    });
+    expect(one.isError).toBeFalsy();
+    expect(text(await run({ action: 'playbook_listar' }))).toContain('- amazon.es: 1 nota');
+  });
+
+  it('playbook_listar con más de 50 sitios trunca y dice cuántos quedan', async () => {
+    await seedVault({});
+    const { run, text, playbooks } = setup();
+    for (let i = 0; i < 55; i++) {
+      playbooks.save({
+        domain: `sitio-${String(i).padStart(2, '0')}.es`,
+        updatedAt: i === 0 ? '' : '2026-12-10T00:00:00.000Z',
+        login: ['nota'],
+        selectores: [],
+        quirks: [],
+      });
+    }
+    const list = text(await run({ action: 'playbook_listar' }));
+    expect(list).toContain('Playbooks guardados (55)');
+    expect(list).toContain('…y 5 más.');
+    expect(list).not.toContain('sitio-54.es');
   });
 
   it('dominio inválido se rechaza sin escribir; contenido vacío también', async () => {

@@ -52,7 +52,7 @@ describe('documentos, gestiones y /learn web: con uno, en singular', () => {
       gestor,
       scopeOf: () => 'scope',
       playbooks: new PlaybookStore({ dir: tmp() }),
-      routines: { getRoutine: () => null },
+      routines: { getRoutine: () => null, markRoutineRun: () => undefined },
     });
     const run = (args: Record<string, unknown>) => tool.execute('c', args as never);
     await run({

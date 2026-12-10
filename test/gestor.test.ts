@@ -247,7 +247,7 @@ describe('gestion tool', () => {
       gestor,
       scopeOf: () => scope,
       playbooks,
-      routines: { getRoutine: () => null },
+      routines: { getRoutine: () => null, markRoutineRun: () => undefined },
     });
     const run = (args: Record<string, unknown>) => tool.execute('c', args as never);
     const text = (r: { content: { type: string; text?: string }[] }) =>
@@ -379,7 +379,7 @@ describe('gestion tool', () => {
       gestor,
       scopeOf: () => OTHER,
       playbooks: new PlaybookStore({ dir: mkdtempSync(join(FACTORY_TEST_STATE_DIR, 'pb-')) }),
-      routines: { getRoutine: () => null },
+      routines: { getRoutine: () => null, markRoutineRun: () => undefined },
     });
     const r = await other.execute('c', { action: 'ejecutar', id } as never);
     expect(text(r)).toContain('pertenece a otro chat');

@@ -132,7 +132,7 @@ describe('gestion tool: preparar records the attribution (C3)', () => {
       gestor,
       scopeOf: () => SCOPE,
       playbooks,
-      routines: { getRoutine: () => null },
+      routines: { getRoutine: () => null, markRoutineRun: () => undefined },
       vaultNames: async () => [],
     });
     const run = (args: Record<string, unknown>) => tool.execute('c', args as never);
