@@ -1,3 +1,4 @@
+import { spawn } from 'node:child_process';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -63,5 +64,58 @@ describe('approvals.db bloqueada', () => {
     hold();
     const d = await gate.check('telegram:dm:1#main', shell);
     expect(d.verdict).toBe('allow');
+  }, 40_000);
+
+  it('si el candado se levanta, el reintento con backoff SÍ guarda el «Siempre»', async () => {
+    // Windows: el antivirus o OneDrive retienen approvals.db unos segundos. Antes
+    // un solo intento (5 s de busy_timeout) perdía el permiso; ahora el reintento
+    // lo caza cuando el fichero se libera. El candado lo tiene OTRO PROCESO (un
+    // timer del propio test no podría correr: la espera de SQLite es síncrona y
+    // bloquea el hilo).
+    const aviso = vi.fn();
+    const gate = createDaemonGate({
+      threadKey: 'telegram:dm:1#main',
+      dbPath: db,
+      onScopeNotSaved: aviso,
+      ask: async () => ({ approved: true, scope: 'always' }) as never,
+    });
+    // Crea la base y el candado exclusivo en un hijo que lo suelta a los ~6,5 s
+    // (justo después de que agote la espera el primer intento, de 5 s).
+    const holder = spawn(
+      process.execPath,
+      [
+        '-e',
+        `const { DatabaseSync } = require('node:sqlite');
+         const db = new DatabaseSync(process.argv[1]);
+         db.exec('BEGIN EXCLUSIVE');
+         setTimeout(() => process.exit(0), 6500);`,
+        db,
+      ],
+      { stdio: 'ignore' },
+    );
+    // Da al hijo un momento para coger el candado antes de pedir la aprobación.
+    await new Promise((resolve) => setTimeout(resolve, 700));
+    let d: { verdict: string } | undefined;
+    try {
+      d = await gate.check('telegram:dm:1#main', shell);
+    } finally {
+      await new Promise((resolve) => holder.once('exit', resolve));
+    }
+    expect(d?.verdict).toBe('allow');
+    expect(aviso).not.toHaveBeenCalled();
+    // Y está en disco, no solo en la memoria de esta gate: una gate NUEVA (otro
+    // hilo del mismo chat) lo ve sin volver a preguntar.
+    let asked = 0;
+    const gate2 = createDaemonGate({
+      threadKey: 'telegram:dm:1#otro-hilo',
+      dbPath: db,
+      ask: async () => {
+        asked++;
+        return { approved: false, scope: 'once' } as never;
+      },
+    });
+    const d2 = await gate2.check('telegram:dm:1#otro-hilo', shell);
+    expect(d2.verdict).toBe('allow');
+    expect(asked).toBe(0);
   }, 40_000);
 });
