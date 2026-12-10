@@ -55,8 +55,9 @@ function manana9() {
 }
 
 /** Dentro de ~3 minutos en Madrid (mínimo que admite reminder.create). */
+/** Igual que en bateria-qa: tras el ready, 180 s de margen y redondeo AL alza al minuto. */
 function enUnRato() {
-  return horaMadrid(new Date(Date.now() + 180_000));
+  return horaMadrid(new Date(Math.ceil((Date.now() + 180_000) / 60_000) * 60_000));
 }
 
 /**
