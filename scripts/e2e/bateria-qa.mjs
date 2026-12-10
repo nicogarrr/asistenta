@@ -17,6 +17,9 @@
  * que la conversación de cada caso es determinista por construcción.
  */
 
+import { readdirSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
+
 import { argsFuentesTs } from './node-ts.mjs';
 import { horaMadrid, REPO, startQaDaemon } from './qa-harness.mjs';
 
@@ -55,6 +58,94 @@ async function conDaemon(script, fn, opts = {}) {
 }
 
 const rutinaCon = (qa, texto) => qa.dbRoutines().some((r) => JSON.stringify(r).includes(texto));
+
+/**
+ * ¿Quedó el hecho en la memoria en disco? La memoria vive en markdown por scope en
+ * <state>/memoria/notas (src/memory.ts + src/paths.ts). SOLO ese directorio y SOLO
+ * .md: buscar en todo el state dir dejaría que otro artefacto (un log, la cola del
+ * buzón, el propio guion) diera un verde falso.
+ */
+function hechoEnMemoria(qa, texto) {
+  const notas = join(qa.workDir, 'state', 'memoria', 'notas');
+  let entradas;
+  try {
+    entradas = readdirSync(notas, { withFileTypes: true });
+  } catch {
+    return false; // el directorio aún no existe: no se guardó nada
+  }
+  for (const e of entradas) {
+    if (!e.isFile() || !e.name.endsWith('.md')) continue;
+    try {
+      if (readFileSync(join(notas, e.name), 'utf8').includes(texto)) return true;
+    } catch {
+      // ilegible: no es memoria en markdown
+    }
+  }
+  return false;
+}
+
+/**
+ * ¿Le llegó el hecho al modelo como RESULTADO REAL de memory/recall? El
+ * requests.jsonl del fakellm registra cada petición completa. La comprobación es
+ * estricta (auditoría A3):
+ * - el tool call tiene que ser memory con action === "recall" DE VERDAD
+ *   (arguments parseados, no substring: "list" con query "recall" no cuela);
+ * - el mensaje de rol tool tiene que ir LIGADO por tool_call_id a una de esas
+ *   llamadas (el hecho traído por OTRA herramienta en la misma petición no cuela).
+ * `desdeByte` es el tamaño del log al cerrar el primer daemon: el log es por
+ * workDir y ambos arranques lo comparten, así que solo se audita lo segundo. Se
+ * corta por bytes (el fichero ya cerrado) y no por líneas: split('\n').length
+ * cuenta la línea vacía final y se saltaría el primer registro nuevo.
+ */
+function recallDevolvioElHecho(qa, desdeByte, texto) {
+  let crudo;
+  try {
+    crudo = readFileSync(join(qa.workDir, 'requests.jsonl'));
+  } catch {
+    return false;
+  }
+  const trozo = crudo.subarray(desdeByte).toString('utf8');
+  for (const linea of trozo.split('\n')) {
+    if (!linea.trim()) continue;
+    let req;
+    try {
+      req = JSON.parse(linea);
+    } catch {
+      continue;
+    }
+    const mensajes = Array.isArray(req.messages) ? req.messages : [];
+    // IDs de las llamadas memory/recall de ESTA petición (normalmente una; el
+    // modelo podría encadenar varias).
+    const idsRecall = new Set();
+    for (const m of mensajes) {
+      const llamadas = Array.isArray(m?.tool_calls) ? m.tool_calls : [];
+      for (const tc of llamadas) {
+        const fn = tc?.function ?? {};
+        if (fn.name !== 'memory') continue;
+        let args;
+        try {
+          args = JSON.parse(String(fn.arguments ?? '{}'));
+        } catch {
+          continue;
+        }
+        if (args.action === 'recall' && typeof tc.id === 'string' && tc.id !== '') {
+          idsRecall.add(tc.id);
+        }
+      }
+    }
+    if (idsRecall.size === 0) continue;
+    for (const m of mensajes) {
+      if (
+        m?.role === 'tool' &&
+        idsRecall.has(m.tool_call_id) &&
+        JSON.stringify(m.content ?? '').includes(texto)
+      ) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
 
 export const cases = [
   {
@@ -186,6 +277,74 @@ export const cases = [
           300_000,
           'el disparo tras reiniciar el daemon',
         );
+        await qa2.stop();
+      } catch (err) {
+        try {
+          await qa1.stop({ remove: false });
+        } catch {
+          /* ya parado */
+        }
+        if (qa2) {
+          try {
+            await qa2.stop({ remove: false });
+          } catch {
+            /* ya parado */
+          }
+        }
+        throw new Error(`${err instanceof Error ? err.message : String(err)}\nartefactos: ${dir}`);
+      }
+    },
+  },
+  {
+    id: 'recuerdo-tras-reinicio',
+    flow: 'memoria',
+    timeoutMs: 240_000,
+    run: async () => {
+      // La memoria semántica sobrevive al daemon: se recuerda un hecho, se para el
+      // daemon y, con el MISMO estado, el recall lo devuelve. El extractor de
+      // entidades no interviene: la consolidación (PA_MEMORY_CONSOLIDATE, encendida
+      // por defecto también en QA) solo corre en el tick de 10 minutos de cli.ts y
+      // este caso dura menos de 4, así que ninguna llamada LLM extra se come un
+      // paso del guion.
+      const HECHO = 'el color favorito de Nico es el azul';
+      const qa1 = await startQaDaemon({ script: [] });
+      const dir = qa1.workDir;
+      let qa2 = null;
+      try {
+        qa1.setScript([
+          { tool: 'memory', args: { action: 'remember', text: HECHO } },
+          { text: 'Anotado: tu color favorito es el azul.' },
+        ]);
+        qa1.say('mem', 'recuerda que mi color favorito es el azul');
+        await qa1.waitOutbox(esTexto('Anotado'), 60_000, 'la confirmación del recuerdo');
+        if (!hechoEnMemoria(qa1, HECHO)) {
+          throw new Error('el hecho no quedó guardado en state/memoria/notas/*.md');
+        }
+        // El requests.jsonl es POR workDir y ambos daemons comparten este: se anota
+        // su tamaño EN BYTES al cerrar el primer daemon (log ya cerrado) para
+        // auditar solo las peticiones del segundo.
+        await qa1.stop({ remove: false });
+        let bytesTrasPrimerArranque = 0;
+        try {
+          bytesTrasPrimerArranque = readFileSync(join(dir, 'requests.jsonl')).length;
+        } catch {
+          /* sin log: 0 */
+        }
+        // Segundo arranque con el MISMO estado: el recall tiene que encontrarlo y
+        // devolverlo DE VERDAD (no basta con que el fakellm improvise la respuesta:
+        // se audita el resultado real de la herramienta en la petición al modelo).
+        qa2 = await startQaDaemon({ script: [], workDir: dir });
+        qa2.setScript([
+          { tool: 'memory', args: { action: 'recall', query: 'color favorito' } },
+          { text: 'Tu color favorito es el azul.' },
+        ]);
+        qa2.say('mem', '¿cuál es mi color favorito?');
+        await qa2.waitOutbox(esTexto('azul'), 60_000, 'la respuesta tras reiniciar el daemon');
+        if (!recallDevolvioElHecho(qa2, bytesTrasPrimerArranque, HECHO)) {
+          throw new Error(
+            'el recall no devolvió el hecho al modelo tras el reinicio (la respuesta salió del guion, no de la memoria)',
+          );
+        }
         await qa2.stop();
       } catch (err) {
         try {
