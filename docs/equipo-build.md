@@ -52,6 +52,12 @@ siempre, pasando por la puerta de permisos habitual.
   la re-propuesta: tampoco puede inflar el build ni encadenar rondas.
 - La herramienta es diferida (grupo `dev`): no pesa en el contexto por turno
   hasta que el mensaje la pide.
+- Un build en marcha sobrevive a un reinicio: el diario (`equipo-builds.json`
+  bajo el dir de estado, 0600, escritura atómica, máximo 5 builds, entradas
+  de 24 h) guarda cada fase completada y la misma petición (mismo objetivo y
+  pistas) retoma por la primera fase sin hacer. Un build terminado sale del
+  diario; uno cortado por `/stop` queda para retomarlo. El diario nunca
+  lanza: no puede tumbar ni el build ni el daemon.
 
 ## Medidas (scripts/equipo-bench.ts, corpus sintético)
 
@@ -59,7 +65,10 @@ Runner: `npx vitest run test/equipo-bench.test.ts`. Valores de referencia
 (10 dic 2026, Node 24): prompt PLANNER con exploración de 100 KB = 6,3 KB
 (tope aplicado); parseo de 720 KB de texto hijo ≈ 0,2 ms; orquestación de 6
 pasos ≈ 0,3 ms; texto al hilo principal 124,8 KB (flujo manual) → 25,1 KB
-(equipo) ≈ −80 %; schema de la tool cargada = 0,9 KB.
+(equipo) ≈ −80 %; schema de la tool cargada = 0,9 KB. Reanudación medida en
+llamadas a subagente: build completo de 6 pasos = 9 (explorer + planner +
+6 implementer + revisión); retomado tras caída con 3 de 6 pasos hechos = 4
+(3 implementer + revisión); con la revisión ya hecha = 0.
 
 ## Activación
 

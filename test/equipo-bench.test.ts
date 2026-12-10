@@ -32,5 +32,10 @@ describe('bench equipo de build', () => {
     // El schema cargado no puede ser una losa (referencia: ~85 % de ahorro por
     // diferido; cuando carga, que sea pequeño).
     expect(r.schemaChars).toBeLessThan(4_000);
+
+    // Reanudación: retomar tras caída a mitad gasta menos de la mitad de llamadas.
+    expect(r.reanudacion.completo).toBe(9); // explorer+planner+6 implementer+revisión
+    expect(r.reanudacion.trasCaida).toBe(4); // 3 implementer + revisión
+    expect(r.reanudacion.trasCaida).toBeLessThan(r.reanudacion.completo / 2);
   });
 });
