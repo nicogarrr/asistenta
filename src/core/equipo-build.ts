@@ -28,10 +28,14 @@ import { createHash } from 'node:crypto';
 import { performance } from 'node:perf_hooks';
 import { sliceSafe } from '../text.js';
 
-/** Clave estable de un build: el mismo objetivo y pistas piden la misma. */
-export function claveBuild(objetivo: string, pistas: string | undefined): string {
+/**
+ * Clave estable de un build: el mismo objetivo, pistas y sesión piden la misma.
+ * La sesión va en la clave: dos chats distintos con el mismo objetivo NO
+ * comparten diario (cada uno retoma solo su propio build).
+ */
+export function claveBuild(objetivo: string, pistas: string | undefined, sesion?: string): string {
   return createHash('sha256')
-    .update(`${objetivo.trim()}\n${pistas?.trim() ?? ''}`)
+    .update(`${sesion ?? ''}\n${objetivo.trim()}\n${pistas?.trim() ?? ''}`)
     .digest('hex')
     .slice(0, 24);
 }
@@ -375,6 +379,8 @@ export async function runEquipoBuild(
      * el MISMO objetivo. Sin él, el build vive solo en memoria.
      */
     journal?: EquipoJournalLike;
+    /** Chat del hilo: entra en la clave del diario para no mezclar builds entre chats. */
+    sesion?: string;
   } = {},
 ): Promise<EquipoBuildResult> {
   const limits = options.limits ?? EQUIPO_DEFAULT_LIMITS;
@@ -395,7 +401,7 @@ export async function runEquipoBuild(
   // Diario de progreso: el mismo objetivo retoma el build por la primera fase
   // sin hacer. Lo guardado son DATOS del orquestador (nunca se ejecutan).
   const journal = options.journal;
-  const clave = journal ? claveBuild(objetivo, pistas) : undefined;
+  const clave = journal ? claveBuild(objetivo, pistas, options.sesion) : undefined;
   let previo: EquipoBuildState | undefined;
   try {
     previo = journal && clave !== undefined ? journal.get(clave) : undefined;

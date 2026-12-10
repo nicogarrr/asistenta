@@ -175,6 +175,20 @@ describe('reanudación de un build', () => {
     expect(llamadas[0]).toBe('explorer');
   });
 
+  it('otro chat con el MISMO objetivo no ve el estado de este; el chat original sí retoma', async () => {
+    journal.save(state({ clave: claveBuild('o', undefined, 'chat-a'), exploracion: 'del chat A' }));
+    const otroChat = okRunner();
+    await runEquipoBuild('o', undefined, otroChat.runner, { journal, sesion: 'chat-b' });
+    expect(otroChat.llamadas[0]).toBe('explorer'); // empieza de cero
+    const mismoChat = okRunner();
+    const r = await runEquipoBuild('o', undefined, mismoChat.runner, {
+      journal,
+      sesion: 'chat-a',
+    });
+    expect(r.reanudado).toContain('explorer');
+    expect(r.exploracion).toBe('del chat A');
+  });
+
   it('las métricas de antes de la caída se conservan al retomar', async () => {
     journal.save(
       state({

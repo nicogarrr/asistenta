@@ -56,6 +56,8 @@ export interface EquipoToolDeps {
   guard?: (tool: string, args: Record<string, unknown>) => string | null;
   /** Diario de builds en marcha: un reinicio retoma el mismo objetivo por donde iba. */
   journal?: EquipoJournalLike;
+  /** Chat del hilo: entra en la clave del diario para no mezclar builds entre chats. */
+  sesion?: string;
 }
 
 interface DelegateDetails {
@@ -203,6 +205,7 @@ export function createEquipoTool(deps: EquipoToolDeps): AgentTool<ReturnType<typ
       const result = await runEquipoBuild(args.objetivo, args.pistas, runner, {
         ...(signal ? { signal } : {}),
         ...(deps.journal ? { journal: deps.journal } : {}),
+        ...(deps.sesion ? { sesion: deps.sesion } : {}),
       });
       return {
         content: [{ type: 'text', text: equipoResultText(result) }],
