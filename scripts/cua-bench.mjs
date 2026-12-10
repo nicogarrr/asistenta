@@ -41,20 +41,33 @@
  *    screenshot() carry the virtual origin, and that a model click at (100,50)
  *    on the left monitor maps to physical (-1620,150) instead of primary-only
  *    coordinates.
+ *
+ * 7) OCR over the shared persistent host. BEFORE every ocrImage call paid a
+ *    cold powershell.exe (process start + script parse, hundreds of ms on a
+ *    real PC). AFTER the OCR reuses the persistent host (ps-host) that verify
+ *    and windows already share: N reads cost ONE host start and ZERO cold
+ *    processes, and a dead host falls back to the old path after 3 tries.
  */
 
+import { EventEmitter } from 'node:events';
 import { writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { PassThrough } from 'node:stream';
 import { deflateSync } from 'node:zlib';
 
 let verify;
 let windows;
 let windowsTool;
 let geometry;
+let ocr;
+let pshost;
 try {
   verify = await import('../dist/screen/verify.js');
   windows = await import('../dist/screen/windows.js');
   windowsTool = await import('../dist/tools/windows.js');
   geometry = await import('../dist/screen/windows-geometry.js');
+  ocr = await import('../dist/screen/ocr.js');
+  pshost = await import('../dist/screen/ps-host.js');
 } catch (err) {
   console.error('No puedo importar desde ../dist. Ejecuta primero `npm run build`.');
   console.error(String(err));
@@ -335,6 +348,109 @@ const captureScriptUsesVirtual = /\[PaDesktop\]::(?:Virtual)?Bounds\(\)/.test(
 );
 
 // --- report ------------------------------------------------------------------
+
+// --- 7) OCR over the shared persistent host -----------------------------------
+// BEFORE: each ocrImage paid its own cold powershell.exe. AFTER: the shared
+// host answers all five reads with a single process start, and a dead host
+// costs 3 failed starts and then the old cold path (no blind host retries).
+const OCR_READS = 5;
+const ocrImageFile = `${tmpdir()}/pa-ocr-bench.png`;
+writeFileSync(ocrImageFile, before); // any real file; the runner never reads it
+const ocrPayload = ocr.b64(
+  JSON.stringify({ lines: [], text: '', language: 'es-ES', width: 1, height: 1 }),
+);
+
+const ocrColdScripts = [];
+const ocrColdRunner = async (script) => {
+  ocrColdScripts.push(script);
+  return { stdout: `PAOCR!OK|${ocrPayload}\n`, stderr: '' };
+};
+ocr.setOcrPsRunnerForTests(ocrColdRunner);
+for (let i = 0; i < OCR_READS; i++) await ocr.ocrImage(ocrImageFile);
+const ocrBeforeProcesses = ocrColdScripts.length;
+
+// Fake child speaking the host bootstrap's line protocol (same as the tests).
+const fakeOcrChild = (behaviour) => {
+  const stdin = new PassThrough();
+  const stdout = new PassThrough();
+  const proc = Object.assign(new EventEmitter(), {
+    stdin,
+    stdout,
+    stderr: new PassThrough(),
+    kill: () => undefined,
+  });
+  let buf = '';
+  stdin.on('data', (d) => {
+    buf += d.toString();
+    for (let nl = buf.indexOf('\n'); nl >= 0; nl = buf.indexOf('\n')) {
+      const line = buf.slice(0, nl);
+      buf = buf.slice(nl + 1);
+      const sp = line.indexOf(' ');
+      const id = line.slice(0, sp);
+      const script = Buffer.from(line.slice(sp + 1), 'base64').toString('utf8');
+      behaviour(script, id, (out) => stdout.write(out));
+    }
+  });
+  return proc;
+};
+
+let ocrHostStarts = 0;
+ocrColdScripts.length = 0;
+const ocrHost = new pshost.PsHost({
+  spawnHost: () => {
+    ocrHostStarts += 1;
+    return fakeOcrChild((script, id, reply) => {
+      if (script.includes('HOSTREADY')) reply(`HOSTREADY\n\nHOSTDONE ${id} 0\n`);
+      else reply(`PAOCR!OK|${ocrPayload}\n\nHOSTDONE ${id} 0\n`);
+    });
+  },
+});
+ocr.setOcrPsRunnerForTests(ocr.defaultOcrRunner({}, ocrHost, ocrColdRunner));
+for (let i = 0; i < OCR_READS; i++) await ocr.ocrImage(ocrImageFile);
+const ocrAfterColdSpawns = ocrColdScripts.length;
+ocrHost.close();
+
+let ocrDeadStarts = 0;
+ocrColdScripts.length = 0;
+const ocrDeadHost = new pshost.PsHost({
+  spawnHost: () => {
+    ocrDeadStarts += 1;
+    throw new Error('no arranca');
+  },
+});
+ocr.setOcrPsRunnerForTests(ocr.defaultOcrRunner({}, ocrDeadHost, ocrColdRunner));
+for (let i = 0; i < OCR_READS; i++) await ocr.ocrImage(ocrImageFile);
+const ocrDeadColdSpawns = ocrColdScripts.length;
+ocr.setOcrPsRunnerForTests(null);
+
+// A failed read (PAOCR!ERR) must NOT kill the shared host: the next read runs
+// in the SAME process (before, 'exit 0' inside the ScriptBlock ended it).
+let ocrErrStarts = 0;
+const ocrErrHost = new pshost.PsHost({
+  spawnHost: () => {
+    ocrErrStarts += 1;
+    let n = 0;
+    return fakeOcrChild((script, id, reply) => {
+      if (script.includes('HOSTREADY')) reply(`HOSTREADY\n\nHOSTDONE ${id} 0\n`);
+      else {
+        n += 1;
+        if (n === 1) reply(`PAOCR!ERR|NO_ENGINE|eA==\n\nHOSTDONE ${id} 0\n`);
+        else reply(`PAOCR!OK|${ocrPayload}\n\nHOSTDONE ${id} 0\n`);
+      }
+    });
+  },
+});
+ocr.setOcrPsRunnerForTests(ocr.defaultOcrRunner({}, ocrErrHost, ocrColdRunner));
+let ocrErrThenOk = false;
+try {
+  await ocr.ocrImage(ocrImageFile); // throws: NO_ENGINE is a reported error
+} catch {
+  const again = await ocr.ocrImage(ocrImageFile); // same host must answer
+  ocrErrThenOk = again.width === 1 && ocrErrStarts === 1;
+}
+ocrErrHost.close();
+ocr.setOcrPsRunnerForTests(null);
+
 const rows = [
   {
     metric: 'compare invocations (5 ROIs, same frames)',
@@ -396,6 +512,21 @@ const rows = [
     before: '0 (primary only)',
     after: `${physical.x},${physical.y}`,
   },
+  {
+    metric: `OCR processes for ${OCR_READS} reads (host alive)`,
+    before: String(ocrBeforeProcesses),
+    after: `${ocrHostStarts} host + ${ocrAfterColdSpawns} cold`,
+  },
+  {
+    metric: `OCR cold spawns, dead host (${OCR_READS} reads)`,
+    before: String(ocrBeforeProcesses),
+    after: `${ocrDeadColdSpawns} (host off after ${ocrDeadStarts} tries)`,
+  },
+  {
+    metric: 'OCR read after an ERR, same host alive',
+    before: 'host killed (exit 0)',
+    after: String(ocrErrThenOk),
+  },
 ];
 
 console.log('\nComputer Use bench (imported from dist)\n');
@@ -419,5 +550,10 @@ console.log(
     `(capture origin ${multiShot.originX},${multiShot.originY}); click 100,50 -> ` +
     `${physical.x},${physical.y} inside virtual=${insideVirtual}, ` +
     `inside primary-only=${insidePrimaryOnly}; capture script uses virtual bounds=${captureScriptUsesVirtual}.`,
+);
+console.log(
+  `OCR: ${ocrBeforeProcesses} cold powershell.exe -> ${ocrHostStarts} host start + ` +
+    `${ocrAfterColdSpawns} cold for ${OCR_READS} reads; dead host: ${ocrDeadStarts} tries, ` +
+    `then ${ocrDeadColdSpawns} cold (old path, no blind host retries).`,
 );
 console.log('\nReference: before = 5 cold diffs / after = 1 diff for the whole batch.');
