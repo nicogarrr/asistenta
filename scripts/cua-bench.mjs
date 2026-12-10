@@ -47,6 +47,14 @@
  *    real PC). AFTER the OCR reuses the persistent host (ps-host) that verify
  *    and windows already share: N reads cost ONE host start and ZERO cold
  *    processes, and a dead host falls back to the old path after 3 tries.
+ *
+ * 8) Batch verification settle. BEFORE one fixed sleep of the whole
+ *    PA_VERIFY_SETTLE_MS budget, always. AFTER adaptive polling (~60 ms) that
+ *    stops when the verdict is STABLE (same done+changed twice): a fast-
+ *    settling batch pays ~130 ms instead of 600, an inert screen still waits
+ *    the full budget before declaring "nothing changed", and a late-landing
+ *    change is still counted. Measured with the real tool from dist against a
+ *    scripted backend; the BEFORE number is the old path simulated inline.
  */
 
 import { EventEmitter } from 'node:events';
@@ -75,6 +83,7 @@ try {
 }
 
 const { buildCompareScript, compareFrames, compareFramesMany, FrameBaseline } = verify;
+const { createComputerTool } = await import('../dist/tools/computer.js');
 const { captureScript, WindowsScreen } = windows;
 const { isWithinVirtualBounds, toVirtualCoordinates } = geometry;
 
@@ -451,6 +460,130 @@ try {
 ocrErrHost.close();
 ocr.setOcrPsRunnerForTests(null);
 
+// --- 8) batch verification: adaptive settle ---------------------------------
+// BEFORE the batch paid the whole PA_VERIFY_SETTLE_MS as one fixed sleep and
+// compared once. AFTER it polls every ~60 ms and stops when the verdict is
+// STABLE (same done+changed twice in a row): a batch whose animations land in
+// 120-180 ms no longer pays the full budget, while "nothing changed" is still
+// declared only after the full budget and a late-landing change is still
+// counted. The old path is simulated inline for its wall-time number; the new
+// path runs the real tool from dist against a scripted backend.
+const BATCH_BUDGET = 600;
+const INERT_BUDGET = 300;
+const dormirMs = (ms) => new Promise((r) => setTimeout(r, ms));
+// El sleep interno de la herramienta es unref'd (correcto en el daemon, que
+// siempre tiene el loop ocupado); en un script suelto el loop se vaciaría y el
+// temporizador no dispararía nunca. Este intervalo solo sostiene el proceso.
+const keepAlive = setInterval(() => {}, 250);
+
+const batchFrames = {
+  inert: grayPng(WIDTH, HEIGHT, () => 30),
+  changed: grayPng(WIDTH, HEIGHT, (x, y) => (x >= 160 && x < 176 && y >= 90 && y < 99 ? 220 : 30)),
+};
+
+function scriptedBackend(frames, counter) {
+  let i = 0;
+  return {
+    screenshot: async () => {
+      i += 1;
+      counter.n = i;
+      const image = frames[Math.min(i - 1, frames.length - 1)];
+      return { image, mimeType: 'image/png', width: WIDTH, height: HEIGHT };
+    },
+    click: async () => {},
+    move: async () => {},
+    drag: async () => {},
+    type: async () => {},
+    key: async () => {},
+    screenSize: async () => ({ width: WIDTH, height: HEIGHT }),
+  };
+}
+
+// Mismo conjunto de campos que el makeConfig de test/computer-batch.test.ts: la
+// herramienta toca más config que la verificación (kill switch, retry, timeouts).
+const benchConfig = {
+  webMaxCostEur: 0,
+  voiceWake: { engine: 'whisper', owwModel: '', owwThreshold: 0.5 },
+  provider: 'test',
+  model: 'test',
+  baseUrl: 'http://localhost',
+  contextWindowTokens: 1_048_576,
+  maxOutputTokens: 32_000,
+  dailyBudgetEur: 0,
+  toolTimeoutMs: 10_000,
+  runTimeoutMs: 10_000,
+  idleTimeoutMs: 10_000,
+  screenshotMaxEdge: 1280,
+  screenshotQuality: 80,
+  verifyActions: true,
+  verifySettleMs: BATCH_BUDGET,
+  cron: [],
+  retry: { attempts: 1, baseDelayMs: 1, maxDelayMs: 1 },
+  maxToolCalls: 10,
+  downloadCookiesBrowser: '',
+  curlImpersonatePath: '',
+  browserChannel: 'chrome',
+};
+const allowAllGate = () => ({ verdict: 'allow', reason: '' });
+const loteDosTeclas = {
+  action: 'batch',
+  actions: [
+    { action: 'key', key: 'a' },
+    { action: 'key', key: 'b' },
+  ],
+};
+
+// BEFORE (old code, simulated): fixed sleep + ONE capture + one verifyBatch.
+const beforeCounter = { n: 0 };
+const beforeBackend = scriptedBackend([batchFrames.inert, batchFrames.changed], beforeCounter);
+const tBefore0 = performance.now();
+await dormirMs(BATCH_BUDGET);
+const beforeShotBench = await beforeBackend.screenshot();
+const afterShotBench = await beforeBackend.screenshot();
+await compareFramesMany(beforeShotBench.image, afterShotBench.image, []);
+const beforeBatchMs = performance.now() - tBefore0;
+const beforeBatchCaptures = beforeCounter.n;
+
+// AFTER (real tool): fast-settling change exits early on a stable verdict.
+const afterCounter = { n: 0 };
+const toolFast = createComputerTool(
+  benchConfig,
+  scriptedBackend([batchFrames.inert, batchFrames.changed], afterCounter),
+  allowAllGate,
+);
+const tAfter0 = performance.now();
+await toolFast.execute('b1', loteDosTeclas);
+const afterBatchMs = performance.now() - tAfter0;
+const afterBatchCaptures = afterCounter.n;
+
+// Inert screen: no early exit, "NO ha cambiado" only after the full budget.
+const inertCounter = { n: 0 };
+const toolInert = createComputerTool(
+  { ...benchConfig, verifySettleMs: INERT_BUDGET },
+  scriptedBackend([batchFrames.inert], inertCounter),
+  allowAllGate,
+);
+const tInert0 = performance.now();
+const inertResult = await toolInert.execute('b2', loteDosTeclas);
+const inertBatchMs = performance.now() - tInert0;
+const inertVerdict =
+  (inertResult.content[0]?.text ?? '').match(/VERIFICACION:[^\n]*/)?.[0] ?? 'sin linea';
+
+// Late-landing change: no stable signature until it lands, so it is counted.
+const lateCounter = { n: 0 };
+const toolLate = createComputerTool(
+  benchConfig,
+  scriptedBackend(
+    [batchFrames.inert, batchFrames.inert, batchFrames.inert, batchFrames.changed],
+    lateCounter,
+  ),
+  allowAllGate,
+);
+const lateResult = await toolLate.execute('b3', loteDosTeclas);
+const lateCounted = /tenido efecto/.test(lateResult.content[0]?.text ?? '');
+const lateCaptures = lateCounter.n;
+clearInterval(keepAlive);
+
 const rows = [
   {
     metric: 'compare invocations (5 ROIs, same frames)',
@@ -526,6 +659,26 @@ const rows = [
     metric: 'OCR read after an ERR, same host alive',
     before: 'host killed (exit 0)',
     after: String(ocrErrThenOk),
+  },
+  {
+    metric: `batch verify wall time, fast-settling change (ms, budget ${BATCH_BUDGET})`,
+    before: String(Math.round(beforeBatchMs)),
+    after: String(Math.round(afterBatchMs)),
+  },
+  {
+    metric: 'batch verify captures until verdict (fast change)',
+    before: String(beforeBatchCaptures),
+    after: String(afterBatchCaptures),
+  },
+  {
+    metric: `batch verify: inert screen still waits the full ${INERT_BUDGET} ms`,
+    before: 'yes (fixed sleep)',
+    after: `${Math.round(inertBatchMs)} ms, verdict="${inertVerdict}"`,
+  },
+  {
+    metric: 'batch verify: late-landing change still counted',
+    before: 'yes (single late capture)',
+    after: `${lateCounted} (${lateCaptures} captures)`,
   },
 ];
 
