@@ -30,7 +30,22 @@ import { horaMadrid, REPO, startQaDaemon } from './qa-harness.mjs';
 /** ¿Hay endpoint + modelo reales configurados? Entonces el guion no se usa. */
 const REAL = Boolean(process.env.E2E_MODEL_BASE_URL?.trim() && process.env.E2E_MODEL_ID?.trim());
 
-const esTexto = (t) => (r) => r.kind === 'text' && String(r.text ?? '').includes(t);
+export const esTexto = (t) => (r) => r.kind === 'text' && String(r.text ?? '').includes(t);
+// Para texto que escribe el MODELO: con modelo real la capitalización es libre
+// («Regar las plantas», «- Atún» en una lista con guiones), así que la
+// comparación va sin mayúsculas en ambos lados. Bug real medido en la N=5 con
+// DeepSeek: el recordatorio «apagar el horno» disparó pero el includes sensible
+// a mayúsculas no casó y el caso se contó como rojo. Los literales de fixture
+// (códigos, marcas, nombres de fichero) y las cadenas fijas del daemon siguen
+// con esTexto sensible a mayúsculas.
+export const esTextoInsensible = (t) => {
+  const buscado = t.toLowerCase();
+  return (r) =>
+    r.kind === 'text' &&
+    String(r.text ?? '')
+      .toLowerCase()
+      .includes(buscado);
+};
 const algunTexto = (r) => r.kind === 'text' && String(r.text ?? '').trim().length > 0;
 
 /** Mañana a las 9 en Madrid. */
@@ -148,7 +163,11 @@ export const cases = [
             throw new Error('el recordatorio no quedó guardado en agent.db');
           qa.say('rec', '¿qué recordatorios tengo?');
           // La respuesta tiene que contener el recordatorio REAL, no inventarlo.
-          await qa.waitOutbox(esTexto('regar las plantas'), T, 'la lista con el recordatorio real');
+          await qa.waitOutbox(
+            esTextoInsensible('regar las plantas'),
+            T,
+            'la lista con el recordatorio real',
+          );
         },
       );
     },
@@ -199,7 +218,7 @@ export const cases = [
             throw new Error('el recordatorio no quedó guardado en agent.db');
           // El disparo no usa el modelo: lo suelta el planificador del daemon.
           await qa.waitOutbox(
-            esTexto('⏰ Recordatorio: apagar el horno'),
+            esTextoInsensible('⏰ Recordatorio: apagar el horno'),
             360_000,
             'el disparo del recordatorio',
           );
@@ -827,8 +846,8 @@ export const cases = [
           qa.say('sis', 'añade atún y huevos a mi lista de la compra');
           await qa.waitOutbox(algunTexto, T, 'la confirmación de la lista');
           qa.say('sis', '¿qué tengo en la lista de la compra?');
-          await qa.waitOutbox(esTexto('atún'), T, 'el atún en la lista');
-          await qa.waitOutbox(esTexto('huevos'), T, 'los huevos en la lista');
+          await qa.waitOutbox(esTextoInsensible('atún'), T, 'el atún en la lista');
+          await qa.waitOutbox(esTextoInsensible('huevos'), T, 'los huevos en la lista');
         },
       );
     },
