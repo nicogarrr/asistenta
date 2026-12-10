@@ -45,5 +45,9 @@ describe('bench equipo de build', () => {
     // El diario acotado: ni un estado saturado ni el peor caso son una losa.
     expect(r.diario.estadoSaturadoBytes).toBeLessThan(1_000_000);
     expect(r.diario.peorCasoBytes).toBeLessThan(5_000_000);
+
+    // Escritura por build: un guardado por fase/paso, bytes acotados.
+    expect(r.diarioEscritura.saves).toBe(8); // explorer + planner + 6 pasos
+    expect(r.diarioEscritura.bytes).toBeLessThan(2_000_000);
   });
 });
