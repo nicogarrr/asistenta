@@ -387,6 +387,18 @@ export async function runEquipoBuild(
   const prompts = buildEquipoPrompts(objetivo, pistas, limits);
   const fallos: EquipoFallo[] = [];
 
+  // Objetivo vacío o de solo espacios: ni una llamada a subagente.
+  if (objetivo.trim() === '') {
+    return {
+      plan: [],
+      pasosSinImplementar: [],
+      propuestas: [],
+      fallos,
+      exploracion: '',
+      error: 'El objetivo llegó vacío; sin saber qué construir no hay build que hacer.',
+    };
+  }
+
   if (options.signal?.aborted) {
     return {
       plan: [],
