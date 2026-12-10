@@ -47,7 +47,8 @@ siempre, pasando por la puerta de permisos habitual.
   60 KB por archivo propuesto, 12 archivos, 6 pasos): un hijo verboso no
   infla el build.
 - Las pistas del usuario («usa vitest», «no toques cli.ts») llegan a las
-  tres fases —explorer, planner e implementer— recortadas como el objetivo:
+  cuatro fases —explorer, planner, implementer y revisión— recortadas como
+  el objetivo:
   ninguna fase trabaja sin ellas.
 - Cada fase consume presupuesto del run como una llamada suelta y pasa por la
   guarda de bucle; `/stop` corta el build al momento.
