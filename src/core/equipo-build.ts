@@ -580,6 +580,14 @@ export async function runEquipoBuild(
   // afectados con las notas; no se vuelve a revisar (bucle cerrado).
   let revision: EquipoRevision | undefined = previo?.revision;
   if (revision) reanudado.push('revision');
+  // Cortado entre el último paso y la revisión: sin esta confesión el
+  // resultado enseñaría propuestas sin revisar como si nada.
+  if (!revision && propuestas.length > 0 && limits.maxReparaciones > 0 && options.signal?.aborted) {
+    fallos.push({
+      fase: 'reviewer',
+      error: 'Build cancelado antes de la revisión cruzada; las propuestas quedan sin revisar.',
+    });
+  }
   if (
     !revision &&
     propuestas.length > 0 &&
