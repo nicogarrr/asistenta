@@ -20,6 +20,9 @@
  *
  * Librería pura; runner: npx vitest run test/equipo-bench.test.ts.
  */
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { performance } from 'node:perf_hooks';
 import {
   buildEquipoPrompts,
@@ -31,7 +34,7 @@ import {
   parsePropuestas,
   runEquipoBuild,
 } from '../src/core/equipo-build.js';
-import { EQUIPO_JOURNAL_KEEP } from '../src/core/equipo-journal.js';
+import { EQUIPO_JOURNAL_KEEP, EquipoJournal } from '../src/core/equipo-journal.js';
 import { createEquipoTool, equipoResultText } from '../src/tools/equipo.js';
 
 const L = EQUIPO_DEFAULT_LIMITS;
@@ -74,6 +77,8 @@ export interface EquipoBenchResult {
   metricas: { llamadas: number; promptCharsMin: number };
   /** Tamaño del diario en disco: un estado saturado y el peor caso (KEEP builds). */
   diario: { estadoSaturadoBytes: number; peorCasoBytes: number };
+  /** Escritura del diario por build de 6 pasos: n.º de guardados y bytes totales. */
+  diarioEscritura: { saves: number; bytes: number };
 }
 
 export async function medirEquipo(): Promise<EquipoBenchResult> {
@@ -189,6 +194,28 @@ export async function medirEquipo(): Promise<EquipoBenchResult> {
     revision: { limpia: false, notas: 'x'.repeat(L.maxContextoChars), reparados: [1, 2] },
   }).length;
 
+  // 8) Escritura del diario por build: guarda tras explorer, planner y cada
+  //    paso; cada guardado reescribe el fichero entero. Se mide con un diario
+  //    real en disco (tmpdir) contando los bytes de cada save.
+  const dirTmp = mkdtempSync(join(tmpdir(), 'equipo-bench-journal-'));
+  let bytesEscritos = 0;
+  let saves = 0;
+  try {
+    const journalReal = new EquipoJournal(join(dirTmp, 'equipo-builds.json'));
+    const journalCuenta = {
+      get: (k: string) => journalReal.get(k),
+      remove: (k: string) => journalReal.remove(k),
+      save: (s: Parameters<EquipoJournal['save']>[0]) => {
+        saves++;
+        bytesEscritos += JSON.stringify(s).length;
+        journalReal.save(s);
+      },
+    };
+    await runEquipoBuild('escritura-diario', undefined, runner, { journal: journalCuenta });
+  } finally {
+    rmSync(dirTmp, { recursive: true, force: true });
+  }
+
   return {
     prompts: {
       explorer: promptExplorer,
@@ -209,6 +236,7 @@ export async function medirEquipo(): Promise<EquipoBenchResult> {
       estadoSaturadoBytes: estadoSaturado,
       peorCasoBytes: estadoSaturado * EQUIPO_JOURNAL_KEEP,
     },
+    diarioEscritura: { saves, bytes: bytesEscritos },
   };
 }
 
@@ -233,5 +261,7 @@ export function tablaEquipo(r: EquipoBenchResult): string {
     `| métricas por fase registradas en un build de 6 pasos | ${r.metricas.llamadas} |`,
     `| diario: un estado saturado en disco | ${kb(r.diario.estadoSaturadoBytes)} |`,
     `| diario: peor caso (${EQUIPO_JOURNAL_KEEP} builds saturados) | ${kb(r.diario.peorCasoBytes)} |`,
+    `| diario: guardados por build de 6 pasos | ${r.diarioEscritura.saves} |`,
+    `| diario: bytes escritos por build de 6 pasos | ${kb(r.diarioEscritura.bytes)} |`,
   ].join('\n');
 }
