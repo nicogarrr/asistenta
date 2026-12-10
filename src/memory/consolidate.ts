@@ -516,6 +516,21 @@ export async function linkEntitiesInScopes(
   for (let i = 0; i < batch.length; i++) {
     const fact = batch[i];
     if (!fact) continue;
+    // Revalidación tras el await (auditoría R3): mientras el modelo extraía,
+    // el hecho pudo ser olvidado, sustituido, corregido o caducar. Enlazar
+    // desde el snapshot viejo RECREARÍA en el grafo lo que el usuario acaba
+    // de borrar. En el daemon monoproceso las lecturas/escrituras del store
+    // son síncronas, así que releer aquí cierra el intercalado: todo lo que
+    // sigue (upsert/link) es síncrono y nadie puede colarse en medio.
+    const vigente = store.get(fact.scope, fact.id);
+    if (
+      !vigente ||
+      vigente.text !== fact.text ||
+      vigente.supersededBy !== null ||
+      memoriaCaducada(vigente, localDay(Date.now()))
+    ) {
+      continue;
+    }
     for (const ent of extracted[i] ?? []) {
       const entityId = opts.graph.upsert(ent.kind, ent.name, nowMs);
       if (entityId == null) continue;

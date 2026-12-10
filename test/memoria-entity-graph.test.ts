@@ -428,6 +428,45 @@ describe('recall con grafo (memory action=recall)', () => {
     });
   });
 
+  it('una extracción pendiente NO resucita lo olvidado ni lo corregido durante el await', async () => {
+    const mem = new MemoryStore(join(dir, 'mem-carrera'));
+    const a = mem.remember('telegram:1', 'María se muda a Valencia');
+    const b = mem.remember('telegram:1', 'Pedro prefiere el tren');
+    mem.remember('telegram:1', 'El proyecto Faro entrega en mayo');
+    const g = graph();
+    mem.attachEntityGraph(g);
+
+    // Extractor que se queda pendiente hasta que el test lo suelta.
+    let resolver: ((v: Array<Array<{ kind: string; name: string }>>) => void) | null = null;
+    const pendiente = new Promise<Array<Array<{ kind: string; name: string }>>>((res) => {
+      resolver = res;
+    });
+    const linking = linkEntitiesInScopes(
+      mem,
+      ['telegram:1'],
+      { graph: g, extract: () => pendiente },
+      Date.now(),
+    );
+
+    // Durante el await: se olvida A y se corrige B in place (mismo id, texto nuevo).
+    expect(mem.forgetIn(['telegram:1'], a.id)).toBe(true);
+    mem.remember('telegram:1', 'Pedro prefiere el AVE', { id: b.id });
+
+    resolver?.([
+      [{ kind: 'persona', name: 'María' }],
+      [{ kind: 'persona', name: 'Pedro' }],
+      [{ kind: 'proyecto', name: 'Faro' }],
+    ]);
+    const linked = await linking;
+
+    // Solo el tercer hecho, intacto, se enlaza: ni lo olvidado ni el texto viejo resucitan.
+    expect(linked).toBe(1);
+    expect(g.stats()).toEqual({ entities: 1, links: 1 });
+    expect(g.findInText('María')).toEqual([]);
+    expect(g.findInText('Pedro')).toEqual([]);
+    expect(g.findInText('Faro')).toHaveLength(1);
+  });
+
   it('un grafo roto no rompe el recall: contesta como siempre', async () => {
     const mem = new MemoryStore(join(dir, 'mem'));
     mem.remember('telegram:1', 'María prefiere el tren');
