@@ -134,7 +134,23 @@ export function equipoResultText(result: EquipoBuildResult): string {
       out.push(`- ${f.fase}${f.paso !== undefined ? ` (paso ${f.paso})` : ''}: ${f.error}`);
     }
   }
+  if (result.metricas && result.metricas.length > 0) {
+    // Tiempos medidos, nunca estimados: cuánto tardó cada llamada al subagente.
+    const totalMs = result.metricas.reduce((a, m) => a + m.ms, 0);
+    out.push(
+      '',
+      `Tiempos medidos (total ${fmtDur(totalMs)}): ${result.metricas.map((m) => `${m.fase} ${fmtDur(m.ms)}`).join(' · ')}.`,
+    );
+  }
   return out.join('\n');
+}
+
+/** Duración corta para el texto: 340 ms, 12,3 s, 2,1 min. */
+function fmtDur(ms: number): string {
+  if (ms < 1000) return `${ms} ms`;
+  const s = ms / 1000;
+  if (s < 60) return `${s.toFixed(1).replace('.', ',')} s`;
+  return `${(s / 60).toFixed(1).replace('.', ',')} min`;
 }
 
 /**

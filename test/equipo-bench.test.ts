@@ -37,5 +37,9 @@ describe('bench equipo de build', () => {
     expect(r.reanudacion.completo).toBe(9); // explorer+planner+6 implementer+revisión
     expect(r.reanudacion.trasCaida).toBe(4); // 3 implementer + revisión
     expect(r.reanudacion.trasCaida).toBeLessThan(r.reanudacion.completo / 2);
+
+    // Cada llamada a subagente queda medida (tiempo real y tamaño del prompt).
+    expect(r.metricas.llamadas).toBe(9);
+    expect(r.metricas.promptCharsMin).toBeGreaterThan(0);
   });
 });
