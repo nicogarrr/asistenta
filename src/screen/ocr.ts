@@ -5,6 +5,14 @@ import { childEnv } from '../child-env.js';
 import { log } from '../log.js';
 import { sliceSafe } from '../text.js';
 import { withTimeout } from '../utils.js';
+import {
+  type PsHost,
+  PsHostLost,
+  PsHostUnavailable,
+  PsScriptError,
+  recordPsLatency,
+  sharedPsHost,
+} from './ps-host.js';
 
 const execFileAsync = promisify(execFile);
 
@@ -249,8 +257,14 @@ ${ENGINE_SELECTION}
 
 const PS_ARGS = ['-NoProfile', '-NonInteractive', '-Command'];
 
+/** Firma del ejecutor de scripts del OCR: mismo contrato que el `ps` de siempre. */
+export type OcrPsRunner = (
+  script: string,
+  timeoutMs: number,
+) => Promise<{ stdout: string; stderr: string }>;
+
 /**
- * Run a script and return stdout and stderr.
+ * El camino de siempre: un `powershell.exe` frio por llamada.
  *
  * A non-zero exit is not treated as a failure here: the scripts above report their own
  * problems on stdout as `PAOCR!ERR|...` and then `exit 0` precisely so that a Spanish
@@ -262,7 +276,7 @@ const PS_ARGS = ['-NoProfile', '-NonInteractive', '-Command'];
  * the rest of the repo does it: the path to 5.1 differs per install and it is on PATH
  * everywhere. The distinguishing detail is that it must be 5.1 — see the file header.
  */
-export async function ps(
+export async function spawnOcrPowerShell(
   script: string,
   timeoutMs: number,
 ): Promise<{ stdout: string; stderr: string }> {
@@ -271,6 +285,7 @@ export async function ps(
     env: childEnv(),
     maxBuffer: 16 * 1024 * 1024,
     timeout: timeoutMs,
+    windowsHide: true,
   }).then(
     (r) => ({ stdout: r.stdout, stderr: r.stderr }),
     // A non-zero exit is left to the caller: execFile's error carries the whole command
@@ -282,6 +297,91 @@ export async function ps(
     }),
   );
   return withTimeout(run, timeoutMs + 2_000, `powershell.exe no ha respondido en ${timeoutMs}ms`);
+}
+
+/**
+ * Ejecutor por defecto: el host persistente compartido (ps-host.ts) con vuelta
+ * automatica al proceso frio de siempre.
+ *
+ * Por que: cada OCR pagaba un `powershell.exe` nuevo (arranque del proceso +
+ * parseo del script, cientos de ms en un PC real) mientras verify y windows
+ * ya reutilizaban el host. Con el host, N lecturas de texto tras una accion
+ * cuestan CERO procesos nuevos: el mismo que ya comparo la captura.
+ *
+ * Reglas, las mismas que en windows.ts defaultRunner:
+ * - `PA_PS_HOST=0` lo apaga.
+ * - Tras 3 fallos del host (no arranca, muere, no contesta) se apaga hasta
+ *   reiniciar el proceso: un host malo no se reintenta para siempre.
+ * - Un error DEL SCRIPT (PsScriptError) vuelve como stderr, igual que un
+ *   proceso frio con salida no cero: `ocrImage`/`ocrAvailable` siguen viendo
+ *   el mismo contrato (ps nunca rechaza por un fallo del propio script).
+ * - Si el host muere con el script ya enviado (PsHostLost) no se reintenta
+ *   por el host; aqui el script es de SOLO LECTURA (OCR de una imagen), asi
+ *   que caer al proceso frio no puede repetir ningun efecto.
+ * - La latencia de cada llamada se anota (host vs spawn) para el log.
+ */
+export function defaultOcrRunner(
+  env: NodeJS.ProcessEnv = process.env,
+  host: PsHost | null = env.PA_PS_HOST === '0' ? null : sharedPsHost(),
+  spawnRun: OcrPsRunner = spawnOcrPowerShell,
+): OcrPsRunner {
+  let failures = 0;
+  const timed = async (
+    mode: 'host' | 'spawn',
+    run: () => Promise<{ stdout: string; stderr: string }>,
+  ) => {
+    const t0 = performance.now();
+    const result = await run();
+    recordPsLatency(mode, performance.now() - t0);
+    return result;
+  };
+  return async (script, timeoutMs) => {
+    if (host && failures < 3) {
+      try {
+        return await timed('host', () => host.run(script));
+      } catch (err) {
+        if (err instanceof PsScriptError) {
+          // Igual que un proceso frio con salida no cero: el texto del error
+          // es el stderr que explica el "sin marcador" de ocrImage.
+          return { stdout: '', stderr: err.errorText };
+        }
+        failures += 1;
+        log.warn('ocr powershell host failed', { failures, err: String(err) });
+        if (failures >= 3) host.close();
+        if (err instanceof PsHostLost) {
+          // Solo lectura: la caida al proceso frio no repite efectos.
+          return timed('spawn', () => spawnRun(script, timeoutMs));
+        }
+        if (!(err instanceof PsHostUnavailable)) throw err;
+        // PsHostUnavailable: el script nunca se envio; camino de siempre.
+      }
+    }
+    return timed('spawn', () => spawnRun(script, timeoutMs));
+  };
+}
+
+let activeOcrRunner: OcrPsRunner | undefined;
+
+/** Solo para pruebas y para el bench: cambia el ejecutor que usa `ps`. */
+export function setOcrPsRunnerForTests(runner: OcrPsRunner | null): void {
+  activeOcrRunner = runner ?? undefined;
+}
+
+/**
+ * Run a script and return stdout and stderr: el host persistente si esta vivo,
+ * el proceso frio de siempre si no. El timeout del llamador se mantiene con un
+ * limite exterior, asi una sonda de 20 s no espera los 30 s del host.
+ */
+export async function ps(
+  script: string,
+  timeoutMs: number,
+): Promise<{ stdout: string; stderr: string }> {
+  activeOcrRunner ??= defaultOcrRunner();
+  return withTimeout(
+    activeOcrRunner(script, timeoutMs),
+    timeoutMs + 2_000,
+    `powershell.exe no ha respondido en ${timeoutMs}ms`,
+  );
 }
 
 /** The single most useful line of a broken script, with newlines collapsed. */
