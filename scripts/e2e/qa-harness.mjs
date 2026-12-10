@@ -188,7 +188,10 @@ export async function startQaDaemon(opts = {}) {
 
   const bootListo = () => {
     try {
-      return readFileSync(daemonLogPath).subarray(logBase).toString('utf8').includes('daemon ready');
+      return readFileSync(daemonLogPath)
+        .subarray(logBase)
+        .toString('utf8')
+        .includes('daemon ready');
     } catch {
       return false;
     }
