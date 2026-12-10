@@ -20,6 +20,13 @@ describe('bench equipo de build', () => {
     expect(r.prompts.implementer).toBeLessThanOrEqual(
       EQUIPO_DEFAULT_LIMITS.maxContextoChars + EQUIPO_DEFAULT_LIMITS.maxObjetivoChars + plantilla,
     );
+    // Las pistas saturadas (1 MB) entran recortadas (maxObjetivoChars): el
+    // prompt del planner no crece sin límite aunque entren en las tres fases.
+    expect(r.prompts.plannerConPistas).toBeLessThanOrEqual(
+      EQUIPO_DEFAULT_LIMITS.maxContextoChars +
+        2 * EQUIPO_DEFAULT_LIMITS.maxObjetivoChars +
+        plantilla,
+    );
 
     // Suelos de rendimiento (muy por encima del hardware lento, son anti-regresión).
     expect(r.parser.planMs).toBeLessThan(50);
