@@ -218,6 +218,15 @@ export async function startQaDaemon(opts = {}) {
   const api = {
     workDir,
     stateDir,
+    /**
+     * Reescribe el guion del fakellm DESPUÉS del daemon-ready: fakellm lo relee en
+     * cada petición, así un guion con horas ("a las 12:03") se fija cuando el daemon
+     * ya corre y no antes del arranque (un arranque lento dejaba la hora por debajo
+     * del mínimo de reminder.create y la rutina no se creaba).
+     */
+    setScript(script) {
+      writeFileSync(scriptFile, JSON.stringify(script ?? []));
+    },
     /** Mete una línea en el buzón del canal QA. */
     say(caseName, text, extra = {}) {
       appendFileSync(inbox, `${JSON.stringify({ case: caseName, text, ...extra })}\n`);

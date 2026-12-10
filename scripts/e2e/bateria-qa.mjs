@@ -32,8 +32,14 @@ function manana9() {
 }
 
 /** Dentro de ~2-3 minutos en Madrid, redondeado al minuto (mínimo que admite la tool). */
+/**
+ * Una hora válida para reminder.create, calculada tras el daemon-ready:
+ * - mínimo del reminder: 120 s; se dan 180 s de margen;
+ * - redondeo hacia ARRIBA al minuto (la hora hablada es HH:MM: truncar podía
+ *   dejarla por debajo del mínimo si el arranque se comía un minuto).
+ */
 function enUnRato() {
-  return horaMadrid(new Date(Date.now() + 180_000));
+  return horaMadrid(new Date(Math.ceil((Date.now() + 180_000) / 60_000) * 60_000));
 }
 
 async function conDaemon(script, fn, opts = {}) {
@@ -116,36 +122,37 @@ export const cases = [
     flow: 'recordatorios',
     timeoutMs: 420_000,
     run: async () => {
-      const at = enUnRato();
-      await conDaemon(
-        [
+      // La hora y el guion se fijan DESPUÉS del ready: si se calculan antes del
+      // arranque, un boot lento deja el `at` por debajo del mínimo de 120 s y la
+      // rutina no se crea (caso visto: +2 min truncados).
+      await conDaemon([], async (qa) => {
+        const at = enUnRato();
+        qa.setScript([
           { tool: 'reminder', args: { action: 'create', text: 'apagar el horno', at } },
           { text: 'Hecho: te recuerdo apagar el horno.' },
-        ],
-        async (qa) => {
-          qa.say('rec', `recuérdame apagar el horno a las ${at.slice(11)}`);
-          await qa.waitOutbox(
-            esTexto('Hecho: te recuerdo apagar el horno'),
-            60_000,
-            'la confirmación del recordatorio',
-          );
-          if (!rutinaCon(qa, 'apagar el horno'))
-            throw new Error('el recordatorio no quedó guardado en agent.db');
-          // El disparo no usa el modelo: lo suelta el planificador de rutinas del daemon.
-          await qa.waitOutbox(
-            esTexto('⏰ Recordatorio: apagar el horno'),
-            300_000,
-            'el disparo del recordatorio',
-          );
-          // Un puntual entregado se borra solo: no puede volver a sonar el año que viene.
-          const t0 = Date.now();
-          while (rutinaCon(qa, 'apagar el horno')) {
-            if (Date.now() - t0 > 10_000)
-              throw new Error('el recordatorio puntual no se borró tras dispararse');
-            await new Promise((r) => setTimeout(r, 500));
-          }
-        },
-      );
+        ]);
+        qa.say('rec', `recuérdame apagar el horno a las ${at.slice(11)}`);
+        await qa.waitOutbox(
+          esTexto('Hecho: te recuerdo apagar el horno'),
+          60_000,
+          'la confirmación del recordatorio',
+        );
+        if (!rutinaCon(qa, 'apagar el horno'))
+          throw new Error('el recordatorio no quedó guardado en agent.db');
+        // El disparo no usa el modelo: lo suelta el planificador de rutinas del daemon.
+        await qa.waitOutbox(
+          esTexto('⏰ Recordatorio: apagar el horno'),
+          300_000,
+          'el disparo del recordatorio',
+        );
+        // Un puntual entregado se borra solo: no puede volver a sonar el año que viene.
+        const t0 = Date.now();
+        while (rutinaCon(qa, 'apagar el horno')) {
+          if (Date.now() - t0 > 10_000)
+            throw new Error('el recordatorio puntual no se borró tras dispararse');
+          await new Promise((r) => setTimeout(r, 500));
+        }
+      });
     },
   },
   {
@@ -153,16 +160,16 @@ export const cases = [
     flow: 'recordatorios',
     timeoutMs: 480_000,
     run: async () => {
-      const at = enUnRato();
-      const qa1 = await startQaDaemon({
-        script: [
-          { tool: 'reminder', args: { action: 'create', text: 'sacar la lavadora', at } },
-          { text: 'Hecho: te recuerdo sacar la lavadora.' },
-        ],
-      });
+      const qa1 = await startQaDaemon({ script: [] });
       const dir = qa1.workDir;
       let qa2 = null;
       try {
+        // Igual que arriba: hora y guion tras el ready, nunca antes del arranque.
+        const at = enUnRato();
+        qa1.setScript([
+          { tool: 'reminder', args: { action: 'create', text: 'sacar la lavadora', at } },
+          { text: 'Hecho: te recuerdo sacar la lavadora.' },
+        ]);
         qa1.say('rec', `recuérdame sacar la lavadora a las ${at.slice(11)}`);
         await qa1.waitOutbox(
           esTexto('Hecho: te recuerdo sacar la lavadora'),
