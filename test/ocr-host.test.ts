@@ -230,6 +230,23 @@ describe.skipIf(!isWindows)('ocr con host persistente (live, Windows)', () => {
       // Holgura para el jitter del GC de .NET; una fuga de stream+bitmap por
       // lectura sería un crecimiento claro y monótono.
       expect(h2 - h1).toBeLessThan(50);
+
+      // Camino ERR en vivo (auditoría): una lectura que falla (fichero no
+      // decodificable, el camino PAOCR!ERR|FAILED con return+finally) NO tumba
+      // el host: la siguiente lectura sale OK y en el MISMO proceso ($PID).
+      // NO_ENGINE no se puede forzar en una máquina con paquete de idioma; el
+      // camino FAILED comparte la mecánica de salida (return + finally).
+      const pid = async () => Number((await ps('$PID', 10_000)).stdout.trim());
+      const pidAntes = await pid();
+      const malo = join(dir, 'malo.txt');
+      writeFileSync(malo, 'esto no es una imagen');
+      const rErr = await ps(buildOcrScript(b64(malo)), 30_000);
+      expect(rErr.stdout).toContain('PAOCR!ERR|');
+      const ok2 = join(dir, 'ok2.png');
+      writeFileSync(ok2, bytes);
+      const rOk = await ps(buildOcrScript(b64(ok2)), 30_000);
+      expect(rOk.stdout).toContain('PAOCR!OK|');
+      expect(await pid()).toBe(pidAntes); // mismo PowerShell tras el ERR
       setOcrPsRunnerForTests(null);
     } finally {
       rmSync(dir, { recursive: true, force: true });
