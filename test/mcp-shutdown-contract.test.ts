@@ -21,8 +21,6 @@ describe('contrato: el apagado del daemon cierra los MCP stdio', () => {
     const cierre = src.indexOf('closeAllMcpClients();', drain);
     expect(cierre, 'el apagado no cierra los clientes MCP').toBeGreaterThan(drain);
     const store = src.indexOf('store.close();', cierre);
-    expect(store, 'no se encontró el cierre de las DBs tras el de los MCP').toBeGreaterThan(
-      cierre,
-    );
+    expect(store, 'no se encontró el cierre de las DBs tras el de los MCP').toBeGreaterThan(cierre);
   });
 });
