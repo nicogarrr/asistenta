@@ -97,7 +97,7 @@ function hechoEnMemoria(qa, texto) {
  * corta por bytes (el fichero ya cerrado) y no por líneas: split('\n').length
  * cuenta la línea vacía final y se saltaría el primer registro nuevo.
  */
-function recallDevolvioElHecho(qa, desdeByte, texto) {
+function recallDevolvioElHecho(qa, desdeByte, texto, consulta) {
   let crudo;
   try {
     crudo = readFileSync(join(qa.workDir, 'requests.jsonl'));
@@ -114,30 +114,28 @@ function recallDevolvioElHecho(qa, desdeByte, texto) {
       continue;
     }
     const mensajes = Array.isArray(req.messages) ? req.messages : [];
-    // IDs de las llamadas memory/recall de ESTA petición (normalmente una; el
-    // modelo podría encadenar varias).
+    // El modelo de prueba reinicia el contador al cambiar el guion y puede
+    // reutilizar IDs. Solo vale un resultado POSTERIOR a la llamada que lo creó;
+    // la respuesta de remember de un turno anterior no prueba recall.
     const idsRecall = new Set();
     for (const m of mensajes) {
-      const llamadas = Array.isArray(m?.tool_calls) ? m.tool_calls : [];
-      for (const tc of llamadas) {
-        const fn = tc?.function ?? {};
+      for (const tc of Array.isArray(m?.tool_calls) ? m.tool_calls : []) {
+        if (typeof tc.id !== 'string' || tc.id === '') continue;
+        idsRecall.delete(tc.id);
+        const fn = tc.function ?? {};
         if (fn.name !== 'memory') continue;
-        let args;
         try {
-          args = JSON.parse(String(fn.arguments ?? '{}'));
+          const args = JSON.parse(String(fn.arguments ?? '{}'));
+          if (args.action === 'recall' && (consulta === undefined || args.query === consulta)) {
+            idsRecall.add(tc.id);
+          }
         } catch {
-          continue;
-        }
-        if (args.action === 'recall' && typeof tc.id === 'string' && tc.id !== '') {
-          idsRecall.add(tc.id);
+          // Argumentos ilegibles: no pueden acreditar una llamada a recall.
         }
       }
-    }
-    if (idsRecall.size === 0) continue;
-    for (const m of mensajes) {
       if (
         m?.role === 'tool' &&
-        idsRecall.has(m.tool_call_id) &&
+        idsRecall.delete(m.tool_call_id) &&
         JSON.stringify(m.content ?? '').includes(texto)
       ) {
         return true;
@@ -145,6 +143,34 @@ function recallDevolvioElHecho(qa, desdeByte, texto) {
     }
   }
   return false;
+}
+
+/** Siembra solo el índice derivado en memoria de QA; nunca espera al tick nocturno. */
+async function enlazaHechoDePrueba(qa, nombre, hecho) {
+  const { DatabaseSync } = await import('node:sqlite');
+  const { tsImport } = await import('tsx/esm/api');
+  const { MemoryStore } = await tsImport('../../src/memory.ts', import.meta.url);
+  const { EntityGraphStore } = await tsImport('../../src/memory/entity-graph.ts', import.meta.url);
+  const store = new MemoryStore(join(qa.stateDir, 'memoria', 'notas'), { porTema: true });
+  const coincidencias = store.scopes().flatMap((scope) =>
+    store
+      .allIn([scope])
+      .filter((entrada) => entrada.text === hecho)
+      .map((entrada) => ({ scope, entrada })),
+  );
+  if (coincidencias.length !== 1) throw new Error('el hecho de QA no quedó guardado una sola vez');
+  const [{ scope, entrada }] = coincidencias;
+  const db = new DatabaseSync(join(qa.stateDir, 'memory.db'));
+  try {
+    db.exec('PRAGMA busy_timeout = 2000');
+    const grafo = new EntityGraphStore(db);
+    const ahora = Date.now();
+    const id = grafo.upsert('persona', nombre, ahora);
+    if (id == null) throw new Error('no se pudo crear la entidad de QA');
+    grafo.link(id, 'fact', `${scope}:${entrada.id}`, ahora);
+  } finally {
+    db.close();
+  }
 }
 
 export const cases = [
@@ -452,6 +478,49 @@ export const cases = [
         }
         throw new Error(`${err instanceof Error ? err.message : String(err)}\nartefactos: ${dir}`);
       }
+    },
+  },
+  {
+    id: 'recall-enlace-de-entidad',
+    flow: 'memoria-grafo',
+    timeoutMs: 90_000,
+    run: async () => {
+      const nombre = 'María Nacarina';
+      const hecho = 'Su hermana se muda a Valencia en marzo';
+      const consulta = 'María Nacarina'; // Ninguno de esos tokens está en el hecho.
+      const salida = 'Consulta de prueba terminada.';
+      // Sin embeddings ni extractor: el caso mide solo el enlace del grafo y la
+      // ida y vuelta QA → herramienta real → modelo falso. No mide indexación nocturna.
+      await conDaemon(
+        [
+          { tool: 'memory', args: { action: 'remember', text: hecho } },
+          { text: 'Hecho de prueba guardado.' },
+        ],
+        async (qa) => {
+          qa.say('grafo', 'Guarda un hecho para la prueba.');
+          await qa.waitOutbox(esTexto('Hecho de prueba guardado.'), 20_000, 'guardar el hecho');
+          await enlazaHechoDePrueba(qa, nombre, hecho);
+          const log = join(qa.workDir, 'requests.jsonl');
+          const desdeByte = readFileSync(log).length;
+          qa.setScript([
+            { tool: 'memory', args: { action: 'recall', query: consulta } },
+            { text: salida },
+          ]);
+          qa.say('grafo', consulta);
+          await qa.waitOutbox(esTexto(salida), 20_000, 'respuesta del turno de recall');
+          if (!recallDevolvioElHecho(qa, desdeByte, hecho, consulta)) {
+            throw new Error('el enlace del grafo no devolvió el hecho al modelo en memory/recall');
+          }
+        },
+        {
+          env: {
+            PA_SEMANTIC_RECALL: '0',
+            PA_MEMORY_CONSOLIDATE: '0',
+            PA_MEMORY_TEMAS: '1',
+            PA_OBSIDIAN_VAULT: '',
+          },
+        },
+      );
     },
   },
   {
