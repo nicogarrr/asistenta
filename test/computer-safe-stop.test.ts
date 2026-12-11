@@ -78,7 +78,9 @@ describe('computer · parada segura', () => {
       const ctrl = new AbortController();
       const { backend, calls } = backendWith();
       const screenshot = backend.screenshot.bind(backend);
+      let captures = 0;
       backend.screenshot = async (...args) => {
+        captures += 1;
         const frame = await screenshot(...args);
         if (punto === 'captura previa') ctrl.abort();
         return frame;
@@ -105,6 +107,9 @@ describe('computer · parada segura', () => {
         ctrl.signal,
       );
       expect(calls).toEqual([]);
+      // Si el permiso llega tras /stop no se inicia ninguna captura; si /stop
+      // llega durante la captura previa, termina esa captura y no empieza otra.
+      expect(captures).toBe(punto === 'gate' ? 0 : 1);
       const { results, verified } = r.details as { results: BatchItemResult[]; verified: unknown };
       expect(results).toHaveLength(2);
       expect(results.every((item) => !item.ok && item.error?.includes('cancelada'))).toBe(true);
