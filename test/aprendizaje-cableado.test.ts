@@ -61,14 +61,14 @@ describe('aprendizaje cableado: cada pieza tiene llamador en producción', () =>
     expect(CLI).toContain('nudgeTracker.observe(nudge.suggestion, localDay())');
     expect(CLI).toContain('nudgeTracker.markSaved(nudge.suggestion, localDay())');
     expect(CLI).toContain('nudgeTracker.reject(nudge.suggestion)');
-    expect(CLI).toContain('instincts.observe(pattern, category, instinctScope)');
+    expect(CLI).toContain('instincts.observe(pattern, category, instinctWriteScope)');
   });
 
   it('los instintos maduros llegan al agente en el contexto del turno', () => {
     // El hueco real: rules()/suggest() solo los leían los tests. La nota va
     // en el attachContext del turno, junto al resto del contexto.
-    expect(CLI).toContain('instincts.rules(instinctScope)');
-    expect(CLI).toContain('instincts.suggest(instinctScope)');
+    expect(CLI).toContain('instincts.rulesIn(instinctScopes)');
+    expect(CLI).toContain('instincts.suggestIn(instinctScopes)');
     expect(CLI).toContain('formatInstinctsNote(');
     expect(CLI).toContain('instinctsNote');
     const attachAt = CLI.indexOf('thread.agent.attachContext(');
@@ -174,5 +174,28 @@ describe('InstinctStore: observar bastante convierte el patrón en contexto', ()
     } finally {
       db.close();
     }
+  });
+});
+
+describe('memoria única del dueño: superficies e instintos gobernables', () => {
+  it('el contexto lee la unión de superficies y mide el recall automático', () => {
+    const contextNote = readFileSync(
+      new URL('../src/daemon/context-note.ts', import.meta.url),
+      'utf8',
+    );
+    expect(contextNote).toContain('ownerReadScopes(thread.key, memory.scopes(), opts.ownerId)');
+    expect(contextNote).toContain('opts.onMemoryContext({');
+    expect(CLI).toContain("source: 'context'");
+    expect(CLI).toContain('ownerId: vigilanteOwnerId');
+  });
+
+  it('reglas e instintos se gobiernan desde la unión de superficies', () => {
+    expect(CLI).toContain('ownerReadScopes(thread.key, memory.scopes(), vigilanteOwnerId)');
+    expect(CLI).toContain('ownerInstinctScopes(thread.key, instincts.scopes(), vigilanteOwnerId)');
+    expect(CLI).toContain("names: ['instintos']");
+    expect(CLI).toContain('instinctsCommand(');
+    expect(CLI).toContain(
+      'instincts.penalizeMatchingIn(instinctScopes, inbound.text, { amount: 2 })',
+    );
   });
 });
