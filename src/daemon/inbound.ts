@@ -6,6 +6,7 @@
 
 import type { Inbound } from '../channels/types.js';
 import { sliceSafe } from '../text.js';
+import type { UpdateJournal } from './update-journal.js';
 
 /** Telegram entrega al menos una vez: un update repetido dentro de esta ventana se ignora. */
 export const SEEN_MESSAGE_TTL_MS = 3_600_000;
@@ -249,6 +250,11 @@ export interface ReceivedAudioEntry {
 export interface BeginInboundDeps {
   /** Ids ya vistos (ver isDuplicateUpdate). */
   seen: Map<string, number>;
+  /**
+   * Journal persistente de updates (update-journal.ts): dedup que sobrevive
+   * a reinicios y caza lo que quedó a medias. Sin él, solo memoria.
+   */
+  journal?: UpdateJournal;
   log: InboundLog;
   /** Disparador 'mensaje' del chat (TriggerEngine.emit). */
   emitMessageTrigger: (scope: string, text: string) => Promise<unknown>;
@@ -268,7 +274,7 @@ export function beginInbound(
   inbound: Inbound,
   chatKey: string,
   deps: BeginInboundDeps,
-): { dedupKey: string } | null {
+): { dedupKey: string; interrupted?: boolean } | null {
   deps.log.info('message', {
     chatId: inbound.chatId,
     user: inbound.displayName,
@@ -283,6 +289,17 @@ export function beginInbound(
   if (isDuplicateUpdate(deps.seen, dedupKey)) {
     deps.log.info('duplicate update ignored', { messageId: inbound.messageId });
     return null;
+  }
+  // Journal en disco ANTES de procesar: si el daemon muere a mitad, al
+  // volver se sabe que este mensaje quedó a medias (no se pierde en
+  // silencio ni se repite a ciegas: `interrupted` lo decide el llamante).
+  if (deps.journal) {
+    const claim = deps.journal.claim(dedupKey, inbound.chatId, inbound.messageId);
+    if (claim === 'duplicado') {
+      deps.log.info('duplicate update ignored (journal)', { messageId: inbound.messageId });
+      return null;
+    }
+    if (claim === 'interrumpido') return { dedupKey, interrupted: true };
   }
 
   // Disparador 'mensaje': texto normal (nunca un comando) cruza los
