@@ -32,6 +32,8 @@ const NOMBRE: Record<Ficha['conector'], string> = {
   github: 'GitHub',
   gmail: 'Gmail',
   calendario: 'Calendario',
+  drive: 'Drive',
+  mensajeria: 'Mensajería',
 };
 const ESTADO: Record<Estado, string> = {
   no_conectada: 'no conectada',

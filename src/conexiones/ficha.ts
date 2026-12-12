@@ -14,8 +14,14 @@ import { type PersistenciaFichas, type PersistenciaUsos, usoValido } from './per
  * - ni el token ni nada derivado de él llega al registro de uso, a la ficha
  *   ni a los errores.
  */
-export type Conector = 'github' | 'gmail' | 'calendario';
-export const CONECTORES: readonly Conector[] = ['github', 'gmail', 'calendario'];
+export type Conector = 'github' | 'gmail' | 'calendario' | 'drive' | 'mensajeria';
+export const CONECTORES: readonly Conector[] = [
+  'github',
+  'gmail',
+  'calendario',
+  'drive',
+  'mensajeria',
+];
 
 export type Estado = 'no_conectada' | 'pendiente' | 'conectada' | 'caducada' | 'revocada';
 
