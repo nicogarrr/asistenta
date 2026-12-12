@@ -10,13 +10,13 @@ $ErrorActionPreference='Stop'
 function Get-AllStatus {
  param([string]$State)
  $identity=Get-TaskIdentity
- $tasks=@('personal-agent-daemon','browserd-sidecar') | ForEach-Object {
+ $tasks=@('personal-agent-daemon') | ForEach-Object {
   $t=Get-ScheduledTask -TaskName $_ -TaskPath $identity.Path -ErrorAction SilentlyContinue
   $info=if($t){Get-ScheduledTaskInfo -TaskName $_ -TaskPath $identity.Path -ErrorAction SilentlyContinue}else{$null}
   @{Name=$_;Installed=($null -ne $t);State=$(if($t){[string]$t.State}else{'missing'});LastResult=$(if($info){$info.LastTaskResult}else{$null})}
  }
  $now=[DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds();$beat=Read-HeartbeatTimestamp $State
- @{Tasks=@($tasks);HeartbeatAgeSeconds=$(if($null -ne $beat -and $beat -le $now){[math]::Floor(($now-$beat)/1000)}else{$null});Browserd=(Test-LocalService 'browserd');LocalLlm=(Test-LocalService 'opencode');TvListener=(Test-LocalService 'tv')}
+ @{Tasks=@($tasks);HeartbeatAgeSeconds=$(if($null -ne $beat -and $beat -le $now){[math]::Floor(($now-$beat)/1000)}else{$null});LocalLlm=(Test-LocalService 'opencode');TvListener=(Test-LocalService 'tv')}
 }
 function Ensure-AllTaskFolder {
  param([string]$Path)
@@ -32,15 +32,12 @@ function Set-AllTasks {
  $encoded=[Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($invoke))
  $powershell=Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
  $daemon=New-ScheduledTaskAction -Execute $powershell -Argument "-NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -EncodedCommand $encoded" -WorkingDirectory $Repo
- $py=Join-Path $Repo 'browserd\.venv\Scripts\python.exe'
- $vbs=Join-Path $Repo 'deploy\browserd\start-browserd-hidden.vbs';$bd=Join-Path $Repo 'browserd'
- $browser=New-ScheduledTaskAction -Execute (Join-Path $env:SystemRoot 'System32\wscript.exe') -Argument ('"'+$vbs+'" "'+$py+'" "'+$bd+'"') -WorkingDirectory $Repo
  $trigger=New-ScheduledTaskTrigger -AtLogOn -User $identity.User
  # Watchdog budget is the only restart loop for hangs. Process exits also capped by Task Scheduler.
  $settings=New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable -RestartCount 3 -RestartInterval (New-TimeSpan -Minutes 1) -ExecutionTimeLimit ([TimeSpan]::Zero) -MultipleInstances IgnoreNew
  $principal=New-ScheduledTaskPrincipal -UserId $identity.User -LogonType Interactive -RunLevel Limited
  Ensure-AllTaskFolder $identity.Path
- $plans=@(@{Name='browserd-sidecar';Action=$browser},@{Name='personal-agent-daemon';Action=$daemon})
+ $plans=@(@{Name='personal-agent-daemon';Action=$daemon})
  $previous=@{};$changed=@()
  try {
   foreach($plan in $plans){
@@ -61,6 +58,9 @@ function Set-AllTasks {
    Unregister-ScheduledTask -InputObject $_ -Confirm:$false -ErrorAction SilentlyContinue
   }
  }
+ # El sidecar browserd se retiro (sin consumidor): su tarea heredada se quita
+ # tambien de la carpeta propia. Un proceso ya vivo no se mata; muere al cerrar sesion.
+ if(Get-ScheduledTask -TaskName 'browserd-sidecar' -TaskPath $identity.Path -ErrorAction SilentlyContinue){Unregister-ScheduledTask -TaskName 'browserd-sidecar' -TaskPath $identity.Path -Confirm:$false}
 }
 if($LibraryOnly){return}
 try{
@@ -84,17 +84,17 @@ try{
    foreach($name in @('personal-agent-daemon','browserd-sidecar')){if(Get-ScheduledTask -TaskName $name -TaskPath $identity.Path -ErrorAction SilentlyContinue){Unregister-ScheduledTask -TaskName $name -TaskPath $identity.Path -Confirm:$false}}
   };exit 0
  }
- foreach($file in @('dist\cli.js','deploy\windows\run-stack.ps1','deploy\windows\run-hidden.ps1','deploy\browserd\start-browserd-hidden.vbs','browserd\.venv\Scripts\python.exe')){if(-not(Test-Path -LiteralPath (Join-Path $repo $file) -PathType Leaf)){throw "Falta requisito: $file"}}
+ foreach($file in @('dist\cli.js','deploy\windows\run-stack.ps1','deploy\windows\run-hidden.ps1')){if(-not(Test-Path -LiteralPath (Join-Path $repo $file) -PathType Leaf)){throw "Falta requisito: $file"}}
  $v=[string](& $node --version);if($LASTEXITCODE -ne 0 -or $v -notmatch '^v([0-9]+)\.' -or [int]$Matches[1] -lt 24){throw 'Se requiere Node24 o posterior.'}
  if($PSCmdlet.ShouldProcess('Tareas propias de Asistenta','Instalar/actualizar arranque completo; Docker opt-in')){
   Set-AllTasks $repo $node $StateDir (-not [bool]$DisableLocalLlm)
-  if($Start){foreach($name in @('browserd-sidecar','personal-agent-daemon')){$t=Get-ScheduledTask -TaskName $name -TaskPath $identity.Path;if($t.State -ne 'Running'){Start-ScheduledTask -TaskName $name -TaskPath $identity.Path}}}
+  if($Start){foreach($name in @('personal-agent-daemon')){$t=Get-ScheduledTask -TaskName $name -TaskPath $identity.Path;if($t.State -ne 'Running'){Start-ScheduledTask -TaskName $name -TaskPath $identity.Path}}}
  }
  Write-Output 'Instalación solicitada. No se reinicia una instancia ya activa. Consulta pa autostart status.'
  exit 0
 }catch{
  # Motivo corto y estable para pa autostart (sin rutas, configuracion ni secretos).
  $m=[string]$_.Exception.Message;$h=$_.Exception.HResult
- $motivo=if($m -like 'Falta requisito: dist\*'){'compilar'}elseif($m -like 'Falta requisito: browserd\*'){'navegador'}elseif($m -like 'Falta requisito:*'){'archivos'}elseif($m -like 'Se requiere Node24*'){'node'}elseif($m -like 'Parada limpia no confirmada*'){'parada'}elseif($_.Exception -is [UnauthorizedAccessException] -or $h -eq -2147024891){'permiso'}else{'otro'}
+ $motivo=if($m -like 'Falta requisito: dist\*'){'compilar'}elseif($m -like 'Falta requisito:*'){'archivos'}elseif($m -like 'Se requiere Node24*'){'node'}elseif($m -like 'Parada limpia no confirmada*'){'parada'}elseif($_.Exception -is [UnauthorizedAccessException] -or $h -eq -2147024891){'permiso'}else{'otro'}
  [Console]::Error.WriteLine('MOTIVO='+$motivo)
  [Console]::Error.WriteLine('No se completó autoarranque; revisa requisitos/permisos locales. No se imprimen configuración ni secretos.');exit 1}

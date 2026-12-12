@@ -23,7 +23,7 @@ export const nodeZipName = (v = NODE_VERSION) => `node-v${v}-win-x64.zip`;
 export const nodeZipUrl = (v = NODE_VERSION) => `https://nodejs.org/dist/v${v}/${nodeZipName(v)}`;
 
 /** Lo que va a %LOCALAPPDATA%\Asistenta\app. Nunca .env ni datos: esos son del usuario. */
-const APP_DIRS = ['dist', 'deploy', 'config', 'browserd', 'scripts', 'evolve'];
+const APP_DIRS = ['dist', 'deploy', 'config', 'scripts', 'evolve'];
 const APP_FILES = ['.env.example', 'package.json', 'package-lock.json', 'README.md'];
 export const APP_ITEMS = [
   ...APP_DIRS.map((path) => ({ path, dir: true })),

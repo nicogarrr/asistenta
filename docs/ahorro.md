@@ -72,7 +72,9 @@ el correo que Asistenta ya lee, sin servicios de pago.
   del diseño no existe como módulo). Solo un envío confirmado la marca como
   `propuesta`; si el envío falla, si hay silencio o si hay más de 3 nuevas,
   quedan pendientes (`ahorro_pendientes` en `ahorro_settings`) y se reintentan
-  en el próximo barrido. Una suscripción que el dueño descartó o marcó en uso
+  en el próximo barrido. El aviso del vigilante pasa por el árbitro global
+  (`src/arbitro-avisos.ts`): un digest solo de ahorro es prioridad baja y es
+  el primero en esperar si el día ya va cargado de avisos. Una suscripción que el dueño descartó o marcó en uso
   no se vuelve a proponer.
 - **Herramienta `ahorro`** (solo el DM del dueño): `listar` (por defecto,
   `ver=suscripciones` o `ver=reembolsos`), `descartar` / `en_uso` (seguimiento

@@ -100,6 +100,7 @@ import { buildAgenda, calendarDaysFor } from './agenda/unified.js';
 import { scanMail } from './ahorro/escaner.js';
 import { estimateDueAt, hasDateSignal } from './alerts/due.js';
 import { FollowupTracker, ownerDmFollowups, ownerDmKeyFor } from './alerts/followups.js';
+import { ArbitroAvisos } from './arbitro-avisos.js';
 import {
   altavozConfirmText,
   altavozVoiceReplyEnabled,
@@ -2325,6 +2326,15 @@ async function serveCommand(control?: ControlStartup): Promise<number> {
     );
   // Las horas en que el dueño dijo que no le escriban («no me escribas antes de las 9»).
   const ownerQuiet = (): QuietHours => ownerQuietHours(snapshot.load().split(ENTRY_SEPARATOR));
+  // Árbitro global de avisos: presupuesto, cooldown, silencio y dedup compartidos
+  // entre vigilante (con ahorro dentro), ojo, briefing, metas, latidos y watch.
+  // Cada carril conserva sus topes propios; este ve el total (src/arbitro-avisos.ts).
+  const arbitroAvisos = new ArbitroAvisos({
+    db: memoryDb,
+    pace: () => getPace(memoryDb),
+    quiet: ownerQuiet,
+    timeZone: () => localTimeZone(),
+  });
   // S5 (encendido; PA_SEMANTIC_RECALL=0 lo apaga): embeddings locales para recall híbrido.
   // El modelo se descarga en segundo plano al arrancar; hasta entonces el recall es léxico.
   const semanticRecall = semanticFromEnv(paths.models);
@@ -4548,7 +4558,20 @@ async function serveCommand(control?: ControlStartup): Promise<number> {
     db: goalsDb,
     resolveGoal: (id) => goalStore.read(id),
     // A goal's messages go to the chat (and thread) that owns the goal, and nowhere else.
-    send: createGoalNotifySend({ telegram, messageThread, log }),
+    // Árbitro global (alta): si el día va cargado, devuelve null y el motor de
+    // entrega reintenta en su reloj (24 h), sin perder el aviso de la meta.
+    send: async (goal, text) => {
+      const decision = arbitroAvisos.intentar({
+        carril: 'metas',
+        prioridad: 'alta',
+        clave: `meta:${goal.id}:${text}`,
+      });
+      if (!decision.permitido) return null;
+      const sentId = await createGoalNotifySend({ telegram, messageThread, log })(goal, text);
+      if (sentId) decision.reserva.confirmar();
+      else decision.reserva.liberar();
+      return sentId;
+    },
   });
   // The goal delivery engine: pending notifications (a decision Nico never
   // saw, a closing note) retry on their own clock, independent of any goal's
@@ -4645,7 +4668,12 @@ async function serveCommand(control?: ControlStartup): Promise<number> {
           lastRunAt: null,
         },
       }),
-    send: (chatId, text) => sendToChat(chatId, text),
+    // Pedido por el dueño: el árbitro no lo bloquea (perdería el cambio), pero
+    // cuenta para el presupuesto global de los demás carriles.
+    send: (chatId, text) => {
+      arbitroAvisos.registrar({ carril: 'latido', prioridad: 'alta' });
+      return sendToChat(chatId, text);
+    },
     onWake: (outcome) => recordWake('latido', outcome),
     isBusy: (scope) => [...threads.values()].some((t) => t.key === scope && t.active),
     file: join(paths.state, 'latidos.json'),
@@ -4845,6 +4873,8 @@ async function serveCommand(control?: ControlStartup): Promise<number> {
       return route?.kind === 'utility' ? route.dailyMax : null;
     },
     pace: () => currentLimits(memoryDb),
+    arbitro: (clave) =>
+      arbitroAvisos.intentar({ carril: 'ojo', prioridad: 'normal', clave: `ojo:${clave}` }),
     send: async (text) => {
       const chatId = resolveOwnerDmChatId(
         [...threads.values()].map((t) => t.chatKey),
@@ -5183,6 +5213,16 @@ async function serveCommand(control?: ControlStartup): Promise<number> {
       // fuente y marca con el tick de 6 h, y el mismo interruptor (PA_AHORRO_ESCANEO).
       ahorroMail: ahorroFuenteCorreo,
       ahorroEnabled: () => envSwitchOn('PA_AHORRO_ESCANEO'),
+      // Árbitro global: el digest (ahorro incluido) comparte presupuesto,
+      // cooldown y dedup con ojo/briefing/metas. El silencio ya lo aplicó el
+      // vigilante; si el árbitro aplaza, todo queda pendiente al próximo barrido.
+      arbitro: ({ prioridad, clave }) =>
+        arbitroAvisos.intentar({
+          carril: 'vigilante',
+          prioridad,
+          clave,
+          respetarSilencio: false,
+        }),
       send: (text) => {
         // Destinatario fijo: el DM del owner verificado arriba. Un grupo — aunque
         // hable un usuario permitido — NO es destino: la agenda es privada. Sin DM
@@ -6887,7 +6927,17 @@ async function serveCommand(control?: ControlStartup): Promise<number> {
         result: 'ok',
       });
     }
-    if (notice) {
+    // Árbitro global: el cambio ya se detectó y no hay cola de pendientes, así
+    // que no se bloquea; cuenta para el presupuesto y el dedup evita repetir
+    // el mismo aviso si el chequeo se re-dispara.
+    if (
+      notice &&
+      arbitroAvisos.registrar({
+        carril: 'watch',
+        prioridad: 'normal',
+        clave: `watch:${w.id}:${notice.text}`,
+      })
+    ) {
       await telegram
         .send({
           channel: 'telegram',
@@ -6987,16 +7037,32 @@ async function serveCommand(control?: ControlStartup): Promise<number> {
     owner: briefingOwner,
     // [F2 presupuesto-freno] Una sola llamada: la línea de lo aplazado ayer.
     budgetBrakeLine: (now) => brakeStore.morningLine(localDay(now)),
-    send: (chatId, text, buttons) =>
-      telegram
-        .send({
+    // Árbitro global (alta, con reserva de presupuesto): si el día ya va muy
+    // cargado devuelve false y el temporizador reintenta al minuto sin marcar
+    // enviado. La clave por día impide un segundo briefing aunque se pierda
+    // la marca de enviado. El resumen bajo demanda no pasa por aquí.
+    send: async (chatId, text, buttons) => {
+      const decision = arbitroAvisos.intentar({
+        carril: 'briefing',
+        prioridad: 'alta',
+        clave: `briefing:${localDay()}`,
+      });
+      if (!decision.permitido) return false;
+      try {
+        await telegram.send({
           channel: 'telegram',
           account: telegram.account,
           chatId,
           text,
           ...(buttons?.length ? { buttons } : {}),
-        })
-        .then(() => true),
+        });
+        decision.reserva.confirmar();
+        return true;
+      } catch (err) {
+        decision.reserva.liberar();
+        throw err;
+      }
+    },
     festivo: createProximoFestivo(),
     agenda: async () => {
       const agenda = await buildAgenda({

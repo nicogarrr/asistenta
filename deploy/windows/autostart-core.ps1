@@ -5,12 +5,11 @@ function Get-TaskIdentity {
     return @{User=$user;Path="\$user\"}
 }
 function Test-LocalService {
-    param([ValidateSet('browserd','opencode','tv')][string]$Service)
-    $url = switch($Service){'browserd'{'http://127.0.0.1:7701/health'}'opencode'{'http://127.0.0.1:4096/global/health'}'tv'{'http://127.0.0.1:8765/tv/button-health'}}
+    param([ValidateSet('opencode','tv')][string]$Service)
+    $url = switch($Service){'opencode'{'http://127.0.0.1:4096/global/health'}'tv'{'http://127.0.0.1:8765/tv/button-health'}}
     try {
         $r=Invoke-RestMethod -Uri $url -TimeoutSec 2
         switch($Service){
-            'browserd'{return ($r.service -eq 'browserd' -and $r.version -and $r.capabilities -contains 'read')}
             'opencode'{return ($r.healthy -eq $true -and [bool]$r.version)}
             'tv'{return ($r.ok -eq $true)}
         }

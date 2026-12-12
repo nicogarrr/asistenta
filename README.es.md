@@ -63,7 +63,7 @@
 - **Recordatorios naturales.** «Cada dos semanas», «de lunes a viernes»… y llegan con botones para posponer.
 - **Los secretos no llegan al modelo.** Las claves viven en un almacén local en tu PC.
 - **Se actualiza sola, sin riesgo.** Si una actualización se queda a medias, vuelve sola a la versión anterior.
-- **Vigila tu dinero, solo lectura.** El carril de ahorro (`src/ahorro/*`) detecta suscripciones y reembolsos en el correo que ya lee, pero sus piezas aún no están conectadas al daemon: hoy no se escanea ni se propone nada. Ver [Ahorro](#ahorro).
+- **Vigila tu dinero, solo lectura.** El carril de ahorro (`src/ahorro/*`) detecta suscripciones y reembolsos en el correo que ya lee, cableado al daemon tras `PA_AHORRO_ESCANEO=1`: escanea cada 6 h y las suscripciones nuevas se proponen dentro del aviso del vigilante, sin cancelar nunca nada automáticamente. Ver [Ahorro](#ahorro).
 - **Se conecta con GerarAI.** Vincula tu chat privado con `/link` y las alertas de GerarAI llegan a Asistenta. Ver [Conexiones](#conexiones-calendario-github-y-gerarai).
 
 ## Índice
@@ -184,7 +184,7 @@ La memoria vive en ficheros normales en tu PC (`%USERPROFILE%\.local\share\perso
 El carril de ahorro detecta suscripciones y reembolsos en el correo que Asistenta ya lee. Diseño y reglas: [docs/ahorro.md](docs/ahorro.md).
 
 - **Cinco módulos, todos de solo lectura:** `src/ahorro/detector.ts` (detección pura de señales), `escaner.ts` (escaneo periódico del correo), `extracto.ts`, `propuesta.ts` (propuestas con importe, motivo y condiciones) y `registro.ts` (registro local en SQLite). Coste 0 €: solo lee el correo, sin servicios de pago.
-- **Aún no está conectado al daemon.** Las piezas están hechas y testeadas pero sin cablear, así que hoy no se escanea nada ni se propone nada. No esperes mensajes de ahorro hasta que el carril se conecte.
+- **Conectado al daemon tras `PA_AHORRO_ESCANEO=1`.** Tick propio cada 6 h y barrido del vigilante cada 30 min comparten fuente y marca; las propuestas salen en el aviso del vigilante (prioridad baja en el árbitro global de avisos) y nunca se cancela nada sin tu OK.
 - **Nunca cancela por su cuenta.** Una propuesta enseña siempre importe, periodo, próximo cargo (marcado «estimado» cuando se infiere), coste anual y motivo; cancelar o reclamar un reembolso exige siempre tu OK explícito para ese caso concreto.
 
 ## Conexiones (calendario, GitHub y GerarAI)
@@ -295,7 +295,7 @@ Todas las opciones, comentadas, están en [`.env.example`](.env.example). Más d
 - Los servicios externos tienen sus propios términos, cuotas y políticas de datos. Revisa el plan antes de activar una clave o una integración.
 - Puerta de exfiltración: en cuanto un turno lee algo privado (archivos, memoria, correo, documentos, pantalla, terminal…), una petición de `fetch`, `download` o del navegador con datos (query, ruta larga, usuario en la URL o subdominio largo) a un dominio que el turno aún no ha visitado pide aprobación enseñando la URL completa. Antes de leer nada privado, navegar sigue siendo libre. `PA_TAINT_GATE=0` la apaga.
 - El navegador comprueba la dirección real de cada conexión: una página con nombre público que termina en tu propio PC o red doméstica se rechaza y no devuelve nada. No cubre tu propio Chrome con sesión iniciada manejado por CDP.
-- El trabajo de ahorro (suscripciones y reembolsos desde tu correo) está hecho en piezas de solo lectura que **aún no están conectadas al daemon**: hoy no se escanea ni se propone nada. Ver [docs/ahorro.md](docs/ahorro.md).
+- El trabajo de ahorro (suscripciones y reembolsos desde tu correo) es de solo lectura y está apagado salvo `PA_AHORRO_ESCANEO=1`; nunca cancela nada. Ver [docs/ahorro.md](docs/ahorro.md).
 - El código de delegación no se presenta aquí como un sistema multiagente operativo: su existencia no prueba conexión al daemon.
 - Servidor señuelo: apagado salvo `PA_SENUELO=1`, solo loopback, respuestas deterministas con tope de bytes. Documentado en `.env.example` (pull request abierta [#2527](https://github.com/nicogarrr/asistenta/pull/2527)).
 
@@ -317,7 +317,7 @@ Todas las opciones, comentadas, están en [`.env.example`](.env.example). Más d
 
 **La CI sale en rojo en cada pull request, ¿mi cambio está roto?** No necesariamente. Desde el 6 dic 2026 todos los trabajos de CI fallan en 1–4 segundos sin ejecutar ningún paso (issue [#2478](https://github.com/nicogarrr/asistenta/issues/2478)). Es un fallo de infraestructura, no un veredicto sobre el cambio. No fusiones solo por una insignia en rojo, pero tampoco reescribas un cambio solo porque su CI se puso en rojo en segundos.
 
-**¿El carril de ahorro ya funciona?** No. Los cinco módulos de `src/ahorro/*` existen y están testeados, pero no están cableados al daemon, así que no se escanea ni se propone nada. Ver [Ahorro](#ahorro).
+**¿El carril de ahorro ya funciona?** Sí, tras `PA_AHORRO_ESCANEO=1`: escaneo cada 6 h y barrido del vigilante proponen las suscripciones nuevas en el aviso del vigilante. Nunca cancela nada. Ver [Ahorro](#ahorro).
 
 **¿Asistenta lee mi cartera o mis tesis de GerarAI?** Todavía no. `/link` solo demuestra que tu chat privado es tuyo, y las alertas llegan como datos verificados. No hay cliente de lectura de GerarAI. Ver [Conexiones](#conexiones-calendario-github-y-gerarai).
 
@@ -326,7 +326,7 @@ Todas las opciones, comentadas, están en [`.env.example`](.env.example). Más d
 ## Quitar Asistenta del PC
 
 1. Apágala: cierra la ventana de `levantar.bat` o escribe `node dist\cli.js stop`.
-2. Si pusiste el arranque con Windows, quítalo antes de borrar nada: `node dist\cli.js autostart uninstall`. Si borras la carpeta primero, Windows sigue intentando arrancarla cada pocos minutos; entonces abre el Programador de tareas y borra `personal-agent-daemon`, `browserd-sidecar` y `Asistenta-vigilante`.
+2. Si pusiste el arranque con Windows, quítalo antes de borrar nada: `node dist\cli.js autostart uninstall`. Si borras la carpeta primero, Windows sigue intentando arrancarla cada pocos minutos; entonces abre el Programador de tareas y borra `personal-agent-daemon` y `Asistenta-vigilante` (y `browserd-sidecar` si una instalación vieja la dejó).
 3. Borra la carpeta de Asistenta.
 4. Tus datos (memoria, conversaciones y la caja fuerte de claves) están aparte, en `%USERPROFILE%\.local\share\personal-agent` (o en `PA_STATE_DIR` si lo cambiaste). Bórrala solo si no vas a volver.
 5. Si no vas a volver, anula el token del bot en @BotFather (`/revoke`) y la clave del modelo en la web de tu proveedor.
@@ -360,7 +360,7 @@ En los comandos siguientes se usa `node dist/cli.js` para no depender de un `pa`
 npx playwright install chromium
 ```
 
-Con `PA_DESKTOP=off`, `doctor` omite los chequeos de escritorio Windows (pantalla, cámara, micrófono, ventanas). Instala también las dependencias de sistema que Playwright indique para tu plataforma. No hace falta instalar browserd, Docker ni funciones de TV para el chat básico.
+Con `PA_DESKTOP=off`, `doctor` omite los chequeos de escritorio Windows (pantalla, cámara, micrófono, ventanas). Instala también las dependencias de sistema que Playwright indique para tu plataforma. No hace falta instalar Docker ni funciones de TV para el chat básico.
 
 ## Configuración sin secretos
 
@@ -493,7 +493,7 @@ La suite tiene más de 1.200 archivos de test; el runner ejecuta una fase genera
 - [`ROADMAP.md`](ROADMAP.md): contexto de trabajo y deudas. Aviso: es de 11-oct-2026 y contradice el código actual en varios puntos — sigue poniendo REA como descartado (REA viene encendido por defecto, ver [docs/rea.md](docs/rea.md)) y la búsqueda semántica (S5) como fase futura (ya salió, ver [docs/brecha2-memoria-aprendizaje.md](docs/brecha2-memoria-aprendizaje.md)). Trátalo como una nota de trabajo con fecha, no como el estado de `main`.
 - [`docs/memoria.md`](docs/memoria.md): cómo es la memoria, temas, privacidad y el editar/olvidar del panel.
 - [`docs/brecha2-memoria-aprendizaje.md`](docs/brecha2-memoria-aprendizaje.md): recall semántico, bucle de lecciones y modelo de usuario.
-- [`docs/ahorro.md`](docs/ahorro.md): diseño del carril de ahorro, reglas y qué falta por cablear.
+- [`docs/ahorro.md`](docs/ahorro.md): diseño del carril de ahorro y reglas.
 - [`docs/alerts-inbox.md`](docs/alerts-inbox.md): inbox de alertas de GerarAI y la prueba de `/link`.
 - [`docs/evolve-bateria.md`](docs/evolve-bateria.md): la batería de 74 casos del evolve semanal.
 - [`docs/voz-piper.md`](docs/voz-piper.md): voz local neuronal (sherpa-onnx) que se descarga sola, con SAPI/Piper de respaldo.
@@ -516,12 +516,11 @@ src/tools/         Herramientas disponibles para el agente
 src/goals/         Persistencia, ejecución y avisos de objetivos
 src/webui/         Panel local y API autenticada
 src/               Memoria, permisos, proveedores y servicios
-src/ahorro/        Carril de ahorro (piezas de solo lectura, sin cablear al daemon todavía)
+src/ahorro/        Carril de ahorro (solo lectura, cableado tras PA_AHORRO_ESCANEO=1)
 src/memory/        Memoria, recall híbrido, lecciones, consolidación
 src/skills/        Tienda de skills, bucle de lecciones, refine en uso
 src/evolve/        Ciclo de evolución semanal y batería
 src/alerts/        Recordatorios, enlace con GerarAI e inbox de alertas
-browserd/          Servicio de navegador opcional
 deploy/            Instrucciones por plataforma
 test/, qa/         Tests y escenarios de comprobación
 docs/              Guías técnicas y límites de QA
@@ -537,12 +536,11 @@ No es necesario arrancar todos los componentes para usar el chat básico. Consul
 - **Panel:** la interfaz web local (chat, aprobaciones, memoria, estado, auditoría), protegida por token y ligada a loopback.
 - **Aprobaciones:** decisiones que el agente te pregunta antes de actuar. Nada delicado se ejecuta sin tu confirmación.
 - **Objetivos:** planes de varios días que el agente propone y solo ejecuta tras tu aprobación, paso a paso.
-- **browserd:** servicio de navegador opcional que usan las herramientas web.
 - **Vigilante («Asistenta-vigilante»):** tarea de Windows que vuelve a arrancar el daemon si se cae.
 - **Memoria:** hechos del perfil, notas por tema y diario de episodios, guardados como ficheros que puedes editar. Ver [docs/memoria.md](docs/memoria.md).
 - **Skill:** un cómo-se-hace guardado (`SKILL.md`) que el agente carga bajo demanda; las lecciones son skills de categoría `lecciones`.
 - **Evolve:** el ciclo semanal de automejora que solo promueve un candidato con un receipt de verificación.
-- **Carril de ahorro:** los módulos `src/ahorro/*` que detectan suscripciones y reembolsos en el correo (solo lectura, sin cablear).
+- **Carril de ahorro:** los módulos `src/ahorro/*` que detectan suscripciones y reembolsos en el correo (solo lectura, apagado salvo `PA_AHORRO_ESCANEO=1`).
 
 ## Contribuir
 
