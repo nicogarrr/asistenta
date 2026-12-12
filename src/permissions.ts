@@ -4006,6 +4006,9 @@ export function externalReadSource(call: ToolCall): string | null {
     // resumen: inyectado o no, llega igual que si el padre hubiera leído la página.
     // Un planner, o un explorer solo con ficheros locales, no lee nada de fuera.
     case 'delegate': {
+      // Listar/enviar/cerrar solo tocan el registro local: no traen texto de fuera.
+      const accion = argString(call.args, 'accion');
+      if (accion === 'listar' || accion === 'enviar' || accion === 'cerrar') return null;
       const role = argString(call.args, 'role') || 'explorer';
       if (role !== 'explorer') return null;
       const tools = call.args.tools;
