@@ -1,10 +1,6 @@
 import { cpSync, existsSync, mkdirSync, readdirSync, renameSync, rmSync, statSync } from 'node:fs';
 import { join } from 'node:path';
-import {
-  BACKUP_PASSPHRASE_KEY,
-  decryptBackupDir,
-  isEncryptedBackupDir,
-} from './backup-crypto.js';
+import { BACKUP_PASSPHRASE_KEY, decryptBackupDir, isEncryptedBackupDir } from './backup-crypto.js';
 import { stateEntry } from './state-files.js';
 
 /**
