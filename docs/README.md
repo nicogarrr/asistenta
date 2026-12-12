@@ -103,6 +103,7 @@ Ver [«Solapes conocidos»](#solapes-conocidos) más abajo.
 - [MCP por HTTP (Streamable HTTP)](mcp-http.md)
 - [MCP de empleo tech en España](mcp-empleo.md)
 - [Conectar tu Google Calendar](google.md)
+- [Conectores OAuth de solo lectura (Gmail, Calendar, Drive) y mensajería](conectores-oauth.md)
 - [Integraciones: lo que tienes que hacer tú (Windows)](SETUP-INTEGRACIONES.md)
 - [Webhook local (`PA_WEBHOOK_PORT`)](webhook.md)
 - [Sandbox opcional para la herramienta shell (F12)](shell-sandbox.md)

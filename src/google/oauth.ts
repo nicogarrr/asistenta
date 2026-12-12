@@ -37,12 +37,15 @@ export const DEFAULT_SCOPES: string[] = [
 ];
 
 /** Permiso de Google que pide cada función, para decir cuál falta. */
-export type GooglePermiso = 'calendar' | 'calendarWrite' | 'contacts' | 'drive';
+export type GooglePermiso = 'calendar' | 'calendarWrite' | 'contacts' | 'drive' | 'gmail';
 export const PERMISO_TEXTO: Record<GooglePermiso, string> = {
   calendar: 'leer tu Google Calendar',
   calendarWrite: 'apuntar, mover y borrar eventos en tu Google Calendar',
   contacts: 'buscar en tus contactos de Google',
   drive: 'buscar y leer tus archivos de Google Drive',
+  // Solo lo usa el marco de conectores tras PA_CONECTORES_OAUTH=1 (src/conectores/):
+  // NO entra en DEFAULT_SCOPES, así que conectar Google como hasta ahora no pide Gmail.
+  gmail: 'leer tu Gmail (solo lectura, por API)',
 };
 
 /** ¿Los permisos concedidos cubren esta función? */
@@ -50,11 +53,16 @@ export function tienePermiso(granted: readonly string[], p: GooglePermiso): bool
   // Escribir eventos también deja leerlos.
   if (p === 'calendar' && GOOGLE_SCOPES.calendarWrite.every((s) => granted.includes(s)))
     return true;
-  return GOOGLE_SCOPES[p].every((s) => granted.includes(s));
+  const scopes = p === 'gmail' ? GOOGLE_SCOPES.gmailRead : GOOGLE_SCOPES[p];
+  return scopes.every((s) => granted.includes(s));
 }
 
 /** Frase para cuando falta un permiso: el siguiente paso, sin jerga. */
 export function faltaPermiso(p: GooglePermiso): string {
+  if (p === 'gmail') {
+    // Consentimiento incremental del marco de conectores: solo la casilla de Gmail.
+    return 'Para leer tu Gmail (solo lectura, por API) necesito tu permiso de Google (una vez). En el PC, con PA_CONECTORES_OAUTH=1: pa conexiones oauth conectar gmail, y acepta solo la casilla de Gmail. Pasos en docs/conectores-oauth.md.';
+  }
   return `Para ${PERMISO_TEXTO[p]} necesito que vuelvas a darle permiso a Google (una vez). Escribe /google conectar estando en el PC y acepta todas las casillas.`;
 }
 

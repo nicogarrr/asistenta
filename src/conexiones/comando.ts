@@ -4,6 +4,16 @@
  * Sin terminal y sin --si no hay forma de confirmar, así que se cancela sin guardar nada.
  */
 
+import { buscarGmailOAuth, textoCorreosOAuth } from '../conectores/gmail-oauth.js';
+import {
+  type ConectorId,
+  conectoresEncendidos,
+  descriptor,
+  exigirEncendidos,
+  scopesConsentimiento,
+  textoEstadoConectores,
+} from '../conectores/marco.js';
+import type { GoogleVault } from '../google/oauth.js';
 import { conectarGithub, conectarGmail } from './conectar.js';
 import { ConexionDenegada, type RegistroConexiones } from './ficha.js';
 import { vistaConexiones, vistaHistorial } from './panel.js';
@@ -13,6 +23,9 @@ export const USO_CONEXIONES =
   '     pa conexiones historial                     los últimos usos de tus cuentas\n' +
   '     pa conexiones conectar github dueño/repo…   conectar GitHub (solo lectura, solo esos repos)\n' +
   '     pa conexiones conectar gmail tu@gmail.com   conectar Gmail (solo lectura, solo bajo petición; contraseña de aplicación)\n' +
+  '     pa conexiones oauth                         estado de los conectores OAuth readonly (tras PA_CONECTORES_OAUTH=1, apagado por defecto)\n' +
+  '     pa conexiones oauth conectar gmail|calendario|drive   consentimiento incremental de ese conector, solo su scope readonly\n' +
+  '     pa conexiones oauth gmail [texto]           buscar en Gmail por API (remitente/asunto/extracto; nunca el cuerpo)\n' +
   '     El token se pide sin que se vea (o por pipe: echo $TOKEN | pa conexiones conectar github dueño/repo --si).\n' +
   '     No lo pegues en el chat ni lo pongas como argumento.';
 
@@ -26,6 +39,72 @@ export interface ComandoDeps {
   fetch?: typeof fetch;
   /** Solo para pruebas: sustituye la lectura IMAP de Gmail. */
   buscarCorreo?: import('./gmail.js').BuscarCorreo;
+  /** Marco OAuth readonly: entorno (flag) y bóveda. Sin inyectar, la bóveda real se carga al usarlo. */
+  env?: NodeJS.ProcessEnv;
+  vault?: GoogleVault;
+  /** Solo para pruebas: sustituye el flujo loopback de consentimiento. */
+  flujoOAuth?: (scopes: string[]) => Promise<{ url: string; done: Promise<{ scopes: string[] }> }>;
+}
+
+const IDS_OAUTH: readonly string[] = ['gmail', 'calendario', 'drive', 'mensajeria'];
+
+/**
+ * `pa conexiones oauth …`: estado sin secretos, consentimiento incremental por
+ * conector y lectura Gmail por API. Todo tras PA_CONECTORES_OAUTH=1: con el flag
+ * apagado, `conectar`/`gmail` se niegan sin tocar red ni bóveda; `oauth` a secas
+ * solo explica el estado (apagado) y qué habría que autorizar.
+ */
+async function comandoOauth(args: readonly string[], d: ComandoDeps): Promise<number> {
+  const env = d.env ?? process.env;
+  const vault =
+    d.vault ??
+    (conectoresEncendidos(env)
+      ? await (async (): Promise<GoogleVault> => {
+          const { ensureDirs } = await import('../paths.js');
+          const { vaultDelete, vaultGet, vaultSet } = await import('../vault.js');
+          ensureDirs();
+          return { get: vaultGet, set: vaultSet, delete: vaultDelete };
+        })()
+      : // Apagado: ni se abre la bóveda real; el estado no necesita valores.
+        { get: async () => undefined, set: async () => {}, delete: async () => false });
+  const deps = { vault, fetch: d.fetch, env };
+  try {
+    if (args.length === 0 || (args.length === 1 && args[0] === 'estado')) {
+      d.out(`${await textoEstadoConectores(deps)}\n`);
+      return 0;
+    }
+    if (args[0] === 'conectar' && args.length === 2 && IDS_OAUTH.includes(args[1] ?? '')) {
+      const id = args[1] as ConectorId;
+      exigirEncendidos(env);
+      if (id === 'mensajeria') {
+        d.out(`${descriptor(id).lee}\n`);
+        for (const paso of descriptor(id).autorizacion) d.out(`- ${paso}\n`);
+        return 0;
+      }
+      const scopes = scopesConsentimiento(id);
+      const flujo = d.flujoOAuth
+        ? await d.flujoOAuth(scopes)
+        : await (await import('../google/oauth.js')).startLoopbackFlow(deps, { scopes });
+      d.out(
+        `Abre este enlace en el navegador de este mismo PC y acepta SOLO la casilla de ${descriptor(id).nombre} (scope ${scopes.join(' ')}):\n`,
+      );
+      d.out(`${flujo.url}\n`);
+      await flujo.done;
+      d.out(`Listo: ${descriptor(id).nombre} conectado en solo lectura.\n`);
+      return 0;
+    }
+    if (args[0] === 'gmail') {
+      const texto = args.slice(1).join(' ').trim();
+      const correos = await buscarGmailOAuth(deps, texto ? { asunto: texto } : {});
+      d.out(`${textoCorreosOAuth(correos)}\n`);
+      return 0;
+    }
+    d.err(`${USO_CONEXIONES}\n`);
+    return 2;
+  } catch (e) {
+    d.err(`${e instanceof Error ? e.message : 'Error en los conectores OAuth.'}\n`);
+    return 1;
+  }
 }
 
 export async function comandoConexiones(args: readonly string[], d: ComandoDeps): Promise<number> {
@@ -36,6 +115,9 @@ export async function comandoConexiones(args: readonly string[], d: ComandoDeps)
   if (args.length === 1 && args[0] === 'historial') {
     d.out(`${vistaHistorial(d.registro).text}\n`);
     return 0;
+  }
+  if (args[0] === 'oauth') {
+    return comandoOauth(args.slice(1), d);
   }
   if (args[0] !== 'conectar' || (args[1] !== 'github' && args[1] !== 'gmail')) {
     d.err(`${USO_CONEXIONES}\n`);
