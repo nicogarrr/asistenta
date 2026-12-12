@@ -13,6 +13,7 @@ recomendaciones del equipo y lo descartado.
 - [Resumen de la mañana](resumen-diario.md)
 - [Recordatorios](recordatorios.md)
 - [Tus metas con avance y botones](metas.md)
+- [Compromisos rastreados y proactividad programada](compromisos.md)
 - [Rutinas de comando (sin modelo, coste 0)](rutinas-comando.md)
 - [Entrega de rutinas programadas](rutinas-entrega.md)
 - [Disparador «evento» (calendario)](disparador-evento.md)
@@ -108,8 +109,12 @@ Ver [«Solapes conocidos»](#solapes-conocidos) más abajo.
 - [Webhook local (`PA_WEBHOOK_PORT`)](webhook.md)
 - [Sandbox opcional para la herramienta shell (F12)](shell-sandbox.md)
 - [Ver y tocar el iPhone desde Asistenta (WebDriverAgent, experimental)](iphone-wda.md)
+- [Mensajería multicanal](mensajeria.md)
+- [Navegador: descargas, subidas y dominios aprobados](navegador-ficheros.md)
 
 ## Fiabilidad y primeros pasos
+
+- [Seguridad y primer uso](seguridad-onboarding.md)
 
 - [Feed, ideas, onboarding, dispositivos y salud](fiabilidad.md) —
   `pa fiabilidad`: feed programado sin repeticiones, ideas accionables,
