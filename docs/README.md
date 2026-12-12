@@ -94,6 +94,7 @@ Ver [«Solapes conocidos»](#solapes-conocidos) más abajo.
 
 - [Panel desde el móvil, sin abrir puertos (F14)](panel-remoto.md)
 - [Panel editable: qué se puede hacer y qué no (F1)](panel-editable-qa.md)
+- [Asistenta en el móvil como app (PWA) y avatar](pwa-movil.md)
 - [`pa status`: cómo está Asistenta, sin tocar nada](status-cli-qa.md)
 
 ## MCP e integraciones

@@ -6,6 +6,7 @@ import { log } from '../log.js';
 import { idMemoriaValido } from '../memoria-panel.js';
 import { createServer } from '../node-http.js';
 import { ATAJO_FALLO, ATAJO_MAX_TEXTO, atajoModo, responderAtajo } from './atajo.js';
+import { avatarConfig, avatarPng } from './avatar.js';
 import { panelFunciones } from './funciones-view.js';
 import { renderManifest, renderPage, renderServiceWorker } from './page.js';
 import type { PanelEditResultado } from './panel-edit.js';
@@ -1314,6 +1315,22 @@ async function handleRequest(
       res.setHeader('Cache-Control', 'no-cache');
       send(res, 200, renderManifest(), 'application/manifest+json; charset=utf-8');
       return;
+    case '/icon-180.png':
+    case '/icon-192.png':
+    case '/icon-512.png':
+    case '/icon-maskable-512.png': {
+      // Iconos PWA generados con el avatar configurado (avatar.ts): PNG de
+      // verdad para que Chrome/Android ofrezcan instalar la app.
+      const maskable = pathname.includes('maskable');
+      const size = pathname.includes('512') ? 512 : pathname.includes('180') ? 180 : 192;
+      const png = avatarPng(avatarConfig(), size, maskable);
+      res.setHeader('Cache-Control', 'public, max-age=86400');
+      res.statusCode = 200;
+      res.setHeader('Content-Type', 'image/png');
+      res.setHeader('Content-Length', png.length);
+      res.end(png);
+      return;
+    }
     case '/sw.js':
       res.setHeader('Cache-Control', 'no-cache');
       send(res, 200, renderServiceWorker(), 'text/javascript; charset=utf-8');

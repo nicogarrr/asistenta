@@ -1,3 +1,4 @@
+import { type AvatarConfig, avatarConfig, escapeHtml } from './avatar.js';
 import { renderMiniAppReadyScript } from './miniapp.js';
 import { VOZ_WAV_JS } from './voz-wav.js';
 /**
@@ -9,13 +10,21 @@ import { VOZ_WAV_JS } from './voz-wav.js';
  * mientras habla interrumpe al instante (barge-in) y vuelve a escuchar.
  * Página estática sin CDN, como el panel; el micrófono exige https (Tailscale Serve).
  */
-export function renderVozPage(): string {
+export function renderVozPage(cfg: AvatarConfig = avatarConfig()): string {
+  const nombre = escapeHtml(cfg.nombre);
   return `<!doctype html>
 <html lang="es">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>Asistenta · Voz</title>
+<meta name="theme-color" content="${cfg.fondo}" />
+<meta name="mobile-web-app-capable" content="yes" />
+<meta name="apple-mobile-web-app-capable" content="yes" />
+<meta name="apple-mobile-web-app-title" content="${nombre}" />
+<title>${nombre} · Voz</title>
+<link rel="manifest" href="/manifest.webmanifest" />
+<link rel="icon" type="image/png" sizes="192x192" href="/icon-192.png" />
+<link rel="apple-touch-icon" sizes="180x180" href="/icon-180.png" />
 <style>
   :root {
     color-scheme: dark;
@@ -42,6 +51,13 @@ export function renderVozPage(): string {
     min-height: 100vh;
     min-height: 100dvh;
   }
+  .cabecera-voz {
+    display: flex; align-items: center; gap: 10px;
+    padding: calc(10px + env(safe-area-inset-top, 0px)) 16px 6px;
+    font-weight: 700;
+  }
+  .cabecera-voz img { border-radius: 10px; }
+  .cabecera-voz a { margin-left: auto; color: var(--accent); text-decoration: none; font-weight: 400; }
   main { flex: 1; padding: 16px; overflow-y: auto; display: flex; flex-direction: column; gap: 8px; }
   .yo, .ella { margin: 0; padding: 10px 14px; border-radius: 14px; max-width: 88%; white-space: pre-wrap; word-break: break-word; }
   .yo { background: #1c3a54; border: 1px solid #2a5579; margin-left: auto; }
@@ -148,6 +164,11 @@ export function renderVozPage(): string {
 </style>
 </head>
 <body>
+<header class="cabecera-voz">
+  <img src="/icon-192.png" alt="" width="34" height="34" />
+  <span>${nombre}</span>
+  <a href="/">Panel</a>
+</header>
 <main id="chat" aria-live="polite"></main>
 <footer>
   <div class="estado-fila">
@@ -189,6 +210,9 @@ ${renderMiniAppReadyScript()}
   var hablandoDirecto = false;
   var urlAudioActiva = null;
   var peticionActiva = null;
+  // Sube en cada interrupción y en cada petición nueva: los callbacks de una
+  // respuesta ya interrumpida (fin de audio, resto, pendiente) no reviven.
+  var generacion = 0;
 
   function fijarFase(fase) {
     if (orbeCaja) orbeCaja.setAttribute('data-fase', fase);
@@ -200,8 +224,9 @@ ${renderMiniAppReadyScript()}
       boton.disabled = false;
     } else if (fase === 'pensando') {
       boton.classList.add('pensando');
-      boton.textContent = '… Pensando';
-      boton.disabled = true;
+      // Pensando también se puede interrumpir: corta la petición en vuelo.
+      boton.textContent = '✋ Interrumpir';
+      boton.disabled = false;
     } else if (fase === 'hablando') {
       boton.classList.add('hablando');
       boton.textContent = '✋ Interrumpir';
@@ -268,6 +293,7 @@ ${renderMiniAppReadyScript()}
   // Tap-to-Interrupt (barge-in): corta el audio en curso al instante, libera el blob URL
   // y vuelve a escuchar para que puedas hablar encima sin esperar.
   function interrumpir() {
+    generacion += 1;
     cola = [];
     alCallar = null;
     sonando = false;
@@ -294,8 +320,11 @@ ${renderMiniAppReadyScript()}
     fin = fin || siguiente;
     if (!window.speechSynthesis || !t) { fin(); return; }
     fijarFase('hablando');
+    var gen = generacion;
     var u = new SpeechSynthesisUtterance(t); u.lang = 'es-ES';
-    u.onend = fin; u.onerror = fin;
+    // Tras interrumpir, el onend tardío de la frase cortada no debe seguir la cola.
+    u.onend = function () { if (gen === generacion) fin(); };
+    u.onerror = u.onend;
     speechSynthesis.cancel(); speechSynthesis.speak(u);
   }
   function sonar(audio, fin, falla) {
@@ -331,8 +360,9 @@ ${renderMiniAppReadyScript()}
     fijarFase('hablando');
     decir('Hablando… (toca para interrumpir)');
     var hecho = false;
-    function fin() { if (!hecho) { hecho = true; tocar(); } }
-    function falla() { if (!hecho) { hecho = true; vozSistema(f.t, tocar); } }
+    var gen = generacion;
+    function fin() { if (!hecho && gen === generacion) { hecho = true; tocar(); } }
+    function falla() { if (!hecho && gen === generacion) { hecho = true; vozSistema(f.t, tocar); } }
     if (f.a && f.a.data) sonar(f.a, fin, falla); else vozSistema(f.t, fin);
   }
   /** Cuando acabe lo que suena (o ya, si no suena nada). */
@@ -349,11 +379,12 @@ ${renderMiniAppReadyScript()}
       return;
     }
     var hecho = false;
-    function fin() { if (!hecho) { hecho = true; hablandoDirecto = false; fijarFase('reposo'); siguiente(); } }
-    function falla() { if (!hecho) { hecho = true; vozSistema(t, function () { hablandoDirecto = false; fijarFase('reposo'); siguiente(); }); } }
+    var gen = generacion;
+    function fin() { if (!hecho && gen === generacion) { hecho = true; hablandoDirecto = false; fijarFase('reposo'); siguiente(); } }
+    function falla() { if (!hecho && gen === generacion) { hecho = true; vozSistema(t, function () { hablandoDirecto = false; fijarFase('reposo'); siguiente(); }); } }
     sonar(audio, function () {
       if (!resto) { fin(); return; }
-      resto.then(function (r) { if (r && r.data && hablandoDirecto) sonar(r, fin, fin); else fin(); }, fin);
+      resto.then(function (r) { if (r && r.data && hablandoDirecto && gen === generacion) sonar(r, fin, fin); else fin(); }, fin);
     }, falla);
   }
   function pedirResto(id) {
@@ -366,7 +397,9 @@ ${renderMiniAppReadyScript()}
   function esperarPendiente(id) {
     fijarFase('pensando');
     cuandoCalle(function () { decir('Sigo pensando…'); });
+    var gen = generacion;
     pedirResto(id).then(function (d) {
+      if (gen !== generacion) return; // interrumpido mientras esperaba
       fijarFase('reposo');
       if (!d || !d.text) { decir('Se me ha perdido la respuesta. Pregúntamelo otra vez.'); vozSistema('Perdona, se me ha perdido la respuesta.', function () { fijarFase('reposo'); }); return; }
       linea('ella', d.text);
@@ -375,6 +408,17 @@ ${renderMiniAppReadyScript()}
     });
   }
   // Tiempos de cada etapa, en una línea, solo con «Ver tiempos».
+  // Manos libres y leer en voz alta se recuerdan entre visitas (como los tiempos).
+  try {
+    manos.checked = localStorage.getItem('asistenta.voz.manos') === '1';
+    leer.checked = localStorage.getItem('asistenta.voz.leer') !== '0';
+  } catch (e) {}
+  manos.addEventListener('change', function () {
+    try { localStorage.setItem('asistenta.voz.manos', manos.checked ? '1' : '0'); } catch (e) {}
+  });
+  leer.addEventListener('change', function () {
+    try { localStorage.setItem('asistenta.voz.leer', leer.checked ? '1' : '0'); } catch (e) {}
+  });
   var verTiempos = document.getElementById('vertiempos');
   try { verTiempos.checked = localStorage.getItem('asistenta.voz.tiempos') === '1'; } catch (e) {}
   function mostrarTiempos() {
@@ -481,6 +525,7 @@ ${renderMiniAppReadyScript()}
   }
 
   function mandar(audio, mime) {
+    generacion += 1;
     otraVez.hidden = true;
     otraVez.onclick = null;
     var corte = typeof AbortController === 'function' ? new AbortController() : null;
@@ -567,10 +612,16 @@ ${renderMiniAppReadyScript()}
     fetch('/api/voz/calentar', { headers: { Authorization: 'Bearer ' + token } }).catch(function () {});
   }, 120000);
 
+  if ('serviceWorker' in navigator) {
+    window.addEventListener('load', function () {
+      navigator.serviceWorker.register('/sw.js').catch(function () {});
+    });
+  }
+
   boton.addEventListener('click', function () {
     desbloquear();
     if (grabador && grabador.state === 'recording') parar();
-    else if (estaHablando()) interrumpir();
+    else if (estaHablando() || peticionActiva) interrumpir();
     else empezar();
   });
 })();
