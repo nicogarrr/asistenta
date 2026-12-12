@@ -67,7 +67,10 @@ function isRecallEvent(value: unknown): value is RecallEvent {
   const e = value as Record<string, unknown>;
   return (
     typeof e.ts === 'string' &&
-    (e.source === 'memory' || e.source === 'documents' || e.source === 'sessions') &&
+    (e.source === 'memory' ||
+      e.source === 'documents' ||
+      e.source === 'sessions' ||
+      e.source === 'context') &&
     (e.mode === 'lexical' || e.mode === 'hybrid') &&
     typeof e.ms === 'number' &&
     typeof e.returned === 'number' &&
@@ -121,6 +124,7 @@ export class RecallTelemetry {
         returned: event.returned,
         fallback: event.fallback,
         crossScope: event.crossScope,
+        ...(typeof event.hiddenByCap === 'number' ? { hiddenByCap: event.hiddenByCap } : {}),
       };
       const file = recallEventsFile(this.#dir, localDayString(new Date(line.ts)));
       appendFileSync(file, `${JSON.stringify(line)}\n`, 'utf8');

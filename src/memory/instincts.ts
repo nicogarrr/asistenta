@@ -321,6 +321,82 @@ export class InstinctStore {
     if (Number(result.changes) === 0) throw new Error(`no existe el instinto: ${id}`);
   }
 
+  /** Ámbitos con instintos guardados (para fundir los del dueño entre superficies). */
+  scopes(): string[] {
+    const rows = this.#db
+      .prepare('SELECT DISTINCT scope FROM instincts WHERE scope IS NOT NULL ORDER BY scope')
+      .all() as Array<{ scope: string }>;
+    return rows.map((r) => String(r.scope));
+  }
+
+  /**
+   * Instintos de varios ámbitos fundidos: el mismo patrón observado en dos
+   * superficies del dueño es UN hábito con la suma de observaciones, no dos
+   * mitades que nunca llegan al umbral. El id devuelto es el de la fila más
+   * fuerte (promover/olvidar actúan sobre todas las filas del patrón).
+   */
+  listIn(scopes: readonly string[], minConfidence = 1): Instinct[] {
+    const merged = new Map<string, { inst: Instinct; best: number }>();
+    for (const scope of new Set(scopes)) {
+      for (const inst of this.#atLeast(1, scope)) {
+        const key = `${inst.category}\u0000${canonicalizePattern(inst.pattern)}`;
+        const prev = merged.get(key);
+        if (!prev) {
+          merged.set(key, { inst: { ...inst }, best: inst.confidence });
+        } else {
+          prev.inst.confidence += inst.confidence;
+          prev.inst.lastSeen = Math.max(prev.inst.lastSeen, inst.lastSeen);
+          if (inst.confidence > prev.best) {
+            prev.best = inst.confidence;
+            prev.inst.id = inst.id;
+          }
+        }
+      }
+    }
+    return [...merged.values()]
+      .map((m) => m.inst)
+      .filter((i) => i.confidence >= minConfidence)
+      .sort((a, b) => b.confidence - a.confidence || b.lastSeen - a.lastSeen);
+  }
+
+  /** Reglas (confianza >= RULE_THRESHOLD) fundiendo varios ámbitos. */
+  rulesIn(scopes: readonly string[]): Instinct[] {
+    return this.listIn(scopes, RULE_THRESHOLD);
+  }
+
+  /** Sugerencias maduras fundiendo varios ámbitos. */
+  suggestIn(scopes: readonly string[]): Instinct[] {
+    return this.listIn(scopes, MATURE_THRESHOLD);
+  }
+
+  /** Borra un instinto por id en todos los ámbitos dados. Devuelve filas borradas. */
+  forgetIn(scopes: readonly string[], id: string): number {
+    const row = this.#db.prepare('SELECT pattern, category FROM instincts WHERE id = ?').get(id) as
+      | { pattern: string | null; category: string | null }
+      | undefined;
+    if (!row) return 0;
+    const canon = canonicalizePattern(row.pattern ?? '');
+    let deleted = 0;
+    for (const scope of new Set(scopes)) {
+      const result = this.#db
+        .prepare('DELETE FROM instincts WHERE scope = ? AND category = ? AND canonical_pattern = ?')
+        .run(scope, row.category ?? 'pref', canon);
+      deleted += Number(result.changes);
+    }
+    return deleted;
+  }
+
+  /** Evidencia negativa en todos los ámbitos dados (corrección del dueño). */
+  penalizeMatchingIn(
+    scopes: readonly string[],
+    hintText: string,
+    opts?: { amount?: number; minOverlap?: number },
+  ): number {
+    let total = 0;
+    for (const scope of new Set(scopes)) total += this.penalizeMatching(scope, hintText, opts);
+    return total;
+  }
+
   #atLeast(min: number, scope: string): Instinct[] {
     const rows = this.#db
       .prepare(

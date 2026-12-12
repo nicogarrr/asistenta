@@ -33,7 +33,7 @@ export type Ranking = Record<string, string[]>;
  * conteos. La agrega `summarizeRecallEvents`; la escribe
  * `src/memory/recall-telemetry.ts` en `<estado>/recall-metrics/`.
  */
-export type RecallSource = 'memory' | 'documents' | 'sessions';
+export type RecallSource = 'memory' | 'documents' | 'sessions' | 'context';
 export type RecallMode = 'lexical' | 'hybrid';
 
 /** Tope del recall transversal al dueño (P1-13): como mucho 3 aciertos de
@@ -53,6 +53,12 @@ export interface RecallEvent {
   fallback: boolean;
   /** Aciertos de fuera de los ámbitos propios del chat (solo el dueño, con tope). */
   crossScope: number;
+  /**
+   * Solo fuente `context` (inyección automática de memoria en cada turno):
+   * entradas activas que el tope de contexto dejó fuera. Es la presión del
+   * tope: si crece, la memoria existe pero no llega al modelo.
+   */
+  hiddenByCap?: number;
 }
 
 export interface RecallSourceSummary {
@@ -64,6 +70,8 @@ export interface RecallSourceSummary {
   /** Proporción de recalls híbridos que cayeron al léxico. */
   fallbackShare: number;
   meanCrossScope: number;
+  /** Media de entradas ocultas por el tope (solo fuente `context`; 0 en el resto). */
+  meanHiddenByCap: number;
 }
 
 export interface RecallSummary {
@@ -84,7 +92,7 @@ function mean2(values: number[]): number {
 export function summarizeRecallEvents(events: readonly RecallEvent[]): RecallSummary {
   const bySource: Partial<Record<RecallSource, RecallSourceSummary>> = {};
   const stamps = events.map((e) => e.ts).sort();
-  for (const source of ['memory', 'documents', 'sessions'] as const) {
+  for (const source of ['memory', 'documents', 'sessions', 'context'] as const) {
     const rows = events.filter((e) => e.source === source);
     if (rows.length === 0) continue;
     const hybrid = rows.filter((e) => e.mode === 'hybrid');
@@ -95,6 +103,7 @@ export function summarizeRecallEvents(events: readonly RecallEvent[]): RecallSum
       shareWithAny: mean2(rows.map((e) => (e.returned > 0 ? 1 : 0))),
       fallbackShare: hybrid.length === 0 ? 0 : mean2(hybrid.map((e) => (e.fallback ? 1 : 0))),
       meanCrossScope: mean2(rows.map((e) => e.crossScope)),
+      meanHiddenByCap: mean2(rows.map((e) => e.hiddenByCap ?? 0)),
     };
   }
   return {
