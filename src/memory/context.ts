@@ -24,7 +24,7 @@
  */
 import { localDay } from '../datecontext.js';
 import { type MemoryEntry, memoriaCaducada } from '../memory.js';
-import { sliceSafe } from '../text.js';
+import { foldAccents, sliceSafe } from '../text.js';
 import { plainInline } from '../utils.js';
 import { LEARNED_TAG } from './learned-rules.js';
 
@@ -34,6 +34,28 @@ export const MEMORY_CONTEXT_CAP = 2400;
 export const MEMORY_CONTEXT_FULL_RECENT = 5;
 /** Index rows carry the first 80 chars, matching the 9a bench render. */
 export const MEMORY_CONTEXT_SNIPPET = 80;
+
+/**
+ * Modo selectivo (PA_MEMORIA_SELECTIVA, frente tokens): el bloque estable que
+ * va en el prefijo cacheable se reduce a núcleo (reglas aprendidas completas,
+ * 2 recientes completas, resto índice) con este tope menor, y los recuerdos
+ * relevantes para LA petición de este turno viajan completos en un bloque
+ * volátil aparte (relevantBody), que no rompe la caché del prefijo. Antes,
+ * los 5 más recientes iban completos aunque no tuvieran nada que ver con la
+ * petición y el hecho relevante antiguo quedaba en snippet de 80 chars.
+ */
+export const MEMORY_CONTEXT_SELECTIVE_CAP = 1500;
+/** Presupuesto del bloque volátil de relevantes de este turno. */
+export const MEMORY_RELEVANT_CAP = 1200;
+/** Máximo de recuerdos relevantes completos por turno. */
+export const MEMORY_RELEVANT_MAX = 4;
+
+export interface MemoryContextOptions {
+  /** Petición del turno: ordena la relevancia. Sin ella, modo clásico. */
+  query?: string;
+  /** Activa el modo selectivo descrito arriba. */
+  selective?: boolean;
+}
 
 export interface MemoryContextRender {
   /** Section body: header, index rows, full recent entries, optional tail. */
@@ -46,6 +68,10 @@ export interface MemoryContextRender {
   hiddenByCap: number;
   /** Entries that kept their full text; the rest show as index rows. */
   fullShown: number;
+  /** Bloque volátil con los relevantes de este turno completos ('' si ninguno). */
+  relevantBody: string;
+  /** Recuerdos completos en relevantBody. */
+  relevantShown: number;
 }
 
 /**
@@ -80,6 +106,31 @@ const rowLine = (r: Row) =>
     ? `- ${plainInline(r.entry.text)}${hasta(r.entry)}`
     : `${indexLine(r.entry)}${hasta(r.entry)}`;
 
+const STOPWORDS = new Set(
+  'que los las una uno unos unas del con por para como cuando donde cuanto cuanta cual cuales quien este esta esto ese esa eso hay son era fue han has tener tiene tengo quiero quieres puedes puede hacer dime sabes recuerdas sobre entre hasta desde tambien muy mas menos algo nada todo toda todos todas'.split(
+    ' ',
+  ),
+);
+
+function queryTokens(query: string): string[] {
+  return [...new Set(foldAccents(query).split(/[^\p{L}\p{N}]+/u))].filter(
+    (t) => t.length >= 4 && !STOPWORDS.has(t),
+  );
+}
+
+/** Relevancia léxica determinista: palabra en el texto = 1, en etiquetas = 2. */
+export function memoryRelevance(entry: MemoryEntry, tokens: readonly string[]): number {
+  if (tokens.length === 0) return 0;
+  const text = foldAccents(entry.text);
+  const tags = entry.tags.map((t) => foldAccents(t));
+  let score = 0;
+  for (const token of tokens) {
+    if (tags.some((t) => t === token || t.includes(token))) score += 2;
+    else if (text.includes(token)) score += 1;
+  }
+  return score;
+}
+
 /**
  * Render the memory section of a chat's context note, or null when the chat
  * has no memory at all (the caller then omits the section, as before).
@@ -92,6 +143,7 @@ const rowLine = (r: Row) =>
 export function renderMemoryContext(
   entries: MemoryEntry[],
   hoy: string = localDay(),
+  opts: MemoryContextOptions = {},
 ): MemoryContextRender | null {
   if (entries.length === 0) return null;
   const current = entries.filter((e) => e.supersededBy === null);
@@ -105,16 +157,19 @@ export function renderMemoryContext(
   const header =
     `Memoria del chat: ${active.length} activas · ${superseded} superadas ocultas` +
     `${caducadas > 0 ? ` · ${caducadas} caducadas ocultas` : ''}.`;
+  const selective = opts.selective === true;
+  const fullRecent = selective ? 2 : MEMORY_CONTEXT_FULL_RECENT;
+  const cap = selective ? MEMORY_CONTEXT_SELECTIVE_CAP : MEMORY_CONTEXT_CAP;
   const rows: Row[] = active.map((entry, i) => ({
     entry,
-    full: i >= active.length - MEMORY_CONTEXT_FULL_RECENT || pinned(entry),
+    full: i >= active.length - fullRecent || pinned(entry),
   }));
   const tail = (k: number) => `- … y ${k} más (usa memory action=list)`;
   const build = (rs: Row[], hidden: number) =>
     [header, ...rs.map(rowLine), ...(hidden > 0 ? [tail(hidden)] : [])].join('\n');
   // Phase 1: compact the oldest full entries to index rows (never the newest).
   let fullShown = rows.filter((r) => r.full).length;
-  while (fullShown > 1 && build(rows, 0).length > MEMORY_CONTEXT_CAP) {
+  while (fullShown > 1 && build(rows, 0).length > cap) {
     const oldestFull = rows.find((r) => r.full && !pinned(r.entry)) ?? rows.find((r) => r.full);
     if (!oldestFull) break;
     oldestFull.full = false;
@@ -122,13 +177,44 @@ export function renderMemoryContext(
   }
   // Phase 2: only then drop the oldest rows entirely, counted in the tail.
   let hidden = 0;
-  while (rows.length > 1 && build(rows, hidden).length > MEMORY_CONTEXT_CAP) {
+  while (rows.length > 1 && build(rows, hidden).length > cap) {
     const drop = rows.findIndex((r) => !pinned(r.entry));
     rows.splice(drop >= 0 ? drop : 0, 1);
     hidden++;
   }
   let body = build(rows, hidden);
   // One pathological entry could exceed the cap on its own; the cap still holds.
-  if (body.length > MEMORY_CONTEXT_CAP) body = `${sliceSafe(body, MEMORY_CONTEXT_CAP - 1)}…`;
-  return { body, active: active.length, superseded, hiddenByCap: hidden, fullShown };
+  if (body.length > cap) body = `${sliceSafe(body, cap - 1)}…`;
+  // Relevantes del turno: completos en bloque volátil, sin repetir los que ya
+  // van completos en el núcleo estable (reglas aprendidas y recientes).
+  let relevantBody = '';
+  let relevantShown = 0;
+  if (selective && opts.query) {
+    const tokens = queryTokens(opts.query);
+    const alreadyFull = new Set(rows.filter((r) => r.full).map((r) => r.entry.id));
+    const ranked = active
+      .map((entry, i) => ({ entry, i, score: memoryRelevance(entry, tokens) }))
+      .filter((r) => r.score > 0 && !alreadyFull.has(r.entry.id))
+      .sort((a, b) => b.score - a.score || b.i - a.i)
+      .slice(0, MEMORY_RELEVANT_MAX);
+    const lines: string[] = [];
+    let used = 0;
+    for (const { entry } of ranked) {
+      const line = `- [${entry.id}] (${entry.date}) ${plainInline(entry.text)}${hasta(entry)}`;
+      if (used + line.length + 1 > MEMORY_RELEVANT_CAP && lines.length > 0) break;
+      lines.push(line);
+      used += line.length + 1;
+      relevantShown++;
+    }
+    relevantBody = lines.join('\n');
+  }
+  return {
+    body,
+    active: active.length,
+    superseded,
+    hiddenByCap: hidden,
+    fullShown,
+    relevantBody,
+    relevantShown,
+  };
 }
