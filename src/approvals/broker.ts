@@ -68,6 +68,16 @@ function describeError(error: unknown): string {
 export class ApprovalBroker {
   readonly #pending = new Map<string, Entry>();
   readonly #resolved = new Map<string, ApprovalDecision>();
+  readonly #oyentes = new Set<(approval: PendingApproval) => void>();
+
+  /**
+   * Avisa al registrarse una aprobación pendiente (p. ej. push al móvil).
+   * Devuelve la baja. Un oyente que lanza no rompe el registro.
+   */
+  onRegister(listener: (approval: PendingApproval) => void): () => void {
+    this.#oyentes.add(listener);
+    return () => this.#oyentes.delete(listener);
+  }
 
   /**
    * Registra una aprobación pendiente y devuelve su vista pública. `resolve` es
@@ -94,6 +104,13 @@ export class ApprovalBroker {
       expiresAt: createdAt + ttl,
     };
     this.#pending.set(approval.id, { approval, resolve, waiters: new Set() });
+    for (const oyente of [...this.#oyentes]) {
+      try {
+        oyente(approval);
+      } catch (error) {
+        warn('approval listener failed', { id: approval.id, error: describeError(error) });
+      }
+    }
     return approval;
   }
 
