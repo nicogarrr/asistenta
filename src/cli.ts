@@ -1276,6 +1276,10 @@ export async function main(argv: string[]): Promise<number> {
       const { vigilanciasCommand } = await import('./watch/overview-cli.js');
       return vigilanciasCommand(rest);
     }
+    case 'fiabilidad': {
+      const { fiabilidadCommand } = await import('./fiabilidad/comando.js');
+      return fiabilidadCommand(rest, { stateDir: paths.state });
+    }
     case 'backup': {
       const { backupCommand } = await import('./backup-restore.js');
       return backupCommand(rest);
