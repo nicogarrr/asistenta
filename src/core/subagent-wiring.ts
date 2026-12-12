@@ -224,7 +224,12 @@ export function createChildFactory(
     return {
       run: async (prompt) => {
         const r = await agent.run(prompt);
-        return { text: r.text, toolCalls: r.toolCalls, error: r.error };
+        return {
+          text: r.text,
+          toolCalls: r.toolCalls,
+          error: r.error,
+          ...(r.steps?.length ? { steps: r.steps } : {}),
+        };
       },
       abort: () => agent.abort('external'),
     };
