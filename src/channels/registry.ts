@@ -1,6 +1,23 @@
 import { EventEmitter } from 'node:events';
 import { log } from '../log.js';
-import type { ApprovalRequest, ChannelAdapter, ChannelHandlers, Outbound } from './types.js';
+import { capabilitiesFor } from './capabilities.js';
+import { parseApprovalReply } from './gateway.js';
+import type { MessageJournal } from './message-journal.js';
+import type {
+  ApprovalRequest,
+  ChannelAdapter,
+  ChannelHandlers,
+  Inbound,
+  Outbound,
+} from './types.js';
+
+/**
+ * Canales donde el journal decide dedup de entrantes: reentregan (webhook,
+ * puente, sondeo) y su messageId es estable entre reinicios. Telegram ya
+ * tiene su journal de updates y el canal QA renumera al arrancar: en esos
+ * el journal solo apunta, no descarta.
+ */
+const JOURNAL_DEDUP_CHANNELS = new Set(['whatsapp', 'signal', 'correo']);
 
 /**
  * Adapter registry and the approval broker.
@@ -14,7 +31,14 @@ export class ChannelRegistry {
   readonly #adapters = new Map<string, ChannelAdapter>();
   readonly #pending = new Map<string, ApprovalRequest>();
   readonly #events = new EventEmitter();
+  readonly #journal?: MessageJournal;
+  readonly #env: NodeJS.ProcessEnv;
   #handlers: ChannelHandlers | null = null;
+
+  constructor(opts: { journal?: MessageJournal; env?: NodeJS.ProcessEnv } = {}) {
+    this.#journal = opts.journal;
+    this.#env = opts.env ?? process.env;
+  }
 
   register(adapter: ChannelAdapter): void {
     // One adapter per (channel, account): a second one on the same credentials is
@@ -40,7 +64,7 @@ export class ChannelRegistry {
     const onConexionesButton = handlers.onConexionesButton?.bind(handlers);
     const onLocationUpdate = handlers.onLocationUpdate?.bind(handlers);
     await adapter.start({
-      onMessage: (inbound) => handlers.onMessage(inbound),
+      onMessage: (inbound) => this.#onInbound(handlers, inbound),
       onApprovalNeeded: (req) => this.dispatchApproval(req),
       onPollingLost: (channel, message) => handlers.onPollingLost?.(channel, message),
       onPollingRecovered: (channel) => handlers.onPollingRecovered?.(channel),
@@ -56,6 +80,47 @@ export class ChannelRegistry {
       log: (level, msg, fields) => log[level](`[${adapter.name}] ${msg}`, fields ?? {}),
     });
     log.info('channel started', { channel: adapter.name });
+  }
+
+  /**
+   * Puerta de entrada común: journal + dedup donde toca y respuestas de
+   * aprobación por código (WhatsApp/Signal) consumidas aquí, sin abrir
+   * turno. Un «APROBAR <id>» de un id que no está pendiente sí pasa al
+   * agente: puede ser conversación, no una aprobación.
+   */
+  async #onInbound(handlers: ChannelHandlers, inbound: Inbound): Promise<void> {
+    if (this.#journal) {
+      const entry = {
+        channel: inbound.channel,
+        account: inbound.account,
+        chatId: inbound.chatId,
+        messageId: inbound.messageId,
+        text: inbound.text,
+      };
+      if (JOURNAL_DEDUP_CHANNELS.has(inbound.channel)) {
+        if (this.#journal.claimInbound(entry) === 'duplicado') {
+          log.warn('mensaje duplicado descartado por el journal', {
+            channel: inbound.channel,
+            messageId: inbound.messageId,
+          });
+          return;
+        }
+      } else {
+        this.#journal.recordInbound(entry);
+      }
+    }
+    const reply = parseApprovalReply(inbound, this.#env);
+    if (reply && this.#pending.has(reply.id)) {
+      const ok = this.resolveApproval(reply.id, reply.approved);
+      log.info('aprobación por código', {
+        channel: inbound.channel,
+        id: reply.id,
+        approved: reply.approved,
+        applied: ok,
+      });
+      return;
+    }
+    await handlers.onMessage(inbound);
   }
 
   /**
@@ -187,9 +252,16 @@ export class ChannelRegistry {
    * expiry, which is the correct outcome for a refused-by-inaction gate.
    */
   private async dispatchApproval(req: ApprovalRequest): Promise<void> {
-    const targets = this.all().filter((a) => a.isReady());
+    const ready = this.all().filter((a) => a.isReady());
+    // Tabla de capacidades: el correo nunca aprueba. Un canal no catalogado
+    // (QA, panel) se respeta como hasta ahora.
+    const targets = ready.filter((a) => capabilitiesFor(a.name, this.#env)?.approvals !== 'nunca');
     if (targets.length === 0) {
-      log.warn('approval requested with no ready channel', { id: req.id, tool: req.tool });
+      log.warn('approval requested with no approval-capable channel', {
+        id: req.id,
+        tool: req.tool,
+        ready: ready.map((a) => a.name),
+      });
       return;
     }
     await this.#handlers?.onApprovalNeeded?.(req);
