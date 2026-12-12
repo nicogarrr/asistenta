@@ -186,8 +186,9 @@ Memory lives in plain files on your PC (`%USERPROFILE%\.local\share\personal-age
 The savings lane detects subscriptions and refunds from mail Asistenta already reads. Design and rules: [docs/ahorro.md](docs/ahorro.md).
 
 - **Modules, all read-only:** `src/ahorro/detector.ts` (pure signal detection), `escaneo.ts`/`escaner.ts` (periodic mail scan), `extracto.ts` (bank CSV), `propuesta.ts` (proposals with amount, reason and conditions), `reembolsos.ts` and `registro.ts` (local SQLite record). Cost €0: it only reads mail, no paid service.
-- **Wired, opt-in.** `src/cli.ts` runs `AhorroEscaneo` every 6 hours and the watchdog sweep shares the same scan, but only with `PA_AHORRO_ESCANEO=1` (off by default). The first pass only seeds history; new subscriptions are proposed once in the watchdog notice (low priority under the global notice arbiter, `src/arbitro-avisos.ts`), and the `ahorro` tool lists subscriptions/refunds, dismisses or marks them in use, reads a CSV statement and scans on demand. Without the opt-in, nothing is scanned.
+- **Wired, opt-in.** `src/cli.ts` runs `AhorroEscaneo` every 6 hours and the watchdog sweep shares the same scan, but only with `PA_AHORRO_ESCANEO=1` (off by default). The first pass only seeds history; new subscriptions are proposed once in the watchdog notice, and the `ahorro` tool lists subscriptions/refunds, dismisses or marks them in use, reads a CSV statement and scans on demand. Without the opt-in, nothing is scanned.
 - **Never cancels on its own.** A proposal always shows amount, period, next charge (marked "estimated" when inferred), yearly cost and reason; cancelling or claiming a refund always needs your explicit OK to that specific case.
+- **Notice arbiter.** Savings proposals ride the watchdog notice at low priority under the global proactive-notice arbiter (`src/arbitro-avisos.ts`), which budgets every lane (watchdog, event eye, briefing, heartbeats) together: priorities, a 24 h budget set with `/avisos`, a global cooldown, quiet hours and cross-lane dedup.
 
 ## Connections (Calendar, GitHub and GerarAI)
 
@@ -318,7 +319,7 @@ Every option, commented, is in [`.env.example`](.env.example). More in [Configur
 
 **CI is red on every pull request — is my change broken?** Not necessarily. Since 6 Dec 2026 CI jobs have been failing in 1–4 seconds without running any steps (issue [#2478](https://github.com/nicogarrr/asistenta/issues/2478)); rechecked 12 Dec 2026, the latest merged PR's check is still not green. It is an infrastructure failure, not a verdict on the change — which also means CI is not protecting you: run typecheck, lint, build and the tests locally before merging.
 
-**Does the savings lane work yet?** Yes, if you turn it on: it is wired into the daemon but off by default (`PA_AHORRO_ESCANEO=1`). It only reads mail, proposes new subscriptions once in the watchdog notice (low priority under the global notice arbiter), and never cancels anything without your explicit OK to that specific case. See [Savings (ahorro)](#savings-ahorro).
+**Does the savings lane work yet?** Yes, if you turn it on: it is wired into the daemon but off by default (`PA_AHORRO_ESCANEO=1`). It only reads mail, proposes new subscriptions once, and never cancels anything without your explicit OK to that specific case. See [Savings (ahorro)](#savings-ahorro).
 
 **Does Asistenta read my GerarAI portfolio or theses?** The client is ready (`gerarai` tool, HMAC-signed, owner-only) but GerarAI does not expose the theses/portfolio/alerts endpoints yet, so today it says so instead of returning data. `/link` proves your private chat is yours, and alerts already arrive as verified data. See [Connections](#connections-calendar-github-and-gerarai) and [docs/gerarai-cliente.md](docs/gerarai-cliente.md).
 
