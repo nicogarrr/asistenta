@@ -4,6 +4,16 @@ Documento de trabajo. Distingue decisiones tomadas por Nico de recomendaciones
 del equipo (aun por confirmar item a item). Las fases futuras llevan sus
 disparadores: hasta que no se cumplen, no se construye.
 
+Última revisión: 2026-12-12. Ya hecho y en `main` desde la redacción original
+(no es roadmap, es estado; el detalle vive en el README): carril de ahorro
+conectado con activación expresa (`PA_AHORRO_ESCANEO=1`), conexiones y
+`/conexiones` con lectores de solo lectura, freno de presupuesto diario
+(`PA_BUDGET_MODO=frenar`), cliente de lectura de GerarAI (los endpoints aún
+no existen en GerarAI) y servidor señuelo (`PA_SENUELO=1`). La búsqueda
+semántica de memoria (recall híbrido) también salió; lo que sigue en
+«Seleccionado» como S5 es la búsqueda semántica de skills/lecciones, no la
+de memoria.
+
 > **Corrección (2026-12-07):** la entrada de REA en «Descartado» reflejaba la
 > valoración del informe del 11-oct-2026, pero REA se implementó después y hoy
 > está activo: Asistenta lo usa si está instalado, encendido salvo `PA_REA=0`

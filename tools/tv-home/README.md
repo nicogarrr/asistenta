@@ -9,12 +9,9 @@ It runs as a sideloaded web app and (optionally) takes over the **Home button** 
 package: it bind-mounts nothing, edits no OS files, and a plain uninstall reverts
 the TV completely.
 
-![Custom webOS Home — greeting and clock over an animated constellation field, with a weather widget](docs/main-page.png)
-
-<p align="center">
-  <img src="docs/home-animation.gif" width="49%" alt="Animated constellation background on the home screen">
-  <img src="docs/navigation.gif" width="49%" alt="Navigating between screens with the remote">
-</p>
+> Screenshots and animations from upstream are not included in this tree
+> (the image files were never committed here), so this README describes the
+> screens in words instead of linking to missing files.
 
 > Built and proven on an **LG OLED, webOS 24 (Rockhopper 9.2.1), Chromium 108**.
 > Other rooted webOS 9/10 models should work; the Home-button key code may differ
@@ -49,16 +46,13 @@ the TV completely.
 Navigate with the four directions on the remote; a short **OK** launches, a long
 **OK** enters reorder mode.
 
-| Up — Gaming (HDMI inputs) | Down — Streaming |
-|:---:|:---:|
-| ![Gaming screen with PS5 and Switch inputs](docs/gaming.png) | ![Streaming screen with app list](docs/streaming.png) |
-| **Left — Media** | **Right — Misc → Settings** |
-| ![Media screen with a horizontal app row](docs/media.png) | ![In-app settings overlay](docs/settings.png) |
+- **Up — Gaming:** HDMI inputs and game apps.
+- **Down — Streaming:** streaming apps.
+- **Left — Media:** media apps.
+- **Right — Misc → Settings:** tools and the in-app settings overlay.
 
 Hold **OK** on any tile to reorder it (arrows move it, cross-axis presses send it
-to another category):
-
-![Reorder mode — moving a tile with a dashed outline and a hint bar](docs/reorder.png)
+to another category).
 
 ## Tech stack
 
@@ -150,8 +144,11 @@ npm run dev      # design in a desktop browser (luna calls no-op off-TV)
 npm run deploy   # build → package → install → launch + re-arm Home watcher
 ```
 
-`npm run deploy` ([`scripts/deploy.mjs`](scripts/deploy.mjs)) does the whole
-loop. It packages the web app (`dist/`) **and** the service together with
+> Note: `package.json` points `deploy` at `scripts/deploy.mjs`, but that script
+> is not in this tree, so `npm run deploy` fails as-is; use the manual
+> equivalent below until the script is restored.
+
+The deploy loop packages the web app (`dist/`) **and** the service together with
 `ares-package --no-minify` (ares' legacy minifier chokes on Vite's modern output;
 Vite already minifies), installs, then runs the service's `autostart.sh` over SSH
 — because `ares-install` kills the running service, and without re-arming it the

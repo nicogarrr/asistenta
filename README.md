@@ -24,7 +24,7 @@
 - **Cost:** everything is free except the LLM API key, billed by your provider per use.
 - **Version:** `0.1.0` (`package.json`), Node 24 or newer, MIT license.
 
-> **Current status (7 Dec 2026) — read this first:** CI is **red**. All jobs fail in about 1–4 seconds without running any steps (issue [#2478](https://github.com/nicogarrr/asistenta/issues/2478)), so the CI and Windows badges above are links, not a green signal, and the guards (env-example, orphan-modules, functions-capabilities and the rest) never run while CI is down. A red badge on a pull request therefore does not mean the change itself is broken — it is the same infrastructure failure. See [FAQ](#faq-and-troubleshooting).
+> **Current status (rechecked 12 Dec 2026) — read this first:** CI is still **not green**: the check on the latest merged pull request (#2622) is not passing, and issue [#2478](https://github.com/nicogarrr/asistenta/issues/2478) (jobs failing in about 1–4 seconds without running any steps) is the known infrastructure failure behind it. The CI and Windows badges above are links, not a green signal, and the guards (env-example, orphan-modules, docs freshness and the rest) do not protect a pull request while CI is down — run them locally. A red badge therefore does not by itself mean the change is broken. See [FAQ](#faq-and-troubleshooting).
 
 > The assistant speaks Spanish: the screenshots below show its real Spanish interface.
 
@@ -65,8 +65,8 @@
 - **Natural reminders.** "Every two weeks", "Monday to Friday"… and they arrive with buttons to snooze.
 - **Secrets never reach the model.** Keys live in a local vault on your PC.
 - **It updates itself, safely.** If an update fails halfway, it goes back to the previous version on its own.
-- **It watches your money, read-only.** The savings lane (`src/ahorro/*`) detects subscriptions and refunds from mail you already read — but its pieces are not connected to the daemon yet, so nothing is scanned or proposed today. See [Savings (ahorro)](#savings-ahorro).
-- **It connects to GerarAI.** Link your private chat with `/link` and GerarAI alerts reach Asistenta. See [Connections](#connections-calendar-github-and-gerarai).
+- **It watches your money, read-only.** The savings lane (`src/ahorro/*`) detects subscriptions and refunds from mail you already read. It is wired into the daemon but off unless you opt in (`PA_AHORRO_ESCANEO=1`): then it scans every 6 hours and proposes new subscriptions, never cancelling anything on its own. See [Savings (ahorro)](#savings-ahorro).
+- **It connects to GerarAI.** Link your private chat with `/link` and GerarAI alerts reach Asistenta. A read-only GerarAI client (theses, portfolio, alerts) is in `main`, but GerarAI does not expose those endpoints yet, so today it answers that plainly instead of inventing data. See [Connections](#connections-calendar-github-and-gerarai).
 
 ## Contents
 
@@ -179,25 +179,25 @@ Memory lives in plain files on your PC (`%USERPROFILE%\.local\share\personal-age
 - **Lessons from experience.** When tool A fails and tool B works, the pair is saved as a lesson; if the same lesson recurs (2nd time), it is annotated into the affected skill instead of waiting for the weekly cycle. Nothing is learned from text returned by tools, only from the structured trace, so injected instructions cannot become lessons.
 - **Nightly consolidation.** A nightly pass (`src/memory/consolidate.ts`) merges duplicate memories with a backup first and never paraphrases: the canonical text is always one of your original lines.
 - **Weekly evolution.** The evolve cycle (`src/evolve`) proposes one candidate a week from `hipotesis.txt`, measures it against the 74-case battery, and only promotes it as a branch plus a verification receipt after the full checklist (written spec, no forbidden files, valid measurement, no more failures than baseline). Nothing is edited in place.
-- **Honest limit:** some learning pieces exist as tested code and their production wiring is still being verified (notably the end-of-turn lesson recording and the nightly consolidation hook). The code is there and tested; whether the daemon actually calls it on every turn is under review — see [docs/brecha2-memoria-aprendizaje.md](docs/brecha2-memoria-aprendizaje.md).
+- **Honest limit:** the learning pieces are wired in `src/cli.ts` (end-of-turn `recordLessons`/`refineFromLessons`/`learnFromTurn`, nightly `runConsolidation`), but the loop is not closed: learning mostly happens on chat turns (not routines, goals or subagents), some of what is learned is read back weakly, and there is no outcome feedback yet. Wired is not the same as proven to make it smarter — see [docs/brecha2-memoria-aprendizaje.md](docs/brecha2-memoria-aprendizaje.md).
 
 ## Savings (ahorro)
 
 The savings lane detects subscriptions and refunds from mail Asistenta already reads. Design and rules: [docs/ahorro.md](docs/ahorro.md).
 
-- **Five modules, all read-only:** `src/ahorro/detector.ts` (pure signal detection), `escaner.ts` (periodic mail scan), `extracto.ts`, `propuesta.ts` (proposals with amount, reason and conditions) and `registro.ts` (local SQLite record). Cost €0: it only reads mail, no paid service.
-- **Not connected to the daemon yet.** The pieces are built and tested but unwired, so today nothing is scanned and nothing is proposed. Do not expect savings messages until the lane is wired.
+- **Modules, all read-only:** `src/ahorro/detector.ts` (pure signal detection), `escaneo.ts`/`escaner.ts` (periodic mail scan), `extracto.ts` (bank CSV), `propuesta.ts` (proposals with amount, reason and conditions), `reembolsos.ts` and `registro.ts` (local SQLite record). Cost €0: it only reads mail, no paid service.
+- **Wired, opt-in.** `src/cli.ts` runs `AhorroEscaneo` every 6 hours and the watchdog sweep shares the same scan, but only with `PA_AHORRO_ESCANEO=1` (off by default). The first pass only seeds history; new subscriptions are proposed once in the watchdog notice, and the `ahorro` tool lists subscriptions/refunds, dismisses or marks them in use, reads a CSV statement and scans on demand. Without the opt-in, nothing is scanned.
 - **Never cancels on its own.** A proposal always shows amount, period, next charge (marked "estimated" when inferred), yearly cost and reason; cancelling or claiming a refund always needs your explicit OK to that specific case.
 
 ## Connections (Calendar, GitHub and GerarAI)
 
-- **Calendar and GitHub readers (read-only).** A read-only Calendar reader and a read-only GitHub reader with chosen repos are in open pull requests [#2529](https://github.com/nicogarrr/asistenta/pull/2529) and [#2530](https://github.com/nicogarrr/asistenta/pull/2530). The `/conexiones` panel (view and revoke connections, including revoke-all and expired-token handling) is in open pull requests [#2518](https://github.com/nicogarrr/asistenta/pull/2518)–[#2520](https://github.com/nicogarrr/asistenta/pull/2520). None of these is merged yet.
+- **Calendar, GitHub and Gmail readers (read-only), in `main`.** `src/conexiones/` holds the connection registry, the `/conexiones` panel (view and revoke connections, including revoke-all and expired-token handling) and the `conexiones_leer` tool: calendar events, open GitHub PRs of the repos you chose, and Gmail sender/subject/date only (never the body, and only when you ask in that message). Tokens live in the vault; the model only ever sees a connection id. Nothing is connected until you connect an account with `/conexiones` (or `pa conexiones`).
 - **GerarAI link.** In your private chat, `/link <code>` sends a one-time code from the GerarAI panel, signed with HMAC-SHA256, so GerarAI knows that chat is the owner's without trusting a hand-typed chat id (`src/alerts/link-gerarai.ts`). The code and the secret are never logged or returned in any message.
-- **GerarAI alerts.** Alerts arrive through a webhook inbox (`src/alerts/inbox.ts`, [docs/alerts-inbox.md](docs/alerts-inbox.md)) as data: HMAC-verified, loopback/private only, never passed through the agent or the model. Asistenta today does **not** query GerarAI theses, portfolio or alerts — there is no GerarAI read client yet.
+- **GerarAI alerts and read client.** Alerts arrive through a webhook inbox (`src/alerts/inbox.ts`, [docs/alerts-inbox.md](docs/alerts-inbox.md)) as data: HMAC-verified, loopback/private only, never passed through the agent or the model. The read client also exists (`src/gerarai/client.ts` + the `gerarai` tool: theses, portfolio, alerts, sync, status; HMAC-signed, fail-closed, owner-only) — but the three endpoints it calls do not exist in GerarAI yet, so until they do it answers «GerarAI aún no expone este endpoint», which is different from «no data». Contract and setup: [docs/gerarai-cliente.md](docs/gerarai-cliente.md).
 
 ## Daily budget
 
-Spending is visible with `/consumo` (see [docs/consumo.md](docs/consumo.md)). A daily budget with a real brake (`PA_BUDGET_MODO=frenar`) is proposed in open pull request [#2528](https://github.com/nicogarrr/asistenta/pull/2528) and is not in `main` yet.
+Spending is visible with `/consumo` (see [docs/consumo.md](docs/consumo.md)). The daily budget with a real brake is in `main` (`src/core/budget-brake.ts`): with `PA_DAILY_BUDGET_EUR` set and `PA_BUDGET_MODO=frenar`, once the cap is passed new turns switch to the cheap model and background work is deferred until tomorrow (nothing is lost, and answering you is never braked; say «seguir igual hoy» to lift it for today). The default `avisar` mode only warns once a day. The cost is estimated from the catalogue, not your provider's invoice.
 
 ### Summary and conditions
 
@@ -205,9 +205,9 @@ Spending is visible with `/consumo` (see [docs/consumo.md](docs/consumo.md)). A 
 | --- | --- | --- |
 | Chat | Telegram conversations with your assistant | Requires your own bot token and provider key |
 | Approvals | Pending decisions in Telegram and in the panel | Does not replace reviewing the result nor authorize any action |
-| Memory and learning | Persistent memory, hybrid recall, lessons, nightly consolidation, weekly evolve | Some learning hooks are still being verified in production (see above) |
-| Savings | Subscription and refund detection from mail, read-only | Not connected to the daemon yet: nothing scanned or proposed today |
-| Connections | Read-only Calendar and GitHub readers, GerarAI link and alerts inbox | Readers and the `/conexiones` panel are in open PRs, not merged yet; no GerarAI read client yet |
+| Memory and learning | Persistent memory, hybrid recall, lessons, nightly consolidation, weekly evolve | Wired in the daemon, but the learning loop is not closed yet (see above) |
+| Savings | Subscription and refund detection from mail, read-only, wired into the daemon | Off unless `PA_AHORRO_ESCANEO=1`; proposals only, never cancels on its own |
+| Connections | Read-only Calendar/GitHub/Gmail readers and `/conexiones` panel in `main`; GerarAI link, alerts inbox and read client | Nothing connected until you connect it; GerarAI does not expose the read endpoints yet |
 | Voice dictation | Push-to-talk dictation in any app on your PC, fully local | Off by default; Windows with an interactive session; `PA_DICTADO=1` |
 | Recurring tasks and reminders | "every Monday", "every two weeks", "next week", "next month" | Natural-language scheduling with grace-window catch-up |
 | Feature requests by voice | Ask Asistenta for a new feature by talking to it; it proposes and validates changes itself | Only promoted with the full verification checklist |
@@ -253,7 +253,7 @@ On Windows, `pa` means `node dist\cli.js` inside the Asistenta folder.
 | `pa vault list` | Names of the stored keys, never their values |
 | `pa tv mac auto` | Reads the TV's MAC address so it can be woken over the network |
 
-On Telegram: `/estado` (Asistenta's health), `/recordatorios` (list and delete reminders without spending tokens), `/tv` (TV remote), `/link <code>` (link this private chat with GerarAI) and `/help` (every command).
+On Telegram: `/estado` (Asistenta's health), `/recordatorios` (list and delete reminders without spending tokens), `/tv` (TV remote), `/conexiones` (connected accounts: view, connect, revoke), `/link <code>` (link this private chat with GerarAI) and `/help` (every command).
 
 ## Essential configuration (.env)
 
@@ -275,6 +275,7 @@ On Telegram: `/estado` (Asistenta's health), `/recordatorios` (list and delete r
 | `PA_MEMORY_TEMAS` | `0` goes back to one memory file per chat instead of notes by topic (already-written topics are untouched) |
 | `PA_STATE_DIR` | Another folder for your data (by default, in your user profile) |
 | `PA_DAILY_BUDGET_EUR` and `PA_BUDGET_MODO` | Daily spending cap in euros; with `PA_BUDGET_MODO=frenar` it switches new turns to the cheap model and pauses background work once the cap is passed ([details](docs/consumo.md)) |
+| `PA_AHORRO_ESCANEO` | `1` turns on the [savings lane](#savings-ahorro) scan (read-only mail, every 6 hours); off by default |
 
 Every option, commented, is in [`.env.example`](.env.example). More in [Configuration without secrets](#configuration-without-secrets).
 
@@ -295,9 +296,9 @@ Every option, commented, is in [`.env.example`](.env.example). More in [Configur
 - External services have their own terms, quotas and data policies. Review the plan before enabling a key or an integration.
 - Exfiltration gate: as soon as a turn reads something private (files, memory, mail, documents, screen, terminal...), a `fetch`, `download` or browser request carrying data (query, long path, user in the URL or long subdomain) to a domain the turn has not yet visited asks for approval showing the full URL. Before reading anything private, browsing stays free. `PA_TAINT_GATE=0` disables it.
 - The browser checks the real address of each connection: a page whose name looks public but ends on your own PC or home network is refused and returns nothing. It does not cover your own signed-in Chrome driven over CDP.
-- The savings work (subscriptions and refunds from your email) is built in read-only pieces that are **not connected to the daemon yet**: nothing is scanned or proposed today. See [docs/ahorro.md](docs/ahorro.md).
+- The savings lane (subscriptions and refunds from your email) is read-only and wired, but **off unless `PA_AHORRO_ESCANEO=1`**: detection is heuristic reading of mail, not a bank fact, and dates inferred from a period are marked estimated. See [docs/ahorro.md](docs/ahorro.md).
 - The delegation code is not presented here as an operational multi-agent system: its existence does not prove connection to the daemon.
-- Decoy server (`señuelo`): off unless `PA_SENUELO=1`, loopback only, deterministic capped responses. Documented in `.env.example` (open PR [#2527](https://github.com/nicogarrr/asistenta/pull/2527)).
+- Decoy server (`señuelo`, `src/senuelo/`): in `main`, off unless `PA_SENUELO=1`, loopback only, deterministic capped responses. Documented in `.env.example`.
 
 ## FAQ and troubleshooting
 
@@ -315,13 +316,13 @@ Every option, commented, is in [`.env.example`](.env.example). More in [Configur
 
 **Can I run it on Linux?** Chat, memory, reminders and the panel, yes, with `PA_DESKTOP=off`. Desktop control, dictation and the tray icon are Windows-only. Follow [the manual install](#prerequisites).
 
-**CI is red on every pull request — is my change broken?** Not necessarily. Since 6 Dec 2026 all CI jobs fail in 1–4 seconds without running any steps (issue [#2478](https://github.com/nicogarrr/asistenta/issues/2478)). It is an infrastructure failure, not a verdict on the change. Do not merge on a red badge alone, but do not rewrite a change just because its CI went red in seconds either.
+**CI is red on every pull request — is my change broken?** Not necessarily. Since 6 Dec 2026 CI jobs have been failing in 1–4 seconds without running any steps (issue [#2478](https://github.com/nicogarrr/asistenta/issues/2478)); rechecked 12 Dec 2026, the latest merged PR's check is still not green. It is an infrastructure failure, not a verdict on the change — which also means CI is not protecting you: run typecheck, lint, build and the tests locally before merging.
 
-**Does the savings lane work yet?** No. The five `src/ahorro/*` modules exist and are tested, but they are not wired to the daemon, so nothing is scanned or proposed. See [Savings (ahorro)](#savings-ahorro).
+**Does the savings lane work yet?** Yes, if you turn it on: it is wired into the daemon but off by default (`PA_AHORRO_ESCANEO=1`). It only reads mail, proposes new subscriptions once, and never cancels anything without your explicit OK to that specific case. See [Savings (ahorro)](#savings-ahorro).
 
-**Does Asistenta read my GerarAI portfolio or theses?** Not yet. `/link` only proves your private chat is yours, and alerts arrive as verified data. There is no GerarAI read client. See [Connections](#connections-calendar-github-and-gerarai).
+**Does Asistenta read my GerarAI portfolio or theses?** The client is ready (`gerarai` tool, HMAC-signed, owner-only) but GerarAI does not expose the theses/portfolio/alerts endpoints yet, so today it says so instead of returning data. `/link` proves your private chat is yours, and alerts already arrive as verified data. See [Connections](#connections-calendar-github-and-gerarai) and [docs/gerarai-cliente.md](docs/gerarai-cliente.md).
 
-**It says it learns, but does it?** The memory, hybrid recall, lessons and evolve code exist and are tested (see [Memory and learning](#memory-and-learning)). A few learning hooks are still being verified for production wiring, and the README says so where it applies instead of pretending otherwise.
+**It says it learns, but does it?** Partly, and the README says where: memory, hybrid recall, corrections-as-rules, lessons and evolve are wired in the daemon and tested (see [Memory and learning](#memory-and-learning)), but the loop is not closed — routines, goals and subagents do not learn yet, and there is no outcome feedback. «Wired» is not «proven smarter».
 
 ## Uninstalling Asistenta
 
@@ -486,14 +487,16 @@ npm run build
 npm test
 ```
 
-The suite has 1,200+ test files; the runner executes a general phase and a serial phase for resource tests. CI runs on every push on Linux (`CI` workflow) and Windows (`Windows` workflow), and the installer workflow attaches the `.exe` installer to each GitHub release. Browser/desktop tests require their dependencies; Linux tests do not replace Windows verification. A test with a simulated process does not prove a real daemon stopped.
+The suite has 2,189 test files under `test/` (counted 12 Dec 2026; the docs-freshness guard keeps this number honest within a margin); the runner executes a general phase and a serial phase for resource tests. CI runs on every push on Linux (`CI` workflow) and Windows (`Windows` workflow), and the installer workflow attaches the `.exe` installer to each GitHub release. Browser/desktop tests require their dependencies; Linux tests do not replace Windows verification. A test with a simulated process does not prove a real daemon stopped.
 
 > **CI is down right now:** see the status box at the top of this file — issue [#2478](https://github.com/nicogarrr/asistenta/issues/2478). Until it is fixed, run the four commands above locally; a green local run is the only signal you have.
 
-- [`ROADMAP.md`](ROADMAP.md): work context and debts. Warning: it is dated 11-Oct-2026 and contradicts the current code in places — it still lists REA as discarded (REA is on by default, see [docs/rea.md](docs/rea.md)) and semantic search (S5) as a future phase (it shipped, see [docs/brecha2-memoria-aprendizaje.md](docs/brecha2-memoria-aprendizaje.md)). Treat it as a dated working note, not as the state of `main`.
+- [`ROADMAP.md`](ROADMAP.md): decisions, triggers and discarded options with their reasons. It carries dated corrections (REA was implemented after being discarded; semantic recall shipped) and a last-review date — but it is still a working note, not the state of `main`: for what exists today, trust this README and the code.
 - [`docs/memoria.md`](docs/memoria.md): memory layout, topics, privacy and the panel's edit/forget.
 - [`docs/brecha2-memoria-aprendizaje.md`](docs/brecha2-memoria-aprendizaje.md): semantic recall, the lessons loop and the user model.
-- [`docs/ahorro.md`](docs/ahorro.md): savings lane design, rules and what is not wired yet.
+- [`docs/ahorro.md`](docs/ahorro.md): savings lane design, rules and how it runs in production (opt-in).
+- [`docs/gerarai-cliente.md`](docs/gerarai-cliente.md): GerarAI read client and the endpoint contract GerarAI still has to expose.
+- [`docs/README.md`](docs/README.md): index of every guide in `docs/` (the docs-freshness guard fails if a guide is missing from it or a relative link breaks).
 - [`docs/alerts-inbox.md`](docs/alerts-inbox.md): GerarAI alerts inbox and the `/link` proof.
 - [`docs/evolve-bateria.md`](docs/evolve-bateria.md): the 74-case weekly evolve battery.
 - [`docs/voz-piper.md`](docs/voz-piper.md): local neural voice (sherpa-onnx) that downloads itself, with SAPI/Piper as fallback.
@@ -516,7 +519,10 @@ src/tools/         Tools available to the agent
 src/goals/         Goal persistence, execution and notices
 src/webui/         Local panel and authenticated API
 src/               Memory, permissions, providers and services
-src/ahorro/        Savings lane (read-only pieces, not wired to the daemon yet)
+src/ahorro/        Savings lane (read-only, wired, opt-in PA_AHORRO_ESCANEO=1)
+src/conexiones/    Connected accounts: registry, /conexiones panel, read-only readers
+src/gerarai/       GerarAI read client + alert ingest (endpoints pending in GerarAI)
+src/senuelo/       Decoy server (off unless PA_SENUELO=1, loopback only)
 src/memory/        Memory, hybrid recall, lessons, consolidation
 src/skills/        Skills store, lessons loop, refine-on-use
 src/evolve/        Weekly evolution cycle and battery
@@ -542,7 +548,7 @@ You do not need to start every component for basic chat. Read each feature's gui
 - **Memory:** profile facts, notes by topic and the episode diary, stored as files you can edit. See [docs/memoria.md](docs/memoria.md).
 - **Skill:** a saved how-to (`SKILL.md`) the agent loads on demand; lessons are skills of category `lecciones`.
 - **Evolve:** the weekly self-improvement cycle that only promotes a candidate with a verification receipt.
-- **Savings lane:** the `src/ahorro/*` modules that detect subscriptions and refunds from mail (read-only, unwired).
+- **Savings lane:** the `src/ahorro/*` modules that detect subscriptions and refunds from mail (read-only, wired, off unless `PA_AHORRO_ESCANEO=1`).
 
 ## Contributing
 

@@ -33,6 +33,11 @@ recomendaciones del equipo y lo descartado.
 - [`/reintentar` y `/compactar`](reintentar-compactar.md)
 - [Filtro de relevancia de eventos (fase 1)](attention-events.md)
 - [Canal de entrada de alertas (CavaAI -> Asistenta)](alerts-inbox.md)
+- [Cliente de lectura de GerarAI](gerarai-cliente.md) — tesis, cartera y alertas;
+  el cliente está en `main`, los endpoints aún no existen en GerarAI.
+- [Cierre mensual de gastos](cierre-mensual.md)
+- [Prepara el viaje (`/viaje`)](prepara-viaje.md)
+- [Despertares por reloj y propuesta de espaciar el latido](despertares.md)
 
 ## Correo
 
@@ -57,12 +62,13 @@ Ver [«Solapes conocidos»](#solapes-conocidos) más abajo.
 - [Buscar skills (`/skills buscar`)](skills-buscar.md)
 - [Investigación amplia en paralelo (`/investiga amplio`)](investiga-amplio.md)
 - [Auditoría de context engineering (27-oct-2026)](context-engineering-audit.md)
+- [PERSONALIDAD.md y memoria curada](personalidad-y-memoria-curada.md)
 
 ## Ahorro
 
-- [Ahorro: suscripciones y reembolsos desde el correo (diseño)](ahorro.md) —
-  diseño y piezas en solo lectura, aún sin conectar al daemon. Estado de cada
-  pieza en [Decisión: módulos sin cablear](decision-unwired.md).
+- [Ahorro: suscripciones y reembolsos desde el correo](ahorro.md) —
+  conectado al daemon, apagado salvo `PA_AHORRO_ESCANEO=1`; solo lectura,
+  propone y nunca cancela por su cuenta.
 
 ## REA: mirar apps por dentro
 
@@ -72,6 +78,7 @@ Ver [«Solapes conocidos»](#solapes-conocidos) más abajo.
 ## Tele
 
 - [Tele LG: órdenes, estado, encendido por red y modo cine](tv-ordenes.md)
+- [Conéctate a la TV: primera vez](tv-conectar.md)
 - [Inspección LG webOS sin cambios](tv-inspection.md)
 - [TV vision (piccap + magic_mapper) - plan de ejecución](tv-vision-setup.md)
 
@@ -86,6 +93,7 @@ Ver [«Solapes conocidos»](#solapes-conocidos) más abajo.
 ## Panel y acceso remoto
 
 - [Panel desde el móvil, sin abrir puertos (F14)](panel-remoto.md)
+- [Panel editable: qué se puede hacer y qué no (F1)](panel-editable-qa.md)
 - [`pa status`: cómo está Asistenta, sin tocar nada](status-cli-qa.md)
 
 ## MCP e integraciones
@@ -108,6 +116,8 @@ Ver [«Solapes conocidos»](#solapes-conocidos) más abajo.
   módulos de `test/orphan-modules.test.ts` que el daemon no usa.
 - [Enrutador web propio (search + fetch, gratis, con medición)](web-router.md)
 - [Benchmark enrutador web — 2026-10-17 (real, no simulado)](web-router-bench.md)
+- [Equipo de build (EXPLORER → PLANNER → IMPLEMENTER)](equipo-build.md)
+- [Ciclo semanal de calidad](calidad-semanal.md)
 
 ## Notas de verificación (QA)
 
@@ -124,6 +134,7 @@ Notas de qué se comprobó y con qué límites. No son guías de uso.
 - [Motivos de aprobación en español](approval-reasons-es-qa.md)
 - [Entrada secreta por pipe](vault-stdin-qa.md)
 - [Exclusión de escritores portable en Linux](vault-writer-lock-qa.md)
+- [Aislamiento de credenciales](aislamiento-credenciales.md)
 - [Ping del watcher de autoactualización](wake-2026-11-19.md)
 
 ## Subcarpetas
