@@ -47,6 +47,48 @@ export interface ProviderProfile {
   readonly keyless?: boolean;
   /** Compat flags específicos de pi-ai para este proveedor. */
   readonly compat?: Readonly<Record<string, unknown>>;
+  /**
+   * Caché de prompt DECLARADA de este proveedor: qué mecanismo consta y cuál
+   * no. 'unknown' es una respuesta válida y preferible a fingir soporte: el
+   * prefijo estable (system + nota estable + herramientas append-only) ayuda
+   * donde haya caché automática, pero no se promete ahorro donde no consta.
+   */
+  readonly promptCache: PromptCacheDecl;
+  /**
+   * Modelo rápido/barato SUGERIDO para PA_MODELO_RAPIDO en este proveedor
+   * (del catálogo de precios de models.ts). Solo sugerencia documentada:
+   * nunca se activa solo, bajar de modelo es decisión del dueño.
+   */
+  readonly fastModelHint?: string;
+}
+
+/**
+ * Mecanismo de caché de prompt de un proveedor:
+ * - 'cache-control': breakpoints explícitos (Anthropic; pi los pone).
+ * - 'prompt-cache-key': automática + clave de afinidad (OpenAI; pi la manda).
+ * - 'automatic': prefijo automático sin marcadores (DeepSeek, Gemini…).
+ * - 'passthrough': depende del modelo de detrás (OpenRouter, OpenCode Go).
+ * - 'local-prefix': reutilización KV local, sin factura (Ollama, vLLM…).
+ * - 'unknown': no consta; no se promete nada.
+ */
+export type PromptCacheKind =
+  | 'cache-control'
+  | 'prompt-cache-key'
+  | 'automatic'
+  | 'passthrough'
+  | 'local-prefix'
+  | 'unknown';
+
+export interface PromptCacheDecl {
+  readonly kind: PromptCacheKind;
+  /**
+   * true solo si consta retención larga (OpenAI 24h en modelos compatibles,
+   * Anthropic ttl 1h). Sin esto, PA_CACHE_RETENTION=long se acota a 'short':
+   * pi mandaría `prompt_cache_retention: 24h` a proveedores que pueden
+   * rechazar el parámetro desconocido.
+   */
+  readonly longRetention?: boolean;
+  readonly note: string;
 }
 
 export const PROVIDER_PROFILES: readonly ProviderProfile[] = [
@@ -58,6 +100,10 @@ export const PROVIDER_PROFILES: readonly ProviderProfile[] = [
     api: 'openai-completions',
     baseUrl: 'https://opencode.ai/inference/go/openai/v1',
     defaultModel: 'deepseek-v4.1-flash',
+    promptCache: {
+      kind: 'passthrough',
+      note: 'depende del modelo servido por Go; la sesión x-opencode-session da afinidad, el descuento de lectura no está garantizado por modelo',
+    },
     envKeys: ['OPENCODE_GO_API_KEY'],
     vaultKey: 'provider:apiKey',
     hostPattern: /^https:\/\/opencode\.ai\/(zen(\/|$)|inference\/go\/openai\/v1$)/,
@@ -69,6 +115,10 @@ export const PROVIDER_PROFILES: readonly ProviderProfile[] = [
     api: 'openai-completions',
     baseUrl: 'http://127.0.0.1:4096',
     defaultModel: 'deepseek-v4.1-flash-free',
+    promptCache: {
+      kind: 'local-prefix',
+      note: 'serve local: reutilización del prefijo en la máquina, sin factura por token',
+    },
     variant: 'max',
     envKeys: [],
     keyless: true,
@@ -80,6 +130,10 @@ export const PROVIDER_PROFILES: readonly ProviderProfile[] = [
     api: 'openai-completions',
     baseUrl: 'https://openrouter.ai/api/v1',
     defaultModel: 'thinkingmachines/inkling-small:free',
+    promptCache: {
+      kind: 'passthrough',
+      note: 'depende del proveedor de detrás; pi pone cache_control en modelos anthropic/* y x-session-id de afinidad',
+    },
     envKeys: ['OPENROUTER_API_KEY'],
     vaultKey: 'provider:openrouterKey',
     hostPattern: /^https:\/\/openrouter\.ai(\/|$)/,
@@ -91,6 +145,12 @@ export const PROVIDER_PROFILES: readonly ProviderProfile[] = [
     api: 'openai-completions',
     baseUrl: 'https://api.openai.com/v1',
     defaultModel: 'gpt-4.1-mini',
+    promptCache: {
+      kind: 'prompt-cache-key',
+      longRetention: true,
+      note: 'caché automática de prefijo + prompt_cache_key por sesión; retención 24h solo en modelos compatibles',
+    },
+    fastModelHint: 'gpt-4.1-nano',
     envKeys: ['OPENAI_API_KEY'],
     vaultKey: 'provider:openaiKey',
     hostPattern: /^https:\/\/api\.openai\.com(\/|$)/,
@@ -103,6 +163,12 @@ export const PROVIDER_PROFILES: readonly ProviderProfile[] = [
     api: 'anthropic-messages',
     baseUrl: 'https://api.anthropic.com',
     defaultModel: 'claude-sonnet-4-20250514',
+    promptCache: {
+      kind: 'cache-control',
+      longRetention: true,
+      note: 'breakpoints cache_control explícitos (pi: system, última herramienta y último mensaje); escritura ~1,25x, lectura ~0,1x',
+    },
+    fastModelHint: 'claude-3-5-haiku-latest',
     envKeys: ['ANTHROPIC_API_KEY'],
     vaultKey: 'provider:anthropicKey',
     hostPattern: /^https:\/\/api\.anthropic\.com(\/|$)/,
@@ -115,6 +181,11 @@ export const PROVIDER_PROFILES: readonly ProviderProfile[] = [
     api: 'openai-completions',
     baseUrl: 'https://generativelanguage.googleapis.com/v1beta/openai/',
     defaultModel: 'gemini-2.5-flash',
+    promptCache: {
+      kind: 'automatic',
+      note: 'caché implícita en modelos 2.5+ con prefijo común; sin marcadores por esta vía OpenAI-compatible',
+    },
+    fastModelHint: 'gemini-2.5-flash-lite',
     envKeys: ['GEMINI_API_KEY', 'GOOGLE_API_KEY'],
     vaultKey: 'provider:geminiKey',
     hostPattern: /^https:\/\/generativelanguage\.googleapis\.com(\/|$)/,
@@ -127,6 +198,11 @@ export const PROVIDER_PROFILES: readonly ProviderProfile[] = [
     api: 'openai-completions',
     baseUrl: 'https://api.groq.com/openai/v1',
     defaultModel: 'llama-3.3-70b-versatile',
+    promptCache: {
+      kind: 'automatic',
+      note: 'caché de prompt automática en modelos compatibles; sin marcadores',
+    },
+    fastModelHint: 'llama-3.1-8b-instant',
     envKeys: ['GROQ_API_KEY'],
     vaultKey: 'provider:groqKey',
     hostPattern: /^https:\/\/api\.groq\.com(\/|$)/,
@@ -138,6 +214,10 @@ export const PROVIDER_PROFILES: readonly ProviderProfile[] = [
     api: 'openai-completions',
     baseUrl: 'https://api.deepseek.com/v1',
     defaultModel: 'deepseek-chat',
+    promptCache: {
+      kind: 'automatic',
+      note: 'caché en disco automática por prefijo; acierto reportado como prompt_cache_hit_tokens',
+    },
     envKeys: ['DEEPSEEK_API_KEY'],
     vaultKey: 'provider:deepseekKey',
     hostPattern: /^https:\/\/api\.deepseek\.com(\/|$)/,
@@ -151,6 +231,10 @@ export const PROVIDER_PROFILES: readonly ProviderProfile[] = [
     api: 'openai-completions',
     baseUrl: 'https://api.x.ai/v1',
     defaultModel: 'grok-3-mini',
+    promptCache: {
+      kind: 'automatic',
+      note: 'caché de prompt automática por prefijo; sin marcadores',
+    },
     envKeys: ['XAI_API_KEY', 'GROK_API_KEY'],
     vaultKey: 'provider:xaiKey',
     hostPattern: /^https:\/\/api\.x\.ai(\/|$)/,
@@ -162,6 +246,10 @@ export const PROVIDER_PROFILES: readonly ProviderProfile[] = [
     api: 'openai-completions',
     baseUrl: 'https://api.mistral.ai/v1',
     defaultModel: 'mistral-small-latest',
+    promptCache: {
+      kind: 'unknown',
+      note: 'no consta caché de prompt por esta vía; no se promete ahorro',
+    },
     envKeys: ['MISTRAL_API_KEY'],
     vaultKey: 'provider:mistralKey',
     hostPattern: /^https:\/\/api\.mistral\.ai(\/|$)/,
@@ -173,6 +261,10 @@ export const PROVIDER_PROFILES: readonly ProviderProfile[] = [
     api: 'openai-completions',
     baseUrl: 'https://api.cerebras.ai/v1',
     defaultModel: 'llama-3.3-70b',
+    promptCache: {
+      kind: 'unknown',
+      note: 'no consta caché de prompt por esta vía; no se promete ahorro',
+    },
     envKeys: ['CEREBRAS_API_KEY'],
     vaultKey: 'provider:cerebrasKey',
     hostPattern: /^https:\/\/api\.cerebras\.ai(\/|$)/,
@@ -184,6 +276,10 @@ export const PROVIDER_PROFILES: readonly ProviderProfile[] = [
     api: 'openai-completions',
     baseUrl: 'https://api.together.xyz/v1',
     defaultModel: 'meta-llama/Llama-3.3-70B-Instruct-Turbo',
+    promptCache: {
+      kind: 'unknown',
+      note: 'no consta caché de prompt por esta vía; no se promete ahorro',
+    },
     envKeys: ['TOGETHER_API_KEY'],
     vaultKey: 'provider:togetherKey',
     hostPattern: /^https:\/\/api\.together\.xyz(\/|$)/,
@@ -195,6 +291,10 @@ export const PROVIDER_PROFILES: readonly ProviderProfile[] = [
     api: 'openai-completions',
     baseUrl: 'https://api.fireworks.ai/inference/v1',
     defaultModel: 'accounts/fireworks/models/deepseek-v3',
+    promptCache: {
+      kind: 'automatic',
+      note: 'caché de prompt automática por prefijo; sin marcadores',
+    },
     envKeys: ['FIREWORKS_API_KEY'],
     vaultKey: 'provider:fireworksKey',
     hostPattern: /^https:\/\/api\.fireworks\.ai(\/|$)/,
@@ -206,6 +306,10 @@ export const PROVIDER_PROFILES: readonly ProviderProfile[] = [
     api: 'openai-completions',
     baseUrl: 'https://api.deepinfra.com/v1/openai',
     defaultModel: 'deepseek-ai/DeepSeek-V3',
+    promptCache: {
+      kind: 'unknown',
+      note: 'no consta caché de prompt por esta vía; no se promete ahorro',
+    },
     envKeys: ['DEEPINFRA_API_KEY'],
     vaultKey: 'provider:deepinfraKey',
     hostPattern: /^https:\/\/api\.deepinfra\.com(\/|$)/,
@@ -217,6 +321,10 @@ export const PROVIDER_PROFILES: readonly ProviderProfile[] = [
     api: 'openai-completions',
     baseUrl: 'https://api.sambanova.ai/v1',
     defaultModel: 'Meta-Llama-3.3-70B-Instruct',
+    promptCache: {
+      kind: 'unknown',
+      note: 'no consta caché de prompt por esta vía; no se promete ahorro',
+    },
     envKeys: ['SAMBANOVA_API_KEY'],
     vaultKey: 'provider:sambanovaKey',
     hostPattern: /^https:\/\/api\.sambanova\.ai(\/|$)/,
@@ -229,6 +337,10 @@ export const PROVIDER_PROFILES: readonly ProviderProfile[] = [
     api: 'openai-completions',
     baseUrl: 'https://api.moonshot.ai/v1',
     defaultModel: 'kimi-k2-0711-preview',
+    promptCache: {
+      kind: 'automatic',
+      note: 'caché de contexto automática por prefijo; acierto en usage.cached_tokens',
+    },
     envKeys: ['MOONSHOT_API_KEY'],
     vaultKey: 'provider:moonshotKey',
     hostPattern: /^https:\/\/api\.moonshot\.(ai|cn)(\/|$)/,
@@ -241,6 +353,10 @@ export const PROVIDER_PROFILES: readonly ProviderProfile[] = [
     api: 'openai-completions',
     baseUrl: 'https://open.bigmodel.cn/api/paas/v4',
     defaultModel: 'glm-4.5-flash',
+    promptCache: {
+      kind: 'unknown',
+      note: 'no consta caché de prompt por esta vía; no se promete ahorro',
+    },
     envKeys: ['ZHIPU_API_KEY', 'ZAI_API_KEY'],
     vaultKey: 'provider:zhipuKey',
     hostPattern: /^https:\/\/(open\.bigmodel\.cn|api\.z\.ai)(\/|$)/,
@@ -253,6 +369,10 @@ export const PROVIDER_PROFILES: readonly ProviderProfile[] = [
     api: 'openai-completions',
     baseUrl: 'https://dashscope-intl.aliyuncs.com/compatible-mode/v1',
     defaultModel: 'qwen-plus',
+    promptCache: {
+      kind: 'automatic',
+      note: 'caché de contexto implícita por prefijo en DashScope; sin marcadores por esta vía',
+    },
     envKeys: ['DASHSCOPE_API_KEY', 'QWEN_API_KEY'],
     vaultKey: 'provider:qwenKey',
     hostPattern: /^https:\/\/dashscope(?:-intl)?\.aliyuncs\.com(\/|$)/,
@@ -264,6 +384,10 @@ export const PROVIDER_PROFILES: readonly ProviderProfile[] = [
     api: 'openai-completions',
     baseUrl: 'https://api.perplexity.ai',
     defaultModel: 'sonar',
+    promptCache: {
+      kind: 'unknown',
+      note: 'búsqueda con modelo: no consta caché de prompt; no se promete ahorro',
+    },
     envKeys: ['PERPLEXITY_API_KEY'],
     vaultKey: 'provider:perplexityKey',
     hostPattern: /^https:\/\/api\.perplexity\.ai(\/|$)/,
@@ -276,6 +400,10 @@ export const PROVIDER_PROFILES: readonly ProviderProfile[] = [
     api: 'openai-completions',
     baseUrl: 'https://router.huggingface.co/v1',
     defaultModel: 'Qwen/Qwen2.5-72B-Instruct',
+    promptCache: {
+      kind: 'unknown',
+      note: 'depende del proveedor de detrás del router; no se promete ahorro',
+    },
     envKeys: ['HF_TOKEN', 'HUGGINGFACE_API_KEY'],
     vaultKey: 'provider:hfKey',
     hostPattern: /^https:\/\/router\.huggingface\.co(\/|$)/,
@@ -287,6 +415,10 @@ export const PROVIDER_PROFILES: readonly ProviderProfile[] = [
     api: 'openai-completions',
     baseUrl: 'http://127.0.0.1:11434/v1',
     defaultModel: 'qwen3:8b',
+    promptCache: {
+      kind: 'local-prefix',
+      note: 'KV local reutilizable entre turnos del mismo prefijo; sin factura',
+    },
     envKeys: ['OLLAMA_API_KEY'],
     keyless: true,
   },
@@ -297,6 +429,10 @@ export const PROVIDER_PROFILES: readonly ProviderProfile[] = [
     api: 'openai-completions',
     baseUrl: 'http://127.0.0.1:1234/v1',
     defaultModel: 'local-model',
+    promptCache: {
+      kind: 'local-prefix',
+      note: 'KV local reutilizable entre turnos del mismo prefijo; sin factura',
+    },
     envKeys: ['LMSTUDIO_API_KEY'],
     keyless: true,
   },
@@ -308,6 +444,7 @@ export const PROVIDER_PROFILES: readonly ProviderProfile[] = [
     api: 'openai-completions',
     baseUrl: 'http://127.0.0.1:8080/v1',
     defaultModel: 'local-model',
+    promptCache: { kind: 'local-prefix', note: 'caché de prompt local de llama.cpp; sin factura' },
     envKeys: ['PA_API_KEY'],
     keyless: true,
   },
@@ -318,6 +455,10 @@ export const PROVIDER_PROFILES: readonly ProviderProfile[] = [
     api: 'openai-completions',
     baseUrl: 'http://127.0.0.1:8000/v1',
     defaultModel: 'local-model',
+    promptCache: {
+      kind: 'local-prefix',
+      note: 'prefix caching de vLLM si está activado en el servidor; sin factura',
+    },
     envKeys: ['VLLM_API_KEY', 'PA_API_KEY'],
     keyless: true,
   },

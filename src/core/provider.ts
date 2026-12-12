@@ -118,6 +118,25 @@ export function resolveCacheRetentionEnv(): 'none' | 'short' | 'long' {
   return 'short';
 }
 
+/**
+ * Retención efectiva para UN endpoint, según la caché declarada de su
+ * proveedor (providers-catalog.ts). 'long' solo pasa donde consta retención
+ * larga (OpenAI/Anthropic): pi traduciría 'long' a
+ * `prompt_cache_retention: 24h` también en Groq/DeepSeek/Gemini/custom, y un
+ * parámetro desconocido puede tumbar la petición con un 400. En el resto se
+ * acota a 'short' (automática/passthrough: pi no manda marcadores y el
+ * prefijo estable hace el trabajo; unknown: no se promete nada). 'none' del
+ * dueño manda siempre.
+ */
+export function cacheRetentionFor(
+  baseUrl: string,
+  requested: 'none' | 'short' | 'long' = resolveCacheRetentionEnv(),
+): 'none' | 'short' | 'long' {
+  if (requested !== 'long') return requested;
+  const profile = providerProfileForUrl(baseUrl);
+  return profile?.promptCache.longRetention ? 'long' : 'short';
+}
+
 export function extraModelIds(
   config: Pick<Config, 'model' | 'fallbackModel' | 'extraModels'>,
 ): string[] {
@@ -178,7 +197,7 @@ function buildModelEntry(opts: {
       input: c.inputPerMTok,
       output: c.outputPerMTok,
       cacheRead: c.cacheReadPerMTok ?? c.inputPerMTok,
-      cacheWrite: 0,
+      cacheWrite: c.cacheWritePerMTok ?? 0,
     },
   };
 }
@@ -449,8 +468,34 @@ export async function createProviderHandle(config: Config): Promise<ProviderHand
       rawComplete(withHeadersFor(m, options?.sessionId), context, { ...options, fetch: hy4Fetch });
   }
 
+  // La retención acotada por proveedor vale para TODA llamada, no solo el
+  // stream del agente: resúmenes, extracción y demás fondo van por
+  // models.completeSimple y antes heredaban el default de pi (o un
+  // PI_CACHE_RETENTION=long del entorno) sin pasar por la cota.
+  {
+    const rawStream = models.streamSimple.bind(models);
+    const rawComplete = models.completeSimple.bind(models);
+    const withRetention = <O extends { cacheRetention?: 'none' | 'short' | 'long' }>(
+      m: Model<string>,
+      options: O | undefined,
+    ): O =>
+      ({
+        ...options,
+        cacheRetention: cacheRetentionFor(
+          m.baseUrl,
+          options?.cacheRetention ?? resolveCacheRetentionEnv(),
+        ),
+      }) as O;
+    models.streamSimple = (m, context, options) => rawStream(m, context, withRetention(m, options));
+    models.completeSimple = (m, context, options) =>
+      rawComplete(m, context, withRetention(m, options));
+  }
+
   const streamFn: ProviderHandle['streamFn'] = (m, context, options) => {
-    const cacheRetention = options?.cacheRetention ?? resolveCacheRetentionEnv();
+    const cacheRetention = cacheRetentionFor(
+      m.baseUrl,
+      options?.cacheRetention ?? resolveCacheRetentionEnv(),
+    );
     const useGeminiSig = signatureFetch && isGoogleEndpoint(m.baseUrl) && !options?.fetch;
     const nextOptions = {
       ...options,

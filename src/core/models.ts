@@ -56,6 +56,12 @@ export interface ModelCaps {
   outputPerMTok: number;
   /** EUR por millon de tokens leidos de cache; si falta, se aplica inputPerMTok. */
   cacheReadPerMTok?: number;
+  /**
+   * EUR por millon de tokens ESCRITOS en cache. Solo donde consta sobreprecio
+   * (Anthropic ~1,25x la entrada); si falta, 0: la mayoria de caches
+   * automaticas no cobran escritura aparte y no se inventa un precio.
+   */
+  cacheWritePerMTok?: number;
   supportsImages: boolean;
   reasoning: boolean;
 }
@@ -117,6 +123,7 @@ const ANTHROPIC_DEFAULT: ModelCaps = {
   inputPerMTok: 2.75,
   outputPerMTok: 13.8,
   cacheReadPerMTok: 0.275,
+  cacheWritePerMTok: 3.44,
   supportsImages: true,
   reasoning: true,
 };
@@ -278,6 +285,7 @@ export const MODEL_CATALOG: Readonly<Record<ModelPreset, Readonly<Record<string,
       inputPerMTok: 13.8,
       outputPerMTok: 69.0,
       cacheReadPerMTok: 1.38,
+      cacheWritePerMTok: 17.25,
     },
     'claude-3-7-sonnet-latest': { ...ANTHROPIC_DEFAULT, id: 'claude-3-7-sonnet-latest' },
     'claude-3-5-haiku-latest': {
@@ -287,6 +295,7 @@ export const MODEL_CATALOG: Readonly<Record<ModelPreset, Readonly<Record<string,
       inputPerMTok: 0.74,
       outputPerMTok: 3.7,
       cacheReadPerMTok: 0.074,
+      cacheWritePerMTok: 0.93,
     },
     '*': ANTHROPIC_DEFAULT,
   },

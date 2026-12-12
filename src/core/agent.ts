@@ -46,7 +46,15 @@ import {
   retryRecoveryNote,
   sleep,
 } from './retry.js';
-import { classifyRequest, fastRouteFor, iterationBudgetFor, type RequestLevel } from './router.js';
+import {
+  classifyRequest,
+  complexRouteReason,
+  fastReplyEscalation,
+  fastRouteFor,
+  iterationBudgetFor,
+  type RequestLevel,
+  sensitiveRouteReason,
+} from './router.js';
 import { type RouteMatch, refsOf, routesOn, type TrailCall } from './rutas.js';
 import {
   collapseRouteMessages,
@@ -1760,6 +1768,8 @@ export class PersonalAgent {
         cheapModel: brake.model,
         modelChoice: this.#modelChoice,
         awaitingApproval: this.awaitingApproval,
+        // Ni con freno baja una tarea sensible/compleja (pagar, borrar, enviar…).
+        neverDegradeReason: sensitiveRouteReason(prompt) ?? complexRouteReason(prompt),
       });
       const candidate = degrade.degrade
         ? this.#modelById?.(degrade.model as string, `pa-${this.#sessionId}`)
@@ -2011,16 +2021,24 @@ export class PersonalAgent {
           : { text: prompt + retryRecoveryNote(shared.steps), images };
       };
 
-      // El modelo rápido falló (caído, sin cuota, contexto corto, lo que sea): este
-      // turno se repite UNA vez con el principal, sin gastar los reintentos de este.
+      // El modelo rápido falló (caído, sin cuota, contexto corto, lo que sea) o su
+      // respuesta no basta (vacía, negativa sin herramientas): este turno se repite
+      // UNA vez con el principal, sin gastar los reintentos de este.
+      const escalation = onFast
+        ? fastReplyEscalation({
+            error: result.error,
+            text: result.text,
+            toolCalls: result.toolCalls,
+            actionTask: routing.level === 2,
+          })
+        : null;
       const escalateFast =
-        onFast &&
-        Boolean(result.error) &&
+        Boolean(escalation) &&
         !this.#externalAbort &&
         !this.#runAbort.signal.aborted &&
         Date.now() < shared.deadline;
       if (escalateFast) {
-        this.#recordCircuitOutcome(this.#agent.state.model, result.error);
+        if (result.error) this.#recordCircuitOutcome(this.#agent.state.model, result.error);
         onFast = false;
         this.#agent.state.model = primaryModel;
         const cb = this.#selectCircuitFallback(chain);
@@ -2028,9 +2046,10 @@ export class PersonalAgent {
           chainAt = cb.chainAt;
           fellBack = true;
         }
-        log.warn('fast model failed: this run goes to the main model', {
+        log.warn('fast model not enough: this run goes to the main model', {
           from: this.#config.fastModel,
           to: this.#agent.state.model.id,
+          reason: escalation,
           error: result.error?.slice(0, 120),
         });
         syncThinkingLevel();

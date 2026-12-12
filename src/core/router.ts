@@ -82,7 +82,7 @@ const LEVEL1 = [
   // «¿» de apertura opcional: en español casi toda pregunta escrita bien lo lleva, y
   // sin él «¿qué hora es?» nunca era nivel 1.
   // Fin de palabra a mano: con \b, «qué» no casaba (la «é» no cuenta como letra para \b).
-  /^\s*¿?\s*(qu[eé]|cu[aá]l|cu[aá]ndo|d[oó]nde|qui[eé]n|cu[aá]nto)(?![\p{L}\p{N}_]).*\??\s*$/iu,
+  /^\s*¿?\s*(qu[eé]|cu[aá]l|cu[aá]ndo|d[oó]nde|qui[eé]n|cu[aá]nto|c[oó]mo)(?![\p{L}\p{N}_]).*\??\s*$/iu,
 ];
 
 /** Motivo de un texto sin ninguna señal: nivel 3 por prudencia, no por contenido. */
@@ -173,16 +173,121 @@ export interface FastRoute {
 }
 
 /**
- * Ruta por tipo de tarea (idea de los modelos especializados de Meta, 6-nov-2026):
- * lo corto y lo hablado va a un modelo rápido; lo que pide trabajo de verdad, al
- * principal. Pura y sin coste, como classifyRequest, y conservadora: ante la duda
- * (o un nivel forzado 2-4) se queda en el principal.
+ * Acciones con consecuencia o datos sensibles: NUNCA bajan al modelo rápido ni
+ * al barato del freno de presupuesto, aunque la frase sea corta («borra eso»,
+ * «paga el recibo»). Un modelo menor se equivoca más justo donde equivocarse
+ * cuesta dinero, un borrado, un mensaje a un tercero o un hecho durable mal
+ * guardado; el ahorro de un turno no paga eso. Preguntar por dinero no es
+ * moverlo: los patrones piden verbo de acción, no el tema.
+ */
+const SENSITIVE: ReadonlyArray<readonly [RegExp, string]> = [
+  [
+    /\b(paga|compra|reserva|transfiere|ingresa|vende|contrata|suscr[ií]b|domicilia)\b/i,
+    'dinero o compromiso',
+  ],
+  [/\b(borra|borrar|elimina|eliminar|formatea|desinstala|vac[ií]a la papelera)\b/i, 'borrado'],
+  [
+    /\b(env[ií]a|enviar|manda|mandar|escribe|escribir|llama|llamar|responde|responder|reenv[ií]a)\b[^.?!]{0,60}\b(a|al|para)\b/i,
+    'mensaje a un tercero',
+  ],
+  [
+    /\b(contrase[ñn]a|clave del banco|tarjeta|cvv|pin\b|credencial|token de acceso)/i,
+    'credenciales',
+  ],
+  [
+    /\b(recuerda|guarda|apunta|no olvides|anota)\b[^.?!]{0,40}\b(que|mi|me|soy|tengo|vivo|prefiero)\b/i,
+    'memoria durable',
+  ],
+  [
+    /\b(instala|instalar|ejecuta|ejecutar|powershell|remove-item|sudo\b|chmod\b)/i,
+    'ejecución o instalación',
+  ],
+  [/(\/etc\/|system32|\.env\b|\.ssh\b|id_rsa|vault\b)/i, 'ruta o fichero sensible'],
+  [
+    /\b(cancela|cancelar|anula|anular)\b[^.?!]{0,40}\b(reserva|vuelo|tren|hotel|suscripci|cita|pedido|cuenta)\b/i,
+    'cancelación con compromiso',
+  ],
+];
+
+/** Motivo sensible si el turno no debe bajar de modelo; null si puede. Puro. */
+export function sensitiveRouteReason(prompt: string): string | null {
+  const body = VOZ_MARCA.test(prompt) ? prompt.replace(VOZ_MARCA, ' ') : prompt;
+  for (const [re, why] of SENSITIVE) {
+    if (re.test(body)) return `tarea sensible (${why}): no baja de modelo`;
+  }
+  return null;
+}
+
+/**
+ * Complejidad que la clasificación por verbos no ve: texto largo pegado, código
+ * o varias frases encadenadas. Aunque el verbo sea «resume» (nivel 2), resumir
+ * 3.000 caracteres no es tarea de modelo rápido.
+ */
+export function complexRouteReason(prompt: string): string | null {
+  const body = VOZ_MARCA.test(prompt) ? prompt.replace(VOZ_MARCA, ' ').trim() : prompt.trim();
+  if (body.includes('```')) return 'lleva código: va al principal';
+  if (body.length > 600) return 'texto largo: va al principal';
+  const sentences = body.split(/[.!?\n]+/).filter((s) => s.trim().length > 0).length;
+  if (sentences >= 4) return 'varias frases encadenadas: va al principal';
+  return null;
+}
+
+/**
+ * Peticiones cortas y fáciles que classifyRequest deja en nivel 3 «sin señales»
+ * (no llevan verbo de su lista): «ponme al día», «dime un chiste», «explícame
+ * qué es X en dos frases». Solo el arranque imperativo/pregunta cuenta; una
+ * afirmación («mi madre dice que…») no es una petición fácil y sigue arriba.
+ */
+const EASY_REQUEST =
+  /^\s*¿?\s*(ponme|cu[eé]ntame|dime|expl[ií]came|explica|corrige|res[uú]meme|trad[uú]ceme|recu[eé]rdame|av[ií]same|despi[eé]rtame|pon|quita|sube|baja|pausa|reanuda|sigue|enciende|apaga)\b/i;
+
+/**
+ * ¿La respuesta del modelo rápido basta, o este turno se repite con el
+ * principal? Escalado por calidad, no solo por error del proveedor: respuesta
+ * vacía o una negativa sin haber usado herramientas en una tarea de acción.
+ * Solo sin llamadas de herramienta: si ya actuó, repetir podría duplicar el
+ * efecto, así que su respuesta (aunque floja) se entrega y queda en el log.
+ */
+export function fastReplyEscalation(input: {
+  error: string | null;
+  text: string;
+  toolCalls: number;
+  /** El turno pedía una acción (nivel 2), no solo charla. */
+  actionTask: boolean;
+}): string | null {
+  if (input.error) return 'el modelo rápido falló';
+  if (input.toolCalls > 0) return null;
+  const text = input.text.trim();
+  if (!text) return 'respuesta vacía del modelo rápido';
+  if (
+    input.actionTask &&
+    text.length <= 160 &&
+    /\b(no puedo|no s[eé] c[oó]mo|no tengo acceso|no me es posible|soy una ia|como modelo de lenguaje)\b/i.test(
+      text,
+    )
+  ) {
+    return 'negativa sin herramientas en tarea de acción';
+  }
+  return null;
+}
+
+/**
+ * Ruta por dificultad (idea de los modelos especializados de Meta, 6-nov-2026;
+ * ampliada 13-dic-2026): lo fácil va a un modelo rápido; lo que pide trabajo de
+ * verdad, al principal. Pura y sin coste, como classifyRequest, y conservadora:
+ * ante la duda (o un nivel forzado 2-4) se queda en el principal.
  *
+ * - Sensible o complejo (sensitiveRouteReason/complexRouteReason): principal,
+ *   siempre. Antes un «borra eso» por /voz sí bajaba; ya no.
  * - Charla o pregunta directa (nivel 1, también «n1: …»): rápido.
- * - Turno de /voz: rápido salvo señal clara de investigar, cambiar o construir
- *   (nivel 3-4 por palabras como «investiga», «compara», «implementa»…). Lo que solo
- *   cae en nivel 3 por no tener señales es una frase hablada normal: rápido.
- * - Todo lo demás: principal.
+ * - Acción simple corta (nivel 2, ≤400 caracteres): rápido. Antes solo /voz;
+ *   un «busca el precio…» escrito pagaba el modelo caro sin necesidad.
+ * - Petición fácil sin señales («ponme al día», «dime un chiste»): rápido.
+ * - Turno de /voz sin señales: rápido (frase hablada normal).
+ * - Todo lo demás (nivel 3-4 con señales): principal.
+ *
+ * El nivel forzado por el usuario («n1: …») manda incluso sobre la guarda
+ * sensible: es su decisión explícita, no una bajada automática.
  */
 export function fastRouteFor(prompt: string, opts: { hasImages?: boolean } = {}): FastRoute {
   if (opts.hasImages) {
@@ -196,8 +301,18 @@ export function fastRouteFor(prompt: string, opts: { hasImages?: boolean } = {})
       ? { fast: true, reason: 'nivel 1 forzado por el usuario' }
       : { fast: false, reason: `nivel ${c.level} forzado por el usuario` };
   }
+  const sensitive = sensitiveRouteReason(body);
+  if (sensitive) return { fast: false, reason: sensitive };
+  const complex = complexRouteReason(body);
+  if (complex) return { fast: false, reason: complex };
   if (c.level === 1) return { fast: true, reason: 'charla o pregunta directa' };
-  if (voz && (c.level === 2 || c.reasons[0] === SIN_SENALES)) {
+  if (c.level === 2 && body.length <= 400) {
+    return { fast: true, reason: voz ? 'turno de voz' : 'acción simple corta' };
+  }
+  if (c.reasons[0] === SIN_SENALES && body.length <= 280 && EASY_REQUEST.test(body)) {
+    return { fast: true, reason: 'petición fácil corta' };
+  }
+  if (voz && c.reasons[0] === SIN_SENALES) {
     return { fast: true, reason: 'turno de voz' };
   }
   return { fast: false, reason: `nivel ${c.level}: va al principal` };

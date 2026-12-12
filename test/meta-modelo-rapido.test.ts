@@ -72,10 +72,12 @@ const tool = {
 
 let seen: string[];
 let failFast: boolean;
+let emptyFast: boolean;
 
 beforeEach(() => {
   seen = [];
   failFast = false;
+  emptyFast = false;
   const faux = createFauxCore({
     provider: 'test-provider',
     models: [{ id: 'grande' }, { id: 'rapido' }, { id: 'otro' }],
@@ -85,6 +87,9 @@ beforeEach(() => {
     seen.push(model.id);
     if (model.id === 'rapido' && failFast) {
       return fauxAssistantMessage('', { stopReason: 'error', errorMessage: '404 model not found' });
+    }
+    if (model.id === 'rapido' && emptyFast) {
+      return fauxAssistantMessage('');
     }
     return fauxAssistantMessage(`respuesta de ${model.id}`) as AssistantMessage;
   };
@@ -179,6 +184,23 @@ describe('PA_MODELO_RAPIDO en el agente', () => {
     expect(r.text).toContain('respuesta de grande');
     expect(seen).toEqual(['rapido', 'grande']);
     expect(a.agent.state.model.id).toBe('grande');
+  });
+
+  it('si la respuesta del rápido no basta (vacía), el turno se repite con el principal', async () => {
+    emptyFast = true;
+    const a = await agent({ fastModel: 'rapido' });
+    const r = await a.run('hola');
+    expect(r.text).toContain('respuesta de grande');
+    expect(seen).toEqual(['rapido', 'grande']);
+  });
+
+  it('una acción simple escrita va al rápido; una sensible por voz, no', async () => {
+    const a = await agent({ fastModel: 'rapido' });
+    const r1 = await a.run('busca el precio del aceite');
+    expect(r1.text).toContain('respuesta de rapido');
+    const r2 = await a.run(VOZ('borra el archivo de ayer'));
+    expect(r2.text).toContain('respuesta de grande');
+    expect(seen).toEqual(['rapido', 'grande']);
   });
 
   it('sin PA_MODELO_RAPIDO todo va al principal, como antes', async () => {
