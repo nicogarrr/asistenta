@@ -94,7 +94,6 @@ Ver [«Solapes conocidos»](#solapes-conocidos) más abajo.
 
 - [Panel desde el móvil, sin abrir puertos (F14)](panel-remoto.md)
 - [Panel editable: qué se puede hacer y qué no (F1)](panel-editable-qa.md)
-- [Asistenta en el móvil como app (PWA) y avatar](pwa-movil.md)
 - [`pa status`: cómo está Asistenta, sin tocar nada](status-cli-qa.md)
 
 ## MCP e integraciones
@@ -107,6 +106,13 @@ Ver [«Solapes conocidos»](#solapes-conocidos) más abajo.
 - [Webhook local (`PA_WEBHOOK_PORT`)](webhook.md)
 - [Sandbox opcional para la herramienta shell (F12)](shell-sandbox.md)
 - [Ver y tocar el iPhone desde Asistenta (WebDriverAgent, experimental)](iphone-wda.md)
+
+## Fiabilidad y primeros pasos
+
+- [Feed, ideas, onboarding, dispositivos y salud](fiabilidad.md) —
+  `pa fiabilidad`: feed programado sin repeticiones, ideas accionables,
+  guía de primeros pasos, emparejamiento tras flag y healthchecks con
+  política de autorrecuperación; nota benchmark reproducible de evals.
 
 ## Auto-mejora, evals y decisiones
 
