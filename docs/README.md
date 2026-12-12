@@ -108,6 +108,13 @@ Ver [«Solapes conocidos»](#solapes-conocidos) más abajo.
 - [Sandbox opcional para la herramienta shell (F12)](shell-sandbox.md)
 - [Ver y tocar el iPhone desde Asistenta (WebDriverAgent, experimental)](iphone-wda.md)
 
+## Fiabilidad y primeros pasos
+
+- [Feed, ideas, onboarding, dispositivos y salud](fiabilidad.md) —
+  `pa fiabilidad`: feed programado sin repeticiones, ideas accionables,
+  guía de primeros pasos, emparejamiento tras flag y healthchecks con
+  política de autorrecuperación; nota benchmark reproducible de evals.
+
 ## Auto-mejora, evals y decisiones
 
 - [Auto-mejora: el examen de la batería](evolve-bateria.md)
