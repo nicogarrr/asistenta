@@ -1,5 +1,6 @@
 import { cpSync, existsSync, mkdirSync, readdirSync, renameSync, rmSync, statSync } from 'node:fs';
 import { basename, join } from 'node:path';
+import { encryptBackupDir } from './backup-crypto.js';
 import { wallClock } from './datecontext.js';
 import { loadDatabaseSync } from './sqlite.js';
 import { backedUp, stateEntry } from './state-files.js';
@@ -100,6 +101,8 @@ export interface BackupResult {
   /** Segunda copia completa (`mirrorDir` de la llamada), si se pidió. */
   mirrorDir?: string;
   mirrorPruned?: string[];
+  /** true si la copia quedó cifrada (copia.enc); el espejo replica el cifrado. */
+  encrypted?: boolean;
 }
 
 export function runBackup(opts: {
@@ -108,6 +111,8 @@ export function runBackup(opts: {
   destDir?: string;
   /** Segundo destino ADEMÁS del primero (otro disco, carpeta sincronizada). */
   mirrorDir?: string;
+  /** Frase del vault (backup:clave): con ella la copia va cifrada. Sin ella, en claro como hoy. */
+  passphrase?: string;
   now?: Date;
   keep?: number;
 }): BackupResult {
@@ -170,6 +175,20 @@ export function runBackup(opts: {
       if (existsSync(mirror)) cpSync(mirror, join(tmp, 'docs', 'mirror'), { recursive: true });
       copiedDirs.push('docs');
     }
+    if (opts.passphrase) {
+      // Cifrar ANTES de cerrar la copia del día: lo que queda en disco (y lo
+      // que replica el espejo) es solo copia.enc, nunca la carpeta en claro.
+      const encTmp = `${dir}.enc.tmp`;
+      rmSync(encTmp, { recursive: true, force: true });
+      try {
+        encryptBackupDir(tmp, encTmp, opts.passphrase);
+        rmSync(tmp, { recursive: true, force: true });
+        renameSync(encTmp, tmp);
+      } catch (err) {
+        rmSync(encTmp, { recursive: true, force: true });
+        throw err;
+      }
+    }
     rmSync(dir, { recursive: true, force: true });
     renameSync(tmp, dir);
   } catch (err) {
@@ -213,5 +232,5 @@ export function runBackup(opts: {
     for (const n of mirrorPruned) rmSync(join(mroot, n), { recursive: true, force: true });
     mirrorDir = mdir;
   }
-  return { dir, databases, copiedDirs, pruned, mirrorDir, mirrorPruned };
+  return { dir, databases, copiedDirs, pruned, mirrorDir, mirrorPruned, encrypted: Boolean(opts.passphrase) };
 }
