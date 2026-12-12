@@ -1,4 +1,5 @@
 import { sliceSafe } from '../text.js';
+import { diagnosticarConexiones, textoDiagnostico } from './diagnostico.js';
 import type { Estado, Ficha, RegistroConexiones, ResultadoRevocacion } from './ficha.js';
 
 /**
@@ -139,7 +140,7 @@ function resumen(r: ResultadoRevocacion, f: Ficha | undefined): string {
 /** Atiende un botón `cx:…`. Cualquier dato desconocido o mal formado solo vuelve a la lista. */
 export async function pulsarConexiones(registro: RegistroConexiones, data: string): Promise<Vista> {
   if (data === CB_HISTORIAL) return vistaHistorial(registro);
-  if (data === CB_CONECTAR_GITHUB) return vistaConexiones(registro, GUIA_CONECTAR_GITHUB);
+  if (data === CB_CONECTAR_GITHUB) return vistaDiagnostico(registro);
   if (data === CB_REVOCAR_TODO) {
     const antes = new Map(registro.listar().map((f) => [f.id, f]));
     const hechas = (await registro.revocarTodo()).filter(
@@ -158,6 +159,21 @@ export async function pulsarConexiones(registro: RegistroConexiones, data: strin
     return vistaConexiones(registro, resumen(await registro.revocar(id), ficha));
   }
   return vistaConexiones(registro);
+}
+
+/**
+ * Botón «Conectar GitHub»: guía de GitHub + diagnóstico de TODAS las cuentas
+ * en un paso (diagnostico.ts): qué hay, qué falta y el único paso siguiente
+ * por conector. No conecta nada ni pide secretos por chat.
+ */
+export function vistaDiagnostico(
+  registro: RegistroConexiones,
+  env: Record<string, string | undefined> = process.env,
+): Vista {
+  return {
+    text: `${GUIA_CONECTAR_GITHUB}\n\n${textoDiagnostico(diagnosticarConexiones(registro, env))}`,
+    buttons: [{ label: 'Volver', action: CB_LISTA }],
+  };
 }
 
 export const SOLO_DUENO = 'Las conexiones de cuentas son solo del dueño, en su chat privado.';

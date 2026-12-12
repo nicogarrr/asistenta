@@ -80,8 +80,18 @@ export function renderServiceWorkerPwa(): string {
   return `'use strict';
 
 // Cáscara de la PWA: panel, voz, manifest e iconos. La API nunca se cachea.
-const CACHE = 'asistenta-webui-v2';
-const CORE = ['/', '/voz', '/manifest.webmanifest', '/icono-192.png', '/icono-512.png'];
+const CACHE = 'asistenta-webui-v3';
+const CORE = [
+  '/',
+  '/voz',
+  '/manifest.webmanifest',
+  '/icon-192.png',
+  '/icon-512.png',
+  '/icon-maskable-512.png',
+  '/icon-180.png',
+  '/icono-192.png',
+  '/icono-512.png'
+];
 
 self.addEventListener('install', function (event) {
   event.waitUntil(
@@ -180,7 +190,8 @@ self.addEventListener('fetch', function (event) {
   }
 
   // Manifest e iconos: cache primero, red de reserva (y se refresca la copia).
-  if (url.pathname === '/manifest.webmanifest' || url.pathname.indexOf('/icono-') === 0) {
+  if (url.pathname === '/manifest.webmanifest' || url.pathname.indexOf('/icono-') === 0 ||
+    url.pathname.indexOf('/icon-') === 0) {
     event.respondWith(
       caches.match(peticion).then(function (copia) {
         var red = fetch(peticion)
@@ -200,7 +211,50 @@ self.addEventListener('fetch', function (event) {
       })
     );
   }
-});`;
+});
+// Avisos push (PA_PUSH=1 en el PC): el texto llega cifrado y solo se pinta
+// aquí. Sin suscripción este manejador nunca se dispara.
+self.addEventListener('push', function (event) {
+  var datos = { titulo: 'Asistenta', cuerpo: '', url: '/', tag: 'asistenta' };
+  try {
+    if (event.data) {
+      var leido = event.data.json();
+      if (leido && typeof leido === 'object') {
+        if (typeof leido.titulo === 'string' && leido.titulo) datos.titulo = leido.titulo;
+        if (typeof leido.cuerpo === 'string') datos.cuerpo = leido.cuerpo;
+        if (typeof leido.url === 'string' && leido.url.charAt(0) === '/') datos.url = leido.url;
+        if (typeof leido.tag === 'string' && leido.tag) datos.tag = leido.tag;
+      }
+    }
+  } catch (e) {}
+  event.waitUntil(
+    self.registration.showNotification(datos.titulo, {
+      body: datos.cuerpo,
+      tag: datos.tag,
+      icon: '/icon-192.png',
+      badge: '/icon-192.png',
+      data: { url: datos.url }
+    })
+  );
+});
+
+// Tocar el aviso abre el panel (o enfoca la ventana ya abierta) en su ruta.
+self.addEventListener('notificationclick', function (event) {
+  event.notification.close();
+  var destino = (event.notification.data && event.notification.data.url) || '/';
+  event.waitUntil(
+    self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then(function (ventanas) {
+      for (var i = 0; i < ventanas.length; i += 1) {
+        if ('focus' in ventanas[i]) {
+          if ('navigate' in ventanas[i]) ventanas[i].navigate(destino).catch(function () {});
+          return ventanas[i].focus();
+        }
+      }
+      return self.clients.openWindow(destino);
+    })
+  );
+});
+`;
 }
 
 // --- Icono PNG dibujado y codificado sin dependencias -----------------------

@@ -35,3 +35,35 @@ inválido (color que no es `#rrggbb`, nombre con marcas) cae al defecto.
 En `/voz`, tocar el orbe interrumpe siempre: mientras habla corta el audio y
 vuelve a escuchar, y mientras piensa cancela la petición en vuelo. «Manos
 libres» y «Leer respuestas en voz alta» se recuerdan entre visitas.
+
+## Avisos push (app cerrada)
+
+Apagados por defecto. Para encenderlos, en el `.env` del PC:
+
+```ini
+PA_PUSH=1
+```
+
+y reinicia Asistenta. Después, en el móvil con la app instalada, abre la
+guía («Guía» en la cabecera) → paso «Llévame en el móvil» → **«Activar
+avisos en este dispositivo»** y acepta el permiso de notificaciones. El
+botón solo aparece si el PC tiene `PA_PUSH=1` y el navegador soporta push;
+en iPhone hace falta la app instalada en pantalla de inicio (iOS 16.4+).
+Con **«Mandar aviso de prueba»** compruebas que llega con la app cerrada.
+
+Cómo va por dentro (sin dependencias nuevas): Web Push estándar
+(RFC 8030/8291/8292) con claves VAPID generadas en tu PC. El aviso viaja
+cifrado extremo a extremo hasta el móvil — el servicio push (FCM/Mozilla/
+Apple) solo ve el destino y el tamaño — y el texto es corto: título, una
+frase y la ruta del panel que abre el toque. La clave privada y las
+suscripciones viven en `push.json` (0600) en la carpeta de estado; una
+suscripción que el servicio da por muerta (404/410) se borra sola. Apagar
+`PA_PUSH` (o ponerlo a 0) corta todo: no se envía nada y las rutas
+`/api/push/*` responden que está apagado sin tocar disco. Opcional:
+`PA_PUSH_CONTACTO=mailto:tu@correo` como contacto VAPID.
+
+Ya avisa de las **aprobaciones pendientes**: al registrarse una, llega un
+push corto («Asistenta te pregunta por …», sin el texto de la pregunta) que
+abre la tarjeta de Aprobaciones. Briefings y seguimiento siguen por
+Telegram hasta pasar por el árbitro global de avisos: no se duplica ese
+sistema por la puerta de atrás.

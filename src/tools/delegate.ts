@@ -15,7 +15,7 @@ import { type BackgroundJob, backgroundStartedText } from '../core/background-de
 import { lazySchema, Type } from '../core/lazy-schema.js';
 import { poolRunner, runOrchestration } from '../core/orchestrator.js';
 import { resolveSpecialist, SPECIALISTS, specialistNames } from '../core/specialists.js';
-import type { SubagentPool } from '../core/subagent.js';
+import type { SubagentInfo, SubagentPool } from '../core/subagent.js';
 import type { RunStep } from '../skills/lessons.js';
 
 export const DELEGATE_TOOL_NAME = 'delegate';
@@ -27,12 +27,13 @@ const DelegateParams = lazySchema(() =>
         [
           Type.Literal('delegar'),
           Type.Literal('listar'),
+          Type.Literal('parte'),
           Type.Literal('enviar'),
           Type.Literal('cerrar'),
         ],
         {
           description:
-            'delegar (por defecto): lanza subagente(s). listar: subagentes de esta conversación con id y estado. enviar: instrucción a un subagente en marcha (id + mensaje). cerrar: corta un subagente concreto (id) sin tocar a los demás.',
+            'delegar (por defecto): lanza subagente(s). listar: subagentes de esta conversación con id y estado. parte: parte estructurado de avance (con id, de ese subagente; sin id, de todos) para contar cómo va sin sondear. enviar: instrucción a un subagente en marcha (id + mensaje). cerrar: corta un subagente concreto (id) sin tocar a los demás.',
         },
       ),
     ),
@@ -152,6 +153,8 @@ export interface DelegateDetails {
   error?: string;
   /** Se lanzó en segundo plano: el resultado llega después como turno del hilo. */
   background?: true;
+  /** Partes estructurados de accion=parte (y de listar, para quien consuma details). */
+  partes?: ParteSubagente[];
   /** Orquestación multiagente: estado, gasto y cabecera de la cadena de recibos. */
   orchestration?: {
     status: 'done' | 'partial' | 'failed';
@@ -238,6 +241,99 @@ export function subagentListText(pool: SubagentPool, owner?: string): string {
   ].join('\n');
 }
 
+/** Parte estructurado de un subagente: lo justo para contar avance sin inventar. */
+export interface ParteSubagente {
+  id: string;
+  etiqueta: string;
+  estado: SubagentInfo['status'];
+  quien: string;
+  /** Segundos desde que arrancó (o desde que entró en cola si aún no arrancó). */
+  antiguedadSegundos: number;
+  presupuesto: { maxLlamadas: number; usadas?: number };
+  duracionMs?: number;
+  error?: string;
+  /** Extracto del resultado si ya terminó; el texto entero va por su canal. */
+  resultado?: string;
+  /** Qué puede hacer el padre ahora con este hijo, en una frase. */
+  siguiente: string;
+}
+
+export function parteSubagente(info: SubagentInfo, ahoraMs: number = Date.now()): ParteSubagente {
+  const desde = info.startedAt ?? info.queuedAt;
+  const siguiente =
+    info.status === 'en-cola'
+      ? 'esperando hueco en el pool; no hay que hacer nada'
+      : info.status === 'en-marcha'
+        ? 'en marcha; con enviar puedes instruirlo y con cerrar cortarlo, sin sondear'
+        : info.status === 'hecho'
+          ? 'terminó bien; su resultado ya llegó o llega por su canal'
+          : info.status === 'cancelado'
+            ? 'cortado; si hace falta seguir, delega de nuevo con el contexto'
+            : 'falló; lee el error antes de reintentar y no lo des por hecho';
+  return {
+    id: info.id,
+    etiqueta: info.label,
+    estado: info.status,
+    quien: info.specialist ? `especialista ${info.specialist}` : (info.role ?? 'explorer'),
+    antiguedadSegundos: Math.max(0, Math.round((ahoraMs - desde) / 1000)),
+    presupuesto: {
+      maxLlamadas: info.maxToolCalls,
+      ...(info.toolCalls !== undefined ? { usadas: info.toolCalls } : {}),
+    },
+    ...(info.durationMs !== undefined ? { duracionMs: info.durationMs } : {}),
+    ...(info.error ? { error: info.error } : {}),
+    ...(info.resultExcerpt ? { resultado: info.resultExcerpt } : {}),
+    siguiente,
+  };
+}
+
+/** Texto del parte (uno o todos) + resumen de cabecera para contar de un vistazo. */
+export function parteText(
+  pool: SubagentPool,
+  owner?: string,
+  id?: string,
+  ahoraMs: number = Date.now(),
+): { texto: string; partes: ParteSubagente[] } {
+  const entries = pool.list(owner);
+  const elegidas = id ? entries.filter((e) => e.id === id) : entries;
+  if (id && elegidas.length === 0) {
+    return {
+      texto: `No hay ningún subagente con id ${id} en esta conversación (accion=listar da los ids).`,
+      partes: [],
+    };
+  }
+  if (elegidas.length === 0) {
+    return { texto: 'Sin subagentes en esta conversación: nada que contar.', partes: [] };
+  }
+  const partes = elegidas.map((e) => parteSubagente(e, ahoraMs));
+  const enMarcha = partes.filter((x) => x.estado === 'en-marcha' || x.estado === 'en-cola').length;
+  const hechos = partes.filter((x) => x.estado === 'hecho').length;
+  const fallos = partes.filter((x) => x.estado === 'error' || x.estado === 'cancelado').length;
+  const lineas = partes.map((x) => {
+    const gasto =
+      x.presupuesto.usadas !== undefined
+        ? ` · ${x.presupuesto.usadas}/${x.presupuesto.maxLlamadas} llamadas`
+        : ` · presupuesto ${x.presupuesto.maxLlamadas} llamadas`;
+    const dur =
+      x.duracionMs !== undefined
+        ? ` · tardó ${fmtDur(x.duracionMs)}`
+        : ` · lleva ${x.antiguedadSegundos} s`;
+    const extra = x.error
+      ? ` · error: ${x.error}`
+      : x.resultado
+        ? ` · resultado: ${x.resultado}`
+        : '';
+    return `- ${x.id} [${x.estado}] ${x.etiqueta} (${x.quien})${gasto}${dur}${extra}\n  Siguiente: ${x.siguiente}.`;
+  });
+  return {
+    texto: [
+      `Parte de subagentes: ${enMarcha} en marcha/en cola, ${hechos} hechos, ${fallos} con fallo o cortados.`,
+      ...lineas,
+    ].join('\n'),
+    partes,
+  };
+}
+
 /**
  * Crea la tool `delegate` sobre un pool ya configurado. `depthOf` devuelve la
  * profundidad del agente actual (el padre); el pool calcula la del hijo.
@@ -264,7 +360,7 @@ export function createDelegateTool(
     label: 'Delegar',
     description: [
       'Delega una tarea acotada a un subagente con historial y contexto nuevos. Para varias subtareas en paralelo con dependencias y presupuesto total, usa plan si está disponible en esta herramienta.',
-      'Con accion=listar ves los subagentes de esta conversación; con enviar le mandas una instrucción a uno en marcha y con cerrar lo cortas sin tocar a los demás. Los de segundo plano devuelven su resultado solos: no sondees la lista esperando.',
+      'Con accion=listar ves los subagentes de esta conversación y con accion=parte (id opcional) su parte de avance para contar cómo van sin inventar ni sondear; con enviar le mandas una instrucción a uno en marcha y con cerrar lo cortas sin tocar a los demás. Los de segundo plano devuelven su resultado solos: no sondees la lista esperando.',
       'Usalo para trabajo paralelizable o de lectura larga (buscar, resumir, comparar fuentes) que ensuciaria este hilo.',
       'No lo uses para pagos, compras, mensajes a terceros, borrados, escrituras ni decisiones irreversibles: el hijo no hereda aprobaciones previas y esas acciones seguirian necesitando permiso.',
       'Pasa en tools solo herramientas sin efectos secundarios; el hijo no recibe el transcript del padre ni sus permisos, y devuelve un resumen en texto.',
@@ -283,7 +379,17 @@ export function createDelegateTool(
       if (args.accion === 'listar') {
         return {
           content: [{ type: 'text' as const, text: subagentListText(pool, owner) }],
-          details: { depth: depthOf() } as DelegateDetails,
+          details: {
+            depth: depthOf(),
+            partes: pool.list(owner).map((e) => parteSubagente(e)),
+          } as DelegateDetails,
+        };
+      }
+      if (args.accion === 'parte') {
+        const parte = parteText(pool, owner, args.id);
+        return {
+          content: [{ type: 'text' as const, text: parte.texto }],
+          details: { depth: depthOf(), partes: parte.partes } as DelegateDetails,
         };
       }
       if (args.accion === 'enviar' || args.accion === 'cerrar') {

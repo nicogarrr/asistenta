@@ -1,16 +1,19 @@
 import { createHash, timingSafeEqual } from 'node:crypto';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { gzipSync } from 'node:zlib';
+import { approvals } from '../approvals/broker.js';
 import { leerLugar } from '../iphone/atajos.js';
 import { log } from '../log.js';
 import { idMemoriaValido } from '../memoria-panel.js';
 import { createServer } from '../node-http.js';
+import { paths } from '../paths.js';
 import { ATAJO_FALLO, ATAJO_MAX_TEXTO, atajoModo, responderAtajo } from './atajo.js';
 import { avatarConfig, avatarPng } from './avatar.js';
 import { panelFunciones } from './funciones-view.js';
-import { renderManifest, renderPage, renderServiceWorker } from './page.js';
+import { renderManifest, renderPage } from './page.js';
 import type { PanelEditResultado } from './panel-edit.js';
-import { iconoPng, RUTAS_ICONO } from './pwa.js';
+import { conectarPushAprobaciones, ServicioPush } from './push.js';
+import { iconoPng, RUTAS_ICONO, renderServiceWorkerPwa } from './pwa.js';
 import { renderVozPage } from './voz-page.js';
 import { tomarResto } from './voz-rapida.js';
 import {
@@ -208,6 +211,25 @@ export interface WebUiDeps {
   speak?(text: string): Promise<{ data: Buffer; mimeType: string } | null>;
   /** Al abrir /voz: carga whisper y la voz en segundo plano para que la primera nota no espere. */
   prewarm?(): void;
+  /**
+   * Avisos push a la PWA (push.ts). Sin inyectar, el servidor crea el suyo
+   * desde el entorno: apagado salvo `PA_PUSH=1` exacto, y entonces las rutas
+   * /api/push/* responden que está apagado sin tocar disco.
+   */
+  push?: ServicioPush;
+}
+
+/** Servicio push por defecto (uno por proceso); la inyección es para tests. */
+let pushPorDefecto: ServicioPush | null = null;
+function servicioPush(deps: WebUiDeps): ServicioPush {
+  if (deps.push) return deps.push;
+  if (!pushPorDefecto) {
+    pushPorDefecto = new ServicioPush({ stateDir: paths.state });
+    // Aprobación nueva → aviso push al móvil (no-op con PA_PUSH apagado).
+    // Una sola vez por proceso: el singleton del broker es el del daemon.
+    conectarPushAprobaciones(approvals, pushPorDefecto);
+  }
+  return pushPorDefecto;
 }
 
 const DEFAULT_HOST = '127.0.0.1';
@@ -359,7 +381,12 @@ type ApiRoute =
   | { method: 'POST'; kind: 'tareaPosponer'; id: number }
   | { method: 'POST'; kind: 'tareaAgente'; id: number }
   | { method: 'POST'; kind: 'rutinaPausar' }
-  | { method: 'POST'; kind: 'rutinaReanudar' };
+  | { method: 'POST'; kind: 'rutinaReanudar' }
+  | { method: 'GET'; kind: 'pushClave' }
+  | { method: 'GET'; kind: 'pushLista' }
+  | { method: 'POST'; kind: 'pushSuscribir' }
+  | { method: 'POST'; kind: 'pushBaja' }
+  | { method: 'POST'; kind: 'pushPrueba' };
 
 function describeError(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
@@ -558,6 +585,16 @@ function matchApiRoute(pathname: string): ApiRoute | null {
       return { method: 'POST', kind: 'memoryEdit' };
     case '/api/voz/calentar':
       return { method: 'GET', kind: 'vozCalentar' };
+    case '/api/push/clave':
+      return { method: 'GET', kind: 'pushClave' };
+    case '/api/push/suscripciones':
+      return { method: 'GET', kind: 'pushLista' };
+    case '/api/push/suscribir':
+      return { method: 'POST', kind: 'pushSuscribir' };
+    case '/api/push/baja':
+      return { method: 'POST', kind: 'pushBaja' };
+    case '/api/push/prueba':
+      return { method: 'POST', kind: 'pushPrueba' };
     default:
       break;
   }
@@ -1067,6 +1104,44 @@ async function respondApi(
         payload = { ok: true, mensaje: result.mensaje };
         break;
       }
+      case 'pushClave': {
+        const push = servicioPush(deps);
+        payload = { activo: push.activo(), clavePublica: push.clavePublica() };
+        break;
+      }
+      case 'pushLista': {
+        const push = servicioPush(deps);
+        payload = { activo: push.activo(), suscripciones: push.listar() };
+        break;
+      }
+      case 'pushSuscribir': {
+        const push = servicioPush(deps);
+        if (!push.activo())
+          throw new HttpError(403, 'Los avisos push están apagados (PA_PUSH=1 en el .env del PC).');
+        const etiqueta = typeof body.etiqueta === 'string' ? body.etiqueta : '';
+        const r = push.suscribir(body.suscripcion, etiqueta);
+        if (!r.ok) throw new HttpError(400, r.error ?? 'Suscripción no válida.');
+        payload = { ok: true, id: r.id };
+        break;
+      }
+      case 'pushBaja': {
+        const push = servicioPush(deps);
+        payload = { ok: true, baja: push.baja(body.endpoint) };
+        break;
+      }
+      case 'pushPrueba': {
+        const push = servicioPush(deps);
+        if (!push.activo())
+          throw new HttpError(403, 'Los avisos push están apagados (PA_PUSH=1 en el .env del PC).');
+        const r = await push.enviar({
+          titulo: 'Asistenta',
+          cuerpo: 'Aviso de prueba: los avisos push llegan a este dispositivo.',
+          url: '/',
+          tag: 'prueba',
+        });
+        payload = { ok: r.enviadas > 0, ...r };
+        break;
+      }
       case 'approval': {
         const decision = body.decision;
         if (typeof decision !== 'string' || !DECISIONS.has(decision as ApprovalDecision)) {
@@ -1353,7 +1428,7 @@ async function handleRequest(
     }
     case '/sw.js':
       res.setHeader('Cache-Control', 'no-cache');
-      send(res, 200, renderServiceWorker(), 'text/javascript; charset=utf-8');
+      send(res, 200, renderServiceWorkerPwa(), 'text/javascript; charset=utf-8');
       return;
     default: {
       // Iconos PNG de la PWA (192/512/maskable/apple): sin ellos Chrome no
@@ -1479,6 +1554,9 @@ export async function startWebUi(
   }
   const host = opts?.host?.trim() || DEFAULT_HOST;
   assertLoopbackHost(host);
+  // Push por defecto: crea el servicio y conecta aprobaciones→push una vez
+  // (sin tocar disco ni red mientras PA_PUSH no valga 1).
+  if (!deps.push) servicioPush(deps);
   const allowedHosts = (opts?.allowedHosts ?? []).map((h) => hostHeaderName(h)).filter(Boolean);
 
   const server = createServer((req, res) => {

@@ -173,7 +173,10 @@ function renderControlesAvatar(): string {
 
 function renderControlesInstalar(): string {
   return `<p><button id="guia-instalar" type="button" class="guia-primario" hidden>Instalar Asistenta</button></p>
-        <p class="guia-nota" id="guia-instalar-nota">Si no aparece el botón: en Android, menú ⋮ → «Instalar aplicación»; en iPhone, Compartir → «Añadir a pantalla de inicio».</p>`;
+        <p class="guia-nota" id="guia-instalar-nota">Si no aparece el botón: en Android, menú ⋮ → «Instalar aplicación»; en iPhone, Compartir → «Añadir a pantalla de inicio».</p>
+        <p><button id="guia-push" type="button" class="guia-primario" hidden>Activar avisos en este dispositivo</button>
+        <button id="guia-push-prueba" type="button" hidden>Mandar aviso de prueba</button></p>
+        <p class="guia-nota" id="guia-push-nota" hidden></p>`;
 }
 
 /**
@@ -319,6 +322,90 @@ export function renderOnboardingScript(): string {
     evento.preventDefault();
     eventoInstalar = evento;
     pintarInstalar();
+
+  // Avisos push (PA_PUSH=1 en el PC): el botón solo aparece si el panel los
+  // tiene encendidos y el navegador los soporta. En iPhone hace falta la app
+  // instalada en pantalla de inicio (iOS 16.4+); sin instalar no hay push.
+  var botonPush = document.getElementById('guia-push');
+  var botonPushPrueba = document.getElementById('guia-push-prueba');
+  var notaPush = document.getElementById('guia-push-nota');
+  function tokenPanel() {
+    try { return (localStorage.getItem('asistenta.webui.token') || '').trim(); } catch (e) { return ''; }
+  }
+  function apiPush(ruta, cuerpo) {
+    return fetch(ruta, {
+      method: cuerpo ? 'POST' : 'GET',
+      headers: {
+        Authorization: 'Bearer ' + tokenPanel(),
+        'Content-Type': 'application/json'
+      },
+      body: cuerpo ? JSON.stringify(cuerpo) : undefined
+    }).then(function (r) { return r.json().catch(function () { return {}; }); });
+  }
+  function claveABytes(clave) {
+    var relleno = '='.repeat((4 - (clave.length % 4)) % 4);
+    var base64 = (clave + relleno).replace(/-/g, '+').replace(/_/g, '/');
+    var crudo = atob(base64);
+    var bytes = new Uint8Array(crudo.length);
+    for (var i = 0; i < crudo.length; i += 1) bytes[i] = crudo.charCodeAt(i);
+    return bytes;
+  }
+  function decirPush(texto) {
+    if (!notaPush) return;
+    notaPush.hidden = !texto;
+    notaPush.textContent = texto || '';
+  }
+  if (botonPush && 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window) {
+    apiPush('/api/push/clave').then(function (datos) {
+      if (!datos.activo || !datos.clavePublica) return;
+      botonPush.hidden = false;
+      return navigator.serviceWorker.ready.then(function (registro) {
+        return registro.pushManager.getSubscription().then(function (sub) {
+          if (sub) {
+            botonPush.textContent = 'Avisos activados en este dispositivo ✓';
+            botonPush.disabled = true;
+            if (botonPushPrueba) botonPushPrueba.hidden = false;
+          }
+        });
+      });
+    }).catch(function () {});
+    botonPush.addEventListener('click', function () {
+      botonPush.disabled = true;
+      decirPush('Pidiendo permiso de notificaciones…');
+      Notification.requestPermission().then(function (permiso) {
+        if (permiso !== 'granted') throw new Error('permiso denegado');
+        return apiPush('/api/push/clave');
+      }).then(function (datos) {
+        if (!datos.clavePublica) throw new Error('push apagado en el PC');
+        return navigator.serviceWorker.ready.then(function (registro) {
+          return registro.pushManager.subscribe({
+            userVisibleOnly: true,
+            applicationServerKey: claveABytes(datos.clavePublica)
+          });
+        });
+      }).then(function (sub) {
+        return apiPush('/api/push/suscribir', {
+          suscripcion: sub.toJSON(),
+          etiqueta: navigator.platform || 'móvil'
+        });
+      }).then(function (r) {
+        if (!r.ok) throw new Error(r.error || 'no se pudo guardar');
+        botonPush.textContent = 'Avisos activados en este dispositivo ✓';
+        if (botonPushPrueba) botonPushPrueba.hidden = false;
+        decirPush('Listo: te avisaré aquí aunque la app esté cerrada.');
+      }).catch(function (e) {
+        botonPush.disabled = false;
+        decirPush('No se pudo activar: ' + (e && e.message ? e.message : 'error') + '. En iPhone, instala primero la app en pantalla de inicio.');
+      });
+    });
+    if (botonPushPrueba) {
+      botonPushPrueba.addEventListener('click', function () {
+        apiPush('/api/push/prueba', {}).then(function (r) {
+          decirPush(r.ok ? 'Aviso de prueba enviado.' : 'No salió el aviso: revisa que PA_PUSH=1 sigue en el PC.');
+        }).catch(function () { decirPush('No salió el aviso de prueba.'); });
+      });
+    }
+  }
   });
   window.addEventListener('appinstalled', function () {
     eventoInstalar = null;

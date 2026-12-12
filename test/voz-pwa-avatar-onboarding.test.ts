@@ -176,7 +176,7 @@ describe('PWA instalable', () => {
     expect(sw).toContain("'/voz'");
     expect(sw).toContain("'/icono-192.png'");
     expect(sw).toContain("indexOf('/api/')");
-    expect(sw).toContain('asistenta-webui-v2');
+    expect(sw).toContain('asistenta-webui-v3');
   });
 
   it('los iconos son PNG válidos del tamaño pedido', () => {
