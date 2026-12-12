@@ -134,6 +134,9 @@ import { BoundedMap } from './bounded-map.js';
 import { BrowserService, ownerBrowserProfileKey } from './browser/service.js';
 import { EMAIL_CHANNEL, emailAuditRecord, taintEmailTurn } from './channels/email.js';
 import { setupEmailChannel } from './channels/email-setup.js';
+import { MessageJournal } from './channels/message-journal.js';
+import { setupSignalChannel } from './channels/signal.js';
+import { setupWhatsAppChannel } from './channels/whatsapp.js';
 import {
   cleanForTelegram,
   friendlyError,
@@ -2408,7 +2411,11 @@ async function serveCommand(control?: ControlStartup): Promise<number> {
       return (await client.getState()).state;
     },
   };
-  const registry = new ChannelRegistry();
+  // Journal multicanal: dedup de entrantes que reentregan (correo/WhatsApp/
+  // Signal) y registro de mensajes sin guardar el texto. Ver docs/mensajeria.md.
+  const registry = new ChannelRegistry({
+    journal: new MessageJournal(join(paths.state, 'mensajes-journal.jsonl')),
+  });
   registry.register(telegram);
   // F10: correo como canal (apagado salvo PA_CORREO_CANAL=1; solo remitentes de la lista con dkim=pass).
   const emailSetup = await setupEmailChannel({
@@ -2429,6 +2436,16 @@ async function serveCommand(control?: ControlStartup): Promise<number> {
   if (emailSetup.channel) registry.register(emailSetup.channel);
   else if (process.env.PA_CORREO_CANAL === '1')
     log.warn('correo canal sin arrancar', { reason: emailSetup.reason });
+  // WhatsApp/Signal: adaptadores completos tras flag apagado; sin flag no se
+  // registra nada ni se toca ninguna cuenta (docs/mensajeria.md).
+  const whatsAppSetup = setupWhatsAppChannel();
+  if (whatsAppSetup.channel) registry.register(whatsAppSetup.channel);
+  else if (process.env.PA_WHATSAPP_CANAL === '1')
+    log.warn('whatsapp canal sin arrancar', { reason: whatsAppSetup.reason });
+  const signalSetup = setupSignalChannel();
+  if (signalSetup.channel) registry.register(signalSetup.channel);
+  else if (process.env.PA_SIGNAL_CANAL === '1')
+    log.warn('signal canal sin arrancar', { reason: signalSetup.reason });
 
   const screen = new WindowsScreen();
   // Voz local (sherpa-onnx) primero; mientras se descarga o si falla, la de siempre.
