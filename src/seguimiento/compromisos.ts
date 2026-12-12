@@ -250,7 +250,8 @@ export class CompromisoStore {
       .prepare(
         'SELECT at, texto FROM compromiso_actividad WHERE compromiso_id = ? ORDER BY id DESC LIMIT ?',
       )
-      .all(id, Math.max(1, Math.min(limite, 200))) as ActividadCompromiso[];
+      .all(id, Math.max(1, Math.min(limite, 200)))
+      .map((row) => ({ at: String(row.at), texto: String(row.texto) }));
   }
 
   /** Nota de progreso sin cambiar el estado (la actividad de un seguimiento). */
