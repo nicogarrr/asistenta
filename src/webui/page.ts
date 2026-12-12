@@ -7,6 +7,7 @@
  * textContent, nunca con innerHTML.
  */
 
+import { type AvatarConfig, avatarConfig, avatarSvg, escapeHtml } from './avatar.js';
 import {
   agruparMemoria,
   anuncioPendientes,
@@ -27,19 +28,10 @@ import {
 } from './client-format.js';
 import { renderMiniAppScript } from './miniapp.js';
 
-// El logo de Asistenta (scripts/windows-app/icono.mjs: «A» blanca en placa grafito y punto azul).
-const ICON_SVG = [
-  '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">',
-  '<rect width="512" height="512" rx="112" fill="#111827"/>',
-  '<rect x="4" y="4" width="504" height="504" rx="108" fill="none" stroke="#ffffff"',
-  ' stroke-opacity=".16" stroke-width="8"/>',
-  '<path d="M150 396 256 120l106 276" fill="none" stroke="#ffffff" stroke-width="58"',
-  ' stroke-linejoin="round"/>',
-  '<circle cx="256" cy="318" r="30" fill="#4f8cff"/>',
-  '</svg>',
-].join('');
-
-const ICON_DATA_URI = `data:image/svg+xml,${encodeURIComponent(ICON_SVG)}`;
+// El avatar (nombre, inicial y colores) es configurable con PA_AVATAR_* (avatar.ts).
+function iconDataUri(cfg: AvatarConfig): string {
+  return `data:image/svg+xml,${encodeURIComponent(avatarSvg(cfg))}`;
+}
 
 /**
  * Script con las funciones puras de client-format.ts, copiadas tal cual al
@@ -85,22 +77,25 @@ export function renderFormatScript(): string {
 })();`;
 }
 
-export function renderPage(): string {
+export function renderPage(cfg: AvatarConfig = avatarConfig()): string {
+  const nombre = escapeHtml(cfg.nombre);
   return `<!doctype html>
 <html lang="es">
 <head>
   <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
   <meta name="color-scheme" content="dark" />
-  <meta name="theme-color" content="#0b0f14" />
-  <meta name="description" content="Panel local de Asistenta: chat, aprobaciones y estado." />
+  <meta name="theme-color" content="${cfg.fondo}" />
+  <meta name="description" content="Panel local de ${nombre}: chat, voz, aprobaciones y estado." />
+  <meta name="mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
-  <meta name="apple-mobile-web-app-title" content="Asistenta" />
+  <meta name="apple-mobile-web-app-title" content="${nombre}" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
-  <title>Asistenta · Panel local</title>
+  <title>${nombre} · Panel local</title>
   <link rel="manifest" href="/manifest.webmanifest" />
-  <link rel="icon" type="image/svg+xml" href="${ICON_DATA_URI}" />
-  <link rel="apple-touch-icon" sizes="180x180" href="${ICON_DATA_URI}" />
+  <link rel="icon" type="image/svg+xml" href="${iconDataUri(cfg)}" />
+  <link rel="icon" type="image/png" sizes="192x192" href="/icon-192.png" />
+  <link rel="apple-touch-icon" sizes="180x180" href="/icon-180.png" />
   <style>
     :root {
       color-scheme: dark;
@@ -157,14 +152,33 @@ export function renderPage(): string {
       height: 42px;
       border-radius: 13px;
       border: 1px solid #264357;
-      background: linear-gradient(145deg, #102433, #0c131b);
-      color: var(--acento);
-      display: grid;
-      place-items: center;
-      font-size: 20px;
-      font-weight: 700;
-      letter-spacing: -0.04em;
       box-shadow: 0 8px 24px #0006;
+    }
+    /* Barra inferior del móvil: chat, voz y estado a un toque, como una app. */
+    .nav-movil { display: none; }
+    @media (max-width: 780px) {
+      body { padding-bottom: calc(76px + env(safe-area-inset-bottom, 0px)); }
+      .nav-movil {
+        display: grid;
+        grid-template-columns: repeat(3, 1fr);
+        position: fixed;
+        left: 0; right: 0; bottom: 0;
+        z-index: 30;
+        background: rgba(11, 15, 20, 0.94);
+        border-top: 1px solid var(--borde);
+        padding: 8px 10px calc(8px + env(safe-area-inset-bottom, 0px));
+        gap: 8px;
+      }
+      .nav-movil a {
+        text-align: center;
+        color: var(--texto);
+        text-decoration: none;
+        padding: 10px 4px;
+        border-radius: 10px;
+        background: #1b2735;
+        border: 1px solid #2a3a4d;
+        font-size: 15px;
+      }
     }
     h1 { margin: 0; font-size: 20px; letter-spacing: -0.02em; }
     .subtitulo { margin: 1px 0 0; color: var(--suave); font-size: 13px; }
@@ -492,14 +506,15 @@ export function renderPage(): string {
   <a class="skip" href="#contenido">Saltar al contenido</a>
   <header class="cabecera">
     <div class="marca">
-      <span class="marca-icono" aria-hidden="true">A</span>
+      <img class="marca-icono" src="/icon-192.png" alt="" width="42" height="42" />
       <div>
-        <h1>Asistenta</h1>
-        <p class="subtitulo">Panel local · chat y control</p>
+        <h1>${nombre}</h1>
+        <p class="subtitulo">Panel local · chat, voz y control</p>
       </div>
     </div>
     <div class="acciones">
       <span id="actualizado" class="actualizado" role="status" aria-live="polite">Sin actualizar</span>
+      <button id="instalar" type="button" hidden>📲 Instalar app</button>
       <button id="refrescar" type="button">Actualizar todo</button>
     </div>
   </header>
@@ -532,7 +547,7 @@ export function renderPage(): string {
         </div>
       </article>
 
-      <article class="tarjeta" aria-labelledby="titulo-chat">
+      <article id="tarjeta-chat" class="tarjeta" aria-labelledby="titulo-chat">
         <header class="tarjeta-cabecera">
           <h2 id="titulo-chat">Chat</h2>
         </header>
@@ -639,7 +654,7 @@ export function renderPage(): string {
         </div>
       </article>
 
-      <article class="tarjeta" aria-labelledby="titulo-estado">
+      <article id="tarjeta-estado" class="tarjeta" aria-labelledby="titulo-estado">
         <header class="tarjeta-cabecera">
           <h2 id="titulo-estado">Estado</h2>
           <button class="mini" type="button" data-refrescar="estado" aria-label="Refrescar Estado">Refrescar</button>
@@ -3222,6 +3237,30 @@ ${renderMiniAppScript()}
         });
       }
 
+      // Instalable como app (PWA): el botón solo sale si el navegador ofrece instalar
+      // y aún no está instalada; en iPhone se instala desde Compartir → Añadir a inicio.
+      var avisoInstalar = null;
+      var botonInstalar = document.getElementById('instalar');
+      window.addEventListener('beforeinstallprompt', function (evento) {
+        evento.preventDefault();
+        avisoInstalar = evento;
+        if (botonInstalar) botonInstalar.hidden = false;
+      });
+      if (botonInstalar) {
+        botonInstalar.addEventListener('click', function () {
+          if (!avisoInstalar) return;
+          avisoInstalar.prompt();
+          avisoInstalar.userChoice.then(function () {
+            avisoInstalar = null;
+            botonInstalar.hidden = true;
+          }).catch(function () {});
+        });
+      }
+      window.addEventListener('appinstalled', function () {
+        avisoInstalar = null;
+        if (botonInstalar) botonInstalar.hidden = true;
+      });
+
       // Las aprobaciones caducan en minutos: se consultan solas mientras el panel está a la vista.
       window.setInterval(function () {
         if (document.visibilityState === 'visible' && token) cargarAprobacionesEnSilencio();
@@ -3247,28 +3286,56 @@ ${renderMiniAppScript()}
       refrescarTodo();
     })();
   </script>
+  <nav class="nav-movil" aria-label="Secciones">
+    <a href="#tarjeta-chat">💬 Chat</a>
+    <a href="/voz">🎙️ Voz</a>
+    <a href="#tarjeta-estado">● Estado</a>
+  </nav>
 </body>
 </html>`;
 }
 
-export function renderManifest(): string {
+export function renderManifest(cfg: AvatarConfig = avatarConfig()): string {
   return JSON.stringify({
-    name: 'Asistenta',
-    short_name: 'Asistenta',
-    description: 'Panel local de Asistenta: chat, aprobaciones y estado.',
+    name: cfg.nombre,
+    short_name: cfg.nombre.slice(0, 12),
+    description: `Panel local de ${cfg.nombre}: chat, voz, aprobaciones y estado.`,
     lang: 'es',
     id: '/',
     start_url: '/',
     scope: '/',
     display: 'standalone',
-    background_color: '#0b0f14',
-    theme_color: '#0b0f14',
+    display_override: ['standalone', 'minimal-ui'],
+    orientation: 'any',
+    categories: ['productivity', 'utilities'],
+    background_color: cfg.fondo,
+    theme_color: cfg.fondo,
+    // PNG 192/512 reales (generados en avatar.ts): un SVG en data URI no
+    // cuenta para la instalabilidad de Chrome/Android.
     icons: [
+      { src: '/icon-192.png', sizes: '192x192', type: 'image/png', purpose: 'any' },
+      { src: '/icon-512.png', sizes: '512x512', type: 'image/png', purpose: 'any' },
+      { src: '/icon-maskable-512.png', sizes: '512x512', type: 'image/png', purpose: 'maskable' },
+    ],
+    shortcuts: [
       {
-        src: ICON_DATA_URI,
-        sizes: 'any',
-        type: 'image/svg+xml',
-        purpose: 'any',
+        name: 'Hablar',
+        short_name: 'Voz',
+        description: 'Hablar con ' + cfg.nombre + ' desde el móvil',
+        url: '/voz',
+        icons: [{ src: '/icon-192.png', sizes: '192x192', type: 'image/png' }],
+      },
+      {
+        name: 'Chat',
+        short_name: 'Chat',
+        url: '/#tarjeta-chat',
+        icons: [{ src: '/icon-192.png', sizes: '192x192', type: 'image/png' }],
+      },
+      {
+        name: 'Estado',
+        short_name: 'Estado',
+        url: '/#tarjeta-estado',
+        icons: [{ src: '/icon-192.png', sizes: '192x192', type: 'image/png' }],
       },
     ],
   });
@@ -3277,8 +3344,16 @@ export function renderManifest(): string {
 export function renderServiceWorker(): string {
   return `'use strict';
 
-const CACHE = 'asistenta-webui-v1';
-const CORE = ['/', '/manifest.webmanifest'];
+const CACHE = 'asistenta-webui-v2';
+const CORE = [
+  '/',
+  '/voz',
+  '/manifest.webmanifest',
+  '/icon-192.png',
+  '/icon-512.png',
+  '/icon-maskable-512.png',
+  '/icon-180.png'
+];
 
 self.addEventListener('install', function (event) {
   event.waitUntil(
@@ -3337,14 +3412,15 @@ self.addEventListener('fetch', function (event) {
     return;
   }
 
-  // La pagina se intenta fresca; si no hay red, se sirve la copia del install.
+  // La página se intenta fresca; sin red, la copia del install de ESA ruta
+  // (/voz sin red abre la pantalla de voz, no el panel).
   if (peticion.mode === 'navigate') {
     event.respondWith(
       fetch(peticion).catch(function () {
         return caches
-          .match('/')
+          .match(url.pathname)
           .then(function (copia) {
-            return copia || caches.match('/manifest.webmanifest');
+            return copia || caches.match('/');
           })
           .then(function (copia) {
             return (
@@ -3360,7 +3436,12 @@ self.addEventListener('fetch', function (event) {
     return;
   }
 
-  if (url.pathname === '/manifest.webmanifest') {
+  // Manifest e iconos: copia primero (el avatar cambia solo al reconfigurar,
+  // y la caché se renueva con cada versión del service worker).
+  if (
+    url.pathname === '/manifest.webmanifest' ||
+    url.pathname.indexOf('/icon-') === 0
+  ) {
     event.respondWith(
       caches.match(peticion).then(function (copia) {
         return copia || fetch(peticion);
