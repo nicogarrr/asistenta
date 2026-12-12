@@ -7,7 +7,13 @@
  * textContent, nunca con innerHTML.
  */
 
-import { type AvatarConfig, avatarConfig, avatarSvg, escapeHtml } from './avatar.js';
+import {
+  type AvatarConfig,
+  avatarConfig,
+  avatarSvg,
+  escapeHtml,
+  renderAvatarScript,
+} from './avatar.js';
 import {
   agruparMemoria,
   anuncioPendientes,
@@ -27,6 +33,7 @@ import {
   tituloPestana,
 } from './client-format.js';
 import { renderMiniAppScript } from './miniapp.js';
+import { renderOnboardingHtml, renderOnboardingScript } from './onboarding.js';
 
 // El avatar (nombre, inicial y colores) es configurable con PA_AVATAR_* (avatar.ts).
 function iconDataUri(cfg: AvatarConfig): string {
@@ -96,6 +103,7 @@ export function renderPage(cfg: AvatarConfig = avatarConfig()): string {
   <link rel="icon" type="image/svg+xml" href="${iconDataUri(cfg)}" />
   <link rel="icon" type="image/png" sizes="192x192" href="/icon-192.png" />
   <link rel="apple-touch-icon" sizes="180x180" href="/icon-180.png" />
+  <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
   <style>
     :root {
       color-scheme: dark;
@@ -497,6 +505,64 @@ export function renderPage(cfg: AvatarConfig = avatarConfig()): string {
     .mapa-detalle { margin-top: 10px; border: 1px solid var(--borde); border-radius: 12px; padding: 10px 12px; background: var(--panel-2); }
     .mapa-detalle .texto { margin: 0 0 4px; font-size: 15px; }
     .mapa-detalle ul { list-style: none; margin: 6px 0 0; padding: 0; display: grid; gap: 4px; }
+    .marca-icono[data-avatar] { color: var(--avatar-color, var(--acento)); border-color: var(--avatar-color, #264357); }
+    .nav-movil { display: none; }
+    .guia {
+      border: 1px solid var(--borde);
+      border-radius: 18px;
+      background: var(--panel);
+      color: var(--texto);
+      max-width: min(520px, calc(100vw - 32px));
+      width: 100%;
+      padding: 22px;
+      box-shadow: 0 24px 64px #000a;
+    }
+    .guia::backdrop { background: rgba(3, 7, 12, 0.72); }
+    .guia-cabecera { display: flex; align-items: center; gap: 14px; }
+    .guia-avatar { width: 54px; height: 54px; font-size: 26px; border-radius: 17px; flex: none; }
+    .guia h2 { margin: 0; font-size: 19px; }
+    .guia-progreso-texto { margin: 2px 0 0; color: var(--suave); font-size: 13px; }
+    .guia-barra { height: 6px; border-radius: 3px; background: var(--panel-2); margin: 16px 0 4px; overflow: hidden; }
+    .guia-barra span { display: block; height: 100%; width: 20%; background: var(--avatar-color, var(--acento)); transition: width 200ms ease; }
+    .guia-paso h3 { margin: 14px 0 6px; font-size: 17px; }
+    .guia-paso p { margin: 0 0 10px; color: var(--texto); }
+    .guia-nota { color: var(--suave); font-size: 13px; }
+    .guia-enlace { font-weight: 600; }
+    .guia-avatar-controles { display: grid; gap: 12px; margin-top: 12px; }
+    .guia-avatar-controles label { display: grid; gap: 5px; font-size: 13px; color: var(--suave); }
+    .guia-avatar-controles input, .guia-avatar-controles select {
+      font: inherit; font-size: 15px; color: var(--texto);
+      background: var(--panel-2); border: 1px solid var(--borde);
+      border-radius: 10px; padding: 9px 11px;
+    }
+    .guia-opciones { display: flex; flex-wrap: wrap; gap: 8px; }
+    .guia-opciones button { min-width: 44px; min-height: 44px; font-size: 19px; padding: 6px; }
+    .guia-opciones button[aria-pressed="true"] { border-color: var(--avatar-color, var(--acento)); box-shadow: 0 0 0 2px var(--avatar-color, var(--acento)); }
+    .guia-opciones button.guia-color { border-radius: 50%; width: 40px; height: 40px; min-width: 40px; }
+    .guia-botones { display: flex; align-items: center; gap: 10px; margin-top: 18px; }
+    .guia-hueco { flex: 1; }
+    .guia-primario { background: #14532d; border-color: #166534; font-weight: 600; }
+    @media (max-width: 760px) {
+      body { padding-bottom: calc(84px + env(safe-area-inset-bottom, 0px)); }
+      .nav-movil {
+        display: grid;
+        grid-template-columns: repeat(4, 1fr);
+        position: fixed;
+        left: 0; right: 0; bottom: 0;
+        z-index: 30;
+        background: rgba(13, 20, 29, 0.96);
+        border-top: 1px solid var(--borde);
+        padding: 6px 8px calc(6px + env(safe-area-inset-bottom, 0px));
+      }
+      .nav-movil a {
+        display: grid; place-items: center; gap: 1px;
+        min-height: 52px; padding: 5px 2px;
+        color: var(--texto); text-decoration: none;
+        font-size: 13px; font-weight: 600; border-radius: 12px;
+      }
+      .nav-movil a span { font-size: 19px; line-height: 1.1; }
+      .nav-movil a:active { background: var(--panel-2); }
+    }
     @media (prefers-reduced-motion: reduce) {
       * { transition: none !important; }
     }
@@ -514,7 +580,8 @@ export function renderPage(cfg: AvatarConfig = avatarConfig()): string {
     </div>
     <div class="acciones">
       <span id="actualizado" class="actualizado" role="status" aria-live="polite">Sin actualizar</span>
-      <button id="instalar" type="button" hidden>📲 Instalar app</button>
+      <button id="instalar" type="button" data-instalar hidden>📲 Instalar app</button>
+      <button type="button" data-abrir-guia>Guía</button>
       <button id="refrescar" type="button">Actualizar todo</button>
     </div>
   </header>
@@ -573,7 +640,7 @@ export function renderPage(cfg: AvatarConfig = avatarConfig()): string {
         </div>
       </article>
 
-      <article class="tarjeta" aria-labelledby="titulo-objetivos">
+      <article id="tarjeta-objetivos" class="tarjeta" aria-labelledby="titulo-objetivos">
         <header class="tarjeta-cabecera">
           <h2 id="titulo-objetivos">Objetivos</h2>
           <button class="mini" type="button" data-refrescar="objetivos" aria-label="Refrescar Objetivos">Refrescar</button>
@@ -748,6 +815,19 @@ export function renderPage(cfg: AvatarConfig = avatarConfig()): string {
     </div>
   </main>
 
+  <nav class="nav-movil" aria-label="Secciones principales">
+    <a href="#tarjeta-chat"><span aria-hidden="true">💬</span>Chat</a>
+    <a href="/voz"><span aria-hidden="true">🎙️</span>Voz</a>
+    <a href="#tarjeta-objetivos"><span aria-hidden="true">🎯</span>Objetivos</a>
+    <a href="#tarjeta-aprobaciones"><span aria-hidden="true">✅</span>Aprobar</a>
+  </nav>
+${renderOnboardingHtml()}
+  <script>
+${renderAvatarScript(cfg.nombre)}
+  </script>
+  <script>
+${renderOnboardingScript()}
+  </script>
   <script>
 ${renderFormatScript()}
   </script>
@@ -3237,15 +3317,8 @@ ${renderMiniAppScript()}
         });
       }
 
-      // Instalable como app (PWA): el botón solo sale si el navegador ofrece instalar
-      // y aún no está instalada; en iPhone se instala desde Compartir → Añadir a inicio.
-      var avisoInstalar = null;
-      var botonInstalar = document.getElementById('instalar');
-      window.addEventListener('beforeinstallprompt', function (evento) {
-        evento.preventDefault();
-        avisoInstalar = evento;
-        if (botonInstalar) botonInstalar.hidden = false;
-      });
+      // Instalar la PWA: lo lleva el script de la guía (onboarding.ts), un solo
+      // handler para cabecera y guía; aquí no se duplica.
       if (botonInstalar) {
         botonInstalar.addEventListener('click', function () {
           if (!avisoInstalar) return;

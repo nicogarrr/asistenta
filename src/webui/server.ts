@@ -10,6 +10,7 @@ import { avatarConfig, avatarPng } from './avatar.js';
 import { panelFunciones } from './funciones-view.js';
 import { renderManifest, renderPage, renderServiceWorker } from './page.js';
 import type { PanelEditResultado } from './panel-edit.js';
+import { iconoPng, RUTAS_ICONO } from './pwa.js';
 import { renderVozPage } from './voz-page.js';
 import { tomarResto } from './voz-rapida.js';
 import {
@@ -376,6 +377,25 @@ function send(res: ServerResponse, status: number, body: string, contentType: st
   res.setHeader('Content-Type', contentType);
   res.setHeader('Content-Length', Buffer.byteLength(body));
   res.end(body);
+}
+
+function sendBuffer(res: ServerResponse, status: number, body: Buffer, contentType: string): void {
+  res.statusCode = status;
+  res.setHeader('Content-Type', contentType);
+  res.setHeader('Content-Length', body.length);
+  res.end(body);
+}
+
+/** Iconos PNG generados una vez por tamaño: dibujarlos cuesta, servirlos no. */
+const iconosPng = new Map<string, Buffer>();
+function iconoPngCache(size: number, maskable: boolean): Buffer {
+  const clave = `${size}:${maskable ? 'maskable' : 'normal'}`;
+  let png = iconosPng.get(clave);
+  if (!png) {
+    png = iconoPng(size, maskable);
+    iconosPng.set(clave, png);
+  }
+  return png;
 }
 
 /**
@@ -1335,8 +1355,17 @@ async function handleRequest(
       res.setHeader('Cache-Control', 'no-cache');
       send(res, 200, renderServiceWorker(), 'text/javascript; charset=utf-8');
       return;
-    default:
+    default: {
+      // Iconos PNG de la PWA (192/512/maskable/apple): sin ellos Chrome no
+      // ofrece instalar e iOS no pinta el icono en la pantalla de inicio.
+      const icono = RUTAS_ICONO[pathname];
+      if (icono) {
+        res.setHeader('Cache-Control', 'public, max-age=604800');
+        sendBuffer(res, 200, iconoPngCache(icono.size, icono.maskable), 'image/png');
+        return;
+      }
       send(res, 404, 'No encontrado', 'text/plain; charset=utf-8');
+    }
   }
 }
 

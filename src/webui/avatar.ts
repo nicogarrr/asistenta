@@ -194,3 +194,204 @@ export function avatarPng(cfg: AvatarConfig, size: number, maskable = false): Bu
   cachePng.set(clave, png);
   return png;
 }
+
+/* ------------------------------------------------------------------ */
+/* Avatar del cliente (localStorage): glifo/color/nombre en la guía y  */
+/* en /voz. El de arriba (PA_AVATAR_*) manda en manifest, iconos PNG   */
+/* y título; el nombre del servidor siembra el defecto del cliente    */
+/* para que no se pisen. Unificar ambos en una sola fuente queda      */
+/* como hueco anotado en la re-auditoría.                              */
+/* ------------------------------------------------------------------ */
+
+export type AvatarEstilo = 'orbe' | 'inicial' | 'emoji';
+
+export interface AvatarClienteConfig {
+  version: 1;
+  /** Cómo se presenta en el panel y en /voz (máx. 24 caracteres). */
+  nombre: string;
+  estilo: AvatarEstilo;
+  /** Solo de EMOJIS_AVATAR; se usa si estilo es 'emoji'. */
+  emoji: string;
+  /** Clave de COLORES_AVATAR. */
+  color: string;
+}
+
+export const AVATAR_CLAVE = 'asistenta.avatar.v1';
+export const AVATAR_NOMBRE_MAX = 24;
+
+export const COLORES_AVATAR: Record<string, string> = {
+  azul: '#38bdf8',
+  verde: '#34d399',
+  violeta: '#a78bfa',
+  rosa: '#f472b6',
+  ambar: '#fbbf24',
+  grafito: '#94a3b8',
+};
+
+export const EMOJIS_AVATAR = ['✨', '🤖', '🦉', '🐙', '🚀', '🌿', '🎧', '🔮'] as const;
+
+export const AVATAR_POR_DEFECTO: AvatarClienteConfig = {
+  version: 1,
+  nombre: 'Asistenta',
+  estilo: 'orbe',
+  emoji: '✨',
+  color: 'azul',
+};
+
+function esRegistro(v: unknown): v is Record<string, unknown> {
+  return typeof v === 'object' && v !== null && !Array.isArray(v);
+}
+
+/** Nombre visible seguro: sin marcas, sin controles, acotado; nunca vacío. */
+export function normalizarNombreAvatar(raw: unknown): string {
+  if (typeof raw !== 'string') return AVATAR_POR_DEFECTO.nombre;
+  const limpio = raw
+    .replace(/[<>"'&`\\]/g, '')
+    // biome-ignore lint/suspicious/noControlCharactersInRegex: se quitan a propósito
+    .replace(/[\u0000-\u001f\u007f]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, AVATAR_NOMBRE_MAX)
+    .trim();
+  return limpio || AVATAR_POR_DEFECTO.nombre;
+}
+
+export function normalizarAvatar(raw: unknown): AvatarClienteConfig {
+  if (!esRegistro(raw)) return { ...AVATAR_POR_DEFECTO };
+  const estilo: AvatarEstilo =
+    raw.estilo === 'inicial' || raw.estilo === 'emoji' ? raw.estilo : 'orbe';
+  const emoji =
+    typeof raw.emoji === 'string' && (EMOJIS_AVATAR as readonly string[]).includes(raw.emoji)
+      ? raw.emoji
+      : AVATAR_POR_DEFECTO.emoji;
+  const color =
+    typeof raw.color === 'string' && raw.color in COLORES_AVATAR
+      ? raw.color
+      : AVATAR_POR_DEFECTO.color;
+  return { version: 1, nombre: normalizarNombreAvatar(raw.nombre), estilo, emoji, color };
+}
+
+export function parseAvatar(raw: string | null | undefined): AvatarClienteConfig {
+  if (!raw) return { ...AVATAR_POR_DEFECTO };
+  try {
+    return normalizarAvatar(JSON.parse(raw));
+  } catch {
+    return { ...AVATAR_POR_DEFECTO };
+  }
+}
+
+export function serializarAvatar(config: AvatarClienteConfig): string {
+  return JSON.stringify(normalizarAvatar(config));
+}
+
+export function inicialAvatar(nombre: string): string {
+  const letra = normalizarNombreAvatar(nombre).match(/[\p{L}\p{N}]/u)?.[0];
+  return (letra ?? 'A').toUpperCase();
+}
+
+/** Texto que se pinta dentro del círculo del avatar según el estilo. */
+export function glifoAvatar(config: AvatarClienteConfig): string {
+  const c = normalizarAvatar(config);
+  if (c.estilo === 'emoji') return c.emoji;
+  if (c.estilo === 'inicial') return inicialAvatar(c.nombre);
+  return 'A';
+}
+
+function escaparXml(s: string): string {
+  return s
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
+/** SVG autónomo del avatar (favicon/pestaña si se quiere), sin recursos externos. */
+export function avatarSvgCliente(raw: unknown): string {
+  const c = normalizarAvatar(raw);
+  const color = COLORES_AVATAR[c.color] ?? COLORES_AVATAR.azul;
+  const glifo = escaparXml(glifoAvatar(c));
+  return [
+    '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">',
+    '<rect width="512" height="512" rx="128" fill="#111827"/>',
+    `<circle cx="256" cy="256" r="168" fill="none" stroke="${color}" stroke-width="26"/>`,
+    `<text x="256" y="330" text-anchor="middle" font-family="system-ui,sans-serif" font-size="190" font-weight="700" fill="#ffffff">${glifo}</text>`,
+    `<circle cx="256" cy="404" r="24" fill="${color}"/>`,
+    '</svg>',
+  ].join('');
+}
+
+/**
+ * Script del navegador: carga/guarda el avatar y lo aplica a todo elemento
+ * `[data-avatar]` (glifo + color) y `[data-avatar-nombre]` (nombre). Emite
+ * `asistenta:avatar` en cada cambio para que la guía se sincronice.
+ * Las listas cerradas se incrustan desde las constantes de arriba: una sola fuente.
+ */
+export function renderAvatarScript(nombreServidor?: string): string {
+  const datos = JSON.stringify({
+    clave: AVATAR_CLAVE,
+    colores: COLORES_AVATAR,
+    emojis: EMOJIS_AVATAR,
+    defecto: { ...AVATAR_POR_DEFECTO, nombre: normalizarNombreAvatar(nombreServidor) },
+    nombreMax: AVATAR_NOMBRE_MAX,
+  });
+  return `(function () {
+  'use strict';
+  var D = ${datos};
+  function normalizar(raw) {
+    var c = { version: 1, nombre: D.defecto.nombre, estilo: 'orbe', emoji: D.defecto.emoji, color: D.defecto.color };
+    if (!raw || typeof raw !== 'object') return c;
+    var nombre = typeof raw.nombre === 'string'
+      ? raw.nombre.replace(/[<>"'&\\\`\\\\]/g, '').replace(/\\s+/g, ' ').trim().slice(0, D.nombreMax).trim()
+      : '';
+    if (nombre) c.nombre = nombre;
+    if (raw.estilo === 'inicial' || raw.estilo === 'emoji') c.estilo = raw.estilo;
+    if (D.emojis.indexOf(raw.emoji) >= 0) c.emoji = raw.emoji;
+    if (Object.prototype.hasOwnProperty.call(D.colores, raw.color)) c.color = raw.color;
+    return c;
+  }
+  function glifo(c) {
+    if (c.estilo === 'emoji') return c.emoji;
+    if (c.estilo === 'inicial') {
+      var m = c.nombre.match(/[A-Za-zÀ-ÖØ-öø-ÿ0-9]/);
+      return (m ? m[0] : 'A').toUpperCase();
+    }
+    return 'A';
+  }
+  function cargar() {
+    try { return normalizar(JSON.parse(localStorage.getItem(D.clave) || 'null')); }
+    catch (e) { return normalizar(null); }
+  }
+  var actual = cargar();
+  function aplicar() {
+    var color = D.colores[actual.color] || D.colores.azul;
+    document.documentElement.style.setProperty('--avatar-color', color);
+    var nodos = document.querySelectorAll('[data-avatar]');
+    for (var i = 0; i < nodos.length; i += 1) {
+      nodos[i].textContent = glifo(actual);
+      nodos[i].style.setProperty('--avatar-color', color);
+      nodos[i].setAttribute('data-avatar-estilo', actual.estilo);
+    }
+    var nombres = document.querySelectorAll('[data-avatar-nombre]');
+    for (var j = 0; j < nombres.length; j += 1) nombres[j].textContent = actual.nombre;
+    document.title = document.title.replace(/^[^·]+·/, actual.nombre + ' ·');
+  }
+  function guardar(parcial) {
+    var mezcla = {};
+    for (var k in actual) mezcla[k] = actual[k];
+    if (parcial) for (var k2 in parcial) mezcla[k2] = parcial[k2];
+    actual = normalizar(mezcla);
+    try { localStorage.setItem(D.clave, JSON.stringify(actual)); } catch (e) {}
+    aplicar();
+    try { document.dispatchEvent(new CustomEvent('asistenta:avatar', { detail: actual })); } catch (e) {}
+    return actual;
+  }
+  window.asistentaAvatar = {
+    cargar: function () { return actual; },
+    guardar: guardar,
+    aplicar: aplicar,
+    colores: D.colores,
+    emojis: D.emojis
+  };
+  aplicar();
+})();`;
+}
