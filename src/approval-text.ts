@@ -81,6 +81,8 @@ export function approvalReasonSpanish(reason: string): string {
       'Es un comando destructivo o que eleva privilegios',
     'runs a shell command': 'Ejecuta un comando de terminal',
     'not on the allow list': 'No está en la lista de acciones permitidas',
+    'downloads a file from the page or uploads a file from this PC':
+      'Descarga un fichero de la página o sube un fichero de este PC',
   };
   return Object.hasOwn(reasons, reason) ? (reasons[reason] ?? reason) : reason;
 }

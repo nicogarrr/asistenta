@@ -1,4 +1,5 @@
 import type { AgentTool } from '@earendil-works/pi-agent-core';
+import { checkUpload, uploadApprovalLine, uploadStillAsApproved } from '../browser/files.js';
 import { notePageAfterFailedCall } from '../browser/page-after-call.js';
 import {
   type BrowserService,
@@ -112,6 +113,8 @@ const BrowserParams = lazySchema(() =>
       Type.Literal('scroll'),
       Type.Literal('back'),
       Type.Literal('close'),
+      Type.Literal('download'),
+      Type.Literal('upload'),
     ]),
     sub: Type.Optional(
       Type.Union(
@@ -175,6 +178,12 @@ const BrowserParams = lazySchema(() =>
     full: Type.Optional(Type.Boolean({ description: 'snapshot: list off-screen elements.' })),
     mobile: Type.Optional(Type.Boolean({ description: 'screenshot at 390x844.' })),
     send: Type.Optional(Type.Boolean({ description: 'screenshot: also send image to chat.' })),
+    file: Type.Optional(
+      Type.String({
+        description:
+          'upload: file to attach (name in Documents/Desktop/Downloads or created by Asistenta, or its path there). Owner approves each upload showing name+size.',
+      }),
+    ),
     visible: Type.Optional(
       Type.Boolean({
         description:
@@ -494,7 +503,8 @@ export function createBrowserTool(
   ): Promise<string | null> => {
     const action = String(record.action ?? '');
     const selector = typeof record.selector === 'string' ? record.selector : '';
-    if (!selector || !['click', 'fill', 'press', 'choose'].includes(action)) return null;
+    if (!selector || !['click', 'fill', 'press', 'choose', 'download', 'upload'].includes(action))
+      return null;
     const key = hintKey(scope, action, selector);
     const seen = hinted.get(key);
     hinted.delete(key);
@@ -521,7 +531,7 @@ export function createBrowserTool(
       'Control a real browser (prefer over computer: uses DOM).',
       'Flow: 1) action=open at site root (never guess deep URLs; 404s auto-retry root); pass visible: true if the user wants to watch or hear media (headless has no audio and shows nothing).',
       '2) action=snapshot to read page text and elements (ref/selector); full: true lists off-screen elements.',
-      '3) action=click/fill/press/choose/pick/scroll/back/tabs/close using snapshot refs or visible text.',
+      '3) action=click/fill/press/choose/pick/scroll/back/tabs/close using snapshot refs or visible text. action=download (selector of the download link/button) saves into Asistenta bounded downloads folder (executables refused); action=upload (selector of file input, file=name/path in Documents/Desktop/Downloads) attaches a file. Both ask the owner every time.',
       '4) action=screenshot only for canvas/video/rendered UI (send=true to show user).',
       'BEFORE SAYING SOMETHING IS NOT THERE: scroll down and click "Ver más"/"Siguiente", then snapshot again until nothing new loads.',
       'Autocomplete/dropdowns: use action=choose (selector, text, option if ambiguous) or action=pick (from, with) instead of fill+click.',
@@ -540,15 +550,27 @@ export function createBrowserTool(
       expandRefArgs(args);
       const action = String(args.action ?? '');
       const selector = typeof args.selector === 'string' ? args.selector : '';
-      if (!selector || !['click', 'fill', 'press', 'choose'].includes(action)) return '';
+      if (!selector || !['click', 'fill', 'press', 'choose', 'download', 'upload'].includes(action))
+        return '';
       const base = await service.describeTarget(scopeOf(), selector);
       hinted.set(hintKey(scopeOf(), action, selector), { base, at: Date.now() });
       // A selection (store, product, option) is judged by the card it belongs to, not by
       // the button's own label: show that card's text next to the element.
-      const ctx =
+      let ctx =
         action === 'click' || action === 'choose'
           ? await service.describeContext(scopeOf(), selector).catch(() => '')
           : '';
+      if (action === 'download') {
+        ctx =
+          'Descarga a la carpeta acotada de Asistenta (no a Descargas del PC): ' +
+          'ejecutables y scripts se rechazan, tope 50 MB.';
+      }
+      if (action === 'upload') {
+        const file = typeof args.file === 'string' ? args.file : '';
+        // Pinta el fichero exacto (nombre, tamaño, ruta) y guarda la foto
+        // anti-cambio: si cambia tras el sí, no sube (files.ts).
+        ctx = file ? uploadApprovalLine(file) : 'Sin fichero: no se subirá nada.';
+      }
       const target = ctx ? `${base}${CONTEXT_MARK}${ctx}` : base;
       // Only for targets that read like money: the confirmation shows what is being paid.
       if (!isPaymentText(target)) return target;
@@ -571,7 +593,7 @@ export function createBrowserTool(
       }
       if (
         selectionLocked.has(scope) &&
-        ['click', 'choose', 'fill', 'press'].includes(String(args.action))
+        ['click', 'choose', 'fill', 'press', 'download', 'upload'].includes(String(args.action))
       ) {
         throw new Error(
           'SELECCION_NO_CORROBORADA: la última selección no mostró el texto esperado. ' +
@@ -972,6 +994,70 @@ export function createBrowserTool(
               { type: 'text', text: `${result.text || '(sin datos)'}${visibleNote(true)}` },
             ],
             details: { what, timedOut: result.timedOut, visible: true },
+          };
+        }
+
+        case 'download': {
+          const target = requireTarget(record);
+          const r = await service.download(scope, target, { timeoutMs: readTimeout(record) });
+          if (!r.ok) {
+            return {
+              content: [{ type: 'text', text: `${r.error}${dialogsNote(service, scope)}` }],
+              details: { ok: false, target, candidates: r.candidates },
+            };
+          }
+          return {
+            content: [
+              {
+                type: 'text',
+                text:
+                  `Descargado «${r.name}» (${Math.max(1, Math.round(r.size / 1024))} KB` +
+                  `${r.host ? ` desde ${r.host}` : ''}) en la carpeta de descargas de Asistenta: ${r.path}` +
+                  dialogsNote(service, scope),
+              },
+            ],
+            details: { ok: true, name: r.name, path: r.path, size: r.size, host: r.host },
+          };
+        }
+
+        case 'upload': {
+          const target = requireTarget(record);
+          const file = typeof record.file === 'string' ? record.file.trim() : '';
+          if (!file) throw new Error('la acción upload necesita file (nombre o ruta del fichero)');
+          // Cerca primero (sin gastar la foto) y foto anti-cambio después:
+          // lo que sube es el fichero exacto que Nico vio en la pregunta.
+          const pre = checkUpload(file);
+          if (!pre.ok) {
+            return {
+              content: [{ type: 'text', text: `No subo «${file}»: ${pre.why}.` }],
+              details: { ok: false, file },
+            };
+          }
+          const approved = uploadStillAsApproved(file);
+          if (!approved.ok) {
+            return {
+              content: [{ type: 'text', text: `No subo «${file}»: ${approved.why}.` }],
+              details: { ok: false, file },
+            };
+          }
+          const r = await service.upload(scope, target, approved.path, {
+            timeoutMs: readTimeout(record),
+          });
+          return {
+            content: [
+              {
+                type: 'text',
+                text: r.ok
+                  ? `Fichero «${approved.name}» puesto en el campo. Todavía no se ha enviado nada: el envío es el botón de la página, que pregunta aparte.${dialogsNote(service, scope)}`
+                  : `${r.error ?? 'No he podido subir el fichero.'}${dialogsNote(service, scope)}`,
+              },
+            ],
+            details: {
+              ok: r.ok,
+              name: approved.name,
+              size: approved.size,
+              candidates: r.candidates,
+            },
           };
         }
 

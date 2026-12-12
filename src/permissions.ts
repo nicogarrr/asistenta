@@ -502,6 +502,20 @@ function isSecretFill(c: ToolCall): boolean {
 }
 
 /**
+ * Acciones del navegador que preguntan CADA vez, sin excepción reutilizable:
+ * escribir un secreto del vault, descargar un fichero de una página y subir
+ * un fichero del PC a una página. Ni «Siempre», ni sesión, ni control total,
+ * ni la foto de una aprobación idéntica anterior, ni la ventana de tarea:
+ * cada una enseña su destino/fichero exacto y espera su sí. Es la misma
+ * regla que el envío de correo (`#isMailSend`).
+ */
+export function isBrowserPerAction(c: ToolCall): boolean {
+  if (c.tool !== 'browser') return false;
+  const action = argString(c.args, 'action');
+  return isSecretFill(c) || action === 'download' || action === 'upload';
+}
+
+/**
  * Órdenes de la CLI que imprimen o copian un secreto, o que borran o cambian una
  * contraseña guardada (ver la regla deny-secret-cli). Solo el dueño, en su terminal.
  */
@@ -1336,6 +1350,13 @@ export class Gate {
           isSecretFill(c) || (c.tool === 'browser' && BROWSER_CREDENTIAL.test(fold(blobOf(c)))),
       },
       {
+        id: 'ask-browser-file',
+        verdict: 'ask',
+        reason: 'downloads a file from the page or uploads a file from this PC',
+        match: (c) =>
+          c.tool === 'browser' && ['download', 'upload'].includes(argString(c.args, 'action')),
+      },
+      {
         id: 'ask-browser-effect',
         verdict: 'ask',
         reason: 'the page element sends, publishes, deletes or books something',
@@ -1487,7 +1508,7 @@ export class Gate {
     const action = argString(c.args, 'action');
     if (c.tool === 'shell') return true;
     if (this.#isMailSend(c)) return true;
-    if (c.tool === 'browser' && action === 'exec_js') return true;
+    if (c.tool === 'browser' && (action === 'exec_js' || isBrowserPerAction(c))) return true;
     if (
       c.tool === 'computer' &&
       (COMPUTER_NEVER_SCOPED.has(action) ||
@@ -1519,7 +1540,7 @@ export class Gate {
     if (tool === 'shell') return true;
     if (action === null) return false;
     if (tool === 'correo' && MAIL_SEND_ACTIONS.has(action)) return true;
-    if (tool === 'browser' && action === 'exec_js') return true;
+    if (tool === 'browser' && ['exec_js', 'download', 'upload'].includes(action)) return true;
     // Un lote no se puede inspeccionar desde la clave: se trata como peligroso.
     if (tool === 'computer' && (COMPUTER_NEVER_SCOPED.has(action) || action === 'batch')) {
       return true;
@@ -2803,6 +2824,8 @@ export class Gate {
     const gestionEjecutar = this.#isGestionEjecutar(call);
     // Enviar correo: Nico ve el borrador exacto y lo aprueba cada vez.
     const mailSend = this.#isMailSend(call);
+    // Vault/descarga/subida en el navegador: un sí fresco por acción.
+    const browserPerAction = isBrowserPerAction(call);
     // The gestor's per-step effect guard: a reason string here forces the ask
     // path below, past every automatic allowance. Deny rules still win.
     // La puerta de exfiltración entra por el mismo camino que el guardia del gestor:
@@ -2829,6 +2852,7 @@ export class Gate {
       !goalActivate &&
       !gestionEjecutar &&
       !mailSend &&
+      !browserPerAction &&
       !noStanding
     ) {
       this.#markStarted(sessionId, fp, false);
@@ -2865,7 +2889,7 @@ export class Gate {
     // asking. Checked here rather than in the loop that honours allow rules, because
     // that loop only runs when no ask rule matched and a purchase flow trips the ask
     // rules on every single click.
-    if (!forced && !factoryInstall && !mailSend && this.#isPreflight(call)) {
+    if (!forced && !factoryInstall && !mailSend && !browserPerAction && this.#isPreflight(call)) {
       return this.#record(call, {
         verdict: 'allow',
         reason: 'pre-payment stage of a purchase flow',
@@ -2888,6 +2912,7 @@ export class Gate {
       !goalActivate &&
       !gestionEjecutar &&
       !mailSend &&
+      !browserPerAction &&
       !noStanding
     ) {
       // `#scopeLevelForCall` filtra ANTES las acciones que nunca admiten un
@@ -2923,6 +2948,7 @@ export class Gate {
         !goalActivate &&
         !gestionEjecutar &&
         !mailSend &&
+        !browserPerAction &&
         !noStanding
       ) {
         return this.#record(call, { verdict: 'allow', reason: 'full control' });
@@ -2935,6 +2961,7 @@ export class Gate {
       !goalActivate &&
       !gestionEjecutar &&
       !mailSend &&
+      !browserPerAction &&
       !noStanding &&
       this.#withinGrantWindow(sessionId, call)
     ) {
@@ -2985,6 +3012,7 @@ export class Gate {
         !confirmation &&
         !forced &&
         !mailSend &&
+        !browserPerAction &&
         rule.match(call) &&
         askRule.id === 'ask-unlisted'
       ) {

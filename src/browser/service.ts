@@ -1,5 +1,13 @@
 import { createHash } from 'node:crypto';
-import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import {
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs';
 import { join } from 'node:path';
 import vm from 'node:vm';
 import type { BrowserContext, Frame, Locator, Page } from 'playwright';
@@ -14,6 +22,8 @@ import { withTimeout } from '../utils.js';
 import { AD_ARGS, type AdSkipResult, type MediaState } from './ads.js';
 import { type ChooseResult, chooseSuggestion } from './autocomplete.js';
 import { type CdpDeps, ensureChromeDebugPort } from './chrome-cdp.js';
+import { DOWNLOAD_MAX_BYTES, safeDownloadName } from './files.js';
+import { type DomainGrant, makeGrant, parseGrants, pruneGrants, revokeGrant } from './grants.js';
 import {
   type GuardProxy,
   guardProxyEnabled,
@@ -573,7 +583,7 @@ interface Session {
   /** vm context holding `page`, `state` and what the agent put on it. */
   sandbox: vm.Context;
   /** Domains the human approved for this chat. */
-  granted: Set<string>;
+  granted: Map<string, DomainGrant>;
   /** Serialises code evaluation: two scripts sharing JS state cannot overlap. */
   tail: Promise<unknown>;
   console: string[];
@@ -1476,6 +1486,7 @@ export class BrowserService {
     }
     const launchOptions = {
       headless: !wantVisible,
+      acceptDownloads: true,
       viewport: this.#options.viewport,
       // Playwright adds --enable-automation by default; it only draws an infobar and
       // sets a flag sites can read, so it goes.
@@ -1549,7 +1560,7 @@ export class BrowserService {
       // Restored from disk: "approve once" has to mean once, not once per restart.
       // Without this the user re-approves every site the agent has used all week,
       // which is what turns a permission prompt into noise.
-      granted: new Set(this.#loadGrants(scope)),
+      granted: new Map(this.#loadGrants(scope).map((g) => [g.host, g])),
       tail: Promise.resolve(),
       console: [],
       visited: [],
@@ -1778,7 +1789,7 @@ export class BrowserService {
    * Never throws: an unreadable or corrupt file means the agent re-asks, which is the
    * safe direction to fail in.
    */
-  #loadGrants(scope: string): string[] {
+  #loadGrants(scope: string): DomainGrant[] {
     try {
       const raw = readFileSync(this.#grantsFile(), 'utf8');
       const parsed: unknown = JSON.parse(raw);
@@ -1786,34 +1797,70 @@ export class BrowserService {
         typeof parsed === 'object' && parsed !== null
           ? (parsed as Record<string, unknown>)[scope]
           : undefined;
-      return Array.isArray(entry) ? entry.filter((h): h is string => typeof h === 'string') : [];
+      return parseGrants(entry);
     } catch {
       return [];
     }
   }
 
-  #saveGrants(scope: string, session: Session): void {
+  #saveGrants(scope: string, session?: Session): void {
     try {
-      const all: Record<string, string[]> = {};
+      const all: Record<string, DomainGrant[]> = {};
       try {
-        Object.assign(all, JSON.parse(readFileSync(this.#grantsFile(), 'utf8')));
+        const parsed: unknown = JSON.parse(readFileSync(this.#grantsFile(), 'utf8'));
+        if (typeof parsed === 'object' && parsed !== null) {
+          for (const [key, value] of Object.entries(parsed as Record<string, unknown>)) {
+            if (key !== scope) all[key] = parseGrants(value);
+          }
+        }
       } catch {
-        // First write, or an unreadable file: start from whatever is in memory.
         for (const [key, value] of this.#sessions) {
-          if (key !== scope) all[key] = [...value.granted];
+          if (key !== scope) all[key] = [...value.granted.values()];
         }
       }
-      all[scope] = [...session.granted];
+      const live = session ?? this.#sessions.get(scope);
+      if (live) {
+        pruneGrants(live.granted);
+        all[scope] = [...live.granted.values()];
+      }
       mkdirSync(this.#options.profilesDir, { recursive: true });
-      // Atomic replace: a half-written grants file would be parsed as corrupt and lose
-      // every approval the user has given, which is the worst possible failure for the
-      // file whose whole job is remembering approvals.
       const tmp = uniqueTmpPath(this.#grantsFile());
       writeFileSync(tmp, JSON.stringify(all, null, 2));
       renameSync(tmp, this.#grantsFile());
     } catch (err) {
       log.warn('browser grants not saved', { err });
     }
+  }
+
+  /** Concesiones vivas de un ámbito (con caducidad), haya sesión abierta o no. */
+  listDomainGrants(scope: string): DomainGrant[] {
+    const live = this.#sessions.get(scope);
+    if (live) {
+      if (pruneGrants(live.granted)) this.#saveGrants(scope, live);
+      return [...live.granted.values()].sort((a, b) => a.host.localeCompare(b.host));
+    }
+    return this.#loadGrants(scope);
+  }
+
+  /**
+   * Quita el sí a un dominio (y a los subdominios concedidos aparte) en este
+   * ámbito, con sesión o sin ella. La próxima navegación a ese dominio
+   * vuelve a preguntar. Devuelve los dominios quitados.
+   */
+  revokeDomain(scope: string, host: string): string[] {
+    const live = this.#sessions.get(scope);
+    const grants = live?.granted ?? new Map(this.#loadGrants(scope).map((g) => [g.host, g]));
+    const removed = revokeGrant(grants, host, domainCovers);
+    if (!removed.length) return [];
+    if (live) {
+      this.#saveGrants(scope, live);
+    } else {
+      // Sin sesión: se escribe el mapa ya revocado sin resucitarlo del disco.
+      const stub = { granted: grants } as Session;
+      this.#saveGrants(scope, stub);
+    }
+    log.info('browser domain grant revoked', { scope, removed });
+    return removed;
   }
 
   // ---- automatic advert skipping -------------------------------------------
@@ -2045,13 +2092,17 @@ export class BrowserService {
   }
 
   #grant(scope: string, session: Session, host: string): void {
-    session.granted.add(host);
+    const grant = makeGrant(host);
+    if (grant) session.granted.set(grant.host, grant);
     if (!session.visited.includes(host)) session.visited.push(host);
     this.#saveGrants(scope, session);
   }
 
   #granted(session: Session, host: string): boolean {
-    for (const domain of session.granted) {
+    // Una concesión caducada no vale aunque la sesión lleve abierta desde
+    // antes de caducar: se poda y se vuelve a preguntar.
+    pruneGrants(session.granted);
+    for (const domain of session.granted.keys()) {
       if (domainCovers(domain, host)) return true;
     }
     return false;
@@ -2529,6 +2580,125 @@ export class BrowserService {
       how: found.how,
       visible: session.visible,
     };
+  }
+
+  /**
+   * Descarga pulsando el elemento: el fichero va a la carpeta acotada de
+   * Asistenta (`<perfiles>/descargas/<ámbito>/`), nunca a una ruta del
+   * modelo, con el nombre saneado (sin ejecutables) y tope de tamaño. La
+   * aprobación por acción la pone la Gate antes de llegar aquí.
+   */
+  async download(
+    scope: string,
+    target: string,
+    opts?: { timeoutMs?: number },
+  ): Promise<
+    | { ok: true; name: string; path: string; size: number; host: string | null }
+    | { ok: false; error: string; candidates: string[] }
+  > {
+    const session = await this.#session(scope);
+    const started = Date.now();
+    const found = await this.#resolveLocator(session, target, resolveBudget(opts?.timeoutMs));
+    if (!found) {
+      const missing = await this.#missingTarget(session, target, started, 'descargar con');
+      return { ok: false, error: missing.error ?? 'no encontrado', candidates: missing.candidates };
+    }
+    const timeout = Math.min(120_000, Math.max(5_000, opts?.timeoutMs ?? 30_000));
+    const downloadPromise = session.page.waitForEvent('download', { timeout });
+    // Si el clic no descarga nada, la espera caduca: que no quede una
+    // promesa rechazada sin dueño colgando del proceso.
+    downloadPromise.catch(() => undefined);
+    const clicked = await found.locator
+      .click({ timeout: CLICK_MS })
+      .then(() => true)
+      .catch(() => false);
+    if (!clicked) {
+      const missing = await this.#missingTarget(session, target, started, 'descargar con');
+      return { ok: false, error: missing.error ?? 'no encontrado', candidates: missing.candidates };
+    }
+    let download: Awaited<typeof downloadPromise>;
+    try {
+      download = await downloadPromise;
+    } catch {
+      return {
+        ok: false,
+        error:
+          'El clic no produjo ninguna descarga. Mira la página con snapshot: puede que ' +
+          'primero haya que elegir formato o confirmar algo.',
+        candidates: [],
+      };
+    }
+    const name = safeDownloadName(download.suggestedFilename());
+    if (!name) {
+      await download.cancel().catch(() => undefined);
+      return {
+        ok: false,
+        error:
+          `La página intentó descargar «${download.suggestedFilename()}», que parece un ` +
+          'ejecutable o script: no lo guardo. Si es un programa que quieres, descárgalo tú.',
+        candidates: [],
+      };
+    }
+    const dir = join(this.#options.profilesDir, 'descargas', profileDirFor(scope, ''));
+    mkdirSync(dir, { recursive: true });
+    let dest = join(dir, name);
+    for (let i = 2; existsSync(dest); i++) {
+      const dot = name.lastIndexOf('.');
+      dest = join(
+        dir,
+        dot > 0 ? `${name.slice(0, dot)} (${i})${name.slice(dot)}` : `${name} (${i})`,
+      );
+    }
+    const failure = await download.failure().catch(() => null);
+    if (failure) return { ok: false, error: `La descarga falló: ${failure}`, candidates: [] };
+    await download.saveAs(dest);
+    const size = statSync(dest).size;
+    if (size > DOWNLOAD_MAX_BYTES) {
+      rmSync(dest, { force: true });
+      return {
+        ok: false,
+        error: `La descarga pasaba del tope de ${DOWNLOAD_MAX_BYTES / (1024 * 1024)} MB: la he borrado sin guardarla.`,
+        candidates: [],
+      };
+    }
+    let host: string | null = null;
+    try {
+      host = new URL(download.url()).hostname;
+    } catch {}
+    log.info('browser download saved', { scope, name, size, host });
+    return { ok: true, name, path: dest, size, host };
+  }
+
+  /**
+   * Sube un fichero ya cercado y aprobado (la cerca y la foto anti-cambio
+   * viven en `files.ts`/la herramienta) al input de fichero nombrado.
+   */
+  async upload(
+    scope: string,
+    target: string,
+    filePath: string,
+    opts?: { timeoutMs?: number },
+  ): Promise<{ ok: boolean; error?: string; candidates: string[] }> {
+    const session = await this.#session(scope);
+    const started = Date.now();
+    const found = await this.#resolveLocator(session, target, resolveBudget(opts?.timeoutMs));
+    if (!found) {
+      const missing = await this.#missingTarget(session, target, started, 'subir a');
+      return { ok: false, error: missing.error, candidates: missing.candidates };
+    }
+    try {
+      await found.locator.setInputFiles(filePath, { timeout: CLICK_MS });
+    } catch (err) {
+      return {
+        ok: false,
+        error:
+          `No he podido poner el fichero en «${target}»: ${messageOf(err)}. ` +
+          'Puede que ese elemento no sea un campo de fichero; mira la página con snapshot.',
+        candidates: [],
+      };
+    }
+    log.info('browser upload set', { scope, target });
+    return { ok: true, candidates: [] };
   }
 
   /** Pestañas abiertas en el contexto de la sesión (un clic puede abrir una nueva). */
@@ -3329,7 +3499,7 @@ export class BrowserService {
 
   /** Domains approved for a chat, for the turn summary and for tests. */
   grantedDomains(scope: string): string[] {
-    return [...(this.#sessions.get(scope)?.granted ?? [])];
+    return this.listDomainGrants(scope).map((g) => g.host);
   }
 }
 
