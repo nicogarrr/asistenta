@@ -13,6 +13,7 @@
 import type { AgentTool } from '@earendil-works/pi-agent-core';
 import { type BackgroundJob, backgroundStartedText } from '../core/background-delegate.js';
 import { lazySchema, Type } from '../core/lazy-schema.js';
+import { poolRunner, runOrchestration } from '../core/orchestrator.js';
 import { resolveSpecialist, SPECIALISTS, specialistNames } from '../core/specialists.js';
 import type { SubagentPool } from '../core/subagent.js';
 import type { RunStep } from '../skills/lessons.js';
@@ -104,6 +105,31 @@ const DelegateParams = lazySchema(() =>
           'true para una lectura larga (varias fuentes, varios minutos): corre aparte, tú contestas ya y el resultado llega solo a esta conversación. No con specialist.',
       }),
     ),
+    plan: Type.Optional(
+      Type.Array(
+        Type.Object({
+          id: Type.String({ minLength: 1, maxLength: 40 }),
+          title: Type.String({ minLength: 1, maxLength: 120 }),
+          task: Type.String({ minLength: 1, maxLength: 4000 }),
+          dependsOn: Type.Optional(Type.Array(Type.String({ minLength: 1 }), { maxItems: 8 })),
+          optional: Type.Optional(Type.Boolean()),
+          budgetToolCalls: Type.Optional(Type.Integer({ minimum: 0, maximum: 100 })),
+        }),
+        {
+          minItems: 2,
+          maxItems: 8,
+          description:
+            'Orquestación multiagente: subtareas con dependencias que corren en paralelo cuando pueden, con presupuesto total y síntesis única. task pasa a ser el objetivo general. No con specialist ni background.',
+        },
+      ),
+    ),
+    budgetToolCalls: Type.Optional(
+      Type.Integer({
+        minimum: 1,
+        maximum: 200,
+        description: 'Techo total de llamadas a herramientas entre todas las subtareas del plan.',
+      }),
+    ),
   }),
 );
 
@@ -126,6 +152,15 @@ export interface DelegateDetails {
   error?: string;
   /** Se lanzó en segundo plano: el resultado llega después como turno del hilo. */
   background?: true;
+  /** Orquestación multiagente: estado, gasto y cabecera de la cadena de recibos. */
+  orchestration?: {
+    status: 'done' | 'partial' | 'failed';
+    subtasks: number;
+    done: number;
+    spentToolCalls: number;
+    budgetToolCalls: number;
+    receiptsHeadHash: string;
+  };
 }
 
 function specialistLine(): string {
@@ -233,6 +268,7 @@ export function createDelegateTool(
       'Usalo para trabajo paralelizable o de lectura larga (buscar, resumir, comparar fuentes) que ensuciaria este hilo.',
       'No lo uses para pagos, compras, mensajes a terceros, borrados, escrituras ni decisiones irreversibles: el hijo no hereda aprobaciones previas y esas acciones seguirian necesitando permiso.',
       'Pasa en tools solo herramientas sin efectos secundarios; el hijo no recibe el transcript del padre ni sus permisos, y devuelve un resumen en texto.',
+      'Con plan (2-8 subtareas con dependsOn y budgetToolCalls total) orquestas varios subagentes en paralelo con presupuesto y síntesis única, en vez de delegar de uno en uno.',
       specialistLine(),
     ].join(' '),
     parameters: DelegateParams(),
@@ -290,6 +326,73 @@ export function createDelegateTool(
         );
       }
       const task = args.task;
+      // Orquestación multiagente: plan con dependencias y presupuesto total.
+      // Los hijos son genéricos de lectura (sin especialista ni segundo plano):
+      // nadie hereda aprobaciones y la síntesis vuelve en este mismo turno.
+      if (args.plan !== undefined) {
+        if (args.specialist !== undefined || args.background === true) {
+          return {
+            content: [
+              {
+                type: 'text',
+                text: 'El plan multiagente no se combina con specialist ni background: quita uno de los dos y reintenta.',
+              },
+            ],
+            details: { depth: depthOf() + 1, error: 'plan incompatible con specialist/background' },
+          };
+        }
+        const budgetToolCalls = args.budgetToolCalls ?? 50;
+        try {
+          const result = await runOrchestration(
+            args.plan.map((step) => ({
+              id: step.id,
+              title: step.title,
+              task: step.task,
+              ...(step.dependsOn ? { dependsOn: step.dependsOn } : {}),
+              ...(step.optional !== undefined ? { optional: step.optional } : {}),
+              ...(step.budgetToolCalls !== undefined
+                ? { budgetToolCalls: step.budgetToolCalls }
+                : {}),
+              ...(args.role ? { role: args.role } : {}),
+              ...(args.tools ? { tools: args.tools } : {}),
+            })),
+            poolRunner(pool, depthOf()),
+            {
+              budget: { maxToolCalls: budgetToolCalls, maxConcurrent: 2 },
+              ...(signal ? { signal } : {}),
+            },
+          );
+          const done = result.outcomes.filter((o) => o.status === 'done').length;
+          return {
+            content: [
+              {
+                type: 'text',
+                text: `Objetivo: ${task}\n\n${result.synthesis}`,
+              },
+            ],
+            details: {
+              depth: depthOf() + 1,
+              orchestration: {
+                status: result.status,
+                subtasks: result.outcomes.length,
+                done,
+                spentToolCalls: result.spentToolCalls,
+                budgetToolCalls: result.budgetToolCalls,
+                receiptsHeadHash: result.receipts[result.receipts.length - 1]?.hash ?? '',
+              },
+              ...(result.status === 'failed'
+                ? { error: 'Ninguna subtarea del plan terminó bien.' }
+                : {}),
+            },
+          };
+        } catch (error) {
+          const message = error instanceof Error ? error.message : String(error);
+          return {
+            content: [{ type: 'text', text: `Plan rechazado: ${message}` }],
+            details: { depth: depthOf() + 1, error: message },
+          };
+        }
+      }
       const specialist =
         args.specialist === undefined ? undefined : resolveSpecialist(args.specialist);
       // En segundo plano solo el subagente genérico (lectura): un especialista con
