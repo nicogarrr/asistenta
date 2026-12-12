@@ -46,6 +46,7 @@ const Params = lazySchema(() =>
       Type.Literal('listar'),
       Type.Literal('estado'),
       Type.Literal('avance'),
+      Type.Literal('actividad'),
     ]),
     id: Type.Optional(
       Type.String({
@@ -256,7 +257,7 @@ export function createGoalTool(deps: GoalToolDeps): AgentTool<ReturnType<typeof 
       'Long-haul goals: the user states ONE objective and you work on it for days in scheduled ticks.',
       'proponer: build the plan and show it (the user must say yes before anything runs).',
       'activar: start the ticks - ONLY after the user said an explicit yes to the plan just shown; the gate still asks them.',
-      'avance: mark a plan step done. pausar/reanudar/cancelar/listar/estado manage the goal.',
+      'avance: mark a plan step done. actividad: recent history (transitions, ticks, steps); with nota, appends a progress note. pausar/reanudar/cancelar/listar/estado manage the goal.',
       'Never claim a goal is active unless activar said so.',
     ].join('\n'),
     parameters: Params(),
@@ -463,6 +464,18 @@ export function createGoalTool(deps: GoalToolDeps): AgentTool<ReturnType<typeof 
           deps.goals.updatePlan(goal.id, plan);
           projectGoal(deps.goals.read(goal.id) ?? goal, deps.workstreams);
           return reply(`Paso ${idx + 1} de "${goal.title}" marcado como hecho.`);
+        }
+        case 'actividad': {
+          if (args.nota?.trim()) deps.goals.anotarActividad(goal.id, args.nota);
+          const filas = deps.goals.actividad(goal.id);
+          if (filas.length === 0)
+            return reply(`"${goal.title}" aún no tiene actividad registrada.`);
+          return reply(
+            [
+              `Actividad de "${goal.title}":`,
+              ...filas.map((f) => `- ${f.at.slice(0, 16).replace('T', ' ')} ${f.texto}`),
+            ].join('\n'),
+          );
         }
         default:
           return reply(`Acción no soportada: ${args.action as string}`, true);
