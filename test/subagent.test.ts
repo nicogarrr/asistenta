@@ -20,10 +20,10 @@ function deferred(): { promise: Promise<void>; resolve: () => void } {
 }
 
 describe('SubagentPool', () => {
-  it('usa los limites por defecto 2/2/25 y cinco minutos de timeout', () => {
+  it('usa los limites por defecto 2/2/25/8 y cinco minutos de timeout', () => {
     const pool = new SubagentPool({ run: async () => ({ text: 'ok' }) });
 
-    expect(pool.limits).toEqual({ maxDepth: 2, maxConcurrent: 2, maxToolCalls: 25 });
+    expect(pool.limits).toEqual({ maxDepth: 2, maxConcurrent: 2, maxToolCalls: 25, maxQueued: 8 });
     expect(pool.limits).toEqual(SUBAGENT_DEFAULT_LIMITS);
     expect(pool.timeoutMs).toBe(SUBAGENT_DEFAULT_TIMEOUT_MS);
   });
@@ -39,7 +39,7 @@ describe('SubagentPool', () => {
     const pool = new SubagentPool(deps);
 
     // parentDepth 1 -> el hijo esta en profundidad 2, el limite por defecto.
-    await expect(pool.run({ task: 'permitida', parentDepth: 1 })).resolves.toEqual({
+    await expect(pool.run({ task: 'permitida', parentDepth: 1 })).resolves.toMatchObject({
       text: 'hijo-2',
       depth: 2,
     });
@@ -84,15 +84,15 @@ describe('SubagentPool', () => {
 
     // Al terminar una, solo entra la tercera; nunca se supera el cupo.
     gates[0]?.resolve();
-    await expect(first).resolves.toEqual({ text: 'fin-t0', depth: 1 });
+    await expect(first).resolves.toMatchObject({ text: 'fin-t0', depth: 1 });
     await flush();
     expect(started).toEqual(['t0', 't1', 't2']);
     expect(peak).toBe(2);
 
     gates[1]?.resolve();
     gates[2]?.resolve();
-    await expect(second).resolves.toEqual({ text: 'fin-t1', depth: 1 });
-    await expect(third).resolves.toEqual({ text: 'fin-t2', depth: 1 });
+    await expect(second).resolves.toMatchObject({ text: 'fin-t1', depth: 1 });
+    await expect(third).resolves.toMatchObject({ text: 'fin-t2', depth: 1 });
   });
 
   it('corta por timeout, aborta la senal interna y no lanza', async () => {
@@ -123,17 +123,17 @@ describe('SubagentPool', () => {
     };
     const pool = new SubagentPool(deps);
 
-    await expect(pool.run({ task: 'lanza' })).resolves.toEqual({
+    await expect(pool.run({ task: 'lanza' })).resolves.toMatchObject({
       text: '',
       depth: 1,
       error: 'boom',
     });
-    await expect(pool.run({ task: 'devuelve' })).resolves.toEqual({
+    await expect(pool.run({ task: 'devuelve' })).resolves.toMatchObject({
       text: '',
       depth: 1,
       error: 'fallo del hijo',
     });
-    await expect(pool.run({ task: 'ok' })).resolves.toEqual({ text: 'bien', depth: 1 });
+    await expect(pool.run({ task: 'ok' })).resolves.toMatchObject({ text: 'bien', depth: 1 });
   });
 
   it('entrega el presupuesto y falla si el hijo supera maxToolCalls', async () => {
@@ -190,7 +190,8 @@ describe('createDelegateTool', () => {
     expect(receivedDepth).toBe(2);
     expect(receivedTools).toEqual(['read', 'fetch']);
     expect(result.content).toEqual([{ type: 'text', text: 'resumen del hijo' }]);
-    expect(result.details).toEqual({ depth: 2 });
+    expect(result.details).toMatchObject({ depth: 2 });
+    expect(result.details.id).toMatch(/^sub-/);
   });
 
   it('muestra el error del subagente en el contenido y en details', async () => {
@@ -204,6 +205,6 @@ describe('createDelegateTool', () => {
     const result = await tool.execute('d2', { task: 'falla' });
 
     expect(result.content).toEqual([{ type: 'text', text: 'sin red' }]);
-    expect(result.details).toEqual({ depth: 1, error: 'sin red' });
+    expect(result.details).toMatchObject({ depth: 1, error: 'sin red' });
   });
 });
