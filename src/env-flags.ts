@@ -37,6 +37,8 @@ export const ENV_SWITCHES: ReadonlyArray<{ name: string; byDefault: boolean }> =
   { name: 'PA_MEMORIA_CADUCA', byDefault: false },
   // Ahorro: lee el correo (solo lectura) cada 6 h para apuntar suscripciones y cargos repetidos.
   { name: 'PA_AHORRO_ESCANEO', byDefault: false },
+  // Avisos de compromisos vencidos/próximos: fuera solo con flag y árbitro global.
+  { name: 'PA_COMPROMISOS_AVISOS', byDefault: false },
 ];
 
 /** Lee un interruptor de ENV_SWITCHES con su valor por defecto. */
