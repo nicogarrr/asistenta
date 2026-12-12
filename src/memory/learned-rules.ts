@@ -356,14 +356,19 @@ export function learnedRules(memory: MemoryStore, scopes: readonly string[]): Me
   // ámbito de nuevo a viejo y luego por fecha y hora (las reglas viejas sin hora cuentan
   // como de primera hora); con la misma fecha y hora, gana el primer ámbito.
   const when = (e: MemoryEntry): string => `${e.date} ${e.time ?? ''}`;
-  return [...new Set(scopes)]
-    .flatMap((scope) =>
-      memory
-        .all(scope)
-        .filter((e) => e.supersededBy === null && e.tags.includes(LEARNED_TAG))
-        .reverse(),
-    )
-    .sort((a, b) => (when(a) === when(b) ? 0 : when(a) < when(b) ? 1 : -1));
+  return (
+    [...new Set(scopes)]
+      .flatMap((scope) =>
+        memory
+          .all(scope)
+          .filter((e) => e.supersededBy === null && e.tags.includes(LEARNED_TAG))
+          .reverse(),
+      )
+      .sort((a, b) => (when(a) === when(b) ? 0 : when(a) < when(b) ? 1 : -1))
+      // La misma regla guardada en dos superficies del dueño (panel y Telegram
+      // antes de la memoria única) es una regla: se queda la más nueva.
+      .filter((e, i, all) => all.findIndex((o) => norm(o.text) === norm(e.text)) === i)
+  );
 }
 
 export type LearnOutcome =
