@@ -270,6 +270,15 @@ export function planCut(messages: readonly AgentMessage[], opts: CompactionOptio
 }
 
 const TOOL_RESULT_CHARS = 400;
+/**
+ * Respuestas largas del asistente en el transcript que leen resumen y
+ * extracción (dos llamadas sobre el mismo texto): cabeza + cola. Lo del
+ * usuario NUNCA se recorta aquí: sus decisiones y preferencias son lo que el
+ * resumen debe conservar exactas; la verbosidad del asistente no.
+ */
+const ASSISTANT_CHARS = 1600;
+const ASSISTANT_HEAD_CHARS = 1000;
+const ASSISTANT_TAIL_CHARS = 400;
 const TOOL_RESULT_HEAD_CHARS = 200;
 const TOOL_RESULT_TAIL_CHARS = 160;
 
@@ -305,6 +314,12 @@ export function renderForSummary(messages: readonly AgentMessage[]): string {
       .join(' ')
       .trim()
       .replace(/[\r\n\u2028\u2029]+/g, ' ⏎ ');
+    if (r === 'assistant' && text.length > ASSISTANT_CHARS) {
+      const head = sliceSafe(text, ASSISTANT_HEAD_CHARS);
+      const tail = sliceTailSafe(text, ASSISTANT_TAIL_CHARS);
+      const omitted = text.length - head.length - tail.length;
+      if (omitted > 0) text = `${head} … (${omitted} caracteres omitidos) … ${tail}`;
+    }
     if (r === 'toolResult' && text.length > TOOL_RESULT_CHARS) {
       const head = sliceSafe(text, TOOL_RESULT_HEAD_CHARS);
       const tail = sliceTailSafe(text, TOOL_RESULT_TAIL_CHARS);

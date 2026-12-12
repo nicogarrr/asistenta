@@ -7,6 +7,7 @@
 
 import { buildNowNote } from '../datecontext.js';
 import type { Store } from '../db.js';
+import { envSwitchOn } from '../env-flags.js';
 import { log } from '../log.js';
 import { curatedMemory, renderCuratedMemory } from '../memoria-curada.js';
 import { renderMemoryContext } from '../memory/context.js';
@@ -122,7 +123,10 @@ export function buildContextNote(
       memoryEntries.push(entry);
     }
   }
-  const renderedMemory = renderMemoryContext(memoryEntries);
+  const renderedMemory = renderMemoryContext(memoryEntries, undefined, {
+    query: request,
+    selective: envSwitchOn('PA_MEMORIA_SELECTIVA'),
+  });
   if (opts.onMemoryContext) {
     try {
       opts.onMemoryContext({
@@ -158,6 +162,11 @@ export function buildContextNote(
     const frozen = snapshot?.contextNote() ?? '';
     if (frozen) parts.push(frozen);
     if (renderedMemory) parts.push(`<memory>\n${renderedMemory.body}\n</memory>`);
+  }
+  // Relevantes de ESTE turno completos (modo selectivo): bloque volátil, va al
+  // final del mensaje del usuario y no rompe la caché del prefijo estable.
+  if (renderedMemory?.relevantBody) {
+    parts.push(`<memoria_relevante>\n${renderedMemory.relevantBody}\n</memoria_relevante>`);
   }
   // Continuidad entre reinicios y cambios de tema: lo último que se habló en este
   // chat, una línea por sesión. Es un resumen, no la transcripción, y va aparte de
@@ -287,7 +296,37 @@ export function buildContextNote(
       // un fichero ilegible no debe tumbar el turno
     }
   }
-  return parts.join('\n');
+  return dedupeContextNote(parts.join('\n'));
+}
+
+/**
+ * Deduplicación entre superficies: el mismo hecho puede llegar por el perfil,
+ * el índice de memoria, la memoria curada y el snapshot legado, y pagarse dos
+ * o tres veces en cada turno. Se conserva la primera línea y caen las
+ * repeticiones posteriores (comparando el texto sin el prefijo `- [id]
+ * (fecha) #tags`, que cambia entre superficies). Solo líneas de contenido
+ * (>= 40 chars): etiquetas, cabeceras y líneas cortas nunca se tocan.
+ */
+export function dedupeContextNote(note: string): string {
+  const seen: string[] = [];
+  const out: string[] = [];
+  for (const line of note.split('\n')) {
+    const key = line
+      .trim()
+      .replace(/^- \[[^\]]+\] \([^)]*\)(?:\s+#[\p{L}\p{N}_-]+)*/u, '')
+      .replace(/^-\s+/, '')
+      .replace(/…$/, '')
+      .trim()
+      .toLowerCase();
+    if (key.length >= 40 && !key.startsWith('<')) {
+      // Exacta, o snippet de algo ya presente completo: cae. Nunca cae una
+      // línea más larga que la ya vista (el completo gana al snippet).
+      if (seen.some((k) => k === key || k.startsWith(key))) continue;
+      seen.push(key);
+    }
+    out.push(line);
+  }
+  return out.join('\n').replace(/\n{3,}/g, '\n\n');
 }
 
 /**
@@ -309,6 +348,7 @@ const VOLATILE_XML_TAGS = [
   'instintos',
   'seguimiento',
   'historial',
+  'memoria_relevante',
 ] as const;
 
 // Acepta atributos (`<apuntes tema="derecho">`): sin ellos, el bloque entero

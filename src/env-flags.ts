@@ -35,6 +35,9 @@ export const ENV_SWITCHES: ReadonlyArray<{ name: string; byDefault: boolean }> =
   { name: 'PA_TAREAS_AGENTE', byDefault: true },
   // Active Memory: el extractor guarda también lo temporal, con fecha de caducidad.
   { name: 'PA_MEMORIA_CADUCA', byDefault: false },
+  // Memoria selectiva por relevancia con presupuesto (memory/context.ts): núcleo
+  // estable pequeño + relevantes del turno en bloque volátil. 0 = índice clásico.
+  { name: 'PA_MEMORIA_SELECTIVA', byDefault: true },
   // Ahorro: lee el correo (solo lectura) cada 6 h para apuntar suscripciones y cargos repetidos.
   { name: 'PA_AHORRO_ESCANEO', byDefault: false },
   // El feed personal no tiene flag: vive en proactividad (/feed, /briefings).
