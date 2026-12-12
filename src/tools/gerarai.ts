@@ -184,8 +184,8 @@ export function createGerarAiTool(
       if (args.action === 'estado') {
         const raw = await opts.getConfig();
         const config = geraraiClientConfig(raw.baseUrl, raw.secret, {
-      lecturaSecret: raw.lecturaSecret,
-    });
+          lecturaSecret: raw.lecturaSecret,
+        });
         if (config) {
           return {
             ...text(
