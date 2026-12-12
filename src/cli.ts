@@ -245,10 +245,12 @@ import { createRoutineTask } from './daemon/routine-task.js';
 import { RoutineStops, runStoppable } from './daemon/rutina-parar.js';
 import { createSpecialistAsk, denySpecialistAsksForChat } from './daemon/specialist-ask.js';
 import { TareasAgente, tareasAgenteTickMs } from './daemon/tareas-agente.js';
+import { DraftStream } from './daemon/telegram-stream.js';
 import { ThreadOutputs, threadContext } from './daemon/thread-context.js';
 import { evictIdleThreads as evictThreads } from './daemon/thread-evict.js';
 import { TurnAck, TurnSetbacks } from './daemon/turn-ack.js';
 import { parseVerdict, TurnWatchdog, turnWatchdogScan } from './daemon/turn-watchdog.js';
+import { UpdateJournal } from './daemon/update-journal.js';
 import { pideVoz } from './daemon/voice-ask.js';
 import { voiceSideInbound, voiceUtteranceTurn } from './daemon/voice-turn.js';
 import { applyConfiguredTimeZone, localDay, localTimeZone, wallHourMinute } from './datecontext.js';
@@ -3214,6 +3216,9 @@ async function serveCommand(control?: ControlStartup): Promise<number> {
   /** chatId -> the live view refreshing one photo in place. */
   const liveViews = new Map<string, { timer: NodeJS.Timeout; messageId: string }>();
   const seenMessages = new Map<string, number>();
+  // Journal persistente de updates: dedup tras reinicio y aviso de lo que
+  // quedó a medias (daemon/update-journal.ts). Solo ids y horas, sin texto.
+  const updateJournal = new UpdateJournal(join(paths.state, 'telegram-updates.jsonl'));
 
   /**
    * The message a thread is currently answering.
@@ -4396,27 +4401,28 @@ async function serveCommand(control?: ControlStartup): Promise<number> {
    * promise - a reply that runs long is cut at a word and offered in full on request,
    * rather than scrolling past the thing the user asked.
    */
-  const answer = async (thread: Thread, inbound: Inbound, text: string): Promise<void> => {
+  const answer = async (
+    thread: Thread,
+    inbound: Inbound,
+    text: string,
+    draftId?: string | null,
+  ): Promise<void> => {
     const wantsVoice = voiceOn.get(inbound.chatId) ?? voiceDefault;
     const asked = voiceAsked.delete(inbound.messageId);
     // keepMarks: títulos y **negritas** salen en negrita de verdad (HTML escapado,
     // con texto plano de respaldo si Telegram rechaza el formato).
     const cleaned = cleanForTelegram(stripVoicePrefix(text.trim()), { keepMarks: true });
     const short = shorten(cleaned);
+    // La voz se sintetiza EN PARALELO y el texto sale sin esperarla: antes
+    // un TTS lento retenía también la respuesta escrita hasta 20 s. La nota
+    // de voz llega después, como segundo mensaje, si la síntesis sale.
+    const spokenPromise =
+      desktop && ((wantsVoice && inbound.audioFileId) || asked) && text.trim()
+        ? speakWithin(tts, trimForSpeech(text), REPLY_TTS_BUDGET_MS, (reason) =>
+            log.warn('tts failed, sending text only', { reason }),
+          )
+        : Promise.resolve(null);
     let audio: ChannelAudio | undefined;
-    if (desktop && ((wantsVoice && inbound.audioFileId) || asked) && text.trim()) {
-      // Con tope: un SAPI lento o colgado no puede retener la respuesta escrita.
-      const spoken = await speakWithin(tts, trimForSpeech(text), REPLY_TTS_BUDGET_MS, (reason) =>
-        log.warn('tts failed, sending text only', { reason }),
-      );
-      if (spoken) {
-        audio = {
-          mimeType: spoken.mimeType,
-          data: spoken.data.toString('base64'),
-          durationSeconds: spoken.durationSeconds,
-        };
-      }
-    }
     // «Dime más» solo tiene sentido si se recortó algo. Antes se guardaba CUALQUIER
     // respuesta, y un «sigue»/«más» posterior reenviaba la anterior sin tocar el
     // agente; ahora una respuesta entera borra la copia de la anterior.
@@ -4432,13 +4438,39 @@ async function serveCommand(control?: ControlStartup): Promise<number> {
         : (retry ?? quickReplyButtons(short.text));
     // Todos los trozos apuntan al hilo (antes solo el primero): responder al segundo
     // trozo de una respuesta larga sigue esta conversación.
-    const id = await say(inbound, short.text, {
-      audio,
-      format: 'marks',
-      buttons,
-      onSent: threadForSentIds(messageThread, chatKey(inbound), thread.key),
-    });
+    // Si el turno enseñó borrador en flujo, la final se aplica sobre ese
+    // mismo mensaje (sin duplicar); si el cierre falla, borrador fuera y
+    // envío normal, para no perder la respuesta.
+    let id: string | null = null;
+    if (draftId && Number.isFinite(Number(inbound.chatId))) {
+      const closed = await telegram
+        .finishDraft(Number(inbound.chatId), draftId, short.text, { format: 'marks', buttons })
+        .catch(() => false);
+      if (closed) {
+        id = draftId;
+        threadForSentIds(messageThread, chatKey(inbound), thread.key)(draftId);
+      } else {
+        await telegram.deleteMessage(inbound.chatId, draftId).catch(() => {});
+      }
+    }
+    if (!id) {
+      id = await say(inbound, short.text, {
+        format: 'marks',
+        buttons,
+        onSent: threadForSentIds(messageThread, chatKey(inbound), thread.key),
+      });
+    }
     if (id) messageThread.set(`${chatKey(inbound)}:${id}`, thread.key);
+    // Texto ya fuera: ahora sí, la nota de voz si la síntesis terminó bien.
+    const spoken = await spokenPromise;
+    if (spoken) {
+      audio = {
+        mimeType: spoken.mimeType,
+        data: spoken.data.toString('base64'),
+        durationSeconds: spoken.durationSeconds,
+      };
+      await say(inbound, '', { audio, quote: false });
+    }
     // PA_ALTAVOZ_VOZ=1: la respuesta también suena donde sonó la nota (PC/tele), tras
     // el texto y sin esperarla. Reutiliza la voz ya hecha para Telegram si la hay.
     routeReplyToAltavoz(inbound, text, {
@@ -4482,6 +4514,41 @@ async function serveCommand(control?: ControlStartup): Promise<number> {
         .catch((err: unknown) =>
           log.warn('aviso de tarea cortada no enviado', { err: String(err) }),
         );
+    }, 30_000).unref();
+  }
+  // Updates que quedaron a medias en el proceso anterior y Telegram no
+  // reentregó (el offset ya había avanzado): se avisa citando cada mensaje
+  // original, una vez, y solo se marcan hechos si el aviso salió. No se
+  // reprocesan solos: sus herramientas pudieron correr antes del corte.
+  const interruptedUpdates = updateJournal.interrupted();
+  if (interruptedUpdates.length > 0) {
+    log.warn('updates interrumpidos del proceso anterior', {
+      count: interruptedUpdates.length,
+    });
+    setTimeout(() => {
+      void (async () => {
+        for (const entry of interruptedUpdates.slice(0, 5)) {
+          if (!entry.chatId || !entry.messageId) {
+            updateJournal.done(entry.key);
+            continue;
+          }
+          const id = await say(
+            {
+              channel: 'telegram',
+              account: telegram.account,
+              chatId: entry.chatId,
+              userId: entry.chatId,
+              text: '',
+              authorised: true,
+              messageId: entry.messageId,
+              receivedAt: new Date(entry.firstSeenAt).toISOString(),
+            },
+            'Me reinicié mientras atendía este mensaje y quedó a medias. No lo he repetido por si ya había hecho algo: dime «sigue» o repítemelo y lo retomo.',
+            { quote: true },
+          ).catch(() => null);
+          if (id) updateJournal.done(entry.key);
+        }
+      })();
     }, 30_000).unref();
   }
   const lifecycle = installLifecycle({
@@ -10720,6 +10787,10 @@ async function serveCommand(control?: ControlStartup): Promise<number> {
       progressIds.push(receipt.id);
     };
 
+    // Borrador en flujo del turno (se crea dentro, junto al agente); el
+    // catch lo descarta si el turno lanza con la burbuja ya publicada.
+    let draftStream: DraftStream | null = null;
+    let discardDraft: () => Promise<void> = async () => {};
     try {
       let images = opts.images;
       let photoDownloadNote = '';
@@ -11136,6 +11207,28 @@ async function serveCommand(control?: ControlStartup): Promise<number> {
           .join('\n\n'),
       );
 
+      // Streaming en Telegram: los deltas del agente alimentan un borrador
+      // vivo (streamDraft) solo en el DM del dueño; la final se aplica sobre
+      // ese mensaje en answer(). Turnos cortos no enseñan borrador.
+      draftStream =
+        !out && !opts.external && isOwnerDm(inbound, vigilanteOwnerId)
+          ? new DraftStream({
+              stream: (text) =>
+                telegram.streamDraft(Number(inbound.chatId), inbound.threadId, text, {
+                  session: inbound.messageId,
+                }),
+              clean: (text) => cleanForTelegram(stripVoicePrefix(text)),
+              onError: (err) =>
+                log.warn('telegram draft stream failed, final will send normally', {
+                  err: String(err),
+                }),
+            })
+          : null;
+      /** Borra el borrador si el turno no llega a responder (stop, reintento). */
+      discardDraft = async (): Promise<void> => {
+        const draftId = await draftStream?.settle().catch(() => null);
+        if (draftId) await telegram.deleteMessage(inbound.chatId, draftId).catch(() => {});
+      };
       /** Especialistas que hicieron algo en este turno (Telegram los dice al final). */
       const specialistsUsed: string[] = [];
       const specialistsDenied: string[] = [];
@@ -11151,8 +11244,16 @@ async function serveCommand(control?: ControlStartup): Promise<number> {
       const routeMatch = routeAsked ? learnedRoutes.match(routeAsked) : null;
       result = await thread.agent.run(prompt, images, {
         ...(routeMatch ? { route: routeMatch } : {}),
-        // /voz: el texto según llega, para empezar a hablar con la primera frase.
-        ...(out?.delta ? { onTextDelta: out.delta } : {}),
+        // /voz: el texto según llega, para empezar a hablar con la primera
+        // frase. En Telegram, el mismo delta alimenta el borrador en flujo.
+        ...(out?.delta || draftStream
+          ? {
+              onTextDelta: (delta: string) => {
+                out?.delta?.(delta);
+                draftStream?.delta(delta);
+              },
+            }
+          : {}),
         onToolCall: (info) => {
           lastSummary = info.summary;
           toolNames.push(info.tool);
@@ -11177,10 +11278,16 @@ async function serveCommand(control?: ControlStartup): Promise<number> {
         },
       });
 
-      if (thread.generation !== generation) return;
+      if (thread.generation !== generation) {
+        await discardDraft();
+        return;
+      }
       // Cortado con «⏹ Pararlo» del aviso de cola: no sale su respuesta a medias; lo que
       // esperaba en la cola va ahora (daemon/busy-note.ts).
-      if (thread.busyStopped === turnSince) return;
+      if (thread.busyStopped === turnSince) {
+        await discardDraft();
+        return;
+      }
 
       // Revisor del «hecho» (core/hecho.ts, idea de POKI): si dice que está hecho pero la
       // última acción falló o dejó un aviso que nadie miró, la respuesta lo dice.
@@ -11370,7 +11477,8 @@ async function serveCommand(control?: ControlStartup): Promise<number> {
       if (card) errorActions.set(inbound.messageId, card.action);
       else errorActions.delete(inbound.messageId);
       if (out) out.answer(text2);
-      else if (text2) await answer(thread, inbound, text2);
+      else if (text2) await answer(thread, inbound, text2, await draftStream?.settle());
+      else await discardDraft();
       // Spoken sessions (capability 6) read the answer out loud on this machine. After
       // the chat copy, so a TTS failure never costs the text.
       if (opts.spoken && text2.trim()) {
@@ -11526,6 +11634,7 @@ async function serveCommand(control?: ControlStartup): Promise<number> {
       }
     } catch (err) {
       log.error('turn threw', { thread: thread.name, err });
+      await discardDraft();
       await tell(inbound, friendlyError(err, 'Algo falló: '), {
         quote: true,
         buttons: opts.external ? undefined : retryButtons(thread),
@@ -12571,6 +12680,10 @@ async function serveCommand(control?: ControlStartup): Promise<number> {
         const pregunta = textoComandoExperto(inbound.text, baseExpertos.nombres());
         if (pregunta) inbound.text = pregunta;
       }
+      // Journal: la clave de este update y si su turno quedó en cola (el
+      // «hecho» lo pone el fin del turno, no el fin de este manejador).
+      let journalKey: string | null = null;
+      let turnQueued = false;
       await withInboundFailureReply(
         async () => {
           const chatKey_ = chatKey(inbound);
@@ -12579,6 +12692,7 @@ async function serveCommand(control?: ControlStartup): Promise<number> {
             chatTitulos.recordar(chatKey_, inbound.chatTitle);
           const started = beginInbound(inbound, chatKey_, {
             seen: seenMessages,
+            journal: updateJournal,
             log,
             emitMessageTrigger: (scope, text) => {
               // mensaje-<palabras>.ps1: solo con mensajes del dueño en su chat privado.
@@ -12596,6 +12710,18 @@ async function serveCommand(control?: ControlStartup): Promise<number> {
           });
           if (!started) return;
           const { dedupKey } = started;
+          journalKey = dedupKey;
+          if (started.interrupted) {
+            // Quedó a medias en un proceso anterior: no se reprocesa a
+            // ciegas (sus herramientas pudieron correr); se avisa citando
+            // el mensaje y el dueño decide si sigue.
+            await say(
+              inbound,
+              'Me reinicié mientras atendía este mensaje y quedó a medias. No lo he repetido por si ya había hecho algo: dime «sigue» o repítemelo y lo retomo.',
+              { quote: true },
+            );
+            return;
+          }
 
           // Altavoz: la nota suena sola en el PC/la tele, sin esperar al modelo.
           // El «Sonando…» se edita con el resultado («✅ Sonó en el PC (0:17)» o por qué
@@ -12931,6 +13057,7 @@ async function serveCommand(control?: ControlStartup): Promise<number> {
           // en UN turno (una llamada al modelo), no en un turno por mensaje.
           // Solo se funde texto de la misma persona; cada mensaje va separado, con su
           // hora, su cita y su marca de reenviado (mergeBatchedInbounds).
+          turnQueued = true;
           void queueMessageTurn(
             thread,
             inbound,
@@ -12952,11 +13079,18 @@ async function serveCommand(control?: ControlStartup): Promise<number> {
               await runTurn(thread, turnInbound, turnInbound.text, {});
             },
             canJoinMessageBatch,
+          ).then(
+            () => updateJournal.done(dedupKey),
+            () => updateJournal.done(dedupKey),
           );
         },
         (message) => say(inbound, message, { quote: true }),
         (error) => log.error('inbound message failed', { error: startupFailureMessage(error) }),
-      );
+      ).finally(() => {
+        // Caminos de control/atajo: atendido aquí. Turno en cola: su fin
+        // marca el hecho (arriba), también si /stop lo salta.
+        if (journalKey && !turnQueued) updateJournal.done(journalKey);
+      });
     },
     log: (level, msg, fields) => {
       log[level](msg, fields ?? {});
