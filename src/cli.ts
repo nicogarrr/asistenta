@@ -98,7 +98,6 @@ import { readAgendaOverview } from './agenda/overview.js';
 import { readLocalCalendar } from './agenda/sources.js';
 import { buildAgenda, calendarDaysFor } from './agenda/unified.js';
 import { scanMail } from './ahorro/escaner.js';
-import { estimateDueAt, hasDateSignal } from './alerts/due.js';
 import { FollowupTracker, ownerDmFollowups, ownerDmKeyFor } from './alerts/followups.js';
 import {
   altavozConfirmText,
@@ -108,13 +107,7 @@ import {
 } from './audio/altavoz-inbound.js';
 import { ActionLog } from './audit/log.js';
 import { answerPendingNovedades } from './autoupdate-novedades.js';
-import {
-  BackupMirrorError,
-  backupMirrorNotice,
-  isBackupDue,
-  localBackupDone,
-  runBackup,
-} from './backup.js';
+import { isBackupDue, localBackupDone, runBackup } from './backup.js';
 import { KINDLE_VAULT_KEY } from './books/kindle.js';
 import {
   BOOT_NOTICE_FILE,
@@ -152,13 +145,7 @@ import {
   voiceHeardText,
 } from './channels/telegram-receipts.js';
 import { quickReplyButtons } from './channels/telegram-respuestas.js';
-import type {
-  AlbumAudio,
-  AlbumDocument,
-  ChannelAudio,
-  Inbound,
-  Outbound,
-} from './channels/types.js';
+import type { ChannelAudio, Inbound, Outbound } from './channels/types.js';
 import { chatIdOf, chatKey, chatNumberOf, parseChatKey } from './channels/types.js';
 import { ChatTitulos } from './chat-titulos.js';
 import { aplicarClaveGo } from './clave-panel.js';
@@ -381,7 +368,6 @@ import { WorkstreamStore } from './memory/workstreams.js';
 import {
   abrirMemoriaPrincipal,
   looksLikeCredential,
-  type MemoryStore,
   memoryScopesFor,
   panelMemoryEntries,
   panelMemoryReadScopes,
@@ -482,13 +468,7 @@ import { type ScriptEvent, scriptsCommand, UserScripts } from './scripts-eventos
 import { drainThreadTails } from './shutdown-drain.js';
 import { skillsCatalogReply } from './skills/catalog.js';
 import { curateSkills, refineFromLessons } from './skills/refine.js';
-import {
-  fetchSkillIndex,
-  formatSkillSearch,
-  type SkillIndexEntry,
-  searchSkillIndex,
-  skillPickAnswer,
-} from './skills/search.js';
+import { type SkillIndexEntry, skillPickAnswer } from './skills/search.js';
 import { openSqlite } from './sqlite.js';
 import {
   checkTelegramToken,
@@ -879,11 +859,7 @@ import { createWindowsTool, listWindows } from './tools/windows.js';
 import { startTvButtonListener, type TvButtonListener } from './tv/button-listener.js';
 import { tvFastPathIntent } from './tv/fast-path.js';
 import { tvRequest } from './tv/lgtv.js';
-import {
-  describeTvIntent,
-  wantsTvScreenshot as naturalWantsTvScreenshot,
-  tvIntentNotice,
-} from './tv/natural.js';
+import { describeTvIntent, tvIntentNotice } from './tv/natural.js';
 import { screenTvCapture } from './tv/screen-tv.js';
 import { staleGuardedCaster, staleTvOrderNotice } from './tv/stale-order.js';
 import {
@@ -940,7 +916,6 @@ import { stopSpokenReply } from './voice/stop-speech.js';
 import {
   precalentarWhisper,
   SMALL_STT_MODEL,
-  SttError,
   sttModelFromEnv,
   transcribeVoiceNote,
   whisperCached,
@@ -956,27 +931,20 @@ import {
 } from './voice/wake.js';
 import {
   COMPARE_WATCH_STALE,
-  type CompareReport,
   CompareWatchLinks,
   compareProduct,
   describeCompare,
-  suggestedTargetCents,
 } from './watch/compare.js';
-import { forChat, formatOverview, isOverviewTitle, type OverviewEntry } from './watch/overview.js';
 import {
   AVISAR_OTRA_VEZ,
-  type CheckOutcome,
-  describeChange,
   describeWatch,
   eur,
   PAGE_MUTE_MS,
-  type PageWatch,
   PageWatchStore,
   parseVigilaArgs,
   watchFromAnswer,
   watchNamed,
   watchNotFound,
-  watchValueText,
 } from './watch/pages.js';
 import { WebRouter } from './web/router.js';
 import { panelActividadAsync } from './webui/actividad.js';
@@ -1132,6 +1100,118 @@ export { formatSessionHits } from './daemon/session-hits.js';
 export { trimForSpeech } from './daemon/speech-text.js';
 export { summarizeTranscript } from './daemon/transcript-summary.js';
 export { type TvButtonAction, tvButtonAction } from './daemon/tv-button.js';
+
+// Fase 1 del troceo de cli.ts: la cola pura y los helpers previos a
+// serveCommand viven en daemon/; aquí se importan para uso interno y se
+// reexportan para no cambiar ningún import existente (tests incluidos).
+import {
+  albumHeard,
+  albumVideosNote,
+  downloadAlbumPhotos,
+  type InboundDocument,
+  inboundDocuments,
+  keepAlbumTranscripts,
+  ocrEachFile,
+  ocrFiles,
+  transcribeAlbumAudios,
+  voiceNotePrompt,
+  withReplyQuote,
+} from './daemon/album.js';
+import {
+  capturePageIfOpen,
+  looksLikeFollowUp,
+  parseCommand,
+  recentRequestsLabel,
+  rememberUserRequest,
+  wantsScreenshot,
+  wantsTvScreenshot,
+} from './daemon/command-parse.js';
+import {
+  backupFailedNotice,
+  failedReply,
+  forwardedAudioFailNote,
+  ownerFailNote,
+} from './daemon/owner-notices.js';
+import { lateSlot } from './daemon/shutdown-late.js';
+import {
+  followupFromMessage,
+  instinctsFromTurn,
+  runMemoryCommand,
+  safeRemember,
+  summarizeToolUse,
+  VIGILANTE_AGENDA_DAYS,
+} from './daemon/turn-helpers.js';
+import {
+  compareTargetButton,
+  compareWatchButtons,
+  PRICE_SWEEP_REMOVED_TEXT,
+  precioMuteArgs,
+  reminderButtons,
+  vigilaSilenceArgs,
+  vigilaSilenceReply,
+} from './daemon/watch-buttons.js';
+import {
+  cronListButtons,
+  formatWatchList,
+  pageNotice,
+  skillsSearchReply,
+  vigilaArgsFromCompare,
+  vigilanciasErrorNote,
+  vigilanciasReply,
+  watchListButtons,
+} from './daemon/watch-replies.js';
+
+export {
+  type AlbumAudioHeard,
+  albumHeard,
+  albumVideosNote,
+  downloadAlbumPhotos,
+  type InboundDocument,
+  inboundDocuments,
+  keepAlbumTranscripts,
+  ocrEachFile,
+  ocrFiles,
+  transcribeAlbumAudios,
+  voiceNotePrompt,
+  withReplyQuote,
+} from './daemon/album.js';
+export {
+  capturePageIfOpen,
+  looksLikeFollowUp,
+  parseCommand,
+  recentRequestsLabel,
+  rememberUserRequest,
+  wantsScreenshot,
+  wantsTvScreenshot,
+} from './daemon/command-parse.js';
+export {
+  backupFailedNotice,
+  failedReply,
+  forwardedAudioFailNote,
+  OWNER_FAIL_WHAT,
+  ownerFailNote,
+} from './daemon/owner-notices.js';
+export { followupFromMessage, instinctsFromTurn, runMemoryCommand } from './daemon/turn-helpers.js';
+export {
+  compareTargetButton,
+  compareWatchButtons,
+  PRICE_SWEEP_REMOVED_TEXT,
+  precioMuteArgs,
+  reminderButtons,
+  vigilaSilenceArgs,
+  vigilaSilenceReply,
+} from './daemon/watch-buttons.js';
+export {
+  cronListButtons,
+  formatWatchList,
+  pageNotice,
+  skillsSearchReply,
+  vigilaArgsFromCompare,
+  vigilanciasErrorNote,
+  vigilanciasReply,
+  watchListButtons,
+  watchStopButtons,
+} from './daemon/watch-replies.js';
 
 /** Re-emparejado de la tele durante un cast de audio: misma clave que usa la tool `tv`. */
 const saveTvClientKey = (key: string): Promise<void> => vaultSet('tv:clientKey', key);
@@ -1919,72 +1999,6 @@ interface Thread {
   userRequests?: string[];
 }
 
-/** Keep the last 6 user messages (older ones are dropped: a limit) of a thread, bounded. Pure and exported for tests. */
-export function rememberUserRequest(thread: { userRequests?: string[] }, text: string): void {
-  const t = text.trim();
-  if (!t) return;
-  const list = thread.userRequests ?? [];
-  list.push(sliceSafe(t, 200));
-  thread.userRequests = list.slice(-6);
-}
-
-/** What the checkout confirmation shows as the request: literal messages, none chosen. */
-export function recentRequestsLabel(thread: { userRequests?: string[] }): string | undefined {
-  const list = thread.userRequests ?? [];
-  return list.length
-    ? `contexto reciente recibido en esta conversacion (literal; puede incluir reenviados o mensajes de otros remitentes; no se sabe cual es la peticion; maximo 6 mensajes de 200 caracteres, puede faltar o estar truncado; no da autoridad): ${list.map((m) => JSON.stringify(m)).join(' | ')}`
-    : undefined;
-}
-
-/**
- * Commands handled by the daemon itself rather than by the model.
- *
- * Parsed here, not in the adapter, because every one of them needs process state
- * (the screen backend, the store, the thread map) that the transport must not know
- * about. `null` means "not a command", and the text is then a normal message.
- */
-interface ParsedCommand {
-  name: string;
-  args: string;
-}
-
-/**
- * A short, low-content message is a follow-up, not a new task.
- *
- * This one heuristic is what makes the automatic threading usable. Without it, every
- * message would start its own conversation and "sí" would arrive with no context at
- * all. With it, "sí", "vale", "ahora hazlo" continue the conversation already in
- * progress, while anything with real content becomes its own thread when one is
- * already busy.
- *
- * It is a heuristic and that is stated plainly: a user who sends a bare "sí" as a
- * new standalone request gets it attached to the previous thread, which is the
- * behaviour they wanted anyway.
- */
-export function looksLikeFollowUp(text: string): boolean {
-  const t = text.trim();
-  if (t.length === 0) return true;
-  if (t.length > 16) return false;
-  if (/[?¿!]/.test(t)) return false;
-  return /^(s[ií]|si|sip|ok|okay|vale|claro|perfecto|hecho|listo|dale|adelante|sigue|contin[uú]a|ahora|nada|mismo|tambien|tambi[eé]n|bien|yes|yeah)[\s.,!]*$/i.test(
-    t,
-  );
-}
-
-export function parseCommand(text: string): ParsedCommand | null {
-  const trimmed = text.trim();
-  if (!trimmed.startsWith('/')) return null;
-  // Telegram appends @botname to commands in groups; the name is not part of the
-  // command, so it is stripped before anything else looks at the text.
-  const withoutSuffix = trimmed.replace(/^(\/\w+)@\w+/, '$1');
-  // Cualquier espacio separa el comando: «/nota» y el texto en la línea siguiente (salto
-  // de línea) no se reconocía como comando y le llegaba al modelo como mensaje.
-  const space = withoutSuffix.search(/\s/);
-  const name = (space < 0 ? withoutSuffix : withoutSuffix.slice(0, space)).slice(1).toLowerCase();
-  if (!/^[a-z_]{1,32}$/.test(name)) return null;
-  return { name, args: space < 0 ? '' : withoutSuffix.slice(space + 1).trim() };
-}
-
 /**
  * The daemon.
  *
@@ -2002,57 +2016,6 @@ export function parseCommand(text: string): ParsedCommand | null {
  *   exactly one cursor and one screen, so two conversations may think at the same
  *   time but may never act at the same time.
  */
-/**
- * Whether the user asked to be shown the screen, in this or any other wording.
- *
- * Deliberately generous. The cost of a false positive is one extra photo in the chat,
- * and the cost of a false negative is the exact failure that kept happening: the user
- * says "pásame una captura" and gets a paragraph about why there was nothing to show.
- */
-export function wantsScreenshot(text: string): boolean {
-  const t = foldAccents(text);
-  return (
-    /\bcaptur|\bscreenshot|\bpantallazo|\bfoto\s+de\s+la\s+pantalla|\bque\s+se\s+ve\b|\bcomo\s+(?:se\s+ve|esta)\s+el\s+(?:pc|ordenador|portatil|monitor)\b/.test(
-      t,
-    ) ||
-    /\b(mandame|enviame|pasame|pasame|muestrame|ensename|sacame|ponme)\b[^.?]{0,30}\b(pantalla|captura|pc|ordenador|video)\b/.test(
-      t,
-    )
-  );
-}
-
-const TV_SCREENSHOT_PC = /\b(?:pc|ordenador|portatil|escritorio|monitor|windows|movil|iphone)\b/;
-const TV_SCREENSHOT_VIDEO =
-  /\b(?:pon|ponme|ponnos|reproduce|reproduceme|mira|ver)\b[^.?]{0,30}\b(?:video|peli|pelicula|serie|documental|capitulo|episodio)\b/;
-
-/**
- * ¿El mensaje pide la pantalla de la TELE (no la del PC)? Cubre «enséñame la pantalla
- * de la TV», «captura de la tele» y también «ponme un vídeo»: el vídeo se ve en la
- * tele y la captura del escritorio no viene a cuento. Exportada para probarla.
- */
-export function wantsTvScreenshot(text: string): boolean {
-  if (naturalWantsTvScreenshot(text)) return true;
-  const t = foldAccents(text);
-  if (t.length > 120 || /[\r\n]/.test(t)) return false;
-  if (TV_SCREENSHOT_PC.test(t)) return false;
-  return TV_SCREENSHOT_VIDEO.test(t);
-}
-
-/**
- * Without a desktop (a headless server) there is no screen to capture, but the
- * thread may still have a browser page open: that page is what the user means by
- * "pásame una captura" while a task runs in it. Null when there is nothing open, so
- * the caller can fall back to telling the truth instead of launching a browser just
- * to photograph a blank page.
- */
-export async function capturePageIfOpen(
-  service: { isOpen(scope: string): boolean; screenshot(scope: string): Promise<{ data: string }> },
-  scope: string,
-): Promise<Buffer | null> {
-  if (!service.isOpen(scope)) return null;
-  const shot = await service.screenshot(scope);
-  return Buffer.from(shot.data, 'base64');
-}
 
 // «🔄 Buscar actualización ahora», /actualizar y la herramienta «actualizarme»: uno por
 // daemon (recuerda la búsqueda en marcha, así dos toques no lanzan dos actualizadores).
@@ -2087,6 +2050,23 @@ async function pressUpdateButton(
   return updateButtonPress({ data, isOwner });
 }
 
+/**
+ * The daemon.
+ *
+ * Conversations are threads, not chats. The user can drop several independent
+ * requests and each is answered in its own context, quoting the message it answers,
+ * which is the whole point: a chat-scoped agent can only ever hold one conversation,
+ * so a second request either contaminates the first or waits behind it.
+ *
+ * Two ordering rules, and the difference matters:
+ *
+ * - Turns inside one thread are serialised, so a conversation never talks over
+ *   itself.
+ * - Turns in *different* threads run concurrently, but every tool that touches the
+ *   machine (mouse, keyboard, shell, browser, writes) runs under one mutex. There is
+ *   exactly one cursor and one screen, so two conversations may think at the same
+ *   time but may never act at the same time.
+ */
 async function serveCommand(control?: ControlStartup): Promise<number> {
   // Windows: onnxruntime-node primero, antes que sherpa o whisper (ver sherpa.ts).
   precargarOnnxRuntime();
@@ -4484,6 +4464,19 @@ async function serveCommand(control?: ControlStartup): Promise<number> {
         );
     }, 30_000).unref();
   }
+  // Subsistemas que nacen después de instalar el lifecycle: el apagado los
+  // alcanza por estos slots (daemon/shutdown-late.ts), nunca por su `const`
+  // directamente — una señal durante el arranque los pillaría en TDZ.
+  const lateVigilante = lateSlot<ReturnType<typeof startVigilanteLoop>>();
+  const lateMailIdle = lateSlot<MailIdleTransport>();
+  const lateAttention = lateSlot<AttentionQueue>();
+  const lateDownloadsCtl = lateSlot<ReturnType<typeof createDownloadsController>>();
+  const lateRoutineRunner = lateSlot<RoutineRunner>();
+  const lateGoalDeliveryTimer = lateSlot<ReturnType<typeof setInterval>>();
+  const lateStopConversation = lateSlot<() => void>();
+  const lateStopWake = lateSlot<() => Promise<void>>();
+  const lateStopTvButton = lateSlot<(strict?: boolean) => Promise<void>>();
+  const lateStopAlerts = lateSlot<() => Promise<void>>();
   const lifecycle = installLifecycle({
     name: 'agent',
     onShutdown: async () => {
@@ -4491,33 +4484,33 @@ async function serveCommand(control?: ControlStartup): Promise<number> {
       // nuevos durante todo el cierre. Su drain (acotado por el timeout de la
       // agenda) corre en paralelo con el resto del apagado y se espera justo
       // antes de cerrar las bases de datos.
-      const vigilanteDrain = vigilante.stop();
-      const idleDrain = mailIdle.stop();
-      const attentionDrain = attention.stop();
+      const vigilanteDrain = lateVigilante.get()?.stop();
+      const idleDrain = lateMailIdle.get()?.stop();
+      const attentionDrain = lateAttention.get()?.stop();
       const channelDrain = registry.stopAll(true);
       // Observe early rejection while aborting turns; propagate it after drains.
       void channelDrain.catch(() => {});
-      downloadsCtl.stop();
+      lateDownloadsCtl.get()?.stop();
       // Stop acting first: a click mid-flight must not survive the shutdown.
       for (const thread of threads.values()) thread.agent.abort('external');
       telegram.cancelApprovals();
       denySpecialistAsksForChat(approvals);
       const pending = [...threads.values()].map((t) => t.tail.catch(() => {}));
       await drainThreadTails(pending);
-      clearInterval(goalDeliveryTimer);
-      routineRunner.stop();
+      const goalTimer = lateGoalDeliveryTimer.get();
+      if (goalTimer) clearInterval(goalTimer);
+      lateRoutineRunner.get()?.stop();
       // Release the microphone before anything else slow: an ffmpeg that is still
       // holding the capture device would keep the next app (or the next start) from
       // opening it.
-      conversationOn = false;
-      endSession('apagado');
+      lateStopConversation.get()?.();
       pcSpeaker.dispose();
-      await stopWake();
+      await lateStopWake.get()?.();
       // El listener del boton se para antes que los navegadores: sigue siendo
       // una superficie de red abierta, y el corte no deberia dejarla escuchando
       // mientras el resto de la maquinaria se desmonta.
-      await stopTvButton(true);
-      await stopAlerts();
+      await lateStopTvButton.get()?.(true);
+      await lateStopAlerts.get()?.();
       // El panel web también: si sigue escuchando, node no termina y Windows no puede
       // volver a lanzar la tarea (ni la versión nueva de una autoactualización).
       await panelStarted;
@@ -4559,6 +4552,7 @@ async function serveCommand(control?: ControlStartup): Promise<number> {
       log.warn('goal delivery flush failed', { err });
     });
   }, NOTIFY_FLUSH_INTERVAL_MS);
+  lateGoalDeliveryTimer.set(goalDeliveryTimer);
   goalDeliveryTimer.unref();
   void goalNotifier.flushAll().catch(() => {}); // a reboot delivers at once
   // Tick de objetivo y tarea de rutina: src/daemon/goal-tick.ts y routine-task.ts.
@@ -4735,6 +4729,7 @@ async function serveCommand(control?: ControlStartup): Promise<number> {
     run: runRoutineFire,
     catchUp: envSwitchOn('PA_ROUTINE_CATCHUP'),
   });
+  lateRoutineRunner.set(routineRunner);
   // Reminders dropped while there was no connection: told once when sending works again.
   setInterval(
     () => void announceDropped(join(paths.state, 'dropped-reminders.jsonl'), sendToChat),
@@ -4855,6 +4850,7 @@ async function serveCommand(control?: ControlStartup): Promise<number> {
       return true;
     },
   });
+  lateAttention.set(attention);
   // Disparador «correo» (token-cero): un correo nuevo de tal remitente y/o asunto
   // dispara una rutina guardada. Usa la misma conexión IDLE (solo lectura) que el ojo.
   const hasMailTrigger = (): boolean =>
@@ -5054,6 +5050,7 @@ async function serveCommand(control?: ControlStartup): Promise<number> {
     },
     status: (state) => log.info('attention IMAP', { state }),
   });
+  lateMailIdle.set(mailIdle);
   if (necesitaIdle(motivosIdle())) mailIdle.start();
   // Descargas: nace apagado (/ojo descargas on). Un vigilante de carpeta por encendido.
   const downloadsCtl = createDownloadsController({
@@ -5069,6 +5066,7 @@ async function serveCommand(control?: ControlStartup): Promise<number> {
     },
   });
 
+  lateDownloadsCtl.set(downloadsCtl);
   if (getDownloadsEnabled(memoryDb)) {
     const st = await downloadsCtl.apply().catch(() => null);
     if (!st?.running)
@@ -5208,6 +5206,8 @@ async function serveCommand(control?: ControlStartup): Promise<number> {
     30 * 60 * 1000,
     5 * 60 * 1000,
   );
+
+  lateVigilante.set(vigilante);
 
   const mailReplyCards = new Map<string, string>();
   // Explicit authenticated owner command, intentionally not exposed as an agent tool.
@@ -11716,6 +11716,11 @@ async function serveCommand(control?: ControlStartup): Promise<number> {
     // The close hook (below) does the rest; this keeps /off and shutdown synchronous.
   };
 
+  lateStopConversation.set(() => {
+    conversationOn = false;
+    endSession('apagado');
+  });
+
   const openSession = (
     chat: {
       key: string;
@@ -11859,6 +11864,7 @@ async function serveCommand(control?: ControlStartup): Promise<number> {
     await listener.stop();
     log.info('wake word stopped', listener.stats());
   };
+  lateStopWake.set(stopWake);
 
   /**
    * El boton del mando: una via de activacion propia, no un alias de la
@@ -12005,6 +12011,7 @@ async function serveCommand(control?: ControlStartup): Promise<number> {
     alertInbox = null;
     await listener?.close().catch(() => undefined);
   };
+  lateStopAlerts.set(stopAlerts);
 
   const stopTvButton = async (strict = false): Promise<void> => {
     const listener = tvButton;
@@ -12015,6 +12022,7 @@ async function serveCommand(control?: ControlStartup): Promise<number> {
     });
     log.info('tv button listener stopped');
   };
+  lateStopTvButton.set(stopTvButton);
 
   /**
    * `/permisos [revocar <herramienta>|todo]`: los permisos "siempre" viven en
@@ -13121,691 +13129,6 @@ async function serveCommand(control?: ControlStartup): Promise<number> {
   });
   await lifecycle.done;
   return 0;
-}
-
-/**
- * Best-effort write to the episodic memory.
- *
- * Memory bookkeeping must never be what fails a turn: a broken table is a log
- * line, not an "Algo falló" in the middle of something the user asked for.
- */
-function safeRemember(fn: () => void): void {
-  try {
-    fn();
-  } catch (err) {
-    log.warn('memory bookkeeping failed', { err });
-  }
-}
-
-/**
- * Lowercase and strip accents, so "mañana" and "manana" match the same pattern.
- * Only used for matching; stored text keeps the user's own spelling.
- */
-
-/**
- * The four preference words the instinct category was designed for. Broader
- * matching would record noise as instinct and dilute the confidence counts.
- */
-const PREFERENCE_MARKERS = /\b(prefiero|me gusta\w*|siempre|nunca)\b/iu;
-
-/** Ventana de la agenda del vigilante: las caducidades avisan a 30 días. */
-const VIGILANTE_AGENDA_DAYS = 35;
-
-/**
- * What this turn teaches the instinct store: a stated preference in the user's
- * own words, and the tool sequence that actually happened. The raw text, not a
- * paraphrase, so a repeated pattern raises its own confidence instead of forking
- * into a near-duplicate.
- */
-export function instinctsFromTurn(
-  userText: string,
-  toolNames: readonly string[],
-): Array<{ pattern: string; category: 'pref' | 'seq' }> {
-  const out: Array<{ pattern: string; category: 'pref' | 'seq' }> = [];
-  const said = userText.trim();
-  if (said && PREFERENCE_MARKERS.test(said)) {
-    out.push({ pattern: sliceSafe(said, 200), category: 'pref' });
-  }
-  // One tool call is an action; two or more in a row is a way of working.
-  if (toolNames.length >= 2) {
-    out.push({ pattern: toolNames.join(' -> '), category: 'seq' });
-  }
-  return out;
-}
-
-/**
- * A promise with a date in it, shaped for the follow-up tracker.
- *
- * Detection reuses `detectMemoryWorthy` on purpose: the sentence worth keeping
- * ("voy a pagar el seguro el viernes") is the sentence carrying the promise, and
- * one detector keeps memory and follow-ups in step. A durable statement with no
- * date at all is memory, not a follow-up, and comes back as null.
- */
-export function followupFromMessage(
-  text: string,
-  now = Date.now(),
-): { subject: string; dueAt: number } | null {
-  const nudge = detectMemoryWorthy(text);
-  if (!nudge.worth || !hasDateSignal(text)) return null;
-  // The clause the nudge already quoted is the best subject: it is what the user
-  // will recognise in /pendientes.
-  const first = nudge.suggestion.indexOf('"');
-  const last = nudge.suggestion.lastIndexOf('"');
-  const quoted = first >= 0 && last > first ? nudge.suggestion.slice(first + 1, last) : '';
-  const subject = sliceSafe((quoted || text.trim()).replace(/\s+/g, ' '), 160);
-  return { subject, dueAt: estimateDueAt(text, now) };
-}
-
-/**
- * The whole /memory reply, free of I/O so its canary runs against a real
- * MemoryStore without a daemon. The scope is thread.key — the same one the
- * turn context and the memory tool use (chatKey#thread). Any other scope
- * answers "No recuerdo nada" with a full memory, which is exactly the bug
- * the audit flagged.
- */
-export function runMemoryCommand(memory: MemoryStore, scope: string): string {
-  const entries = memory.allIn(memoryScopesFor(scope).read);
-  const scopes = memory.scopes();
-  return entries.length
-    ? [
-        `Recuerdo ${entries.length} ${entries.length === 1 ? 'cosa' : 'cosas'}:`,
-        ...entries.map((e) => `- [${e.id}] ${e.text}`),
-      ].join('\n')
-    : `No recuerdo nada todavía. Lo aprenderé sobre la marcha. (${scopes.length} ${scopes.length === 1 ? 'conversación' : 'conversaciones'} con memoria)`;
-}
-
-/**
- * /vigilando: las páginas vigiladas del chat, con cabecera «Páginas vigiladas: N»
- * (en negrita en Telegram vía isWatchListTitle; el resto es texto del usuario).
- */
-/**
- * /vigilando: un botón «🗑 Dejar de vigilar …» por página (hasta 8), que equivale a
- * escribir /dejar_de_vigilar <id>. Sin páginas, sin botones.
- */
-/**
- * /cron (lista): un botón por rutina programada (hasta 8), «⏸ Pausar …» si está
- * activa y «▶️ Reanudar …» si está en pausa; equivalen a escribir /cron pausa|reanudar
- * <nombre>. Borrar no tiene botón: sigue pidiendo escribirlo.
- */
-/**
- * Aviso de un recordatorio: «✅ Hecho» (lo da por visto), «⏰ +1h» (otro igual dentro
- * de una hora) y «🌅 Mañana 9:00» (otro igual mañana a las 9). Ninguno borra nada. `id` es el de FiredReminders.
- */
-export function reminderButtons(id: string): Array<{ label: string; action: string }> | undefined {
-  const buttons = [
-    commandButton('✅ Hecho', 'recordatorios', id, 'hecho'),
-    commandButton('⏰ +1h', 'recordatorios', id, 'pospone'),
-    commandButton('🌅 Mañana 9:00', 'recordatorios', id, 'manana'),
-  ].filter((x): x is { label: string; action: string } => x !== undefined);
-  return buttons.length ? buttons : undefined;
-}
-
-/**
- * /compara: «👀 Vigilar» equivale a /vigila <ese enlace>. El botón lleva el id corto de
- * CompareWatchLinks, nunca el enlace.
- */
-export function compareWatchButtons(
-  id: string,
-  target?: { id: string; cents: number },
-): Array<{ label: string; action: string }> | undefined {
-  const b = [
-    commandButton('👀 Vigilar', 'vigila', id, 'enlace'),
-    target
-      ? commandButton(`🎯 Avisar si baja a ${eur(target.cents)}`, 'vigila', target.id, 'enlace')
-      : undefined,
-  ].filter((x): x is { label: string; action: string } => x !== undefined);
-  return b.length ? b : undefined;
-}
-
-/**
- * Segundo botón de /compara: vigilar la ficha con objetivo = el mejor precio hallado en
- * otra tienda (suggestedTargetCents). Devuelve [] si no hay objetivo que proponer.
- */
-export function compareTargetButton(
-  report: CompareReport,
-  remember: (targetCents: number) => string,
-): [] | [{ id: string; cents: number }] {
-  const cents = suggestedTargetCents(report);
-  return cents === undefined ? [] : [{ id: remember(cents), cents }];
-}
-
-/** Hora corta de Madrid para «no te aviso hasta …». */
-function fmtMuteUntil(ms: number): string {
-  return new Intl.DateTimeFormat('es-ES', {
-    timeZone: 'Europe/Madrid',
-    weekday: 'short',
-    day: 'numeric',
-    hour: '2-digit',
-    minute: '2-digit',
-  }).format(ms);
-}
-
-/** `/vigila silenciar <id>` (botón «🔕 Silenciar 1 día») y `/vigila avisar <id>`. */
-export function vigilaSilenceArgs(
-  raw: string,
-): { action: 'silenciar' | 'avisar'; id: string } | null {
-  const m = /^(silenciar|avisar) ([A-Za-z0-9_-]{1,40})$/.exec(raw.trim());
-  if (!m?.[1] || !m[2]) return null;
-  return { action: m[1] as 'silenciar' | 'avisar', id: m[2] };
-}
-
-/**
- * Respuesta a `/vigila silenciar|avisar <id>`. Tras silenciar lleva «🔔 Avisar otra vez»
- * (= `/vigila avisar <id>`) y tras avisar otra vez «🔕 Silenciar 1 día»: ninguno borra nada.
- */
-export function vigilaSilenceReply(
-  action: 'silenciar' | 'avisar',
-  w: { id: string; label: string; url: string; mutedUntil: number } | null | undefined,
-): { text: string; buttons: Array<{ label: string; action: string }> } {
-  if (!w) return { text: 'No encuentro esa vigilancia en este chat.', buttons: [] };
-  const name = w.label || w.url;
-  if (action === 'avisar') {
-    const mute = commandButton('🔕 Silenciar 1 día', 'vigila', w.id, 'silenciar');
-    return { text: `🔔 Vuelvo a avisarte de ${name}.`, buttons: mute ? [mute] : [] };
-  }
-  const again = commandButton('🔔 Avisar otra vez', 'vigila', w.id, 'avisar');
-  return {
-    text: `🔕 Silenciada 1 día: ${name}. Sigo leyendo el precio, pero no te aviso hasta ${fmtMuteUntil(w.mutedUntil)}.${again ? ' Si quieres que vuelva a avisarte antes, pulsa «🔔 Avisar otra vez».' : ''}`,
-    buttons: again ? [again] : [],
-  };
-}
-
-/**
- * `/precio silenciar|avisar <clave>`: botones de avisos del vigilante automático de precios
- * (barrido de tiendas), que se quitó el 31-oct-2026. Solo se reconocen para contestar claro.
- */
-export function precioMuteArgs(
-  raw: string,
-): { action: 'silenciar' | 'avisar'; key: string } | null {
-  const m = /^(silenciar|avisar) ([0-9a-f]{8})$/.exec(raw.trim());
-  if (!m?.[1] || !m[2]) return null;
-  return { action: m[1] as 'silenciar' | 'avisar', key: m[2] };
-}
-
-/** Respuesta a un botón o una orden del vigilante automático de precios, que ya no existe. */
-export const PRICE_SWEEP_REMOVED_TEXT =
-  'El vigilante de precios automático se ha quitado; puedo vigilar un enlace concreto si me lo pasas.';
-
-/**
- * Respuesta de «no he podido …» para el chat: conserva un error ya en castellano, dice claro
- * si falta un programa en el PC y nunca pega salida técnica (ffmpeg, rutas, JSON, pilas).
- */
-/** Qué no se pudo hacer, por sitio de cli.ts que antes pegaba err.message crudo. */
-export const OWNER_FAIL_WHAT = {
-  clip: 'No he podido grabar el clip',
-  perfil: 'No lo he guardado',
-  skill: 'No he podido instalarla',
-  directo: 'No he podido abrir la vista en directo',
-  camaraMicro: 'No he podido grabar cámara y micrófono',
-} as const;
-
-/** Aviso al dueño en castellano: conserva motivos en castellano, oculta texto técnico. */
-export function ownerFailNote(kind: keyof typeof OWNER_FAIL_WHAT, err: unknown): string {
-  return failedReply(OWNER_FAIL_WHAT[kind], err);
-}
-
-/**
- * Errores de archivo de Node (ENOENT, EACCES…) en castellano y sin la ruta entera:
- * antes la respuesta al dueño era «ENOENT: no such file or directory, open 'C:\\…'».
- */
-function fileErrorReason(raw: string): string | null {
-  const m = /\b(ENOENT|EACCES|EPERM|EBUSY)\b[^']*'([^']+)'/.exec(raw);
-  if (!m) return null;
-  const name = (m[2] ?? '').split(/[\\/]/).pop() || 'un archivo';
-  if (m[1] === 'ENOENT') return `falta el archivo «${name}» en el PC.`;
-  if (m[1] === 'EBUSY')
-    return `«${name}» está en uso por otro programa; ciérralo y prueba otra vez.`;
-  return `Windows no me deja abrir «${name}» (permiso denegado o lo tiene otro programa).`;
-}
-
-/**
- * Lo que llega al modelo de una nota de voz: marcada como transcrita (una palabra mal
- * oída no es algo que el dueño escribió) y, si es un reenvío, marcada como de otra
- * persona; sin esa marca, el audio reenviado de un amigo parecía una orden del dueño.
- */
-export function voiceNotePrompt(
-  heard: { text: string; truncated?: boolean; count?: number },
-  forwardedFrom?: string,
-  caption?: string,
-): string {
-  const what =
-    heard.count && heard.count > 1 ? `${heard.count} audios transcritos` : 'Nota de voz transcrita';
-  const voice = `[${what}${heard.truncated ? ' (audio largo: solo los primeros 15 minutos)' : ''}] ${heard.text}`;
-  // El texto que acompañaba al audio se perdía. Si es tuyo va delante, como tus palabras;
-  // si el audio es reenviado, va dentro de la marca del reenvío, como lo demás del otro.
-  const said = caption?.trim() ?? '';
-  if (forwardedFrom) {
-    const theirs = said.startsWith(forwardedFrom) ? said.slice(forwardedFrom.length).trim() : said;
-    return [forwardedFrom, theirs, voice].filter(Boolean).join('\n');
-  }
-  return said ? `${said}\n${voice}` : voice;
-}
-
-/**
- * Añade la cita del mensaje respondido delante del texto, salvo que ese mensaje ya esté en
- * la conversación (`linked`). Va marcada como cita: los comandos y las respuestas «sí»
- * se siguen leyendo solo del texto del dueño, que no cambia.
- */
-export function withReplyQuote(
-  prompt: string,
-  quote: string | undefined,
-  linked: boolean,
-  part?: string,
-): string {
-  const head = [quote && !linked ? quote : '', part ?? ''].filter(Boolean).join('\n');
-  return head ? `${head}\n${prompt}` : prompt;
-}
-
-/** Un documento del mensaje, con la referencia con la que se indexa su transcripción. */
-export interface InboundDocument extends AlbumDocument {
-  ref: string;
-}
-
-/**
- * El documento del mensaje y, si llegó en un álbum (varios ficheros a la vez), el resto,
- * en orden: se leen todos en el mismo turno.
- */
-export function inboundDocuments(inbound: Inbound): InboundDocument[] {
-  if (!inbound.documentFileId) return [];
-  return [
-    {
-      fileId: inbound.documentFileId,
-      mimeType: inbound.documentMimeType,
-      name: inbound.documentName,
-      sizeBytes: inbound.documentSizeBytes,
-      ref: inbound.messageId,
-    },
-    ...(inbound.albumDocuments ?? []).map((d) => ({ ...d, ref: d.fileId })),
-  ];
-}
-
-/** Nota para el modelo: el álbum traía vídeos o GIF que no se ven. */
-export function albumVideosNote(count: number): string {
-  const what = count === 1 ? 'un vídeo o GIF' : `${count} vídeos o GIF`;
-  return `[Álbum: traía también ${what} que no puedo ver; solo vi las fotos y el texto.]`;
-}
-
-/** Los ficheros que lee «/ocr»: el documento o la foto, y el resto si llegó en un álbum. */
-export function ocrFiles(inbound: Inbound): Array<{ fileId: string; name?: string }> {
-  const docs = inboundDocuments(inbound);
-  if (docs.length) return docs.map((d) => ({ fileId: d.fileId, name: d.name }));
-  if (!inbound.photoFileId) return [];
-  return [inbound.photoFileId, ...(inbound.albumPhotoFileIds ?? [])].map((fileId) => ({ fileId }));
-}
-
-/**
- * Pasa el OCR a cada fichero, uno detrás de otro. Con uno solo, lo de siempre; con un
- * álbum, cada resultado va numerado («(2/3) …») y uno que no baja no para los demás.
- */
-export async function ocrEachFile(
-  files: ReadonlyArray<{ fileId: string; name?: string }>,
-  deps: {
-    download: (id: string) => Promise<Buffer | Uint8Array | null>;
-    run: (
-      bytes: Buffer,
-      name: string | undefined,
-    ) => Promise<{ message: string; files: ReadonlyArray<{ bytes: Buffer; filename: string }> }>;
-    sendFile: (f: { bytes: Buffer; filename: string }) => Promise<unknown>;
-    say: (text: string) => Promise<unknown>;
-  },
-): Promise<void> {
-  const many = files.length > 1;
-  let announced = false;
-  let missing = 0;
-  for (const [i, f] of files.entries()) {
-    const bytes = await deps.download(f.fileId).catch(() => null);
-    if (!bytes) {
-      missing += 1;
-      continue;
-    }
-    if (!announced) {
-      announced = true;
-      await deps.say(
-        many
-          ? `Recibidos ${files.length}, los estoy procesando uno a uno. Si tienen muchas páginas tarda unos minutos.`
-          : 'Recibido, lo estoy procesando. Si tiene muchas páginas tarda unos minutos.',
-      );
-    }
-    const result = await deps.run(Buffer.from(bytes), f.name);
-    for (const out of result.files) await deps.sendFile(out);
-    await deps.say(many ? `(${i + 1}/${files.length}) ${result.message}` : result.message);
-  }
-  if (missing) {
-    await deps.say(
-      many
-        ? `${missing} de ${files.length} no los he podido bajar (Telegram solo me deja hasta 20 MB). Si alguno es más grande, pártelo.`
-        : 'No he podido bajar el archivo (Telegram solo me deja hasta 20 MB). Si es más grande, pártelo.',
-    );
-  }
-}
-
-/**
- * Descarga el resto de fotos de un álbum. Una que falla no tumba las demás: se cuenta,
- * para decir al modelo cuántas no vio.
- */
-/** Un audio más de un álbum, ya transcrito (o por qué no). */
-export interface AlbumAudioHeard {
-  audio: AlbumAudio;
-  heard?: { text: string; truncated?: boolean };
-  failed?: 'download' | 'transcribe';
-}
-
-/** Transcribe el resto de audios de un álbum; uno que falla se cuenta y no tumba los demás. */
-export async function transcribeAlbumAudios(
-  audios: readonly AlbumAudio[],
-  download: (fileId: string) => Promise<Buffer | null>,
-  transcribe: (bytes: Buffer, mimeType?: string) => Promise<{ text: string; truncated?: boolean }>,
-): Promise<AlbumAudioHeard[]> {
-  const out: AlbumAudioHeard[] = [];
-  for (const audio of audios) {
-    const bytes = await download(audio.fileId).catch(() => null);
-    if (!bytes) {
-      out.push({ audio, failed: 'download' });
-      continue;
-    }
-    try {
-      out.push({ audio, heard: await transcribe(bytes, audio.mimeType) });
-    } catch {
-      out.push({ audio, failed: 'transcribe' });
-    }
-  }
-  return out;
-}
-
-/**
- * Lo oído de cada audio de un álbum queda con el suyo: en la lista de audios recientes
- * (para «suéltame el que hablaba de…») y en la memoria, por su message_id. Antes solo el
- * primero quedaba con su texto y el resto se indexaba con el file_id de Telegram. Un
- * fallo al indexar uno no tumba los demás.
- */
-export function keepAlbumTranscripts(
-  rest: readonly AlbumAudioHeard[],
-  deps: {
-    recall: (messageId: string, text: string) => void;
-    index: (id: string, text: string) => void;
-    warn: (err: unknown) => void;
-  },
-): void {
-  for (const r of rest) {
-    if (!r.heard) continue;
-    const id = r.audio.messageId ?? r.audio.fileId;
-    if (r.audio.messageId) deps.recall(r.audio.messageId, r.heard.text);
-    try {
-      deps.index(id, r.heard.text);
-    } catch (err) {
-      deps.warn(err);
-    }
-  }
-}
-
-/** Junta lo oído del primer audio y del resto del álbum, numerado («(2/3) …»). */
-export function albumHeard<T extends { text: string; truncated?: boolean }>(
-  first: T,
-  rest: readonly AlbumAudioHeard[],
-  firstIsVideo?: boolean,
-): T & { count: number } {
-  const n = rest.length + 1;
-  // El sonido de un vídeo lo dice en su línea: el modelo no lo toma por una nota de voz.
-  const tag = (i: number, video?: boolean) => `(${i}/${n}${video ? ', sonido de un vídeo' : ''})`;
-  const lines = [`${tag(1, firstIsVideo)} ${first.text}`];
-  for (const [i, r] of rest.entries()) {
-    const said = r.heard
-      ? r.heard.text
-      : r.failed === 'download'
-        ? '[no se pudo descargar]'
-        : '[no se pudo transcribir]';
-    lines.push(`${tag(i + 2, r.audio.video)} ${said}`);
-  }
-  return {
-    ...first,
-    text: lines.join('\n'),
-    truncated: first.truncated || rest.some((r) => r.heard?.truncated) || undefined,
-    count: n,
-  };
-}
-
-export async function downloadAlbumPhotos(
-  ids: readonly string[],
-  download: (id: string) => Promise<Buffer | null>,
-): Promise<{ photos: Array<{ id: string; data: Buffer }>; missing: number }> {
-  const photos: Array<{ id: string; data: Buffer }> = [];
-  for (const id of ids) {
-    const data = await download(id).catch(() => null);
-    if (data) photos.push({ id, data });
-  }
-  return { photos, missing: ids.length - photos.length };
-}
-
-/**
- * Nota para el modelo cuando un audio enviado como archivo no se transcribe: antes
- * llevaba el `err.message` crudo (inglés, rutas) y el modelo lo repetía al dueño.
- */
-export function forwardedAudioFailNote(label: string, err: unknown): string {
-  return `[Audio reenviado: ${label}. ${failedReply('No se pudo transcribir', err)}]`;
-}
-
-export function failedReply(what: string, err: unknown): string {
-  // Los fallos de la voz ya vienen en castellano: sin el «SttError:» que añadía friendlyError.
-  if (err instanceof SttError) return `${what}: ${err.message}`;
-  const raw = err instanceof Error ? err.message : typeof err === 'string' ? err : '';
-  const missing = /\bspawn (\S+) ENOENT\b/.exec(raw)?.[1];
-  if (missing) return `${what}: no encuentro «${missing.split(/[\\/]/).pop()}» instalado en el PC.`;
-  const fsReason = fileErrorReason(raw);
-  if (fsReason) return `${what}: ${fsReason}`;
-  const friendly = friendlyError(err, `${what}: `);
-  if (friendly.startsWith(`${what}: `)) return friendly;
-  if (/^(?:Algo ha fallado|Se me ha roto algo)/.test(friendly)) {
-    return `${what}. Algo ha fallado por mi parte; vuelve a intentarlo en un momento.`;
-  }
-  return `${what}. ${friendly}`;
-}
-
-/** Aviso al dueño cuando falla la copia de seguridad diaria: motivo en castellano, sin texto técnico. */
-export function backupFailedNotice(err: unknown): string {
-  if (err instanceof BackupMirrorError) return backupMirrorNotice(err);
-  const base = 'No he podido hacer la copia de seguridad de hoy';
-  const retry = 'Lo reintento en unos minutos.';
-  const code = (err as { code?: unknown } | null)?.code;
-  const probe = `${err instanceof Error ? err.message : String(err ?? '')} ${typeof code === 'string' ? code : ''}`;
-  if (/\bENOSPC\b/.test(probe))
-    return `${base}: el disco está lleno. Libera espacio; lo reintento en unos minutos.`;
-  if (/\b(?:EACCES|EPERM)\b/.test(probe)) {
-    return `${base}: no tengo permiso para escribir en la carpeta de copias. ${retry}`;
-  }
-  if (/\bEBUSY\b/.test(probe)) return `${base}: había un archivo en uso. ${retry}`;
-  const friendly = failedReply(base, err);
-  if (friendly.startsWith(`${base}: `)) return `${friendly.replace(/\.?$/, '.')} ${retry}`;
-  return `${base}: algo ha fallado por mi parte. ${retry}`;
-}
-
-const PAGE_ALERT_KINDS: ReadonlySet<CheckOutcome['kind']> = new Set([
-  'changed',
-  'target',
-  'drop',
-  'restock',
-  'soldout',
-]);
-
-/**
- * Aviso de una página vigilada, o null si no hay nada que decir o está silenciada
- * («🔕 Silenciar 1 día»). Los avisos de precio llevan ese botón: no borra nada, solo
- * calla esta página 24 h (y /vigila avisar <id> lo deshace).
- */
-export function pageNotice(
-  w: PageWatch,
-  outcome: CheckOutcome,
-  now: number,
-): { text: string; buttons: Array<{ label: string; action: string }> } | null {
-  const text = describeChange(w, outcome);
-  if (!text || w.mutedUntil > now) return null;
-  const mute = PAGE_ALERT_KINDS.has(outcome.kind)
-    ? commandButton('🔕 Silenciar 1 día', 'vigila', w.id, 'silenciar')
-    : undefined;
-  return { text, buttons: mute ? [mute] : [] };
-}
-
-/** Lo que equivale a escribir: «/vigila <enlace>» o «/vigila <enlace> objetivo=12,34€». */
-export function vigilaArgsFromCompare(hit: { url: string; targetCents?: number }): string {
-  if (hit.targetCents === undefined) return hit.url;
-  const euros = Math.floor(hit.targetCents / 100);
-  const cents = String(hit.targetCents % 100).padStart(2, '0');
-  return `${hit.url} objetivo=${euros},${cents}€`;
-}
-
-export function cronListButtons(
-  list: ReadonlyArray<{ name: string; kind: string; schedule?: string | null; enabled: boolean }>,
-): Array<{ label: string; action: string }> | undefined {
-  const buttons = list
-    .filter((r) => r.kind === 'schedule' && r.schedule)
-    .slice(0, 8)
-    .map((r) =>
-      r.enabled
-        ? commandButton(`⏸ Pausar ${r.name}`, 'cron', r.name, 'pausa')
-        : commandButton(`▶️ Reanudar ${r.name}`, 'cron', r.name, 'reanudar'),
-    )
-    .filter((b): b is { label: string; action: string } => b !== undefined);
-  return buttons.length ? buttons : undefined;
-}
-
-export function watchStopButtons(
-  list: ReadonlyArray<{ id: string; label: string; url: string }>,
-): Array<{ label: string; action: string }> | undefined {
-  const buttons = list
-    .slice(0, 8)
-    .map((w) => commandButton(`🗑 Dejar de vigilar ${w.label || w.url}`, 'dejar_de_vigilar', w.id))
-    .filter((b): b is { label: string; action: string } => b !== undefined);
-  return buttons.length ? buttons : undefined;
-}
-
-/**
- * /vigilando: por página, «📈 Precio …» (enseña su ficha, como /precio <id>) y al lado
- * «🗑 Dejar de vigilar …»; cada pareja va en su propia fila del teclado.
- */
-export function watchListButtons(
-  list: ReadonlyArray<{ id: string; label: string; url: string }>,
-): Array<{ label: string; action: string }> | undefined {
-  const buttons = (watchStopButtons(list) ?? []).flatMap((stop) => {
-    const id = stop.action.slice(stop.action.lastIndexOf(' ') + 1);
-    const w = list.find((x) => x.id === id);
-    const price = w ? commandButton(`📈 Precio ${w.label || w.url}`, 'precio', w.id) : undefined;
-    return price ? [price, stop] : [stop];
-  });
-  return buttons.length ? buttons : undefined;
-}
-
-/**
- * /vigilancias en Telegram: la vista única de `pa vigilancias` limitada a este chat (y
- * lo global), con cabeceras en negrita y un «📈 Precio …» de solo lectura por página
- * vigilada (hasta 8; equivale a /precio <id>). Nada de borrar con un toque.
- */
-/** Nombre legible de cada lista de collectWatches (sus errores empiezan por «<lista>: »). */
-const OVERVIEW_SOURCE_NAMES: Record<string, string> = {
-  páginas: 'páginas vigiladas',
-  ojo: 'ojo de águila',
-  rutinas: 'rutinas',
-};
-
-/**
- * Nota de /vigilancias cuando alguna lista no se pudo leer: dice cuáles (sin el detalle
- * del error, que puede llevar rutas del PC) para que se sepa qué falta en la vista.
- */
-export function vigilanciasErrorNote(errors: readonly string[]): string {
-  if (!errors.length) return '';
-  const names = [
-    ...new Set(
-      errors.map((e) => {
-        const key = e.split(':')[0]?.trim() ?? '';
-        return OVERVIEW_SOURCE_NAMES[key] ?? (key || 'otra lista');
-      }),
-    ),
-  ];
-  return `\n\n⚠️ No he podido leer: ${names.join(', ')}. Lo que sale arriba puede estar incompleto; \`pa vigilancias\` en el PC da el detalle.`;
-}
-
-export function vigilanciasReply(
-  entries: readonly OverviewEntry[],
-  chatId: string,
-  now: number = Date.now(),
-): { text: string; buttons: Array<{ label: string; action: string }> | undefined } {
-  const shown = forChat(entries, chatId, 'telegram');
-  const buttons = shown
-    .filter((e) => e.kind === 'pagina')
-    .slice(0, 8)
-    .map((e) => commandButton(`📈 Precio ${e.label || e.target}`, 'precio', e.id))
-    .filter((b): b is { label: string; action: string } => b !== undefined);
-  // ⏸/▶️ de las rutinas de ESTE chat (las globales no: /cron solo ve las del chat). Lo
-  // mismo que los botones de /cron: pausar no borra nada y se deshace con «Reanudar».
-  const routines =
-    cronListButtons(
-      shown
-        .filter((e) => e.kind === 'rutina' && e.scope.startsWith('telegram:'))
-        .map((e) => ({ name: e.label, kind: 'schedule', schedule: e.target, enabled: e.enabled })),
-    ) ?? [];
-  buttons.push(...routines);
-  return {
-    text: marksWithTitles(formatOverview(shown, now), isOverviewTitle),
-    buttons: buttons.length ? buttons : undefined,
-  };
-}
-
-export function formatWatchList(list: readonly PageWatch[]): string {
-  if (!list.length)
-    return 'No estoy vigilando ninguna página. Pásame un enlace y te aviso si cambia el precio.';
-  return [
-    `Páginas vigiladas: ${list.length}`,
-    ...list.map(
-      (w) =>
-        `${w.id} - ${w.label || w.url} - último valor: ${watchValueText(w.lastValue)}` +
-        `${w.targetCents !== null ? ` - objetivo ${eur(w.targetCents)}` : ''}` +
-        `${w.dropPct !== null ? ` - aviso si baja un ${w.dropPct} %` : ''}`,
-    ),
-  ].join('\n');
-}
-
-/**
- * F15 `/skills buscar <texto>`: busca en el índice JSON de PA_SKILLS_INDEX_URL.
- * Lista nombre + URL; «la 2» o el enlace como respuesta la instala (con su revisión).
- */
-export async function skillsSearchReply(
-  query: string,
-  indexUrl: string | undefined,
-  fetchImpl?: typeof fetch,
-  /** Con resultados: «¿Instalo alguna?» espera el número como respuesta. */
-  onHits?: (hits: readonly SkillIndexEntry[]) => void,
-): Promise<string> {
-  const q = query.trim();
-  if (!q) return '¿Qué habilidad busco?';
-  if (!indexUrl?.trim()) {
-    return 'No hay índice de skills configurado. Pon PA_SKILLS_INDEX_URL=https://… (un JSON con [{ "name", "url", "description" }]) en .env.';
-  }
-  try {
-    const entries = await fetchSkillIndex(indexUrl.trim(), { fetchImpl });
-    const hits = searchSkillIndex(entries, q);
-    if (hits.length) onHits?.(hits);
-    return formatSkillSearch(q, hits);
-  } catch (err) {
-    return failedReply('No he podido leer el índice de skills', err);
-  }
-}
-
-/**
- * A short, human-readable description of one tool call, for the action log.
- *
- * Deliberately coarse. The log is a record of *what happened*, and the argument list
- * of a tool call is the single most dangerous thing to write into a plaintext file:
- * a shell command can carry a token, `mail send` carries a recipient, `fill` carries
- * whatever the user is typing into a password box. Everything that reaches this log
- * goes through `redact`, and the summary is capped, so a line in the log can be read
- * aloud over Telegram without thinking about it first.
- *
- * The tool name alone is not enough ("browser, browser, browser"), so the last
- * summary the agent reported is used as the detail when there is one.
- */
-function summarizeToolUse(summary: string): string {
-  const detail = sliceSafe(summary.replace(/\s+/g, ' '), 120).trim();
-  // `redact` blanks any value that looks like a secret whatever the key is called,
-  // so passing the summary under a neutral key still gets it scrubbed.
-  return redact({ detail }).detail as string;
 }
 
 /**
