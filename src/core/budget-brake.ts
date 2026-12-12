@@ -104,6 +104,12 @@ export interface TurnDegradeInput {
    * está esperando un permiso del dueño.
    */
   awaitingApproval: boolean;
+  /**
+   * Motivo por el que ESTE turno no baja de modelo aunque haya freno: tarea
+   * sensible o compleja (router.sensitiveRouteReason/complexRouteReason).
+   * El presupuesto no compra una respuesta peor justo en pagar/borrar/enviar.
+   */
+  neverDegradeReason?: string | null;
 }
 
 /**
@@ -120,6 +126,7 @@ export function shouldDegradeTurn(input: TurnDegradeInput): {
     return { degrade: false, reason: 'aprobación pendiente: no se degrada el turno' };
   if (input.modelChoice !== undefined)
     return { degrade: false, reason: '/modelo manda sobre el freno' };
+  if (input.neverDegradeReason) return { degrade: false, reason: input.neverDegradeReason };
   if (!input.cheapModel) return { degrade: false, reason: 'sin modelo barato configurado' };
   return {
     degrade: true,

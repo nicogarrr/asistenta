@@ -39,6 +39,8 @@ export interface UsageInput {
   outputTokens: number;
   /** Tokens de entrada servidos desde cache; se facturan a cacheReadPerMTok (o inputPerMTok). */
   cacheReadTokens?: number;
+  /** Tokens escritos en cache (Anthropic cobra ~1,25x); sin precio declarado, 0. */
+  cacheWriteTokens?: number;
   kind: UsageKind;
   /**
    * PA_PRICE_* describen PA_MODEL. Otro modelo (el de /modelo, el de respaldo o
@@ -120,15 +122,21 @@ function finiteNumber(value: unknown): number | undefined {
 
 /** Coste sin redondear (EUR); lo usan las escrituras y los agregados. */
 function rawCost(
-  usage: Pick<UsageInput, 'inputTokens' | 'outputTokens' | 'cacheReadTokens'>,
+  usage: Pick<UsageInput, 'inputTokens' | 'outputTokens' | 'cacheReadTokens' | 'cacheWriteTokens'>,
   caps: ModelCaps,
 ): number {
   const input = nonNegativeInt(usage.inputTokens);
   const cacheRead = nonNegativeInt(usage.cacheReadTokens);
+  const cacheWrite = nonNegativeInt(usage.cacheWriteTokens);
   const output = nonNegativeInt(usage.outputTokens);
   const cacheRate = caps.cacheReadPerMTok ?? caps.inputPerMTok;
+  const writeRate = caps.cacheWritePerMTok ?? 0;
   return (
-    (input * caps.inputPerMTok + cacheRead * cacheRate + output * caps.outputPerMTok) / 1_000_000
+    (input * caps.inputPerMTok +
+      cacheRead * cacheRate +
+      cacheWrite * writeRate +
+      output * caps.outputPerMTok) /
+    1_000_000
   );
 }
 
@@ -137,7 +145,7 @@ function rawCost(
  * Las lecturas de cache usan `cacheReadPerMTok` si existe, o `inputPerMTok`.
  */
 export function eurFor(
-  usage: Pick<UsageInput, 'inputTokens' | 'outputTokens' | 'cacheReadTokens'>,
+  usage: Pick<UsageInput, 'inputTokens' | 'outputTokens' | 'cacheReadTokens' | 'cacheWriteTokens'>,
   caps: ModelCaps,
 ): number {
   return roundCents(rawCost(usage, caps));
@@ -157,6 +165,7 @@ export function recordUsage(input: UsageInput): UsageRecord {
   const inputTokens = nonNegativeInt(input?.inputTokens);
   const outputTokens = nonNegativeInt(input?.outputTokens);
   const cacheReadTokens = nonNegativeInt(input?.cacheReadTokens);
+  const cacheWriteTokens = nonNegativeInt(input?.cacheWriteTokens);
   const kind: UsageKind =
     input?.kind === 'summary' || input?.kind === 'extraction' ? input.kind : 'turn';
 
@@ -168,7 +177,7 @@ export function recordUsage(input: UsageInput): UsageRecord {
         : // Sin PA_MODEL configurado, PA_PRICE_* sigue valiendo para todo (como antes).
           !model || !process.env.PA_MODEL?.trim() || model === process.env.PA_MODEL.trim();
     rawEur = rawCost(
-      { inputTokens, outputTokens, cacheReadTokens },
+      { inputTokens, outputTokens, cacheReadTokens, cacheWriteTokens },
       resolveModelCaps({ model }, { envOverrides }),
     );
   } catch {
