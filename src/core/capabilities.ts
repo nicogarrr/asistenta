@@ -230,6 +230,17 @@ export const CAPABILITIES: readonly Capability[] = [
     note: 'propose/list/pause/resume/cancel/avance libres; `activar` es always-ask en la propia Gate.',
   },
   {
+    name: 'compromisos',
+    threadAllow: true,
+    deferred: {
+      group: 'organizacion',
+      pattern:
+        /\bcompromisos?\b|apunta (la|el|esta|este)? ?(reserva|cita|entrega)|sigue (esta|la) (reserva|entrega)|qu[ée] tengo pendiente|pendientes? (con fecha|de seguimiento)/i,
+      purpose: 'compromisos rastreados: reservas, entregas y planes con fecha hasta resolverlos',
+    },
+    note: 'apuntar/listar/anotar/cerrar/cancelar/reabrir libres; los avisos fuera van tras flag y árbitro.',
+  },
+  {
     name: 'gestion',
     threadAllow: true,
     deferred: {
