@@ -32,8 +32,10 @@ export const GERARAI_LECTURA_SECRET_KEY = 'gerarai:lectura-secret';
  * ordena el dueño, no este código.
  */
 export function geraraiLecturaV2Enabled(env: NodeJS.ProcessEnv = process.env): boolean {
-  const raw = (env.PA_GERARAI_LECTURA_V2 ?? '').trim().toLowerCase();
-  return raw === '1' || raw === 'true' || raw === 'si' || raw === 'sí' || raw === 'on';
+  // Flag exacto, como el resto de superficies sensibles: solo «1» enciende.
+  // «true»/«on»/«sí» NO valen: un valor copiado de otro sitio no debe
+  // cambiar en silencio qué secreto firma la lectura del patrimonio.
+  return (env.PA_GERARAI_LECTURA_V2 ?? '').trim() === '1';
 }
 const LINK_TIMEOUT_MS = 10_000;
 const CODE_RE = /^[A-Za-z0-9_-]{40,64}$/;

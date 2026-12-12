@@ -66,7 +66,7 @@
 - **Secrets never reach the model.** Keys live in a local vault on your PC.
 - **It updates itself, safely.** If an update fails halfway, it goes back to the previous version on its own.
 - **It watches your money, read-only.** The savings lane (`src/ahorro/*`) detects subscriptions and refunds from mail you already read. It is wired into the daemon but off unless you opt in (`PA_AHORRO_ESCANEO=1`): then it scans every 6 hours and proposes new subscriptions, never cancelling anything on its own. See [Savings (ahorro)](#savings-ahorro).
-- **It connects to GerarAI.** Link your private chat with `/link` and GerarAI alerts reach Asistenta. A read-only GerarAI client (theses, portfolio, alerts) is in `main`, but GerarAI does not expose those endpoints yet, so today it answers that plainly instead of inventing data. See [Connections](#connections-calendar-github-and-gerarai).
+- **It connects to GerarAI — optionally.** GerarAI is an optional connector like Gmail or Calendar, outside the core and the critical path: without it Asistenta works exactly the same, and a GerarAI failure never blocks startup or a turn. Link your private chat with `/link` for alerts; the read-only client (theses, portfolio, alerts) calls endpoints GerarAI exposes behind its own off-by-default flag, and until both sides are switched on it says so plainly instead of inventing data. See [Connections](#connections-calendar-github-and-gerarai).
 
 ## Contents
 
@@ -194,7 +194,7 @@ The savings lane detects subscriptions and refunds from mail Asistenta already r
 
 - **Calendar, GitHub and Gmail readers (read-only), in `main`.** `src/conexiones/` holds the connection registry, the `/conexiones` panel (view and revoke connections, including revoke-all and expired-token handling) and the `conexiones_leer` tool: calendar events, open GitHub PRs of the repos you chose, and Gmail sender/subject/date only (never the body, and only when you ask in that message). Tokens live in the vault; the model only ever sees a connection id. Nothing is connected until you connect an account with `/conexiones` (or `pa conexiones`).
 - **GerarAI link.** In your private chat, `/link <code>` sends a one-time code from the GerarAI panel, signed with HMAC-SHA256, so GerarAI knows that chat is the owner's without trusting a hand-typed chat id (`src/alerts/link-gerarai.ts`). The code and the secret are never logged or returned in any message.
-- **GerarAI alerts and read client.** Alerts arrive through a webhook inbox (`src/alerts/inbox.ts`, [docs/alerts-inbox.md](docs/alerts-inbox.md)) as data: HMAC-verified, loopback/private only, never passed through the agent or the model. The read client also exists (`src/gerarai/client.ts` + the `gerarai` tool: theses, portfolio, alerts, sync, status; HMAC-signed, fail-closed, owner-only) — but the three endpoints it calls do not exist in GerarAI yet, so until they do it answers «GerarAI aún no expone este endpoint», which is different from «no data». Contract and setup: [docs/gerarai-cliente.md](docs/gerarai-cliente.md).
+- **GerarAI alerts and read client.** Alerts arrive through a webhook inbox (`src/alerts/inbox.ts`, [docs/alerts-inbox.md](docs/alerts-inbox.md)) as data: HMAC-verified, loopback/private only, never passed through the agent or the model. The read client also exists (`src/gerarai/client.ts` + the `gerarai` tool: theses, portfolio, alerts, sync, status; HMAC-signed, fail-closed, owner-only) — GerarAI exposes those endpoints behind its off-by-default `ASISTENTA_LECTURA_ENABLED` flag (#8440), so until the owner switches on both sides it answers «GerarAI aún no expone este endpoint…», which is different from «no data». GerarAI is an optional connector like Gmail/Calendar: without it Asistenta works the same, and its failure never blocks startup or a turn. Contract and setup: [docs/gerarai-cliente.md](docs/gerarai-cliente.md).
 
 ## Daily budget
 
@@ -208,7 +208,7 @@ Spending is visible with `/consumo` (see [docs/consumo.md](docs/consumo.md)). Th
 | Approvals | Pending decisions in Telegram and in the panel | Does not replace reviewing the result nor authorize any action |
 | Memory and learning | Persistent memory, hybrid recall, lessons, nightly consolidation, weekly evolve | Wired in the daemon, but the learning loop is not closed yet (see above) |
 | Savings | Subscription and refund detection from mail, read-only, wired into the daemon | Off unless `PA_AHORRO_ESCANEO=1`; proposals only, never cancels on its own |
-| Connections | Read-only Calendar/GitHub/Gmail readers and `/conexiones` panel in `main`; GerarAI link, alerts inbox and read client | Nothing connected until you connect it; GerarAI does not expose the read endpoints yet |
+| Connections | Read-only Calendar/GitHub/Gmail readers and `/conexiones` panel in `main`; GerarAI link, alerts inbox and read client | Nothing connected until you connect it; GerarAI is an optional connector (off by default on both sides) |
 | Voice dictation | Push-to-talk dictation in any app on your PC, fully local | Off by default; Windows with an interactive session; `PA_DICTADO=1` |
 | Recurring tasks and reminders | "every Monday", "every two weeks", "next week", "next month" | Natural-language scheduling with grace-window catch-up |
 | Feature requests by voice | Ask Asistenta for a new feature by talking to it; it proposes and validates changes itself | Only promoted with the full verification checklist |
@@ -321,7 +321,7 @@ Every option, commented, is in [`.env.example`](.env.example). More in [Configur
 
 **Does the savings lane work yet?** Yes, if you turn it on: it is wired into the daemon but off by default (`PA_AHORRO_ESCANEO=1`). It only reads mail, proposes new subscriptions once, and never cancels anything without your explicit OK to that specific case. See [Savings (ahorro)](#savings-ahorro).
 
-**Does Asistenta read my GerarAI portfolio or theses?** The client is ready (`gerarai` tool, HMAC-signed, owner-only) but GerarAI does not expose the theses/portfolio/alerts endpoints yet, so today it says so instead of returning data. `/link` proves your private chat is yours, and alerts already arrive as verified data. See [Connections](#connections-calendar-github-and-gerarai) and [docs/gerarai-cliente.md](docs/gerarai-cliente.md).
+**Does Asistenta read my GerarAI portfolio or theses?** Only if you switch the optional connector on: the client (`gerarai` tool, HMAC-signed, owner-only) and GerarAI's endpoints both exist, behind off-by-default flags on each side. Until then it says so instead of returning data, and Asistenta works exactly the same without GerarAI. `/link` proves your private chat is yours, and alerts already arrive as verified data. See [Connections](#connections-calendar-github-and-gerarai) and [docs/gerarai-cliente.md](docs/gerarai-cliente.md).
 
 **It says it learns, but does it?** Partly, and the README says where: memory, hybrid recall, corrections-as-rules, lessons and evolve are wired in the daemon and tested (see [Memory and learning](#memory-and-learning)), but the loop is not closed — routines, goals and subagents do not learn yet, and there is no outcome feedback. «Wired» is not «proven smarter».
 
@@ -496,7 +496,7 @@ The suite has 2,189 test files under `test/` (counted 12 Dec 2026; the docs-fres
 - [`docs/memoria.md`](docs/memoria.md): memory layout, topics, privacy and the panel's edit/forget.
 - [`docs/brecha2-memoria-aprendizaje.md`](docs/brecha2-memoria-aprendizaje.md): semantic recall, the lessons loop and the user model.
 - [`docs/ahorro.md`](docs/ahorro.md): savings lane design, rules and how it runs in production (opt-in).
-- [`docs/gerarai-cliente.md`](docs/gerarai-cliente.md): GerarAI read client and the endpoint contract GerarAI still has to expose.
+- [`docs/gerarai-cliente.md`](docs/gerarai-cliente.md): GerarAI optional connector — read client and endpoint contract. Live-test runbook: [`docs/gerarai-prueba-en-vivo.md`](docs/gerarai-prueba-en-vivo.md).
 - [`docs/README.md`](docs/README.md): index of every guide in `docs/` (the docs-freshness guard fails if a guide is missing from it or a relative link breaks).
 - [`docs/alerts-inbox.md`](docs/alerts-inbox.md): GerarAI alerts inbox and the `/link` proof.
 - [`docs/evolve-bateria.md`](docs/evolve-bateria.md): the 74-case weekly evolve battery.

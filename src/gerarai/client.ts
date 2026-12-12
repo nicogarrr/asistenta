@@ -8,7 +8,8 @@
  * son GET sin cuerpo — el mismo esquema que el puente del resumen (F5).
  *
  * Contrato que GerarAI expone tras su flag ASISTENTA_LECTURA_ENABLED
- * (apagado por defecto; como el `/api/asistenta/resumen` de F5):
+ * (endpoints en su main desde #8440; flag apagado por defecto, así que sin
+ * activarlo responde 404 como si no existieran):
  *   GET {base}/api/asistenta/tesis
  *   GET {base}/api/asistenta/cartera
  *   GET {base}/api/asistenta/alertas
@@ -87,6 +88,8 @@ export type GerarAiErrorKind =
   | 'sin-configurar'
   | 'no-llega'
   | 'no-autorizado'
+  | 'sin-vinculo'
+  | 'sin-configurar-remoto'
   | 'sin-endpoint'
   | 'respuesta-rara'
   | 'error-servidor';
@@ -98,9 +101,13 @@ export const GERARAI_ERROR_TEXT: Record<GerarAiErrorKind, string> = {
     'GerarAI no está configurado: falta en la bóveda la URL (gerarai:url, HTTPS) o el secreto (gerarai:link-secret, o gerarai:lectura-secret con PA_GERARAI_LECTURA_V2=1; 32+ caracteres).',
   'no-llega': 'No he podido llegar a GerarAI. Revisa que esté en marcha.',
   'no-autorizado':
-    'GerarAI ha rechazado la petición (firma o reloj no válido). Comprueba que el secreto compartido es el mismo en los dos lados.',
+    'GerarAI ha rechazado la petición (firma o reloj no válido). Comprueba que el secreto de lectura es el mismo en los dos lados y que el reloj del PC va bien.',
+  'sin-vinculo':
+    'GerarAI no sabe de quién es la cartera: falta el chat vinculado y confirmado con /link (o hay más de uno). Haz /link y confírmalo en GerarAI; no es un problema de la firma.',
+  'sin-configurar-remoto':
+    'GerarAI tiene la lectura encendida pero sin secreto configurado en su lado (ASISTENTA_LECTURA_SECRET). Hay que ponerlo allí y el mismo valor en la bóveda de Asistenta.',
   'sin-endpoint':
-    'GerarAI aún no expone este endpoint (falta implementarlo en GerarAI). No hay datos que leer, no es que la cartera esté vacía.',
+    'GerarAI aún no expone este endpoint o tiene la lectura de Asistenta apagada (ASISTENTA_LECTURA_ENABLED). No hay datos que leer, no es que la cartera esté vacía.',
   'respuesta-rara': 'GerarAI respondió algo que no entiendo; no me fío de usarlo.',
   'error-servidor': 'GerarAI respondió con un error; prueba de nuevo en un rato.',
 };
@@ -191,8 +198,13 @@ async function signedGet(input: GerarAiFetchInput, path: string): Promise<GerarA
   } catch {
     return { ok: false, error: 'no-llega' };
   }
-  if (res.status === 401 || res.status === 403) return { ok: false, error: 'no-autorizado' };
+  // Códigos del contrato de GerarAI (#8440), cada uno con su arreglo:
+  // 401 firma/reloj, 403 sin chat vinculado confirmado, 404 flag apagado
+  // (o endpoint ausente), 503 secreto sin configurar en GerarAI.
+  if (res.status === 401) return { ok: false, error: 'no-autorizado' };
+  if (res.status === 403) return { ok: false, error: 'sin-vinculo' };
   if (res.status === 404 || res.status === 410) return { ok: false, error: 'sin-endpoint' };
+  if (res.status === 503) return { ok: false, error: 'sin-configurar-remoto' };
   if (!res.ok) return { ok: false, error: 'error-servidor' };
   try {
     return { ok: true, data: await res.json() };

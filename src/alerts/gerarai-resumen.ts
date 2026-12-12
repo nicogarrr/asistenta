@@ -6,12 +6,16 @@
  * chat). Esta fase añade «tus tesis con novedad / alertas de GerarAI» al
  * briefing, APAGADA por defecto.
  *
- * Contrato (propuesto; el endpoint aún NO existe en GerarAI — definirlo allí
- * es la fase 2, fuera de este repo):
+ * Contrato (en el main de GerarAI desde #8440, tras su flag
+ * ASISTENTA_LECTURA_ENABLED, apagado por defecto):
  *   GET {base}/api/asistenta/resumen
  *   X-Asistenta-Timestamp: segundos Unix
- *   X-Asistenta-Signature: hex HMAC-SHA256(secreto, `${timestamp}.`) — la misma
- *     firma que /link, con cuerpo vacío porque es un GET sin cuerpo.
+ *   X-Asistenta-Signature: con PA_GERARAI_LECTURA_V2=1, hex
+ *     HMAC-SHA256(secreto-de-resumen, `${timestamp}.GET./api/asistenta/resumen.`)
+ *     — es lo único que acepta GerarAI (ventana ±120 s, secreto propio
+ *     ASISTENTA_RESUMEN_SECRET). Sin el flag aquí se firma v1
+ *     (`${timestamp}.`) y GerarAI responderá 401: la activación es en los
+ *     dos lados a la vez, por orden del dueño.
  *   Respuesta JSON: { "version": 1, "items": [
  *     { "title": "Tesis X", "kind": "alerta" | "novedad",
  *       "note": "línea corta", "ticker": "ACME", "url": "https://…" } ] }
@@ -209,7 +213,20 @@ export async function fetchGerarAiResumen(
     return [];
   }
   if (!res.ok) {
-    warn('briefing: GerarAI respondió con un error, se omite su sección', {
+    // El estado dice qué falta, sin enseñar ningún secreto: 404 flag apagado
+    // en GerarAI, 401 firma v1/secreto distinto, 403 sin chat vinculado
+    // confirmado, 503 secreto de resumen sin configurar en GerarAI.
+    const causa =
+      res.status === 404
+        ? 'lectura apagada en GerarAI (ASISTENTA_LECTURA_ENABLED) o endpoint ausente'
+        : res.status === 401
+          ? 'firma rechazada (¿PA_GERARAI_LECTURA_V2=1 y el mismo secreto en los dos lados?)'
+          : res.status === 403
+            ? 'sin chat vinculado confirmado con /link en GerarAI'
+            : res.status === 503
+              ? 'secreto de resumen sin configurar en GerarAI (ASISTENTA_RESUMEN_SECRET)'
+              : 'error de GerarAI';
+    warn(`briefing: GerarAI respondió ${res.status} (${causa}), se omite su sección`, {
       status: res.status,
     });
     return [];

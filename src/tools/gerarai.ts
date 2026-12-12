@@ -18,6 +18,7 @@
  * endpoint, se dice claro en vez de inventar una cartera vacía.
  */
 import type { AgentTool } from '@earendil-works/pi-agent-core';
+import { geraraiLecturaV2Enabled } from '../alerts/link-gerarai.js';
 import { lazySchema, Type } from '../core/lazy-schema.js';
 import {
   fetchGerarAiAlertas,
@@ -183,28 +184,35 @@ export function createGerarAiTool(
       }
       if (args.action === 'estado') {
         const raw = await opts.getConfig();
+        const v2 = geraraiLecturaV2Enabled();
         const config = geraraiClientConfig(raw.baseUrl, raw.secret, {
           lecturaSecret: raw.lecturaSecret,
         });
+        // Qué secreto hace falta depende del flag: con v2 el de /link NO
+        // sirve para leer, y decir «configurado» con solo ese sería mentira.
+        const secretKey = v2 ? 'gerarai:lectura-secret' : 'gerarai:link-secret';
+        const secretOk = ((v2 ? raw.lecturaSecret : raw.secret)?.trim().length ?? 0) >= 32;
         if (config) {
           return {
             ...text(
-              'GerarAI está configurado (URL y secreto compartido en la bóveda). Pide tesis, cartera o alertas para leerlo.',
+              `GerarAI está configurado (URL y ${secretKey} en la bóveda; firma ${v2 ? 'v2 método+ruta' : 'v1 de /link'}). ` +
+                (v2
+                  ? 'Pide tesis, cartera o alertas para leerlo.'
+                  : 'Ojo: GerarAI solo acepta la firma v2; sin PA_GERARAI_LECTURA_V2=1 responderá rechazando la firma.'),
             ),
-            details: { configured: true },
+            details: { configured: true, v2 },
           };
         }
         return {
           ...text(
             'GerarAI no está configurado. ' +
               (raw.baseUrl ? '' : 'Falta la URL en la bóveda (gerarai:url, HTTPS). ') +
-              ((raw.secret && raw.secret.trim().length >= 32) ||
-              (raw.lecturaSecret && raw.lecturaSecret.trim().length >= 32)
+              (secretOk
                 ? ''
-                : 'Falta el secreto en la bóveda (gerarai:link-secret, o gerarai:lectura-secret con PA_GERARAI_LECTURA_V2=1; 32+ caracteres). ') +
+                : `Falta el secreto en la bóveda (${secretKey}, 32+ caracteres${v2 ? '; el de /link no sirve para leer con v2' : ''}). `) +
               'Sin eso no puedo leer nada; el vínculo se hace con /link.',
           ),
-          details: { configured: false },
+          details: { configured: false, v2 },
         };
       }
       const ready = await fetchInput();
