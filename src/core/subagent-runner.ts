@@ -53,12 +53,12 @@ export const SUBAGENT_ROLE_SPECS: Readonly<Record<SubagentRole, RoleSpec>> = Obj
   explorer: {
     tools: ['read', 'list', 'fetch', 'web'],
     prompt:
-      'Rol EXPLORER. Solo lees y buscas. Devuelve un resumen corto con hechos, rutas o URLs y lo que no pudiste comprobar. No inventes.',
+      'Rol EXPLORER. Solo lees y buscas. Devuelve un resumen corto (maximo unas 400 palabras) con hechos, rutas o URLs y lo que no pudiste comprobar. No inventes ni pegues salidas enteras de herramientas.',
   },
   planner: {
     tools: ['read', 'list'],
     prompt:
-      'Rol PLANNER. Lee lo necesario y devuelve un plan numerado y minimo: pasos, archivos afectados, riesgos y como probarlo. No ejecutes nada.',
+      'Rol PLANNER. Lee lo necesario y devuelve un plan numerado y minimo (maximo unas 400 palabras): pasos, archivos afectados, riesgos y como probarlo. No ejecutes nada.',
   },
   implementer: {
     tools: ['read', 'list'],

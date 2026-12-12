@@ -55,6 +55,27 @@ const LoaderParams = lazySchema(() =>
 export { LOADER_TOOL_NAME };
 
 /**
+ * Presupuesto de herramientas diferidas cargadas a la vez. Cada esquema diferido
+ * medido pesa ~130-1.280 tokens (media de una muestra de 20: ~500) y, sin tope,
+ * una herramienta cargada una vez viajaba en TODOS los turnos siguientes del hilo
+ * (append-only): cargar un grupo de 12 o ir acumulando dominios convertía el hilo
+ * en el modo full que el diferido quería evitar. Con tope, cargar por encima
+ * desaloja la cargada hace más tiempo (LRU por carga/uso pedido); la desalojada
+ * se puede recargar con el cargador, que sigue listándola. Un lote (grupo) nunca
+ * se desaloja a sí mismo: el desalojo solo toca lo cargado antes del lote.
+ */
+export const MAX_LOADED_TOOLS = 10;
+
+/**
+ * Caducidad por inactividad, en llamadas a `active()` (≈ turnos: el agente la
+ * llama al empezar cada run y cuando la versión cambia dentro de un run). Una
+ * herramienta no vuelta a pedir en 30 turnos deja de viajar; si hace falta otra
+ * vez, el modelo la recarga en un paso. Sin esto, `browser` (~1.180 tokens
+ * medidos) cargado para un tren seguía pagándose en cada «gracias» posterior.
+ */
+export const LOADED_TOOL_IDLE_TURNS = 30;
+
+/**
  * Tools every Telegram thread may call without asking. The loader is here because it
  * only changes which tools are listed; each call to browser/media still goes through
  * the gate on its own. Without it the safety net asks the user (or is denied when
@@ -72,6 +93,10 @@ export class ToolLoadout {
   readonly #extras = new Map<string, AgentTool>();
   readonly #staticLoaderDesc: string;
   #version = 0;
+  /** Reloj de turnos: sube en cada `active()`. */
+  #clock = 0;
+  /** Último turno en que cada cargada se cargó o se volvió a pedir. */
+  readonly #touched = new Map<string, number>();
 
   constructor(
     tools: readonly AgentTool[],
@@ -119,7 +144,7 @@ export class ToolLoadout {
     const segments: string[] = [];
     for (const [g, list] of byGroup) segments.push(`${g}: ${list.join(', ')}`);
     if (ungrouped.length) segments.push(`otras: ${ungrouped.join(', ')}`);
-    return `Carga tools por nombre, lista o grupo: ${segments.join(' | ')}.`;
+    return `Carga solo las tools que necesites, por nombre o lista (grupo solo si necesitas varias): ${segments.join(' | ')}.`;
   }
 
   /** Changes whenever the active set changes, so callers can tell cheaply. */
@@ -153,12 +178,49 @@ export class ToolLoadout {
 
   load(name: string): boolean {
     if (!this.#deferred.has(name)) return false;
+    this.#touch(name);
     if (!this.#loadedSet.has(name)) {
       this.#loadedSet.add(name);
       this.#loaded.push(name);
       this.#version++;
+      this.#evict(new Set([name]));
     }
     return true;
+  }
+
+  /** Marca uso pedido: refresca caducidad y posición LRU sin cambiar el orden enviado. */
+  #touch(name: string): void {
+    this.#touched.set(name, this.#clock);
+  }
+
+  /**
+   * Desaloja las cargadas menos recientemente pedidas hasta caber en el tope,
+   * sin tocar el lote que acaba de cargarse (`keep`). El orden de envío de las
+   * que quedan no cambia; solo sale la desalojada.
+   */
+  #evict(keep: ReadonlySet<string>): void {
+    while (this.#loadedSet.size > MAX_LOADED_TOOLS) {
+      let victim: string | undefined;
+      let victimAt = Number.POSITIVE_INFINITY;
+      for (const name of this.#loaded) {
+        if (keep.has(name)) continue;
+        const at = this.#touched.get(name) ?? 0;
+        if (at < victimAt) {
+          victimAt = at;
+          victim = name;
+        }
+      }
+      if (victim === undefined) return;
+      this.#drop(victim);
+    }
+  }
+
+  #drop(name: string): void {
+    this.#loadedSet.delete(name);
+    this.#touched.delete(name);
+    const i = this.#loaded.indexOf(name);
+    if (i >= 0) this.#loaded.splice(i, 1);
+    this.#version++;
   }
 
   /** Carga un grupo entero (p. ej. "escritorio") y devuelve las herramientas activadas. */
@@ -167,8 +229,16 @@ export class ToolLoadout {
     if (!members) return [];
     const added: string[] = [];
     for (const name of members) {
-      if (!this.#loadedSet.has(name) && this.load(name)) added.push(name);
+      this.#touch(name);
+      if (!this.#loadedSet.has(name)) {
+        this.#loadedSet.add(name);
+        this.#loaded.push(name);
+        this.#version++;
+        added.push(name);
+      }
     }
+    // El grupo entero es el lote: el tope desaloja lo anterior, nunca al grupo.
+    if (added.length) this.#evict(new Set(members));
     return added;
   }
 
@@ -176,11 +246,17 @@ export class ToolLoadout {
   loadFor(text: string): string[] {
     const added: string[] = [];
     for (const [name, { spec }] of this.#deferred) {
-      if (!this.#loadedSet.has(name) && spec.pattern.test(text)) {
-        this.load(name);
+      if (!spec.pattern.test(text)) continue;
+      // El patrón en el mensaje es señal de relevancia: refresca aunque ya esté.
+      this.#touch(name);
+      if (!this.#loadedSet.has(name)) {
+        this.#loadedSet.add(name);
+        this.#loaded.push(name);
+        this.#version++;
         added.push(name);
       }
     }
+    if (added.length) this.#evict(new Set(added));
     return added;
   }
 
@@ -209,6 +285,8 @@ export class ToolLoadout {
           } else if (extraName) {
             alreadyActive.push(extraName);
           } else if (this.#loadedSet.has(token)) {
+            // Volver a pedirla es señal de uso: refresca su caducidad.
+            this.#touch(token);
             alreadyActive.push(token);
           } else if (this.#deferred.has(token)) {
             this.load(token);
@@ -216,13 +294,9 @@ export class ToolLoadout {
           } else if (this.#groups.has(token)) {
             const members = this.#groups.get(token) ?? [];
             for (const m of members) {
-              if (this.#loadedSet.has(m)) {
-                alreadyActive.push(m);
-              } else {
-                this.load(m);
-                loadedNow.push(m);
-              }
+              if (this.#loadedSet.has(m)) alreadyActive.push(m);
             }
+            loadedNow.push(...this.loadGroup(token));
           } else {
             unknown.push(token);
           }
@@ -286,6 +360,14 @@ export class ToolLoadout {
    * stays byte-identical across tool loads for prompt caching.
    */
   active(): AgentTool[] {
+    this.#clock++;
+    // Caducidad: lo no vuelto a pedir en LOADED_TOOL_IDLE_TURNS turnos deja de
+    // viajar. Recargable con el cargador (el catálogo no cambia).
+    for (const name of [...this.#loaded]) {
+      if (this.#clock - (this.#touched.get(name) ?? 0) > LOADED_TOOL_IDLE_TURNS) {
+        this.#drop(name);
+      }
+    }
     const loaded = this.#loaded
       .map((n) => this.#deferred.get(n)?.tool)
       .filter((t): t is AgentTool => t !== undefined);
