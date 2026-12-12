@@ -11,6 +11,8 @@ import { log } from '../log.js';
 import { curatedMemory, renderCuratedMemory } from '../memoria-curada.js';
 import { renderMemoryContext } from '../memory/context.js';
 import { upcomingDates, upcomingDatesNote } from '../memory/fechas.js';
+import { LEARNED_TAG } from '../memory/learned-rules.js';
+import { ownerReadScopes } from '../memory/owner-scopes.js';
 import type { OwnerProfile } from '../memory/profile.js';
 import { buildMemoryPromptSection } from '../memory/prompt.js';
 import type { SessionStore } from '../memory/sessions.js';
@@ -59,8 +61,25 @@ export function buildContextNote(
   request?: string,
   ownerView = false,
   projects?: ProjectContextStore,
-  opts: { consumeInterrupted?: boolean } = {},
+  opts: {
+    consumeInterrupted?: boolean;
+    /** Id del dueño: activa la memoria única entre sus superficies (owner-scopes). */
+    ownerId?: string | number | null;
+    /**
+     * Métrica del recall automático de contexto (el de cada turno, antes
+     * invisible): entradas mostradas, ocultas por el tope y de otra
+     * superficie del dueño. Sin consulta ni contenido, como el resto de la
+     * telemetría de recall.
+     */
+    onMemoryContext?: (info: {
+      ms: number;
+      returned: number;
+      hiddenByCap: number;
+      crossScope: number;
+    }) => void;
+  } = {},
 ): string {
+  const contextStartedAt = Date.now();
   const parts: string[] = [];
   // El perfil del dueño (v2 y PERFIL.md legado) es suyo: solo entra en el prompt de
   // su chat privado. Antes iba a TODOS los chats, también a grupos y a otros usuarios
@@ -77,8 +96,43 @@ export function buildContextNote(
   // 9b: memory as an index - the last 5 active entries in full, the rest as
   // one-line rows; superseded facts are never rendered and the section is
   // capped (see src/memory/context.ts, measured in scripts/memory-bench.ts).
-  const memoryEntries = memory.allIn(memoryScopesFor(thread.key).read);
+  // Memoria única del dueño: en su superficie se lee la unión de todas
+  // (Telegram, panel/voz, consola); en cualquier otro chat, solo ese chat.
+  const readScopes =
+    ownerView && opts.ownerId !== undefined
+      ? ownerReadScopes(thread.key, memory.scopes(), opts.ownerId)
+      : [...memoryScopesFor(thread.key).read];
+  const ownScopes = new Set(memoryScopesFor(thread.key).read);
+  const seenIds = new Set<string>();
+  const seenLearned = new Set<string>();
+  const memoryEntries: ReturnType<MemoryStore['allIn']> = [];
+  let crossScopeEntries = 0;
+  for (const scope of readScopes) {
+    for (const entry of memory.all(scope)) {
+      if (seenIds.has(entry.id)) continue;
+      // La misma regla aprendida en dos superficies es una regla, no dos
+      // líneas pineadas compitiendo por el tope de contexto.
+      const learnedKey = entry.tags.includes(LEARNED_TAG) ? entry.text.trim().toLowerCase() : null;
+      if (learnedKey !== null && seenLearned.has(learnedKey)) continue;
+      seenIds.add(entry.id);
+      if (learnedKey !== null) seenLearned.add(learnedKey);
+      if (!ownScopes.has(scope)) crossScopeEntries++;
+      memoryEntries.push(entry);
+    }
+  }
   const renderedMemory = renderMemoryContext(memoryEntries);
+  if (opts.onMemoryContext) {
+    try {
+      opts.onMemoryContext({
+        ms: Date.now() - contextStartedAt,
+        returned: renderedMemory ? renderedMemory.active - renderedMemory.hiddenByCap : 0,
+        hiddenByCap: renderedMemory?.hiddenByCap ?? 0,
+        crossScope: crossScopeEntries,
+      });
+    } catch {
+      // La métrica nunca rompe el turno.
+    }
+  }
   // Perfil v2 por propietario: una sola sección (perfil + memoria) sin duplicar
   // el PERFIL.md. Solo sustituye al PERFIL.md legado si v2 tiene al menos un hecho
   // vigente (evita el split-brain donde un OwnerProfile vacío ocultaba PERFIL.md).
