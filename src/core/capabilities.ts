@@ -263,10 +263,11 @@ export const CAPABILITIES: readonly Capability[] = [
   {
     name: 'delegate',
     threadAllow: true,
-    note: 'subagentes y especialistas con Gate propia; notas/pc/tv/hogar preguntan cada accion que cambia algo.',
+    note: 'subagentes y especialistas con Gate propia; registro listar/enviar/cerrar y presupuesto por hijo; notas/pc/tv/hogar preguntan cada accion que cambia algo.',
     deferred: {
       group: 'organizacion',
-      pattern: /delega|subagente|sub-agente|especialista|en paralelo|multi-?agente|varios agentes/i,
+      pattern:
+        /delega|subagente|sub-agente|especialista|en paralelo|multi-?agente|varios agentes|coordinador|reparte.*(tareas|agentes)/i,
       purpose:
         'pasar una tarea larga a un especialista (correo, calendario, notas, web, pc, tv, hogar) o a un subagente aislado',
     },

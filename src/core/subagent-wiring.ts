@@ -170,6 +170,8 @@ export function createEffectfulChildGate(
 export interface ChildAgent {
   run(prompt: string): Promise<AgentRunResult>;
   abort(scope?: 'internal' | 'external'): void;
+  /** Instruccion a mitad de run (el /steer del agente); opcional en dobles. */
+  steer?(text: string): void;
   /** Chat dueño de sus marcas de «ocupada» (PersonalAgent.busyOwner). */
   busyOwner?: string | undefined;
 }
@@ -232,6 +234,7 @@ export function createChildFactory(
         };
       },
       abort: () => agent.abort('external'),
+      ...(agent.steer ? { steer: (message: string) => agent.steer?.(message) } : {}),
     };
   };
 }
