@@ -44,6 +44,7 @@ import {
   setSubscriptionState,
   type TrackedSubscription,
 } from './ahorro/registro.js';
+import type { DecisionAviso, PrioridadAviso } from './arbitro-avisos.js';
 import { localTimeZone } from './datecontext.js';
 import { log } from './log.js';
 import {
@@ -192,6 +193,15 @@ export interface VigilanteDeps {
    * avanza la misma marca que el tick. Ausente = encendido (tests y otros usos).
    */
   ahorroEnabled?: () => boolean;
+  /**
+   * Árbitro global de avisos (`src/arbitro-avisos.ts`): presupuesto, cooldown y
+   * dedup compartidos con el resto de carriles. Si no permite, el digest queda
+   * pendiente entero para el próximo barrido (nada se marca como avisado), igual
+   * que con un envío fallido. El silencio ya lo aplicó este módulo con más
+   * información (de noche solo pasa lo crítico), así que el árbitro no lo
+   * re-aplica: recibe la prioridad ya calculada. Ausente = sin árbitro (tests).
+   */
+  arbitro?: (info: { prioridad: PrioridadAviso; clave: string }) => DecisionAviso;
 }
 
 export const CHARGE_SEED_DAYS = 120;
@@ -732,6 +742,39 @@ async function sweepOnce(deps: VigilanteDeps, timeZone: string): Promise<Vigilan
     // Último punto de no retorno: /ojo off puede haber llegado durante cualquier espera.
     if (!getOjoEnabled(deps.db)) return zero;
 
+    // Árbitro global: presupuesto/cooldown/dedup compartidos con los demás
+    // carriles. Prioridad del digest = la de su pieza más urgente; un digest
+    // solo de ahorro/entregas/descargas es baja y es el primero en esperar.
+    // Si no permite, todo queda pendiente sin marcar para el próximo barrido.
+    const critico =
+      toSend.some(([, , occs]) => occs.some(([, occ]) => isCritical(occ, nowMs))) ||
+      remindersToSend.some((r) => isCritical(r.item, nowMs));
+    const prioridad: PrioridadAviso = critico
+      ? 'critica'
+      : remindersToSend.length > 0 || conflicts.length > 0 || chargeAlerts.length > 0
+        ? 'alta'
+        : toSend.length > 0
+          ? 'normal'
+          : 'baja';
+    const claveArbitro = `vigilante:${[
+      ...toSend.map(([key]) => key),
+      ...remindersToSend.map((r) => `r:${r.key}:${r.stage}`),
+      ...conflicts.map((c) => c.key),
+      ...chargeAlerts.map((c) => `cargo:${c.msgId}`),
+      ...propuestasEnviar.map((s) => `ahorro:${s.merchant}`),
+    ]
+      .sort()
+      .join('|')}`;
+    const decision = deps.arbitro?.({ prioridad, clave: claveArbitro });
+    if (decision && !decision.permitido) {
+      log.info('vigilante: aviso aplazado por el árbitro global', {
+        motivo: decision.motivo,
+        prioridad,
+      });
+      return { seen: findings.length, fresh: toSend.length, notified: 0 };
+    }
+    const reservaArbitro = decision?.permitido ? decision.reserva : undefined;
+
     // Números de aviso: reserva durable ANTES de enviar; se confirma o se suelta.
     const findingItems = toSend.flatMap(([, items]) => items);
     const reminderItems = remindersToSend.map((r) => r.item);
@@ -799,8 +842,12 @@ async function sweepOnce(deps: VigilanteDeps, timeZone: string): Promise<Vigilan
       // tarde con sus [#N] no debe acabar nombrando otro aviso en /ignora N.
       if (unknown) burnNotices(deps.db, reserved);
       else releaseNotices(deps.db, reserved);
+      // La reserva del árbitro se suelta también si el resultado es desconocido:
+      // el digest se reintentará entero y el dedup no debe bloquear ese reintento.
+      reservaArbitro?.liberar();
       return { seen: findings.length, fresh: toSend.length, notified: 0 };
     }
+    reservaArbitro?.confirmar();
 
     // Una entrega CONFIRMADA se persiste siempre, también durante el cierre: el
     // drain de stop() espera a este barrido antes de que cli.ts cierre las bases

@@ -188,6 +188,7 @@ The savings lane detects subscriptions and refunds from mail Asistenta already r
 - **Modules, all read-only:** `src/ahorro/detector.ts` (pure signal detection), `escaneo.ts`/`escaner.ts` (periodic mail scan), `extracto.ts` (bank CSV), `propuesta.ts` (proposals with amount, reason and conditions), `reembolsos.ts` and `registro.ts` (local SQLite record). Cost €0: it only reads mail, no paid service.
 - **Wired, opt-in.** `src/cli.ts` runs `AhorroEscaneo` every 6 hours and the watchdog sweep shares the same scan, but only with `PA_AHORRO_ESCANEO=1` (off by default). The first pass only seeds history; new subscriptions are proposed once in the watchdog notice, and the `ahorro` tool lists subscriptions/refunds, dismisses or marks them in use, reads a CSV statement and scans on demand. Without the opt-in, nothing is scanned.
 - **Never cancels on its own.** A proposal always shows amount, period, next charge (marked "estimated" when inferred), yearly cost and reason; cancelling or claiming a refund always needs your explicit OK to that specific case.
+- **Notice arbiter.** Savings proposals ride the watchdog notice at low priority under the global proactive-notice arbiter (`src/arbitro-avisos.ts`), which budgets every lane (watchdog, event eye, briefing, heartbeats) together: priorities, a 24 h budget set with `/avisos`, a global cooldown, quiet hours and cross-lane dedup.
 
 ## Connections (Calendar, GitHub and GerarAI)
 
