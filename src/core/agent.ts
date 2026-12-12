@@ -212,6 +212,7 @@ const TOOL_PHRASES: Readonly<Record<string, string>> = {
   cuentas: 'mirando tus cuentas',
   correo_reglas: 'mirando tus reglas de correo',
   objetivo: 'mirando tu objetivo',
+  compromisos: 'mirando tus compromisos',
   gestion: 'preparando un trámite',
   web: 'buscando en la web',
   resumen_video: 'resumiendo un vídeo',
