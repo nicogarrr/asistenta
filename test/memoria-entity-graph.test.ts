@@ -12,6 +12,7 @@ vi.mock('../src/log.js', () => ({
 import type { Config } from '../src/config.js';
 import { olvidarRecuerdoPanel } from '../src/memoria-panel.js';
 import { linkEntitiesInScopes, runConsolidation } from '../src/memory/consolidate.js';
+import type { ExtractedEntity } from '../src/memory/entity-extract.js';
 import {
   createLlmEntityExtractor,
   EXTRACT_BATCH,
@@ -437,9 +438,9 @@ describe('recall con grafo (memory action=recall)', () => {
     mem.attachEntityGraph(g);
 
     // Extractor que se queda pendiente hasta que el test lo suelta.
-    let resolver: ((v: Array<Array<{ kind: string; name: string }>>) => void) | null = null;
-    const pendiente = new Promise<Array<Array<{ kind: string; name: string }>>>((res) => {
-      resolver = res;
+    const soltador: { resolver: ((v: ExtractedEntity[][]) => void) | null } = { resolver: null };
+    const pendiente = new Promise<ExtractedEntity[][]>((res) => {
+      soltador.resolver = res;
     });
     const linking = linkEntitiesInScopes(
       mem,
@@ -452,7 +453,7 @@ describe('recall con grafo (memory action=recall)', () => {
     expect(mem.forgetIn(['telegram:1'], a.id)).toBe(true);
     mem.remember('telegram:1', 'Pedro prefiere el AVE', { id: b.id });
 
-    resolver?.([
+    soltador.resolver?.([
       [{ kind: 'persona', name: 'María' }],
       [{ kind: 'persona', name: 'Pedro' }],
       [{ kind: 'proyecto', name: 'Faro' }],
