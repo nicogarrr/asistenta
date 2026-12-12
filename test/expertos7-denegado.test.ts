@@ -20,7 +20,7 @@ function askingPool(asks: number, text = 'Listo.'): { pool: SubagentPool; seen: 
         const ok = await approve?.(`acción ${i}`);
         seen.push(`acción ${i}: ${ok}`);
       }
-      return { text, depth: 1 };
+      return { id: 'sub-test', text, depth: 1, durationMs: 1 };
     },
   } as unknown as SubagentPool;
   return { pool, seen };
@@ -49,7 +49,13 @@ describe('delegate: todo lo que pidió el especialista se denegó', () => {
     const { pool, seen } = askingPool(1, 'No pude apagarla.');
     const r = await delegate(pool, [false]);
     expect(seen).toEqual(['acción 0: false']);
-    expect(r.details).toEqual({ depth: 1, specialist: 'tv', denied: true });
+    expect(r.details).toEqual({
+      depth: 1,
+      id: 'sub-test',
+      durationMs: 1,
+      specialist: 'tv',
+      denied: true,
+    });
     expect(r.text).toContain('No pude apagarla.');
     expect(r.text).toContain('no tuvo permiso para ninguna de las acciones');
     expect(r.text).toMatch(/no lo des por hecho/i);
@@ -63,13 +69,13 @@ describe('delegate: todo lo que pidió el especialista se denegó', () => {
 
   it('una sí y otra no: lo hizo (sin denied, texto igual)', async () => {
     const r = await delegate(askingPool(2).pool, [true, false]);
-    expect(r.details).toEqual({ depth: 1, specialist: 'tv' });
+    expect(r.details).toEqual({ depth: 1, id: 'sub-test', durationMs: 1, specialist: 'tv' });
     expect(r.text).toBe('Listo.');
   });
 
   it('sin preguntar nada: igual que antes', async () => {
     const r = await delegate(askingPool(0).pool, []);
-    expect(r.details).toEqual({ depth: 1, specialist: 'tv' });
+    expect(r.details).toEqual({ depth: 1, id: 'sub-test', durationMs: 1, specialist: 'tv' });
     expect(r.text).toBe('Listo.');
   });
 
