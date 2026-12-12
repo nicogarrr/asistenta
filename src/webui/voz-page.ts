@@ -1,4 +1,5 @@
-import { type AvatarConfig, avatarConfig, escapeHtml } from './avatar.js';
+import { type AvatarConfig, avatarConfig, escapeHtml, renderAvatarScript } from './avatar.js';
+import { renderBargeInScript } from './barge-in.js';
 import { renderMiniAppReadyScript } from './miniapp.js';
 import { VOZ_WAV_JS } from './voz-wav.js';
 /**
@@ -58,6 +59,17 @@ export function renderVozPage(cfg: AvatarConfig = avatarConfig()): string {
   }
   .cabecera-voz img { border-radius: 10px; }
   .cabecera-voz a { margin-left: auto; color: var(--accent); text-decoration: none; font-weight: 400; }
+  }
+  .avatar-voz {
+    width: 40px; height: 40px; border-radius: 13px; flex: none;
+    display: grid; place-items: center;
+    font-size: 20px; font-weight: 700;
+    color: var(--avatar-color, var(--accent));
+    border: 1px solid var(--avatar-color, var(--border));
+    background: var(--surface);
+  }
+  .cabecera-voz .nombre { font-weight: 700; }
+  .cabecera-voz a { margin-left: auto; color: var(--accent); font-size: 15px; }
   main { flex: 1; padding: 16px; overflow-y: auto; display: flex; flex-direction: column; gap: 8px; }
   .yo, .ella { margin: 0; padding: 10px 14px; border-radius: 14px; max-width: 88%; white-space: pre-wrap; word-break: break-word; }
   .yo { background: #1c3a54; border: 1px solid #2a5579; margin-left: auto; }
@@ -165,9 +177,10 @@ export function renderVozPage(cfg: AvatarConfig = avatarConfig()): string {
 </head>
 <body>
 <header class="cabecera-voz">
-  <img src="/icon-192.png" alt="" width="34" height="34" />
-  <span>${nombre}</span>
+  <span class="avatar-voz" data-avatar aria-hidden="true">${escapeHtml(cfg.inicial)}</span>
+  <span class="nombre" data-avatar-nombre>${nombre}</span>
   <a href="/">Panel</a>
+  <a href="/#tarjeta-chat" style="margin-left:0">Chat</a>
 </header>
 <main id="chat" aria-live="polite"></main>
 <footer>
@@ -183,12 +196,17 @@ export function renderVozPage(cfg: AvatarConfig = avatarConfig()): string {
   <button id="reintentar" type="button" hidden>Reintentar</button>
   <div class="opciones">
     <label><input id="manos" type="checkbox"> Manos libres</label>
+    <label title="Con manos libres, si hablas encima mientras respondo me callo y te escucho"><input id="barge" type="checkbox" checked> Interrumpir hablando</label>
     <label><input id="leer" type="checkbox" checked> Leer respuestas en voz alta</label>
     <label><input id="vertiempos" type="checkbox"> Ver tiempos</label>
   </div>
 </footer>
 <script>
 ${renderMiniAppReadyScript()}
+</script>
+<script>
+${renderAvatarScript(cfg.nombre)}
+${renderBargeInScript()}
 </script>
 <script>
 (function () {
@@ -201,6 +219,12 @@ ${renderMiniAppReadyScript()}
   var orbeCaja = document.getElementById('orbe-caja');
   var tiempos = document.getElementById('tiempos');
   var boton = document.getElementById('boton');
+  var barge = document.getElementById('barge');
+  try { barge.checked = localStorage.getItem('asistenta.voz.barge') !== '0'; } catch (e) {}
+  barge.addEventListener('change', function () {
+    try { localStorage.setItem('asistenta.voz.barge', barge.checked ? '1' : '0'); } catch (e) {}
+    if (!barge.checked) pararBarge();
+  });
   var manos = document.getElementById('manos');
   var leer = document.getElementById('leer');
   var otraVez = document.getElementById('reintentar');
@@ -215,6 +239,8 @@ ${renderMiniAppReadyScript()}
   var generacion = 0;
 
   function fijarFase(fase) {
+    if (fase === 'hablando') vigilarBarge();
+    else if (fase === 'grabando' || fase === 'reposo') pararBarge();
     if (orbeCaja) orbeCaja.setAttribute('data-fase', fase);
     if (estadoPunto) estadoPunto.setAttribute('data-fase', fase);
     boton.classList.remove('grabando', 'pensando', 'hablando');
@@ -290,9 +316,65 @@ ${renderMiniAppReadyScript()}
     if (sonando || hablandoDirecto) return true;
     try { return !!(window.speechSynthesis && window.speechSynthesis.speaking); } catch (e) { return false; }
   }
+  // Barge-in por voz: con manos libres, el micro sigue abierto mientras hablo
+  // (cancelación de eco) y si hablas encima, me callo y te escucho. El detector
+  // exige voz sostenida muy por encima del eco residual para no cortarme sola.
+  var bargeFlujo = null, bargeVigia = null, bargeDetector = null;
+  function pararBarge() {
+    if (bargeVigia) { clearInterval(bargeVigia); try { bargeVigia.ctx.close(); } catch (e) {} bargeVigia = null; }
+    if (bargeFlujo) { bargeFlujo.getTracks().forEach(function (t) { t.stop(); }); bargeFlujo = null; }
+    bargeDetector = null;
+  }
+  function vigilarBarge() {
+    if (!manos.checked || !barge.checked || bargeVigia || !window.asistentaBargeIn) return;
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) return;
+    navigator.mediaDevices.getUserMedia({
+      audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true }
+    }).then(function (flujoBarge) {
+      if (!estaHablando() || !manos.checked || !barge.checked) {
+        flujoBarge.getTracks().forEach(function (t) { t.stop(); });
+        return;
+      }
+      bargeFlujo = flujoBarge;
+      bargeDetector = window.asistentaBargeIn.crearDetector();
+      bargeDetector.reiniciar(Date.now());
+      var ctx = new (window.AudioContext || window.webkitAudioContext)();
+      var fuente = ctx.createMediaStreamSource(flujoBarge);
+      var an = ctx.createAnalyser(); an.fftSize = 1024; fuente.connect(an);
+      var buf = new Uint8Array(an.fftSize);
+      bargeVigia = setInterval(function () {
+        an.getByteTimeDomainData(buf);
+        var suma = 0;
+        for (var i = 0; i < buf.length; i++) { var v = (buf[i] - 128) / 128; suma += v * v; }
+        var rms = Math.sqrt(suma / buf.length);
+        if (bargeDetector && bargeDetector.alimentar(rms, Date.now())) {
+          decir('Te escucho…');
+          interrumpir();
+        }
+      }, 50);
+      bargeVigia.ctx = ctx;
+    }).catch(function () { /* sin micro para vigilar: queda el toque para interrumpir */ });
+  }
+  // Manos libres sin que la pantalla se duerma a mitad de conversación.
+  var bloqueoPantalla = null;
+  function mantenerPantalla() {
+    if (!manos.checked || bloqueoPantalla || !navigator.wakeLock) return;
+    navigator.wakeLock.request('screen').then(function (b) {
+      bloqueoPantalla = b;
+      b.addEventListener('release', function () { bloqueoPantalla = null; });
+    }).catch(function () {});
+  }
+  manos.addEventListener('change', function () {
+    if (manos.checked) mantenerPantalla();
+    else if (bloqueoPantalla) { try { bloqueoPantalla.release(); } catch (e) {} bloqueoPantalla = null; pararBarge(); }
+  });
+  document.addEventListener('visibilitychange', function () {
+    if (document.visibilityState === 'visible') mantenerPantalla();
+  });
   // Tap-to-Interrupt (barge-in): corta el audio en curso al instante, libera el blob URL
   // y vuelve a escuchar para que puedas hablar encima sin esperar.
   function interrumpir() {
+    pararBarge();
     generacion += 1;
     cola = [];
     alCallar = null;
