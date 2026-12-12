@@ -22,6 +22,7 @@
  *   su propio permiso por accion y worktree aislado; eso queda fuera a proposito.
  */
 import type { AgentTool } from '@earendil-works/pi-agent-core';
+import type { RunStep } from '../skills/lessons.js';
 import {
   buildSpecialistPrompt,
   resolveSpecialist,
@@ -186,7 +187,9 @@ export interface ChildSpec {
 }
 
 export interface ChildHandle {
-  run(prompt: string): Promise<{ text: string; toolCalls?: number; error?: string | null }>;
+  run(
+    prompt: string,
+  ): Promise<{ text: string; toolCalls?: number; error?: string | null; steps?: RunStep[] }>;
   abort(): void;
 }
 
@@ -322,7 +325,12 @@ export function createSubagentDeps(options: SubagentRunnerOptions): SubagentDeps
       budget.signal.addEventListener('abort', onAbort, { once: true });
       try {
         const out = await child.run(prompt);
-        return { text: out.text, toolCalls: out.toolCalls, error: out.error ?? null };
+        return {
+          text: out.text,
+          toolCalls: out.toolCalls,
+          error: out.error ?? null,
+          ...(out.steps?.length ? { steps: out.steps } : {}),
+        };
       } finally {
         budget.signal.removeEventListener('abort', onAbort);
       }
