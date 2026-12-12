@@ -10,13 +10,8 @@ import {
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import {
-  fetchGerarAiResumen,
-} from '../src/alerts/gerarai-resumen.js';
-import {
-  geraraiLecturaV2Enabled,
-  signGerarAiReadProof,
-} from '../src/alerts/link-gerarai.js';
+import { fetchGerarAiResumen } from '../src/alerts/gerarai-resumen.js';
+import { geraraiLecturaV2Enabled, signGerarAiReadProof } from '../src/alerts/link-gerarai.js';
 import { runBackup } from '../src/backup.js';
 import { backupEncryptionEnabled } from '../src/backup-crypto.js';
 import { restoreBackup } from '../src/backup-restore.js';
@@ -57,7 +52,11 @@ describe('GerarAI lectura v2 (flag apagado por defecto)', () => {
     const sigs: string[] = [];
     const fetch: GerarAiFetch = async (_url, init) => {
       sigs.push(init.headers['x-asistenta-signature'] ?? '');
-      return { ok: true, status: 200, json: async () => ({ version: 1, tesis: [], posiciones: [] }) };
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({ version: 1, tesis: [], posiciones: [] }),
+      };
     };
     const config = geraraiClientConfig(BASE, LINK, { v2: true, lecturaSecret: LECTURA });
     if (!config) throw new Error('config');
@@ -66,7 +65,9 @@ describe('GerarAI lectura v2 (flag apagado por defecto)', () => {
     expect(sigs[0]).toBe(
       createHmac('sha256', LECTURA).update('1700000000.GET./api/asistenta/tesis.').digest('hex'),
     );
-    expect(sigs[0]).toBe(signGerarAiReadProof(LECTURA, '1700000000', 'GET', '/api/asistenta/tesis'));
+    expect(sigs[0]).toBe(
+      signGerarAiReadProof(LECTURA, '1700000000', 'GET', '/api/asistenta/tesis'),
+    );
     expect(sigs[1]).not.toBe(sigs[0]);
   });
 
@@ -76,7 +77,13 @@ describe('GerarAI lectura v2 (flag apagado por defecto)', () => {
       sigs.push(init.headers['x-asistenta-signature'] ?? '');
       return { ok: true, status: 200, json: async () => ({ version: 1, items: [] }) };
     };
-    await fetchGerarAiResumen({ baseUrl: BASE, secret: LECTURA, fetch, nowMs: () => NOW, v2: true });
+    await fetchGerarAiResumen({
+      baseUrl: BASE,
+      secret: LECTURA,
+      fetch,
+      nowMs: () => NOW,
+      v2: true,
+    });
     expect(sigs[0]).toBe(
       createHmac('sha256', LECTURA).update('1700000000.GET./api/asistenta/resumen.').digest('hex'),
     );
