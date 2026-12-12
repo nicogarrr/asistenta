@@ -139,7 +139,9 @@ beforeEach(() => {
     model,
     streamFn: faux.streamSimple,
     modelFor: () => model,
-    models: { completeSimple: async () => fauxAssistantMessage('Resumen de la conversación previa.') },
+    models: {
+      completeSimple: async () => fauxAssistantMessage('Resumen de la conversación previa.'),
+    },
     fallbackFor: undefined,
   };
 });

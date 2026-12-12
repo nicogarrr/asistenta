@@ -77,7 +77,7 @@ describe('REA: interruptor y arranque', () => {
     };
     const seen = launchBaseEnv(env, reaServerConfig(env, 'linux', noFile).envAllowlist);
     expect(Object.keys(seen).sort()).toEqual(['PATH', 'Path', 'REA_X_MS', 'TEMP']);
-        // Los demás servidores MCP reciben childEnv: sin credenciales (fase 1).
+    // Los demás servidores MCP reciben childEnv: sin credenciales (fase 1).
     expect(launchBaseEnv(env, undefined)).toEqual({
       PATH: '/bin',
       Path: 'C:\\bin',

@@ -4,7 +4,11 @@ import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import type { AgentMessage, AgentTool } from '@earendil-works/pi-agent-core';
 import type { TranscriptContext } from '@earendil-works/pi-ai';
-import { createFauxCore, fauxAssistantMessage, getCurrentSystemPrompt } from '@earendil-works/pi-ai';
+import {
+  createFauxCore,
+  fauxAssistantMessage,
+  getCurrentSystemPrompt,
+} from '@earendil-works/pi-ai';
 import { afterAll, afterEach, describe, expect, it, vi } from 'vitest';
 import type { Config } from '../src/config.js';
 import { CAPABILITIES } from '../src/core/capabilities.js';
@@ -806,19 +810,15 @@ describe('5. Banco de tokens y caché de prefijo (sin dist)', () => {
         turn: turn.min,
         totalTok: tokens(payload.length),
         cachedTok: tokens(prefixBytes),
-        hitPct:
-          turn.min === 1 ? 0 : Math.round((prefixBytes / payload.length) * 1000) / 10,
+        hitPct: turn.min === 1 ? 0 : Math.round((prefixBytes / payload.length) * 1000) / 10,
         prefixBytes,
       });
 
-      history.push(
-        user,
-        {
-          role: 'assistant',
-          content: [{ type: 'text', text: `Respuesta del turno ${turn.min}.` }],
-          timestamp: turn.min * 60_000 + 1000,
-        } as AgentMessage,
-      );
+      history.push(user, {
+        role: 'assistant',
+        content: [{ type: 'text', text: `Respuesta del turno ${turn.min}.` }],
+        timestamp: turn.min * 60_000 + 1000,
+      } as AgentMessage);
       prevPayload = payload;
     }
 

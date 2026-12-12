@@ -1,27 +1,20 @@
 /**
- * Cableado del aprendizaje (W-A1): el aprendizaje automático existe y está
- * testeado, pero la revisión lo daba por muerto en producción. Verificación
- * con grep en main 127fd8b, ANTES de esta PR (todas fuera de test/):
+ * Cableado del aprendizaje: el aprendizaje automático existe y está
+ * testeado, pero la revisión lo daba por muerto en producción.
  *
- * - recordLessons: def src/skills/lessons.ts:91; llamada src/cli.ts:10779
- * - refineFromLessons: def src/skills/refine.ts:34; llamada src/cli.ts:10783
- * - runConsolidation: def src/memory/consolidate.ts:423; isConsolidationDue
- *   def :59; llamada src/cli.ts:6811 (guardia :6809, tick :6969, encendida
- *   por defecto vía PA_MEMORY_CONSOLIDATE en src/env-flags.ts:29)
- * - NudgeTracker.record: clase src/memory/usermodel.ts:46; new src/cli.ts:2201;
- *   record src/cli.ts:10980
- * - learnFromTurn: def src/memory/learned-rules.ts:417; llamada src/cli.ts:10750
- * - InstinctStore: clase src/memory/instincts.ts:91; new src/cli.ts:2101;
- *   decay :2133; observe src/cli.ts:10964; PERO rules()/suggest() SOLO los
- *   leían los tests (test/memory-instincts-decay.test.ts) — el store se
- *   escribía y nunca se leía. Esta PR lo cierra: formatInstinctsNote +
- *   instincts.rules/suggest en el attachContext del turno (src/cli.ts).
+ * Este test exige el LLAMADOR en producción (src/cli.ts y daemon/), no solo
+ * imports: si alguien borra una de estas llamadas, el test falla aunque el
+ * módulo siga existiendo y sus tests unitarios pasen. No toca la semántica
+ * de aprendizaje: las lecciones siguen saliendo solo de la traza
+ * estructurada (herramienta A falló -> herramienta B funcionó), nunca del
+ * texto.
  *
- * Este test exige el LLAMADOR en producción (src/cli.ts), no solo imports:
- * si alguien borra una de estas llamadas, el test falla aunque el módulo
- * siga existiendo y sus tests unitarios pasen. No toca la semántica de
- * aprendizaje: las lecciones siguen saliendo solo de la traza estructurada
- * (herramienta A falló -> herramienta B funcionó), nunca del texto.
+ * Nota (2026-12-12): este guardián quedó roto en main porque cli.ts cambió
+ * la guardia de consolidación a consolidationDue(...) y el scope de
+ * instintos a instinctScope sin actualizar estas cadenas, y CI llevaba
+ * caído desde el 6-dic (issue #2478: jobs que fallan en segundos sin
+ * ejecutar pasos), así que nadie vio el rojo. Si cambias una llamada de
+ * aprendizaje en cli.ts, actualiza aquí la cadena en la misma PR.
  */
 import { readFileSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';

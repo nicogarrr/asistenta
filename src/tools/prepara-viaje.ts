@@ -1,6 +1,7 @@
 import type { AgentTool } from '@earendil-works/pi-agent-core';
 import { type AgendaEvent, loadCalendar, zonedDayStart } from '../agenda/ics.js';
 import type { CalendarSources } from '../agenda/sources.js';
+import { fetchWeatherDays } from '../briefing-daily.js';
 import { lazySchema, Type } from '../core/lazy-schema.js';
 import { log } from '../log.js';
 import { fechaLarga, getFestivoOn } from './festivos.js';
@@ -12,7 +13,6 @@ import {
   searchRenfe,
 } from './renfe.js';
 import { fetchDgtIncidencias, formatIncidencia, selectIncidencias } from './trafico.js';
-import { fetchWeatherDays } from '../briefing-daily.js';
 import { geocodePlace } from './weather.js';
 
 /**

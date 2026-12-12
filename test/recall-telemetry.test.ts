@@ -306,10 +306,18 @@ describe('herramienta memory: telemetría y transversal al dueño', () => {
 
   it('en el DM del dueño el recall llega a otros chats, con tope y marcado', async () => {
     const events: Array<Omit<RecallEvent, 'ts'>> = [];
-    const tool = createMemoryTool(store, () => OWNER_DM, undefined, undefined, undefined, undefined, {
-      onRecall: (e) => events.push(e),
-      ownerRead: () => [GROUP],
-    });
+    const tool = createMemoryTool(
+      store,
+      () => OWNER_DM,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      {
+        onRecall: (e) => events.push(e),
+        ownerRead: () => [GROUP],
+      },
+    );
     const res = await tool.execute('t1', { action: 'recall', query: 'taller' });
     const text = textOf(res);
     // Desempate a más reciente: el tope corta el hecho más viejo, no uno nuevo.
@@ -334,9 +342,17 @@ describe('herramienta memory: telemetría y transversal al dueño', () => {
 
   it('el recall sin consulta no registra telemetría', async () => {
     const events: Array<Omit<RecallEvent, 'ts'>> = [];
-    const tool = createMemoryTool(store, () => OWNER_DM, undefined, undefined, undefined, undefined, {
-      onRecall: (e) => events.push(e),
-    });
+    const tool = createMemoryTool(
+      store,
+      () => OWNER_DM,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      {
+        onRecall: (e) => events.push(e),
+      },
+    );
     await tool.execute('t3', { action: 'recall' });
     expect(events).toEqual([]);
   });
