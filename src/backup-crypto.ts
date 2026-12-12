@@ -1,19 +1,7 @@
-import {
-  createCipheriv,
-  createDecipheriv,
-  randomBytes,
-  scryptSync,
-} from 'node:crypto';
-import {
-  existsSync,
-  mkdirSync,
-  readdirSync,
-  readFileSync,
-  statSync,
-  writeFileSync,
-} from 'node:fs';
+import { createCipheriv, createDecipheriv, randomBytes, scryptSync } from 'node:crypto';
+import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join, relative, sep } from 'node:path';
-import { gzipSync, gunzipSync } from 'node:zlib';
+import { gunzipSync, gzipSync } from 'node:zlib';
 
 /**
  * Copia cifrada (PA_BACKUP_CIFRADO=1, apagado por defecto).
@@ -121,10 +109,7 @@ export function encryptBackupDir(plainDir: string, destDir: string, passphrase: 
   const iv = randomBytes(12);
   const key = deriveKey(passphrase, salt, SCRYPT.n, SCRYPT.r, SCRYPT.p);
   const cipher = createCipheriv('aes-256-gcm', key, iv);
-  const body = Buffer.concat([
-    cipher.update(gzipSync(packDir(plainDir))),
-    cipher.final(),
-  ]);
+  const body = Buffer.concat([cipher.update(gzipSync(packDir(plainDir))), cipher.final()]);
   const header: Header = {
     v: 1,
     kdf: 'scrypt',
