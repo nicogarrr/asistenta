@@ -328,9 +328,7 @@ async function connectRoku(
   };
 }
 
-async function defaultPairSamsung(
-  host: string,
-): Promise<{
+async function defaultPairSamsung(host: string): Promise<{
   token?: string;
   info: { name?: string; model?: string; mac?: string; tokenAuth?: boolean };
 }> {
