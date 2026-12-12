@@ -60,7 +60,11 @@ export function decideHarness(
   const why = frontier
     ? `modelo fuerte (${caps.id}: ${caps.reasoning ? 'razona' : 'ventana amplia'})`
     : `modelo débil/local (${caps.id}: ctx ${caps.contextWindow})`;
-  return { mode: frontier ? 'lean' : 'full', requested: setting, reason: `auto → ${frontier ? 'lean' : 'full'} (${why})` };
+  return {
+    mode: frontier ? 'lean' : 'full',
+    requested: setting,
+    reason: `auto → ${frontier ? 'lean' : 'full'} (${why})`,
+  };
 }
 
 /** Decide a partir del entorno y la config del modelo activo. */
