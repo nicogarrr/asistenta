@@ -5,9 +5,12 @@
  * a mayúsculas daba 5/5 rojos de recordatorios con modelo real.
  */
 import { describe, expect, it } from 'vitest';
+// @ts-expect-error módulo .mjs sin tipos
 import { rutinaCon } from '../scripts/e2e/bateria-modelos.mjs';
 
-const qaCon = (rutinas) => ({ dbRoutines: () => rutinas });
+const qaCon = (rutinas: Array<{ name: string; schedule: string }>) => ({
+  dbRoutines: () => rutinas,
+});
 
 describe('rutinaCon (batería de modelos)', () => {
   it('encuentra la rutina aunque el modelo la guarde con mayúscula', () => {
