@@ -32,6 +32,7 @@ import {
   QUICK_REPLY_PREFIX,
   quickReplyText,
 } from './telegram-respuestas.js';
+import { SendLanes, type SendPriority } from './telegram-send-lanes.js';
 import {
   bindMoreButtons,
   COMMAND_CALLBACK_PREFIX,
@@ -127,13 +128,13 @@ interface DraftState {
 }
 
 /**
- * Minimum spacing between outbound calls, process-wide.
+ * Minimum spacing between outbound call STARTS to the same chat.
  *
  * The documented guidance is "in a single chat, avoid sending more than one message
  * per second", with short bursts tolerated. 1100ms keeps a steady stream just inside
- * the safe side of that, and being one global number rather than one per chat is
- * deliberate: Telegram warns that parallel requests at a throttled peer lengthen the
- * cooldown, and this adapter now answers several conversations at once.
+ * the safe side of that. It used to be one global gate held for the whole call, so a
+ * 120s video upload froze approvals in every chat; now SendLanes spaces starts per
+ * chat (plus a small global spacing) and lets a slow upload run beside an answer.
  */
 const MIN_GAP_MS = 1_100;
 /** Un envío no puede reintentarse para siempre: un endpoint muerto congelaría todos los chats. */
@@ -167,7 +168,7 @@ export function approvalNudgeText(minutesLeft: number): string {
 /** Lo que queda del recordatorio si Telegram no deja borrarlo tras cerrarse la pregunta. */
 export const APPROVAL_NUDGE_CLOSED_TEXT = '⏳ Ya no hace falta: esa pregunta está cerrada.';
 
-/** Single gate key: the limiter is process-wide, not per chat. */
+/** Clave de espaciado para llamadas sin chat conocido: se espacian entre sí, sin frenar a los demás. */
 const GLOBAL_KEY = 'global';
 
 function sleep(ms: number): Promise<void> {
@@ -332,22 +333,16 @@ export class TelegramChannel implements ChannelAdapter {
   readonly #clock = new TelegramClock();
   #healthProbeInstalled = false;
   /**
-   * One gate for every outbound call in the process.
-   *
-   * Telegram documents "avoid sending more than one message per second in a single
-   * chat", and separately warns that firing concurrent requests at a throttled peer
-   * makes the cooldown longer rather than shorter. That is exactly the shape of a
-   * parallel multi-conversation agent: without a single global gate, three threads
-   * answering at once multiply the penalty into a lockout. So sends are serialised
-   * process-wide and spaced, and `retry_after` is obeyed here rather than by each
-   * caller sleeping on its own.
+   * Carriles de envío (telegram-send-lanes.ts): prioridad alta/normal/media,
+   * espaciado de arranques por chat y cooldown global ante un 429 con su
+   * `retry_after` exacto. La puerta se suelta al arrancar la llamada, no al
+   * terminar: una subida lenta ya no congela aprobaciones ni respuestas.
    */
-  readonly #sendGate = new Mutex();
-  /** chatId -> epoch ms of the last accepted send, to space out bursts. */
-  readonly #lastSentAt = new Map<string, number>();
-  /** A 429 blocks every caller, including requests already queued at the gate. */
-  #cooldownUntil = 0;
-  #cooldownError: GrammyError | null = null;
+  readonly #sendLanes = new SendLanes({
+    perChatGapMs: MIN_GAP_MS,
+    retryAfterMs: (err) =>
+      err instanceof GrammyError && err.error_code === 429 ? backoffFor(err, 0) : null,
+  });
   /** Borradores vivos por chat y tema: `chatId:threadId`. */
   readonly #drafts = new Map<string, DraftState>();
   /** Serializa las comprobaciones y transiciones del borrador (no las llamadas API). */
@@ -1910,18 +1905,20 @@ export class TelegramChannel implements ChannelAdapter {
       const rich = outbound.format === 'marks';
       let html = rich;
       const call = (withThread: boolean, withReply: boolean) =>
-        this.#throttled(() =>
-          withTimeout(
-            this.#bot.api.sendMessage(
-              chatId,
-              html ? telegramHtml(chunk) : rich ? stripMarks(chunk) : chunk,
-              html
-                ? { ...options(withThread, withReply), parse_mode: 'HTML' as const }
-                : options(withThread, withReply),
+        this.#throttled(
+          () =>
+            withTimeout(
+              this.#bot.api.sendMessage(
+                chatId,
+                html ? telegramHtml(chunk) : rich ? stripMarks(chunk) : chunk,
+                html
+                  ? { ...options(withThread, withReply), parse_mode: 'HTML' as const }
+                  : options(withThread, withReply),
+              ),
+              20_000,
+              'sendMessage timed out',
             ),
-            20_000,
-            'sendMessage timed out',
-          ),
+          { chatId, priority: 'alta' },
         );
       // Negritas reales: si Telegram rechaza el HTML («can't parse entities»), el
       // mismo trozo sale UNA vez como texto plano en vez de perder la respuesta.
@@ -2030,13 +2027,20 @@ export class TelegramChannel implements ChannelAdapter {
       log.warn('image geometry violates the photo limit, sending as a document instead', {
         ...size,
       });
-      const doc = await this.#throttled(() =>
-        withTimeout(this.#bot.api.sendDocument(chatId, input, t), 60_000, 'sendDocument timed out'),
+      const doc = await this.#throttled(
+        () =>
+          withTimeout(
+            this.#bot.api.sendDocument(chatId, input, t),
+            60_000,
+            'sendDocument timed out',
+          ),
+        { chatId, priority: 'media' },
       );
       return doc?.message_id ? String(doc.message_id) : null;
     }
-    const sent = await this.#throttled(() =>
-      withTimeout(this.#bot.api.sendPhoto(chatId, input, t), 45_000, 'sendPhoto timed out'),
+    const sent = await this.#throttled(
+      () => withTimeout(this.#bot.api.sendPhoto(chatId, input, t), 45_000, 'sendPhoto timed out'),
+      { chatId, priority: 'media' },
     );
     return sent?.message_id ? String(sent.message_id) : null;
   }
@@ -2053,15 +2057,17 @@ export class TelegramChannel implements ChannelAdapter {
     threadId: string | undefined,
     seconds: number,
   ): Promise<void> {
-    await this.#throttled(() =>
-      withTimeout(
-        this.#bot.api.sendVoice(chatId, new InputFile(bytes), {
-          message_thread_id: threadId ? Number(threadId) : undefined,
-          caption: fitCaption(`. ${Math.round(seconds)}s de micrófono`),
-        }),
-        60_000,
-        'sendVoice timed out',
-      ),
+    await this.#throttled(
+      () =>
+        withTimeout(
+          this.#bot.api.sendVoice(chatId, new InputFile(bytes), {
+            message_thread_id: threadId ? Number(threadId) : undefined,
+            caption: fitCaption(`. ${Math.round(seconds)}s de micrófono`),
+          }),
+          60_000,
+          'sendVoice timed out',
+        ),
+      { chatId, priority: 'media' },
     );
   }
 
@@ -2076,15 +2082,17 @@ export class TelegramChannel implements ChannelAdapter {
    * inside the documented limits.
    */
   async editPhoto(chatId: string, messageId: string, bytes: Buffer): Promise<void> {
-    await this.#throttled(() =>
-      withTimeout(
-        this.#bot.api.editMessageMedia(Number(chatId), Number(messageId), {
-          type: 'photo',
-          media: new InputFile(bytes),
-        }),
-        30_000,
-        'editMessageMedia timed out',
-      ),
+    await this.#throttled(
+      () =>
+        withTimeout(
+          this.#bot.api.editMessageMedia(Number(chatId), Number(messageId), {
+            type: 'photo',
+            media: new InputFile(bytes),
+          }),
+          30_000,
+          'editMessageMedia timed out',
+        ),
+      { chatId, priority: 'media' },
     );
   }
 
@@ -2099,12 +2107,14 @@ export class TelegramChannel implements ChannelAdapter {
   async editMessageText(chatId: string, messageId: string, text: string): Promise<void> {
     const ref = parseMessageRef(chatId, messageId);
     if (!ref) return;
-    await this.#throttled(() =>
-      withTimeout(
-        this.#bot.api.editMessageText(ref.chatId, ref.messageId, text),
-        20_000,
-        'editMessageText timed out',
-      ),
+    await this.#throttled(
+      () =>
+        withTimeout(
+          this.#bot.api.editMessageText(ref.chatId, ref.messageId, text),
+          20_000,
+          'editMessageText timed out',
+        ),
+      { chatId: ref.chatId, priority: 'normal' },
     ).catch((err: unknown) => {
       log.warn('editMessageText failed', { error: describeError(err) });
     });
@@ -2126,7 +2136,7 @@ export class TelegramChannel implements ChannelAdapter {
     chatId: number,
     threadId: string | undefined,
     rawText: string,
-    opts?: { minIntervalMs?: number },
+    opts?: { minIntervalMs?: number; session?: string },
   ): Promise<string | null> {
     if (!Number.isFinite(chatId)) {
       throw new Error(`invalid telegram chat id: ${chatId}`);
@@ -2137,18 +2147,20 @@ export class TelegramChannel implements ChannelAdapter {
     const minIntervalMs = Math.max(0, opts?.minIntervalMs ?? DRAFT_MIN_INTERVAL_MS);
 
     return this.#draftGate.run(async () => {
-      const key = this.#draftKey(chatId, threadId);
+      const key = this.#draftKey(chatId, threadId, opts?.session);
       const draft = this.#drafts.get(key);
 
       if (!draft) {
-        const sent = await this.#throttled(() =>
-          withTimeout(
-            this.#bot.api.sendMessage(chatId, text, {
-              message_thread_id: threadId ? Number(threadId) : undefined,
-            }),
-            20_000,
-            'sendMessage timed out',
-          ),
+        const sent = await this.#throttled(
+          () =>
+            withTimeout(
+              this.#bot.api.sendMessage(chatId, text, {
+                message_thread_id: threadId ? Number(threadId) : undefined,
+              }),
+              20_000,
+              'sendMessage timed out',
+            ),
+          { chatId, priority: 'alta' },
         );
         if (!sent?.message_id) return null;
         const messageId = String(sent.message_id);
@@ -2170,12 +2182,14 @@ export class TelegramChannel implements ChannelAdapter {
       }
 
       try {
-        await this.#throttled(() =>
-          withTimeout(
-            this.#bot.api.editMessageText(chatId, Number(draft.messageId), text),
-            20_000,
-            'editMessageText timed out',
-          ),
+        await this.#throttled(
+          () =>
+            withTimeout(
+              this.#bot.api.editMessageText(chatId, Number(draft.messageId), text),
+              20_000,
+              'editMessageText timed out',
+            ),
+          { chatId, priority: 'alta' },
         );
       } catch (err) {
         if (!isDraftEditRefusal(err)) throw err;
@@ -2189,10 +2203,10 @@ export class TelegramChannel implements ChannelAdapter {
   /**
    * Cierra el borrador con la versión final, sin la cadencia de `streamDraft`.
    *
-   * Sigue pasando por `#throttled` (el límite global de la Bot API) y olvida el
-   * estado para que el próximo turno empiece con un mensaje nuevo. Un fallo de
-   * edición se registra y no se propaga: la respuesta ya está entregada y la
-   * limpieza no debe tumbar el turno.
+   * Sigue pasando por `#throttled` (carril alta) y olvida el estado para que
+   * el próximo turno empiece con un mensaje nuevo. Devuelve si la versión
+   * final quedó aplicada: si no, el llamante manda la respuesta como mensaje
+   * normal (y borra el borrador) en vez de perderla en un log.
    */
   async finishDraft(
     chatId: number,
@@ -2203,9 +2217,9 @@ export class TelegramChannel implements ChannelAdapter {
       buttons?: Outbound['buttons'];
       buttonsPerRow?: number;
     },
-  ): Promise<void> {
+  ): Promise<boolean> {
     const ref = parseMessageRef(String(chatId), messageId);
-    await this.#draftGate.run(async () => {
+    return this.#draftGate.run(async () => {
       let unchanged = false;
       let threadId: number | undefined;
       const rich = opts?.format === 'marks';
@@ -2218,7 +2232,8 @@ export class TelegramChannel implements ChannelAdapter {
           break;
         }
       }
-      if (!ref || unchanged) return;
+      if (!ref) return false;
+      if (unchanged) return true;
       // Telegram rechaza más de 4096 caracteres: una respuesta final larga se
       // quedaba en el borrador a medias (solo un log). Ahora el borrador recibe el
       // primer trozo y el resto llega en mensajes nuevos.
@@ -2245,14 +2260,16 @@ export class TelegramChannel implements ChannelAdapter {
         const editOpts: { parse_mode?: 'HTML'; reply_markup?: InlineKeyboard } = {};
         if (parseMode) editOpts.parse_mode = parseMode;
         if (firstMarkup) editOpts.reply_markup = firstMarkup;
-        return this.#throttled(() =>
-          withTimeout(
-            Object.keys(editOpts).length > 0
-              ? this.#bot.api.editMessageText(ref.chatId, ref.messageId, rendered, editOpts)
-              : this.#bot.api.editMessageText(ref.chatId, ref.messageId, rendered),
-            20_000,
-            'editMessageText timed out',
-          ),
+        return this.#throttled(
+          () =>
+            withTimeout(
+              Object.keys(editOpts).length > 0
+                ? this.#bot.api.editMessageText(ref.chatId, ref.messageId, rendered, editOpts)
+                : this.#bot.api.editMessageText(ref.chatId, ref.messageId, rendered),
+              20_000,
+              'editMessageText timed out',
+            ),
+          { chatId: ref.chatId, priority: 'alta' },
         );
       })
         .then(() => {
@@ -2261,6 +2278,13 @@ export class TelegramChannel implements ChannelAdapter {
         .catch((err: unknown) => {
           log.warn('draft final edit failed', { error: describeError(err) });
         });
+      if (firstEdited) {
+        // Como en send(): la respuesta final queda citable por reacción.
+        this.#sentTexts.set(`${String(ref.chatId)}:${ref.messageId}`, {
+          text: first,
+          threadId: threadId ? String(threadId) : undefined,
+        });
+      }
       if (firstEdited && firstMarkup) {
         bindMoreButtons(buttons, String(ref.chatId), () =>
           this.#clearKeyboard(ref.chatId, ref.messageId),
@@ -2271,19 +2295,27 @@ export class TelegramChannel implements ChannelAdapter {
       for (const [index, part] of rest.entries()) {
         const partMarkup = index === rest.length - 1 ? keyboard : undefined;
         await withHtmlFallback(part, (rendered, parseMode) =>
-          this.#throttled(() =>
-            withTimeout(
-              this.#bot.api.sendMessage(ref.chatId, rendered, {
-                message_thread_id: threadId,
-                ...(parseMode ? { parse_mode: parseMode } : {}),
-                ...(partMarkup ? { reply_markup: partMarkup } : {}),
-              }),
-              20_000,
-              'sendMessage timed out',
-            ),
+          this.#throttled(
+            () =>
+              withTimeout(
+                this.#bot.api.sendMessage(ref.chatId, rendered, {
+                  message_thread_id: threadId,
+                  ...(parseMode ? { parse_mode: parseMode } : {}),
+                  ...(partMarkup ? { reply_markup: partMarkup } : {}),
+                }),
+                20_000,
+                'sendMessage timed out',
+              ),
+            { chatId: ref.chatId, priority: 'alta' },
           ),
         )
           .then((sent) => {
+            if (sent?.message_id) {
+              this.#sentTexts.set(`${String(ref.chatId)}:${sent.message_id}`, {
+                text: part,
+                threadId: threadId ? String(threadId) : undefined,
+              });
+            }
             if (sent?.message_id && partMarkup) {
               bindMoreButtons(buttons, String(ref.chatId), () =>
                 this.#clearKeyboard(ref.chatId, sent.message_id),
@@ -2296,6 +2328,7 @@ export class TelegramChannel implements ChannelAdapter {
             log.warn('draft final rest failed', { error: describeError(err) });
           });
       }
+      return firstEdited;
     });
   }
 
@@ -2307,12 +2340,14 @@ export class TelegramChannel implements ChannelAdapter {
   async deleteMessage(chatId: string, messageId: string): Promise<void> {
     const ref = parseMessageRef(chatId, messageId);
     if (!ref) return;
-    await this.#throttled(() =>
-      withTimeout(
-        this.#bot.api.deleteMessage(ref.chatId, ref.messageId),
-        20_000,
-        'deleteMessage timed out',
-      ),
+    await this.#throttled(
+      () =>
+        withTimeout(
+          this.#bot.api.deleteMessage(ref.chatId, ref.messageId),
+          20_000,
+          'deleteMessage timed out',
+        ),
+      { chatId: ref.chatId, priority: 'normal' },
     ).catch((err: unknown) => {
       log.warn('deleteMessage failed', { error: describeError(err) });
     });
@@ -2336,16 +2371,18 @@ export class TelegramChannel implements ChannelAdapter {
   ): Promise<void> {
     // Mismo tema que el resto de envíos (foto, documento, voz): sin message_thread_id
     // el vídeo de un tema de un grupo con temas caía en «General».
-    await this.#throttled(() =>
-      withTimeout(
-        this.#bot.api.sendVideo(chatId, new InputFile(bytes), {
-          caption: fitCaption(`${caption} (${Math.round(durationSeconds)}s)`),
-          supports_streaming: true,
-          message_thread_id: threadId ? Number(threadId) : undefined,
-        }),
-        120_000,
-        'sendVideo timed out',
-      ),
+    await this.#throttled(
+      () =>
+        withTimeout(
+          this.#bot.api.sendVideo(chatId, new InputFile(bytes), {
+            caption: fitCaption(`${caption} (${Math.round(durationSeconds)}s)`),
+            supports_streaming: true,
+            message_thread_id: threadId ? Number(threadId) : undefined,
+          }),
+          120_000,
+          'sendVideo timed out',
+        ),
+      { chatId, priority: 'media' },
     );
   }
 
@@ -2360,21 +2397,26 @@ export class TelegramChannel implements ChannelAdapter {
     caption: string,
     threadId?: string,
   ): Promise<void> {
-    await this.#throttled(() =>
-      withTimeout(
-        this.#bot.api.sendDocument(chatId, new InputFile(bytes, filename), {
-          caption: fitCaption(caption),
-          message_thread_id: threadId ? Number(threadId) : undefined,
-        }),
-        120_000,
-        'sendDocument timed out',
-      ),
+    await this.#throttled(
+      () =>
+        withTimeout(
+          this.#bot.api.sendDocument(chatId, new InputFile(bytes, filename), {
+            caption: fitCaption(caption),
+            message_thread_id: threadId ? Number(threadId) : undefined,
+          }),
+          120_000,
+          'sendDocument timed out',
+        ),
+      { chatId, priority: 'media' },
     );
   }
 
-  /** Un borrador por chat y tema; el tema vacío y "General" no deben compartir burbuja. */
-  #draftKey(chatId: number, threadId?: string): string {
-    return `${chatId}:${threadId ?? ''}`;
+  /**
+   * Un borrador por chat, tema y sesión (turno): dos conversaciones del mismo
+   * chat sin temas no deben editarse la burbuja la una a la otra.
+   */
+  #draftKey(chatId: number, threadId?: string, session?: string): string {
+    return `${chatId}:${threadId ?? ''}:${session ?? ''}`;
   }
 
   /**
@@ -2444,7 +2486,7 @@ export class TelegramChannel implements ChannelAdapter {
   }
 
   /**
-   * Serialise, space, and retry one API call.
+   * Space (by lane), and retry one API call.
    *
    * `retry_after` is obeyed exactly as Telegram documents it; 5xx and network errors
    * get exponential backoff instead, because they carry no `retry_after` and
@@ -2455,41 +2497,19 @@ export class TelegramChannel implements ChannelAdapter {
    * one stuck call froze every chat, and the turn waiting on the send could not be
    * stopped. Failing after a bounded wait is always better than never answering.
    */
-  async #throttled<T>(call: () => Promise<T>): Promise<T> {
+  async #throttled<T>(
+    call: () => Promise<T>,
+    opts?: { chatId?: number | string; priority?: SendPriority },
+  ): Promise<T> {
     const deadline = Date.now() + SEND_MAX_TOTAL_MS;
     for (let attempt = 0; ; attempt++) {
       try {
-        return await this.#sendGate.run(async () => {
-          const now = Date.now();
-          if (this.#cooldownUntil > deadline && this.#cooldownError) {
-            // Preserve the server's cooldown without freezing the queue for longer
-            // than this send can afford. Later callers fail fast until it expires.
-            throw this.#cooldownError;
-          }
-          const wait =
-            Math.max((this.#lastSentAt.get(GLOBAL_KEY) ?? 0) + MIN_GAP_MS, this.#cooldownUntil) -
-            now;
-          if (wait > 0) await sleep(wait);
-          let value: T;
-          try {
-            value = await call();
-          } catch (err) {
-            if (err instanceof GrammyError && err.error_code === 429) {
-              // Record this BEFORE releasing the gate, so an already queued call
-              // cannot slip through while the failed caller schedules its retry.
-              this.#cooldownUntil = Math.max(
-                this.#cooldownUntil,
-                Date.now() + (backoffFor(err, attempt) ?? 1_000),
-              );
-              this.#cooldownError = err;
-            }
-            throw err;
-          }
-          // Stamped only on success: a call that never happened must not consume the
-          // spacing budget of the next one.
-          this.#lastSentAt.set(GLOBAL_KEY, Date.now());
-          return value;
-        });
+        return await this.#sendLanes.run(
+          opts?.chatId === undefined ? GLOBAL_KEY : String(opts.chatId),
+          opts?.priority ?? 'normal',
+          call,
+          { deadline },
+        );
       } catch (caught) {
         let err = caught;
         // Se agotó la espera de un envío, pero la petición sigue viva: se espera su
@@ -2540,20 +2560,24 @@ export class TelegramChannel implements ChannelAdapter {
       return null;
     }
     const duration = audio.durationSeconds;
-    const sent = await this.#throttled(() =>
-      withTimeout(
-        this.#bot.api.sendVoice(
-          chatId,
-          new InputFile(bytes, audio.mimeType === 'audio/wav' ? 'voice.wav' : 'voice.mp3'),
-          {
-            duration: duration && duration > 0 ? Math.ceil(duration) : undefined,
-            caption: audio.durationSeconds ? `. ${Math.round(audio.durationSeconds)}s` : undefined,
-            message_thread_id: threadId ? Number(threadId) : undefined,
-          },
+    const sent = await this.#throttled(
+      () =>
+        withTimeout(
+          this.#bot.api.sendVoice(
+            chatId,
+            new InputFile(bytes, audio.mimeType === 'audio/wav' ? 'voice.wav' : 'voice.mp3'),
+            {
+              duration: duration && duration > 0 ? Math.ceil(duration) : undefined,
+              caption: audio.durationSeconds
+                ? `. ${Math.round(audio.durationSeconds)}s`
+                : undefined,
+              message_thread_id: threadId ? Number(threadId) : undefined,
+            },
+          ),
+          60_000,
+          'sendVoice timed out',
         ),
-        60_000,
-        'sendVoice timed out',
-      ),
+      { chatId, priority: 'media' },
     ).catch((err: unknown) => {
       // The text already went out, so a failed attachment is a degraded reply rather
       // than a failed one. Log and move on.
