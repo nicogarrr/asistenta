@@ -85,7 +85,7 @@ describe('órdenes .ps1 con -ExecutionPolicy Bypass', () => {
     expect(
       lanzaPs1SinBypass('powershell -ExecutionPolicy Bypass -File deploy\\x.ps1 -Start', false),
     ).toBe(false);
-    expect(lanzaPs1SinBypass('deploy/browserd/setup-browserd.ps1', false)).toBe(false);
+    expect(lanzaPs1SinBypass('deploy/windows/install-all.ps1', false)).toBe(false);
     expect(lanzaPs1SinBypass('tv-install.ps1', false)).toBe(false);
   });
 

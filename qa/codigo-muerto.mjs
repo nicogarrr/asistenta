@@ -132,7 +132,7 @@ function scan(file, isSrc, bucket) {
 for (const f of src) scan(f, true, 'src');
 for (const f of tests) scan(f, false, 'test');
 // scripts, evolve, tools etc. importing from src
-for (const d of ['scripts', 'tools', 'qa', 'evolve', 'browserd']) {
+for (const d of ['scripts', 'tools', 'qa', 'evolve']) {
   try {
     for (const f of (function w(x) {
       return readdirSync(x).flatMap((n) => {

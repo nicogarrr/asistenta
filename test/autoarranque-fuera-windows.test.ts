@@ -26,12 +26,10 @@ describe('pa autostart fuera de Windows', () => {
     expect(err.trim().split('\n')).toHaveLength(1);
   });
 
-  it('el aviso del navegador sin preparar evita el bloqueo de PowerShell', async () => {
+  it('el autoarranque ya no exige preparar ningún sidecar de navegador', async () => {
     const src = await import('node:fs').then((fs) =>
       fs.readFileSync(new URL('../src/autostart.ts', import.meta.url), 'utf8'),
     );
-    expect(src).toContain(
-      'powershell -ExecutionPolicy Bypass -File deploy\\\\browserd\\\\setup-browserd.ps1',
-    );
+    expect(src).not.toContain('browserd');
   });
 });

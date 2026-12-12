@@ -3,14 +3,6 @@
 param([Parameter(Mandatory=$true)][string]$RepoDir,[Parameter(Mandatory=$true)][string]$NodeExe,[Parameter(Mandatory=$true)][string]$StateDir,[bool]$EnableLocalLlm=$true)
 $ErrorActionPreference='Stop'
 . (Join-Path $PSScriptRoot 'autostart-core.ps1')
-$identity=Get-TaskIdentity
-try {
- if(-not(Test-LocalService 'browserd')){
-  $task=Get-ScheduledTask -TaskName 'browserd-sidecar' -TaskPath $identity.Path -ErrorAction SilentlyContinue
-  if($task -and $task.State -ne 'Running'){Start-ScheduledTask -TaskName 'browserd-sidecar' -TaskPath $identity.Path}
-  [void](Wait-LocalService 'browserd' 20)
- }
-}catch{}
 # Docker/OpenCode local solo con PA_PROVIDER_PRESET=opencode-local; con la nube, ni se abre Docker.
 $llm=Start-OptionalOpenCode $EnableLocalLlm (Get-ProviderPreset $RepoDir $NodeExe)
 # A failed/missing optional dependency does not prevent Telegram, heartbeat or other daemon services.
