@@ -2,7 +2,6 @@
 // captures process.env at evaluation time (paths.ts, log.ts). See envfile.ts.
 
 import { createCalendarTriggerTick, startCalendarTriggers } from './calendar-trigger.js';
-import { CIERRE_MENSUAL_SCOPE, leerCobrosCierre, runCierreMensualIfDue } from './cierre-mensual.js';
 import {
   BOOKS_USAGE,
   OPENGYM_PAIR_USAGE,
@@ -36,7 +35,6 @@ import {
 } from './erase-command.js';
 import {
   chatRepos,
-  createGithubAvisosTool,
   GithubAvisos,
   githubAvisosConfig,
   githubAvisosEveryMs,
@@ -52,7 +50,7 @@ import {
   modelSwitchWarnings,
   parseModelo,
 } from './model-choice.js';
-import { createPaginaVivaTool, PaginasVivas, panelPagina, panelPaginas } from './paginas-vivas.js';
+import { PaginasVivas, panelPagina, panelPaginas } from './paginas-vivas.js';
 import {
   cleanProjectPath,
   ProjectContextStore,
@@ -99,7 +97,6 @@ import { fetchIcsText } from './agenda/ics-fetch.js';
 import { readAgendaOverview } from './agenda/overview.js';
 import { readLocalCalendar } from './agenda/sources.js';
 import { buildAgenda, calendarDaysFor } from './agenda/unified.js';
-import { scanMail } from './ahorro/escaner.js';
 import { FollowupTracker, ownerDmFollowups, ownerDmKeyFor } from './alerts/followups.js';
 import { ArbitroAvisos } from './arbitro-avisos.js';
 import {
@@ -116,7 +113,6 @@ import {
   BACKUP_PASSPHRASE_MIN_LENGTH,
   backupEncryptionEnabled,
 } from './backup-crypto.js';
-import { KINDLE_VAULT_KEY } from './books/kindle.js';
 import {
   BOOT_NOTICE_FILE,
   bootBanner,
@@ -156,7 +152,7 @@ import {
 } from './channels/telegram-receipts.js';
 import { quickReplyButtons } from './channels/telegram-respuestas.js';
 import type { ChannelAudio, Inbound, Outbound } from './channels/types.js';
-import { chatIdOf, chatKey, chatNumberOf, parseChatKey } from './channels/types.js';
+import { chatIdOf, chatKey, parseChatKey } from './channels/types.js';
 import { setupWhatsAppChannel } from './channels/whatsapp.js';
 import { ChatTitulos } from './chat-titulos.js';
 import { aplicarClaveGo } from './clave-panel.js';
@@ -187,8 +183,7 @@ import {
   goHeaders,
   isOpenCodeEndpoint,
 } from './core/provider.js';
-import { createDelegateWiring } from './core/subagent-wiring.js';
-import { baseTools, MACHINE_TOOLS } from './core/tool-registry.js';
+import { baseTools } from './core/tool-registry.js';
 import { horarioEnLista, programadaRutinaEs } from './cron/cadencia.js';
 import { parseNatural, parseNaturalConCadencia } from './cron/scheduler.js';
 import {
@@ -197,7 +192,6 @@ import {
   AutoRetries,
   autoRetryNote,
 } from './daemon/auto-retry.js';
-import { briefingHourFor } from './daemon/briefing-quiet.js';
 import { capturaDeLaPagina, sigueLaTareaEnCurso } from './daemon/captura-tarea.js';
 import { CloseLoop, closedLine } from './daemon/close-loop.js';
 import { buildCommandTable, dispatchCommand } from './daemon/commands.js';
@@ -205,7 +199,6 @@ import { createGoalNotifySend } from './daemon/goal-notify.js';
 import { createGoalTickExecute } from './daemon/goal-tick.js';
 import {
   arranqueRecuperacion,
-  createBrowserTaskTool,
   huerfanosCommand,
 } from './daemon/huerfanos-wiring.js';
 import {
@@ -224,7 +217,6 @@ import {
 } from './daemon/inbound.js';
 import { LatencyStats, latencyLine } from './daemon/latency.js';
 import {
-  createLatidoTool,
   Latidos,
   latidoLine,
   latidoListRequest,
@@ -246,10 +238,10 @@ import {
 import { RoutineResendQueue } from './daemon/routine-resend-queue.js';
 import { createRoutineTask } from './daemon/routine-task.js';
 import { RoutineStops, runStoppable } from './daemon/rutina-parar.js';
-import { createSpecialistAsk, denySpecialistAsksForChat } from './daemon/specialist-ask.js';
+import { denySpecialistAsksForChat } from './daemon/specialist-ask.js';
 import { TareasAgente, tareasAgenteTickMs } from './daemon/tareas-agente.js';
 import { DraftStream } from './daemon/telegram-stream.js';
-import { ThreadOutputs, threadContext } from './daemon/thread-context.js';
+import { ThreadOutputs } from './daemon/thread-context.js';
 import { evictIdleThreads as evictThreads } from './daemon/thread-evict.js';
 import { TurnAck, TurnSetbacks } from './daemon/turn-ack.js';
 import { parseVerdict, TurnWatchdog, turnWatchdogScan } from './daemon/turn-watchdog.js';
@@ -277,14 +269,8 @@ import { addHypothesis, describeLast, isEvolveDue, runEvolution } from './evolve
 import { repoRoot } from './evolve/worktree.js';
 import { BaseExpertos, sePuedeLeer } from './expertos/base.js';
 import { panelApuntes } from './expertos/panel.js';
-import {
-  expertoDesdeDocumentos,
-  notaApuntes,
-  temaParaAnadir,
-  textoComandoExperto,
-} from './expertos/turno.js';
-import { createFactorySync, loadInstalledFactoryTools } from './factory/loader.js';
-import { createHolidayCheck, createProximoFestivo } from './festivos-rutinas.js';
+import { notaApuntes, temaParaAnadir, textoComandoExperto } from './expertos/turno.js';
+import { createFactorySync } from './factory/loader.js';
 import { PlaybookStore } from './gestor/playbooks.js';
 import { effectOverrideReason, GestorStore } from './gestor/store.js';
 import { GoalNotifier, goalNotifyTarget, NOTIFY_FLUSH_INTERVAL_MS } from './goals/notify.js';
@@ -296,30 +282,21 @@ import { icsDeEvento, icsNombre } from './ics.js';
 import { LEARN_END_RESPUESTA, LearnRecorder } from './learn.js';
 import { assertNotRunning, installLifecycle } from './lifecycle.js';
 import { endpointKind, llmHealthCommand, providerKeyFor, providerKeySource } from './llm-health.js';
-import { log, logFile, redact } from './log.js';
+import { log, logFile } from './log.js';
 import { configurarAdjuntos, raicesPorDefecto } from './mail/adjuntos.js';
 import { loadAccount as loadMailAccount, searchMail, sendMail } from './mail/client.js';
 import { pollGmailCommandMail } from './mail/command-inbox.js';
 import { activeDeliveries } from './mail/deliveries.js';
-import { briefingDeliveries } from './mail/deliveries-text.js';
 import { type IdleCursor, loadReadMailAccount, MailIdleTransport } from './mail/idle.js';
-import { listReplyInbox, readReplyThread, resolveReplyCard, searchInbox } from './mail/reader.js';
-import { loadSendMailAccount, replyOnOwnerRequest } from './mail/reply.js';
+import { loadSendMailAccount } from './mail/reply.js';
 import { mailStatus } from './mail/status.js';
 import { mailAttentionText } from './mail/triage.js';
 import { createMailTriggerFeed, kvSeenIds } from './mail/trigger.js';
 import type { MailMessage } from './mail/types.js';
-import {
-  necesitaIdle,
-  setVigilarLigero,
-  textoVigilar,
-  trasAvisos,
-  vigilarLigero,
-  vigilarOrden,
-} from './mail/vigilar-ligero.js';
+import { necesitaIdle, trasAvisos, vigilarLigero } from './mail/vigilar-ligero.js';
 import { findCurlImpersonate } from './media/download.js';
 import { AudioRecall } from './media/recall.js';
-import { curatedFor, curatedMemory } from './memoria-curada.js';
+import { curatedMemory } from './memoria-curada.js';
 import {
   archivarEpisodios,
   asegurarCarpetaMemoria,
@@ -334,7 +311,6 @@ import {
 import { consolidationDue, runConsolidation } from './memory/consolidate.js';
 import { DecisionLedger } from './memory/decisions.js';
 import { canExtract, DocMemory, extractText as extractDocText } from './memory/docs.js';
-import { upcomingDates } from './memory/fechas.js';
 import { imageExtension, imageNote, ocrImageBytes } from './memory/images.js';
 import {
   IMPORT_FILE_MAX_BYTES,
@@ -401,7 +377,6 @@ import {
 import { browserTransport, buscarProductos } from './mercadona/api.js';
 import {
   avisoSemanal,
-  createMercadonaTool,
   fijarDia,
   MERCA_PREFIX,
   type MercadonaDeps,
@@ -412,7 +387,6 @@ import {
 } from './mercadona/pedido.js';
 import { aplicarModeloPanel, MODELOS_PANEL } from './modelos-panel.js';
 import {
-  createTemasTool,
   noticiasOrden,
   type Resumidor,
   resumirTemas,
@@ -420,49 +394,15 @@ import {
   tarjetasDeTemas,
   temasDelPerfil,
 } from './noticias-temas.js';
-import { type OcrMode, parseOcrMode, runOcrJob } from './ocrdoc/job.js';
-import { createOcrEspera, OCR_SIN_ARCHIVO, ocrWordsMode } from './ocrdoc/palabras.js';
+import { runOcrJob } from './ocrdoc/job.js';
 import { OcrFolderWatcher, watchModeFromEnv } from './ocrdoc/watcher.js';
 import { windowsDeps } from './ocrdoc/windows.js';
 import { describeBusy, openBusyItems, releaseBusyOpenedBefore, trackBusyIn } from './ocupada.js';
 import { inQuietHours, type QuietHours } from './ojo.js';
-import {
-  createDownloadsController,
-  getDownloadsEnabled,
-  resolveDownloadsDir,
-  setDownloadsEnabled,
-} from './ojo-downloads.js';
+import { createDownloadsController, getDownloadsEnabled } from './ojo-downloads.js';
 import { AttentionQueue } from './ojo-events.js';
-import {
-  activateRule,
-  deleteRule,
-  dismissNotice,
-  formatRules,
-  ignoraAnswer,
-  listRules,
-  rulesAnswer,
-} from './ojo-ignore.js';
-import {
-  DOWNLOADS_DIR_ASK,
-  DOWNLOADS_OFF_TEXT,
-  downloadsDirAnswer,
-  downloadsDirMissingText,
-  downloadsDirSavedText,
-  MEMORIA_FORGET_ASK,
-  memoriaForgetAnswer,
-  OJO_OFF_HINT,
-  ojoOffAnswer,
-  ojoOnAnswer,
-  SCREEN_OFF_TEXT,
-  WIDE_EXAMPLE,
-} from './ojo-respuestas.js';
-import {
-  getScreenEnabled,
-  type ScanOutcome,
-  scanScreenOnce,
-  screenStatusText,
-  setScreenEnabled,
-} from './ojo-screen.js';
+import { MEMORIA_FORGET_ASK, memoriaForgetAnswer, WIDE_EXAMPLE } from './ojo-respuestas.js';
+import { type ScanOutcome, scanScreenOnce } from './ojo-screen.js';
 import { openGymCliError, openGymPaired } from './opengym/cli-text.js';
 import { OpenGymError } from './opengym/client.js';
 import { makeOpenGymClient, NOT_CONFIGURED, pairOpenGym } from './opengym/setup.js';
@@ -528,39 +468,6 @@ import {
  * commands that write files are a separate, unsolved surface - partial
  * protection, not a full cage.
  */
-/**
- * Tool `delegate` (multi-agente). El hijo solo recibe herramientas de lectura del
- * padre, con Gate propia sin approver: ver core/subagent-wiring.ts. Un pool por
- * proceso para que los limites de concurrencia valgan para todos los hilos.
- */
-let delegateWiring: ReturnType<typeof createDelegateWiring> | undefined;
-/**
- * Con `threadTools`, los especialistas (correo, calendario…) eligen de las
- * herramientas de ESE hilo, con sus propias comprobaciones; el pool es el mismo.
- */
-/** Herramientas de solo lectura del proceso para un hijo genérico (delegate las vuelve a filtrar). */
-function defaultDelegateParentTools(config: Config): AgentTool[] {
-  return [...fsTools, createFetchTool(), createWebTool(config)] as AgentTool[];
-}
-
-function delegateTool(
-  config: Config,
-  threadTools?: () => readonly AgentTool[],
-  approve?: (question: string) => Promise<boolean>,
-  background?: (job: BackgroundJob) => boolean,
-  owner?: string,
-): AgentTool {
-  delegateWiring ??= createDelegateWiring({
-    config,
-    protectedPaths: protectedPaths(),
-    secretPaths: secretStatePaths(),
-    secretFiles: secretFilePaths(),
-    parentTools: () => defaultDelegateParentTools(config),
-  });
-  return threadTools
-    ? delegateWiring.forThread(threadTools, approve, background, owner)
-    : delegateWiring.tool;
-}
 
 import { confirmacionCalendario, preguntaFechaPasada } from './agenda/calendario-pasado.js';
 import { respuestaCalendarioPasado } from './agenda/calendario-respuesta.js';
@@ -568,13 +475,7 @@ import { parseFechaCalendarioDicha, parseTramoCalendario } from './agenda/fecha-
 import { appendEvent, localUidHash } from './agenda/write.js';
 import { AhorroEscaneo } from './ahorro/escaneo.js';
 import { imapMailSource } from './ahorro/fuente-correo.js';
-import {
-  fetchGerarAiResumen,
-  geraraiResumenConfigFromEnv,
-  mockGerarAiResumen,
-} from './alerts/gerarai-resumen.js';
 import { type AlertInbox, startAlertInbox } from './alerts/inbox.js';
-import { handleLinkCommand, LINK_SECRET_MIN_LENGTH } from './alerts/link-gerarai.js';
 import { approvals } from './approvals/broker.js';
 import {
   ALTAVOZ_USAGE,
@@ -610,21 +511,15 @@ import {
 import { type BandejaComplete, BandejaQueue, type ProcesarDeps } from './bandeja/procesar.js';
 import { bandejaMaxMinutes, type DigestDeps, startDigestTimer } from './bandeja/resumen.js';
 import { type BandejaItem, BandejaStore } from './bandeja/store.js';
-import { SecretLibrary } from './books/secret.js';
 import {
-  agendaTodayLines,
   answerBriefingOnDemand,
   briefingSpeaker,
   composeDailyBriefing,
-  type DailyBriefingDeps,
-  followupsDue,
-  pickImportantMail,
-  scheduledForToday,
   startDailyBriefingTimer,
   stopBriefingVoice,
   weatherConfigFromEnv,
 } from './briefing-daily.js';
-import { briefingDoctorLine, briefingHour, envOn } from './briefing-env.js';
+import { briefingDoctorLine, envOn } from './briefing-env.js';
 import { answerBtw, BTW_USAGE, btwFromText } from './btw.js';
 import { permisosListaReply } from './channels/permisos-lista.js';
 import { helpReply, startText, startWelcomeDue } from './channels/telegram-help.js';
@@ -646,7 +541,6 @@ import {
   CompraStore,
   compraIntent,
   compraPress,
-  createCompraTool,
   itemsFromText,
   recetaACompra,
   runCompraIntent,
@@ -683,6 +577,7 @@ import {
   busyThreadForToken,
   isBusyStopToken,
 } from './daemon/busy-note.js';
+import { createProactividadWiring } from './daemon/proactividad-wiring.js';
 import { envHashDoctorLine } from './doctor-env-hash.js';
 import { envUnknownKeysDoctorLine } from './doctor-env-keys.js';
 import { envLinesDoctorLine } from './doctor-env-lines.js';
@@ -701,11 +596,10 @@ import {
 import { recordIncomingAlert } from './gerarai/ingest.js';
 import { guardarDatosIphone, leerDatos, paraVoz } from './iphone/atajos.js';
 import { OrdenesStore, recetasOrdenes, registrarResultado } from './iphone/ordenes.js';
-import { diagnosticoWda, WdaClient, wdaActivo, wdaUrl } from './iphone/wda.js';
+import { diagnosticoWda, WdaClient, wdaUrl } from './iphone/wda.js';
 import {
   atajoLugar,
   crearLlegada,
-  createLlegadaTool,
   guardarSitio,
   type LlegadaDeps,
   LlegadaStore,
@@ -713,9 +607,9 @@ import {
   llegadaIntent,
 } from './llegada.js';
 import { parseMcpServers } from './mcp/client.js';
-import { guardEmpleoTools, withEmpleo } from './mcp/empleo.js';
+import { withEmpleo } from './mcp/empleo.js';
 import { mcpHttpDoctorLines, mcpHttpEnabled, parseMcpHttpServers } from './mcp/http-client.js';
-import { guardReaTools, withRea } from './mcp/rea.js';
+import { withRea } from './mcp/rea.js';
 import {
   closeAllMcpClients,
   createMcpTools,
@@ -726,15 +620,7 @@ import { createEntityExtractorFromConfig } from './memory/entity-extract.js';
 import { EntityGraphStore } from './memory/entity-graph.js';
 import { ESPEJO_PERFIL, OwnerProfile } from './memory/profile.js';
 import { esTemaConocido, textoMemoriaPorTemas, textoTemaMemoria } from './memory/temas-comando.js';
-import {
-  currentLimits,
-  getPace,
-  paceAnswer,
-  paceText,
-  parsePace,
-  recordDismissal,
-  setPace,
-} from './notice-pace.js';
+import { currentLimits, getPace } from './notice-pace.js';
 import { makeStrangerHint } from './owner-id-hint.js';
 import { evolveNowAnswer, stopWatchingWords, unknownCommandText } from './palabras-vigilancia.js';
 import {
@@ -747,12 +633,8 @@ import {
 import { ensurePanelToken } from './panel-token.js';
 import { pdfSummaryIntent, pdfToTextIntent } from './pdfmd/chat-intent.js';
 import { ocrScannedForModel } from './pdfmd/scanned.js';
-import { DESKTOP_OFF_MESSAGE, desktopEnabled, toolsForMode } from './platform.js';
-import { computerPlugin } from './plugins/computer.js';
-import { iphonePlugin } from './plugins/iphone.js';
-import { ocrLocalPlugin } from './plugins/ocr.js';
-import { tvPlugin, tvToolDeps } from './plugins/tv.js';
-import { createProactividadWiring } from './daemon/proactividad-wiring.js';
+import { DESKTOP_OFF_MESSAGE, desktopEnabled } from './platform.js';
+import { tvToolDeps } from './plugins/tv.js';
 import { ProactividadStore, startProactividadTimer } from './proactividad.js';
 import { RoutineDeliveryStore } from './routine-delivery.js';
 import {
@@ -783,10 +665,10 @@ import {
 import { ocrAvailable, ocrImage } from './screen/ocr.js';
 import { ffmpegAvailable, recordScreen } from './screen/recorder.js';
 import { hasInteractiveDesktop, WindowsScreen } from './screen/windows.js';
+import { esHiloDelDueno, seguimientoNoteSeguro } from './seguimiento/nota.js';
 import { formatServicesList, ServiceStore } from './services/store.js';
 import { guardarSitioIntent } from './sitios.js';
 import { seedBuiltinSkills } from './skills/builtin.js';
-import { detectSkillEnv } from './skills/env.js';
 import { seedGeneralSkills } from './skills/general.js';
 import { GrillMe } from './skills/grill.js';
 import { fetchSkillMarkdown, importedSkillDraft, installSkill } from './skills/import.js';
@@ -795,35 +677,11 @@ import { SkillStore } from './skills/store.js';
 import { repitchText, wantsRepitch } from './skills/wait-what.js';
 import { conversationStatus, formatStatus, gruposEstado, summarizeLog } from './status.js';
 import { steerChat } from './steer.js';
-import { briefingTasks, TaskBoard } from './tasks/board.js';
+import { TaskBoard } from './tasks/board.js';
 import { startTelegramEstado } from './telegram-estado.js';
 import { backToMainAnswer, topicReadyText } from './temas.js';
 import { timeZoneDoctorLine, withTimeZoneProblem } from './timezone-doctor.js';
-import { createAccountsTool } from './tools/accounts.js';
-import { createSelfUpdateTool } from './tools/actualizarme.js';
-import { createAgendaTool } from './tools/agenda.js';
-import { createAhorroTool } from './tools/ahorro.js';
-import { createAireTool } from './tools/aire.js';
-import { createBoeTool } from './tools/boe.js';
-import { createBookTool } from './tools/book.js';
-import { createBrowserTool } from './tools/browser.js';
-import { createCalendarTool } from './tools/calendar.js';
-import { createCasaTool } from './tools/casa.js';
-import { createCheckoutPage, createCheckoutTool } from './tools/checkout.js';
-import { createCompromisosTool } from './tools/compromisos.js';
-import type { ActionGate } from './tools/computer.js';
-import { createConexionesLeerTool } from './tools/conexiones-leer.js';
-import { createDatosEsTool } from './tools/datos-es.js';
-import { createDecisionTool } from './tools/decision.js';
-import { createDeliveriesTool } from './tools/deliveries.js';
-import { createDivisasTool } from './tools/divisas.js';
-import { createDocsTool } from './tools/docs.js';
-import { createAskTool, createDoneTool } from './tools/done.js';
-import { createDownloadTool } from './tools/download.js';
-import { createEntregableTool } from './tools/entregable.js';
-import { createExpertosTool, textoTemas } from './tools/expertos.js';
-import { createFactoryTool } from './tools/factory.js';
-import { createFestivosTool } from './tools/festivos.js';
+import { textoTemas } from './tools/expertos.js';
 import {
   createFetchTool,
   fetchPage,
@@ -831,28 +689,11 @@ import {
   isHostAllowed,
   parseAllowedHosts,
 } from './tools/fetch.js';
-import { fsTools } from './tools/fs.js';
-import { createGasolinerasTool } from './tools/gasolineras.js';
-import { createGastosTool, refrescarPaginaGastos } from './tools/gastos.js';
-import { createGerarAiTool } from './tools/gerarai.js';
-import { createGestionTool } from './tools/gestion.js';
-import { esHiloDelDueno, seguimientoNoteSeguro } from './seguimiento/nota.js';
+import { refrescarPaginaGastos } from './tools/gastos.js';
 import { createGoalTool } from './tools/goal.js';
-import { createGoogleTool } from './tools/google.js';
-import { createIphoneOrdenTool } from './tools/iphone-orden.js';
-import { createIphonePantallaTool } from './tools/iphone-pantalla.js';
-import { createLuzTool } from './tools/luz.js';
-import { createMailTool } from './tools/mail.js';
-import { createMailRulesTool } from './tools/mail-rules.js';
-import { createMediaTool } from './tools/media.js';
-import { createMemoryTool } from './tools/memory.js';
-import { createOcrTool } from './tools/ocr.js';
-import { createOpenGymTool, type GymKind, gymAnswer } from './tools/opengym.js';
-import { createPagoIphoneTool } from './tools/pago-iphone.js';
-import { createPreparaViajeTool, parseViajeArgs, preparaViaje } from './tools/prepara-viaje.js';
-import { createPriceWatchTool } from './tools/price-watch.js';
+import { type GymKind, gymAnswer } from './tools/opengym.js';
+import { parseViajeArgs, preparaViaje } from './tools/prepara-viaje.js';
 import {
-  createReminderTool,
   FiredReminders,
   formatReminderRows,
   liveNextOf,
@@ -864,32 +705,23 @@ import {
   snoozeReminder,
   snoozeWhen,
 } from './tools/reminder.js';
-import { createRenfeCliTool } from './tools/renfe-cli.js';
-import { createResumenPdfTool } from './tools/resumen-pdf.js';
-import { createResumenVideoTool } from './tools/resumen-video.js';
-import { createRoutineTool } from './tools/rutina.js';
-import { createServiceTool } from './tools/service.js';
 // Renfe sigue sin ser herramienta genérica del agente: se ofrece SOLO dentro de
 // prepara-viaje (docs/prepara-viaje.md), de solo lectura y sin compra, porque el
 // navegador genérico fallaba en silencio con el autocompletado de renfe.com.
 // `searchRenfe` se llama desde src/tools/prepara-viaje.ts; `createRenfeTool` no se cablea.
-import { createShellTool } from './tools/shell.js';
 import { sandboxDoctorLines } from './tools/shell-sandbox.js';
-import { createSkillsTool } from './tools/skills.js';
-import { createSpotifyTool } from './tools/spotify.js';
-import { createSystemTool, playAudioFile, playbackRestoreText } from './tools/system.js';
-import { createTasksTool } from './tools/tasks.js';
-import { createTraficoTool, TraficoVistosStore } from './tools/trafico.js';
+import { playAudioFile, playbackRestoreText } from './tools/system.js';
+import { TraficoVistosStore } from './tools/trafico.js';
 import { createTvTool, explainTvError, tvLastOrderAt } from './tools/tv.js';
-import { briefingWeatherLine, createWeatherTool, geocodePlace } from './tools/weather.js';
-import { buildWebBackends, createWebTool } from './tools/web.js';
-import { createWindowsTool, listWindows } from './tools/windows.js';
+import { briefingWeatherLine, geocodePlace } from './tools/weather.js';
+import { buildWebBackends } from './tools/web.js';
+import { listWindows } from './tools/windows.js';
 import { startTvButtonListener, type TvButtonListener } from './tv/button-listener.js';
 import { tvFastPathIntent } from './tv/fast-path.js';
 import { tvRequest } from './tv/lgtv.js';
 import { describeTvIntent, tvIntentNotice } from './tv/natural.js';
 import { screenTvCapture } from './tv/screen-tv.js';
-import { staleGuardedCaster, staleTvOrderNotice } from './tv/stale-order.js';
+import { staleTvOrderNotice } from './tv/stale-order.js';
 import {
   createTvPressGuard,
   isTvOrder,
@@ -926,7 +758,6 @@ import {
   isOwnerDm,
   resolveOwnerDmChatId,
   resolveOwnerUserId,
-  setOjoEnabled,
   startVigilanteLoop,
 } from './vigilante.js';
 import { LIVE_BUSY_TEXT, LIVE_STOPPED_TEXT, liveCaption, liveStopAnswer } from './vista-directo.js';
@@ -1141,21 +972,21 @@ import {
   type InboundDocument,
   inboundDocuments,
   keepAlbumTranscripts,
-  ocrEachFile,
-  ocrFiles,
   transcribeAlbumAudios,
   voiceNotePrompt,
   withReplyQuote,
 } from './daemon/album.js';
+import { createBriefingDeps } from './daemon/briefing-deps.js';
+import { createComandosCorreoOjo } from './daemon/comandos-correo-ojo.js';
 import {
   capturePageIfOpen,
   looksLikeFollowUp,
   parseCommand,
-  recentRequestsLabel,
   rememberUserRequest,
   wantsScreenshot,
   wantsTvScreenshot,
 } from './daemon/command-parse.js';
+import { defaultDelegateParentTools, delegatePool, delegateTool } from './daemon/delegate-tool.js';
 import {
   backupFailedNotice,
   failedReply,
@@ -1163,6 +994,7 @@ import {
   ownerFailNote,
 } from './daemon/owner-notices.js';
 import { lateSlot } from './daemon/shutdown-late.js';
+import { createThreadTools, type Thread } from './daemon/thread-tools.js';
 import {
   followupFromMessage,
   instinctsFromTurn,
@@ -1200,7 +1032,6 @@ export {
   inboundDocuments,
   keepAlbumTranscripts,
   ocrEachFile,
-  ocrFiles,
   transcribeAlbumAudios,
   voiceNotePrompt,
   withReplyQuote,
@@ -1980,43 +1811,6 @@ async function runCommand(prompt: string): Promise<number> {
  * would interleave tool calls against the same desktop cursor, which is exactly how
  * an agent ends up clicking something it did not mean to.
  */
-/**
- * One conversation inside one chat.
- *
- * This is the type that makes "drop three unrelated things and get three answers"
- * possible. A thread owns its own agent, its own gate, its own memory scope and its
- * own browser profile, so nothing leaks sideways: an approval in one does not apply to
- * another, and the transcript of one is not the context of another.
- */
-interface Thread {
-  /** Stable key: chatKey + '#' + name. Also the browser profile and memory scope. */
-  key: string;
-  chatKey: string;
-  name: string;
-  agent: PersonalAgent;
-  gate: Gate;
-  /** Serialises turns inside this thread only. Threads run in parallel. */
-  tail: Promise<unknown>;
-  /** Bumped by /stop so a cancelled turn can tell it was cancelled. */
-  generation: number;
-  /** True while a turn is executing, not merely queued. */
-  active: boolean;
-  /** Cuándo empezó el turno en marcha (para el aviso de cola, daemon/busy-note.ts). */
-  activeSince?: number;
-  /** `activeSince` del turno por el que ya se avisó de que un mensaje queda en cola. */
-  busyNoted?: number;
-  /** `activeSince` del turno cortado con «⏹ Pararlo»: su respuesta ya no sale. */
-  busyStopped?: number;
-  /** Short label shown by /topics. */
-  label: string;
-  createdAt: number;
-  /**
-   * Recent messages received in this thread, verbatim (voice transcripts included, document
-   * text excluded). Origin is NOT verified: forwarded text and other senders can be in here. Shown at a purchase confirmation so the
-   * human compares them with the page. Not interpreted: no message is picked as "the" goal.
-   */
-  userRequests?: string[];
-}
 
 /**
  * The daemon.
@@ -3311,7 +3105,7 @@ async function serveCommand(control?: ControlStartup): Promise<number> {
           // El mismo cableado que `delegate` en segundo plano, con las herramientas
           // de solo lectura del proceso (el pool las vuelve a filtrar por hijo).
           delegateTool(config);
-          const pool = delegateWiring?.pool;
+          const pool = delegatePool();
           const job: BackgroundJob = {
             task: entry.task,
             resumed: true,
@@ -3371,7 +3165,11 @@ async function serveCommand(control?: ControlStartup): Promise<number> {
   const esHiloDueno = (thread: Thread): boolean =>
     esHiloDelDueno(thread.key, vigilanteOwnerId, isOwnerDm(inboundFor(thread), vigilanteOwnerId));
   const seguimientoNote = (): string =>
-    seguimientoNoteSeguro({ goals: goalStore, compromisos: compromisoStore, ownerId: vigilanteOwnerId });
+    seguimientoNoteSeguro({
+      goals: goalStore,
+      compromisos: compromisoStore,
+      ownerId: vigilanteOwnerId,
+    });
 
   /** thread.key -> live sync of installed factory tools (see factory/loader.ts). */
   const factorySyncs = new Map<string, () => Promise<void>>();
@@ -3418,766 +3216,110 @@ async function serveCommand(control?: ControlStartup): Promise<number> {
    */
   const ahorroFuenteCorreo = imapMailSource();
 
-  const threadTools = (thread: Thread): AgentTool[] => {
-    const scope = () => thread.key;
-    const computerGate: ActionGate = (call) =>
-      thread.gate.check(thread.key, { ...call, actor: 'asistenta' });
-    const ctx = threadContext({ key: thread.key, outputs: threadOutputs, gate: computerGate });
-    // Lo que recibe de verdad el agente del hilo (modo y mutex incluidos): de aqui
-    // eligen los especialistas de `delegate`, nunca de una lista mas amplia.
-    let threadFinal: AgentTool[] = [];
-    const all: AgentTool[] = [
-      ...fsTools,
-      createFetchTool(),
-      // «Resume este vídeo» de YouTube o X: solo lee, el modelo normal del agente resume
-      // y un aviso «🎧 Transcribiendo…» en el chat mientras se transcribe el audio.
-      // «Resume este PDF» (enlace): descarga con la puerta pública, lee el texto y resume.
-      createResumenPdfTool({
-        complete: async () => {
-          const handle = await createProviderHandle(config);
-          const model = handle.modelFor('pa-resumen-pdf');
-          return async (systemPrompt, user, opts) => {
-            const reply = await handle.models.completeSimple(
-              model,
-              {
-                systemPrompt,
-                messages: [
-                  { role: 'user', content: [{ type: 'text', text: user }], timestamp: Date.now() },
-                ],
-              },
-              { maxTokens: opts.maxTokens, sessionId: 'pa-resumen-pdf', signal: opts.signal },
-            );
-            return reply.content
-              .map((b) => (b.type === 'text' ? b.text : ''))
-              .join('')
-              .trim();
-          };
-        },
-      }),
-      createResumenVideoTool({
-        cookiesFromBrowser: config.downloadCookiesBrowser,
-        complete: async () => {
-          const handle = await createProviderHandle(config);
-          const model = handle.modelFor('pa-resumen-video');
-          return async (systemPrompt, user, opts) => {
-            const reply = await handle.models.completeSimple(
-              model,
-              {
-                systemPrompt,
-                messages: [
-                  { role: 'user', content: [{ type: 'text', text: user }], timestamp: Date.now() },
-                ],
-              },
-              { maxTokens: opts.maxTokens, sessionId: 'pa-resumen-video', signal: opts.signal },
-            );
-            return reply.content
-              .map((b) => (b.type === 'text' ? b.text : ''))
-              .join('')
-              .trim();
-          };
-        },
-        progress: resumenProgress(thread),
-      }),
-      createTemasTool({ store: temasStore, temas: temasDeNico, news: noticiasDeTemas }),
-      createWebTool(config),
-      createDoneTool(),
-      createAskTool(),
-      createShellTool(config, { selfRepo: fileURLToPath(new URL('..', import.meta.url)) }),
-      // «actualízate»: el actualizador aparte, nunca git pull / npm ci desde su propio shell.
-      createSelfUpdateTool({
-        allowed: () => isOwnerDm(inboundFor(thread), vigilanteOwnerId),
-        start: async () => {
-          const { UPDATE_CALLBACK } = await import('./autoupdate-boton.js');
-          return pressUpdateButton(UPDATE_CALLBACK, true);
-        },
-      }),
-      // Especialistas: eligen de las herramientas finales de este hilo (threadFinal). Los
-      // de PC/tele/casa preguntan en este chat cada acción, sin botones de «Siempre»; en
-      // un turno del panel, en la tarjeta «Aprobaciones» del panel (daemon/specialist-ask.ts).
-      delegateTool(
-        config,
-        () => threadFinal,
-        createSpecialistAsk({
-          panelTurn: () => threadOutputs.get(thread.key) !== undefined,
-          viaChannel: (question, signal) => askOncePerTurn(thread, question, signal),
-          broker: approvals,
-          chatId: chatIdOf(thread.chatKey),
-        }),
-        (job) => startBackgroundDelegate(thread, job),
-        // Los especialistas marcan «ocupada» a nombre de este chat (/stop de otro no los suelta).
-        thread.chatKey,
-      ),
-      // Each thread has its own gate and its own session key, so batch sub-actions
-      // are policed by THIS conversation's approvals and an unwired gate never
-      // silently blocks every batch. `sendPhoto` is what lets the model put a
-      // capture in the user's chat instead of only in its own context: a
-      // screenshot the user cannot see is a screenshot nobody sent.
-      // Gate y envío de capturas salen del contexto del hilo: en un turno del panel la
-      // captura va al panel (thread-context.ts); en Telegram, igual que siempre.
-      // Computer Use como plugin (src/plugins/computer.ts), mismo sitio en la lista.
-      ...computerPlugin.tools({
-        config,
-        screen,
-        ctx,
-        channelPhoto: async (bytes, opts) => {
-          const chatId = chatNumberOf(thread.chatKey);
-          const threadId = inboundFor(thread).threadId;
-          await telegram.action(chatIdOf(thread.chatKey), 'upload_photo');
-          return telegram
-            .sendPhotoBytes(chatId, bytes, threadId, opts)
-            .then(() => true)
-            .catch((err: unknown) => {
-              log.warn('desktop screenshot send failed', { err });
-              return false;
-            });
-        },
-      }),
-      createBrowserTool(browserFor(thread.key), scope, (png) =>
-        ctx.sendPhoto(png, () =>
-          telegram
-            .sendPhotoBytes(chatNumberOf(thread.chatKey), png, inboundFor(thread).threadId)
-            .then(() => true),
-        ),
-      ),
-      createBrowserTaskTool(paths.state), // diario de tareas web reanudables
-      // Buying something, from searching to the payment screen, with one question at
-      // the end and no way through it: `confirm` takes no selector and `select` refuses
-      // any button that reads as a charge. The buyer's details come from the vault by
-      // name and never reach the model's context - see commerce/profile.ts.
-      //
-      // The page is the thread's own browser, not a second one: a second Chromium would
-      // mean a second login session and a second set of domain approvals for the same
-      // site, and the flow would walk into a wall the user had to open twice.
-      createCheckoutTool({
-        page: createCheckoutPage(browserFor(thread.key), scope),
-        requireApproval: (action, summary, signal) => askCheckout(thread, action, summary, signal),
-        goal: () => recentRequestsLabel(thread),
-        maxAmountCents: 30_000,
-      }),
-      // The durable memory plus the model's own procedural skills. The snapshot is
-      // what makes the model stop asking who the user is; the skills are what make it
-      // stop re-deriving a procedure it already worked out.
-      // El perfil (PERFIL.md) es del dueño: save_profile/profile/forget_profile solo
-      // existen en su chat privado; en grupos y con otros usuarios no hay snapshot.
-      createMemoryTool(
-        memory,
-        scope,
-        () => (esHiloDueno(thread) ? snapshot : undefined),
-        semanticRecall,
-        sessions,
-        () => curatedFor(() => esHiloDueno(thread)),
-        {
-          onRecall: (e) => recallTelemetry.record(e),
-          // Recall transversal al dueño (P1-13): solo en su DM, sus otros
-          // chats; la herramienta filtra, marca y topa (máx. 3).
-          ownerRead: () => (esHiloDueno(thread) ? memory.scopes() : []),
-          ownerId: () => vigilanteOwnerId,
-          entityGraph,
-        },
-      ),
-      createDocsTool(docMemory, scope, {
-        // «Guarda mi carpeta de apuntes en mis documentos»: solo el dueño en su chat privado.
-        folderAllowed: () => isOwnerDm(inboundFor(thread), vigilanteOwnerId),
-        semantic: semanticRecall,
-        onRecall: (e) => recallTelemetry.record(e),
-        ownerRead: () => (esHiloDueno(thread) ? docMemory.scopes() : []),
-      }),
-      // Lectura de GerarAI (tesis, cartera, alertas) con el vínculo /link + HMAC:
-      // solo el dueño en su chat privado. Ver docs/gerarai-cliente.md.
-      createGerarAiTool({
-        docMemory,
-        scopeOf: scope,
-        allowed: () => isOwnerDm(inboundFor(thread), vigilanteOwnerId),
-        getConfig: async () => ({
-          baseUrl: await vaultGet('gerarai:url'),
-          secret: await vaultGet('gerarai:link-secret'),
-          lecturaSecret: await vaultGet('gerarai:lectura-secret'),
-        }),
-      }),
-      createDecisionTool({
-        ledger: decisionLedger,
-        workstreams,
-        scopeOf: scope,
-        inbound: () => {
-          const live = threadInbound.get(thread.key);
-          if (!live?.text) return undefined;
-          return {
-            messageId: live.messageId ?? '',
-            userId: live.userId,
-            text: live.text,
-            receivedAt: live.receivedAt ?? '',
-            authorised: live.authorised,
-            scope: thread.key,
-          };
-        },
-      }),
-      createReminderTool({
-        store,
-        scopeOf: scope,
-        sync: () => routineRunner.sync(),
-        nextOf: liveNextOf(() => routineRunner.status()),
-      }),
-      // «Cada lunes a las 9 revisa el gasto y me avisas»: rutina de agente programada
-      // (no un recordatorio): la hace Asistenta a su hora y el resultado llega al chat.
-      createRoutineTool({
-        store,
-        scopeOf: scope,
-        sync: () => routineRunner.sync(),
-        nextOf: liveNextOf(() => routineRunner.status()),
-      }),
-      createLatidoTool({
-        latidos,
-        scopeOf: scope,
-        chatIdOf: () => chatIdOf(thread.chatKey),
-        timeZone: localTimeZone(),
-      }),
-      createGasolinerasTool({
-        store,
-        scopeOf: scope,
-        sync: () => routineRunner.sync(),
-        delivery: {
-          set: (s, name, setting) => routineDelivery.set(s, name, setting),
-          commit: (s, name, hash) => routineDelivery.commit(s, name, hash),
-        },
-      }),
-      // «Avísame si sale algo en el BOE sobre X»: rutina que solo escribe si sale algo.
-      createBoeTool({
-        store,
-        scopeOf: scope,
-        sync: () => routineRunner.sync(),
-        delivery: {
-          set: (s, name, setting) => routineDelivery.set(s, name, setting),
-          commit: (s, name, hash) => routineDelivery.commit(s, name, hash),
-        },
-      }),
-      // «Avísame si baja de X»: mismo registro que /vigila, lecturas sin modelo.
-      createPriceWatchTool({
-        watches: pageWatches,
-        scopeOf: () => inboundFor(thread).chatId,
-        isFetchable: (url) => isFetchableResolved(url),
-      }),
-      createAgendaTool((days) => personalAgenda(inboundFor(thread), days)),
-      createFestivosTool(),
-      createConexionesLeerTool({ registro: conexiones, broker: approvals }),
-      createDeliveriesTool({
-        db: memoryDb,
-        recentMail: async (since) => {
-          const account = await loadMailAccount();
-          return account ? searchMail(account, { since }, 60, 30_000) : null;
-        },
-      }),
-      createWeatherTool(() => weatherConfigFromEnv()),
-      // «¿Cómo está el aire?» / «¿hay polen?»: mismo sitio que el tiempo (o Gijón), solo lectura.
-      createAireTool(() => weatherConfigFromEnv()),
-      // «¿Cuánto son 120 dólares en euros?»: tipos del BCE, solo lectura.
-      createDivisasTool(),
-      // «Según mis apuntes de derecho…»: busca en sus apuntes por tema y cita archivo y página.
-      createExpertosTool(baseExpertos, {
-        allowed: () => isOwnerDm(inboundFor(thread), vigilanteOwnerId),
-        // «pasa el contrato de mis documentos a derecho»: el texto guardado al llegar.
-        fromDocs: (ref) =>
-          expertoDesdeDocumentos(
-            docMemory.listIn(memoryScopesFor(scope()).read, 500),
-            ref,
-            join(paths.docs, 'mirror'),
-          ),
-      }),
-      // «Hazme una página con mis gastos (y que se rehaga cada mañana)»: tarjeta Páginas del panel.
-      createPaginaVivaTool({
-        store: paginasVivas,
-        allowed: () => isOwnerDm(inboundFor(thread), vigilanteOwnerId),
-      }),
-      // «Hazme una gráfica de mis gastos», «pásamelo en Excel / en PDF»: el archivo se
-      // genera en el PC (sin red) y va a esta conversación (al panel en un turno del panel).
-      createEntregableTool({
-        sendPhoto: (png) => {
-          creados.guardar(png, 'grafica.png');
-          return ctx
-            .sendPhoto(png, () =>
-              telegram
-                .sendPhotoBytes(chatNumberOf(thread.chatKey), png, inboundFor(thread).threadId)
-                .then(() => true),
-            )
-            .then(() => true)
-            .catch((err: unknown) => {
-              log.warn('entregable: no se pudo mandar la imagen', { err: String(err) });
-              return false;
-            });
-        },
-        sendDocument: (bytes, filename, caption) => {
-          creados.guardar(bytes, filename);
-          return ctx
-            .sendFile({ bytes, name: filename }, () =>
-              telegram
-                .sendDocumentBytes(
-                  chatNumberOf(thread.chatKey),
-                  bytes,
-                  filename,
-                  caption,
-                  inboundFor(thread).threadId,
-                )
-                .then(() => true),
-            )
-            .then(() => true)
-            .catch((err: unknown) => {
-              log.warn('entregable: no se pudo mandar el archivo', { err: String(err) });
-              return false;
-            });
-        },
-      }),
-      // «Avísame cuando falle el CI de nicogarrr/asistenta»: avisos de GitHub sin tocar el .env.
-      createGithubAvisosTool({
-        kv: { get: (k) => store.kvGet(k), set: (k, v) => store.kvSet(k, v) },
-        envRepos: () => githubAvisosConf?.repos ?? [],
-        allowed: () => isOwnerDm(inboundFor(thread), vigilanteOwnerId),
-        onChange: () => ensureGithubAvisos(),
-        everyMs: () => githubAvisosConf?.everyMs ?? githubAvisosEveryMs(),
-      }),
-      // «¿Cuánto he gastado este mes?»: los cobros que el Ojo ya apunta del correo; solo el dueño.
-      // Google Calendar (escribir), Contactos y Drive con su OAuth; solo el dueño.
-      createGoogleTool({
-        google: () => ({ vault: { get: vaultGet, set: vaultSet, delete: vaultDelete } }),
-        allowed: () => isOwnerDm(inboundFor(thread), vigilanteOwnerId),
-        // Si Google no lo apunta (sin conectar, permiso caducado…), el evento le llega en un
-        // «📲 .ics» para añadirlo en el iPhone. Solo un fichero a su chat; nada se apunta.
-        enviarIcs: (bytes, filename, caption) =>
-          ctx
-            .sendFile({ bytes, name: filename }, () =>
-              telegram
-                .sendDocumentBytes(
-                  chatNumberOf(thread.chatKey),
-                  bytes,
-                  filename,
-                  caption,
-                  inboundFor(thread).threadId,
-                )
-                .then(() => true),
-            )
-            .then(() => true)
-            .catch((err: unknown) => {
-              log.warn('google: .ics no enviado', { err: String(err) });
-              return false;
-            }),
-      }),
-      // Spotify por API (PA_SPOTIFY_CLIENT_ID): «pon X», pausa, siguiente… solo el dueño.
-      createSpotifyTool({
-        spotify: () => ({
-          env: process.env,
-          vault: { get: vaultGet, set: vaultSet, delete: vaultDelete },
-        }),
-        allowed: () => isOwnerDm(inboundFor(thread), vigilanteOwnerId),
-      }),
-      createAhorroTool({
-        db: memoryDb,
-        allowed: () => isOwnerDm(inboundFor(thread), vigilanteOwnerId),
-        scan: () => scanMail(memoryDb, ahorroFuenteCorreo),
-      }),
-      createGastosTool({
-        db: memoryDb,
-        allowed: () => isOwnerDm(inboundFor(thread), vigilanteOwnerId),
-        paginas: paginasVivas,
-      }),
-      // «¿Hay algo en la A-8?»: incidencias de la DGT en vivo, solo lectura.
-      // «Avísame si cortan la AS-II»: rutina que solo escribe si aparece algo nuevo.
-      createTraficoTool({
-        store,
-        scopeOf: scope,
-        sync: () => routineRunner.sync(),
-        delivery: {
-          set: (s, name, setting) => routineDelivery.set(s, name, setting),
-          commit: (s, name, hash) => routineDelivery.commit(s, name, hash),
-        },
-        vistos: {
-          get: (s, name) => traficoVistos.get(s, name),
-          set: (s, name, value) => traficoVistos.set(s, name, value),
-        },
-      }),
-      // «/viaje Oviedo Madrid 2026-12-20»: trenes Renfe + tráfico DGT + tiempo +
-      // festivo + choques de agenda, en una sola respuesta. Renfe solo se ofrece
-      // aquí dentro (docs/prepara-viaje.md): sin inicio de sesión ni compra.
-      createPreparaViajeTool({
-        env: process.env,
-        calendarSources: {
-          readLocal: () =>
-            isOwnerDm(inboundFor(thread), vigilanteOwnerId)
-              ? readLocalCalendar(join(paths.state, 'calendar', 'local.ics'))
-              : Promise.resolve(undefined),
-          getUrl: () => vaultGet('calendar:icsUrl'),
-          fetchText: (url) => fetchIcsText(url),
-          readGoogle: () =>
-            isOwnerDm(inboundFor(thread), vigilanteOwnerId)
-              ? googleCalendarReader()()
-              : Promise.resolve(undefined),
-        },
-      }),
-      // Home Assistant local, solo si el dueño puso PA_HA_URL (token en el vault).
-      ...(process.env.PA_HA_URL?.trim()
-        ? [
-            createCasaTool({
-              config: async () => {
-                const token = await vaultGet('homeassistant:token');
-                const url = process.env.PA_HA_URL?.trim() ?? '';
-                return token && url ? { url, token } : null;
-              },
-            }),
-          ]
-        : []),
-      createDatosEsTool(),
-      // Trenes: renfe-cli si está instalado (opcional); si no, datos_es. Ver THIRD_PARTY_NOTICES.md.
-      createRenfeCliTool({
-        store,
-        scopeOf: scope,
-        sync: () => routineRunner.sync(),
-        delivery: {
-          set: (s, name, setting) => routineDelivery.set(s, name, setting),
-          commit: (s, name, hash) => routineDelivery.commit(s, name, hash),
-        },
-      }),
-      createLuzTool({ store, scopeOf: scope, sync: () => routineRunner.sync() }),
-      createAccountsTool(),
-      createTasksTool({ board: new TaskBoard(join(paths.state, 'tareas.json')), scopeOf: scope }),
-      // «cuando llegue a casa recuérdame…»: salta con la ubicación en directo (src/llegada.ts).
-      createLlegadaTool(llegadaDeps(), () => thread.chatKey.split(':')[1] ?? ''),
-      // «añade leche», «ya he comprado el pan»: la lista de la compra de este chat (/compra con botones).
-      createCompraTool(
-        new CompraStore(join(paths.state, 'lista-compra.json'), thread.chatKey),
-        (url) =>
-          fetchPage(url, { format: 'html', maxChars: 3_000_000, timeoutMs: 30_000 }).then(
-            (p) => p.text,
-          ),
-      ),
-      // «el pedido de Mercadona los lunes»: el día del aviso semanal (pedir y pagar van con botones).
-      createMercadonaTool(join(paths.state, 'mercadona.json')),
-      // «prepárame la cesta y la pago yo»: el carrito o el pago a Telegram con un botón que
-      // lo abre en Safari (Apple Pay en el iPhone). Nunca paga (src/tools/pago-iphone.ts).
-      createPagoIphoneTool(
-        { send: (chatId, text, buttons) => sendToChat(chatId, text, buttons) },
-        () => thread.chatKey.split(':')[1] ?? '',
-      ),
-      createMailRulesTool({ account: () => loadMailAccount() }),
-      createGoalTool({
-        goals: goalStore,
-        scopeOf: scope,
-        store,
-        sync: () => routineRunner.sync(),
-        workstreams,
-        humanRepliedAfter: (scopeKey, sinceIso) =>
-          sessions.hasHumanTurnSince(scopeKey, Date.parse(sinceIso)),
-        ownerSurface: () => esHiloDueno(thread),
-        ownerId: () => vigilanteOwnerId,
-      }),
-      // Compromisos rastreados (reservas/entregas/planes con fecha) en la misma
-      // base que las metas; avisos fuera solo tras PA_COMPROMISOS_AVISOS y árbitro.
-      createCompromisosTool({
-        db: goalsDb,
-        scopeOf: scope,
-        programados: (scopeKey) => [
-          ...store
-            .listRoutines(scopeKey)
-            .filter((r) => r.schedule)
-            .map((r) => ({
-              tipo: (r.name.startsWith('objetivo:') ? 'objetivo' : 'rutina') as
-                | 'objetivo'
-                | 'rutina',
-              nombre: r.name,
-              cuando: r.schedule ?? '',
-              activo: r.enabled,
-              proximaAt: null,
-              ultimaAt: r.lastRunAt,
-            })),
-          ...store.listTriggers(scopeKey).map((t) => ({
-            tipo: 'disparador' as const,
-            nombre: t.routine,
-            cuando: `${t.event}: ${t.match}`,
-            activo: t.enabled,
-            proximaAt: null,
-            ultimaAt: t.lastFiredAt,
-          })),
-        ],
-      }),
-      createGestionTool({ gestor: gestorStore, scopeOf: scope, playbooks, routines: store }),
-      // Adopt a third-party service and serve it back privately (tailnet only):
-      // proponer is free, instalar is always-ask in the Gate.
-      createServiceTool({ services: adoptedServices, servicesDir: join(paths.state, 'services') }),
-      createSkillsTool({
-        store: skills,
-        onUse: (id) => skillUsage.record(id),
-        semantic: semanticRecall,
-        repeats: skillRepeats,
-        // Auto-chequeo con lo que hay de verdad (correo, calendario, herramientas).
-        checkEnv: () =>
-          detectSkillEnv({
-            vault: (key) => vaultGet(key),
-            hasLocalCalendar: () => existsSync(join(paths.state, 'calendar', 'local.ics')),
-            toolNames: async () => [
-              ...toolsForMode(all, desktop).map((t) => t.name),
-              ...(await loadInstalledFactoryTools()).map((t) => t.name),
-            ],
-          }),
-      }),
-      // The tool factory: build -> subprocess test -> install with approval.
-      // Installed tools are loaded right after agent creation (below), and an
-      // install mid-chat lands on the next message via this onChange.
-      createFactoryTool({
-        onChange: () => {
-          const sync = factorySyncs.get(thread.key);
-          if (sync) void sync();
-        },
-      }),
-      // Window and UI Automation inspection. Read-only, so it is not under the
-      // machine mutex: two conversations may both look at the window list at once.
-      createWindowsTool(),
-      // Reading the screen as text: the vision model cannot always read what it sees,
-      // and a control name it cannot read is a control it cannot click.
-      createOcrTool({
-        screenshotToFile: async () => {
-          const shot = await screen.screenshot();
-          const file = join(paths.voice, `ocr-${Date.now()}.jpg`);
-          writeFileSync(file, shot.image);
-          return file;
-        },
-        // Cached once per process: asking Windows whether it has an OCR engine costs a
-        // PowerShell round trip, and the answer does not change while we run.
-        ocrAvailable: async () => ocrAvailability,
-      }),
-      // What is in the calendar. Free, read-only and stale by design; see the tool.
-      createCalendarTool({
-        readLocal: () =>
-          isOwnerDm(inboundFor(thread), vigilanteOwnerId)
-            ? readLocalCalendar(join(paths.state, 'calendar', 'local.ics'))
-            : Promise.resolve(undefined),
-        getUrl: () => vaultGet('calendar:icsUrl'),
-        fetchText: (url) => fetchIcsText(url),
-        // Tu Google Calendar, como el local: solo en el chat privado del dueño.
-        readGoogle: () =>
-          isOwnerDm(inboundFor(thread), vigilanteOwnerId)
-            ? googleCalendarReader()()
-            : Promise.resolve(undefined),
-      }),
-      // «correo»: el buzón de Gmail, solo lectura y solo en el chat privado del dueño.
-      createMailTool({
-        allowed: () => isOwnerDm(inboundFor(thread), vigilanteOwnerId),
-        account: () => loadReadMailAccount(),
-        search: (account, query, limit) => searchInbox(account, query, limit),
-        read: (account, ref) => readReplyThread(account, ref),
-        // Enviar: la Gate enseña el borrador exacto y pregunta cada vez.
-        sendAccount: () => loadSendMailAccount(),
-        send: (account, req) => sendMail(account, req),
-      }),
-      // The machine itself: volume, mute, lock, and how it is doing.
-      createSystemTool(),
-      // "Descarga este vídeo / pásame este PDF" with a link: yt-dlp for video sites, a
-      // direct fetch for PDFs, sent back to the chat as MP4 or document.
-      // Free and public-domain books (Gutenberg, Internet Archive): search, download as
-      // EPUB, send to this chat and/or to the user's Kindle by email (approval each time).
-      createBookTool({
-        // Biblioteca Secreta por la cuenta de Telegram del usuario (userbot de
-        // `pa books setup`): fallback cuando las fuentes de dominio publico no
-        // tienen el libro. Perezoso: sin setup, la tool lo dice y sigue.
-        secret: new SecretLibrary(),
-        sendDocument: (bytes, filename, caption) =>
-          ctx.sendFile({ bytes, name: filename }, () =>
-            telegram
-              .sendDocumentBytes(
-                chatNumberOf(thread.chatKey),
-                bytes,
-                filename,
-                caption,
-                inboundFor(thread).threadId,
-              )
-              .then(() => true),
-          ),
-        saveKindleAddress: (address) => vaultSet(KINDLE_VAULT_KEY, address),
-        kindle: {
-          getAddress: async () => (await vaultGet(KINDLE_VAULT_KEY)) ?? null,
-          loadAccount: loadMailAccount,
-          send: sendMail,
-          // Como las compras: marca «esperando aprobación» y la señal del turno retira
-          // la pregunta con /stop o el turno cortado (solo deniega antes).
-          requireApproval: (_action, summary, signal) =>
-            askOncePerTurn(thread, `¿${summary}?`, signal),
-        },
-      }),
-      createDownloadTool({
-        onResult: (r) =>
-          actions.record({
-            actor: 'asistenta',
-            action: 'descarga',
-            target: r.host,
-            result: r.ok ? 'ok' : 'error',
-            detail: r.ok ? r.kind : r.reason,
-          }),
-        sendVideo: (bytes, seconds, label) =>
-          ctx.sendFile({ bytes, name: `${label || 'video'}.mp4` }, () =>
-            telegram
-              .sendVideo(
-                chatNumberOf(thread.chatKey),
-                bytes,
-                seconds,
-                label,
-                inboundFor(thread).threadId,
-              )
-              .then(() => true),
-          ),
-        sendDocument: (bytes, filename, caption) =>
-          ctx.sendFile({ bytes, name: filename }, () =>
-            telegram
-              .sendDocumentBytes(
-                chatNumberOf(thread.chatKey),
-                bytes,
-                filename,
-                caption,
-                inboundFor(thread).threadId,
-              )
-              .then(() => true),
-          ),
-        progress: (what) => telegram.action(inboundFor(thread).chatId, what),
-        options: {
-          cookiesFromBrowser: config.downloadCookiesBrowser,
-          curlImpersonatePath: config.curlImpersonatePath,
-        },
-      }),
-      // Audio, camera and microphone in ordinary language. Everything here is also a
-      // slash command; the tool exists for "suéltame ese audio" and "grábame con mi
-      // voz", which are requests about an attachment rather than commands.
-      createOpenGymTool(gymDeps),
-      createMediaTool({
-        chatKey: thread.key,
-        recall,
-        downloadAudio: (fileId, limitBytes) => telegram.downloadFile(fileId, limitBytes),
-        chatId: chatIdOf(thread.chatKey),
-        maxEdge: config.screenshotMaxEdge,
-        // Telegram's photo sender wants both dimensions together, and a caller that
-        // knows neither has nothing useful to say about the size anyway.
-        sendPhoto: (bytes, opts) =>
-          ctx
-            .sendPhoto(bytes, () => {
-              const chatId = chatNumberOf(thread.chatKey);
-              const threadId = inboundFor(thread).threadId;
-              return opts?.width !== undefined && opts.height !== undefined
-                ? telegram.sendPhotoBytes(chatId, bytes, threadId, {
-                    width: opts.width,
-                    height: opts.height,
-                  })
-                : telegram.sendPhotoBytes(chatId, bytes, threadId);
-            })
-            .then((sent) => (sent === true ? 'panel' : sent)),
-        sendVideo: (bytes, seconds, label) =>
-          ctx.sendFile({ bytes, name: `${label || 'video'}.mp4` }, () =>
-            telegram
-              .sendVideo(
-                chatNumberOf(thread.chatKey),
-                bytes,
-                seconds,
-                label,
-                inboundFor(thread).threadId,
-              )
-              .then(() => true),
-          ),
-        sendVoice: (bytes, seconds) =>
-          ctx.sendFile({ bytes, name: 'nota-de-voz.ogg' }, () =>
-            telegram
-              .sendVoiceBytes(
-                chatNumberOf(thread.chatKey),
-                bytes,
-                inboundFor(thread).threadId,
-                seconds,
-              )
-              .then(() => true),
-          ),
-        progress: (what) => telegram.action(inboundFor(thread).chatId, what),
-        live: {
-          start: (source, intervalSeconds) =>
-            startLiveViewFromThread(thread, source, intervalSeconds * 1000),
-          stop: () => stopLiveViewFromThread(thread),
-        },
-        withMicrophone,
-        // The speakers are the microphone's other half. Quieten the listener before
-        // the sound comes out or the agent answers its own playback.
-        // «Reprodúcelo en la tele»: en caliente con el flag audio:tele (kv), como el
-        // altavoz; apagado por defecto hasta el primer «/altavoz tele» (docs/audio-altavoz.md).
-        // Un mensaje de Telegram viejo tampoco manda audio a la tele (src/tv/stale-order.ts).
-        castToTv: staleGuardedCaster(
-          (file) =>
-            audioTeleOn(store.kvGet(AUDIO_TELE_KV_KEY))
-              ? tvCasterFromVault(vaultGet, tvRequest, { saveClientKey: saveTvClientKey })(file)
-              : Promise.resolve({
-                  ok: false as const,
-                  message:
-                    'La tele no está activada para audio: actívala con «/altavoz tele» (queda guardado, sin tocar el .env).',
-                }),
-          () => staleTvOrderNotice(inboundFor(thread).sentAt, inboundFor(thread).receivedAt),
-          (file) => rmSync(file, { force: true }),
-        ),
-        // Si la tele aceptó pero nunca bajó el fichero: aviso del firewall al chat.
-        notifyChat: (text) => {
-          void say(inboundFor(thread), text);
-        },
-        // /stop en este chat para también lo que «reprodúcelo en la tele» mandó (<2 min).
-        onTeleCast: (stop, close) => altavozPlayer.noteTele(thread.chatKey, stop, close),
-        beforePlayback: () => currentWake()?.suppress(PLAYBACK_SUPPRESS_MS),
-        afterPlayback: () => currentWake()?.suppress(WAKE_TAIL_MS),
-      }),
-    ] as AgentTool[];
-
-    // La tele LG se mira y se controla por SSAP (src/tv). Las acciones de solo
-    // lectura NO entran en el mutex: mirar la tele no mueve la maquina y puede ir
-    // en paralelo con una captura del escritorio. El estado de la ultima mirada
-    // se guarda en la tabla kv de la Store, para que el agente sepa que habia en
-    // pantalla sin volver a despertar la tele.
-    // Un mensaje de Telegram viejo (Asistenta apagada) no mueve la tele: src/tv/stale-order.ts.
-    all.push(
-      ...tvPlugin.tools({
-        store,
-        staleOrder: () =>
-          staleTvOrderNotice(inboundFor(thread).sentAt, inboundFor(thread).receivedAt),
-      }),
-    );
-    // El iPhone (esp32-iphone-agent): pantalla por AirPlay y toques por ESP32.
-    all.push(...iphonePlugin.tools({}));
-    // iPhone por WebDriverAgent (experimental, PA_IPHONE_WDA=1): solo el dueño; cada toque pregunta.
-    if (wdaActivo() && isOwnerDm(inboundFor(thread), vigilanteOwnerId)) {
-      all.push(createIphonePantallaTool(() => iphoneWda()));
-    }
-    // Órdenes al iPhone por correo: solo en el chat privado del dueño, y cada una pregunta.
-    if (isOwnerDm(inboundFor(thread), vigilanteOwnerId)) {
-      all.push(
-        createIphoneOrdenTool({
-          store: iphoneOrdenes,
-          correos: iphoneCorreos,
-          enviar: async (to, subject, text) => {
-            const account = await loadMailAccount();
-            if (!account) return { ok: false, error: 'no hay cuenta de correo' };
-            return sendMail(account, { to: [to], subject, text });
-          },
-          avisar: (t) => avisarDueno(t),
-        }),
-      );
-    }
-    // OCR local opcional (PP-OCRv5 / GLM-OCR): sin PA_OCR_LOCAL=1 no aporta nada.
-    all.push(...ocrLocalPlugin.tools({}));
-    if (mcpTools.length)
-      all.push(
-        ...guardEmpleoTools(
-          guardReaTools(mcpTools, () => isOwnerDm(inboundFor(thread), vigilanteOwnerId)),
-        ),
-      );
-
-    // Only the tools that move the machine take the mutex. Wrapping read-only tools
-    // would throw away the parallelism that makes multiple conversations worth having.
-    const raw = toolsForMode(all, desktop);
-    threadFinal = raw.map((tool): AgentTool => {
-      if (!MACHINE_TOOLS.has(tool.name)) return tool;
-      const inner = tool.execute.bind(tool);
-      return {
-        ...tool,
-        execute: (id, params, signal, onUpdate) =>
-          // El signal de pi viaja al mutex: /stop cancela también la cola.
-          machine.run(() => inner(id, params, signal, onUpdate), signal),
-      };
-    });
-    return threadFinal;
-  };
+  const threadTools = createThreadTools({
+    config,
+    desktop,
+    store,
+    memory,
+    docMemory,
+    memoryDb,
+    goalsDb,
+    sessions,
+    workstreams,
+    decisionLedger,
+    entityGraph,
+    snapshot,
+    temasStore,
+    temasDeNico,
+    noticiasDeTemas,
+    skills,
+    skillUsage,
+    skillRepeats,
+    playbooks,
+    adoptedServices,
+    actions,
+    telegram,
+    gymDeps,
+    screen,
+    machine,
+    ocrAvailability,
+    baseExpertos,
+    recall,
+    altavozPlayer,
+    currentWake,
+    withMicrophone,
+    browserFor,
+    mcpTools,
+    iphoneWda,
+    iphoneOrdenes,
+    iphoneCorreos,
+    avisarDueno,
+    semanticRecall,
+    recallTelemetry,
+    pageWatches,
+    paginasVivas,
+    creados,
+    githubAvisosConf,
+    ensureGithubAvisos: () => ensureGithubAvisos(),
+    threadInbound,
+    threadOutputs,
+    startBackgroundDelegate,
+    inboundFor,
+    esHiloDueno,
+    factorySyncs,
+    resumenProgress,
+    conexiones,
+    ahorroFuenteCorreo,
+    pressUpdateButton,
+    saveTvClientKey,
+    playbackSuppressMs: PLAYBACK_SUPPRESS_MS,
+    wakeTailMs: WAKE_TAIL_MS,
+    get vigilanteOwnerId() {
+      return vigilanteOwnerId;
+    },
+    get askOncePerTurn() {
+      return askOncePerTurn;
+    },
+    get askCheckout() {
+      return askCheckout;
+    },
+    get say() {
+      return say;
+    },
+    get goalStore() {
+      return goalStore;
+    },
+    get gestorStore() {
+      return gestorStore;
+    },
+    get routineRunner() {
+      return routineRunner;
+    },
+    get routineDelivery() {
+      return routineDelivery;
+    },
+    get traficoVistos() {
+      return traficoVistos;
+    },
+    get latidos() {
+      return latidos;
+    },
+    get llegadaDeps() {
+      return llegadaDeps;
+    },
+    get sendToChat() {
+      return sendToChat;
+    },
+    get personalAgenda() {
+      return personalAgenda;
+    },
+    get startLiveViewFromThread() {
+      return startLiveViewFromThread;
+    },
+    get stopLiveViewFromThread() {
+      return stopLiveViewFromThread;
+    },
+  });
 
   /**
    * One gate per conversation, because approval scope is per conversation: allowing
@@ -5450,449 +4592,32 @@ async function serveCommand(control?: ControlStartup): Promise<number> {
 
   lateVigilante.set(vigilante);
 
-  const mailReplyCards = new Map<string, string>();
-  // Explicit authenticated owner command, intentionally not exposed as an agent tool.
-  const cmdCorreo = async (inbound: Inbound, args: string): Promise<void> => {
-    if (
-      String(inbound.userId) !== String(vigilanteOwnerId) ||
-      inbound.chatId !== String(vigilanteOwnerId)
-    ) {
-      await say(inbound, 'Correo solo disponible en el DM del dueño.', { quote: true });
-      return;
-    }
-    const vigilar = vigilarOrden(args);
-    if (vigilar) {
-      if (vigilar !== 'estado') setVigilarLigero(mailKv, vigilar === 'on');
-      const m = motivosIdle();
-      if (necesitaIdle(m)) mailIdle.start();
-      else await mailIdle.pause();
-      const cuenta = await loadReadMailAccount()
-        .then((a) => a !== null)
-        .catch(() => false);
-      await say(
-        inbound,
-        textoVigilar({
-          orden: vigilar,
-          on: m.ligero,
-          cuenta,
-          otros: { ...m, ligero: false },
-        }),
-        { quote: true },
-      );
-      return;
-    }
-    if (args.trim() === 'estado') {
-      try {
-        await say(inbound, (await mailStatus()).lines.join('\n'), { quote: true });
-      } catch {
-        await say(inbound, 'No se pudo leer el estado del correo.', { quote: true });
-      }
-      return;
-    }
-    if (args.trim() === 'lista') {
-      try {
-        const account = await loadReadMailAccount();
-        if (!account) {
-          await say(
-            inbound,
-            'No tienes configurada la lectura del correo. «/correo estado» te dice qué falta.',
-            { quote: true },
-          );
-          return;
-        }
-        const rows = await listReplyInbox(account);
-        for (const row of rows) {
-          const clean = (text: string) => sliceSafe(text.replace(/\s+/g, ' '), 180);
-          const card = await say(
-            inbound,
-            `${row.ref}\nDe (no verificado): ${clean(row.from)}\nAsunto: ${clean(row.subject)}\nResponde a ESTE mensaje con "responde a ese" y, en nueva línea, tu texto exacto.`,
-            { quote: true },
-          );
-          if (card) mailReplyCards.set(card, row.ref);
-          while (mailReplyCards.size > 100) {
-            const key = mailReplyCards.keys().next().value;
-            if (key) mailReplyCards.delete(key);
-          }
-        }
-        if (!rows.length) await say(inbound, 'INBOX no devuelve correos.', { quote: true });
-      } catch (err) {
-        log.warn('mail list failed', redact({ err }));
-        await say(inbound, 'No se pudo leer la lista de correo.', { quote: true });
-      }
-      return;
-    }
-    const chosen = resolveReplyCard(args, inbound.replyToMessageId, mailReplyCards);
-    const input = chosen ? `responder ${chosen}\n${args.slice(args.indexOf('\n') + 1)}` : args;
-    const match = /^responder\s+([1-9]\d*:[1-9]\d*)\s*\n([\s\S]+)$/.exec(input);
-    if (!match) {
-      await say(
-        inbound,
-        'Para contestar un correo, responde a su aviso y escribe lo que quieres decir. Si quieres ver cómo va el correo o los últimos que han llegado, dímelo. «/correo vigilar on» te avisa de invitaciones y recordatorios por tema sin gastar modelo.',
-        { quote: true },
-      );
-      return;
-    }
-    try {
-      const result = await replyOnOwnerRequest(match[1] ?? '', match[2] ?? '', {
-        readAccount: loadReadMailAccount,
-        sendAccount: loadSendMailAccount,
-        review: async (preview) =>
-          (await telegram.offerApproval(randomUUID(), inbound.chatId, preview)).approved,
-      });
-      await say(
-        inbound,
-        result.ok
-          ? 'Correo enviado (aceptado por SMTP, no confirma entrega).'
-          : (result.error ?? 'No enviado.'),
-        { quote: true },
-      );
-    } catch {
-      await say(
-        inbound,
-        'No se pudo preparar o enviar el correo. No se reintenta automáticamente; revisa Enviados antes de repetir si hubo un fallo de red.',
-        { quote: true },
-      );
-    }
-  };
-
-  /** `/ojo [on|off]`: interruptor general del ojo de águila y su estado. */
-  let ocrBusy = false;
-  const ocrEspera = createOcrEspera();
-  /** «hazlo buscable» con el archivo, o el archivo que llega tras «/ocr» sin archivo. */
-  const ocrByWords = (inbound: Inbound): OcrMode | null => {
-    if (!isOwnerDm(inbound, vigilanteOwnerId)) return null;
-    const mode = ocrWordsMode(inbound, ocrEspera.isArmed(inbound.chatId));
-    if (inbound.documentFileId || inbound.photoFileId) ocrEspera.clear(inbound.chatId);
-    return mode;
-  };
-  const cmdOcr = async (inbound: Inbound, args: string): Promise<void> => {
-    const mode = parseOcrMode(args);
-    if (!mode) {
-      await say(inbound, 'Mándame el PDF o la foto y te saco el texto.', { quote: true });
-      return;
-    }
-    if (!isOwnerDm(inbound, vigilanteOwnerId)) {
-      await say(inbound, 'Este comando solo funciona en el chat privado del dueño.', {
-        quote: true,
-      });
-      return;
-    }
-    // Un álbum (varias fotos o documentos de una vez) se lee entero, no solo el primero.
-    const files = ocrFiles(inbound);
-    if (!files.length) {
-      ocrEspera.arm(inbound.chatId);
-      await say(inbound, OCR_SIN_ARCHIVO, { quote: true });
-      return;
-    }
-    ocrEspera.clear(inbound.chatId);
-    if (ocrBusy) {
-      await say(
-        inbound,
-        'Estoy con otro documento. Este no lo he procesado: mándalo de nuevo cuando termine.',
-        { quote: true },
-      );
-      return;
-    }
-    ocrBusy = true;
-    try {
-      await ocrEachFile(files, {
-        download: (id) => telegram.downloadFile(id),
-        run: (bytes, name) =>
-          runOcrJob(
-            bytes,
-            { name, progressDir: join(paths.state, 'ocr-progreso') },
-            mode,
-            windowsDeps,
-          ),
-        sendFile: (f) =>
-          telegram.sendDocumentBytes(
-            Number(inbound.chatId),
-            f.bytes,
-            f.filename,
-            '',
-            inbound.threadId,
-          ),
-        say: (text) => say(inbound, text, { quote: true }),
-      });
-    } catch (err) {
-      log.warn('ocr command failed', { err: String(err).slice(0, 200) });
-      await say(inbound, 'No he podido terminar el OCR. Tu original no se ha tocado.', {
-        quote: true,
-      }).catch(() => {});
-    } finally {
-      ocrBusy = false;
-    }
-  };
-
-  /** La respuesta «precio | iPhone 16, Pixel 9» completa la investigación amplia. */
-  const askWideArgs = (inbound: Inbound): void =>
-    preguntas.ask(chatKey(inbound), 'investiga', {
-      prefix: 'amplio ',
-      accepts: (t) => t.includes('|'),
-    });
-  /** «enciéndelo» tras «apagado (es lo normal)» enciende esa parte del ojo. */
-  const askOjoOn = (inbound: Inbound, what: 'descargas' | 'pantalla'): void =>
-    preguntas.ask(chatKey(inbound), 'ojo', {
-      answer: (t) => (ojoOnAnswer(t) ? `${what} on` : null),
-    });
-  /** «apágalo» tras «encendido… Si quieres que lo apague» apaga esa parte del ojo. */
-  const askOjoOff = (inbound: Inbound, what: 'descargas' | 'pantalla'): void =>
-    preguntas.ask(chatKey(inbound), 'ojo', {
-      answer: (t) => (ojoOffAnswer(t) ? `${what} off` : null),
-    });
-  /** Descargas encendido sin carpeta: «D:\\Descargas» (o «apágalo») tras la pregunta. */
-  const askDownloadsDir = (inbound: Inbound): void =>
-    preguntas.ask(chatKey(inbound), 'ojo', {
-      answer: (t) => (ojoOffAnswer(t) ? 'descargas off' : downloadsDirAnswer(t)),
-    });
-  /** Guarda la carpeta de Descargas que dice el dueño (solo si existe) y vuelve a vigilar. */
-  const setDownloadsDirByWords = async (inbound: Inbound, raw: string): Promise<void> => {
-    if (!isOwnerDm(inbound, vigilanteOwnerId)) {
-      await say(inbound, 'Este comando solo funciona en el chat privado del dueño.', {
-        quote: true,
-      });
-      return;
-    }
-    const dir = resolveDownloadsDir({ override: raw });
-    if (!dir) {
-      askDownloadsDir(inbound);
-      await say(inbound, downloadsDirMissingText(raw), { quote: true });
-      return;
-    }
-    await vaultSet('ojo:downloadsDir', dir);
-    const st = getDownloadsEnabled(memoryDb) ? await downloadsCtl.apply() : null;
-    await say(inbound, downloadsDirSavedText(dir, st), { quote: true });
-  };
-  /**
-   * `/link <código>`: prueba firmada de que este chat privado es el del dueño para las
-   * alertas salientes de GerarAI. El mensaje con el código se borra tras usarlo.
-   */
-  const cmdLink = async (inbound: Inbound, args: string): Promise<void> => {
-    const res = await handleLinkCommand({
-      args,
-      chatId: inbound.chatId,
-      userId: inbound.userId,
-      isGroup: inbound.isGroup,
-      isOwnerDm: isOwnerDm(inbound, vigilanteOwnerId),
-      secret: await vaultGet('gerarai:link-secret'),
-      baseUrl: await vaultGet('gerarai:url'),
-      fetch: (url, init) => fetch(url, init),
-    });
-    await say(inbound, res.reply, { quote: false });
-    if (res.deleteOriginal) {
-      await telegram.deleteMessage(inbound.chatId, inbound.messageId).catch(() => {});
-    }
-  };
-  const cmdOjo = async (inbound: Inbound, args: string): Promise<void> => {
-    const arg = args.trim().toLowerCase();
-    const dirM = /^descargas\s+carpeta\s+(.+)$/i.exec(args.trim());
-    if (dirM?.[1]) {
-      await setDownloadsDirByWords(inbound, dirM[1]);
-      return;
-    }
-    const dm = /^descargas(?:\s+(on|off|estado))?$/.exec(arg);
-    if (dm) {
-      if (!isOwnerDm(inbound, vigilanteOwnerId)) {
-        await say(inbound, 'Este comando solo funciona en el chat privado del dueño.', {
-          quote: true,
-        });
-        return;
-      }
-      const want = dm[1];
-      if (want === 'on' || want === 'off') setDownloadsEnabled(memoryDb, want === 'on');
-      const st = await downloadsCtl.apply();
-      const on = getDownloadsEnabled(memoryDb);
-      if (!on) askOjoOn(inbound, 'descargas');
-      if (on) askOjoOff(inbound, 'descargas');
-      await say(
-        inbound,
-        on
-          ? st.running
-            ? `Descargas: encendido. Te aviso de los archivos nuevos que lleguen a tu carpeta de Descargas (solo el nombre y el tipo, no los abro) en el siguiente barrido; en horas de silencio esperan. ${OJO_OFF_HINT}`
-            : `Descargas: encendido, pero ${st.reason ?? 'no he podido empezar a vigilar'}. ${DOWNLOADS_DIR_ASK}`
-          : DOWNLOADS_OFF_TEXT,
-        { quote: true },
-      );
-      if (on && !st.running) askDownloadsDir(inbound);
-      return;
-    }
-    const pm = /^pantalla(?:\s+(on|off|estado))?$/.exec(arg);
-    if (pm) {
-      if (!isOwnerDm(inbound, vigilanteOwnerId)) {
-        await say(inbound, 'Este comando solo funciona en el chat privado del dueño.', {
-          quote: true,
-        });
-        return;
-      }
-      const want = pm[1];
-      if (want === 'on' || want === 'off') setScreenEnabled(memoryDb, want === 'on');
-      if (!getScreenEnabled(memoryDb)) askOjoOn(inbound, 'pantalla');
-      if (getScreenEnabled(memoryDb)) askOjoOff(inbound, 'pantalla');
-      await say(
-        inbound,
-        getScreenEnabled(memoryDb)
-          ? `Pantalla: encendido. En cada barrido (cada 30 min, fuera de las horas de silencio) miro la pantalla un instante con el OCR de Windows y te aviso de plazos, pagos o importes que vea. No guardo la captura ni el texto bruto (solo aviso con lo que vi, ocultando IBAN, emails, números largos y claves; nombres propios no los reconoce, pueden salir); no miro si hay abierto un banco, un gestor de contraseñas, una ventana privada o algo de salud. Es una lectura que puede fallar. ${screenStatusText(lastScreenScan)} ${OJO_OFF_HINT}`
-          : SCREEN_OFF_TEXT,
-        { quote: true },
-      );
-      return;
-    }
-    if (arg === 'on' || arg === 'off') {
-      setOjoEnabled(memoryDb, arg === 'on');
-    } else if (arg && arg !== 'estado') {
-      await say(inbound, 'No te he pillado. ¿Lo enciendo, lo apago o te digo cómo está?', {
-        quote: true,
-      });
-      return;
-    }
-    const quiet = ownerQuiet();
-    const ownerView = isOwnerDm(inbound, vigilanteOwnerId);
-    const dst = ownerView && getDownloadsEnabled(memoryDb) ? await downloadsCtl.apply() : null;
-    const screenLine = !ownerView
-      ? null
-      : getScreenEnabled(memoryDb)
-        ? `Pantalla: encendido. ${screenStatusText(lastScreenScan)}`
-        : 'Pantalla: apagado (es lo normal).';
-    const downloadsLine = !ownerView
-      ? null
-      : !dst
-        ? 'Descargas: apagado (es lo normal).'
-        : dst.running
-          ? 'Descargas: encendido y vigilando tu carpeta de Descargas.'
-          : `Descargas: encendido pero SIN vigilar (${dst.reason ?? 'error'}).`;
-    await say(
-      inbound,
-      [
-        `Ojo de águila: ${getOjoEnabled(memoryDb) ? 'encendido' : 'apagado'}.`,
-        downloadsLine,
-        screenLine,
-        'Cada 30 min miro calendario, correo y pendientes y te aviso de plazos, pagos, viajes y citas nuevos. Plazos, pagos y citas con hora llevan además un recordatorio a 24 h y otro a 2 h; los que no tienen hora, uno solo el día antes a las 9:00; los viajes, solo el aviso inicial. Lo que caduca o se renueva avisa a 30, 7 y 1 día (a las 9:00). También te aviso de citas con hora que se pisan y de cargos raros en el correo (más de 1,5 veces lo habitual o un remitente nuevo; es una lectura del correo, puede fallar). Las descargas nuevas y la lectura de pantalla solo si lo pides: /ojo descargas on, /ojo pantalla on.',
-        `Cada aviso lleva su número entre corchetes: si alguno no te interesa, dime «descarta el» y su número (por ejemplo «descarta el 3») y no te lo vuelvo a recordar; tras dos parecidos te propongo dejar de avisarte de esa clase. Silencio de ${quiet.startHour}:00 a ${quiet.endHour}:00; solo rompo el silencio por un pago o plazo con hora a menos de 2 h (las citas, viajes y conflictos esperan a que acabe).`,
-      ]
-        .filter((l): l is string => l !== null)
-        .join('\n'),
-      { quote: true },
-    );
-  };
-
-  /** `/ignora <n>`: descarta el aviso [#n]; a los 2 descartes parecidos propone una regla. */
-  const cmdIgnora = async (inbound: Inbound, args: string): Promise<void> => {
-    if (!isOwnerDm(inbound, vigilanteOwnerId)) {
-      await say(inbound, 'Este comando solo funciona en el chat privado del dueño.', {
-        quote: true,
-      });
-      return;
-    }
-    const m = /^#?(\d{1,9})$/.exec(args.trim());
-    if (!m) {
-      await say(inbound, '¿Qué aviso descarto? Dime el número que sale entre corchetes.', {
-        quote: true,
-      });
-      return;
-    }
-    const res = dismissNotice(memoryDb, Number(m[1]), Date.now());
-    if (!res.ok) {
-      await say(inbound, res.error, { quote: true });
-      return;
-    }
-    if (res.already) {
-      await say(inbound, `El aviso #${m[1]} ya estaba descartado.`, { quote: true });
-      return;
-    }
-    const lines = [
-      `Descartado «${sliceSafe(res.title, 80)}»: no te lo vuelvo a recordar. Excepción: un pago o plazo con hora a menos de 2 h te lo aviso una vez más.`,
-    ];
-    if (res.noClass) {
-      lines.push('Su título no da un patrón fiable, así que no cuenta para proponer reglas.');
-    }
-    if (res.proposal) {
-      const r = res.proposal;
-      lines.push(
-        '',
-        `Has descartado ya 2 avisos parecidos (${r.kind} · ${r.src} · «${r.pattern}»). ¿Dejo de avisarte de esa clase? Dime «sí».`,
-      );
-      preguntas.ask(chatKey(inbound), 'ignorados', {
-        answer: (t) => (SI_RESPUESTA.test(t) ? `activar ${r.id}` : null),
-      });
-    }
-    const stepped = recordDismissal(memoryDb, Date.now());
-    if (stepped) {
-      lines.push(
-        '',
-        `Has descartado 3 avisos en dos días, así que bajo el ritmo a «${stepped}». ${paceText(stepped)}`,
-      );
-      if (!res.proposal) preguntas.ask(chatKey(inbound), 'avisos', { answer: paceAnswer });
-    }
-    await say(inbound, lines.join('\n'), { quote: true });
-  };
-
-  /** `/avisos [menos|minimo|normal]`: ritmo de avisos; solo puede ser más estricto que el límite base. */
-  const cmdAvisos = async (inbound: Inbound, args: string): Promise<void> => {
-    if (!isOwnerDm(inbound, vigilanteOwnerId)) {
-      await say(inbound, 'Este comando solo funciona en el chat privado del dueño.', {
-        quote: true,
-      });
-      return;
-    }
-    const want = parsePace(args);
-    // La respuesta en palabras («menos avisos», «normal») cambia el ritmo como /avisos.
-    preguntas.ask(chatKey(inbound), 'avisos', { answer: paceAnswer });
-    if (want === null) {
-      await say(
-        inbound,
-        'No te he pillado. ¿Quieres menos avisos, solo los importantes o volver a lo normal?',
-        {
-          quote: true,
-        },
-      );
-      return;
-    }
-    if (want !== 'estado') setPace(memoryDb, want);
-    await say(inbound, paceText(getPace(memoryDb)), { quote: true });
-  };
-
-  /** `/ignorados [activar|borrar <id>]`: ver y gestionar las reglas de ignorar. */
-  const cmdIgnorados = async (inbound: Inbound, args: string): Promise<void> => {
-    if (!isOwnerDm(inbound, vigilanteOwnerId)) {
-      await say(inbound, 'Este comando solo funciona en el chat privado del dueño.', {
-        quote: true,
-      });
-      return;
-    }
-    const m = /^(activar|borrar)\s+R?(\d{1,9})$/i.exec(args.trim());
-    if (args.trim() && !m) {
-      await say(
-        inbound,
-        'No te he pillado. ¿Quieres ver las reglas, borrar una o volver a activarla? Dime cuál por su número.',
-        {
-          quote: true,
-        },
-      );
-      return;
-    }
-    if (m) {
-      const id = Number(m[2]);
-      const out =
-        (m[1] ?? '').toLowerCase() === 'activar'
-          ? activateRule(memoryDb, id)
-          : deleteRule(memoryDb, id);
-      if (!out.ok) {
-        await say(inbound, out.error ?? 'No se ha podido.', { quote: true });
-        return;
-      }
-    }
-    const rules = listRules(memoryDb);
-    if (rules.length) preguntas.ask(chatKey(inbound), 'ignorados', { answer: rulesAnswer });
-    await say(inbound, formatRules(rules), { quote: true });
-  };
-
-  /** «descarta el 3» en el chat privado del dueño: lo mismo que /ignora 3. */
-  const ignoraByWords = async (inbound: Inbound): Promise<boolean> => {
-    const n = isOwnerDm(inbound, vigilanteOwnerId) ? ignoraAnswer(inbound.text) : null;
-    if (n === null) return false;
-    await cmdIgnora(inbound, String(n));
-    return true;
-  };
+  const {
+    cmdCorreo,
+    cmdOcr,
+    ocrByWords,
+    askWideArgs,
+    cmdLink,
+    cmdOjo,
+    cmdIgnora,
+    cmdAvisos,
+    cmdIgnorados,
+    ignoraByWords,
+    ocrOcupado,
+    setOcrOcupado,
+  } = createComandosCorreoOjo({
+    say,
+    telegram,
+    vigilanteOwnerId,
+    preguntas,
+    memoryDb,
+    mailIdle,
+    mailKv,
+    motivosIdle,
+    downloadsCtl,
+    lastScreenScan: () => lastScreenScan,
+    ownerQuiet,
+  });
 
   // ---- commands -----------------------------------------------------------
 
@@ -7188,244 +5913,29 @@ async function serveCommand(control?: ControlStartup): Promise<number> {
       .catch((err: unknown) => log.warn('weekly summary failed', { err }));
   };
 
-  /**
-   * Resumen de la mañana (opt-in PA_BRIEFING=1): agenda de hoy, correo sin leer que
-   * importa, tiempo (si hay PA_BRIEFING_LAT/LON), rutinas, recordatorios y
-   * seguimientos. Solo al DM del dueño verificado; ritmo en src/briefing-daily.ts.
-   */
-  const ownerChatKey = (chatId: string): string | undefined =>
-    ownerDmKeyFor(
-      [...threads.values()].map((t) => t.chatKey),
-      chatId,
-    );
-  const briefingOwner = (): string | null =>
-    resolveOwnerDmChatId(
-      [...threads.values()].map((t) => t.chatKey),
-      vigilanteOwnerId,
-    );
-  const briefingWeather = weatherConfigFromEnv();
-  const briefingDeps: DailyBriefingDeps = {
-    // PA_BRIEFING enciende el de la mañana; «/briefings manana off» lo apaga.
-    enabled: () =>
-      envOn(process.env.PA_BRIEFING) && proactividadStore.config().briefings.manana.enabled,
-    now: () => new Date(),
-    // Si el dueño dijo «no me escribas antes de las 10», el de las 8 sale a las 10.
-    // «/briefings manana 9:00» mueve la hora; sin tocarlo manda PA_BRIEFING_HOUR.
-    get hour() {
-      return briefingHourFor(
-        proactividadStore.config().briefings.manana.hour ??
-          briefingHour(process.env.PA_BRIEFING_HOUR),
-        snapshot.load().split(ENTRY_SEPARATOR),
-      );
-    },
-    lastSent: () => weeklyState.lastSent('briefing'),
-    markSent: (at) => weeklyState.markSent('briefing', at),
-    // [F4 cierre mensual] Una sola llamada, en el temporizador del resumen diario:
-    // el día 1 (o al arrancar, si el PC estaba apagado) manda al DM del dueño el
-    // cierre del mes anterior, con lo que el Ojo ya apuntó en vigilante_charges.
-    // Mismo permiso que el resumen (PA_BRIEFING=1); una vez al mes, sin duplicados.
-    cierreMensual: () =>
-      runCierreMensualIfDue({
-        enabled: () => envOn(process.env.PA_BRIEFING),
-        now: () => new Date(),
-        lastSent: () => weeklyState.lastSent(CIERRE_MENSUAL_SCOPE),
-        markSent: (at) => weeklyState.markSent(CIERRE_MENSUAL_SCOPE, at),
-        owner: briefingOwner,
-        send: (chatId, text) =>
-          telegram
-            .send({ channel: 'telegram', account: telegram.account, chatId, text })
-            .then(() => true),
-        leerCobros: () => leerCobrosCierre(memoryDb, Date.now()),
-        timeZone: () => localTimeZone(),
-        warn: (msg, meta) => log.warn(msg, meta),
-      }).then(() => undefined),
-    owner: briefingOwner,
-    // [F2 presupuesto-freno] Una sola llamada: la línea de lo aplazado ayer.
-    budgetBrakeLine: (now) => brakeStore.morningLine(localDay(now)),
-    // Árbitro global (alta, con reserva de presupuesto): si el día ya va muy
-    // cargado devuelve false y el temporizador reintenta al minuto sin marcar
-    // enviado. La clave por día impide un segundo briefing aunque se pierda
-    // la marca de enviado. El resumen bajo demanda no pasa por aquí.
-    send: async (chatId, text, buttons) => {
-      const decision = arbitroAvisos.intentar({
-        carril: 'briefing',
-        prioridad: 'alta',
-        clave: `briefing:${localDay()}`,
-      });
-      if (!decision.permitido) return false;
-      try {
-        await telegram.send({
-          channel: 'telegram',
-          account: telegram.account,
-          chatId,
-          text,
-          ...(buttons?.length ? { buttons } : {}),
-        });
-        decision.reserva.confirmar();
-        return true;
-      } catch (err) {
-        decision.reserva.liberar();
-        throw err;
-      }
-    },
-    festivo: createProximoFestivo(),
-    agenda: async () => {
-      const agenda = await buildAgenda({
-        calendar: async () =>
-          (
-            await loadCalendar({
-              readLocal: () => readLocalCalendar(join(paths.state, 'calendar', 'local.ics')),
-              getUrl: () => vaultGet('calendar:icsUrl'),
-              fetchText: (url) => fetchIcsText(url),
-              readGoogle: googleCalendarReader(),
-              days: 1,
-            })
-          ).events,
-        days: 1,
-      });
-      return agendaTodayLines(agenda.today, localTimeZone());
-    },
-    mail: async () => {
-      const account = await loadMailAccount();
-      if (!account) return [];
-      const since = Date.now() - 24 * 3_600_000;
-      const messages = await searchMail(account, { since, unreadOnly: true }, 30, 15_000);
-      return pickImportantMail(messages, Date.now());
-    },
-    speak:
-      envOn(process.env.PA_BRIEFING_VOZ) && desktop
-        ? briefingSpeaker({
-            synth: (text) =>
-              speakWithin(tts, trimForSpeech(text), REPLY_TTS_BUDGET_MS, (reason) =>
-                log.warn('briefing: sin voz', { reason }),
-              ),
-            send: (chatId, spoken) =>
-              telegram.send({
-                channel: 'telegram',
-                account: telegram.account,
-                chatId,
-                text: '🔊 Resumen de hoy',
-                audio: {
-                  mimeType: spoken.mimeType,
-                  data: spoken.data.toString('base64'),
-                  durationSeconds: spoken.durationSeconds,
-                },
-              }),
-          })
-        : undefined,
-    tasks: () => {
-      const owner = briefingOwner();
-      const key = owner ? ownerChatKey(owner) : undefined;
-      return key ? briefingTasks(new TaskBoard(join(paths.state, 'tareas.json')), key) : [];
-    },
-    deliveries: () => briefingDeliveries(activeDeliveries(memoryDb, Date.now())),
-    // Titulares de la noche sobre sus temas: se marcan vistos para no repetirlos mañana.
-    temas: async () => {
-      if (!briefingOwner()) return [];
-      const cards = await noticiasDeTemas();
-      temasStore.markSeen(cards.map((t) => t.url));
-      // Con PA_UTILITY_MODEL, una línea por tema hecha por el modelo barato (nunca el principal).
-      return resumirTemas(cards, await temasResumidor());
-    },
-    dates: () => {
-      const owner = briefingOwner();
-      const key = owner ? ownerChatKey(owner) : undefined;
-      const remembered = key
-        ? memory
-            .allIn(memoryScopesFor(key).read)
-            .filter((e) => !e.supersededBy)
-            .map((e) => e.text)
-        : [];
-      return upcomingDates([...snapshot.load().split(ENTRY_SEPARATOR), ...remembered], new Date());
-    },
-    goals: () => {
-      const owner = briefingOwner();
-      const key = owner ? ownerChatKey(owner) : undefined;
-      if (!key) return [];
-      return goalStore
-        .list()
-        .filter((g) => g.scope === key || g.scope.startsWith(`${key}#`))
-        .filter((g) => g.status === 'active' || g.status === 'blocked')
-        .map((g) => ({
-          title: g.title,
-          status: g.status as 'active' | 'blocked',
-          next:
-            g.status === 'blocked'
-              ? (g.blockedReason ?? undefined)
-              : g.plan.find((s) => !s.done)?.text,
-        }));
-    },
-    watches: () => {
-      const owner = briefingOwner();
-      if (!owner) return [];
-      return pageWatches
-        .list(owner)
-        .filter((w) => w.active && (w.targetCents !== null || w.dropPct !== null))
-        .map((w) => ({
-          label: w.label || w.url,
-          lastCents: pageWatches.summary(w.id)?.lastCents ?? null,
-          targetCents: w.targetCents,
-        }));
-    },
-    // La línea del día más «lluvia probable de 15:00 a 18:00» si hoy se espera lluvia.
-    weather: briefingWeather ? () => briefingWeatherLine(briefingWeather) : undefined,
-    // --- F5: puente GerarAI (solo lectura) -----------------------------------
-    // PA_GERARAI_RESUMEN=1 (o «mock») lo enciende; apagado por defecto. Solo
-    // lee tesis con novedad; si GerarAI cae o falta el secreto, la sección se
-    // omite y el resto del resumen sale igual. Una sola llamada, aquí.
-    gerarai: async () => {
-      const cfg = geraraiResumenConfigFromEnv();
-      if (!cfg) return [];
-      if (cfg.mode === 'mock') return mockGerarAiResumen();
-      if (!cfg.baseUrl) {
-        log.warn('briefing: GerarAI sin URL válida (PA_GERARAI_URL)', {});
-        return [];
-      }
-      const secret = await vaultGet('gerarai:resumen-secret').catch(() => undefined);
-      if (!secret || secret.trim().length < LINK_SECRET_MIN_LENGTH) {
-        log.warn('briefing: GerarAI sin secreto en el vault (gerarai:resumen-secret)', {});
-        return [];
-      }
-      return fetchGerarAiResumen({
-        baseUrl: cfg.baseUrl,
-        secret: secret.trim(),
-        warn: (msg, meta) => log.warn(msg, meta ?? {}),
-      });
-    },
-    ...(() => {
-      // «excepto festivos»: un festivo no suenan, así que el resumen no las anuncia.
-      const isHoliday = createHolidayCheck();
-      const today = async () => {
-        const owner = briefingOwner();
-        const key = owner ? ownerChatKey(owner) : undefined;
-        if (!key) return { routines: [], reminders: [] };
-        const holiday = await isHoliday(localDay()).catch(() => false);
-        const live = new Map(
-          routineRunner.status().map((s) => [`${s.scope}\u0000${s.name}`, s.next]),
-        );
-        return scheduledForToday(
-          store
-            .listRoutines()
-            .filter((r) => r.kind === 'schedule' && inChatScope(r.scope, key))
-            .map((r) => ({
-              name: r.name,
-              prompt: r.prompt,
-              enabled: r.enabled,
-              next: live.get(`${r.scope}\u0000${r.name}`) ?? null,
-            })),
-          new Date(),
-          localTimeZone(),
-          holiday,
-        );
-      };
-      return {
-        routines: async () => (await today()).routines,
-        reminders: async () => (await today()).reminders,
-      };
-    })(),
-    followups: () => followupsDue(ownerDmFollowups(followups, ownerDmFollowupKey()), new Date()),
-    warn: (msg, meta) => log.warn(msg, meta ?? {}),
-  };
+  const { briefingOwner, briefingDeps, briefingWeather } = createBriefingDeps({
+    threadChatKeys: () => [...threads.values()].map((t) => t.chatKey),
+    vigilanteOwnerId,
+    proactividadStore,
+    snapshot,
+    weeklyState,
+    telegram,
+    memoryDb,
+    arbitroAvisos,
+    brakeStore,
+    desktop,
+    tts,
+    temasStore,
+    noticiasDeTemas,
+    temasResumidor,
+    memory,
+    goalStore,
+    pageWatches,
+    store,
+    routineRunner,
+    followups,
+    ownerDmFollowupKey,
+  });
 
   // Proactividad programada (briefings tarde/noche, seguimiento y feed):
   // runner y comandos en daemon/proactividad-wiring.ts, árbitro global dentro.
@@ -11215,18 +9725,18 @@ async function serveCommand(control?: ControlStartup): Promise<number> {
               // «resume este PDF» escaneado: primero el OCR local (como «/ocr md»), luego el modelo.
               const scanned =
                 !indexed &&
-                !ocrBusy &&
+                !ocrOcupado() &&
                 isOwnerDm(inbound, vigilanteOwnerId) &&
                 pdfSummaryIntent(inbound)
                   ? await ocrScannedForModel(bytes, label, {
                       available: async () => ocrAvailability,
                       run: async (b, meta, mode) => {
-                        ocrBusy = true;
+                        setOcrOcupado(true);
                         try {
                           const progressDir = join(paths.state, 'ocr-progreso');
                           return await runOcrJob(b, { ...meta, progressDir }, mode, windowsDeps);
                         } finally {
-                          ocrBusy = false;
+                          setOcrOcupado(false);
                         }
                       },
                       index: (md) =>

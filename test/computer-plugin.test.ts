@@ -51,8 +51,8 @@ describe('Computer Use como plugin', () => {
     expect(b.channelPhoto).not.toHaveBeenCalled();
   });
 
-  it('cli.ts ya no construye Computer Use a mano en threadTools', () => {
-    const src = readFileSync(new URL('../src/cli.ts', import.meta.url), 'utf8');
+  it('thread-tools ya no construye Computer Use a mano en threadTools', () => {
+    const src = readFileSync(new URL('../src/daemon/thread-tools.ts', import.meta.url), 'utf8');
     expect(src).not.toContain('createComputerTool(');
     expect(src).toContain('...computerPlugin.tools({');
   });

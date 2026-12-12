@@ -15,7 +15,7 @@ import { describe, expect, it } from 'vitest';
 
 const root = join(import.meta.dirname, '..');
 const leer = (rel: string) => readFileSync(join(root, rel), 'utf8');
-const cli = leer('src/cli.ts');
+const cli = leer('src/cli.ts') + leer('src/daemon/thread-tools.ts');
 const readmes = [
   { fichero: 'README.md', texto: leer('README.md') },
   { fichero: 'README.es.md', texto: leer('README.es.md') },
@@ -64,7 +64,7 @@ describe('README al día con el cableado de cli.ts', () => {
     it(`${pieza}: cableada en cli.ts y el README no dice lo contrario`, () => {
       // Si algún día se descablea, este expect avisa de revisar la tabla,
       // en vez de dejar que el guard pase en silencio.
-      expect(cli, `${pieza} ya no aparece en cli.ts: revisa este guard`).toContain(enCli);
+      expect(cli, `${pieza} ya no aparece en el cableado del daemon: revisa este guard`).toContain(enCli);
       for (const { fichero, texto } of readmes) {
         expect(texto, `${fichero} describe ${pieza} como no cableada`).not.toMatch(caducado);
         expect(texto, `${fichero} no nombra ${debeDecir} (${pieza})`).toContain(debeDecir);

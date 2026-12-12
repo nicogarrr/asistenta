@@ -32,10 +32,20 @@ process.chdir(join(dirname(fileURLToPath(import.meta.url)), '..'));
 // líneas, +3 fan-out) es el cableado mínimo de esos frentes en serveCommand
 // (store, wiring, superficies del dueño); presupuesto = cifra medida tras
 // la extracción, el trinquete sigue impidiendo crecer desde aquí.
+// Bajada (troceo fase 2, 2026-12-12): briefingDeps, el registro de
+// herramientas por hilo (threadTools + interfaz Thread), los comandos
+// /correo /ocr /link /ojo /ignora /avisos /ignorados y la tool delegate
+// salieron de cli.ts a daemon/briefing-deps.ts, daemon/thread-tools.ts,
+// daemon/comandos-correo-ojo.ts y daemon/delegate-tool.ts, sin cambiar
+// comportamiento. Presupuesto = cifra medida tras la extracción (cli.ts
+// venía en 13.687, ya por encima del presupuesto anterior por #2652).
+// Re-medido al rebasar sobre #2653 (huérfanos: tarea_navegador entra en
+// daemon/thread-tools.ts, no en cli.ts) y #2654 (duplicados): 12.189 /
+// 10.256 / 410; presupuesto bajado a la cifra medida.
 const BUDGET = {
-  cliLines: 13_680,
-  serveLines: 11_527,
-  cliFanout: 470,
+  cliLines: 12_189,
+  serveLines: 10_256,
+  cliFanout: 410,
   sccCount: 11,
   sccMaxSize: 4,
 };
