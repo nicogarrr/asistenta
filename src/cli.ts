@@ -3661,7 +3661,7 @@ async function serveCommand(control?: ControlStartup): Promise<number> {
       }),
       createAgendaTool((days) => personalAgenda(inboundFor(thread), days)),
       createFestivosTool(),
-      createConexionesLeerTool({ registro: conexiones }),
+      createConexionesLeerTool({ registro: conexiones, broker: approvals }),
       createDeliveriesTool({
         db: memoryDb,
         recentMail: async (since) => {

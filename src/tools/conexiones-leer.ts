@@ -1,8 +1,17 @@
 import type { AgentTool } from '@earendil-works/pi-agent-core';
+import type { ApprovalBroker } from '../approvals/broker.js';
 import { type CalendarioDeps, leerCalendario } from '../conexiones/calendario.js';
 import { ConexionDenegada, type RegistroConexiones } from '../conexiones/ficha.js';
 import { type GithubDeps, leerPrsAbiertas } from '../conexiones/github.js';
 import { type BuscarCorreo, leerCorreo } from '../conexiones/gmail.js';
+import type { FuenteMensajeria } from '../conexiones/mensajeria.js';
+import {
+  buscarUnificado,
+  estadoConexiones,
+  PropuestasEscritura,
+  TIPOS_PROPUESTA,
+  type TipoPropuesta,
+} from '../conexiones/reales.js';
 import { lazySchema, Type } from '../core/lazy-schema.js';
 import { log } from '../log.js';
 
@@ -41,8 +50,22 @@ const Params = lazySchema(() =>
   Type.Object({
     accion: Type.String({
       description:
-        '«lista»: las cuentas conectadas (id, tipo, estado, repos). «calendario»: próximos eventos (título y hora) de la ficha de Calendario. «prs»: PR abiertas de un repo de la ficha de GitHub. «correo»: últimos correos (remitente, asunto, fecha; nunca el contenido) de la ficha de Gmail, SOLO si el dueño lo ha pedido en este mensaje.',
+        '«lista»: las cuentas conectadas (id, tipo, estado, repos). «calendario»: próximos eventos (título y hora) de la ficha de Calendario. «prs»: PR abiertas de un repo de la ficha de GitHub. «correo»: últimos correos (remitente, asunto, fecha; nunca el contenido) de la ficha de Gmail, SOLO si el dueño lo ha pedido en este mensaje. Con PA_CONECTORES_REALES=1 además: «catalogo» (estado de correo/calendario/Drive/mensajería), «buscar» (metadatos en las cuatro fuentes, sin cuerpos ni contenido) y «proponer» (propuesta de escritura con aprobación única; nunca se ejecuta).',
     }),
+    consulta: Type.Optional(
+      Type.String({
+        description: 'buscar: texto a buscar en metadatos (asunto, título, nombre, chat).',
+      }),
+    ),
+    tipo: Type.Optional(
+      Type.String({
+        description: 'proponer: enviar_correo, crear_evento, compartir_drive o enviar_mensaje.',
+      }),
+    ),
+    destino: Type.Optional(Type.String({ description: 'proponer: a quién o dónde iría.' })),
+    resumen: Type.Optional(
+      Type.String({ description: 'proponer: qué se haría, en una frase. No se ejecuta.' }),
+    ),
     ficha: Type.Optional(
       Type.String({
         description: 'Id de la ficha (lo da «lista»). Obligatorio en calendario y prs.',
@@ -63,6 +86,11 @@ export interface ConexionesLeerDeps {
   /** Solo para pruebas: sustituye la lectura IMAP de Gmail. */
   buscarCorreo?: BuscarCorreo;
   now?: () => number;
+  /** Broker para las propuestas de escritura (aprobación única, sin ejecutor). */
+  broker?: ApprovalBroker;
+  /** Solo para pruebas: sustituye la fuente de mensajería (por defecto no hay). */
+  fuenteMensajeria?: FuenteMensajeria;
+  env?: Record<string, string | undefined>;
 }
 
 export function createConexionesLeerTool(
@@ -82,6 +110,18 @@ export function createConexionesLeerTool(
     return `Cuentas conectadas:\n${filas.join('\n')}`;
   };
 
+  const propuestas = deps.broker
+    ? new PropuestasEscritura(deps.broker, { env: deps.env, now: deps.now })
+    : undefined;
+
+  const catalogo = (): string => {
+    const filas = estadoConexiones(deps.registro, deps.env ?? process.env).map(
+      (e) =>
+        `• ${e.nombre} (${e.categoria}) · ${e.estado} · solo lectura · lee: ${lineaLimpia(e.lee)} · cuenta: ${lineaLimpia(e.cuenta)} · coste: ${lineaLimpia(e.coste)}`,
+    );
+    return `Catálogo de conectores (escritura: solo propuesta con aprobación única, sin ejecutor):\n${filas.join('\n')}`;
+  };
+
   const cuerpo = async (args: {
     accion: string;
     ficha?: string;
@@ -89,11 +129,48 @@ export function createConexionesLeerTool(
     de?: string;
     asunto?: string;
     sin_leer?: boolean;
+    consulta?: string;
+    tipo?: string;
+    destino?: string;
+    resumen?: string;
   }): Promise<string> => {
     const accion = args.accion.trim().toLowerCase();
     if (accion === 'lista') return lista();
+    if (accion === 'catalogo') return catalogo();
+    if (accion === 'buscar') {
+      const fuentes = await buscarUnificado(deps.registro, args.consulta ?? '', {
+        env: deps.env,
+        fetchFn: deps.fetchFn,
+        buscarCorreo: deps.buscarCorreo,
+        fuenteMensajeria: deps.fuenteMensajeria,
+        now: deps.now,
+      });
+      const bloques = fuentes.map((f) => {
+        if (f.estado !== 'ok') return `• ${f.fuente}: ${f.estado}`;
+        if (f.resultados.length === 0) return `• ${f.fuente}: sin resultados`;
+        const filas = f.resultados.map(
+          (r) =>
+            `  - ${r.fecha ? `${lineaLimpia(r.fecha)} ` : ''}${lineaLimpia(r.titulo)}${r.detalle ? ` (${lineaLimpia(r.detalle)})` : ''}`,
+        );
+        return `• ${f.fuente}:\n${filas.join('\n')}`;
+      });
+      return `${AVISO_EXTERNO}\nBúsqueda de metadatos (sin cuerpos ni contenido):\n${bloques.join('\n')}`;
+    }
+    if (accion === 'proponer') {
+      if (!propuestas) return 'Las propuestas no están disponibles en esta sesión.';
+      const tipo = (args.tipo ?? '').trim() as TipoPropuesta;
+      if (!TIPOS_PROPUESTA.includes(tipo)) {
+        return `Tipo de propuesta: ${TIPOS_PROPUESTA.join(', ')}.`;
+      }
+      const p = propuestas.proponer({
+        tipo,
+        destino: args.destino ?? '',
+        resumen: args.resumen ?? '',
+      });
+      return `Propuesta registrada (${p.id}): ${p.tipo} → ${lineaLimpia(p.destino)}. Queda pendiente de aprobación única y, aunque se apruebe, no se ejecutará: no hay ejecutor.`;
+    }
     if (accion !== 'calendario' && accion !== 'prs' && accion !== 'correo') {
-      return 'Acciones: lista, calendario, prs, correo. Esta herramienta solo lee.';
+      return 'Acciones: lista, calendario, prs, correo, catalogo, buscar, proponer. Esta herramienta solo lee; escribir solo se propone y nunca se ejecuta.';
     }
     const ficha = (args.ficha ?? '').trim();
     if (ficha === '') return 'Falta la ficha: pídela con la acción «lista».';

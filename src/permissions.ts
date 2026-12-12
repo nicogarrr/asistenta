@@ -1896,7 +1896,10 @@ export class Gate {
       case 'festivos':
       // Cuentas conectadas (/conexiones): solo lectura con el token de una ficha local; el modelo
       // no da URL ni token. Lo leído cuenta como privado del turno (egress-taint, por defecto).
+      // «proponer» solo registra una propuesta local con aprobación única (sin ejecutor):
+      // escribe-local, nunca un envío a terceros.
       case 'conexiones_leer':
+        return argString(c.args, 'accion') === 'proponer' ? 'escribe-local' : 'lee';
       // «¿Cómo está el aire?»: sin URL ni lugar del modelo; solo la API fija de calidad del aire.
       case 'aire':
       // «¿Qué tiempo hace?»: sin URL ni lugar del modelo; solo el servicio fijo del tiempo.
