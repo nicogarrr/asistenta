@@ -52,7 +52,7 @@ Apagado por defecto. Con `PA_GERARAI_RESUMEN=1` el resumen añade al final una s
 
 - **Configuración**: `PA_GERARAI_URL` con la URL base de tu GerarAI (https) y el secreto HMAC en el vault (`gerarai:resumen-secret`, 32+ caracteres, distinto del de `/link`); pasos en `docs/SETUP-INTEGRACIONES.md`, apartado 4.
 - **Contrato (propuesto)**: `GET {base}/api/asistenta/resumen`, firmado con HMAC-SHA256 igual que `/link` (cabeceras `X-Asistenta-Timestamp` y `X-Asistenta-Signature`). Respuesta JSON `{ "version": 1, "items": [{ "title", "kind": "alerta" | "novedad", "note", "ticker", "url" }] }`. El código está en `src/alerts/gerarai-resumen.ts`.
-- **El endpoint aún no existe en GerarAI**: definirlo allí es la fase 2, fuera de este repo. Hasta entonces, con `1` la sección se omite sin romper el resumen (GerarAI caído, sin respuesta o con respuesta rara: lo mismo, el resto sale igual).
+- **Conector opcional**: el endpoint existe en GerarAI (#8440) tras su flag `ASISTENTA_LECTURA_ENABLED`, apagado por defecto; aquí hace falta además `PA_GERARAI_LECTURA_V2=1`. Sin activar los dos lados, o con GerarAI caído, la sección se omite sin romper el resumen (el resto sale igual). Guía: [gerarai-prueba-en-vivo.md](gerarai-prueba-en-vivo.md).
 - **Modo `mock`**: `PA_GERARAI_RESUMEN=mock` muestra dos tesis de ejemplo para ver la sección sin GerarAI. Salen marcadas como `[demo]` en el texto: nunca son tesis reales.
 
 ## Briefings de tarde/noche, seguimiento y feed (`/briefings`, `/feed`)

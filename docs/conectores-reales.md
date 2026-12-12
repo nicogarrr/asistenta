@@ -19,6 +19,16 @@ ausencia, apaga). Con el flag apagado:
 GitHub, Gmail y Calendario ya existían antes del flag y no cambian: siguen
 con sus fichas de solo lectura, su tope horario y su registro de uso.
 
+**GerarAI es otro conector opcional más, en la misma categoría que Gmail o
+Calendar** (decisión de Nicolás, 2026-12-13): fuera del núcleo y del camino
+crítico, con su propio flag (`PA_GERARAI_LECTURA_V2=1`) y su guía
+([gerarai-cliente.md](gerarai-cliente.md),
+[gerarai-prueba-en-vivo.md](gerarai-prueba-en-vivo.md)). Sin GerarAI
+—sin configurar, caído o apagado— Asistenta funciona igual: ninguna llamada
+a GerarAI en el arranque, la herramienta solo llama bajo petición y la
+sección del resumen se omite si falla. Nunca bloquea el arranque ni un
+turno.
+
 ## Catálogo (solo lectura, metadatos)
 
 | Conector | Qué lee | Cuenta exacta | Gasto |

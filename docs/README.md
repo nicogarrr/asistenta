@@ -34,8 +34,11 @@ recomendaciones del equipo y lo descartado.
 - [`/reintentar` y `/compactar`](reintentar-compactar.md)
 - [Filtro de relevancia de eventos (fase 1)](attention-events.md)
 - [Canal de entrada de alertas (CavaAI -> Asistenta)](alerts-inbox.md)
-- [Cliente de lectura de GerarAI](gerarai-cliente.md) — tesis, cartera y alertas;
-  el cliente está en `main`, los endpoints aún no existen en GerarAI.
+- [Cliente de lectura de GerarAI](gerarai-cliente.md) — conector opcional
+  (como Gmail/Calendar, fuera del núcleo): tesis, cartera y alertas tras
+  flag en los dos lados; sin GerarAI, Asistenta funciona igual.
+- [GerarAI: prueba en vivo en tu PC](gerarai-prueba-en-vivo.md) — encender
+  el conector y probarlo paso a paso, con la tabla de fallos.
 - [Cierre mensual de gastos](cierre-mensual.md)
 - [Prepara el viaje (`/viaje`)](prepara-viaje.md)
 - [Despertares por reloj y propuesta de espaciar el latido](despertares.md)

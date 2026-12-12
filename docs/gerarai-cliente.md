@@ -1,9 +1,21 @@
 # Cliente de lectura de GerarAI
 
+**GerarAI es un conector opcional de Asistenta, como Gmail o Calendar:
+fuera del núcleo y del camino crítico** (decisión de Nicolás, 2026-12-13).
+Sin GerarAI —sin configurar, caído, o con los flags apagados— Asistenta
+arranca y responde igual; un fallo de GerarAI nunca bloquea el arranque ni
+un turno. No hay ninguna llamada a GerarAI al arrancar: la herramienta
+`gerarai` solo llama cuando el dueño la pide (tope 10 s, error en
+castellano y a otra cosa), la sección del resumen de la mañana se omite si
+falla, y el apunte de alertas entrantes va después de entregarlas y nunca
+tumba la entrega. Apagar el conector es quitar un flag; el resto de
+Asistenta ni se entera.
+
 Asistenta lee las tesis, la cartera y las alertas de GerarAI con la herramienta
 `gerarai`. Solo lectura, solo el dueño en su chat privado, y solo con el vínculo
 `/link` ya hecho. No se copia código de GerarAI (AGPL-3.0 frente al MIT de
-Asistenta): solo llamadas a su API.
+Asistenta): solo llamadas a su API. Para encenderlo y probarlo en vivo:
+[gerarai-prueba-en-vivo.md](gerarai-prueba-en-vivo.md).
 
 ## Configuración (bóveda)
 
@@ -17,31 +29,33 @@ Sin eso, la herramienta dice que falta configurar y no llama a la red.
 
 ## Autenticación
 
-La misma firma HMAC-SHA256 de `/link` (`src/alerts/link-gerarai.ts`), con
-cuerpo vacío porque son GET sin cuerpo — el mismo esquema que el puente del
-resumen (F5, `src/alerts/gerarai-resumen.ts`):
+Firma v2 método+ruta (`src/alerts/link-gerarai.ts`), tras
+`PA_GERARAI_LECTURA_V2=1` (solo el valor exacto `1`; apagada por defecto).
+Es lo único que acepta GerarAI:
 
 ```
 GET {base}/api/asistenta/tesis
 X-Asistenta-Timestamp: segundos Unix
-X-Asistenta-Signature: hex HMAC-SHA256(secreto, `${timestamp}.`)
+X-Asistenta-Signature: hex HMAC-SHA256(secreto-de-lectura, `${timestamp}.GET./api/asistenta/tesis.`)
 ```
 
-Sin redirecciones, tope de 10 s, y el secreto nunca sale en un mensaje ni en
-el log.
+Una firma capturada para `/tesis` no vale para `/cartera`; ventana de
+±120 s. El resumen firma igual sobre `/api/asistenta/resumen` pero con su
+secreto propio (`gerarai:resumen-secret`). Sin el flag aquí se firma v1
+(`${timestamp}.`, la de `/link`) y GerarAI responde 401: la activación es en
+los dos lados a la vez. Sin redirecciones, tope de 10 s, y el secreto nunca
+sale en un mensaje ni en el log.
 
-## Contrato que GerarAI debe exponer
+## Contrato que GerarAI expone
 
-> Estos endpoints existen en GerarAI tras su flag
-> `ASISTENTA_LECTURA_ENABLED` (**apagado por defecto**, como el
-> `/api/asistenta/resumen` de F5) y solo aceptan la firma v2
-> (`PA_GERARAI_LECTURA_V2=1` aquí, secreto de lectura separado, ventana de
-> ±120 s). Sin activar ambos lados —decisión del dueño— la herramienta
-> responde «GerarAI aún no expone este endpoint», que es distinto de «no hay
-> datos». Activación: secreto nuevo en GerarAI (`ASISTENTA_LECTURA_SECRET`,
-> y `ASISTENTA_RESUMEN_SECRET` para el resumen) y el mismo valor en el vault
-> (`gerarai:lectura-secret` / `gerarai:resumen-secret`), chat vinculado con
-> `/link` confirmado, y los dos flags a 1.
+> Estos endpoints existen en el `main` de GerarAI desde #8440, tras su flag
+> `ASISTENTA_LECTURA_ENABLED` (**apagado por defecto**: desplegados pero
+> respondiendo 404 hasta que el dueño lo encienda) y solo aceptan la firma
+> v2 (`PA_GERARAI_LECTURA_V2=1` aquí, secreto de lectura separado, ventana
+> de ±120 s). Cada código tiene su arreglo y la herramienta lo dice en
+> castellano: 401 firma/reloj, 403 sin chat vinculado confirmado, 404 flag
+> apagado, 503 secreto sin configurar en GerarAI. Activación paso a paso:
+> [gerarai-prueba-en-vivo.md](gerarai-prueba-en-vivo.md).
 
 Respuesta JSON, `version: 1`:
 
