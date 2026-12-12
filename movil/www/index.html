@@ -1,0 +1,83 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Asistenta</title>
+<style>
+  :root { color-scheme: dark; }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; min-height: 100dvh; display: grid; place-items: center;
+    background: #0b0f14; color: #e8eef7;
+    font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+    padding: max(20px, env(safe-area-inset-top)) 20px max(20px, env(safe-area-inset-bottom));
+  }
+  main { width: min(420px, 100%); }
+  h1 { font-size: 28px; margin: 0 0 8px; }
+  p { color: #9fb0c3; line-height: 1.5; margin: 0 0 20px; }
+  label { display: block; font-size: 14px; margin: 16px 0 6px; }
+  input {
+    width: 100%; padding: 12px; border-radius: 10px; font-size: 16px;
+    border: 1px solid #2a3648; background: #111827; color: #e8eef7;
+  }
+  button {
+    width: 100%; margin-top: 22px; padding: 14px; border: 0; border-radius: 10px;
+    background: #4f8cff; color: #fff; font-size: 17px; font-weight: 600;
+  }
+  #error { color: #ff8a8a; min-height: 1.4em; margin-top: 12px; }
+  .nota { font-size: 13px; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Asistenta</h1>
+  <p>Tu asistente vive en tu PC. Pega aquí la dirección de tu panel por
+     Tailscale y tu token, una sola vez.</p>
+  <label for="url">Dirección del panel</label>
+  <input id="url" type="url" inputmode="url" autocomplete="off"
+         placeholder="https://tu-pc.tu-red.ts.net">
+  <label for="token">Token del panel</label>
+  <input id="token" type="password" autocomplete="off" placeholder="Token">
+  <button id="entrar" type="button">Entrar</button>
+  <p id="error" role="alert"></p>
+  <p class="nota">La app guarda solo la dirección, nunca el token: el token se
+     pasa una vez al panel y es el panel quien lo recuerda. Sin Tailscale
+     conectado en el móvil, el panel no cargará.</p>
+</main>
+<script>
+  'use strict';
+  var CLAVE_URL = 'asistenta.movil.url';
+  var urlInput = document.getElementById('url');
+  var tokenInput = document.getElementById('token');
+  var error = document.getElementById('error');
+  var guardada = null;
+  try { guardada = localStorage.getItem(CLAVE_URL); } catch (e) { guardada = null; }
+  if (guardada) urlInput.value = guardada;
+
+  // Solo el panel propio por Tailscale: https y host *.ts.net. Nada de abrir
+  // cualquier web dentro de la app (la config de Capacitor también lo limita).
+  function validarUrlPanel(texto) {
+    var url;
+    try { url = new URL(texto.trim()); } catch (e) { return null; }
+    if (url.protocol !== 'https:') return null;
+    if (!/^[a-z0-9-]+\.[a-z0-9-]+\.ts\.net$/.test(url.hostname)) return null;
+    if (url.username || url.password) return null;
+    return 'https://' + url.hostname;
+  }
+
+  document.getElementById('entrar').addEventListener('click', function () {
+    var base = validarUrlPanel(urlInput.value);
+    if (!base) {
+      error.textContent =
+        'Esa dirección no vale: tiene que ser la de tu panel por Tailscale, ' +
+        'del estilo https://tu-pc.tu-red.ts.net';
+      return;
+    }
+    try { localStorage.setItem(CLAVE_URL, base); } catch (e) { /* sin memoria: se entra igual */ }
+    var token = tokenInput.value.trim();
+    window.location.replace(base + '/' + (token ? '?token=' + encodeURIComponent(token) : ''));
+  });
+</script>
+</body>
+</html>
