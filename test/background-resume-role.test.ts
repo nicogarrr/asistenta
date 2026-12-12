@@ -37,7 +37,7 @@ describe('resumeBackgroundJobs reaplica rol y herramientas', () => {
         'getOrCreateThread',
         'delegateTool',
         'config',
-        'delegateWiring',
+        'delegatePool',
         'defaultDelegateParentTools',
         'startBackgroundDelegate',
         'emptyResultNotice',
@@ -50,7 +50,7 @@ describe('resumeBackgroundJobs reaplica rol y herramientas', () => {
         async () => ({ chatKey: 'telegram:1:2' }),
         () => {},
         {},
-        { pool },
+        () => pool,
         () => [],
         (_t: unknown, job: typeof started) => {
           started = job;

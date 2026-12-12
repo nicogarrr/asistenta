@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { CAPABILITIES } from '../src/core/capabilities.js';
 
-// Cada herramienta que el daemon construye para un hilo (threadTools en src/cli.ts) tiene
+// Cada herramienta que el daemon construye para un hilo (threadTools en daemon/thread-tools.ts) tiene
 // que tener entrada en el catálogo (src/core/capabilities.ts) o estar aquí exenta a
 // propósito, con el motivo. Así una herramienta nueva no puede aparecer sin que alguien
 // decida si mueve la máquina, si es solo de escritorio, si va libre en hilos o si es diferida.
@@ -41,11 +41,11 @@ function toolNamesIn(text: string): string[] {
   return out;
 }
 
-/** Cuerpo de `const threadTools = (thread: Thread) => { ... }` en cli.ts. */
+/** Cuerpo de `const threadTools = (thread: Thread) => { ... }` en daemon/thread-tools.ts. */
 function threadToolsBlock(): string {
-  const cli = readFileSync(join(SRC, 'cli.ts'), 'utf8');
+  const cli = readFileSync(join(SRC, 'daemon', 'thread-tools.ts'), 'utf8');
   const start = cli.indexOf('const threadTools = (thread: Thread)');
-  expect(start, 'threadTools no encontrado en src/cli.ts').toBeGreaterThan(-1);
+  expect(start, 'threadTools no encontrado en src/daemon/thread-tools.ts').toBeGreaterThan(-1);
   const open = cli.indexOf('{', cli.indexOf('=>', start));
   let depth = 0;
   for (let i = open; i < cli.length; i++) {

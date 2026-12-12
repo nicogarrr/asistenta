@@ -296,7 +296,7 @@ describe('e2e delegate con modelo simulado', () => {
 
 describe('Telegram thread tool registration', () => {
   it('registers each tool factory once in the actual threadTools array', () => {
-    const source = readFileSync(new URL('../src/cli.ts', import.meta.url), 'utf8');
+    const source = readFileSync(new URL('../src/daemon/thread-tools.ts', import.meta.url), 'utf8');
     const start = source.indexOf('const threadTools = (thread: Thread): AgentTool[] => {');
     const end = source.indexOf('const raw = toolsForMode(all, desktop);', start);
     expect(start).toBeGreaterThan(0);

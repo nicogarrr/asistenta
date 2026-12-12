@@ -346,12 +346,19 @@ describe('conexiones_leer: puerta y exfiltración', () => {
     );
   });
 
-  it('guarda textual: cli.ts registra la herramienta con el mismo registro que el panel', () => {
+  it('guarda textual: el daemon registra la herramienta con el mismo registro que el panel', () => {
     const cli = readFileSync(join(import.meta.dirname, '..', 'src', 'cli.ts'), 'utf8');
-    expect(cli).toContain('createConexionesLeerTool({ registro: conexiones, broker: approvals })');
+    const tools = readFileSync(
+      join(import.meta.dirname, '..', 'src', 'daemon', 'thread-tools.ts'),
+      'utf8',
+    );
+    expect(tools).toContain(
+      'createConexionesLeerTool({ registro: conexiones, broker: approvals })',
+    );
     expect(cli.match(/new RegistroConexiones\(/g)).toHaveLength(2); // CLI de una vez + daemon
+    // El registro nace en cli.ts y se inyecta al registro de herramientas.
     expect(cli.indexOf('const conexiones = new RegistroConexiones(')).toBeLessThan(
-      cli.indexOf('const threadTools = (thread: Thread)'),
+      cli.indexOf('const threadTools = createThreadTools({'),
     );
     expect(cli).toContain('registro: conexiones,');
   });
