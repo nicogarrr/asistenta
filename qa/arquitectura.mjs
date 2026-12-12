@@ -24,10 +24,18 @@ process.chdir(join(dirname(fileURLToPath(import.meta.url)), '..'));
 // presupuesto original. Presupuesto = cifra medida tras la fusión; el
 // trinquete sigue impidiendo crecer desde aquí.
 // Segunda medición en la misma fusión: entraron además #2637/#2639/#2646.
+// Subida justificada (fusión ronda 2, 2026-12-12): entraron los frentes
+// Muse #2630/#2634/#2638/#2643/#2644/#2649. Antes de subir, se extrajo el
+// cableado de proactividad a daemon/proactividad-wiring.ts, la nota de
+// seguimiento a seguimiento/nota.ts y se rompió el ciclo nuevo de
+// conexiones (flag.ts): cli bajó de 13.816 a 13.680. Lo que queda (+77
+// líneas, +3 fan-out) es el cableado mínimo de esos frentes en serveCommand
+// (store, wiring, superficies del dueño); presupuesto = cifra medida tras
+// la extracción, el trinquete sigue impidiendo crecer desde aquí.
 const BUDGET = {
-  cliLines: 13_603,
-  serveLines: 11_453,
-  cliFanout: 467,
+  cliLines: 13_680,
+  serveLines: 11_527,
+  cliFanout: 470,
   sccCount: 11,
   sccMaxSize: 4,
 };

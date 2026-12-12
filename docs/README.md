@@ -105,6 +105,7 @@ Ver [«Solapes conocidos»](#solapes-conocidos) más abajo.
 - [MCP de empleo tech en España](mcp-empleo.md)
 - [Conectar tu Google Calendar](google.md)
 - [Conectores OAuth de solo lectura (Gmail, Calendar, Drive) y mensajería](conectores-oauth.md)
+- [Conectores reales tras flag PA_CONECTORES_REALES](conectores-reales.md)
 - [Integraciones: lo que tienes que hacer tú (Windows)](SETUP-INTEGRACIONES.md)
 - [Webhook local (`PA_WEBHOOK_PORT`)](webhook.md)
 - [Sandbox opcional para la herramienta shell (F12)](shell-sandbox.md)
@@ -115,6 +116,9 @@ Ver [«Solapes conocidos»](#solapes-conocidos) más abajo.
 ## Fiabilidad y primeros pasos
 
 - [Seguridad y primer uso](seguridad-onboarding.md)
+- [Móvil: PWA, voz, avatar y primer uso](movil-pwa-voz.md)
+- [Memoria entre superficies, objetivos y compromisos](memoria-objetivos-compromisos.md)
+- [Dispositivos emparejados, recuperación y nota de evals](dispositivos-y-recuperacion.md)
 
 - [Feed, ideas, onboarding, dispositivos y salud](fiabilidad.md) —
   `pa fiabilidad`: feed programado sin repeticiones, ideas accionables,

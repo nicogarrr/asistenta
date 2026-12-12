@@ -23,24 +23,9 @@ import { type Conector, ConexionDenegada, type Estado, type RegistroConexiones }
 import { type BuscarCorreo, leerCorreo } from './gmail.js';
 import { type FuenteMensajeria, leerMensajeria } from './mensajeria.js';
 
-export const FLAG_CONECTORES_REALES = 'PA_CONECTORES_REALES';
+import { conectoresRealesActivos, exigirConectoresReales } from './flag.js';
 
-/** Interruptor de seguridad: solo el valor exacto `1` enciende; todo lo demás apaga. */
-export function conectoresRealesActivos(
-  env: Record<string, string | undefined> = process.env,
-): boolean {
-  return env[FLAG_CONECTORES_REALES] === '1';
-}
-
-export function exigirConectoresReales(
-  env: Record<string, string | undefined> = process.env,
-): void {
-  if (!conectoresRealesActivos(env)) {
-    throw new ConexionDenegada(
-      'Los conectores reales están apagados (PA_CONECTORES_REALES no vale 1): no leo ni propongo nada.',
-    );
-  }
-}
+export { conectoresRealesActivos, exigirConectoresReales, FLAG_CONECTORES_REALES } from './flag.js';
 
 export type CategoriaConector = 'correo' | 'calendario' | 'drive' | 'mensajeria' | 'codigo';
 
