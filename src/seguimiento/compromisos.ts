@@ -310,12 +310,20 @@ export class CompromisoStore {
     });
   }
 
-  /** Ámbitos con compromisos abiertos (para la pasada de avisos del daemon). */
+  /** Ámbitos con compromisos abiertos que vencen (para la pasada de avisos). */
   scopesConAbiertos(): string[] {
     const rows = this.#db
       .prepare("SELECT DISTINCT scope FROM compromisos WHERE estado = 'abierto' AND vence_at IS NOT NULL")
       .all() as Array<{ scope: string }>;
     return rows.map((r) => r.scope);
+  }
+
+  /** Ámbitos con cualquier compromiso abierto, venza o no (nota de seguimiento). */
+  scopesConSeguimiento(): string[] {
+    const rows = this.#db
+      .prepare("SELECT DISTINCT scope FROM compromisos WHERE estado = 'abierto'")
+      .all() as Array<{ scope: string }>;
+    return rows.map((r) => String(r.scope));
   }
 
   marcarAvisado(id: string, now: Date = new Date()): void {

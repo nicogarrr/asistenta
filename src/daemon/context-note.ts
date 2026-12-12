@@ -63,6 +63,8 @@ export function buildContextNote(
   projects?: ProjectContextStore,
   opts: {
     consumeInterrupted?: boolean;
+    /** Bloque <seguimiento> ya renderizado; solo entra con ownerView. */
+    seguimientoNote?: string;
     /** Id del dueño: activa la memoria única entre sus superficies (owner-scopes). */
     ownerId?: string | number | null;
     /**
@@ -272,6 +274,9 @@ export function buildContextNote(
     const curated = renderCuratedMemory();
     if (curated) parts.push(curated);
   }
+  // Seguimiento compartido (frente A): objetivos y compromisos abiertos del
+  // dueño, igual en Telegram, panel, voz y rutinas. Solo vista del dueño.
+  if (ownerView && opts.seguimientoNote) parts.push(opts.seguimientoNote);
   // F13: el ASISTENTA.md/AGENTS.md de la carpeta ligada con /proyecto. Es del
   // dueño, así que como el perfil solo entra en su chat privado.
   if (ownerView && projects) {
@@ -302,6 +307,7 @@ const VOLATILE_XML_TAGS = [
   'workstreams',
   'anticipation',
   'instintos',
+  'seguimiento',
   'historial',
 ] as const;
 

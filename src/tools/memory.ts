@@ -17,6 +17,7 @@ import { CROSS_SCOPE_MAX, type RecallEvent, type RecallMode } from '../memory/re
 import { type Embedder, type EmbeddingCacheStore, hybridRank } from '../memory/semantic.js';
 import type { SessionHit, SessionStore } from '../memory/sessions.js';
 import { looksLikeSecret, type MemorySnapshot } from '../memory/snapshot.js';
+import { explicarOrigen, localizarHecho, superficieDeAmbito } from '../memory/superficies.js';
 import { normalizarTema } from '../memory/temas.js';
 import { isValidISODate, renderTimeline, UNKNOWN_DAY } from '../memory/timeline.js';
 import {
@@ -62,6 +63,7 @@ const MemoryParams = lazySchema(() =>
       Type.Literal('recall'),
       Type.Literal('forget'),
       Type.Literal('get'),
+      Type.Literal('explicar'),
       Type.Literal('list'),
       Type.Literal('timeline'),
       Type.Literal('save_profile'),
@@ -183,6 +185,8 @@ export interface MemoryToolOpts {
    * la consulta tiran de los hechos enlazados aunque no compartan léxico.
    */
   entityGraph?: EntityGraphStore;
+  /** Id del dueño para nombrar la superficie de origen al explicar/recallar. */
+  ownerId?: () => number | null;
 }
 
 /** Hechos extra que el grafo puede anexar a un recall (encima del híbrido). */
@@ -332,7 +336,7 @@ export function createMemoryTool(
     label: 'Memory',
     description: [
       'Durable memory across sessions (never store credentials/keys/cards).',
-      'Actions: remember (tema/caduca), update (id), recall (query), get/forget (id), list, timeline (from/to/cursor), history, enlaces ([[links]]), save_profile/profile/forget_profile, suggest_nudge, curated/save_curated ' +
+      'Actions: remember (tema/caduca), update (id), recall (query), get/forget/explicar (id; explicar = origin: when, which surface, supersession chain), list, timeline (from/to/cursor), history, enlaces ([[links]]), save_profile/profile/forget_profile, suggest_nudge, curated/save_curated ' +
         `(cap ${CURATED_MAX_BYTES}B, owner request/post-consolidation).`,
       "Superseded hidden unless include_superseded=true. Owner DM recall/history reach other chats (<=3 hits, 'de otro chat').",
     ].join('\n'),
@@ -514,9 +518,20 @@ export function createMemoryTool(
           } else {
             hits = args.include_superseded ? store.allIn(read) : activeOnly(store.allIn(read));
           }
+          const fuera = scopesOutside(read, opts.ownerRead?.() ?? []);
           const lines = [
-            ...hits.map(renderEntry),
-            ...crossHits.map((e) => `${renderEntry(e)} (de otro chat)`),
+            ...hits.map((e) => {
+              const origen = localizarHecho(store, read, e.id);
+              return origen && origen.scope !== scope
+                ? `${renderEntry(e)} (origen: tu ${superficieDeAmbito(origen.scope, opts.ownerId?.() ?? null)}, ${origen.scope})`
+                : renderEntry(e);
+            }),
+            ...crossHits.map((e) => {
+              const origen = localizarHecho(store, fuera, e.id);
+              return origen
+                ? `${renderEntry(e)} (origen: tu ${superficieDeAmbito(origen.scope, opts.ownerId?.() ?? null)}, ${origen.scope})`
+                : `${renderEntry(e)} (de otro chat)`;
+            }),
           ];
           if (lines.length === 0) {
             // Lo que no cabía en la memoria está en el archivo: mejor eso que «no hay nada».
@@ -570,6 +585,27 @@ export function createMemoryTool(
             content: [{ type: 'text', text: renderEntry(entry) }],
             details: { found: true, superseded: entry.supersededBy !== null },
           };
+        }
+
+        case 'explicar': {
+          const id = String(args.id ?? '').trim();
+          if (!id) throw new Error('la acción explicar necesita el id del hecho');
+          // Solo ámbitos visibles desde esta superficie: explicar el origen
+          // nunca filtra un hecho que aquí no se puede leer.
+          const visibles = [...read, ...scopesOutside(read, opts.ownerRead?.() ?? [])];
+          const texto = explicarOrigen(store, visibles, id, opts.ownerId?.() ?? null);
+          if (!texto) {
+            return {
+              content: [
+                {
+                  type: 'text',
+                  text: `No hay nada con id ${id} en la memoria visible desde aquí.`,
+                },
+              ],
+              details: { found: false },
+            };
+          }
+          return { content: [{ type: 'text', text: texto }], details: { found: true, id } };
         }
 
         case 'timeline': {

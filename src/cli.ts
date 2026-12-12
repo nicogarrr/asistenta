@@ -291,6 +291,7 @@ import { effectOverrideReason, GestorStore } from './gestor/store.js';
 import { GoalNotifier, NOTIFY_FLUSH_INTERVAL_MS, goalNotifyTarget } from './goals/notify.js';
 import { GoalRunner } from './goals/runner.js';
 import { GoalStore, splitGoalScope } from './goals/store.js';
+import { esSuperficieDueno } from './memory/superficies.js';
 import { googleCalendarReader } from './google/calendar.js';
 import { borrarEvento, crearEvento, eventoDeInvitacion, moverEvento } from './google/workspace.js';
 import { icsDeEvento, icsNombre } from './ics.js';
@@ -835,6 +836,7 @@ import { createGasolinerasTool } from './tools/gasolineras.js';
 import { createGastosTool, refrescarPaginaGastos } from './tools/gastos.js';
 import { createGerarAiTool } from './tools/gerarai.js';
 import { createGestionTool } from './tools/gestion.js';
+import { renderSeguimientoNote } from './seguimiento/nota.js';
 import { createGoalTool } from './tools/goal.js';
 import { createGoogleTool } from './tools/google.js';
 import { createIphoneOrdenTool } from './tools/iphone-orden.js';
@@ -3377,6 +3379,28 @@ async function serveCommand(control?: ControlStartup): Promise<number> {
     };
   };
 
+  /**
+   * Superficie del dueño (frente A): su DM en vivo O cualquier turno sobre su
+   * hilo privado (panel, voz, rutina, tick de objetivo), que no trae inbound
+   * vivo y antes perdía perfil/memoria compartida. Solo para memoria,
+   * objetivos y compromisos; las acciones sensibles siguen exigiendo
+   * isOwnerDm en vivo.
+   */
+  const esHiloDueno = (thread: Thread): boolean =>
+    isOwnerDm(inboundFor(thread), vigilanteOwnerId) ||
+    esSuperficieDueno(thread.key, vigilanteOwnerId);
+  const seguimientoNote = (): string => {
+    try {
+      return renderSeguimientoNote({
+        goals: goalStore,
+        compromisos: compromisoStore,
+        ownerId: vigilanteOwnerId,
+      });
+    } catch {
+      return '';
+    }
+  };
+
   /** thread.key -> live sync of installed factory tools (see factory/loader.ts). */
   const factorySyncs = new Map<string, () => Promise<void>>();
 
@@ -3565,15 +3589,16 @@ async function serveCommand(control?: ControlStartup): Promise<number> {
       createMemoryTool(
         memory,
         scope,
-        () => (isOwnerDm(inboundFor(thread), vigilanteOwnerId) ? snapshot : undefined),
+        () => (esHiloDueno(thread) ? snapshot : undefined),
         semanticRecall,
         sessions,
-        () => curatedFor(() => isOwnerDm(inboundFor(thread), vigilanteOwnerId)),
+        () => curatedFor(() => esHiloDueno(thread)),
         {
           onRecall: (e) => recallTelemetry.record(e),
           // Recall transversal al dueño (P1-13): solo en su DM, sus otros
           // chats; la herramienta filtra, marca y topa (máx. 3).
-          ownerRead: () => (isOwnerDm(inboundFor(thread), vigilanteOwnerId) ? memory.scopes() : []),
+          ownerRead: () => (esHiloDueno(thread) ? memory.scopes() : []),
+          ownerId: () => vigilanteOwnerId,
           entityGraph,
         },
       ),
@@ -3582,8 +3607,7 @@ async function serveCommand(control?: ControlStartup): Promise<number> {
         folderAllowed: () => isOwnerDm(inboundFor(thread), vigilanteOwnerId),
         semantic: semanticRecall,
         onRecall: (e) => recallTelemetry.record(e),
-        ownerRead: () =>
-          isOwnerDm(inboundFor(thread), vigilanteOwnerId) ? docMemory.scopes() : [],
+        ownerRead: () => (esHiloDueno(thread) ? docMemory.scopes() : []),
       }),
       // Lectura de GerarAI (tesis, cartera, alertas) con el vínculo /link + HMAC:
       // solo el dueño en su chat privado. Ver docs/gerarai-cliente.md.
@@ -3866,6 +3890,8 @@ async function serveCommand(control?: ControlStartup): Promise<number> {
         workstreams,
         humanRepliedAfter: (scopeKey, sinceIso) =>
           sessions.hasHumanTurnSince(scopeKey, Date.parse(sinceIso)),
+        ownerSurface: () => esHiloDueno(thread),
+        ownerId: () => vigilanteOwnerId,
       }),
       // Compromisos rastreados (reservas/entregas/planes con fecha) en la misma
       // base que las metas; avisos fuera solo tras PA_COMPROMISOS_AVISOS y árbitro.
@@ -4753,9 +4779,10 @@ async function serveCommand(control?: ControlStartup): Promise<number> {
         sessions,
         ownerProfile,
         prompt,
-        isOwnerDm(inboundFor(thread), vigilanteOwnerId),
+        esHiloDueno(thread),
         projectContexts,
         {
+          seguimientoNote: esHiloDueno(thread) ? seguimientoNote() : '',
           ownerId: vigilanteOwnerId,
           onMemoryContext: (info) =>
             recallTelemetry.record({
@@ -11345,10 +11372,11 @@ async function serveCommand(control?: ControlStartup): Promise<number> {
           sessions,
           ownerProfile,
           prompt,
-          isOwnerDm(inboundFor(thread), vigilanteOwnerId),
+          esHiloDueno(thread),
           projectContexts,
           {
             consumeInterrupted: !opts.external,
+            seguimientoNote: esHiloDueno(thread) ? seguimientoNote() : '',
             ownerId: vigilanteOwnerId,
             onMemoryContext: (info) =>
               recallTelemetry.record({
