@@ -99,7 +99,7 @@ export class MessageJournal {
     }
     try {
       const tmp = `${this.#file}.tmp`;
-      writeFileSync(tmp, this.#entries.map((e) => JSON.stringify(e)).join('\n') + '\n');
+      writeFileSync(tmp, `${this.#entries.map((e) => JSON.stringify(e)).join('\n')}\n`);
       renameSync(tmp, this.#file);
     } catch {
       // Igual que #append: compactar es higiene, no corrección.
