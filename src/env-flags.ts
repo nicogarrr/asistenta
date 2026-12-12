@@ -38,10 +38,14 @@ export const ENV_SWITCHES: ReadonlyArray<{ name: string; byDefault: boolean }> =
   // Ahorro: lee el correo (solo lectura) cada 6 h para apuntar suscripciones y cargos repetidos.
   { name: 'PA_AHORRO_ESCANEO', byDefault: false },
   // Feed personal programado (src/fiabilidad/feed.ts): novedades e ideas a
-  // horas fijas. PA_DISPOSITIVOS no va aquí: es de seguridad (solo «1» exacto).
+  // horas fijas. PA_DISPOSITIVOS no va aquí: es de seguridad (solo «1» exacto,
+  // ver fiabilidad/dispositivos.ts y dispositivos/registro.ts).
   { name: 'PA_FEED', byDefault: false },
   // Avisos de compromisos vencidos/próximos: fuera solo con flag y árbitro global.
   { name: 'PA_COMPROMISOS_AVISOS', byDefault: false },
+  // Diario de recuperación + reanudación tras caída (src/recuperacion/).
+  // Apagado hasta cablearlo en el arranque y probarlo en vivo.
+  { name: 'PA_RECUPERACION', byDefault: false },
 ];
 
 /** Lee un interruptor de ENV_SWITCHES con su valor por defecto. */
