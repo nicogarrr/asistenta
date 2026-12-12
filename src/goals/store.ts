@@ -86,6 +86,13 @@ CREATE TABLE IF NOT EXISTS goals (
   updated_at    TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_goals_scope ON goals(scope, status);
+CREATE TABLE IF NOT EXISTS goal_actividad (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  goal_id TEXT NOT NULL,
+  at TEXT NOT NULL,
+  texto TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_goal_actividad ON goal_actividad(goal_id, id);
 `;
 
 type GoalRow = {
@@ -208,6 +215,7 @@ export class GoalStore {
         now,
         now,
       );
+    this.#log(id, 'Propuesto, esperando el sí del dueño.');
     const goal = this.read(id);
     if (!goal) throw new Error('el objetivo recién propuesto no se puede leer');
     return goal;
@@ -225,6 +233,7 @@ export class GoalStore {
       );
     }
     this.#set(id, { status: 'active', workstream_id: workstreamId });
+    this.#log(id, 'Activado.');
   }
 
   /**
@@ -242,6 +251,7 @@ export class GoalStore {
     if (goal.status !== 'active')
       throw new Error(`Solo se pausa un objetivo activo; está ${goal.status}.`);
     this.#set(id, { status: 'paused' });
+    this.#log(id, 'Pausado.');
   }
 
   /** paused or blocked -> active. From blocked it also clears the pending question. */
@@ -258,6 +268,7 @@ export class GoalStore {
       );
     }
     this.#set(id, { status: 'active', blocked_reason: null, blocked_at: null });
+    this.#log(id, 'Reanudado.');
   }
 
   block(id: string, reason: string): void {
@@ -268,11 +279,13 @@ export class GoalStore {
       blocked_reason: reason,
       blocked_at: new Date().toISOString(),
     });
+    this.#log(id, `Bloqueado: ${reason}`);
   }
 
   complete(id: string): void {
     this.#mustRead(id);
     this.#set(id, { status: 'done', blocked_reason: null, blocked_at: null });
+    this.#log(id, 'Cumplido.');
   }
 
   cancel(id: string): void {
@@ -280,11 +293,17 @@ export class GoalStore {
     if (goal.status === 'done')
       throw new Error('Un objetivo cumplido no se cancela; ya está hecho.');
     this.#set(id, { status: 'cancelled', blocked_reason: null, blocked_at: null });
+    this.#log(id, 'Cancelado.');
   }
 
   updatePlan(id: string, plan: GoalStep[]): void {
-    this.#mustRead(id);
+    const antes = this.#mustRead(id);
     this.#set(id, { plan: JSON.stringify(plan) });
+    plan.forEach((paso, i) => {
+      if (paso.done && !antes.plan[i]?.done) {
+        this.#log(id, `Paso ${i + 1} hecho: ${paso.text}${paso.note ? ` — ${paso.note}` : ''}`);
+      }
+    });
   }
 
   /**
@@ -309,6 +328,7 @@ export class GoalStore {
         new Date().toISOString(),
         id,
       );
+    if (opts.count !== false) this.#log(id, `Tick: ${outcome}`);
   }
 
   tickAllowed(goal: Goal, dayKey: string): boolean {
@@ -332,6 +352,31 @@ export class GoalStore {
             .all(scope)
     ) as GoalRow[];
     return rows.map(mapGoal);
+  }
+
+  /** Actividad append-only del objetivo: transiciones, ticks y notas. */
+  #log(id: string, texto: string): void {
+    try {
+      this.#db
+        .prepare('INSERT INTO goal_actividad (goal_id, at, texto) VALUES (?, ?, ?)')
+        .run(id, new Date().toISOString(), texto.slice(0, 500));
+    } catch {
+      /* la actividad nunca tumba la operación que registra */
+    }
+  }
+
+  /** Nota de progreso de un tick o del dueño, sin tocar estado ni plan. */
+  anotarActividad(id: string, texto: string): void {
+    this.#mustRead(id);
+    if (!texto.trim()) throw new Error('La nota de actividad no puede estar vacía.');
+    this.#log(id, texto.trim());
+  }
+
+  actividad(id: string, limite = 50): Array<{ at: string; texto: string }> {
+    this.#mustRead(id);
+    return this.#db
+      .prepare('SELECT at, texto FROM goal_actividad WHERE goal_id = ? ORDER BY id DESC LIMIT ?')
+      .all(id, Math.max(1, Math.min(limite, 200))) as Array<{ at: string; texto: string }>;
   }
 
   #mustRead(id: string): Goal {

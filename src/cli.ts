@@ -71,6 +71,8 @@ import {
   retryTarget,
   rewindLastTurn,
 } from './retry-turn.js';
+import { enviarAvisosCompromisos } from './seguimiento/avisos.js';
+import { CompromisoStore } from './seguimiento/compromisos.js';
 import { arrancaSenuelo, SENUELO_AVISO_FILE } from './senuelo-arranque.js';
 import { fileFallbackText, foldAccents, sliceSafe } from './text.js';
 import { startWebhookServer, webhookConfig } from './webhook.js';
@@ -293,7 +295,7 @@ import { createFactorySync, loadInstalledFactoryTools } from './factory/loader.j
 import { createHolidayCheck, createProximoFestivo } from './festivos-rutinas.js';
 import { PlaybookStore } from './gestor/playbooks.js';
 import { effectOverrideReason, GestorStore } from './gestor/store.js';
-import { GoalNotifier, NOTIFY_FLUSH_INTERVAL_MS } from './goals/notify.js';
+import { GoalNotifier, NOTIFY_FLUSH_INTERVAL_MS, goalNotifyTarget } from './goals/notify.js';
 import { GoalRunner } from './goals/runner.js';
 import { GoalStore, splitGoalScope } from './goals/store.js';
 import { googleCalendarReader } from './google/calendar.js';
@@ -821,6 +823,7 @@ import { createBrowserTool } from './tools/browser.js';
 import { createCalendarTool } from './tools/calendar.js';
 import { createCasaTool } from './tools/casa.js';
 import { createCheckoutPage, createCheckoutTool } from './tools/checkout.js';
+import { createCompromisosTool } from './tools/compromisos.js';
 import type { ActionGate } from './tools/computer.js';
 import { createConexionesLeerTool } from './tools/conexiones-leer.js';
 import { createDatosEsTool } from './tools/datos-es.js';
@@ -3878,6 +3881,22 @@ async function serveCommand(control?: ControlStartup): Promise<number> {
         humanRepliedAfter: (scopeKey, sinceIso) =>
           sessions.hasHumanTurnSince(scopeKey, Date.parse(sinceIso)),
       }),
+      // Compromisos rastreados (reservas/entregas/planes con fecha) en la misma
+      // base que las metas; avisos fuera solo tras PA_COMPROMISOS_AVISOS y árbitro.
+      createCompromisosTool({
+        db: goalsDb,
+        scopeOf: scope,
+        programados: (scopeKey) => [
+          ...store.listRoutines(scopeKey).filter((r) => r.schedule).map((r) => ({
+            tipo: (r.name.startsWith('objetivo:') ? 'objetivo' : 'rutina') as 'objetivo' | 'rutina',
+            nombre: r.name, cuando: r.schedule ?? '', activo: r.enabled, proximaAt: null, ultimaAt: r.lastRunAt,
+          })),
+          ...store.listTriggers(scopeKey).map((t) => ({
+            tipo: 'disparador' as const, nombre: t.routine,
+            cuando: `${t.event}: ${t.match}`, activo: t.enabled, proximaAt: null, ultimaAt: t.lastFiredAt,
+          })),
+        ],
+      }),
       createGestionTool({ gestor: gestorStore, scopeOf: scope, playbooks, routines: store }),
       // Adopt a third-party service and serve it back privately (tailnet only):
       // proponer is free, instalar is always-ask in the Gate.
@@ -4689,6 +4708,36 @@ async function serveCommand(control?: ControlStartup): Promise<number> {
   }, NOTIFY_FLUSH_INTERVAL_MS);
   goalDeliveryTimer.unref();
   void goalNotifier.flushAll().catch(() => {}); // a reboot delivers at once
+  // Avisos de compromisos vencidos/próximos: tras PA_COMPROMISOS_AVISOS y con
+  // el árbitro global aprobando el carril; sin flag no sale nada. Cada aviso
+  // va al chat (e hilo) dueño del compromiso, como los de metas.
+  const compromisoStore = new CompromisoStore({ db: goalsDb });
+  const compromisosTimer = setInterval(() => {
+    void (async () => {
+      for (const scopeKey of compromisoStore.scopesConAbiertos()) {
+        const target = goalNotifyTarget(scopeKey);
+        if (!target) continue;
+        await enviarAvisosCompromisos({
+          store: compromisoStore,
+          scope: scopeKey,
+          arbitro: arbitroAvisos,
+          send: async (text) => {
+            const sentId = await telegram.send({
+              channel: 'telegram',
+              account: telegram.account,
+              chatId: target.chatId,
+              text,
+              threadId: target.threadId,
+              replyToMessageId: target.replyToMessageId,
+            });
+            if (sentId) messageThread.set(`${target.chatKey}:${sentId}`, scopeKey);
+            return Boolean(sentId);
+          },
+        }).catch((err: unknown) => log.warn('compromisos avisos failed', { err }));
+      }
+    })();
+  }, 30 * 60_000);
+  compromisosTimer.unref();
   // Tick de objetivo y tarea de rutina: src/daemon/goal-tick.ts y routine-task.ts.
   const threadTickDeps = {
     threadFor: getOrCreateThread,
