@@ -37,7 +37,11 @@ describe('verify · reusableBaseline', () => {
   it('rechaza una captura más vieja que el límite', () => {
     const old = timed({ takenAt: 1000 });
     expect(
-      reusableBaseline(old, { nativeWidth: 1920, nativeHeight: 1080 }, 1000 + DEFAULT_BASELINE_MAX_AGE_MS + 1),
+      reusableBaseline(
+        old,
+        { nativeWidth: 1920, nativeHeight: 1080 },
+        1000 + DEFAULT_BASELINE_MAX_AGE_MS + 1,
+      ),
     ).toBeNull();
   });
 
@@ -47,9 +51,15 @@ describe('verify · reusableBaseline', () => {
 
   it('rechaza una captura vacía o sin geometría', () => {
     expect(
-      reusableBaseline(timed({ image: Buffer.alloc(0) }), { nativeWidth: 1920, nativeHeight: 1080 }, 1100),
+      reusableBaseline(
+        timed({ image: Buffer.alloc(0) }),
+        { nativeWidth: 1920, nativeHeight: 1080 },
+        1100,
+      ),
     ).toBeNull();
-    expect(reusableBaseline(timed({ nativeWidth: 0 }), { nativeWidth: 0, nativeHeight: 1080 }, 1100)).toBeNull();
+    expect(
+      reusableBaseline(timed({ nativeWidth: 0 }), { nativeWidth: 0, nativeHeight: 1080 }, 1100),
+    ).toBeNull();
   });
 
   it('sin captura devuelve null', () => {
