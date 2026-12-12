@@ -27,6 +27,8 @@ export function envSwitch(value: string | undefined, byDefault: boolean): boolea
 export const ENV_SWITCHES: ReadonlyArray<{ name: string; byDefault: boolean }> = [
   { name: 'PA_SEMANTIC_RECALL', byDefault: true },
   { name: 'PA_MEMORY_CONSOLIDATE', byDefault: true },
+  // Correcciones del dueño → reglas aprendidas (memory/learned-rules.ts).
+  { name: 'PA_LEARN_CORRECTIONS', byDefault: true },
   { name: 'PA_ROUTINE_CATCHUP', byDefault: true },
   { name: 'PA_AUTO_RETRY', byDefault: true },
   // Tareas pasadas al agente (pull to agent): una por vez, solo del chat privado del dueño.

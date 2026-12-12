@@ -15,6 +15,7 @@ import { type BackgroundJob, backgroundStartedText } from '../core/background-de
 import { lazySchema, Type } from '../core/lazy-schema.js';
 import { resolveSpecialist, SPECIALISTS, specialistNames } from '../core/specialists.js';
 import type { SubagentPool } from '../core/subagent.js';
+import type { RunStep } from '../skills/lessons.js';
 
 export const DELEGATE_TOOL_NAME = 'delegate';
 
@@ -65,6 +66,8 @@ export interface DelegateDetails {
   error?: string;
   /** Se lanzó en segundo plano: el resultado llega después como turno del hilo. */
   background?: true;
+  /** Traza estructurada del hijo (tool/acción/ok) para el aprendizaje del padre. */
+  steps?: RunStep[];
 }
 
 function specialistLine(): string {
@@ -238,6 +241,7 @@ export function createDelegateTool(
       else if (args.specialist !== undefined) details.unknownSpecialist = args.specialist;
       if (denied) details.denied = true;
       if (error) details.error = error;
+      if (result.steps?.length) details.steps = result.steps;
 
       return {
         content: [{ type: 'text', text }],

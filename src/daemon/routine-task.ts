@@ -28,7 +28,7 @@ export function createRoutineTask<T extends TickThread>(
   deps: ThreadTickDeps<T>,
   stopOpts?: RoutineTaskStopOpts<T>,
 ): (prompt: string, ctx: RoutineRunContext) => Promise<string> {
-  const { threadFor, sessions, contextNoteFor, safeRemember } = deps;
+  const { threadFor, sessions, contextNoteFor, safeRemember, learn } = deps;
   return async (prompt, ctx) => {
     const [chatPart, threadRaw] = ctx.scope.split('#');
     if (!chatPart) return '';
@@ -55,6 +55,7 @@ export function createRoutineTask<T extends TickThread>(
       try {
         thread.agent.attachContext(contextNoteFor(thread, prompt));
         const result = await thread.agent.run(prompt);
+        if (learn) safeRemember(() => learn(thread, result));
         text = result.text ?? '';
         // Parada a medias: lo escrito hasta ahí no se manda como si fuera el informe.
         if (stop?.stopped) throw new RoutineStoppedError(ctx.routine.name);

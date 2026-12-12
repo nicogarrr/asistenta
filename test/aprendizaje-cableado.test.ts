@@ -36,30 +36,39 @@ import {
 
 const CLI = readFileSync(new URL('../src/cli.ts', import.meta.url), 'utf8');
 const ENV_FLAGS = readFileSync(new URL('../src/env-flags.ts', import.meta.url), 'utf8');
+const src = (rel: string) => readFileSync(new URL(`../src/${rel}`, import.meta.url), 'utf8');
 
 describe('aprendizaje cableado: cada pieza tiene llamador en producción', () => {
   it('el turno aprende de sus fallos y refina al momento', () => {
     // Al final de cada turno del daemon (runTurnInner), no en un test.
-    expect(CLI).toContain('recordLessons(skills, result.steps, learnDay)');
-    expect(CLI).toContain('refineFromLessons(skills, learned, learnDay)');
+    // Post-turno compartido chat/rutinas/objetivos (daemon/learn-from-run.ts).
+    expect(CLI).toContain('learnFromRun(skills, result, learnDay)');
     expect(CLI).toContain('learnFromTurn({');
     const turnAt = CLI.indexOf('const runTurnInner');
     expect(turnAt).toBeGreaterThan(0);
-    expect(CLI.indexOf('recordLessons(skills, result.steps')).toBeGreaterThan(turnAt);
-    expect(CLI.indexOf('refineFromLessons(skills, learned')).toBeGreaterThan(turnAt);
+    expect(CLI.indexOf('learnFromRun(skills, result, learnDay)')).toBeGreaterThan(turnAt);
     expect(CLI.indexOf('learnFromTurn({')).toBeGreaterThan(turnAt);
+    const shared = src('daemon/learn-from-run.ts');
+    expect(shared).toContain('recordLessons(skills, result.steps');
+    expect(shared).toContain('refineFromLessons(skills, learned, day)');
+    // Rutinas y objetivos llaman al mismo aprendizaje, no solo el chat.
+    expect(src('daemon/routine-task.ts')).toContain('learn(thread, result)');
+    expect(src('daemon/goal-tick.ts')).toContain('learn(thread, result');
+    expect(CLI).toContain('learn: (thread: Thread, result: AgentRunResult)');
   });
 
   it('los nudges alimentan el perfil y los instintos se observan', () => {
-    expect(CLI).toContain('nudgeTracker.record(nudge.suggestion, localDay())');
-    expect(CLI).toContain('instincts.observe(pattern, category, thread.key)');
+    expect(CLI).toContain('nudgeTracker.observe(nudge.suggestion, localDay())');
+    expect(CLI).toContain('nudgeTracker.markSaved(nudge.suggestion, localDay())');
+    expect(CLI).toContain('nudgeTracker.reject(nudge.suggestion)');
+    expect(CLI).toContain('instincts.observe(pattern, category, instinctScope)');
   });
 
   it('los instintos maduros llegan al agente en el contexto del turno', () => {
     // El hueco real: rules()/suggest() solo los leían los tests. La nota va
     // en el attachContext del turno, junto al resto del contexto.
-    expect(CLI).toContain('instincts.rules(thread.key)');
-    expect(CLI).toContain('instincts.suggest(thread.key)');
+    expect(CLI).toContain('instincts.rules(instinctScope)');
+    expect(CLI).toContain('instincts.suggest(instinctScope)');
     expect(CLI).toContain('formatInstinctsNote(');
     expect(CLI).toContain('instinctsNote');
     const attachAt = CLI.indexOf('thread.agent.attachContext(');
@@ -69,9 +78,23 @@ describe('aprendizaje cableado: cada pieza tiene llamador en producción', () =>
 
   it('la consolidación corre en el tick y viene encendida por defecto', () => {
     expect(CLI).toContain('runConsolidation({');
-    expect(CLI).toContain("isConsolidationDue(new Date(), weeklyState.lastSent('consolida'))");
+    expect(CLI).toContain("consolidationDue(weeklyState.lastSent('consolida'), new Date())");
     expect(CLI).toContain('void consolidateIfDue()');
     expect(ENV_FLAGS).toContain("PA_MEMORY_CONSOLIDATE', byDefault: true");
+  });
+});
+
+describe('aprendizaje cableado: subagentes y recall tambien cierran el bucle', () => {
+  it('la traza del hijo sube al padre y entra en su traza', () => {
+    expect(src('core/subagent-wiring.ts')).toContain('steps: r.steps');
+    expect(src('core/subagent.ts')).toContain('sanitizeSteps(result.steps)');
+    expect(src('tools/delegate.ts')).toContain('details.steps = result.steps');
+    expect(src('core/agent.ts')).toContain('details?.steps');
+  });
+
+  it('el volcado semanal de recall tiene lector con aviso', () => {
+    expect(CLI).toContain('recallHealth(dump.summary)');
+    expect(ENV_FLAGS).toContain("PA_LEARN_CORRECTIONS', byDefault: true");
   });
 });
 

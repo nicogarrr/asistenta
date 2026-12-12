@@ -76,6 +76,25 @@ function isRecallEvent(value: unknown): value is RecallEvent {
   );
 }
 
+/**
+ * Lector del volcado semanal: la telemetria se escribia y nadie la leia.
+ * Devuelve una linea de salud y si toca avisar (fallback alto o recalls que
+ * casi nunca devuelven nada, con muestra suficiente para no alarmar por ruido).
+ */
+export function recallHealth(summary: RecallSummary): { line: string; warn: boolean } {
+  const parts: string[] = [];
+  let warn = false;
+  for (const [source, s] of Object.entries(summary.bySource)) {
+    if (!s) continue;
+    parts.push(
+      `${source}: ${s.n} recalls, ${Math.round(s.shareWithAny * 100)}% con aciertos, ` +
+        `${Math.round(s.fallbackShare * 100)}% fallback lexico, ${Math.round(s.meanMs)}ms`,
+    );
+    if (s.n >= 10 && (s.fallbackShare > 0.5 || s.shareWithAny < 0.5)) warn = true;
+  }
+  return { line: parts.join('; ') || 'sin recalls esta semana', warn };
+}
+
 export interface RecallWeeklyDump {
   file: string;
   week: string;

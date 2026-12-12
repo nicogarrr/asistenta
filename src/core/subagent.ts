@@ -16,7 +16,9 @@
  * - No hereda aprobaciones previas. Cualquier accion sensible del hijo debe
  *   volver a pedir permiso por su cuenta.
  * - El hijo devuelve texto, no mensajes estructurados ni llamadas a tools del
- *   padre.
+ *   padre. Excepcion acotada: su traza estructurada de pasos (tool/accion/ok,
+ *   sin texto de resultados) sube al padre para que el aprendizaje vea
+ *   fallos->recuperaciones dentro del especialista (skills/lessons.ts).
  *
  * `budget` es opaco para el tipo, pero la implementacion por defecto entrega un
  * objeto con el techo de llamadas, la lista blanca de tools y la senal de
@@ -26,6 +28,8 @@
  * la senal y se devuelve un error; el resultado tardio del hijo se descarta, de
  * modo que nunca escribe en el hilo del padre.
  */
+
+import type { RunStep } from '../skills/lessons.js';
 
 /** Limites duros del pool. */
 export interface SubagentLimits {
@@ -92,6 +96,8 @@ export interface SubagentRunResult {
   text: string;
   toolCalls?: number;
   error?: string | null;
+  /** Traza estructurada del hijo (sin texto de tools), para aprender en el padre. */
+  steps?: RunStep[];
 }
 
 /** Dependencias inyectables: en tests basta una funcion en memoria. */
@@ -104,6 +110,25 @@ export interface SubagentResult {
   text: string;
   depth: number;
   error?: string;
+  steps?: RunStep[];
+}
+
+/** Solo etiquetas cortas viajan en la traza: nada de texto de herramientas. */
+const STEP_LABEL = /^[a-z][a-z0-9_-]{0,39}$/i;
+export function sanitizeSteps(steps: unknown): RunStep[] {
+  if (!Array.isArray(steps)) return [];
+  const out: RunStep[] = [];
+  for (const s of steps.slice(0, 200)) {
+    if (!s || typeof s !== 'object') continue;
+    const r = s as Record<string, unknown>;
+    if (typeof r.tool !== 'string' || !STEP_LABEL.test(r.tool)) continue;
+    out.push({
+      tool: r.tool,
+      action: typeof r.action === 'string' && STEP_LABEL.test(r.action) ? r.action : '',
+      ok: r.ok === true,
+    });
+  }
+  return out;
 }
 
 /**
@@ -341,7 +366,8 @@ export class SubagentPool {
         };
       }
 
-      return { text: result.text, depth };
+      const steps = sanitizeSteps(result.steps);
+      return { text: result.text, depth, ...(steps.length ? { steps } : {}) };
     } catch (error) {
       return {
         text: '',

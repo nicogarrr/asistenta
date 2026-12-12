@@ -14,6 +14,7 @@
  * seguridad. Una regla nunca puede dar permisos: solo endurecerlos.
  */
 import { localDay } from '../datecontext.js';
+import { envSwitchOn } from '../env-flags.js';
 import type { MemoryEntry, MemoryStore } from '../memory.js';
 
 export const LEARNED_TAG = 'aprendido';
@@ -24,7 +25,8 @@ export const MAX_RULE_CHARS = 200;
 export const MAX_RULES_PER_TURN = 3;
 
 export function learnCorrectionsEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
-  return (env.PA_LEARN_CORRECTIONS ?? '1').trim() !== '0';
+  // Registrado en env-flags.ts: `pa doctor` lo revisa y acepta sí/no humano.
+  return envSwitchOn('PA_LEARN_CORRECTIONS', env);
 }
 
 function norm(text: string): string {

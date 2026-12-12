@@ -12,6 +12,7 @@
  * read, edited or deleted like any skill; `lintSkill` flags the ones that look off.
  */
 
+import { log } from '../log.js';
 import { sliceSafe } from '../text.js';
 import { plainInline } from '../utils.js';
 import { type SkillStore, slugify } from './store.js';
@@ -83,8 +84,13 @@ const TOOL_FAMILIES: ReadonlyArray<ReadonlySet<string>> = [
     'playwright',
     'download',
   ]),
-  new Set(['mail', 'email', 'imap', 'smtp', 'gmail']),
-  new Set(['calendar', 'agenda', 'ics', 'gcal']),
+  new Set(['mail', 'email', 'imap', 'smtp', 'gmail', 'correo', 'correo_reglas', 'google']),
+  new Set(['calendar', 'agenda', 'ics', 'gcal', 'google']),
+  new Set(['documents', 'documentos', 'ocr', 'entregable']),
+  new Set(['renfe', 'renfe_cli', 'trafico', 'prepara_viaje']),
+  new Set(['tv', 'iphone', 'iphone_orden', 'iphone_pantalla', 'aire', 'luz']),
+  new Set(['gestion', 'cuentas', 'gastos', 'ahorro', 'divisas', 'gerarai', 'datos_es', 'boe']),
+  new Set(['tiempo', 'weather', 'gasolineras', 'festivos']),
   new Set([
     'shell',
     'exec',
@@ -99,7 +105,7 @@ const TOOL_FAMILIES: ReadonlyArray<ReadonlySet<string>> = [
   ]),
   new Set(['audio', 'tts', 'stt', 'speaker', 'altavoz', 'spotify', 'music', 'cast', 'youtube']),
   new Set(['telegram', 'whatsapp', 'send', 'message', 'chat']),
-  new Set(['weather', 'tiempo']),
+  new Set(['tareas', 'objetivo', 'rutina', 'decision', 'expertos', 'servicio', 'system']),
   new Set(['price', 'watch', 'checkout', 'bank', 'invoice']),
 ];
 
@@ -113,20 +119,27 @@ const GENERAL_FALLBACK_TOOLS = new Set([
   'computer',
 ]);
 
-function toolFamilyIndex(tool: string): number {
+function toolFamilies(tool: string): number[] {
   const lower = tool.toLowerCase();
-  return TOOL_FAMILIES.findIndex((fam) => fam.has(lower));
+  const out: number[] = [];
+  TOOL_FAMILIES.forEach((fam, i) => {
+    if (fam.has(lower)) out.push(i);
+  });
+  return out;
 }
 
 function areRelatedTools(failed: RunStep, worked: RunStep): boolean {
   const fTool = failed.tool.toLowerCase();
   const wTool = worked.tool.toLowerCase();
   if (fTool === wTool) return true;
-  const fFam = toolFamilyIndex(fTool);
-  const wFam = toolFamilyIndex(wTool);
-  if (fFam >= 0 && wFam >= 0) return fFam === wFam;
-  // A specialized/unknown tool (e.g. `renfe`, `fab_custom`) may fall back to a general web/automation tool.
-  if (fFam < 0 && GENERAL_FALLBACK_TOOLS.has(wTool)) return true;
+  const fFams = toolFamilies(fTool);
+  const wFams = new Set(toolFamilies(wTool));
+  // Una tool puede vivir en varias familias (google = correo+agenda): basta
+  // compartir una para que la recuperación sea de la misma capacidad.
+  if (fFams.some((f) => wFams.has(f))) return true;
+  // Una tool especializada (renfe, fab_custom) puede caer a una general
+  // web/automatizacion aunque tenga familia propia.
+  if (GENERAL_FALLBACK_TOOLS.has(wTool)) return true;
   return false;
 }
 
@@ -175,6 +188,12 @@ export function recordLessons(store: SkillStore, steps: readonly RunStep[], day:
   for (const r of findRecoveries(steps)) {
     try {
       const draft = lessonDraft(r, day);
+      const warnings = lintSkill({
+        steps: draft.steps,
+        notes: draft.notes ?? [],
+        whenToUse: draft.whenToUse,
+      });
+      if (warnings.length) log.warn('lesson lint', { name: draft.name, warnings });
       // A lesson seen again only gains the recurrence note: whatever the owner edited in
       // its steps, description or whenToUse stays as it is.
       const existing = store.read(slugify(draft.name));
@@ -226,7 +245,13 @@ export const SKILLS_INDEX_LINE_CHARS = 110;
  * 25 tokens per skill instead of the whole recipe, and still knows what exists.
  */
 export function skillsIndex(
-  skills: readonly { id: string; whenToUse: string; description: string; updatedAt: number }[],
+  skills: readonly {
+    id: string;
+    whenToUse: string;
+    description: string;
+    updatedAt: number;
+    notes?: readonly string[];
+  }[],
   max = SKILLS_INDEX_MAX,
 ): string {
   const lines = [...skills]
@@ -242,7 +267,15 @@ export function skillsIndex(
         hint.length > SKILLS_INDEX_LINE_CHARS
           ? `${sliceSafe(hint, SKILLS_INDEX_LINE_CHARS - 1)}…`
           : hint;
-      return `- ${s.id}: ${clipped}`;
+      // La nota de refine («si X falla, prueba Y») tiene que verse donde el
+      // modelo decide, no solo tras un `skills read` que nadie garantiza.
+      const refine = [...(s.notes ?? [])]
+        .reverse()
+        .find((n) => n.startsWith('Leccion aplicada en uso'));
+      const refineHint = refine
+        ? ` [${plainInline(refine.replace(/^Leccion aplicada en uso \([^)]*\): /, '')).slice(0, 80)}]`
+        : '';
+      return `- ${s.id}: ${clipped}${refineHint}`;
     });
   if (!lines.length) return '';
   const more = skills.length > max ? `\n(+${skills.length - max} más: skills list)` : '';
