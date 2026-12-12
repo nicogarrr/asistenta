@@ -9,7 +9,7 @@
  */
 import { googleFetch } from '../google/oauth.js';
 import { ConexionDenegada, ProveedorNoAutoriza, type RegistroConexiones } from './ficha.js';
-import { exigirConectoresReales } from './reales.js';
+import { exigirConectoresReales } from './flag.js';
 
 export const DRIVE_URL = 'https://www.googleapis.com/drive/v3/files';
 export const DRIVE_MAX = 20;

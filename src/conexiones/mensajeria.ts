@@ -11,7 +11,7 @@
  * este módulo es la ficha, el contrato y los mocks de test.
  */
 import { ConexionDenegada, type RegistroConexiones } from './ficha.js';
-import { exigirConectoresReales } from './reales.js';
+import { exigirConectoresReales } from './flag.js';
 
 export const MENSAJERIA_MAX = 20;
 const CHAT_MAX = 80;

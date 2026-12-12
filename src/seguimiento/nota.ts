@@ -10,6 +10,8 @@
  */
 import type { GoalStore } from '../goals/store.js';
 import { esSuperficieDueno } from '../memory/superficies.js';
+
+export { esSuperficieDueno };
 import type { CompromisoStore } from './compromisos.js';
 
 export function renderSeguimientoNote(input: {
@@ -48,4 +50,31 @@ export function renderSeguimientoNote(input: {
     ...abiertos,
     '</seguimiento>',
   ].join('\n');
+}
+
+/**
+ * ¿Este hilo es una superficie del dueño? Su DM en vivo O cualquier turno
+ * sobre su hilo privado (panel, voz, rutina, tick de objetivo), que no trae
+ * inbound vivo. Solo para memoria/objetivos/compromisos; las acciones
+ * sensibles siguen exigiendo el DM en vivo.
+ */
+export function esHiloDelDueno(
+  threadKey: string,
+  ownerId: number | null,
+  inboundEsDueno: boolean,
+): boolean {
+  return inboundEsDueno || esSuperficieDueno(threadKey, ownerId);
+}
+
+/** Nota de seguimiento sin tumbar el turno si algo falla al renderizarla. */
+export function seguimientoNoteSeguro(input: {
+  goals: GoalStore;
+  compromisos: CompromisoStore;
+  ownerId: number | null;
+}): string {
+  try {
+    return renderSeguimientoNote(input);
+  } catch {
+    return '';
+  }
 }
