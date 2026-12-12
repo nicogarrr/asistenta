@@ -1,0 +1,153 @@
+// Guarda de arquitectura con trinquete (fase 0/1 del troceo de cli.ts,
+// auditoría 2026-12-12): cli.ts y serveCommand solo pueden bajar, el
+// fan-out de cli.ts no puede crecer y no pueden aparecer ciclos nuevos
+// ni más grandes. Uso: node qa/arquitectura.mjs [--json]
+// Sale 1 si alguna cifra supera su presupuesto. Al bajar una cifra de
+// verdad, baja también su presupuesto aquí en la misma PR: el trinquete
+// es el mecanismo que impide que el monolito vuelva a crecer en silencio.
+//
+// Medición por texto (regex sobre import/export-from/import() relativos),
+// igual que la auditoría: puede perder imports construidos dinámicamente.
+
+import { readdirSync, readFileSync, statSync } from 'node:fs';
+import { dirname, join, normalize } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+process.chdir(join(dirname(fileURLToPath(import.meta.url)), '..'));
+
+// Presupuestos = cifra medida al cerrar la fase 1 (cola pura fuera).
+// Solo se bajan; subirlos exige justificarlo en la PR que lo haga.
+const BUDGET = {
+  cliLines: 13_184,
+  serveLines: 11_064,
+  cliFanout: 454,
+  sccCount: 9,
+  sccMaxSize: 4,
+};
+
+const walk = (d) =>
+  readdirSync(d).flatMap((n) => {
+    const p = join(d, n).split('\\').join('/');
+    return statSync(p).isDirectory()
+      ? walk(p)
+      : p.endsWith('.ts') && !p.endsWith('.d.ts')
+        ? [p]
+        : [];
+  });
+
+const files = walk('src');
+const fileSet = new Set(files);
+const texts = new Map(files.map((f) => [f, readFileSync(f, 'utf8')]));
+
+function specifiers(text) {
+  const out = new Set();
+  for (const m of text.matchAll(/(?:from\s+|import\s*\(\s*)'(\.[^']+)'/g)) out.add(m[1]);
+  return out;
+}
+
+function resolve(from, spec) {
+  const base = normalize(join(dirname(from), spec))
+    .split('\\')
+    .join('/');
+  return (
+    [base.replace(/\.js$/, '.ts'), `${base}.ts`, `${base}/index.ts`].find((c) => fileSet.has(c)) ??
+    null
+  );
+}
+
+// Grafo de módulos y SCC (Tarjan iterativo: el grafo tiene ~700 nodos).
+const graph = new Map();
+for (const f of files) {
+  const edges = new Set();
+  for (const spec of specifiers(texts.get(f))) {
+    const target = resolve(f, spec);
+    if (target && target !== f) edges.add(target);
+  }
+  graph.set(f, [...edges]);
+}
+
+function stronglyConnected(graph) {
+  const index = new Map();
+  const low = new Map();
+  const onStack = new Set();
+  const stack = [];
+  const result = [];
+  let counter = 0;
+  for (const root of graph.keys()) {
+    if (index.has(root)) continue;
+    const work = [[root, 0]];
+    while (work.length) {
+      const frame = work[work.length - 1];
+      const [node, childPos] = frame;
+      if (childPos === 0) {
+        index.set(node, counter);
+        low.set(node, counter);
+        counter += 1;
+        stack.push(node);
+        onStack.add(node);
+      }
+      const children = graph.get(node) ?? [];
+      if (childPos < children.length) {
+        frame[1] += 1;
+        const child = children[childPos];
+        if (!index.has(child)) work.push([child, 0]);
+        else if (onStack.has(child)) low.set(node, Math.min(low.get(node), index.get(child)));
+      } else {
+        work.pop();
+        if (work.length) {
+          const parent = work[work.length - 1][0];
+          low.set(parent, Math.min(low.get(parent), low.get(node)));
+        }
+        if (low.get(node) === index.get(node)) {
+          const scc = [];
+          let member;
+          do {
+            member = stack.pop();
+            onStack.delete(member);
+            scc.push(member);
+          } while (member !== node);
+          if (scc.length > 1) result.push(scc);
+        }
+      }
+    }
+  }
+  return result;
+}
+
+const cli = texts.get('src/cli.ts');
+const cliLines = cli.split('\n').length;
+const serveStart = cli.indexOf('async function serveCommand');
+const serveEnd = cli.indexOf('\n/**\n * True only when node was asked to run THIS file.');
+const serveLines =
+  serveStart >= 0 && serveEnd > serveStart
+    ? cli.slice(serveStart, serveEnd).split('\n').length
+    : Number.POSITIVE_INFINITY;
+const cliFanout = new Set(
+  [...specifiers(cli)].map((spec) => resolve('src/cli.ts', spec)).filter(Boolean),
+).size;
+const sccs = stronglyConnected(graph);
+const metrics = {
+  cliLines,
+  serveLines,
+  cliFanout,
+  sccCount: sccs.length,
+  sccMaxSize: sccs.reduce((max, scc) => Math.max(max, scc.length), 0),
+};
+
+const violations = Object.entries(BUDGET)
+  .filter(([key, budget]) => metrics[key] > budget)
+  .map(([key, budget]) => `${key}: ${metrics[key]} > presupuesto ${budget}`);
+
+if (process.argv.includes('--json')) {
+  console.log(JSON.stringify({ metrics, budget: BUDGET, violations, sccs }, null, 2));
+} else {
+  console.log(
+    `arquitectura: cli.ts ${metrics.cliLines}/${BUDGET.cliLines} líneas, ` +
+      `serveCommand ${metrics.serveLines}/${BUDGET.serveLines}, ` +
+      `fan-out ${metrics.cliFanout}/${BUDGET.cliFanout}, ` +
+      `ciclos ${metrics.sccCount}/${BUDGET.sccCount} (mayor ${metrics.sccMaxSize}/${BUDGET.sccMaxSize})`,
+  );
+  for (const scc of sccs) console.log(`  ciclo: ${scc.join(' -> ')}`);
+  for (const v of violations) console.error(`  VIOLACIÓN ${v}`);
+}
+process.exit(violations.length ? 1 : 0);
