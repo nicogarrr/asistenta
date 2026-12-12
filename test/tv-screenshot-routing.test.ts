@@ -5,7 +5,7 @@ import { wantsScreenshot, wantsTvScreenshot } from '../src/cli.js';
 /**
  * «enséñame la pantalla de la TV» y «ponme un vídeo» cumplían wantsScreenshot() y el
  * daemon mandaba la pantalla del PC. La tele va por cmdScreenTv (SSAP); el PC sigue
- * por sendScreenShot. La decisión está en runTurnInner (src/cli.ts).
+ * por sendScreenShot. La decisión está en runTurnInner (src/daemon/run-turn.ts).
  */
 describe('captura: tele vs PC', () => {
   it('las peticiones de la tele van por cmdScreenTv', () => {
@@ -36,7 +36,7 @@ describe('captura: tele vs PC', () => {
   });
 
   it('runTurnInner elige cmdScreenTv antes que sendScreenShot', () => {
-    const cli = readFileSync(new URL('../src/cli.ts', import.meta.url), 'utf8');
+    const cli = readFileSync(new URL('../src/daemon/run-turn.ts', import.meta.url), 'utf8');
     expect(cli).toMatch(/if \(!out && wantsScreenshot\(inbound\.text\)\) \{/);
     expect(cli).toMatch(
       /if \(wantsTvScreenshot\(inbound\.text\)\) \{[\s\S]{0,500}?cmdScreenTv\(inbound\)/,

@@ -44,7 +44,9 @@ describe('fallos del modelo sin mandar a /compactar ni /reintentar', () => {
 
   it('el chat de Telegram hace la pregunta y apunta la respuesta; el panel no', () => {
     const cli = readFileSync(new URL('../src/cli.ts', import.meta.url), 'utf8');
-    expect(cli).toContain('chatReplyText(result) + modelErrorAsk(inbound, result, !out)');
+    // Fase 3 del troceo: la respuesta la compone el turno (daemon/run-turn.ts).
+    const turn = readFileSync(new URL('../src/daemon/run-turn.ts', import.meta.url), 'utf8');
+    expect(turn).toContain('chatReplyText(result) + modelErrorAsk(inbound, result, !out)');
     expect(cli).toMatch(
       /preguntas\.ask\(chatKey\(inbound\), cmd, \{ answer: \(t\) => \(SI_RESPUESTA\.test\(t\) \? '' : null\) \}\)/,
     );

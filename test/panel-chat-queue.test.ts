@@ -88,8 +88,10 @@ describe('chat del panel → turno normal del daemon (paso 2)', () => {
 
   describe('cableado en cli.ts', () => {
     const cli = readFileSync(new URL('../src/cli.ts', import.meta.url), 'utf8');
-    const start = cli.indexOf('const runTurnInner = async (');
-    const runTurnSrc = cli.slice(start, cli.indexOf('\n  };\n', start));
+    // Fase 3 del troceo: runTurnInner vive en daemon/run-turn.ts.
+    const turn = readFileSync(new URL('../src/daemon/run-turn.ts', import.meta.url), 'utf8');
+    const start = turn.indexOf('const runTurnInner = async (');
+    const runTurnSrc = turn.slice(start, turn.indexOf('\n  };\n', start));
 
     it('el panel usa runTurn con salida propia y apunta el turno en lastTurns', () => {
       expect(cli).toMatch(/return runPanelChat\(thread, text, \{/);

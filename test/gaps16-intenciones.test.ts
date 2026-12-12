@@ -121,9 +121,11 @@ describe('gaps-16: intenciones desde notas de voz', () => {
 
   it('el camino de voz llama al ayudante con lo oído, solo en el privado del dueño', () => {
     const src = readFileSync(join(__dirname, '..', 'src', 'cli.ts'), 'utf8');
-    const voz = src.indexOf('atenderIntencionesDe(inbound, heard.text, tell)');
+    // Fase 3 del troceo: la llamada desde la voz vive en el turno.
+    const turn = readFileSync(join(__dirname, '..', 'src', 'daemon', 'run-turn.ts'), 'utf8');
+    const voz = turn.indexOf('atenderIntencionesDe(inbound, heard.text, tell)');
     expect(voz).toBeGreaterThan(0);
-    const antes = src.slice(voz - 400, voz);
+    const antes = turn.slice(voz - 400, voz);
     expect(antes).toContain('isOwnerDm(inbound, vigilanteOwnerId)');
     expect(antes).toContain('!opts.external');
     expect(src).toContain('crear: !inbound.forwardedFrom');

@@ -58,6 +58,8 @@ describe('el botón «🔄 Reintentar»', () => {
 
 describe('dónde sale', () => {
   const cli = readFileSync('src/cli.ts', 'utf8');
+  // Fase 3 del troceo: el turno vive en daemon/run-turn.ts.
+  const turn = readFileSync('src/daemon/run-turn.ts', 'utf8');
 
   it('el turno apunta el id del mensaje del dueño para el botón', () => {
     expect(cli).toMatch(
@@ -66,18 +68,18 @@ describe('dónde sale', () => {
   });
 
   it('una respuesta con error que no se reintenta sola lo lleva', () => {
-    expect(cli).toMatch(
+    expect(turn).toMatch(
       /if \(!out && result\.error !== null && !autoRetryLater && !opts\.external\)\s+retryOffered\.add\(inbound\.messageId\);/,
     );
     expect(cli).toContain(
       'const retry = retryOffered.delete(inbound.messageId) ? retryButtons(thread) : undefined;',
     );
-    expect(cli).toContain('autoRetryLater = delay !== null;');
+    expect(turn).toContain('autoRetryLater = delay !== null;');
     expect(cli).toContain(': (retry ?? quickReplyButtons(short.text));');
   });
 
   it('un turno que revienta también', () => {
-    expect(cli).toMatch(
+    expect(turn).toMatch(
       /friendlyError\(err, 'Algo falló: '\), \{\s+quote: true,\s+buttons: opts\.external \? undefined : retryButtons\(thread\),/,
     );
   });

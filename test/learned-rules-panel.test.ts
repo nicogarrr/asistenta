@@ -101,7 +101,9 @@ describe('aprender de las correcciones escritas en el chat del panel', () => {
     const calls = src.match(/runTurn\(t, panelInbound, said, \{ out, panel: true \}\)/g) ?? [];
     expect(calls).toHaveLength(2);
     expect(src.match(/panel: true/g) ?? []).toHaveLength(2);
-    expect(src).toContain(
+    // Fase 3 del troceo: panelOwner lo calcula el turno (daemon/run-turn.ts).
+    const turn = readFileSync(new URL('../src/daemon/run-turn.ts', import.meta.url), 'utf8');
+    expect(turn).toContain(
       "panelOwner: opts.panel === true && opts.out !== undefined && thread.name === 'main'",
     );
   });

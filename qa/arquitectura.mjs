@@ -42,10 +42,14 @@ process.chdir(join(dirname(fileURLToPath(import.meta.url)), '..'));
 // Re-medido al rebasar sobre #2653 (huérfanos: tarea_navegador entra en
 // daemon/thread-tools.ts, no en cli.ts) y #2654 (duplicados): 12.189 /
 // 10.256 / 410; presupuesto bajado a la cifra medida.
+// Bajada (troceo fase 3, 2026-12-13): el turno del daemon (runTurnInner,
+// ~1.100 líneas) salió de cli.ts a daemon/run-turn.ts con dependencias
+// inyectadas, sin cambiar comportamiento. Presupuesto = cifra medida tras
+// la extracción: 11.079 / 9.209 / 401.
 const BUDGET = {
-  cliLines: 12_189,
-  serveLines: 10_256,
-  cliFanout: 410,
+  cliLines: 11_079,
+  serveLines: 9_209,
+  cliFanout: 401,
   sccCount: 11,
   sccMaxSize: 4,
 };

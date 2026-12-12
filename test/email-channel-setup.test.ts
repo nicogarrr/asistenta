@@ -103,8 +103,10 @@ describe('pollCommandMail', () => {
 describe('cableado en el daemon', () => {
   it('un turno de correo se marca como contenido externo justo después de limpiar la marca', () => {
     const cli = readFileSync(new URL('../src/cli.ts', import.meta.url), 'utf8');
-    const clear = cli.indexOf('thread.gate.clearTaint(thread.key);');
-    const mark = cli.indexOf(
+    // Fase 3 del troceo: el turno vive en daemon/run-turn.ts.
+    const turn = readFileSync(new URL('../src/daemon/run-turn.ts', import.meta.url), 'utf8');
+    const clear = turn.indexOf('thread.gate.clearTaint(thread.key);');
+    const mark = turn.indexOf(
       'if (inbound.channel === EMAIL_CHANNEL) taintEmailTurn(thread.gate, thread.key, inbound.text);',
     );
     expect(clear).toBeGreaterThan(0);

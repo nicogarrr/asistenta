@@ -109,12 +109,13 @@ describe('reintento automático sin red o con el modelo caído', () => {
   });
 
   it('el chat de Telegram lo usa: cancela con un mensaje nuevo y reintenta en silencio', () => {
-    const cli = readFileSync('src/cli.ts', 'utf8');
+    // Fase 3 del troceo: el turno vive en daemon/run-turn.ts.
+    const cli = readFileSync('src/daemon/run-turn.ts', 'utf8');
     expect(cli).toMatch(
       /if \(opts\.autoRetry === undefined && !opts\.external\) autoRetries\.cancel\(thread\.key\);/,
     );
     expect(cli).toMatch(/isOutageError\(result\.error\)/);
     expect(cli).toMatch(/autoRetryTurn\(thread, inbound, generation, attempt\)/);
-    expect(cli).toMatch(/else if \(text2\) await answer\(thread, inbound, text2\);/);
+    expect(cli).toMatch(/else if \(text2\) await answer\(thread, inbound, text2[,)]/);
   });
 });
