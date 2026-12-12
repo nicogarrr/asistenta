@@ -25,7 +25,8 @@
     "test:e2e": "vitest run test/e2e-scenarios.test.ts test/e2e-agent-loop.test.ts test/e2e-memory-scopes.test.ts",
     "eval:memoria": "vitest run test/memoria-bucle-evals.test.ts",
     "start": "node dist/pa.js",
-    "dev": "tsx src/cli.ts"
+    "dev": "tsx src/cli.ts",
+    "puerta": "node scripts/puerta-local.mjs"
   },
   "dependencies": {
     "@earendil-works/pi-agent-core": "1.8.0",
