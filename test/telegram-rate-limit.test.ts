@@ -62,7 +62,10 @@ it('shares a 429 cooldown with concurrent sends to other chats', async () => {
   expect(harness.state.calls).toHaveLength(3);
   expect(harness.state.calls.slice(1).every((call) => call.at >= start + 7_000)).toBe(true);
   const [one, two] = harness.state.calls.slice(1);
-  expect(one && two && two.at - one.at).toBeGreaterThanOrEqual(1_100);
+  // Carriles: el cooldown del 429 es global, pero el espaciado de 1,1 s es
+  // POR CHAT; chats distintos solo se separan el hueco global (50 ms).
+  expect(one && two && two.at - one.at).toBeGreaterThanOrEqual(50);
+  expect(one && two && two.at - one.at).toBeLessThan(1_100);
 });
 
 it('fails fast rather than holding the global gate beyond the retry budget', async () => {
