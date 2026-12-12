@@ -21,11 +21,63 @@ export const DELEGATE_TOOL_NAME = 'delegate';
 
 const DelegateParams = lazySchema(() =>
   Type.Object({
-    task: Type.String({
-      minLength: 1,
-      maxLength: 4000,
-      description: 'Tarea concreta y autocontenida para el subagente, con el resultado esperado.',
-    }),
+    accion: Type.Optional(
+      Type.Union(
+        [
+          Type.Literal('delegar'),
+          Type.Literal('listar'),
+          Type.Literal('enviar'),
+          Type.Literal('cerrar'),
+        ],
+        {
+          description:
+            'delegar (por defecto): lanza subagente(s). listar: subagentes de esta conversación con id y estado. enviar: instrucción a un subagente en marcha (id + mensaje). cerrar: corta un subagente concreto (id) sin tocar a los demás.',
+        },
+      ),
+    ),
+    task: Type.Optional(
+      Type.String({
+        minLength: 1,
+        maxLength: 4000,
+        description: 'Tarea concreta y autocontenida para el subagente, con el resultado esperado.',
+      }),
+    ),
+    contexto: Type.Optional(
+      Type.String({
+        maxLength: 4000,
+        description:
+          'Extracto acotado que el hijo necesita (hechos, rutas, cifras ya comprobadas). El hijo no ve esta conversación: sin esto empieza de cero. No pegues el historial entero.',
+      }),
+    ),
+    presupuesto: Type.Optional(
+      Type.Integer({
+        minimum: 0,
+        maximum: 150,
+        description:
+          'Techo de llamadas a herramientas de este subagente (por defecto 25; nunca por encima del límite del pool).',
+      }),
+    ),
+    etiqueta: Type.Optional(
+      Type.String({
+        minLength: 1,
+        maxLength: 60,
+        description: 'Nombre corto para reconocerlo en accion=listar.',
+      }),
+    ),
+    id: Type.Optional(
+      Type.String({
+        minLength: 1,
+        maxLength: 64,
+        description: 'Id del subagente (lo da accion=listar o el arranque en segundo plano).',
+      }),
+    ),
+    mensaje: Type.Optional(
+      Type.String({
+        minLength: 1,
+        maxLength: 2000,
+        description: 'Instrucción para accion=enviar: se la lee el subagente a mitad de tarea.',
+      }),
+    ),
     role: Type.Optional(
       Type.Union([Type.Literal('explorer'), Type.Literal('planner'), Type.Literal('implementer')], {
         description:
@@ -57,6 +109,14 @@ const DelegateParams = lazySchema(() =>
 
 export interface DelegateDetails {
   depth: number;
+  /** Id en el registro del pool (delegar y segundo plano). */
+  id?: string;
+  /** Llamadas a herramientas declaradas por el hijo. */
+  toolCalls?: number;
+  /** Duración medida del hijo. */
+  durationMs?: number;
+  /** Traza estructurada del hijo (tool/acción/ok) para el aprendizaje del padre. */
+  steps?: RunStep[];
   /** Especialista que hizo la tarea (nombre canonico). */
   specialist?: string;
   /** Nombre pedido que no existe: lo hizo un subagente generico. */
@@ -66,8 +126,6 @@ export interface DelegateDetails {
   error?: string;
   /** Se lanzó en segundo plano: el resultado llega después como turno del hilo. */
   background?: true;
-  /** Traza estructurada del hijo (tool/acción/ok) para el aprendizaje del padre. */
-  steps?: RunStep[];
 }
 
 function specialistLine(): string {
@@ -116,6 +174,35 @@ export function approvedBeforeErrorNotice(specialistTitle: string, granted: numb
   return `Ojo: antes del fallo ${what} del especialista ${specialistTitle}, que pudo hacerse igualmente. No digas que no se hizo nada: compruébalo o díselo así al usuario.`;
 }
 
+let backgroundSeq = 0;
+
+function fmtDur(ms: number): string {
+  if (ms < 1000) return `${ms} ms`;
+  const sec = ms / 1000;
+  if (sec < 60) return `${sec.toFixed(1).replace('.', ',')} s`;
+  return `${(sec / 60).toFixed(1).replace('.', ',')} min`;
+}
+
+/** Lista del registro para el modelo: id, estado y coste, sin sondear nada. */
+export function subagentListText(pool: SubagentPool, owner?: string): string {
+  const entries = pool.list(owner);
+  if (entries.length === 0) {
+    return 'No hay subagentes registrados en esta conversación (ni en marcha ni recientes).';
+  }
+  const lines = entries.map((e) => {
+    const who = e.specialist ? `especialista ${e.specialist}` : (e.role ?? 'explorer');
+    const cost = e.toolCalls !== undefined ? ` · ${e.toolCalls}/${e.maxToolCalls} llamadas` : '';
+    const dur = e.durationMs !== undefined ? ` · ${fmtDur(e.durationMs)}` : '';
+    const err = e.error ? ` · ${e.error}` : '';
+    return `- ${e.id} [${e.status}] ${e.label} (${who})${cost}${dur}${err}`;
+  });
+  return [
+    'Subagentes de esta conversación (en marcha y recientes):',
+    ...lines,
+    'Con accion=enviar (id + mensaje) le mandas una instrucción a uno en marcha; con accion=cerrar (id) lo cortas sin tocar a los demás. Los resultados en segundo plano llegan solos: no esperes sondeando esta lista.',
+  ].join('\n');
+}
+
 /**
  * Crea la tool `delegate` sobre un pool ya configurado. `depthOf` devuelve la
  * profundidad del agente actual (el padre); el pool calcula la del hijo.
@@ -141,7 +228,8 @@ export function createDelegateTool(
     name: DELEGATE_TOOL_NAME,
     label: 'Delegar',
     description: [
-      'Delega una tarea acotada a un subagente con historial y contexto nuevos.',
+      'Delega una tarea acotada a un subagente con historial y contexto nuevos. Para varias subtareas en paralelo con dependencias y presupuesto total, usa plan si está disponible en esta herramienta.',
+      'Con accion=listar ves los subagentes de esta conversación; con enviar le mandas una instrucción a uno en marcha y con cerrar lo cortas sin tocar a los demás. Los de segundo plano devuelven su resultado solos: no sondees la lista esperando.',
       'Usalo para trabajo paralelizable o de lectura larga (buscar, resumir, comparar fuentes) que ensuciaria este hilo.',
       'No lo uses para pagos, compras, mensajes a terceros, borrados, escrituras ni decisiones irreversibles: el hijo no hereda aprobaciones previas y esas acciones seguirian necesitando permiso.',
       'Pasa en tools solo herramientas sin efectos secundarios; el hijo no recibe el transcript del padre ni sus permisos, y devuelve un resumen en texto.',
@@ -150,24 +238,82 @@ export function createDelegateTool(
     parameters: DelegateParams(),
     executionMode: 'parallel',
     execute: async (_toolCallId, args, signal) => {
+      const owner = thread?.owner;
+      const fail = (text: string) => ({
+        content: [{ type: 'text' as const, text }],
+        details: { depth: depthOf(), error: text } as DelegateDetails,
+      });
+      // Registro: listar/enviar/cerrar no lanzan a nadie ni gastan presupuesto.
+      if (args.accion === 'listar') {
+        return {
+          content: [{ type: 'text' as const, text: subagentListText(pool, owner) }],
+          details: { depth: depthOf() } as DelegateDetails,
+        };
+      }
+      if (args.accion === 'enviar' || args.accion === 'cerrar') {
+        if (!args.id)
+          return fail(`accion=${args.accion} necesita el id del subagente (accion=listar los da).`);
+        if (args.accion === 'cerrar') {
+          const closed = pool.close(args.id, owner);
+          return closed.ok
+            ? {
+                content: [
+                  {
+                    type: 'text' as const,
+                    text: `Subagente ${args.id} cerrado; su resultado se descarta y los demás siguen.`,
+                  },
+                ],
+                details: { depth: depthOf(), id: args.id } as DelegateDetails,
+              }
+            : fail(closed.reason ?? `No se pudo cerrar ${args.id}.`);
+        }
+        if (!args.mensaje)
+          return fail('accion=enviar necesita mensaje: la instrucción para el subagente.');
+        const sent = pool.send(args.id, args.mensaje, owner);
+        return sent.ok
+          ? {
+              content: [
+                {
+                  type: 'text' as const,
+                  text: sent.delivered
+                    ? `Instrucción entregada al subagente ${args.id}; la tendrá en cuenta a mitad de tarea.`
+                    : `Instrucción encolada para el subagente ${args.id}; se le entrega en cuanto arranque.`,
+                },
+              ],
+              details: { depth: depthOf(), id: args.id } as DelegateDetails,
+            }
+          : fail(sent.reason ?? `No se pudo enviar a ${args.id}.`);
+      }
+      if (args.task === undefined || args.task.trim() === '') {
+        return fail(
+          'Falta task: la tarea autocontenida para el subagente (o accion=listar para ver los que corren).',
+        );
+      }
+      const task = args.task;
       const specialist =
         args.specialist === undefined ? undefined : resolveSpecialist(args.specialist);
       // En segundo plano solo el subagente genérico (lectura): un especialista con
       // efectos pregunta al humano y eso no puede quedarse colgado fuera del turno.
       if (args.background === true && args.specialist === undefined && thread?.background) {
+        const bgId = `bg-${Date.now().toString(36)}-${++backgroundSeq}`;
         const parentTools = thread.parentTools;
         const owner = thread.owner;
         const started = thread.background({
-          task: args.task,
+          task,
           // Se guardan en el diario para reaplicarlos al retomar tras un reinicio.
           ...(args.role ? { role: args.role } : {}),
           ...(args.tools ? { tools: args.tools } : {}),
           run: async (jobSignal) => {
             const result = await pool.run({
-              task: args.task,
+              id: bgId,
+              task,
               parentDepth: depthOf(),
               ...(args.role ? { role: args.role } : {}),
               ...(args.tools ? { tools: args.tools } : {}),
+              ...(args.contexto ? { contexto: args.contexto } : {}),
+              ...(args.etiqueta ? { label: args.etiqueta } : {}),
+              ...(args.presupuesto !== undefined ? { maxToolCalls: args.presupuesto } : {}),
+              ...(owner ? { owner } : {}),
               signal: jobSignal,
               // Sin approve: el hijo no hereda aprobaciones ni puede pedirlas.
               context: { parentTools, ...(owner ? { owner } : {}) },
@@ -179,8 +325,13 @@ export function createDelegateTool(
         });
         if (started) {
           return {
-            content: [{ type: 'text', text: backgroundStartedText(args.task) }],
-            details: { depth: depthOf() + 1, background: true },
+            content: [
+              {
+                type: 'text',
+                text: `${backgroundStartedText(task)} Id: ${bgId} (delegate accion=listar para verlo, enviar para instruirlo, cerrar para cortarlo).`,
+              },
+            ],
+            details: { depth: depthOf() + 1, background: true, id: bgId },
           };
         }
       }
@@ -198,8 +349,12 @@ export function createDelegateTool(
           }
         : undefined;
       const result = await pool.run({
-        task: args.task,
+        task,
         parentDepth: depthOf(),
+        ...(args.contexto ? { contexto: args.contexto } : {}),
+        ...(args.etiqueta ? { label: args.etiqueta } : {}),
+        ...(args.presupuesto !== undefined ? { maxToolCalls: args.presupuesto } : {}),
+        ...(owner ? { owner } : {}),
         ...(specialist ? { specialist: specialist.name } : {}),
         ...(args.role ? { role: args.role } : {}),
         ...(args.tools ? { tools: args.tools } : {}),
@@ -237,11 +392,14 @@ export function createDelegateTool(
           ? `${unknownSpecialistNotice(args.specialist)}\n\n${body}`
           : body;
       const details: DelegateDetails = { depth: result.depth };
+      if (result.id) details.id = result.id;
+      if (result.toolCalls !== undefined) details.toolCalls = result.toolCalls;
+      if (result.durationMs !== undefined) details.durationMs = result.durationMs;
+      if (result.steps?.length) details.steps = result.steps;
       if (specialist) details.specialist = specialist.name;
       else if (args.specialist !== undefined) details.unknownSpecialist = args.specialist;
       if (denied) details.denied = true;
       if (error) details.error = error;
-      if (result.steps?.length) details.steps = result.steps;
 
       return {
         content: [{ type: 'text', text }],
