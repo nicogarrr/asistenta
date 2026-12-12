@@ -15,6 +15,14 @@ const MAX_READ_BYTES = 512 * 1024;
 export const DEFAULT_READ_LINES = 2000;
 /** Chars returned in one read, whatever the line count (one-line minified files). Kept under MAX_TOOL_RESULT_CHARS (16k) so the generic backstop never cuts a read result. */
 export const MAX_READ_CHARS = 15_000;
+/**
+ * Entradas que devuelve `list` como máximo (cabeza + cola). Sin tope, listar
+ * `test/` de este repo son 2.208 entradas (~62k caracteres): el recorte genérico
+ * de resultados lo dejaba en 16k perdiendo el centro sin decir cuántas faltan.
+ * 250 deja intactos los directorios normales (src/ tiene 219) y acota el resto
+ * a ~7k caracteres con el conteo y cómo estrechar.
+ */
+export const MAX_LIST_ENTRIES = 250;
 
 const ReadParams = lazySchema(() =>
   Type.Object({
@@ -179,9 +187,23 @@ export const listTool: AgentTool<ReturnType<typeof ListParams>> = {
     const items = readdirSync(path, { withFileTypes: true })
       .map((d) => (d.isDirectory() ? `${d.name}/` : d.name))
       .sort();
+    if (items.length <= MAX_LIST_ENTRIES) {
+      return {
+        content: [{ type: 'text', text: items.join('\n') || '(empty)' }],
+        details: { path, count: items.length },
+      };
+    }
+    const head = items.slice(0, 200);
+    const tail = items.slice(-50);
+    const omitted = items.length - head.length - tail.length;
+    const text = [
+      ...head,
+      `[... ${omitted} entradas omitidas de ${items.length} en total; lista una subcarpeta o filtra con shell para ver el resto ...]`,
+      ...tail,
+    ].join('\n');
     return {
-      content: [{ type: 'text', text: items.join('\n') || '(empty)' }],
-      details: { path, count: items.length },
+      content: [{ type: 'text', text }],
+      details: { path, count: items.length, shown: head.length + tail.length, omitted },
     };
   },
 };

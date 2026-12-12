@@ -70,6 +70,24 @@ export const SUBAGENT_DEFAULT_TIMEOUT_MS = 5 * 60_000;
 
 /** Extracto de contexto que el padre puede pasar al hijo (nunca el historial). */
 export const SUBAGENT_MAX_CONTEXT_CHARS = 4_000;
+
+/**
+ * Contexto acotado para el hijo: si el padre pasa más del tope, se conserva
+ * cabeza y cola con nota de lo omitido en vez de rechazar la delegación.
+ * Rechazar costaba un turno entero del padre (repetir la llamada resumida a
+ * mano) y el extracto ya era material de trabajo, no una instrucción: cabeza
+ * (encuadre) y cola (lo último, a menudo lo decisivo) sobreviven, y la nota
+ * dice cuánto falta para que el hijo no dé por completo lo que no vio.
+ */
+export function boundSubagentContext(contexto: string): string {
+  if (contexto.length <= SUBAGENT_MAX_CONTEXT_CHARS) return contexto;
+  const marker = (omitted: number) =>
+    `\n[... ${omitted} caracteres de contexto omitidos por el tope de ${SUBAGENT_MAX_CONTEXT_CHARS}; pide el resto si lo necesitas ...]\n`;
+  const keep = SUBAGENT_MAX_CONTEXT_CHARS - marker(contexto.length).length;
+  const head = Math.ceil(keep / 2);
+  const tail = keep - head;
+  return contexto.slice(0, head) + marker(contexto.length - keep) + contexto.slice(-tail);
+}
 /** Instruccion que el padre puede mandar a un hijo en marcha (`send`). */
 export const SUBAGENT_MAX_SEND_CHARS = 2_000;
 /** Terminados que el registro conserva para `list`/`get`; los vivos nunca se podan. */
@@ -517,12 +535,6 @@ export class SubagentPool {
       return `Profundidad ${depth} supera el maximo permitido (${this.#limits.maxDepth}).`;
     }
     if (!request.task.trim()) return 'La tarea del subagente esta vacia.';
-    if (request.contexto !== undefined && request.contexto.length > SUBAGENT_MAX_CONTEXT_CHARS) {
-      return (
-        `El contexto para el subagente supera ${SUBAGENT_MAX_CONTEXT_CHARS} caracteres ` +
-        `(${request.contexto.length}); pasa un extracto, no el historial.`
-      );
-    }
     if (
       request.maxToolCalls !== undefined &&
       (!Number.isInteger(request.maxToolCalls) || request.maxToolCalls < 0)
@@ -550,7 +562,7 @@ export class SubagentPool {
     const role = request.role;
     const specialist = typeof request.specialist === 'string' ? request.specialist : undefined;
     const context = request.context;
-    const contexto = request.contexto?.trim() ? request.contexto : undefined;
+    const contexto = request.contexto?.trim() ? boundSubagentContext(request.contexto) : undefined;
     const tools =
       request.tools === undefined
         ? undefined

@@ -46,9 +46,10 @@ const DelegateParams = lazySchema(() =>
     ),
     contexto: Type.Optional(
       Type.String({
-        maxLength: 4000,
+        // Sin maxLength: si pasa de 4000 el pool lo recorta (cabeza+cola con
+        // nota) en vez de invalidar la llamada y costar un turno de reintento.
         description:
-          'Extracto acotado que el hijo necesita (hechos, rutas, cifras ya comprobadas). El hijo no ve esta conversación: sin esto empieza de cero. No pegues el historial entero.',
+          'Extracto acotado que el hijo necesita (hechos, rutas, cifras ya comprobadas; se recorta a 4000 caracteres). El hijo no ve esta conversación: sin esto empieza de cero. No pegues el historial entero.',
       }),
     ),
     presupuesto: Type.Optional(

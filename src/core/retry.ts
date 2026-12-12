@@ -171,9 +171,13 @@ export interface RetryStep {
 export function retryRecoveryNote(steps: readonly RetryStep[], limit = 12): string {
   if (steps.length === 0) return '';
   const shown = steps.slice(-limit);
+  // La acción puede ser un comando entero de cientos de caracteres; para
+  // reconocer qué ya se hizo basta su principio. Sin tope, la nota de reintento
+  // (que viaja en la petición repetida) crecía con cada comando largo.
+  const brief = (action: string) => (action.length > 160 ? `${action.slice(0, 160)}…` : action);
   const lines = shown.map(
     (s) =>
-      `- ${s.tool}${s.action ? ` ${s.action}` : ''}: ${s.ok ? 'termino sin error (no prueba el efecto)' : 'dio error (pudo tener efecto parcial)'}`,
+      `- ${s.tool}${s.action ? ` ${brief(s.action)}` : ''}: ${s.ok ? 'termino sin error (no prueba el efecto)' : 'dio error (pudo tener efecto parcial)'}`,
   );
   const hidden = steps.length - shown.length;
   return (
