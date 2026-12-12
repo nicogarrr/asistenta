@@ -358,6 +358,7 @@ import {
   planImport,
 } from './memory/importar.js';
 import { formatInstinctsNote, InstinctStore } from './memory/instincts.js';
+import { instinctsCommand, instinctsSummaryLine } from './memory/instincts-command.js';
 import {
   correctionHint,
   forgetLearnedRule,
@@ -384,6 +385,11 @@ import {
 } from './memory/owner-facts.js';
 import { answerOwnerQuestion } from './memory/owner-questions.js';
 import { ownerQuietHours } from './memory/owner-quiet.js';
+import {
+  ownerInstinctScopes,
+  ownerInstinctWriteScope,
+  ownerReadScopes,
+} from './memory/owner-scopes.js';
 import { RecallTelemetry, recallHealth } from './memory/recall-telemetry.js';
 import { aboutTopicAnywhere } from './memory/recuerdas.js';
 import { contradictionsReply } from './memory/review.js';
@@ -3053,7 +3059,12 @@ async function serveCommand(control?: ControlStartup): Promise<number> {
                 }),
               runTurn: (t, said, out) => runTurn(t, panelInbound, said, { out, panel: true }),
               // /aprendido y /olvida <n> como en Telegram (borrar sigue siendo escrito).
-              command: (t, said) => learnedRulesCommand(memory, memoryScopesFor(t.key).read, said),
+              command: (t, said) =>
+                learnedRulesCommand(
+                  memory,
+                  ownerReadScopes(t.key, memory.scopes(), vigilanteOwnerId),
+                  said,
+                ),
               ...(opts?.onDelta ? { onDelta: opts.onDelta } : {}),
               ...(opts?.onOcupado ? { onOcupado: opts.onOcupado } : {}),
             });
@@ -4744,13 +4755,23 @@ async function serveCommand(control?: ControlStartup): Promise<number> {
         prompt,
         isOwnerDm(inboundFor(thread), vigilanteOwnerId),
         projectContexts,
+        {
+          ownerId: vigilanteOwnerId,
+          onMemoryContext: (info) =>
+            recallTelemetry.record({
+              source: 'context',
+              mode: 'lexical',
+              fallback: false,
+              ...info,
+            }),
+        },
       );
-      // Rutinas/objetivos tambien leen los instintos maduros de su hilo,
-      // como el turno de chat (antes solo buildContextNote, sin instintos).
+      // Rutinas/objetivos tambien leen los instintos maduros, fundidos entre
+      // las superficies del dueno como en el turno de chat.
       let note = '';
       try {
-        const scope = memoryScopesFor(thread.key).write;
-        note = formatInstinctsNote(instincts.rules(scope), instincts.suggest(scope));
+        const scopes = ownerInstinctScopes(thread.key, instincts.scopes(), vigilanteOwnerId);
+        note = formatInstinctsNote(instincts.rulesIn(scopes), instincts.suggestIn(scopes));
       } catch (err) {
         log.warn('instincts note for tick failed', { err: String(err) });
       }
@@ -11320,7 +11341,17 @@ async function serveCommand(control?: ControlStartup): Promise<number> {
           prompt,
           isOwnerDm(inboundFor(thread), vigilanteOwnerId),
           projectContexts,
-          { consumeInterrupted: !opts.external },
+          {
+            consumeInterrupted: !opts.external,
+            ownerId: vigilanteOwnerId,
+            onMemoryContext: (info) =>
+              recallTelemetry.record({
+                source: 'context',
+                mode: 'lexical',
+                fallback: false,
+                ...info,
+              }),
+          },
         ),
         // Memoria episódica: lo último que pasó en este chat (diario local de hoy y ayer).
         episodiosDelTurno(thread.key),
@@ -11350,12 +11381,15 @@ async function serveCommand(control?: ControlStartup): Promise<number> {
       // Instintos maduros de este chat: lo observado bastantes veces por fin
       // llega al agente (rules/suggest solo los leían los tests). Nunca rompe
       // el turno: una lectura fallida deja la nota vacía.
-      const instinctScope = memoryScopesFor(thread.key).write;
+      // Instintos del dueño fundidos entre superficies (voz, Telegram, panel,
+      // consola): un hábito suma igual lo veas donde lo veas.
+      const instinctScopes = ownerInstinctScopes(thread.key, instincts.scopes(), vigilanteOwnerId);
+      const instinctWriteScope = ownerInstinctWriteScope(thread.key, vigilanteOwnerId);
       let instinctsNote = '';
       try {
         instinctsNote = formatInstinctsNote(
-          instincts.rules(instinctScope),
-          instincts.suggest(instinctScope),
+          instincts.rulesIn(instinctScopes),
+          instincts.suggestIn(instinctScopes),
         );
       } catch (err) {
         log.warn('instincts note failed', { err: String(err) });
@@ -11483,13 +11517,15 @@ async function serveCommand(control?: ControlStartup): Promise<number> {
         tainted: thread.gate.taintOf(thread.key) !== null,
         // «(si no la quieres, dime «olvida la regla N»)» solo donde eso funciona (Telegram y el panel).
         forgetScopes:
-          opts.out && opts.panel !== true ? undefined : memoryScopesFor(thread.key).read,
+          opts.out && opts.panel !== true
+            ? undefined
+            : ownerReadScopes(thread.key, memory.scopes(), vigilanteOwnerId),
       });
       if (learnt.outcome) {
         log.info('correction learned', { thread: thread.name, status: learnt.outcome.status });
         if (learnt.outcome.status === 'saved' || learnt.outcome.status === 'updated') {
           safeRemember(() =>
-            instincts.penalizeMatching(instinctScope, inbound.text, { amount: 2 }),
+            instincts.penalizeMatchingIn(instinctScopes, inbound.text, { amount: 2 }),
           );
         }
       }
@@ -11720,7 +11756,7 @@ async function serveCommand(control?: ControlStartup): Promise<number> {
       // worth repeating.
       if (!result.error) {
         for (const { pattern, category } of instinctsFromTurn(inbound.text, toolNames)) {
-          safeRemember(() => instincts.observe(pattern, category, instinctScope));
+          safeRemember(() => instincts.observe(pattern, category, instinctWriteScope));
         }
       }
 
@@ -12694,17 +12730,55 @@ async function serveCommand(control?: ControlStartup): Promise<number> {
       names: ['aprendido', 'aprendidas'],
       run: async (inbound) => {
         const thread = await resolveThread(inbound);
-        const rules = learnedRules(memory, memoryScopesFor(thread.key).read);
-        await say(inbound, formatLearnedRules(rules), { quote: true });
+        const rules = learnedRules(
+          memory,
+          ownerReadScopes(thread.key, memory.scopes(), vigilanteOwnerId),
+        );
+        const summary = isOwnerDm(inbound, vigilanteOwnerId)
+          ? instinctsSummaryLine(
+              instincts.listIn(
+                ownerInstinctScopes(thread.key, instincts.scopes(), vigilanteOwnerId),
+              ),
+            )
+          : '';
+        await say(inbound, [formatLearnedRules(rules), summary].filter(Boolean).join('\n\n'), {
+          quote: true,
+        });
       },
     },
     {
       names: ['olvida'],
       run: async (inbound, args) => {
         const thread = await resolveThread(inbound);
-        const reply = forgetLearnedRule(memory, memoryScopesFor(thread.key).read, args);
+        const reply = forgetLearnedRule(
+          memory,
+          ownerReadScopes(thread.key, memory.scopes(), vigilanteOwnerId),
+          args,
+        );
         if (reply.startsWith('¿Cuál')) preguntas.ask(chatKey(inbound), 'olvida');
         await say(inbound, reply, { quote: true });
+      },
+    },
+    {
+      // Patrones aprendidos del dueño: verlos, confirmarlos como regla u olvidarlos.
+      names: ['instintos'],
+      run: async (inbound, args) => {
+        if (!isOwnerDm(inbound, vigilanteOwnerId)) {
+          await say(inbound, 'Este comando solo funciona en el chat privado del dueño.', {
+            quote: true,
+          });
+          return;
+        }
+        const thread = await resolveThread(inbound);
+        await say(
+          inbound,
+          instinctsCommand(
+            instincts,
+            ownerInstinctScopes(thread.key, instincts.scopes(), vigilanteOwnerId),
+            args,
+          ),
+          { quote: true },
+        );
       },
     },
     {
@@ -13508,7 +13582,7 @@ export function instinctsFromTurn(
     // reforzar el mismo instinto, no crear dos que nunca maduran.
     const clause =
       said
-        .split(/(?<=[.!?])\s+|\n+/)
+        .split(/(?<=[.!?;])\s+|\n+/)
         .map((s) => s.trim().replace(/[.!?]+$/, ''))
         .find((s) => PREFERENCE_MARKERS.test(s)) ?? said;
     out.push({ pattern: sliceSafe(clause, 200), category: 'pref' });
