@@ -16,10 +16,18 @@
  *   vía era una contraseña de aplicación, que no es de solo lectura).
  * - No escribe nada en ningún proveedor: la puerta `exigirSoloLectura` rechaza
  *   métodos y scopes de escritura aunque el token concedido los trajera.
- * - Mensajería: Telegram ya es el canal vivo y el correo-canal ya tiene su propio
- *   flag (PA_CORREO_CANAL). WhatsApp no se construye (vía no oficial = riesgo de
- *   baneo; decisión ya tomada en docs/surfaces-email-whatsapp.md): el catálogo lo
- *   dice tal cual en vez de fingir un conector.
+ * - Mensajería: no es OAuth y no se finge un conector: los canales y su
+ *   estado viven en la tabla única `src/channels/capabilities.ts`
+ *   (Telegram real; correo/WhatsApp/Signal tras su flag exacto, apagados).
+ *   Este marco solo lo dice; la ficha de mensajería de conexiones/reales
+ *   lee metadatos de esos mismos canales, sin lista propia.
+ *
+ * Dueño único (ronda 3): todo conector vive en `src/conexiones/` —fichas
+ * (ficha.ts, dueño de los ids), catálogo real (reales.ts) y este marco
+ * OAuth—; el antiguo `src/conectores/` ya no existe. Los dos flags se
+ * quedan separados a propósito: PA_CONECTORES_OAUTH abre el consentimiento
+ * Google readonly y PA_CONECTORES_REALES la lectura Drive/mensajería por
+ * ficha; fundirlos encendería una cosa al encender la otra.
  *
  * Los tokens nunca salen de aquí ni aparecen en estados, errores o textos: el estado
  * solo dice conectado/falta qué, sin valores.
@@ -34,6 +42,7 @@ import {
   tienePermiso,
 } from '../google/oauth.js';
 import { buscarDrive, buscarEventos, leerDrive } from '../google/workspace.js';
+import type { Conector } from './ficha.js';
 
 /** Interruptor del marco. Solo el valor exacto «1» lo enciende. */
 export const FLAG_CONECTORES = 'PA_CONECTORES_OAUTH';
@@ -42,7 +51,8 @@ export function conectoresEncendidos(env: NodeJS.ProcessEnv = process.env): bool
   return env[FLAG_CONECTORES] === '1';
 }
 
-export type ConectorId = 'gmail' | 'calendario' | 'drive' | 'mensajeria';
+/** Ids del marco: los de ficha.ts menos GitHub (no es OAuth de Google). */
+export type ConectorId = Exclude<Conector, 'github'>;
 
 export interface DescriptorConector {
   id: ConectorId;
@@ -65,7 +75,7 @@ const AUTORIZACION_GOOGLE_COMUN = [
   'Para revocar: «pa google desconectar» o myaccount.google.com/permissions; y apaga PA_CONECTORES_OAUTH.',
 ] as const;
 
-export const CATALOGO: readonly DescriptorConector[] = [
+export const CATALOGO_OAUTH: readonly DescriptorConector[] = [
   {
     id: 'gmail',
     nombre: 'Gmail (solo lectura, por API)',
@@ -92,19 +102,19 @@ export const CATALOGO: readonly DescriptorConector[] = [
   },
   {
     id: 'mensajeria',
-    nombre: 'Mensajería (Telegram y correo-canal; WhatsApp no)',
-    lee: 'Telegram ya es tu canal vivo con Asistenta (no necesita este flag). El correo como canal tiene su propio interruptor, PA_CORREO_CANAL, apagado por defecto. WhatsApp no se conecta: la vía no oficial arriesga el baneo de tu número y la API oficial no encaja con un agente personal (docs/surfaces-email-whatsapp.md)',
+    nombre: 'Mensajería (canales del gateway; no es OAuth)',
+    lee: 'los canales y su estado están en la tabla única de mensajería (Telegram real; correo, WhatsApp y Signal tras su flag exacto, apagados por defecto y sin cuenta enlazada)',
     scopes: [],
     autorizacion: [
       'Telegram: nada nuevo que autorizar (bot y chat del dueño ya configurados).',
       'Correo-canal (opcional): PA_CORREO_CANAL=1 más PA_CORREO_CANAL_REMITENTES con tus remitentes y DKIM pass; pasos en docs/correo-canal.md. Nunca aprobaciones por correo.',
-      'WhatsApp: ninguna autorización lo activa; es una decisión de no construirlo, no un paso pendiente.',
+      'WhatsApp/Signal: adaptador tras PA_WHATSAPP_CANAL/PA_SIGNAL_CANAL=1 exacto más la cuenta/puente de Nicolás (docs/mensajeria.md); sin eso no se toca ninguna cuenta.',
     ],
   },
 ];
 
 export function descriptor(id: ConectorId): DescriptorConector {
-  const d = CATALOGO.find((c) => c.id === id);
+  const d = CATALOGO_OAUTH.find((c) => c.id === id);
   if (!d) throw new Error(`Conector desconocido: ${id}`);
   return d;
 }
@@ -187,7 +197,7 @@ export interface MarcoDeps extends GoogleDeps {
 export async function estadoConectores(deps: MarcoDeps): Promise<Estado[]> {
   const env = deps.env ?? process.env;
   if (!conectoresEncendidos(env)) {
-    return CATALOGO.map((c) => ({
+    return CATALOGO_OAUTH.map((c) => ({
       id: c.id,
       estado: 'apagado' as const,
       siguientePaso: `Pon ${FLAG_CONECTORES}=1 en el .env y reinicia; después autoriza solo este conector (docs/conectores-oauth.md).`,
@@ -199,13 +209,13 @@ export async function estadoConectores(deps: MarcoDeps): Promise<Estado[]> {
     auth.connected(),
     auth.scopes(),
   ]);
-  return CATALOGO.map((c): Estado => {
+  return CATALOGO_OAUTH.map((c): Estado => {
     if (c.id === 'mensajeria') {
       return {
         id: c.id,
         estado: 'no_oauth',
         siguientePaso:
-          'Telegram ya funciona; correo-canal con PA_CORREO_CANAL=1 si lo quieres; WhatsApp no se conecta (decisión, no paso pendiente).',
+          'Telegram ya funciona; correo/WhatsApp/Signal solo con su flag exacto y su cuenta (docs/mensajeria.md).',
       };
     }
     if (!clientId) {

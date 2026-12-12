@@ -44,7 +44,7 @@ export const PASOS_ONBOARDING: readonly PasoOnboarding[] = [
     id: 'feed',
     titulo: 'Tu feed personal',
     ayuda:
-      'Activa PA_FEED=1 y elige tus temas: novedades a las 8:00 y a las 20:00, sin ruido nocturno.',
+      'En Telegram, «/feed» enseña tu feed y «/briefings feed 18:00 on» lo programa: ideas de tus temas, sin ruido nocturno.',
     opcional: true,
   },
   {

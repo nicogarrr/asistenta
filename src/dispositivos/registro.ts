@@ -24,6 +24,12 @@
  * 5. **Capacidades explícitas.** Emparejar no da «todo»: cada dispositivo
  *    nace con la lista de capacidades que el dueño aprobó al generar el
  *    código, y `authorize()` exige la capacidad concreta.
+ *
+ * Es el ÚNICO dueño del concepto «dispositivo emparejado» (ronda 3): el
+ * antiguo `fiabilidad/dispositivos.ts` era un segundo registro más débil
+ * (sin secreto ni capacidades) con su propio estado en fiabilidad.json.
+ * Ya no existe: `pa fiabilidad dispositivos` delega aquí y el estado
+ * legado se migra con `importLegacy()` (ver abajo).
  */
 
 import { createHash, randomBytes, randomInt, timingSafeEqual } from 'node:crypto';
@@ -72,6 +78,9 @@ interface PendingPairing {
   capabilities: DeviceCapability[];
   expiresAt: number;
   attempts: number;
+  /** Nombre/tipo que el dueño dio al generar el código (superficie CLI). */
+  name?: string;
+  kind?: DeviceKind;
 }
 
 interface RegistryFile {
@@ -176,7 +185,10 @@ export class DeviceRegistry {
    * Genera el código que el dueño teclea en el dispositivo. Sustituye a
    * cualquier emparejamiento pendiente: solo puede haber uno vivo.
    */
-  beginPairing(capabilities: readonly DeviceCapability[]): { code: string; expiresAt: number } {
+  beginPairing(
+    capabilities: readonly DeviceCapability[],
+    info: { name?: string; kind?: DeviceKind } = {},
+  ): { code: string; expiresAt: number } {
     const digits = String(randomInt(0, 1_000_000)).padStart(6, '0');
     const expiresAt = this.#now() + PAIRING_TTL_MS;
     this.#state.pending = {
@@ -184,6 +196,8 @@ export class DeviceRegistry {
       capabilities: cleanCapabilities(capabilities),
       expiresAt,
       attempts: 0,
+      ...(info.name?.trim() ? { name: info.name.trim().slice(0, 80) } : {}),
+      ...(info.kind ? { kind: info.kind } : {}),
     };
     this.#save();
     return { code: `${digits.slice(0, 3)}-${digits.slice(3)}`, expiresAt };
@@ -201,7 +215,7 @@ export class DeviceRegistry {
    * una única vez: quien lo recibe debe guardarlo en el dispositivo, porque
    * aquí solo queda su hash.
    */
-  confirmPairing(code: string, info: { name: string; kind: DeviceKind }): ConfirmPairingResult {
+  confirmPairing(code: string, info?: { name: string; kind: DeviceKind }): ConfirmPairingResult {
     const pending = this.#state.pending;
     if (!pending) return { ok: false, reason: 'sin-emparejamiento' };
     if (this.#now() > pending.expiresAt) {
@@ -219,8 +233,8 @@ export class DeviceRegistry {
     const secret = randomBytes(32).toString('hex');
     const device: StoredDevice = {
       id: randomBytes(8).toString('hex'),
-      name: info.name.trim().slice(0, 80) || 'Dispositivo',
-      kind: info.kind,
+      name: (info?.name ?? pending.name ?? '').trim().slice(0, 80) || 'Dispositivo',
+      kind: info?.kind ?? pending.kind ?? 'otro',
       capabilities: pending.capabilities,
       pairedAt: this.#now(),
       lastSeenAt: this.#now(),
@@ -263,6 +277,44 @@ export class DeviceRegistry {
     return true;
   }
 
+  /**
+   * Migración del registro legado de fiabilidad.json (ronda 3). Esos
+   * dispositivos no tienen secreto ni capacidades: importarlos como vivos
+   * sería inventar una credencial, así que entran REVOCADOS (conservan id,
+   * nombre y fechas; no autentican con nada y hay que re-emparejarlos).
+   * Los códigos pendientes legados se descartan: su hash no es canjeable
+   * aquí y no traen capacidades aprobadas. Idempotente por id.
+   */
+  importLegacy(legacy: unknown): { importados: number; pendientesDescartados: number } {
+    if (!legacy || typeof legacy !== 'object') return { importados: 0, pendientesDescartados: 0 };
+    const r = legacy as Record<string, unknown>;
+    const pendientesDescartados = Array.isArray(r.pendientes) ? r.pendientes.length : 0;
+    let importados = 0;
+    if (Array.isArray(r.dispositivos)) {
+      for (const raw of r.dispositivos) {
+        if (!raw || typeof raw !== 'object') continue;
+        const d = raw as Record<string, unknown>;
+        if (typeof d.id !== 'string' || !d.id || typeof d.nombre !== 'string') continue;
+        if (this.#state.devices.some((x) => x.id === d.id)) continue;
+        const creado = typeof d.creadoMs === 'number' ? d.creadoMs : this.#now();
+        this.#state.devices.push({
+          id: d.id,
+          name: d.nombre.trim().slice(0, 80) || 'Dispositivo',
+          kind: 'otro',
+          capabilities: [],
+          pairedAt: creado,
+          lastSeenAt: typeof d.ultimoUsoMs === 'number' ? d.ultimoUsoMs : null,
+          revokedAt: typeof d.revocadoMs === 'number' ? d.revocadoMs : this.#now(),
+          // Secreto aleatorio desconocido: nadie puede autenticar con él.
+          secretHash: hash(randomBytes(32).toString('hex')),
+        });
+        importados += 1;
+      }
+    }
+    if (importados > 0) this.#save();
+    return { importados, pendientesDescartados };
+  }
+
   /** Todos los dispositivos (incluidos revocados), sin hashes. */
   list(): PairedDevice[] {
     return this.#state.devices.map(publicView);
@@ -281,7 +333,7 @@ function publicView(device: StoredDevice): PairedDevice {
 
 /** PA_DISPOSITIVOS viene apagado: sin opt-in explícito no hay dispositivos. */
 export function dispositivosEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
-  // Interruptor de seguridad: solo «1» exacto, como fiabilidad/dispositivos.ts.
+  // Interruptor de seguridad: solo «1» exacto.
   return env.PA_DISPOSITIVOS === '1';
 }
 

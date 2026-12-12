@@ -37,7 +37,9 @@ import {
 
 export { createBrowserTaskTool } from '../tools/tarea-navegador.js';
 
-export const DISPOSITIVOS_FILE = 'dispositivos-registro.json';
+// Un solo registro en disco: el mismo fichero que delega `pa fiabilidad
+// dispositivos` (duplicados ronda 3). Dos superficies, un dueño.
+export const DISPOSITIVOS_FILE = 'dispositivos.json';
 
 export const HUERFANOS_USAGE = [
   'Uso:',

@@ -26,7 +26,7 @@ pide además tu consentimiento, uno a uno.
 | Gmail | `https://www.googleapis.com/auth/gmail.readonly` | remitente, asunto, fecha y extracto (`format=metadata`) | cuerpo completo, adjuntos, enviar, borrar, etiquetar |
 | Calendar | `https://www.googleapis.com/auth/calendar.readonly` | títulos y horas de eventos | crear, mover o borrar por este marco (eso sigue en el camino actual, con aprobación por cambio) |
 | Drive | `https://www.googleapis.com/auth/drive.readonly` | buscar archivos y leer documentos/hojas/presentaciones/texto | subir, compartir, borrar |
-| Mensajería | — (no es OAuth) | Telegram ya es tu canal vivo; correo-canal con su propio flag | WhatsApp no se conecta (ver abajo) |
+| Mensajería | — (no es OAuth) | Telegram ya es tu canal vivo; correo-canal con su propio flag | Canales tras su flag exacto (ver abajo) |
 
 Consentimiento **incremental**: conectar Gmail pide solo la casilla de Gmail,
 no el paquete entero de antes («marcar todas las casillas»). El marco además
@@ -68,10 +68,12 @@ Por cada conector que quieras encender, en el PC:
 - **Correo como canal**: interruptor propio, apagado por defecto
   (`PA_CORREO_CANAL=1` + remitentes con DKIM pass; `docs/correo-canal.md`).
   Nunca aprobaciones por correo.
-- **WhatsApp**: no se conecta, y no es un paso pendiente tuyo. La vía no
-  oficial arriesga el baneo de tu número y la API oficial no encaja con un
-  agente personal (`docs/surfaces-email-whatsapp.md`). Si Telegram cae, el
-  relevo es el correo-canal.
+- **WhatsApp/Signal**: adaptadores del gateway tras `PA_WHATSAPP_CANAL=1` /
+  `PA_SIGNAL_CANAL=1` exactos, apagados por defecto y sin cuenta enlazada
+  (WhatsApp exige cuenta de empresa verificada y cobra por conversación;
+  Signal, un puente local). La tabla única de canales y su estado es
+  `src/channels/capabilities.ts` (`docs/mensajeria.md`); este marco no
+  activa ninguno.
 
 ## Revocar
 

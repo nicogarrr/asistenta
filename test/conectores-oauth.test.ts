@@ -1,11 +1,13 @@
 import { describe, expect, it, vi } from 'vitest';
+import { comandoConexiones } from '../src/conexiones/comando.js';
+import { RegistroConexiones } from '../src/conexiones/ficha.js';
 import {
   buscarGmailOAuth,
   consultaGmail,
   textoCorreosOAuth,
-} from '../src/conectores/gmail-oauth.js';
+} from '../src/conexiones/gmail-oauth.js';
 import {
-  CATALOGO,
+  CATALOGO_OAUTH,
   ConectoresApagadosError,
   conectoresEncendidos,
   esScopeSoloLectura,
@@ -14,9 +16,7 @@ import {
   leerCalendarioOAuth,
   scopesConsentimiento,
   textoEstadoConectores,
-} from '../src/conectores/marco.js';
-import { comandoConexiones } from '../src/conexiones/comando.js';
-import { RegistroConexiones } from '../src/conexiones/ficha.js';
+} from '../src/conexiones/oauth-marco.js';
 import { DEFAULT_SCOPES, GOOGLE_KEYS, tienePermiso } from '../src/google/oauth.js';
 
 const GMAIL_RO = 'https://www.googleapis.com/auth/gmail.readonly';
@@ -56,7 +56,8 @@ describe('marco de conectores OAuth readonly', () => {
     expect(scopesConsentimiento('calendario')).toEqual([CAL_RO]);
     expect(scopesConsentimiento('drive')).toEqual([DRIVE_RO]);
     expect(scopesConsentimiento('mensajeria')).toEqual([]);
-    for (const c of CATALOGO) for (const s of c.scopes) expect(esScopeSoloLectura(s)).toBe(true);
+    for (const c of CATALOGO_OAUTH)
+      for (const s of c.scopes) expect(esScopeSoloLectura(s)).toBe(true);
     // Conectar Google como hasta ahora sigue sin pedir Gmail.
     expect(DEFAULT_SCOPES).not.toContain(GMAIL_RO);
   });
@@ -276,10 +277,10 @@ describe('pa conexiones oauth (comando)', () => {
     expect(out.join('')).toContain('SOLO la casilla');
   });
 
-  it('oauth conectar mensajeria: explica Telegram/correo-canal y que WhatsApp no se conecta', async () => {
+  it('oauth conectar mensajeria: explica los canales del gateway y sus flags', async () => {
     const { out, deps } = base({ env: { PA_CONECTORES_OAUTH: '1' }, vault: conectado([]) });
     expect(await comandoConexiones(['oauth', 'conectar', 'mensajeria'], deps)).toBe(0);
-    expect(out.join('')).toContain('WhatsApp no se conecta');
+    expect(out.join('')).toContain('PA_WHATSAPP_CANAL');
     expect(out.join('')).toContain('PA_CORREO_CANAL');
   });
 });

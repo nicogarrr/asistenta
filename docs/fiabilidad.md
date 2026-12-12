@@ -1,20 +1,18 @@
-# Fiabilidad: feed, ideas, onboarding, dispositivos y salud
+# Fiabilidad: onboarding, dispositivos y salud
 
-`pa fiabilidad` reúne la superficie local de cinco piezas (código en
-`src/fiabilidad/`, tests en `test/fiabilidad.test.ts`). Nada de esto manda
-mensajes ni toca la red por su cuenta: decide, enseña y persiste estado en
-`<estado>/fiabilidad.json` (escritura atómica).
+`pa fiabilidad` reúne la superficie local de onboarding, dispositivos y
+salud (código en `src/fiabilidad/`, tests en `test/fiabilidad.test.ts`).
+Nada de esto manda mensajes ni toca la red por su cuenta. El estado propio
+es solo el onboarding, en `<estado>/fiabilidad.json` (escritura atómica).
 
-## Feed personal e ideas accionables (`PA_FEED=1`)
+## Feed personal: un solo dueño (proactividad)
 
-Novedades de tus temas a horas fijas (8:00 y 20:00, silencio 23:00–07:00),
-sin repetir lo ya entregado y sin duplicados (misma URL con rastreadores
-cuenta una vez). El daemon deja los elementos en `<estado>/feed.json`;
-`pa fiabilidad feed` selecciona por prioridad y recencia, marca lo
-entregado como visto y enseña al final las **ideas accionables**: los
-elementos que traen una acción concreta («dime el número y lo hago»). Una
-novedad sin acción no se disfraza de idea. `pa fiabilidad feed toca` dice
-si toca entregar y cuándo es la próxima.
+Había dos feeds (el de fiabilidad tras `PA_FEED`, con un `feed.json` que
+nadie escribía, y el de proactividad). Quedó uno: `/feed` en Telegram
+(prompt editable, ideas accionables, «Haz la N») y `/briefings feed 18:00
+on` para programarlo, naciendo apagado y pasando por el árbitro de avisos
+(ver [resumen-diario.md](resumen-diario.md)). `PA_FEED` ya no existe;
+`pa fiabilidad feed` solo dice dónde vive ahora.
 
 ## Onboarding guiado
 
@@ -25,12 +23,16 @@ y no se saltan; recordatorio, feed, dispositivos y copias son opcionales
 
 ## Dispositivos (`PA_DISPOSITIVOS=1`, apagado por defecto)
 
-Emparejar un dispositivo nuevo con código de un solo uso:
-`pa fiabilidad dispositivos codigo móvil` genera un código que caduca a
-los 10 minutos; en disco solo vive su SHA-256, canjearlo lo consume y
-cinco intentos fallidos lo queman. `dispositivos lista` y
-`dispositivos revocar <id>` completan el ciclo. Es un interruptor de
-seguridad: solo el valor exacto `1` lo enciende.
+Un solo registro: `src/dispositivos/registro.ts` en
+`<estado>/dispositivos.json` (secreto por dispositivo, capacidades
+explícitas, revocación inmediata). `pa fiabilidad dispositivos` solo
+delega en él: `codigo móvil [avisos,voz,…]` genera un código de 6 dígitos
+que caduca a los 10 minutos y se quema a los 5 intentos; `canjear
+<codigo>` crea el dispositivo y enseña su secreto una única vez; `lista`
+y `revocar <id>` completan el ciclo. En disco solo viven hashes SHA-256.
+Es un interruptor de seguridad: solo el valor exacto `1` lo enciende. El
+estado legado que vivía en `fiabilidad.json` se migra una vez y entra
+revocado (no tenía secreto ni capacidades: hay que re-emparejar).
 
 ## Salud y autorrecuperación
 
@@ -53,9 +55,9 @@ tolerancia (2 puntos por defecto).
 
 ## Límites honestos
 
-- El feed selecciona y entrega; recoger novedades de cada fuente sigue
-  siendo trabajo del daemon (noticias, vigilancias, correo).
-- El emparejamiento registra dispositivos y revoca; darles acceso a una
-  superficie concreta (panel, API) es el paso siguiente, no este.
+- El feed vive en proactividad; aquí no queda selección ni entrega.
+- El emparejamiento registra dispositivos con secreto y capacidades y
+  revoca; darles acceso a una superficie concreta (panel, API) es el paso
+  siguiente, no este.
 - Las copias cifradas van en su propio frente; aquí el onboarding solo
   exige configurarlas y probar una restauración.

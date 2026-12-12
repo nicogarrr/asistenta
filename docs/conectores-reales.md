@@ -26,7 +26,7 @@ con sus fichas de solo lectura, su tope horario y su registro de uso.
 | Gmail (correo) | Remitente, asunto, fecha y si está leído. Cabeceras IMAP, solo bajo petición; nunca el cuerpo | Cuenta de Google propia con contraseña de aplicación | 0 € |
 | Google Calendar | Título y horas de los próximos eventos; nunca asistentes, enlaces ni descripciones | Cuenta de Google propia, OAuth PKCE, scope `calendar.readonly` | 0 € |
 | Google Drive | Nombre, tipo, fecha de modificación y tamaño; nunca descarga ni exporta contenido | Cuenta de Google propia, OAuth PKCE, scope `drive.readonly` | 0 € |
-| Mensajería | Canal, chat y fecha; nunca el texto del mensaje | Bot de Telegram propio. **WhatsApp no se activa** | 0 € (Telegram) |
+| Mensajería | Canal, chat y fecha; nunca el texto del mensaje | Bot de Telegram propio. **WhatsApp no se activa por esta ficha** (canal tras `PA_WHATSAPP_CANAL`) | 0 € (Telegram) |
 | GitHub | Número, título, estado y fecha de las PR abiertas de los repos elegidos | Token fine-grained propio, solo lectura, solo repos elegidos | 0 € |
 
 Notas de gasto y cuentas, exactas:
@@ -41,9 +41,11 @@ Notas de gasto y cuentas, exactas:
   actualizaciones consumiría las del canal principal, así que hoy la ficha
   `mensajeria` y el contrato existen, pero sin fuente inyectada no se lee
   nada.
-- **WhatsApp: no activar.** La API oficial exige una cuenta de empresa
-  verificada y cobra por conversación; las vías no oficiales arriesgan el
-  número personal. Queda fuera a propósito.
+- **WhatsApp: no activar por esta ficha.** Como canal vive tras
+  `PA_WHATSAPP_CANAL=1` en el gateway (tabla única
+  `src/channels/capabilities.ts`); la API oficial exige una cuenta de
+  empresa verificada y cobra por conversación, y las vías no oficiales
+  arriesgan el número personal.
 - Gmail por IMAP y el token de GitHub también son 0 € con cuentas propias.
 
 ## Búsqueda unificada

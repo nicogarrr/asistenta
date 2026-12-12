@@ -43,7 +43,7 @@ export const PERMISO_TEXTO: Record<GooglePermiso, string> = {
   calendarWrite: 'apuntar, mover y borrar eventos en tu Google Calendar',
   contacts: 'buscar en tus contactos de Google',
   drive: 'buscar y leer tus archivos de Google Drive',
-  // Solo lo usa el marco de conectores tras PA_CONECTORES_OAUTH=1 (src/conectores/):
+  // Solo lo usa el marco de conectores tras PA_CONECTORES_OAUTH=1 (src/conexiones/oauth-marco.ts):
   // NO entra en DEFAULT_SCOPES, así que conectar Google como hasta ahora no pide Gmail.
   gmail: 'leer tu Gmail (solo lectura, por API)',
 };
