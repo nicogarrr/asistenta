@@ -123,6 +123,13 @@ Ver [«Solapes conocidos»](#solapes-conocidos) más abajo.
 
 ## Auto-mejora, evals y decisiones
 
+- [Mensajería multicanal](mensajeria.md)
+- [Seguridad y primer uso](seguridad-onboarding.md)
+- [Conectores reales](conectores-reales.md)
+- [Dispositivos y recuperación](dispositivos-y-recuperacion.md)
+- [Móvil, PWA y voz](movil-pwa-voz.md)
+- [Puerta local de tests/CI](puerta-local.md) — `npm run puerta`: espejo de
+  la CI en local, la verdad antes de fusionar.
 - [Auto-mejora: el examen de la batería](evolve-bateria.md)
 - [Puerta de contenido externo (taint)](taint-gate.md)
 - [Servicios adoptados ("modo Gertru")](servicios.md)
