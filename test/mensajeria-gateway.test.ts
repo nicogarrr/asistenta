@@ -25,11 +25,14 @@ class Fake implements ChannelAdapter {
   handlers: ChannelHandlers | null = null;
   drafts: string[] = [];
   finished: string[] = [];
-  constructor(
-    readonly name: string,
-    readonly account = 'main',
-    private readonly draft = false,
-  ) {}
+  readonly name: string;
+  readonly account: string;
+  private readonly draft: boolean;
+  constructor(name: string, account = 'main', draft = false) {
+    this.name = name;
+    this.account = account;
+    this.draft = draft;
+  }
   async start(h: ChannelHandlers): Promise<void> {
     this.handlers = h;
   }
