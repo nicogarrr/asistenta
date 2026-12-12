@@ -2311,6 +2311,21 @@ export class PersonalAgent {
             ...(Object.keys(trailRefs).length ? { refs: trailRefs } : {}),
           });
         }
+        // Traza del subagente: sus pasos (tool/accion/ok, sin texto) entran en
+        // la traza del padre ANTES del paso delegate, para que recordLessons
+        // vea fallos->recuperaciones dentro del especialista.
+        if (event.toolName === 'delegate' && !event.isError) {
+          const childSteps = (
+            event.result as { details?: { steps?: RunStep[] } } | null | undefined
+          )?.details?.steps;
+          if (Array.isArray(childSteps)) {
+            for (const s of childSteps) {
+              if (shared.steps.length >= MAX_TRACKED_STEPS) break;
+              if (s && typeof s.tool === 'string')
+                shared.steps.push({ tool: s.tool, action: s.action ?? '', ok: s.ok === true });
+            }
+          }
+        }
         if (!gateBlocked && shared.steps.length < MAX_TRACKED_STEPS) {
           const warn = event.isError ? '' : stepWarning(resultTextOf(event.result));
           shared.steps.push({
