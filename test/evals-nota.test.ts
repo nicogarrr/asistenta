@@ -26,6 +26,9 @@ describe('nota comparable de evals', () => {
     // memoria 10/10 y voz 0/5: por tarea sería 0,67; por categoría, 0,50.
     const score = scoreReport(
       report({ memoria: { passed: 10, total: 10 }, voz: { passed: 0, total: 5 } }),
+      {
+        tasks: BATTERY,
+      },
     );
     expect(score.nota).toBeCloseTo(0.5);
     expect(score.porCategoria).toEqual({ memoria: 1, voz: 0 });
@@ -33,15 +36,15 @@ describe('nota comparable de evals', () => {
   });
 
   it('sin tareas no hay nota, y se dice', () => {
-    const score = scoreReport(report({}));
+    const score = scoreReport(report({}), { tasks: BATTERY });
     expect(score.nota).toBeNull();
     expect(formatNota(score.nota)).toBe('sin nota');
     expect(formatNota(0.834)).toBe('0,83');
   });
 
   it('la huella cambia si cambia la batería y la comparación lo avisa', () => {
-    const before = scoreReport(report({ memoria: { passed: 4, total: 5 } }));
-    const after = scoreReport(report({ memoria: { passed: 5, total: 5 } }));
+    const before = scoreReport(report({ memoria: { passed: 4, total: 5 } }), { tasks: BATTERY });
+    const after = scoreReport(report({ memoria: { passed: 5, total: 5 } }), { tasks: BATTERY });
     const comparison = compareScores(before, after);
     expect(comparison.comparable).toBe(true);
     expect(comparison.delta).toBeCloseTo(0.2);
@@ -51,7 +54,7 @@ describe('nota comparable de evals', () => {
     });
     expect(otraBateria.huella).not.toBe(before.huella);
     expect(compareScores(before, otraBateria).comparable).toBe(false);
-    expect(suiteFingerprint()).toBe(suiteFingerprint([...BATTERY].reverse()));
+    expect(suiteFingerprint(BATTERY)).toBe(suiteFingerprint([...BATTERY].reverse()));
   });
 
   it('la batería cubre proactividad y voz con checks que distinguen', () => {

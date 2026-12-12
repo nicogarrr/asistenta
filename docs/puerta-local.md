@@ -15,6 +15,9 @@ npm run puerta -- --solo test
   instalado (`PA_TEST_REAL_BROWSER=1`); sin él se declara **omitido**, nunca
   verde encubierto.
 - Requiere dependencias instaladas (`npm ci --ignore-scripts`, como en CI).
+- La fase `evals` valida la batería completa (7 categorías) e imprime la
+  suite y la huella de la nota comparable (`src/evals/nota.ts`); la nota
+  numérica sale de `node scripts/run-evals.mjs --live [--min-nota=N]`.
 
 La puerta no sustituye a la CI de GitHub cuando Actions funciona; la espeja
 para que un rojo se vea antes de abrir o fusionar la PR.
