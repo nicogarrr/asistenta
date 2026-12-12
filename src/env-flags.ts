@@ -40,6 +40,8 @@ export const ENV_SWITCHES: ReadonlyArray<{ name: string; byDefault: boolean }> =
   // Feed personal programado (src/fiabilidad/feed.ts): novedades e ideas a
   // horas fijas. PA_DISPOSITIVOS no va aquí: es de seguridad (solo «1» exacto).
   { name: 'PA_FEED', byDefault: false },
+  // Avisos de compromisos vencidos/próximos: fuera solo con flag y árbitro global.
+  { name: 'PA_COMPROMISOS_AVISOS', byDefault: false },
 ];
 
 /** Lee un interruptor de ENV_SWITCHES con su valor por defecto. */
