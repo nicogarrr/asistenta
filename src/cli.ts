@@ -115,6 +115,11 @@ import {
   localBackupDone,
   runBackup,
 } from './backup.js';
+import {
+  BACKUP_PASSPHRASE_KEY,
+  BACKUP_PASSPHRASE_MIN_LENGTH,
+  backupEncryptionEnabled,
+} from './backup-crypto.js';
 import { KINDLE_VAULT_KEY } from './books/kindle.js';
 import {
   BOOT_NOTICE_FILE,
@@ -3553,6 +3558,7 @@ async function serveCommand(control?: ControlStartup): Promise<number> {
         getConfig: async () => ({
           baseUrl: await vaultGet('gerarai:url'),
           secret: await vaultGet('gerarai:link-secret'),
+          lecturaSecret: await vaultGet('gerarai:lectura-secret'),
         }),
       }),
       createDecisionTool({
@@ -7226,10 +7232,27 @@ async function serveCommand(control?: ControlStartup): Promise<number> {
   const backupIfDue = async (chatId: string): Promise<void> => {
     if (!isBackupDue(new Date(), weeklyState.lastSent('backup'))) return;
     try {
+      // PA_BACKUP_CIFRADO=1 (apagado por defecto): copia cifrada con la clave
+      // del vault. Si falta la clave NO se cae a copia en claro: falla y avisa.
+      let passphrase: string | undefined;
+      if (backupEncryptionEnabled()) {
+        passphrase = await vaultGet(BACKUP_PASSPHRASE_KEY).catch(() => undefined);
+        if (!passphrase || passphrase.length < BACKUP_PASSPHRASE_MIN_LENGTH) {
+          throw new Error(
+            `PA_BACKUP_CIFRADO=1 pero falta ${BACKUP_PASSPHRASE_KEY} en el vault (${BACKUP_PASSPHRASE_MIN_LENGTH}+ caracteres)`,
+          );
+        }
+      } else if (process.env.PA_BACKUP_MIRROR) {
+        log.warn(
+          'backup: el espejo (PA_BACKUP_MIRROR) recibe la copia EN CLARO; activa PA_BACKUP_CIFRADO=1 con backup:clave en el vault si es una carpeta sincronizada',
+          {},
+        );
+      }
       const r = runBackup({
         stateDir: paths.state,
         destDir: process.env.PA_BACKUP_DIR || undefined,
         mirrorDir: process.env.PA_BACKUP_MIRROR || undefined,
+        passphrase,
       });
       weeklyState.markSent('backup', Date.now());
       log.info('backup done', {
