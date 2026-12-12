@@ -86,6 +86,20 @@ CREATE TABLE IF NOT EXISTS goals (
   updated_at    TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_goals_scope ON goals(scope, status);
+-- Registro de actividad del objetivo (frente A): hasta ahora solo quedaba
+-- last_outcome, así que «¿qué ha pasado con mi objetivo esta semana?» no
+-- tenía respuesta. Cada transición, avance, nota y cierre deja línea con
+-- fecha y ámbito/superficie de origen; sobrevive a reinicios y a la
+-- superficie desde la que se mire.
+CREATE TABLE IF NOT EXISTS goal_activity (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  goal_id TEXT NOT NULL,
+  ts TEXT NOT NULL,
+  kind TEXT NOT NULL,
+  text TEXT NOT NULL,
+  scope TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_goal_activity ON goal_activity(goal_id, id);
 CREATE TABLE IF NOT EXISTS goal_actividad (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   goal_id TEXT NOT NULL,
@@ -94,6 +108,30 @@ CREATE TABLE IF NOT EXISTS goal_actividad (
 );
 CREATE INDEX IF NOT EXISTS idx_goal_actividad ON goal_actividad(goal_id, id);
 `;
+
+export type GoalActivityKind =
+  | 'propuesto'
+  | 'activado'
+  | 'pausado'
+  | 'reanudado'
+  | 'bloqueado'
+  | 'avance'
+  | 'progreso'
+  | 'retroceso'
+  | 'decision'
+  | 'nota'
+  | 'tick'
+  | 'cerrado'
+  | 'cancelado';
+
+export interface GoalActivity {
+  id: number;
+  goalId: string;
+  ts: string;
+  kind: GoalActivityKind;
+  text: string;
+  scope: string;
+}
 
 type GoalRow = {
   id: string;
@@ -170,6 +208,58 @@ export class GoalStore {
     } catch {
       /* already there */
     }
+    try {
+      // Filas de la tabla simple goal_actividad (main pre-#2638) a la rica;
+      // idempotente por (goal_id, ts, text), se puede correr en cada arranque.
+      this.#db.exec(
+        `INSERT INTO goal_activity (goal_id, ts, kind, text, scope)
+         SELECT goal_id, at, 'nota', texto, '' FROM goal_actividad
+         WHERE NOT EXISTS (
+           SELECT 1 FROM goal_activity ga
+           WHERE ga.goal_id = goal_actividad.goal_id
+             AND ga.ts = goal_actividad.at
+             AND ga.text = goal_actividad.texto
+         )`,
+      );
+    } catch {
+      /* sin tabla vieja o ya migrada: la actividad nueva sigue en goal_activity */
+    }
+  }
+
+  /** Una línea en el registro de actividad; nunca tumba la transición que la origina. */
+  logActivity(goalId: string, kind: GoalActivityKind, text: string, scope: string): void {
+    try {
+      this.#db
+        .prepare(
+          'INSERT INTO goal_activity (goal_id, ts, kind, text, scope) VALUES (?, ?, ?, ?, ?)',
+        )
+        .run(goalId, new Date().toISOString(), kind, text.slice(0, 1000), scope);
+    } catch {
+      /* el registro es auditoría: si falla, el objetivo sigue */
+    }
+  }
+
+  activity(goalId: string, limit = 50): GoalActivity[] {
+    const rows = this.#db
+      .prepare(
+        'SELECT id, goal_id, ts, kind, text, scope FROM goal_activity WHERE goal_id = ? ORDER BY id DESC LIMIT ?',
+      )
+      .all(goalId, Math.max(1, Math.min(200, limit))) as Array<{
+      id: number;
+      goal_id: string;
+      ts: string;
+      kind: string;
+      text: string;
+      scope: string;
+    }>;
+    return rows.reverse().map((r) => ({
+      id: r.id,
+      goalId: r.goal_id,
+      ts: r.ts,
+      kind: r.kind as GoalActivityKind,
+      text: r.text,
+      scope: r.scope,
+    }));
   }
 
   #count(scope: string, status: GoalStatus): number {
@@ -215,9 +305,9 @@ export class GoalStore {
         now,
         now,
       );
-    this.#log(id, 'Propuesto, esperando el sí del dueño.');
     const goal = this.read(id);
     if (!goal) throw new Error('el objetivo recién propuesto no se puede leer');
+    this.logActivity(id, 'propuesto', `Propuesto, esperando el sí del dueño: ${input.title}`, input.scope);
     return goal;
   }
 
@@ -233,7 +323,7 @@ export class GoalStore {
       );
     }
     this.#set(id, { status: 'active', workstream_id: workstreamId });
-    this.#log(id, 'Activado.');
+    this.logActivity(id, 'activado', 'Activado.', goal.scope);
   }
 
   /**
@@ -251,7 +341,7 @@ export class GoalStore {
     if (goal.status !== 'active')
       throw new Error(`Solo se pausa un objetivo activo; está ${goal.status}.`);
     this.#set(id, { status: 'paused' });
-    this.#log(id, 'Pausado.');
+    this.logActivity(id, 'pausado', 'Pausado.', goal.scope);
   }
 
   /** paused or blocked -> active. From blocked it also clears the pending question. */
@@ -268,7 +358,7 @@ export class GoalStore {
       );
     }
     this.#set(id, { status: 'active', blocked_reason: null, blocked_at: null });
-    this.#log(id, 'Reanudado.');
+    this.logActivity(id, 'reanudado', 'Reanudado.', goal.scope);
   }
 
   block(id: string, reason: string): void {
@@ -279,13 +369,14 @@ export class GoalStore {
       blocked_reason: reason,
       blocked_at: new Date().toISOString(),
     });
-    this.#log(id, `Bloqueado: ${reason}`);
+    this.logActivity(id, 'bloqueado', `Bloqueado: ${reason}`, goal.scope);
   }
 
-  complete(id: string): void {
-    this.#mustRead(id);
+  /** Cierre con evidencia opcional: queda en el registro, no solo el estado. */
+  complete(id: string, evidencia?: string): void {
+    const goal = this.#mustRead(id);
     this.#set(id, { status: 'done', blocked_reason: null, blocked_at: null });
-    this.#log(id, 'Cumplido.');
+    this.logActivity(id, 'cerrado', evidencia?.trim() ? `Cumplido: ${evidencia.trim()}` : 'Cumplido.', goal.scope);
   }
 
   cancel(id: string): void {
@@ -293,7 +384,7 @@ export class GoalStore {
     if (goal.status === 'done')
       throw new Error('Un objetivo cumplido no se cancela; ya está hecho.');
     this.#set(id, { status: 'cancelled', blocked_reason: null, blocked_at: null });
-    this.#log(id, 'Cancelado.');
+    this.logActivity(id, 'cancelado', 'Cancelado.', goal.scope);
   }
 
   updatePlan(id: string, plan: GoalStep[]): void {
@@ -301,7 +392,7 @@ export class GoalStore {
     this.#set(id, { plan: JSON.stringify(plan) });
     plan.forEach((paso, i) => {
       if (paso.done && !antes.plan[i]?.done) {
-        this.#log(id, `Paso ${i + 1} hecho: ${paso.text}${paso.note ? ` — ${paso.note}` : ''}`);
+        this.#log(id, `Paso ${i + 1} hecho: ${paso.text}${paso.note ? ` — ${paso.note}` : ''}`, 'avance');
       }
     });
   }
@@ -328,7 +419,7 @@ export class GoalStore {
         new Date().toISOString(),
         id,
       );
-    if (opts.count !== false) this.#log(id, `Tick: ${outcome}`);
+    if (opts.count !== false) this.#log(id, `Tick: ${outcome}`, 'tick');
   }
 
   tickAllowed(goal: Goal, dayKey: string): boolean {
@@ -355,14 +446,10 @@ export class GoalStore {
   }
 
   /** Actividad append-only del objetivo: transiciones, ticks y notas. */
-  #log(id: string, texto: string): void {
-    try {
-      this.#db
-        .prepare('INSERT INTO goal_actividad (goal_id, at, texto) VALUES (?, ?, ?)')
-        .run(id, new Date().toISOString(), texto.slice(0, 500));
-    } catch {
-      /* la actividad nunca tumba la operación que registra */
-    }
+  #log(id: string, texto: string, kind: GoalActivityKind = 'nota'): void {
+    // Una sola tabla de actividad (goal_activity, la rica de #2638); la simple
+    // goal_actividad de main solo se lee al migrar en el constructor.
+    this.logActivity(id, kind, texto.slice(0, 500), this.read(id)?.scope ?? '');
   }
 
   /** Nota de progreso de un tick o del dueño, sin tocar estado ni plan. */
@@ -374,9 +461,9 @@ export class GoalStore {
 
   actividad(id: string, limite = 50): Array<{ at: string; texto: string }> {
     this.#mustRead(id);
-    return this.#db
-      .prepare('SELECT at, texto FROM goal_actividad WHERE goal_id = ? ORDER BY id DESC LIMIT ?')
-      .all(id, Math.max(1, Math.min(limite, 200))) as Array<{ at: string; texto: string }>;
+    return this.activity(id, limite)
+      .reverse()
+      .map((a) => ({ at: a.ts, texto: a.text }));
   }
 
   #mustRead(id: string): Goal {
