@@ -168,7 +168,7 @@ describe('Watchdog: timer muerto y punto ciego del catch-up', () => {
       timeoutMs: 5_000,
       catchUp: true,
       cronFactory: (expr, options, callback) =>
-        new Cron(expr, { ...options, paused: true }, callback),
+        new Cron(expr, { ...options, paused: true }, callback) as Cron<undefined>,
       run: async (prompt) => {
         prompts.push(prompt);
       },
@@ -223,7 +223,7 @@ describe('Watchdog: timer muerto y punto ciego del catch-up', () => {
       timeoutMs: 5_000,
       catchUp: true,
       cronFactory: (expr, options, callback) =>
-        new Cron(expr, { ...options, paused: true }, callback),
+        new Cron(expr, { ...options, paused: true }, callback) as Cron<undefined>,
       run: async (prompt) => {
         prompts.push(prompt);
       },

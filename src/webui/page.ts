@@ -3394,7 +3394,7 @@ export function renderManifest(cfg: AvatarConfig = avatarConfig()): string {
       {
         name: 'Hablar',
         short_name: 'Voz',
-        description: 'Hablar con ' + cfg.nombre + ' desde el móvil',
+        description: `Hablar con ${cfg.nombre} desde el móvil`,
         url: '/voz',
         icons: [{ src: '/icon-192.png', sizes: '192x192', type: 'image/png' }],
       },

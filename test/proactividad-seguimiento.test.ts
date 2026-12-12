@@ -213,4 +213,3 @@ describe('programados y disparadores', () => {
     expect(textoProgramados([], now)).toMatch(/No hay nada programado/);
   });
 });
-

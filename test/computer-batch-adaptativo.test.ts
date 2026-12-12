@@ -91,7 +91,7 @@ const INERTE = grayPng(() => 30);
 const CAMBIADO = grayPng((x, y) => (x >= 24 && x < 40 && y >= 24 && y < 40 ? 220 : 30));
 
 function shot(image: Buffer): ScreenShot {
-  return { image, mimeType: 'image/png', width: W, height: H };
+  return { image, mimeType: 'image/png', width: W, height: H, nativeWidth: W, nativeHeight: H };
 }
 
 /**
@@ -123,7 +123,7 @@ function textOf(result: { content: Array<{ type: string; text?: string }> }): st
   return first && first.type === 'text' ? (first.text ?? '') : '';
 }
 
-const LOTE = {
+const LOTE: { action: 'batch'; actions: Array<Record<string, unknown>> } = {
   action: 'batch',
   actions: [
     { action: 'key', key: 'a' },

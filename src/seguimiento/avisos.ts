@@ -49,7 +49,10 @@ export async function enviarAvisosCompromisos(deps: {
   const decision = deps.arbitro.intentar({
     carril: CARRIL_COMPROMISOS,
     prioridad: vencido ? 'alta' : 'normal',
-    clave: `compromisos:${candidatos.map((c) => c.id).sort().join(',')}`,
+    clave: `compromisos:${candidatos
+      .map((c) => c.id)
+      .sort()
+      .join(',')}`,
   });
   if (!decision.permitido) return { enviados: 0, motivo: `arbitro-${decision.motivo}` };
   const ok = await deps.send(textoAvisos(candidatos, now)).catch(() => false);

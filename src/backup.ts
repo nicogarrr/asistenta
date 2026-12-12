@@ -232,5 +232,13 @@ export function runBackup(opts: {
     for (const n of mirrorPruned) rmSync(join(mroot, n), { recursive: true, force: true });
     mirrorDir = mdir;
   }
-  return { dir, databases, copiedDirs, pruned, mirrorDir, mirrorPruned, encrypted: Boolean(opts.passphrase) };
+  return {
+    dir,
+    databases,
+    copiedDirs,
+    pruned,
+    mirrorDir,
+    mirrorPruned,
+    encrypted: Boolean(opts.passphrase),
+  };
 }

@@ -110,13 +110,7 @@ import {
 } from './audio/altavoz-inbound.js';
 import { ActionLog } from './audit/log.js';
 import { answerPendingNovedades } from './autoupdate-novedades.js';
-import {
-  BackupMirrorError,
-  backupMirrorNotice,
-  isBackupDue,
-  localBackupDone,
-  runBackup,
-} from './backup.js';
+import { isBackupDue, localBackupDone, runBackup } from './backup.js';
 import {
   BACKUP_PASSPHRASE_KEY,
   BACKUP_PASSPHRASE_MIN_LENGTH,
@@ -133,9 +127,6 @@ import { BoundedMap } from './bounded-map.js';
 import { BrowserService, ownerBrowserProfileKey } from './browser/service.js';
 import { EMAIL_CHANNEL, emailAuditRecord, taintEmailTurn } from './channels/email.js';
 import { setupEmailChannel } from './channels/email-setup.js';
-import { MessageJournal } from './channels/message-journal.js';
-import { setupSignalChannel } from './channels/signal.js';
-import { setupWhatsAppChannel } from './channels/whatsapp.js';
 import {
   cleanForTelegram,
   friendlyError,
@@ -150,7 +141,9 @@ import {
   shorten,
   stripVoicePrefix,
 } from './channels/formatters.js';
+import { MessageJournal } from './channels/message-journal.js';
 import { ChannelRegistry } from './channels/registry.js';
+import { setupSignalChannel } from './channels/signal.js';
 import type { TelegramChannel } from './channels/telegram.js';
 import {
   InboundReceipt,
@@ -164,6 +157,7 @@ import {
 import { quickReplyButtons } from './channels/telegram-respuestas.js';
 import type { ChannelAudio, Inbound, Outbound } from './channels/types.js';
 import { chatIdOf, chatKey, chatNumberOf, parseChatKey } from './channels/types.js';
+import { setupWhatsAppChannel } from './channels/whatsapp.js';
 import { ChatTitulos } from './chat-titulos.js';
 import { aplicarClaveGo } from './clave-panel.js';
 import { type Config, loadConfig, resetConfigForTests } from './config.js';
@@ -288,7 +282,7 @@ import { createFactorySync, loadInstalledFactoryTools } from './factory/loader.j
 import { createHolidayCheck, createProximoFestivo } from './festivos-rutinas.js';
 import { PlaybookStore } from './gestor/playbooks.js';
 import { effectOverrideReason, GestorStore } from './gestor/store.js';
-import { GoalNotifier, NOTIFY_FLUSH_INTERVAL_MS, goalNotifyTarget } from './goals/notify.js';
+import { GoalNotifier, goalNotifyTarget, NOTIFY_FLUSH_INTERVAL_MS } from './goals/notify.js';
 import { GoalRunner } from './goals/runner.js';
 import { GoalStore, splitGoalScope } from './goals/store.js';
 import { googleCalendarReader } from './google/calendar.js';
@@ -3886,13 +3880,26 @@ async function serveCommand(control?: ControlStartup): Promise<number> {
         db: goalsDb,
         scopeOf: scope,
         programados: (scopeKey) => [
-          ...store.listRoutines(scopeKey).filter((r) => r.schedule).map((r) => ({
-            tipo: (r.name.startsWith('objetivo:') ? 'objetivo' : 'rutina') as 'objetivo' | 'rutina',
-            nombre: r.name, cuando: r.schedule ?? '', activo: r.enabled, proximaAt: null, ultimaAt: r.lastRunAt,
-          })),
+          ...store
+            .listRoutines(scopeKey)
+            .filter((r) => r.schedule)
+            .map((r) => ({
+              tipo: (r.name.startsWith('objetivo:') ? 'objetivo' : 'rutina') as
+                | 'objetivo'
+                | 'rutina',
+              nombre: r.name,
+              cuando: r.schedule ?? '',
+              activo: r.enabled,
+              proximaAt: null,
+              ultimaAt: r.lastRunAt,
+            })),
           ...store.listTriggers(scopeKey).map((t) => ({
-            tipo: 'disparador' as const, nombre: t.routine,
-            cuando: `${t.event}: ${t.match}`, activo: t.enabled, proximaAt: null, ultimaAt: t.lastFiredAt,
+            tipo: 'disparador' as const,
+            nombre: t.routine,
+            cuando: `${t.event}: ${t.match}`,
+            activo: t.enabled,
+            proximaAt: null,
+            ultimaAt: t.lastFiredAt,
           })),
         ],
       }),

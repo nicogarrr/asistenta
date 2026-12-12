@@ -313,7 +313,9 @@ export class CompromisoStore {
   /** Ámbitos con compromisos abiertos que vencen (para la pasada de avisos). */
   scopesConAbiertos(): string[] {
     const rows = this.#db
-      .prepare("SELECT DISTINCT scope FROM compromisos WHERE estado = 'abierto' AND vence_at IS NOT NULL")
+      .prepare(
+        "SELECT DISTINCT scope FROM compromisos WHERE estado = 'abierto' AND vence_at IS NOT NULL",
+      )
       .all() as Array<{ scope: string }>;
     return rows.map((r) => r.scope);
   }

@@ -9,7 +9,7 @@ import { describe, expect, it } from 'vitest';
 // @ts-expect-error módulo .mjs sin tipos
 import { esTexto, esTextoInsensible } from '../scripts/e2e/bateria-modelos.mjs';
 
-const msg = (text) => ({ kind: 'text', text });
+const msg = (text: string) => ({ kind: 'text', text });
 
 describe('esTextoInsensible (texto generado por el modelo)', () => {
   it('casa cuando el modelo capitaliza la primera letra', () => {
