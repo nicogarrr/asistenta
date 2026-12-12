@@ -153,7 +153,7 @@ describe('Gmail OAuth readonly (mocks)', () => {
 
   it('busca solo metadatos: lista + format=metadata, sin cuerpo, token fuera del resultado', async () => {
     const urls: string[] = [];
-    const fetchFn = vi.fn(async (url: string, init?: RequestInit) => {
+    const fetchFn = vi.fn(async (url: string | URL | Request, init?: RequestInit) => {
       urls.push(String(url));
       if (String(url).includes('gmail.googleapis.com')) {
         expect(init?.method ?? 'GET').toBe('GET');
@@ -205,7 +205,7 @@ describe('Gmail OAuth readonly (mocks)', () => {
   });
 
   it('Gmail API sin habilitar: dice qué activar en Google Cloud', async () => {
-    const fetchFn = vi.fn(async (url: string) => {
+    const fetchFn = vi.fn(async (url: string | URL | Request) => {
       if (String(url).includes('oauth2.googleapis.com/token')) {
         return json(200, { access_token: 'a', expires_in: 3600 });
       }
