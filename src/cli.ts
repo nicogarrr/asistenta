@@ -228,6 +228,7 @@ import {
   latidoRoutineName,
   latidoStopRequest,
 } from './daemon/latido.js';
+import { learnFromRun } from './daemon/learn-from-run.js';
 import { runPanelChat, type TurnOutput, withSpecialistNote } from './daemon/panel-chat.js';
 import { ParcelCheckIn, parcelAnswerReply } from './daemon/parcel-checkin.js';
 import { ProgressMilestones } from './daemon/progress-milestone.js';
@@ -370,7 +371,7 @@ import {
 } from './memory/owner-facts.js';
 import { answerOwnerQuestion } from './memory/owner-questions.js';
 import { ownerQuietHours } from './memory/owner-quiet.js';
-import { RecallTelemetry } from './memory/recall-telemetry.js';
+import { RecallTelemetry, recallHealth } from './memory/recall-telemetry.js';
 import { aboutTopicAnywhere } from './memory/recuerdas.js';
 import { contradictionsReply } from './memory/review.js';
 import { semanticFromEnv } from './memory/semantic.js';
@@ -481,7 +482,7 @@ import { routineHistoryAt } from './routine-history.js';
 import { type ScriptEvent, scriptsCommand, UserScripts } from './scripts-eventos.js';
 import { drainThreadTails } from './shutdown-drain.js';
 import { skillsCatalogReply } from './skills/catalog.js';
-import { curateSkills, refineFromLessons } from './skills/refine.js';
+import { curateSkills } from './skills/refine.js';
 import {
   fetchSkillIndex,
   formatSkillSearch,
@@ -783,7 +784,6 @@ import { detectSkillEnv } from './skills/env.js';
 import { seedGeneralSkills } from './skills/general.js';
 import { GrillMe } from './skills/grill.js';
 import { fetchSkillMarkdown, importedSkillDraft, installSkill } from './skills/import.js';
-import { recordLessons } from './skills/lessons.js';
 import { RepeatTracker } from './skills/repeats.js';
 import { SkillStore } from './skills/store.js';
 import { repitchText, wantsRepitch } from './skills/wait-what.js';
@@ -4565,8 +4565,8 @@ async function serveCommand(control?: ControlStartup): Promise<number> {
   const threadTickDeps = {
     threadFor: getOrCreateThread,
     sessions,
-    contextNoteFor: (thread: Thread, prompt: string) =>
-      buildContextNote(
+    contextNoteFor: (thread: Thread, prompt: string) => {
+      const base = buildContextNote(
         thread,
         store,
         memory,
@@ -4578,8 +4578,26 @@ async function serveCommand(control?: ControlStartup): Promise<number> {
         prompt,
         isOwnerDm(inboundFor(thread), vigilanteOwnerId),
         projectContexts,
-      ),
+      );
+      // Rutinas/objetivos tambien leen los instintos maduros de su hilo,
+      // como el turno de chat (antes solo buildContextNote, sin instintos).
+      let note = '';
+      try {
+        const scope = memoryScopesFor(thread.key).write;
+        note = formatInstinctsNote(instincts.rules(scope), instincts.suggest(scope));
+      } catch (err) {
+        log.warn('instincts note for tick failed', { err: String(err) });
+      }
+      return note ? `${base}\n${note}` : base;
+    },
     safeRemember,
+    // El trabajo autonomo aprende igual que el chat: lecciones + refine.
+    learn: (thread: Thread, result: AgentRunResult) => {
+      const { learned, refined } = learnFromRun(skills, result, localDay());
+      if (learned.length) log.info('lessons saved (tick)', { thread: thread.name, ids: learned });
+      if (refined.length)
+        log.info('skills refined in use (tick)', { thread: thread.name, ids: refined });
+    },
   };
   const goalTickExecute = createGoalTickExecute({ ...threadTickDeps, actions });
   const goalRunner = new GoalRunner({
@@ -7352,9 +7370,16 @@ async function serveCommand(control?: ControlStartup): Promise<number> {
     try {
       const dump = recallTelemetry.weeklyDump(new Date());
       weeklyState.markSent('recall-semanal', Date.now());
-      if (dump)
-        log.info('recall weekly dump written', { file: dump.file, total: dump.summary.total });
-      else log.info('recall weekly dump: no events this week');
+      if (dump) {
+        // Lector del volcado: salud de recall en el log, aviso si degrada.
+        const health = recallHealth(dump.summary);
+        log.info('recall weekly dump written', {
+          file: dump.file,
+          total: dump.summary.total,
+          health: health.line,
+        });
+        if (health.warn) log.warn('recall degradado esta semana', { health: health.line });
+      } else log.info('recall weekly dump: no events this week');
     } catch (err) {
       log.warn('recall weekly dump failed', { err: String(err) });
     }
@@ -11196,8 +11221,10 @@ async function serveCommand(control?: ControlStartup): Promise<number> {
       });
       if (learnt.outcome) {
         log.info('correction learned', { thread: thread.name, status: learnt.outcome.status });
-        if (learnt.outcome.status === 'saved') {
-          safeRemember(() => instincts.penalizeMatching(instinctScope, inbound.text));
+        if (learnt.outcome.status === 'saved' || learnt.outcome.status === 'updated') {
+          safeRemember(() =>
+            instincts.penalizeMatching(instinctScope, inbound.text, { amount: 2 }),
+          );
         }
       }
       if (learnt.text !== result.text || learnt.line) {
@@ -11217,11 +11244,10 @@ async function serveCommand(control?: ControlStartup): Promise<number> {
       // Learn from this run's problems: a tool failed and another way then worked.
       // Built from the structured trail only, saved straight into `lecciones`.
       const learnDay = localDay();
-      const learned = recordLessons(skills, result.steps, learnDay);
+      // Mismo post-turno que rutinas/objetivos (daemon/learn-from-run.ts):
+      // recordLessons + refineFromLessons, y nada si el turno acabo en error.
+      const { learned, refined } = learnFromRun(skills, result, learnDay);
       if (learned.length) log.info('lessons saved', { thread: thread.name, ids: learned });
-      // Bucle Hermes: una lección reincidente mejora el skill afectado al
-      // momento, sin esperar al evolve semanal. Solo anota; nunca reescribe.
-      const refined = refineFromLessons(skills, learned, learnDay);
       if (refined.length) log.info('skills refined in use', { thread: thread.name, ids: refined });
       // Receta repetida: solo al dueño, una línea al final; dice sí con skills accept.
       if (result.error === null && isOwnerDm(inboundFor(thread), vigilanteOwnerId)) {
@@ -11435,30 +11461,50 @@ async function serveCommand(control?: ControlStartup): Promise<number> {
       // have to remember to ask: the moment they say "prefiero X" is the moment it
       // costs least to write it down.
       const nudge = detectMemoryWorthy(inbound.text);
+      // «No lo guardes»: rechazo explicito, no repreguntar ni autoguardar.
+      const nudgeRejected =
+        nudge.worth && /\bno\s+(lo\s+)?(guardes|apuntes|recuerdes|anotes)\b/i.test(inbound.text);
+      if (nudgeRejected) {
+        try {
+          nudgeTracker.reject(nudge.suggestion);
+        } catch (err) {
+          log.warn('nudge reject failed', { err: String(err) });
+        }
+      }
       // Ya apuntado al llegar («mi dentista es…»): sin pregunta «¿lo guardo?».
-      if (nudge.worth && !factSaved) {
+      if (nudge.worth && !factSaved && !nudgeRejected) {
         // Modelo de usuario auto-enriquecido: el mismo hecho visto en
         // AUTOSAVE_DAYS días distintos deja de ser pregunta y se guarda solo,
         // marcado [auto], visible con action=profile y borrable con
         // action=forget_profile. Antes del umbral se pregunta como siempre.
+        // Solo mensajes del dueno en su DM cuentan: un grupo u otro usuario
+        // no alimenta (ni consume) el umbral del perfil de Nico. El umbral
+        // solo se marca consumido (markSaved) tras escribir con exito.
         let autosaved = false;
+        let nudgeOutcome: 'ask' | 'due' | 'saved' | 'rejected' = 'ask';
         try {
-          if (nudgeTracker.record(nudge.suggestion, localDay())) {
-            const first = nudge.suggestion.indexOf('"');
-            const last = nudge.suggestion.lastIndexOf('"');
-            const clause =
-              first >= 0 && last > first ? nudge.suggestion.slice(first + 1, last) : '';
-            // Solo el dueño, en su chat privado, alimenta su perfil: una frase de
-            // otro usuario o de un grupo no puede acabar en el PERFIL.md de Nico.
-            if (clause && !looksLikeCredential(clause) && isOwnerDm(inbound, vigilanteOwnerId)) {
-              const saved = snapshot.appendEntry(`[auto] ${clause}`);
-              if (saved.ok) autosaved = true;
+          if (isOwnerDm(inbound, vigilanteOwnerId)) {
+            nudgeOutcome = nudgeTracker.observe(nudge.suggestion, localDay());
+            if (nudgeOutcome === 'due') {
+              const first = nudge.suggestion.indexOf('"');
+              const last = nudge.suggestion.lastIndexOf('"');
+              const clause =
+                first >= 0 && last > first ? nudge.suggestion.slice(first + 1, last) : '';
+              if (clause && !looksLikeCredential(clause)) {
+                const saved = snapshot.appendEntry(`[auto] ${clause}`);
+                if (saved.ok) {
+                  nudgeTracker.markSaved(nudge.suggestion, localDay());
+                  autosaved = true;
+                }
+              }
             }
           }
         } catch (err) {
           log.warn('profile autosave failed', { err: String(err) });
         }
-        if (autosaved) {
+        if (nudgeOutcome === 'rejected' || nudgeOutcome === 'saved') {
+          // Ya rechazado o ya autoguardado: ni pregunta ni aviso.
+        } else if (autosaved) {
           log.info('profile autosaved', { thread: thread.name });
           await tell(
             inbound,
@@ -13164,11 +13210,21 @@ export function instinctsFromTurn(
   const out: Array<{ pattern: string; category: 'pref' | 'seq' }> = [];
   const said = userText.trim();
   if (said && PREFERENCE_MARKERS.test(said)) {
-    out.push({ pattern: sliceSafe(said, 200), category: 'pref' });
+    // Solo la frase con el marcador, no el mensaje entero: «haz X. Prefiero
+    // respuestas cortas. Gracias» y «prefiero respuestas cortas» deben
+    // reforzar el mismo instinto, no crear dos que nunca maduran.
+    const clause =
+      said
+        .split(/(?<=[.!?])\s+|\n+/)
+        .map((s) => s.trim().replace(/[.!?]+$/, ''))
+        .find((s) => PREFERENCE_MARKERS.test(s)) ?? said;
+    out.push({ pattern: sliceSafe(clause, 200), category: 'pref' });
   }
   // One tool call is an action; two or more in a row is a way of working.
-  if (toolNames.length >= 2) {
-    out.push({ pattern: toolNames.join(' -> '), category: 'seq' });
+  // Duplicados consecutivos fuera: browser,browser,shell = browser,shell.
+  const seq = toolNames.filter((name, i) => i === 0 || name !== toolNames[i - 1]);
+  if (seq.length >= 2) {
+    out.push({ pattern: seq.join(' -> '), category: 'seq' });
   }
   return out;
 }

@@ -4,8 +4,9 @@
  *
  * El flujo de lecciones (lessons.ts) ya guarda "si X falla, Y funciono" en la
  * categoria lecciones, pero esa leccion solo se aplica si el modelo la busca.
- * Una leccion vista una vez puede ser ruido; vista dos o mas veces (su version
- * cuenta reincidencias, porque save() con el mismo nombre sube version) es un
+ * Una leccion vista una vez puede ser ruido; vista en dos o mas dias
+ * distintos (las notas «vista de nuevo el <dia>» de la leccion, NO su
+ * version: version sube con cualquier edicion manual del dueno) es un
  * patron, y el sitio donde rinde es la ficha del skill afectado: este modulo
  * la anota ahi, en cuanto se aprende.
  *
@@ -14,9 +15,10 @@
  * - Nunca reescribe pasos. Anade una nota con fecha y recuento via save(),
  *   que preserva pasos, description y el rastro de Notes. Un bucle que
  *   reescribe recetas solo es un bucle que nadie puede auditar.
- * - Idempotente: si el skill ya tiene una nota con ese par fallo->arreglo no
- *   se apila otra. El dueno puede borrar la nota editando el SKILL.md y el
- *   bucle no la repone mientras la leccion no cambie.
+ * - Idempotente por recuento: si el skill ya tiene una nota con ese par
+ *   fallo->arreglo y un recuento >= al actual no se apila otra; si la
+ *   leccion reincide mas dias, la nota se actualiza con el nuevo recuento.
+ *   Si el dueno borra la nota, solo vuelve con una reincidencia nueva.
  * - Nunca lanza: aprender es un extra; la tarea del usuario manda.
  */
 import { foldAccents } from '../text.js';
@@ -38,6 +40,17 @@ function mentionsTerm(text: string, term: string): boolean {
   const folded = foldAccents(text);
   const re = new RegExp(`(?:^|[^a-z0-9_-])${escapeRegex(term)}(?:$|[^a-z0-9_-])`);
   return re.test(folded);
+}
+
+/** Dias distintos en que se vio la leccion (notas de reincidencia). */
+export function lessonOccurrences(lesson: Pick<Skill, 'notes' | 'version'>): number {
+  const days = new Set(
+    lesson.notes
+      .map((n) => /vista de nuevo el (\d{4}-\d{2}-\d{2})/.exec(n)?.[1])
+      .filter((d): d is string => Boolean(d)),
+  );
+  // Lecciones viejas sin notas de reincidencia: version es lo unico que hay.
+  return days.size > 0 ? days.size : lesson.version;
 }
 
 function skillMatchesLesson(skill: Skill, tool: string, failed: string): boolean {
@@ -69,7 +82,8 @@ export function refineFromLessons(
     try {
       const lesson = store.read(id);
       if (!lesson || lesson.category !== LESSON_CATEGORY || lesson.disabled) continue;
-      if (lesson.version < REFINE_MIN_OCCURRENCES) continue;
+      const occurrences = lessonOccurrences(lesson);
+      if (occurrences < REFINE_MIN_OCCURRENCES) continue;
       const m = LESSON_NAME.exec(lesson.name);
       if (!m) continue;
       const [, failed, worked] = m;
@@ -77,7 +91,11 @@ export function refineFromLessons(
       const tool = failed.split(':')[0] ?? failed;
       const targets = store.list().filter((s) => skillMatchesLesson(s, tool, failed));
       for (const target of targets) {
-        if (target.notes.some((n) => n.includes(failed) && n.includes(worked))) continue;
+        const existingNote = target.notes.find((n) => n.includes(failed) && n.includes(worked));
+        const notedCount = existingNote
+          ? Number(/vista (\d+) veces/.exec(existingNote)?.[1] ?? 0)
+          : 0;
+        if (existingNote && notedCount >= occurrences) continue;
         store.save({
           name: target.name,
           description: target.description,
@@ -85,7 +103,7 @@ export function refineFromLessons(
           whenToUse: target.whenToUse,
           steps: target.steps,
           notes: [
-            `Leccion aplicada en uso (${day}): si ${failed} falla, prueba ${worked} (vista ${lesson.version} veces).`,
+            `Leccion aplicada en uso (${day}): si ${failed} falla, prueba ${worked} (vista ${occurrences} veces).`,
           ],
         });
         refined.push(target.id);

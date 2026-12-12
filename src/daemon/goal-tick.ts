@@ -31,6 +31,12 @@ export interface ThreadTickDeps<T extends TickThread> {
   contextNoteFor: (thread: T, prompt: string) => string;
   /** Contabilidad que nunca debe tumbar el tick (safeRemember de cli.ts). */
   safeRemember: (fn: () => void) => void;
+  /**
+   * Aprendizaje post-run (lecciones/refine, daemon/learn-from-run.ts): el
+   * trabajo autónomo también aprende de sus fallos→recuperaciones, no solo
+   * el chat. Nunca debe tumbar el tick.
+   */
+  learn?: (thread: T, result: AgentRunResult) => void;
 }
 
 export interface GoalTickExecuteDeps<T extends TickThread> extends ThreadTickDeps<T> {
@@ -58,7 +64,7 @@ export function threadLabel(threadName: string): string {
 export function createGoalTickExecute<T extends TickThread>(
   deps: GoalTickExecuteDeps<T>,
 ): (goal: Goal, prompt: string) => Promise<GoalTickResult> {
-  const { threadFor, sessions, contextNoteFor, safeRemember, actions } = deps;
+  const { threadFor, sessions, contextNoteFor, safeRemember, actions, learn } = deps;
   return async (goal, prompt) => {
     const { chatKey: goalChatKey, thread: goalThreadName } = splitGoalScope(goal.scope);
     const thread = await threadFor(goalChatKey, goalThreadName, threadLabel(goalThreadName));
@@ -82,6 +88,7 @@ export function createGoalTickExecute<T extends TickThread>(
       try {
         thread.agent.attachContext(contextNoteFor(thread, prompt));
         result = await thread.agent.run(prompt);
+        if (learn && result) safeRemember(() => learn(thread, result as AgentRunResult));
         safeRemember(() =>
           sessions.addTurn(sessionId, 'assistant', sliceSafe(result?.text ?? '', 500)),
         );
