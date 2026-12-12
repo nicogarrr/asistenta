@@ -754,6 +754,17 @@ import { computerPlugin } from './plugins/computer.js';
 import { iphonePlugin } from './plugins/iphone.js';
 import { ocrLocalPlugin } from './plugins/ocr.js';
 import { tvPlugin, tvToolDeps } from './plugins/tv.js';
+import {
+  applyBriefingsCommand,
+  buildFeed,
+  dayKey,
+  feedButtons,
+  ProactividadRunner,
+  ProactividadStore,
+  parseFeedCommand,
+  proactividadText,
+  startProactividadTimer,
+} from './proactividad.js';
 import { RoutineDeliveryStore } from './routine-delivery.js';
 import {
   buildMacroPrompt,
@@ -2270,6 +2281,9 @@ async function serveCommand(control?: ControlStartup): Promise<number> {
   const autoRetries = new AutoRetries();
   const autoRetryOn = envSwitchOn('PA_AUTO_RETRY');
   const weeklyState = new WeeklyState(memoryDb);
+  // Proactividad programada (src/proactividad.ts): briefings tarde/noche, feed y
+  // seguimiento tras conversación, con su config persistida (/briefings, /feed).
+  const proactividadStore = new ProactividadStore(memoryDb);
   const voiceDb = openSqlite(join(paths.state, 'voice.db'), { wal: true });
   const bargeStats = new BargeStats(voiceDb);
   // One sweep at boot: patterns the user stopped showing lose their weight and
@@ -7219,12 +7233,16 @@ async function serveCommand(control?: ControlStartup): Promise<number> {
     );
   const briefingWeather = weatherConfigFromEnv();
   const briefingDeps: DailyBriefingDeps = {
-    enabled: () => envOn(process.env.PA_BRIEFING),
+    // PA_BRIEFING enciende el de la mañana; «/briefings manana off» lo apaga.
+    enabled: () =>
+      envOn(process.env.PA_BRIEFING) && proactividadStore.config().briefings.manana.enabled,
     now: () => new Date(),
     // Si el dueño dijo «no me escribas antes de las 10», el de las 8 sale a las 10.
+    // «/briefings manana 9:00» mueve la hora; sin tocarlo manda PA_BRIEFING_HOUR.
     get hour() {
       return briefingHourFor(
-        briefingHour(process.env.PA_BRIEFING_HOUR),
+        proactividadStore.config().briefings.manana.hour ??
+          briefingHour(process.env.PA_BRIEFING_HOUR),
         snapshot.load().split(ENTRY_SEPARATOR),
       );
     },
@@ -7435,6 +7453,157 @@ async function serveCommand(control?: ControlStartup): Promise<number> {
     })(),
     followups: () => followupsDue(ownerDmFollowups(followups, ownerDmFollowupKey()), new Date()),
     warn: (msg, meta) => log.warn(msg, meta ?? {}),
+  };
+
+  // Proactividad programada: briefings de tarde/noche (misma composición que el
+  // de la mañana), seguimiento tras conversación y feed personal. Todo pasa
+  // por el árbitro (silencio del dueño + ritmo /avisos + dedup) antes de salir.
+  const composeFeedEdition = async () => {
+    const safe = async <T>(
+      read: () => T | Promise<T | undefined> | undefined,
+      fallback: T,
+    ): Promise<T> => {
+      try {
+        return (await read()) ?? fallback;
+      } catch {
+        return fallback;
+      }
+    };
+    const cards = briefingOwner() ? await safe(() => noticiasDeTemas(), []) : [];
+    const { goals, followups: feedFollowups, tasks, watches } = briefingDeps;
+    const edition = buildFeed(proactividadStore.config().feed.prompt, {
+      temas: await safe(async () => resumirTemas(cards, await temasResumidor()), cards),
+      goals: await safe(() => goals?.(), []),
+      followups: await safe(() => feedFollowups?.(), []),
+      tasks: await safe(() => tasks?.(), []),
+      watches: (
+        await safe<
+          Array<{ label: string; lastCents?: number | null; targetCents?: number | null }>
+        >(() => watches?.(), [])
+      ).map((w) => ({
+        label: w.label,
+        hit:
+          typeof w.lastCents === 'number' &&
+          typeof w.targetCents === 'number' &&
+          w.lastCents <= w.targetCents,
+      })),
+    });
+    if (!edition.empty) temasStore.markSeen(cards.map((t) => t.url));
+    return edition;
+  };
+  const proactividad = new ProactividadRunner({
+    store: proactividadStore,
+    now: Date.now,
+    timeZone: localTimeZone,
+    owner: briefingOwner,
+    send: (chatId, text, buttons) =>
+      telegram
+        .send({
+          channel: 'telegram',
+          account: telegram.account,
+          chatId,
+          text,
+          ...(buttons?.length ? { buttons } : {}),
+        })
+        .then(() => true),
+    // El árbitro global de avisos: silencio, presupuesto, cooldown y dedup
+    // compartidos con el resto de carriles proactivos.
+    arbitro: arbitroAvisos,
+    composeBriefing: async () => {
+      const composed = await composeDailyBriefing(briefingDeps);
+      return { text: composed.text, empty: composed.empty, buttons: composed.buttons };
+    },
+    composeFeed: composeFeedEdition,
+    warn: (msg, meta) => log.warn(msg, meta ?? {}),
+  });
+
+  /** `/briefings [tarde 15:30|noche off|seguimiento 12h|feed 18:00 on]`: proactividad. */
+  const cmdBriefings = async (inbound: Inbound, args: string): Promise<void> => {
+    if (!isOwnerDm(inbound, vigilanteOwnerId)) {
+      await say(inbound, 'Este comando solo funciona en el chat privado del dueño.', {
+        quote: true,
+      });
+      return;
+    }
+    const applied = applyBriefingsCommand(args, proactividadStore.config());
+    if ('error' in applied) {
+      await say(inbound, applied.error, { quote: true });
+      return;
+    }
+    const config = proactividadStore.saveConfig(applied.config);
+    const quiet = ownerQuiet();
+    await say(
+      inbound,
+      `${proactividadText(config)}\nSilencio: de ${quiet.startHour}:00 a ${quiet.endHour}:00.`,
+      { quote: true },
+    );
+  };
+
+  /** `/feed [prompt …|haz N|descarta N]`: feed personal con ideas accionables. */
+  const cmdFeed = async (inbound: Inbound, args: string): Promise<void> => {
+    if (!isOwnerDm(inbound, vigilanteOwnerId)) {
+      await say(inbound, 'Este comando solo funciona en el chat privado del dueño.', {
+        quote: true,
+      });
+      return;
+    }
+    const command = parseFeedCommand(args);
+    if (command.kind === 'error') {
+      await say(inbound, command.error, { quote: true });
+      return;
+    }
+    if (command.kind === 'prompt-ver') {
+      await say(
+        inbound,
+        `Prompt de tu feed: «${proactividadStore.config().feed.prompt}»\nCámbialo con «/feed prompt …».`,
+        { quote: true },
+      );
+      return;
+    }
+    if (command.kind === 'prompt-set') {
+      const config = proactividadStore.config();
+      config.feed.prompt = command.prompt;
+      proactividadStore.saveConfig(config);
+      await say(inbound, `Prompt del feed guardado: «${command.prompt}». Míralo con /feed.`, {
+        quote: true,
+      });
+      return;
+    }
+    if (command.kind === 'haz' || command.kind === 'descarta') {
+      const idea = proactividadStore.idea(command.id);
+      if (!idea || idea.status !== 'pending') {
+        await say(inbound, 'Esa idea ya no está en tu feed. Pide /feed para ver las de ahora.', {
+          quote: true,
+        });
+        return;
+      }
+      if (command.kind === 'descarta') {
+        proactividadStore.setIdeaStatus(idea.id, 'dismissed');
+        await say(inbound, `Descartada: «${idea.title}».`, { quote: true });
+        return;
+      }
+      const task = new TaskBoard(join(paths.state, 'tareas.json')).add(
+        chatKey(inbound),
+        idea.title,
+        localDay(),
+      );
+      proactividadStore.setIdeaStatus(idea.id, 'done');
+      await say(inbound, `Apuntada como tarea de hoy (#${task.id}): «${idea.title}».`, {
+        quote: true,
+      });
+      return;
+    }
+    const edition = await composeFeedEdition();
+    if (edition.empty) {
+      await say(inbound, edition.text, { quote: true });
+      return;
+    }
+    const ideas = proactividadStore.saveIdeas(
+      dayKey(Date.now(), localTimeZone()),
+      edition.ideas,
+      Date.now(),
+    );
+    await say(inbound, edition.text, { quote: true, buttons: feedButtons(ideas) });
   };
 
   const cmdGym = async (inbound: Inbound, what: GymKind): Promise<void> => {
@@ -7785,6 +7954,9 @@ async function serveCommand(control?: ControlStartup): Promise<number> {
   pageWatchTimer.unref();
   // El resumen diario se comprueba cada minuto (antes, cada 2 h con las vigilancias).
   startDailyBriefingTimer(briefingDeps);
+  // Briefings de tarde/noche, seguimiento y feed: mismo tic de un minuto, todo
+  // por el árbitro de silencio/ritmo (src/proactividad.ts).
+  startProactividadTimer(proactividad);
   // 📥 La bandeja (src/bandeja): lo que Nico guarda a secas durante el día se procesa en
   // segundo plano (transcripción real, veredicto 🔴🟡⚪ con nota, Goodreads en libros) y
   // a las 21:30 (PA_BANDEJA_HORA o /bandeja hora) le llega un resumen con botones.
@@ -11878,6 +12050,14 @@ async function serveCommand(control?: ControlStartup): Promise<number> {
       // even when the turn was cancelled or produced no answer at all.
       const summary = result?.text ? sliceSafe(result.text, 200) : '';
       safeRemember(() => sessions.end(sessionId, summary));
+      // Seguimiento tras conversación: si quedó un hilo abierto explícito, se
+      // apunta para preguntar una vez (por el árbitro); si el dueño vuelve a
+      // escribir antes, se cancela (ver ownerWrote junto a closeLoop).
+      const assistantText = result?.text ?? '';
+      const ownerText = inbound.text ?? '';
+      if (assistantText && ownerText && isOwnerDm(inbound, vigilanteOwnerId)) {
+        safeRemember(() => proactividad.noteConversation(ownerText, assistantText));
+      }
       // The progress notes are scaffolding, not part of the conversation. Leaving
       // them turns a chat into a log of what the agent did instead of a dialogue, so
       // they go once the real answer has arrived. Best effort: a note Telegram will
@@ -12664,6 +12844,8 @@ async function serveCommand(control?: ControlStartup): Promise<number> {
     { names: ['ultimo'], run: (inbound) => cmdGym(inbound, 'ultimo') },
     { names: ['peso'], run: (inbound) => cmdGym(inbound, 'peso') },
     { names: ['resumen'], run: (inbound, args) => cmdResumen(inbound, args) },
+    { names: ['briefings'], run: (inbound, args) => cmdBriefings(inbound, args) },
+    { names: ['feed'], run: (inbound, args) => cmdFeed(inbound, args) },
     { names: ['evolucion'], run: (inbound, args) => cmdEvolucion(inbound, args) },
     { names: ['estado'], run: (inbound) => cmdEstado(inbound) },
     {
@@ -13107,6 +13289,9 @@ async function serveCommand(control?: ControlStartup): Promise<number> {
               return;
             }
           }
+          // El dueño volvió a escribir: el seguimiento tras conversación ya no
+          // hace falta (retomó el tema él); el de este turno se apunta al cerrar.
+          if (inbound.chatId === briefingOwner()) proactividad.ownerWrote();
           // «ya está» justo después de una pregunta de seguimiento: se cierra sin gastar un turno.
           const closed =
             inbound.chatId === briefingOwner() ? closeLoop.answered(inbound.text) : null;
