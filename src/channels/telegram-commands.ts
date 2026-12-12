@@ -116,6 +116,16 @@ export const TELEGRAM_COMMAND_CATALOG: readonly TelegramCommandEntry[] = [
     group: 'diario',
   },
   {
+    command: 'briefings',
+    description: 'Briefings de mañana, tarde y noche y proactividad',
+    group: 'diario',
+  },
+  {
+    command: 'feed',
+    description: 'Tu feed personal con ideas accionables',
+    group: 'diario',
+  },
+  {
     command: 'screen',
     description: 'Captura o foto en directo: /screen live',
     group: 'diario',

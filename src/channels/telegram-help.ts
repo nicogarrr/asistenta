@@ -120,6 +120,16 @@ export const HELP_SECTIONS: HelpSection[] = [
         description: 'añade un evento',
       },
       { command: 'resumen', args: '[hoy]', description: 'lo que he hecho esta semana o hoy' },
+      {
+        command: 'briefings',
+        args: '[tarde 15:30|noche off|seguimiento 12h|feed 18:00 on]',
+        description: 'briefings de mañana/tarde/noche y proactividad, con silencio',
+      },
+      {
+        command: 'feed',
+        args: '[prompt …|haz N]',
+        description: 'tu feed personal: ideas accionables según tu prompt',
+      },
     ],
   },
   {
@@ -197,6 +207,10 @@ export const HELP_SECTIONS: HelpSection[] = [
       { command: 'buscar', args: '<texto>', description: 'busca en conversaciones pasadas' },
       { command: 'perfil', args: '[guardar|olvidar]', description: 'tu perfil estructurado' },
       { command: 'aprendido', description: 'lo aprendido de tus correcciones' },
+      {
+        command: 'instintos',
+        description: 'patrones que he aprendido de ti: verlos, confirmarlos u olvidarlos',
+      },
       { command: 'obsidian', description: 'ver y editar mi memoria en Obsidian (PC e iPhone)' },
       { command: 'olvida', args: '<n>', description: 'borra una' },
       { command: 'exportar', description: 'esta conversación en JSON' },

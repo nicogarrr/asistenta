@@ -54,3 +54,28 @@ Apagado por defecto. Con `PA_GERARAI_RESUMEN=1` el resumen añade al final una s
 - **Contrato (propuesto)**: `GET {base}/api/asistenta/resumen`, firmado con HMAC-SHA256 igual que `/link` (cabeceras `X-Asistenta-Timestamp` y `X-Asistenta-Signature`). Respuesta JSON `{ "version": 1, "items": [{ "title", "kind": "alerta" | "novedad", "note", "ticker", "url" }] }`. El código está en `src/alerts/gerarai-resumen.ts`.
 - **El endpoint aún no existe en GerarAI**: definirlo allí es la fase 2, fuera de este repo. Hasta entonces, con `1` la sección se omite sin romper el resumen (GerarAI caído, sin respuesta o con respuesta rara: lo mismo, el resto sale igual).
 - **Modo `mock`**: `PA_GERARAI_RESUMEN=mock` muestra dos tesis de ejemplo para ver la sección sin GerarAI. Salen marcadas como `[demo]` en el texto: nunca son tesis reales.
+
+## Briefings de tarde/noche, seguimiento y feed (`/briefings`, `/feed`)
+
+Además del de la mañana hay proactividad programada configurable, apagada por
+defecto salvo el seguimiento (`src/proactividad.ts`):
+
+- `/briefings tarde 15:30` y `/briefings noche 21:00` encienden esas franjas
+  (misma composición que el resumen de la mañana, una vez por día, con ventana
+  de recuperación de 3 h; pasada la ventana, ese día se salta).
+  `/briefings manana 9:00` mueve la hora del de la mañana y
+  `/briefings manana off` lo apaga aunque `PA_BRIEFING=1` siga puesto.
+- Seguimiento tras conversación: si quedó un hilo abierto explícito («luego lo
+  vemos», «queda pendiente», una pregunta de decisión sin responder), Asistenta
+  pregunta una vez pasadas 24 h (`/briefings seguimiento 12h|off`). Si el dueño
+  vuelve a escribir antes, se cancela.
+- `/feed` es un feed personal con prompt editable (`/feed prompt …`): ordena
+  temas, metas bloqueadas, seguimientos, tareas atrasadas y precios alcanzados
+  según ese prompt y da hasta 5 ideas accionables; «Haz la N» (o `/feed haz N`)
+  convierte una idea en tarea de hoy. `/briefings feed 18:00 on` lo manda solo
+  a esa hora.
+
+Todo lo que sale sin pedirlo pasa por un árbitro de avisos: respeta las horas
+de silencio del dueño (en silencio espera dentro de su ventana, no se pierde ni
+se acumula), el ritmo de `/avisos` (presupuesto y separación entre avisos) y
+no repite la misma franja/edición/seguimiento dos veces.
