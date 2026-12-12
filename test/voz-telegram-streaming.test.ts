@@ -235,9 +235,11 @@ describe('cableado en cli.ts', () => {
   });
 
   it('los deltas del agente alimentan streamDraft y la final cierra el borrador', () => {
-    expect(cli).toContain('new DraftStream({');
-    expect(cli).toContain('telegram.streamDraft(Number(inbound.chatId)');
-    expect(cli).toContain('draftStream?.delta(delta)');
+    // Fase 3 del troceo: el borrador lo crea el turno (daemon/run-turn.ts).
+    const turn = readFileSync(new URL('../src/daemon/run-turn.ts', import.meta.url), 'utf8');
+    expect(turn).toContain('new DraftStream({');
+    expect(turn).toContain('telegram.streamDraft(Number(inbound.chatId)');
+    expect(turn).toContain('draftStream?.delta(delta)');
     expect(cli).toContain('telegram\n        .finishDraft(');
     expect(cli).toContain('journal: updateJournal');
     expect(cli).toContain('updateJournal.interrupted()');

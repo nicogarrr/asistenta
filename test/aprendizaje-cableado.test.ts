@@ -28,6 +28,8 @@ import {
 } from '../src/memory/instincts.js';
 
 const CLI = readFileSync(new URL('../src/cli.ts', import.meta.url), 'utf8');
+// Fase 3 del troceo: el turno (runTurnInner) vive en daemon/run-turn.ts.
+const TURN = readFileSync(new URL('../src/daemon/run-turn.ts', import.meta.url), 'utf8');
 const ENV_FLAGS = readFileSync(new URL('../src/env-flags.ts', import.meta.url), 'utf8');
 const src = (rel: string) => readFileSync(new URL(`../src/${rel}`, import.meta.url), 'utf8');
 
@@ -35,12 +37,12 @@ describe('aprendizaje cableado: cada pieza tiene llamador en producción', () =>
   it('el turno aprende de sus fallos y refina al momento', () => {
     // Al final de cada turno del daemon (runTurnInner), no en un test.
     // Post-turno compartido chat/rutinas/objetivos (daemon/learn-from-run.ts).
-    expect(CLI).toContain('learnFromRun(skills, result, learnDay)');
-    expect(CLI).toContain('learnFromTurn({');
-    const turnAt = CLI.indexOf('const runTurnInner');
+    expect(TURN).toContain('learnFromRun(skills, result, learnDay)');
+    expect(TURN).toContain('learnFromTurn({');
+    const turnAt = TURN.indexOf('const runTurnInner');
     expect(turnAt).toBeGreaterThan(0);
-    expect(CLI.indexOf('learnFromRun(skills, result, learnDay)')).toBeGreaterThan(turnAt);
-    expect(CLI.indexOf('learnFromTurn({')).toBeGreaterThan(turnAt);
+    expect(TURN.indexOf('learnFromRun(skills, result, learnDay)')).toBeGreaterThan(turnAt);
+    expect(TURN.indexOf('learnFromTurn({')).toBeGreaterThan(turnAt);
     const shared = src('daemon/learn-from-run.ts');
     expect(shared).toContain('recordLessons(skills, result.steps');
     expect(shared).toContain('refineFromLessons(skills, learned, day)');
@@ -51,22 +53,22 @@ describe('aprendizaje cableado: cada pieza tiene llamador en producción', () =>
   });
 
   it('los nudges alimentan el perfil y los instintos se observan', () => {
-    expect(CLI).toContain('nudgeTracker.observe(nudge.suggestion, localDay())');
-    expect(CLI).toContain('nudgeTracker.markSaved(nudge.suggestion, localDay())');
-    expect(CLI).toContain('nudgeTracker.reject(nudge.suggestion)');
-    expect(CLI).toContain('instincts.observe(pattern, category, instinctWriteScope)');
+    expect(TURN).toContain('nudgeTracker.observe(nudge.suggestion, localDay())');
+    expect(TURN).toContain('nudgeTracker.markSaved(nudge.suggestion, localDay())');
+    expect(TURN).toContain('nudgeTracker.reject(nudge.suggestion)');
+    expect(TURN).toContain('instincts.observe(pattern, category, instinctWriteScope)');
   });
 
   it('los instintos maduros llegan al agente en el contexto del turno', () => {
     // El hueco real: rules()/suggest() solo los leían los tests. La nota va
     // en el attachContext del turno, junto al resto del contexto.
-    expect(CLI).toContain('instincts.rulesIn(instinctScopes)');
-    expect(CLI).toContain('instincts.suggestIn(instinctScopes)');
-    expect(CLI).toContain('formatInstinctsNote(');
-    expect(CLI).toContain('instinctsNote');
-    const attachAt = CLI.indexOf('thread.agent.attachContext(');
+    expect(TURN).toContain('instincts.rulesIn(instinctScopes)');
+    expect(TURN).toContain('instincts.suggestIn(instinctScopes)');
+    expect(TURN).toContain('formatInstinctsNote(');
+    expect(TURN).toContain('instinctsNote');
+    const attachAt = TURN.indexOf('thread.agent.attachContext(');
     expect(attachAt).toBeGreaterThan(0);
-    expect(CLI.indexOf('formatInstinctsNote(')).toBeLessThan(attachAt);
+    expect(TURN.indexOf('formatInstinctsNote(')).toBeLessThan(attachAt);
   });
 
   it('la consolidación corre en el tick y viene encendida por defecto', () => {
@@ -187,7 +189,8 @@ describe('memoria única del dueño: superficies e instintos gobernables', () =>
     expect(CLI).toContain('ownerInstinctScopes(thread.key, instincts.scopes(), vigilanteOwnerId)');
     expect(CLI).toContain("names: ['instintos']");
     expect(CLI).toContain('instinctsCommand(');
-    expect(CLI).toContain(
+    // La penalización al corregir vive en el turno (daemon/run-turn.ts, fase 3).
+    expect(TURN).toContain(
       'instincts.penalizeMatchingIn(instinctScopes, inbound.text, { amount: 2 })',
     );
   });

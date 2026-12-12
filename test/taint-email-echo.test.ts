@@ -61,7 +61,8 @@ describe('turno que entra por correo: lo copiado del correo pregunta', () => {
   });
 
   it('el daemon pasa el texto del correo', () => {
-    const src = readFileSync(new URL('../src/cli.ts', import.meta.url), 'utf8');
+    // Fase 3 del troceo: el turno vive en daemon/run-turn.ts.
+    const src = readFileSync(new URL('../src/daemon/run-turn.ts', import.meta.url), 'utf8');
     expect(src).toMatch(/taintEmailTurn\(thread\.gate, thread\.key, inbound\.text\)/);
   });
 });

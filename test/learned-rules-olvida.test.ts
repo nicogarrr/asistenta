@@ -60,9 +60,10 @@ describe('«📝 Aprendido» dice cómo borrarla', () => {
   });
 
   it('cableado: Telegram y el panel (que ya tiene /olvida) pasan los ámbitos de /aprendido', () => {
-    const src = readFileSync(new URL('../src/cli.ts', import.meta.url), 'utf8');
+    // Fase 3 del troceo: el turno vive en daemon/run-turn.ts.
+    const src = readFileSync(new URL('../src/daemon/run-turn.ts', import.meta.url), 'utf8');
     expect(src).toMatch(
-      /forgetScopes:\s*opts\.out && opts\.panel !== true \? undefined : memoryScopesFor\(thread\.key\)\.read,/,
+      /forgetScopes:\s+opts\.out && opts\.panel !== true\s+\? undefined\s+: ownerReadScopes\(thread\.key, memory\.scopes\(\), vigilanteOwnerId\),/,
     );
   });
 });
