@@ -25,7 +25,7 @@ import {
   exigirSoloLectura,
   type MarcoDeps,
   scopesConsentimiento,
-} from './marco.js';
+} from './oauth-marco.js';
 
 const GMAIL_API = 'https://gmail.googleapis.com/gmail/v1/users/me/messages';
 export const GMAIL_OAUTH_MAX = 10;

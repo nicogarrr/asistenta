@@ -1,32 +1,28 @@
 /**
- * `pa fiabilidad`: feed, ideas, onboarding, dispositivos y salud en un sitio.
+ * `pa fiabilidad`: onboarding, dispositivos y salud en un sitio.
  *
- * Estado en <state>/fiabilidad.json (onboarding + dispositivos + última
- * entrega del feed), escrito atómicamente. Los elementos del feed los deja
- * el daemon en <state>/feed.json; aquí se seleccionan y se enseñan. Nada de
- * esto manda mensajes ni toca la red: es la superficie local y comprobable
- * de las piezas puras de esta carpeta.
+ * Dueños únicos tras la unificación de la ronda 3:
+ * - Dispositivos: `src/dispositivos/registro.ts` (secreto, capacidades,
+ *   revocación) en `<state>/dispositivos.json`. Aquí solo se delega; el
+ *   estado legado que vivía en fiabilidad.json se migra una vez (entran
+ *   revocados: no tenían secreto, hay que re-emparejarlos).
+ * - Feed: `src/proactividad.ts` (`/feed` y `/briefings feed …` en
+ *   Telegram, con árbitro de avisos). El feed de fiabilidad (flag propio +
+ *   feed.json que nadie escribía) ya no existe; `pa fiabilidad feed`
+ *   solo dice dónde vive ahora.
+ *
+ * Estado propio en <state>/fiabilidad.json: solo onboarding, escrito
+ * atómicamente. Nada de esto manda mensajes ni toca la red.
  */
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { envSwitchOn } from '../env-flags.js';
 import {
-  canjearCodigoDispositivo,
-  crearCodigoDispositivo,
-  dispositivosActivos,
-  type EstadoDispositivos,
-  listarDispositivos,
-  parseEstadoDispositivos,
-  revocarDispositivo,
-} from './dispositivos.js';
-import {
-  type ElementoFeed,
-  feedToca,
-  ideasAccionables,
-  proximaEntregaFeed,
-  renderFeed,
-  seleccionarFeed,
-} from './feed.js';
+  DEVICE_CAPABILITIES,
+  type DeviceCapability,
+  DeviceRegistry,
+  dispositivosEnabled,
+  type PairedDevice,
+} from '../dispositivos/registro.js';
 import {
   type EstadoOnboarding,
   marcarPaso,
@@ -38,24 +34,20 @@ import { type ChequeoSalud, ejecutarSalud, renderSalud } from './salud.js';
 
 export const FIABILIDAD_USAGE = [
   'Uso:',
-  '  pa fiabilidad                          estado general (onboarding, feed, dispositivos, salud)',
+  '  pa fiabilidad                          estado general (onboarding, dispositivos, salud)',
   '  pa fiabilidad onboarding               primeros pasos guiados',
   '  pa fiabilidad onboarding hecho <paso>  marcar un paso como hecho',
   '  pa fiabilidad onboarding saltar <paso> saltar un paso opcional',
-  '  pa fiabilidad feed                     tu feed de ahora, con ideas accionables',
-  '  pa fiabilidad feed toca                si toca entregar y cuándo es la próxima',
+  '  pa fiabilidad feed                     dónde vive el feed ahora (/feed en Telegram)',
   '  pa fiabilidad dispositivos             dispositivos emparejados (PA_DISPOSITIVOS=1)',
-  '  pa fiabilidad dispositivos codigo <nombre>   código de emparejamiento de un solo uso',
-  '  pa fiabilidad dispositivos canjear <codigo>  canjear un código',
+  '  pa fiabilidad dispositivos codigo <nombre> [capacidades]  código de un solo uso (avisos,voz,ubicacion,calendario,contactos,archivos,control; por defecto avisos)',
+  '  pa fiabilidad dispositivos canjear <codigo>  canjear un código (devuelve el secreto, una vez)',
   '  pa fiabilidad dispositivos revocar <id>      revocar un dispositivo',
   '  pa fiabilidad salud                    healthchecks locales',
 ].join('\n');
 
 interface EstadoFiabilidad {
   onboarding: EstadoOnboarding;
-  dispositivos: EstadoDispositivos;
-  ultimaEntregaFeedMs?: number;
-  vistosFeed: string[];
 }
 
 export interface FiabilidadDeps {
@@ -65,7 +57,7 @@ export interface FiabilidadDeps {
   ahora?: () => number;
 }
 
-function leerEstado(stateDir: string): EstadoFiabilidad {
+function leerEstado(stateDir: string): { estado: EstadoFiabilidad; legado: unknown } {
   const ruta = join(stateDir, 'fiabilidad.json');
   let raw: Record<string, unknown> = {};
   try {
@@ -73,15 +65,15 @@ function leerEstado(stateDir: string): EstadoFiabilidad {
   } catch {
     raw = {}; // estado corrupto: se empieza de cero, no se bloquea el comando
   }
-  return {
-    onboarding: parseOnboarding(raw.onboarding),
-    dispositivos: parseEstadoDispositivos(raw.dispositivos),
-    ultimaEntregaFeedMs:
-      typeof raw.ultimaEntregaFeedMs === 'number' ? raw.ultimaEntregaFeedMs : undefined,
-    vistosFeed: Array.isArray(raw.vistosFeed)
-      ? raw.vistosFeed.filter((v): v is string => typeof v === 'string')
-      : [],
-  };
+  // Legado pre-ronda-3: dispositivos/feed dentro de fiabilidad.json. Se
+  // devuelve para migrarlo/limpiarlo; el estado nuevo ya no los guarda.
+  const legado =
+    raw.dispositivos !== undefined ||
+    raw.ultimaEntregaFeedMs !== undefined ||
+    raw.vistosFeed !== undefined
+      ? raw.dispositivos
+      : undefined;
+  return { estado: { onboarding: parseOnboarding(raw.onboarding) }, legado };
 }
 
 function guardarEstado(stateDir: string, estado: EstadoFiabilidad): void {
@@ -92,24 +84,22 @@ function guardarEstado(stateDir: string, estado: EstadoFiabilidad): void {
   renameSync(tmp, ruta);
 }
 
-function leerElementosFeed(stateDir: string): ElementoFeed[] {
-  const ruta = join(stateDir, 'feed.json');
-  try {
-    if (!existsSync(ruta)) return [];
-    const raw = JSON.parse(readFileSync(ruta, 'utf8')) as unknown;
-    if (!Array.isArray(raw)) return [];
-    return raw.filter(
-      (i): i is ElementoFeed =>
-        !!i &&
-        typeof i === 'object' &&
-        typeof (i as ElementoFeed).id === 'string' &&
-        typeof (i as ElementoFeed).titulo === 'string' &&
-        typeof (i as ElementoFeed).fuente === 'string' &&
-        typeof (i as ElementoFeed).ts === 'number',
-    );
-  } catch {
-    return [];
-  }
+function textoDispositivos(registro: DeviceRegistry): string {
+  const activos: PairedDevice[] = registro.active();
+  const revocados = registro.list().length - activos.length;
+  const lineas =
+    activos.length === 0
+      ? ['No hay dispositivos emparejados.']
+      : [
+          'Dispositivos emparejados:',
+          ...activos.map(
+            (d) =>
+              `• ${d.name} (${d.id})${d.capabilities.length ? ` — ${d.capabilities.join(', ')}` : ''}`,
+          ),
+        ];
+  if (revocados > 0)
+    lineas.push(`(${revocados} revocado(s): no autentican; re-empareja para volver.)`);
+  return lineas.join('\n');
 }
 
 function chequeosLocales(stateDir: string, env: NodeJS.ProcessEnv): ChequeoSalud[] {
@@ -134,14 +124,9 @@ function chequeosLocales(stateDir: string, env: NodeJS.ProcessEnv): ChequeoSalud
       },
     },
     {
-      nombre: 'feed personal',
-      critico: false,
-      run: () => envSwitchOn('PA_FEED', env) || 'apagado (PA_FEED=1 para encenderlo)',
-    },
-    {
       nombre: 'emparejamiento de dispositivos',
       critico: false,
-      run: () => dispositivosActivos(env) || 'apagado (PA_DISPOSITIVOS=1 para encenderlo)',
+      run: () => dispositivosEnabled(env) || 'apagado (PA_DISPOSITIVOS=1 para encenderlo)',
     },
   ];
 }
@@ -153,8 +138,17 @@ export async function fiabilidadCommand(
   const print = deps.print ?? ((line: string) => console.log(line));
   const env = deps.env ?? process.env;
   const ahora = deps.ahora?.() ?? Date.now();
-  const estado = leerEstado(deps.stateDir);
-  const [sub, arg1, arg2] = rest;
+  const { estado, legado } = leerEstado(deps.stateDir);
+  const registro = new DeviceRegistry(join(deps.stateDir, 'dispositivos.json'), {
+    now: () => ahora,
+  });
+  if (legado !== undefined) {
+    // Migración única: el legado entra revocado en el registro único y
+    // fiabilidad.json se reescribe sin dispositivos ni restos del feed.
+    registro.importLegacy(legado);
+    guardarEstado(deps.stateDir, estado);
+  }
+  const [sub, arg1, arg2, ...resto] = rest;
 
   try {
     switch (sub) {
@@ -162,7 +156,7 @@ export async function fiabilidadCommand(
       case 'estado': {
         print(renderOnboarding(estado.onboarding));
         print('');
-        print(listarDispositivos(estado.dispositivos));
+        print(textoDispositivos(registro));
         print('');
         print(renderSalud(await ejecutarSalud(chequeosLocales(deps.stateDir, env))));
         return 0;
@@ -182,74 +176,75 @@ export async function fiabilidadCommand(
         return 0;
       }
       case 'feed': {
-        if (!envSwitchOn('PA_FEED', env)) {
-          print('El feed personal está apagado. Enciéndelo con PA_FEED=1 en el .env.');
-          return 0;
-        }
-        if (arg1 === 'toca') {
-          const fecha = new Date(ahora);
-          const toca = feedToca(estado.ultimaEntregaFeedMs, fecha);
-          const proxima = proximaEntregaFeed(fecha);
-          print(
-            toca
-              ? 'Toca entregar el feed ahora.'
-              : `No toca todavía. Próxima entrega: ${proxima.toLocaleString('es-ES')}.`,
-          );
-          return 0;
-        }
-        const elementos = leerElementosFeed(deps.stateDir);
-        const seleccion = seleccionarFeed(elementos, {
-          ahora,
-          vistos: new Set(estado.vistosFeed),
-        });
-        const ideas = ideasAccionables(seleccion, ahora);
-        print(renderFeed(seleccion, ideas));
-        if (seleccion.length > 0) {
-          estado.ultimaEntregaFeedMs = ahora;
-          estado.vistosFeed = [...estado.vistosFeed, ...seleccion.map((i) => i.id)].slice(-500);
-          guardarEstado(deps.stateDir, estado);
-        }
+        print(
+          'El feed personal vive en Telegram: «/feed» lo enseña, «/feed prompt …» cambia qué busca ' +
+            'y «/briefings feed 18:00 on» lo programa (nace apagado, respeta silencio y ritmo de avisos). ' +
+            'El flag antiguo del feed ya no existe: había dos feeds y quedó uno.',
+        );
         return 0;
       }
       case 'dispositivos': {
-        if (!dispositivosActivos(env)) {
+        if (!dispositivosEnabled(env)) {
           print(
             'El emparejamiento de dispositivos está apagado. Enciéndelo con PA_DISPOSITIVOS=1 en el .env.',
           );
           return 0;
         }
         if (arg1 === 'codigo' && arg2) {
-          const creado = crearCodigoDispositivo(estado.dispositivos, arg2, ahora);
-          estado.dispositivos = creado.estado;
-          guardarEstado(deps.stateDir, estado);
+          const pedidas = resto
+            .join(',')
+            .split(',')
+            .map((c) => c.trim())
+            .filter(Boolean);
+          const invalidas = pedidas.filter(
+            (c) => !(DEVICE_CAPABILITIES as readonly string[]).includes(c),
+          );
+          if (invalidas.length > 0) {
+            print(
+              `Capacidades desconocidas: ${invalidas.join(', ')}. Válidas: ${DEVICE_CAPABILITIES.join(', ')}.`,
+            );
+            return 2;
+          }
+          const capacidades = (pedidas.length > 0 ? pedidas : ['avisos']) as DeviceCapability[];
+          const { code } = registro.beginPairing(capacidades, { name: arg2 });
           print(
-            `Código para «${arg2}»: ${creado.codigo} (vale 10 minutos, un solo uso). ` +
+            `Código para «${arg2}» (${capacidades.join(', ')}): ${code} (vale 10 minutos, un solo uso). ` +
               'Canjéalo con: pa fiabilidad dispositivos canjear <codigo>',
           );
           return 0;
         }
         if (arg1 === 'canjear' && arg2) {
-          const resultado = canjearCodigoDispositivo(estado.dispositivos, arg2, ahora);
-          estado.dispositivos = resultado.estado;
-          guardarEstado(deps.stateDir, estado);
+          const resultado = registro.confirmPairing(arg2);
+          if (!resultado.ok) {
+            print(
+              resultado.reason === 'caducado'
+                ? 'Ese código caducó: genera uno nuevo en el PC.'
+                : resultado.reason === 'demasiados-intentos'
+                  ? 'Demasiados intentos: el código se quemó, genera uno nuevo.'
+                  : 'Ese código no vale: genera uno nuevo en el PC.',
+            );
+            return 1;
+          }
           print(
-            resultado.ok
-              ? `Dispositivo «${resultado.dispositivo.nombre}» emparejado (${resultado.dispositivo.id}).`
-              : resultado.motivo,
+            `Dispositivo «${resultado.device.name}» emparejado (${resultado.device.id}) ` +
+              `con ${resultado.device.capabilities.join(', ') || 'sin capacidades'}. ` +
+              `Secreto (solo se enseña ahora, guárdalo en el dispositivo): ${resultado.secret}`,
           );
-          return resultado.ok ? 0 : 1;
+          return 0;
         }
         if (arg1 === 'revocar' && arg2) {
-          estado.dispositivos = revocarDispositivo(estado.dispositivos, arg2, ahora);
-          guardarEstado(deps.stateDir, estado);
-          print(listarDispositivos(estado.dispositivos));
+          if (!registro.revoke(arg2)) {
+            print(`No hay ningún dispositivo activo con id ${arg2}.`);
+            return 1;
+          }
+          print(textoDispositivos(registro));
           return 0;
         }
         if (arg1 !== undefined && arg1 !== 'lista') {
           print(FIABILIDAD_USAGE);
           return 2;
         }
-        print(listarDispositivos(estado.dispositivos));
+        print(textoDispositivos(registro));
         return 0;
       }
       case 'salud': {

@@ -20,10 +20,9 @@ import type { ApprovalBroker } from '../approvals/broker.js';
 import { leerCalendario } from './calendario.js';
 import { leerDrive } from './drive.js';
 import { type Conector, ConexionDenegada, type Estado, type RegistroConexiones } from './ficha.js';
+import { conectoresRealesActivos, exigirConectoresReales } from './flag.js';
 import { type BuscarCorreo, leerCorreo } from './gmail.js';
 import { type FuenteMensajeria, leerMensajeria } from './mensajeria.js';
-
-import { conectoresRealesActivos, exigirConectoresReales } from './flag.js';
 
 export { conectoresRealesActivos, exigirConectoresReales, FLAG_CONECTORES_REALES } from './flag.js';
 
@@ -75,7 +74,8 @@ export const CATALOGO: readonly EntradaCatalogo[] = [
     categoria: 'mensajeria',
     nombre: 'Mensajería',
     lee: 'canal, chat y fecha (sin texto del mensaje)',
-    cuenta: 'Bot de Telegram propio (0 €); WhatsApp no se activa (API oficial de empresa, de pago)',
+    cuenta:
+      'Bot de Telegram propio (0 €); WhatsApp no se activa por esta ficha (canal tras PA_WHATSAPP_CANAL, cuenta de empresa de pago)',
     coste: '0 € (Telegram); WhatsApp no activar',
     requiereFlag: true,
   },

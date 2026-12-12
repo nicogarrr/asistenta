@@ -15,6 +15,13 @@
  * y nada de esto deja salir memoria del dueño hacia fuera: solo amplía lo
  * que las superficies del dueño pueden leer de sí mismas.
  *
+ * Este es el ÚNICO dueño del concepto «superficie del dueño» (ronda 3):
+ * el antiguo `owner-scopes.ts` duplicaba la misma regla con otra semántica
+ * (incluía el ámbito unificado de instintos y las formas sintéticas
+ * `local`/DM antiguo; este módulo no) y ya no existe. `esSuperficieDueno`
+ * e `isOwnerSurfaceScope` son la misma función, y `ambitosCompartidosDueno`
+ * es `ownerReadScopes`: una sola respuesta a «qué puede leer el dueño».
+ *
  * Y la otra mitad: explicación de origen. Cada hecho sabe en qué ámbito se
  * escribió, cuándo y a qué sustituyó; `explicarOrigen` lo cuenta en español
  * para que «¿de dónde sabes eso?» tenga respuesta verificable, no una
@@ -26,15 +33,24 @@ import { isOwnerPrivateScope } from '../owner-scope.js';
 export type Superficie =
   | 'chat privado del dueño'
   | 'hilo del dueño'
+  | 'memoria unificada del dueño'
   | 'grupo'
   | 'local'
   | 'otro chat';
+
+/**
+ * Ámbito canónico donde se observan los instintos del dueño, sea cual sea
+ * la superficie: un hábito visto en voz y en Telegram suma en el mismo
+ * contador en vez de repartirse entre scopes que nunca maduran.
+ */
+export const OWNER_UNIFIED_SCOPE = 'owner:unificado';
 
 /** Qué superficie es un ámbito, en palabras para el dueño. */
 export function superficieDeAmbito(
   scope: string,
   ownerId: string | number | null | undefined,
 ): Superficie {
+  if (scope === OWNER_UNIFIED_SCOPE) return 'memoria unificada del dueño';
   if (scope === 'local' || scope.startsWith('local#')) return 'local';
   if (scope.startsWith('telegram:group:') || /telegram:[^:#]+:-\d+/.test(scope)) return 'grupo';
   if (ownerId !== null && ownerId !== undefined && isOwnerPrivateScope(scope, ownerId)) {
@@ -55,8 +71,16 @@ export function esSuperficieDueno(
   ownerId: string | number | null | undefined,
 ): boolean {
   const s = superficieDeAmbito(scope, ownerId);
-  return s === 'chat privado del dueño' || s === 'hilo del dueño' || s === 'local';
+  return (
+    s === 'chat privado del dueño' ||
+    s === 'hilo del dueño' ||
+    s === 'memoria unificada del dueño' ||
+    s === 'local'
+  );
 }
+
+/** Alias histórico (antes en owner-scopes.ts): es exactamente la misma regla. */
+export const isOwnerSurfaceScope = esSuperficieDueno;
 
 /**
  * Ámbitos que una superficie del dueño comparte consigo misma: su chat
@@ -69,10 +93,65 @@ export function ambitosCompartidosDueno(
   todos: readonly string[],
   ownerId: string | number | null | undefined,
 ): string[] {
-  const propios = [...memoryScopesFor(scope).read];
-  if (!esSuperficieDueno(scope, ownerId)) return propios;
-  const compartidos = todos.filter((s) => esSuperficieDueno(s, ownerId));
-  return [...new Set([...propios, ...compartidos])];
+  return ownerReadScopes(scope, todos, ownerId);
+}
+
+/**
+ * Ámbitos que lee una superficie. Si es del dueño: la unión de todas sus
+ * superficies conocidas (`allScopes`, p. ej. `memory.scopes()`), con el
+ * ámbito propio primero (gana los empates de recall) y las formas que
+ * pueden no tener fichero todavía (`local`, DM antiguo) incluidas para que
+ * lo recién escrito en otra superficie se vea sin esperar a que exista
+ * fichero. Si no es del dueño: lo de siempre, sin cruzar chats. Escribir
+ * sigue yendo al ámbito de la superficie (sin migración de datos): la
+ * unión al leer es lo que lo convierte en una sola memoria.
+ */
+export function ownerReadScopes(
+  currentScope: string,
+  allScopes: readonly string[],
+  ownerId: string | number | undefined | null,
+): string[] {
+  const own = memoryScopesFor(currentScope).read;
+  if (!esSuperficieDueno(currentScope, ownerId)) return [...own];
+  const out: string[] = [...own];
+  const push = (s: string) => {
+    if (s && !out.includes(s)) out.push(s);
+  };
+  for (const s of allScopes) {
+    if (esSuperficieDueno(s, ownerId)) push(s);
+  }
+  push('local');
+  if (ownerId !== undefined && ownerId !== null && String(ownerId) !== '') {
+    push(`telegram:dm:${String(ownerId)}#main`);
+  }
+  return out;
+}
+
+/**
+ * Ámbitos de instintos que lee/escribe una superficie: el unificado del
+ * dueño más los ámbitos históricos de sus superficies (los instintos ya
+ * observados por chat no se pierden: se leen fundidos). Fuera del dueño,
+ * solo su ámbito de escritura, como siempre.
+ */
+export function ownerInstinctScopes(
+  currentScope: string,
+  allScopes: readonly string[],
+  ownerId: string | number | undefined | null,
+): string[] {
+  if (!esSuperficieDueno(currentScope, ownerId)) {
+    return [memoryScopesFor(currentScope).write];
+  }
+  return [OWNER_UNIFIED_SCOPE, ...ownerReadScopes(currentScope, allScopes, ownerId)];
+}
+
+/** Dónde se observa un instinto nuevo desde esta superficie. */
+export function ownerInstinctWriteScope(
+  currentScope: string,
+  ownerId: string | number | undefined | null,
+): string {
+  return esSuperficieDueno(currentScope, ownerId)
+    ? OWNER_UNIFIED_SCOPE
+    : memoryScopesFor(currentScope).write;
 }
 
 export interface HechoConOrigen {

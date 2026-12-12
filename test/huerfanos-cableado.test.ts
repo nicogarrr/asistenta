@@ -121,7 +121,7 @@ describe('huérfanos cableados (ronda 3)', () => {
       }),
     ).toBe(0);
     expect(lines.join('\n')).toContain('PA_DISPOSITIVOS=1 exacto');
-    expect(existsSync(join(dir, 'dispositivos-registro.json'))).toBe(false);
+    expect(existsSync(join(dir, 'dispositivos.json'))).toBe(false);
 
     const env = { PA_DISPOSITIVOS: '1' };
     lines.length = 0;
@@ -141,7 +141,7 @@ describe('huérfanos cableados (ronda 3)', () => {
     expect(lines.join('\n')).toContain('se enseña UNA vez');
     // El secreto en claro no queda en disco.
     const secret = /guárdalo en el aparato\): ([0-9a-f]+)/.exec(lines.join('\n'))?.[1] as string;
-    expect(readFileSync(join(dir, 'dispositivos-registro.json'), 'utf8')).not.toContain(secret);
+    expect(readFileSync(join(dir, 'dispositivos.json'), 'utf8')).not.toContain(secret);
     lines.length = 0;
     await huerfanosCommand('dispositivos', ['lista'], dir, { env, print });
     const deviceId = /- ([0-9a-f]+) · móvil/.exec(lines.join('\n'))?.[1] as string;

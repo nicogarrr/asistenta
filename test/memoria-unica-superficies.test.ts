@@ -14,14 +14,14 @@ import { Store } from '../src/db.js';
 import { InstinctStore, RULE_THRESHOLD } from '../src/memory/instincts.js';
 import { instinctsCommand } from '../src/memory/instincts-command.js';
 import { LEARNED_TAG, learnedRules } from '../src/memory/learned-rules.js';
+import { summarizeRecallEvents } from '../src/memory/recall-metrics.js';
 import {
   isOwnerSurfaceScope,
   OWNER_UNIFIED_SCOPE,
   ownerInstinctScopes,
   ownerInstinctWriteScope,
   ownerReadScopes,
-} from '../src/memory/owner-scopes.js';
-import { summarizeRecallEvents } from '../src/memory/recall-metrics.js';
+} from '../src/memory/superficies.js';
 import { MemoryStore } from '../src/memory.js';
 
 const OWNER = 42;

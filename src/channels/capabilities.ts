@@ -115,6 +115,15 @@ export function channelCapabilities(env: NodeJS.ProcessEnv = process.env): Chann
   }));
 }
 
+/** Ids de canal conocidos: la única lista (la ficha de mensajería la usa). */
+export function channelIds(): string[] {
+  return BASE.map((c) => c.channel);
+}
+
+export function esCanalConocido(channel: string): boolean {
+  return BASE.some((c) => c.channel === channel);
+}
+
 export function capabilitiesFor(
   channel: string,
   env: NodeJS.ProcessEnv = process.env,

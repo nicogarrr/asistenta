@@ -4,18 +4,19 @@
  * Sin terminal y sin --si no hay forma de confirmar, así que se cancela sin guardar nada.
  */
 
-import { buscarGmailOAuth, textoCorreosOAuth } from '../conectores/gmail-oauth.js';
+import type { GoogleVault } from '../google/oauth.js';
+import { conectarGithub, conectarGmail } from './conectar.js';
+import { ConexionDenegada, type RegistroConexiones } from './ficha.js';
+import { buscarGmailOAuth, textoCorreosOAuth } from './gmail-oauth.js';
 import {
+  CATALOGO_OAUTH,
   type ConectorId,
   conectoresEncendidos,
   descriptor,
   exigirEncendidos,
   scopesConsentimiento,
   textoEstadoConectores,
-} from '../conectores/marco.js';
-import type { GoogleVault } from '../google/oauth.js';
-import { conectarGithub, conectarGmail } from './conectar.js';
-import { ConexionDenegada, type RegistroConexiones } from './ficha.js';
+} from './oauth-marco.js';
 import { vistaConexiones, vistaHistorial } from './panel.js';
 
 export const USO_CONEXIONES =
@@ -46,7 +47,7 @@ export interface ComandoDeps {
   flujoOAuth?: (scopes: string[]) => Promise<{ url: string; done: Promise<{ scopes: string[] }> }>;
 }
 
-const IDS_OAUTH: readonly string[] = ['gmail', 'calendario', 'drive', 'mensajeria'];
+const IDS_OAUTH: readonly string[] = CATALOGO_OAUTH.map((c) => c.id);
 
 /**
  * `pa conexiones oauth …`: estado sin secretos, consentimiento incremental por

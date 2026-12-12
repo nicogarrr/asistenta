@@ -823,7 +823,7 @@ export function renderPage(cfg: AvatarConfig = avatarConfig()): string {
   </nav>
 ${renderOnboardingHtml()}
   <script>
-${renderAvatarScript(cfg.nombre)}
+${renderAvatarScript(cfg)}
   </script>
   <script>
 ${renderOnboardingScript()}

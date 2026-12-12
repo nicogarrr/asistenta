@@ -120,10 +120,11 @@ Ver [«Solapes conocidos»](#solapes-conocidos) más abajo.
 - [Memoria entre superficies, objetivos y compromisos](memoria-objetivos-compromisos.md)
 - [Dispositivos emparejados, recuperación y nota de evals](dispositivos-y-recuperacion.md)
 
-- [Feed, ideas, onboarding, dispositivos y salud](fiabilidad.md) —
-  `pa fiabilidad`: feed programado sin repeticiones, ideas accionables,
-  guía de primeros pasos, emparejamiento tras flag y healthchecks con
-  política de autorrecuperación; nota benchmark reproducible de evals.
+- [Onboarding, dispositivos y salud](fiabilidad.md) —
+  `pa fiabilidad`: guía de primeros pasos, emparejamiento de dispositivos
+  tras flag (registro único) y healthchecks con política de
+  autorrecuperación; nota benchmark reproducible de evals. El feed vive en
+  proactividad (`/feed`).
 
 ## Auto-mejora, evals y decisiones
 

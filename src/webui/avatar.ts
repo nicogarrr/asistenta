@@ -28,12 +28,8 @@ function colorValido(raw: string | undefined, defecto: string): string {
 }
 
 export function avatarConfig(env: NodeJS.ProcessEnv = process.env): AvatarConfig {
-  const nombre =
-    (env.PA_AVATAR_NOMBRE ?? '')
-      .replace(/[<>&"'`]/g, '')
-      .replace(/\s+/g, ' ')
-      .trim()
-      .slice(0, 24) || 'Asistenta';
+  // Misma normalización que el cliente: un solo nombre seguro.
+  const nombre = normalizarNombreAvatar(env.PA_AVATAR_NOMBRE);
   const inicialCruda = (env.PA_AVATAR_INICIAL ?? '').trim();
   const inicial = ([...inicialCruda][0] ?? [...nombre][0] ?? 'A').toUpperCase();
   return {
@@ -197,10 +193,14 @@ export function avatarPng(cfg: AvatarConfig, size: number, maskable = false): Bu
 
 /* ------------------------------------------------------------------ */
 /* Avatar del cliente (localStorage): glifo/color/nombre en la guía y  */
-/* en /voz. El de arriba (PA_AVATAR_*) manda en manifest, iconos PNG   */
-/* y título; el nombre del servidor siembra el defecto del cliente    */
-/* para que no se pisen. Unificar ambos en una sola fuente queda      */
-/* como hueco anotado en la re-auditoría.                              */
+/* en /voz. Una sola identidad, dos capas (ronda 3): el servidor       */
+/* (PA_AVATAR_*) es la semilla completa del cliente —nombre, inicial   */
+/* y color, vía avatarClienteDesdeServidor— y manda en manifest/PNG;   */
+/* el cliente solo guarda la elección del dueño en ese navegador y    */
+/* se convierte de vuelta con avatarServidorDesdeCliente. El SVG es   */
+/* uno solo (avatarSvg). Lo que falta para una fuente única de verdad: */
+/* persistir la elección del cliente en el servidor (endpoint con     */
+/* token + estado), para que manifest/PNG sigan al cliente.            */
 /* ------------------------------------------------------------------ */
 
 export type AvatarEstilo = 'orbe' | 'inicial' | 'emoji';
@@ -293,31 +293,56 @@ export function inicialAvatar(nombre: string): string {
 export function glifoAvatar(config: AvatarClienteConfig): string {
   const c = normalizarAvatar(config);
   if (c.estilo === 'emoji') return c.emoji;
-  if (c.estilo === 'inicial') return inicialAvatar(c.nombre);
-  return 'A';
+  // 'orbe' e 'inicial' enseñan la inicial del nombre (antes orbe era una
+  // «A» fija: con nombre «Luna» el servidor decía L y el cliente A).
+  return inicialAvatar(c.nombre);
 }
 
-function escaparXml(s: string): string {
-  return s
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;');
+/** Color de la paleta del cliente más cercano a un #rrggbb del servidor. */
+export function colorClienteCercano(hex: string): string {
+  const objetivo = rgb(colorValido(hex, '#4f8cff'));
+  let mejor = AVATAR_POR_DEFECTO.color;
+  let distancia = Number.POSITIVE_INFINITY;
+  for (const [clave, valor] of Object.entries(COLORES_AVATAR)) {
+    const c = rgb(valor);
+    const d = (c[0] - objetivo[0]) ** 2 + (c[1] - objetivo[1]) ** 2 + (c[2] - objetivo[2]) ** 2;
+    if (d < distancia) {
+      distancia = d;
+      mejor = clave;
+    }
+  }
+  return mejor;
 }
 
-/** SVG autónomo del avatar (favicon/pestaña si se quiere), sin recursos externos. */
+/** Semilla del cliente desde el servidor: nombre, inicial y color, no solo el nombre. */
+export function avatarClienteDesdeServidor(cfg: AvatarConfig): AvatarClienteConfig {
+  return {
+    version: 1,
+    nombre: normalizarNombreAvatar(cfg.nombre),
+    estilo: 'inicial',
+    emoji: AVATAR_POR_DEFECTO.emoji,
+    color: colorClienteCercano(cfg.color),
+  };
+}
+
+/** La elección del cliente en términos del servidor (manifest/PNG/título). */
+export function avatarServidorDesdeCliente(
+  cliente: AvatarClienteConfig,
+  fondo = '#0b0f14',
+): AvatarConfig {
+  const c = normalizarAvatar(cliente);
+  return {
+    nombre: c.nombre,
+    inicial: inicialAvatar(c.nombre),
+    color: COLORES_AVATAR[c.color] ?? '#38bdf8',
+    fondo: colorValido(fondo, '#0b0f14'),
+  };
+}
+
+/** SVG autónomo del avatar del cliente: el mismo avatarSvg del servidor. */
 export function avatarSvgCliente(raw: unknown): string {
   const c = normalizarAvatar(raw);
-  const color = COLORES_AVATAR[c.color] ?? COLORES_AVATAR.azul;
-  const glifo = escaparXml(glifoAvatar(c));
-  return [
-    '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">',
-    '<rect width="512" height="512" rx="128" fill="#111827"/>',
-    `<circle cx="256" cy="256" r="168" fill="none" stroke="${color}" stroke-width="26"/>`,
-    `<text x="256" y="330" text-anchor="middle" font-family="system-ui,sans-serif" font-size="190" font-weight="700" fill="#ffffff">${glifo}</text>`,
-    `<circle cx="256" cy="404" r="24" fill="${color}"/>`,
-    '</svg>',
-  ].join('');
+  return avatarSvg({ ...avatarServidorDesdeCliente(c), inicial: glifoAvatar(c) });
 }
 
 /**
@@ -326,19 +351,22 @@ export function avatarSvgCliente(raw: unknown): string {
  * `asistenta:avatar` en cada cambio para que la guía se sincronice.
  * Las listas cerradas se incrustan desde las constantes de arriba: una sola fuente.
  */
-export function renderAvatarScript(nombreServidor?: string): string {
+export function renderAvatarScript(servidor?: string | AvatarConfig): string {
   const datos = JSON.stringify({
     clave: AVATAR_CLAVE,
     colores: COLORES_AVATAR,
     emojis: EMOJIS_AVATAR,
-    defecto: { ...AVATAR_POR_DEFECTO, nombre: normalizarNombreAvatar(nombreServidor) },
+    defecto:
+      servidor && typeof servidor === 'object'
+        ? avatarClienteDesdeServidor(servidor)
+        : { ...AVATAR_POR_DEFECTO, nombre: normalizarNombreAvatar(servidor) },
     nombreMax: AVATAR_NOMBRE_MAX,
   });
   return `(function () {
   'use strict';
   var D = ${datos};
   function normalizar(raw) {
-    var c = { version: 1, nombre: D.defecto.nombre, estilo: 'orbe', emoji: D.defecto.emoji, color: D.defecto.color };
+    var c = { version: 1, nombre: D.defecto.nombre, estilo: D.defecto.estilo, emoji: D.defecto.emoji, color: D.defecto.color };
     if (!raw || typeof raw !== 'object') return c;
     var nombre = typeof raw.nombre === 'string'
       ? raw.nombre.replace(/[<>"'&\\\`\\\\]/g, '').replace(/\\s+/g, ' ').trim().slice(0, D.nombreMax).trim()
@@ -351,11 +379,8 @@ export function renderAvatarScript(nombreServidor?: string): string {
   }
   function glifo(c) {
     if (c.estilo === 'emoji') return c.emoji;
-    if (c.estilo === 'inicial') {
-      var m = c.nombre.match(/[A-Za-zÀ-ÖØ-öø-ÿ0-9]/);
-      return (m ? m[0] : 'A').toUpperCase();
-    }
-    return 'A';
+    var m = c.nombre.match(/[A-Za-zÀ-ÖØ-öø-ÿ0-9]/);
+    return (m ? m[0] : 'A').toUpperCase();
   }
   function cargar() {
     try { return normalizar(JSON.parse(localStorage.getItem(D.clave) || 'null')); }

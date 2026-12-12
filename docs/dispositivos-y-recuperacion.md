@@ -28,11 +28,14 @@ aparato (HTTP local, Tailscale, BLE…) autentica contra el registro y pregunta
 - Sin `PA_DISPOSITIVOS=1`, `openDeviceRegistry()` devuelve `null` y el resto
   del programa sigue sin dispositivos, como hasta ahora.
 
-Superficie CLI (ronda 3): `pa dispositivos lista|codigo [capacidad…]|canjear
-<codigo> <nombre> [tipo]|revocar <id>|cancelar`, sobre
-`<estado>/dispositivos-registro.json`. Con el interruptor apagado solo dice
-cómo encenderlo y no crea el registro. Pendiente: un transporte (endpoints
-en el panel local o por Tailscale) que autentique contra este registro.
+Superficies CLI (ronda 3): `pa dispositivos lista|codigo [capacidad…]|canjear
+<codigo> <nombre> [tipo]|revocar <id>|cancelar` y `pa fiabilidad dispositivos
+…` (delega en el mismo registro; ver fiabilidad.md). Las dos escriben el
+**mismo** fichero, `<estado>/dispositivos.json`: un solo dueño
+(`src/dispositivos/registro.ts`), sin registro paralelo. Con el interruptor
+apagado solo dicen cómo encenderlo y no crean el registro. Pendiente: un
+transporte (endpoints en el panel local o por Tailscale) que autentique
+contra este registro.
 
 ## Diario de recuperación y reanudación (`PA_RECUPERACION=1`)
 

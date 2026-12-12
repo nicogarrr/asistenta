@@ -205,7 +205,7 @@ export function renderVozPage(cfg: AvatarConfig = avatarConfig()): string {
 ${renderMiniAppReadyScript()}
 </script>
 <script>
-${renderAvatarScript(cfg.nombre)}
+${renderAvatarScript(cfg)}
 ${renderBargeInScript()}
 </script>
 <script>

@@ -381,7 +381,7 @@ import {
   ownerInstinctScopes,
   ownerInstinctWriteScope,
   ownerReadScopes,
-} from './memory/owner-scopes.js';
+} from './memory/superficies.js';
 import { RecallTelemetry, recallHealth } from './memory/recall-telemetry.js';
 import { aboutTopicAnywhere } from './memory/recuerdas.js';
 import { contradictionsReply } from './memory/review.js';
