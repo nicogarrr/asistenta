@@ -21,6 +21,20 @@ import { createHmac } from 'node:crypto';
 
 export const LINK_PROOF_PATH = '/api/telegram/link-proof';
 export const LINK_SECRET_MIN_LENGTH = 32;
+/** Clave del vault con el secreto de LECTURA (distinto del de /link y del resumen). */
+export const GERARAI_LECTURA_SECRET_KEY = 'gerarai:lectura-secret';
+
+/**
+ * Firma v2 de lectura y resumen: PA_GERARAI_LECTURA_V2=1 la enciende.
+ * APAGADA por defecto: sin ella se firma como hasta hoy (`timestamp.`) con el
+ * secreto de /link, y nada cambia. Encenderla exige además el secreto de
+ * lectura en el vault y el flag equivalente en GerarAI; la activación la
+ * ordena el dueño, no este código.
+ */
+export function geraraiLecturaV2Enabled(env: NodeJS.ProcessEnv = process.env): boolean {
+  const raw = (env.PA_GERARAI_LECTURA_V2 ?? '').trim().toLowerCase();
+  return raw === '1' || raw === 'true' || raw === 'si' || raw === 'sí' || raw === 'on';
+}
 const LINK_TIMEOUT_MS = 10_000;
 const CODE_RE = /^[A-Za-z0-9_-]{40,64}$/;
 
@@ -33,6 +47,18 @@ export function parseLinkCode(args: string): string | null {
 /** HMAC-SHA256 hex de `timestamp + "." + cuerpo`. */
 export function signLinkProof(secret: string, timestamp: string, body: string): string {
   return createHmac('sha256', secret).update(`${timestamp}.`).update(body, 'utf8').digest('hex');
+}
+
+/** HMAC-SHA256 hex de `timestamp.MÉTODO.ruta.` — una firma no vale para otra ruta. */
+export function signGerarAiReadProof(
+  secret: string,
+  timestamp: string,
+  method: string,
+  path: string,
+): string {
+  return createHmac('sha256', secret)
+    .update(`${timestamp}.${method.toUpperCase()}.${path}.`)
+    .digest('hex');
 }
 
 export interface LinkProofInput {

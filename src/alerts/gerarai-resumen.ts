@@ -31,7 +31,13 @@
  * marcadas como demo, para ver la sección sin GerarAI. Nunca son datos reales.
  */
 
-import { LINK_SECRET_MIN_LENGTH, normalizeGerarAiUrl, signLinkProof } from './link-gerarai.js';
+import {
+  geraraiLecturaV2Enabled,
+  LINK_SECRET_MIN_LENGTH,
+  normalizeGerarAiUrl,
+  signGerarAiReadProof,
+  signLinkProof,
+} from './link-gerarai.js';
 
 export const GERARAI_RESUMEN_PATH = '/api/asistenta/resumen';
 export const GERARAI_RESUMEN_TIMEOUT_MS = 10_000;
@@ -115,6 +121,8 @@ export interface FetchGerarAiResumenInput {
   timeoutMs?: number;
   nowMs?: () => number;
   warn?: (msg: string, meta?: Record<string, unknown>) => void;
+  /** Firma v2 método+ruta (por defecto, PA_GERARAI_LECTURA_V2; apagada). */
+  v2?: boolean;
 }
 
 function cleanText(value: unknown, max: number): string | null {
@@ -188,7 +196,10 @@ export async function fetchGerarAiResumen(
       headers: {
         accept: 'application/json',
         'x-asistenta-timestamp': ts,
-        'x-asistenta-signature': signLinkProof(secret, ts, ''),
+        'x-asistenta-signature':
+          (input.v2 ?? geraraiLecturaV2Enabled())
+            ? signGerarAiReadProof(secret, ts, 'GET', GERARAI_RESUMEN_PATH)
+            : signLinkProof(secret, ts, ''),
       },
       redirect: 'error',
       signal: AbortSignal.timeout(input.timeoutMs ?? GERARAI_RESUMEN_TIMEOUT_MS),

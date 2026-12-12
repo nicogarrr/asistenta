@@ -121,7 +121,12 @@ export interface GerarAiToolOptions {
   docMemory: DocMemory;
   scopeOf: () => string;
   /** URL y secreto de la bóveda, en cada llamada. */
-  getConfig: () => Promise<{ baseUrl: string | undefined; secret: string | undefined }>;
+  getConfig: () => Promise<{
+    baseUrl: string | undefined;
+    secret: string | undefined;
+    /** Solo con PA_GERARAI_LECTURA_V2=1: secreto de lectura separado. */
+    lecturaSecret?: string | undefined;
+  }>;
   /** Solo el dueño en su chat privado: son sus datos de inversión. */
   allowed: () => boolean;
   fetch?: GerarAiFetch;
@@ -135,7 +140,9 @@ export function createGerarAiTool(
     { ok: true; config: GerarAiClientConfig } | { ok: false; text: string }
   > => {
     const raw = await opts.getConfig();
-    const config = geraraiClientConfig(raw.baseUrl, raw.secret);
+    const config = geraraiClientConfig(raw.baseUrl, raw.secret, {
+      lecturaSecret: raw.lecturaSecret,
+    });
     if (!config) return { ok: false, text: GERARAI_ERROR_TEXT['sin-configurar'] };
     return { ok: true, config };
   };
@@ -176,7 +183,9 @@ export function createGerarAiTool(
       }
       if (args.action === 'estado') {
         const raw = await opts.getConfig();
-        const config = geraraiClientConfig(raw.baseUrl, raw.secret);
+        const config = geraraiClientConfig(raw.baseUrl, raw.secret, {
+      lecturaSecret: raw.lecturaSecret,
+    });
         if (config) {
           return {
             ...text(
@@ -189,9 +198,10 @@ export function createGerarAiTool(
           ...text(
             'GerarAI no está configurado. ' +
               (raw.baseUrl ? '' : 'Falta la URL en la bóveda (gerarai:url, HTTPS). ') +
-              (raw.secret && raw.secret.trim().length >= 32
+              ((raw.secret && raw.secret.trim().length >= 32) ||
+              (raw.lecturaSecret && raw.lecturaSecret.trim().length >= 32)
                 ? ''
-                : 'Falta el secreto compartido en la bóveda (gerarai:link-secret, 32+ caracteres). ') +
+                : 'Falta el secreto en la bóveda (gerarai:link-secret, o gerarai:lectura-secret con PA_GERARAI_LECTURA_V2=1; 32+ caracteres). ') +
               'Sin eso no puedo leer nada; el vínculo se hace con /link.',
           ),
           details: { configured: false },

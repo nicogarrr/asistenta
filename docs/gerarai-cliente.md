@@ -11,6 +11,7 @@ Asistenta): solo llamadas a su API.
 |---|---|
 | `gerarai:url` | URL base de GerarAI, HTTPS (http solo a loopback). La misma de `/link`. |
 | `gerarai:link-secret` | Secreto compartido con GerarAI, 32+ caracteres. El mismo de `/link`. |
+| `gerarai:lectura-secret` | Solo con `PA_GERARAI_LECTURA_V2=1`: secreto de lectura separado del de `/link`, 32+ caracteres. |
 
 Sin eso, la herramienta dice que falta configurar y no llama a la red.
 
@@ -31,10 +32,16 @@ el log.
 
 ## Contrato que GerarAI debe exponer
 
-> Estos tres endpoints **aún no existen en GerarAI**. Definirlos allí es
-> trabajo fuera de este repo (como el `/api/asistenta/resumen` de F5). Hasta
-> entonces la herramienta responde «GerarAI aún no expone este endpoint», que
-> es distinto de «no hay datos».
+> Estos endpoints existen en GerarAI tras su flag
+> `ASISTENTA_LECTURA_ENABLED` (**apagado por defecto**, como el
+> `/api/asistenta/resumen` de F5) y solo aceptan la firma v2
+> (`PA_GERARAI_LECTURA_V2=1` aquí, secreto de lectura separado, ventana de
+> ±120 s). Sin activar ambos lados —decisión del dueño— la herramienta
+> responde «GerarAI aún no expone este endpoint», que es distinto de «no hay
+> datos». Activación: secreto nuevo en GerarAI (`ASISTENTA_LECTURA_SECRET`,
+> y `ASISTENTA_RESUMEN_SECRET` para el resumen) y el mismo valor en el vault
+> (`gerarai:lectura-secret` / `gerarai:resumen-secret`), chat vinculado con
+> `/link` confirmado, y los dos flags a 1.
 
 Respuesta JSON, `version: 1`:
 

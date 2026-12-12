@@ -7,13 +7,17 @@
  * (`gerarai:link-secret`) y la misma firma HMAC-SHA256, con cuerpo vacío porque
  * son GET sin cuerpo — el mismo esquema que el puente del resumen (F5).
  *
- * Contrato que GerarAI debe exponer (aún no existe en GerarAI; definirlo allí
- * es trabajo fuera de este repo, como el `/api/asistenta/resumen` de F5):
+ * Contrato que GerarAI expone tras su flag ASISTENTA_LECTURA_ENABLED
+ * (apagado por defecto; como el `/api/asistenta/resumen` de F5):
  *   GET {base}/api/asistenta/tesis
  *   GET {base}/api/asistenta/cartera
  *   GET {base}/api/asistenta/alertas
  *   X-Asistenta-Timestamp: segundos Unix
- *   X-Asistenta-Signature: hex HMAC-SHA256(secreto, `${timestamp}.`)
+ *   X-Asistenta-Signature: hex HMAC-SHA256(secreto, `${timestamp}.`) en v1;
+ *     con PA_GERARAI_LECTURA_V2=1, HMAC(secreto-de-lectura,
+ *     `${timestamp}.GET.${ruta}.`) y secreto separado (`gerarai:lectura-secret`),
+ *     que es lo único que acepta GerarAI. V2 viene apagada: activarla (flag
+ *     aquí y en GerarAI + secreto en ambos lados) lo ordena el dueño.
  *   Respuesta JSON: { "version": 1, ... } con los campos de cada recurso.
  * Ver docs/gerarai-cliente.md para el contrato completo.
  *
@@ -25,8 +29,10 @@
  */
 
 import {
+  geraraiLecturaV2Enabled,
   LINK_SECRET_MIN_LENGTH,
   normalizeGerarAiUrl,
+  signGerarAiReadProof,
   signLinkProof,
 } from '../alerts/link-gerarai.js';
 
@@ -89,7 +95,7 @@ export type GerarAiResult<T> = { ok: true; data: T } | { ok: false; error: Gerar
 
 export const GERARAI_ERROR_TEXT: Record<GerarAiErrorKind, string> = {
   'sin-configurar':
-    'GerarAI no está configurado: falta en la bóveda la URL (gerarai:url, HTTPS) o el secreto compartido (gerarai:link-secret, 32+ caracteres).',
+    'GerarAI no está configurado: falta en la bóveda la URL (gerarai:url, HTTPS) o el secreto (gerarai:link-secret, o gerarai:lectura-secret con PA_GERARAI_LECTURA_V2=1; 32+ caracteres).',
   'no-llega': 'No he podido llegar a GerarAI. Revisa que esté en marcha.',
   'no-autorizado':
     'GerarAI ha rechazado la petición (firma o reloj no válido). Comprueba que el secreto compartido es el mismo en los dos lados.',
@@ -102,6 +108,8 @@ export const GERARAI_ERROR_TEXT: Record<GerarAiErrorKind, string> = {
 export interface GerarAiClientConfig {
   baseUrl: string;
   secret: string;
+  /** v2 = firma método+ruta con secreto de lectura separado. Por defecto v1. */
+  signing?: 'v1' | 'v2';
 }
 
 /**
@@ -111,11 +119,16 @@ export interface GerarAiClientConfig {
 export function geraraiClientConfig(
   baseUrl: string | undefined,
   secret: string | undefined,
+  opts?: { lecturaSecret?: string | undefined; v2?: boolean },
 ): GerarAiClientConfig | null {
   const base = normalizeGerarAiUrl(baseUrl);
-  const clean = secret?.trim();
-  if (!base || !clean || clean.length < LINK_SECRET_MIN_LENGTH) return null;
-  return { baseUrl: base, secret: clean };
+  if (!base) return null;
+  const v2 = opts?.v2 ?? geraraiLecturaV2Enabled();
+  // En v2 el secreto de /link NO sirve para leer patrimonio: hace falta el de
+  // lectura. Sin él, sin-configurar (fail-closed), nunca caer a v1 en silencio.
+  const clean = (v2 ? opts?.lecturaSecret : secret)?.trim();
+  if (!clean || clean.length < LINK_SECRET_MIN_LENGTH) return null;
+  return v2 ? { baseUrl: base, secret: clean, signing: 'v2' } : { baseUrl: base, secret: clean };
 }
 
 export type GerarAiFetch = (
@@ -167,7 +180,10 @@ async function signedGet(input: GerarAiFetchInput, path: string): Promise<GerarA
       headers: {
         accept: 'application/json',
         'x-asistenta-timestamp': ts,
-        'x-asistenta-signature': signLinkProof(input.config.secret, ts, ''),
+        'x-asistenta-signature':
+          input.config.signing === 'v2'
+            ? signGerarAiReadProof(input.config.secret, ts, 'GET', path)
+            : signLinkProof(input.config.secret, ts, ''),
       },
       redirect: 'error',
       signal: AbortSignal.timeout(input.timeoutMs ?? GERARAI_CLIENT_TIMEOUT_MS),
