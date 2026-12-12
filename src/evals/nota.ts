@@ -9,20 +9,21 @@
  *    los pesos explícitos), así añadir tareas a una categoría afina su nota
  *    sin inflar su peso en la global.
  * 2. **Huella de la suite.** La nota viaja con la versión y una huella de los
+ *    (las tareas se pasan explícitas: este módulo no importa la batería, así
+ *    la puerta local puede cargarlo desde src/ sin compilar).
  *    ids+categorías de las tareas. Si la batería cambia, la huella cambia y
  *    `compareScores()` lo dice: comparar notas de baterías distintas es
  *    comparar exámenes distintos, y hay que saberlo al mirar el delta.
  */
 
 import { createHash } from 'node:crypto';
-import { BATTERY } from './battery.js';
 import type { EvalReport, EvalTask } from './harness.js';
 
 /** Sube cuando la batería cambie de forma que rompa la comparación. */
 export const EVAL_SUITE_VERSION = 2;
 
 /** Huella corta de la batería: ids y categorías, ordenados. */
-export function suiteFingerprint(tasks: readonly EvalTask[] = BATTERY): string {
+export function suiteFingerprint(tasks: readonly EvalTask[]): string {
   const lines = tasks.map((t) => `${t.category}:${t.id}`).sort();
   return createHash('sha256').update(lines.join('\n'), 'utf8').digest('hex').slice(0, 12);
 }
@@ -39,7 +40,7 @@ export interface EvalScore {
 
 export function scoreReport(
   report: EvalReport,
-  options: { weights?: Record<string, number>; tasks?: readonly EvalTask[] } = {},
+  options: { weights?: Record<string, number>; tasks: readonly EvalTask[] },
 ): EvalScore {
   const porCategoria: Record<string, number> = {};
   let weighted = 0;

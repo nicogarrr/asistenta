@@ -1304,6 +1304,15 @@ export class Gate {
         match: (c) => c.tool === 'cuentas' && argString(c.args, 'action') === 'codigo_registro',
       },
       {
+        // Confirmar si un paso no idempotente en vuelo (enviar/pagar) se ejecutó
+        // decide si se repite: un sí fresco del dueño cada vez, nunca guardado.
+        id: 'ask-tarea-navegador-confirmar',
+        verdict: 'ask',
+        reason: 'confirma si un paso de navegador no idempotente se ejecutó',
+        match: (c) =>
+          c.tool === 'tarea_navegador' && argString(c.args, 'action') === 'confirmar_en_vuelo',
+      },
+      {
         // Home Assistant (src/tools/casa.ts): encender, apagar o alternar un aparato de
         // casa pregunta cada vez: un sí fresco, nunca de una aprobación anterior.
         id: 'ask-casa-accion',
@@ -1680,6 +1689,9 @@ export class Gate {
       return true;
     // Encender o apagar algo de casa (Home Assistant), igual: un sí cada vez.
     if (c.tool === 'casa' && argString(c.args, 'action') !== 'estado') return true;
+    // Confirmar un paso de navegador en vuelo: igual, un sí fresco cada vez.
+    if (c.tool === 'tarea_navegador' && argString(c.args, 'action') === 'confirmar_en_vuelo')
+      return true;
     // Limpiar correo o darse de baja (el lote exacto de la vista previa): un sí fresco cada vez.
     if (c.tool === 'correo_reglas' && ['limpiar', 'baja'].includes(argString(c.args, 'action')))
       return true;
@@ -2024,6 +2036,14 @@ export class Gate {
       // «Tus temas»: la lista local de temas que sigue; «news» solo lee titulares.
       case 'temas':
         return ['list', 'news'].includes(argString(c.args, 'action')) ? 'lee' : 'escribe-local';
+      // Diario de tareas de navegador: solo escribe el JSON local con recibos;
+      // actuar en la web sigue siendo `browser` con sus aprobaciones. Confirmar
+      // un paso en vuelo es opaco aquí y always-ask (ask-tarea-navegador-confirmar).
+      case 'tarea_navegador': {
+        const a = argString(c.args, 'action');
+        if (a === 'listar' || a === 'ver') return 'lee';
+        return a === 'confirmar_en_vuelo' ? null : 'escribe-local';
+      }
       // Habilidades: leerlas es lectura; guardar o mejorar una deja instrucciones que se
       // seguirán en turnos futuros. Tras leer una página o un correo, eso es justo lo que
       // pediría un texto inyectado, así que no cuenta como lectura y se pregunta.
@@ -3522,6 +3542,7 @@ const BOUNDED_EFFECT_TOOLS = new Set([
   'renfe_cli',
   'boe',
   'temas',
+  'tarea_navegador',
 ]);
 
 /**

@@ -204,6 +204,11 @@ import { buildCommandTable, dispatchCommand } from './daemon/commands.js';
 import { createGoalNotifySend } from './daemon/goal-notify.js';
 import { createGoalTickExecute } from './daemon/goal-tick.js';
 import {
+  arranqueRecuperacion,
+  createBrowserTaskTool,
+  huerfanosCommand,
+} from './daemon/huerfanos-wiring.js';
+import {
   beginInbound,
   cachedFullReply,
   canJoinMessageBatch,
@@ -1002,6 +1007,8 @@ Uso:
   pa cuentas listar|copiar <web>|borrar <web>|cambiar <web>|exportar keepass|bitwarden <fichero>  cuentas guardadas (sin contraseñas)
   pa books setup          conectar tu Telegram para la entrega de libros (pagina local, una vez)
   pa vigilancias [--json]  qué está vigilando: páginas, precios, rutinas y disparadores (solo lectura)
+  pa dispositivos lista|codigo|canjear|revocar  registro de dispositivos (PA_DISPOSITIVOS=1)
+  pa tareas-navegador lista|ver|reanudar|confirmar  tareas web reanudables y su diario
   pa tv setup <ip>        emparejar la LG webOS (acepta el aviso en la tele, una vez; sin IP la busca)
   pa tv conectar          primera conexión guiada: busca la tele (LG/Samsung/Roku/Sony) y la deja lista
   pa tv setup-samsung <ip>  emparejar una Samsung Tizen de la wifi (acepta el aviso en la tele, una vez)
@@ -1308,26 +1315,14 @@ export async function main(argv: string[]): Promise<number> {
             .trim();
         },
       });
-    case 'voice': {
-      const { voiceCommand } = await import('./voice/voice-cli.js');
-      return voiceCommand(rest);
-    }
-    case 'dictado': {
-      const { dictadoCommand } = await import('./dictado/prueba.js');
-      return dictadoCommand(rest);
-    }
-    case 'status': {
-      const { statusCommand } = await import('./daemon-status.js');
-      return statusCommand(rest);
-    }
+    case 'voice': return (await import('./voice/voice-cli.js')).voiceCommand(rest);
+    case 'dictado': return (await import('./dictado/prueba.js')).dictadoCommand(rest);
+    case 'status': return (await import('./daemon-status.js')).statusCommand(rest);
     case 'selftest': {
       const { selftestCommand } = await import('./selftest.js');
       return selftestCommand(rest, { stateDir: paths.state });
     }
-    case 'apuntar': {
-      const { apuntarCommand } = await import('./aim/cli.js');
-      return apuntarCommand(rest);
-    }
+    case 'apuntar': return (await import('./aim/cli.js')).apuntarCommand(rest);
     case 'autostart': {
       const { autostartCommand } = await import('./autostart.js');
       return autostartCommand(rest);
@@ -1364,14 +1359,11 @@ export async function main(argv: string[]): Promise<number> {
       const { diagnoseCommand } = await import('./diagnose-cli.js');
       return diagnoseCommand(rest);
     }
-    case 'vigilancias': {
-      const { vigilanciasCommand } = await import('./watch/overview-cli.js');
-      return vigilanciasCommand(rest);
-    }
-    case 'fiabilidad': {
-      const { fiabilidadCommand } = await import('./fiabilidad/comando.js');
-      return fiabilidadCommand(rest, { stateDir: paths.state });
-    }
+    case 'vigilancias': return (await import('./watch/overview-cli.js')).vigilanciasCommand(rest);
+    case 'fiabilidad':
+    case 'dispositivos':
+    case 'tareas-navegador':
+      return huerfanosCommand(command, rest, paths.state);
     case 'backup': {
       const { backupCommand } = await import('./backup-restore.js');
       return backupCommand(rest);
@@ -2111,7 +2103,6 @@ async function serveCommand(control?: ControlStartup): Promise<number> {
     return 1;
   }
   await unlock();
-
   const token = await vaultGet('telegram:botToken');
   if (!token) {
     process.stderr.write(`${missingPieceMessage('token')}\n`);
@@ -2190,6 +2181,7 @@ async function serveCommand(control?: ControlStartup): Promise<number> {
   control?.beginResources();
   const store = new Store();
   store.sweepExpired();
+  void arranqueRecuperacion(paths.state); // PA_RECUPERACION: retoma lo abierto, sin re-ejecutar
   /** Cuándo se creó la rutina que hoy lleva ese nombre (el historial no enseña lo de antes). */
   const routineBornAt = (scope: string, name: string): string | undefined =>
     store.getRoutine(scope, name)?.createdAt;
@@ -2213,7 +2205,6 @@ async function serveCommand(control?: ControlStartup): Promise<number> {
    * on the next message, which is exactly the behaviour that made the button useless.
    */
   const approvalsDb = approvalsDbPath();
-
   /**
    * Episodic memory, instincts, workstreams and follow-ups share one SQLite file,
    * separate from the transcript `Store` owns.
@@ -3548,6 +3539,7 @@ async function serveCommand(control?: ControlStartup): Promise<number> {
             .then(() => true),
         ),
       ),
+      createBrowserTaskTool(paths.state), // diario de tareas web reanudables
       // Buying something, from searching to the payment screen, with one question at
       // the end and no way through it: `confirm` takes no selector and `select` refuses
       // any button that reads as a charge. The buyer's details come from the vault by

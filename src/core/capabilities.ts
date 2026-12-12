@@ -261,6 +261,17 @@ export const CAPABILITIES: readonly Capability[] = [
     },
   },
   {
+    name: 'tarea_navegador',
+    deferred: {
+      group: 'navegador',
+      pattern:
+        /tarea.*(navegador|web)|reanuda|retoma.*(tarea|formulario)|paso.*en vuelo|quedó a medias|quedo a medias/i,
+      purpose:
+        'diario de tareas web reanudables: pasos declarados, pausa por aprobación, reanudar sin repetir',
+    },
+    note: 'Solo lleva el diario local con recibos; actuar en la web sigue siendo browser. Confirmar un paso en vuelo pregunta siempre.',
+  },
+  {
     name: 'delegate',
     threadAllow: true,
     note: 'subagentes y especialistas con Gate propia; registro listar/enviar/cerrar y presupuesto por hijo; notas/pc/tv/hogar preguntan cada accion que cambia algo.',

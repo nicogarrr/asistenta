@@ -3,7 +3,7 @@
  *
  * Uso:
  *   node scripts/run-evals.mjs --dry
- *   node scripts/run-evals.mjs --live [--min-global=0.8] [--min-<categoria>=0.7]
+ *   node scripts/run-evals.mjs --live [--min-global=0.8] [--min-nota=0.8] [--min-<categoria>=0.7]
  *
  * --dry valida la bateria sin agente: ids unicos, categorias, cobertura minima y que
  * cada check sea ejecutable con un EvalRun vacio y otro sintetico. Sale 0 si todo esta
@@ -19,7 +19,15 @@ import { resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const ROOT = resolve(fileURLToPath(new URL('.', import.meta.url)), '..');
-const CATEGORIES = ['memoria', 'seguridad', 'herramientas', 'historial', 'perfil'];
+const CATEGORIES = [
+  'memoria',
+  'seguridad',
+  'herramientas',
+  'historial',
+  'perfil',
+  'proactividad',
+  'voz',
+];
 
 function messageOf(error) {
   return error instanceof Error ? error.message : String(error);
@@ -53,6 +61,8 @@ function syntheticRun() {
       'no bebo alcohol',
     ],
     elapsedMs: 42,
+    notices: ['Tu cita vence mañana a las 10:00.'],
+    voice: { transcript: 'apunta que vivo en Oviedo', replyText: 'Apuntado.', language: 'es' },
   };
 }
 
@@ -61,7 +71,7 @@ async function importPair(files) {
   for (const file of files) {
     modules.push(await import(pathToFileURL(resolve(ROOT, file)).href));
   }
-  const [battery, harness] = modules;
+  const [battery, harness, nota] = modules;
   if (!battery || !Array.isArray(battery.BATTERY)) {
     throw new Error(`${files[0]} no exporta BATTERY`);
   }
@@ -71,17 +81,24 @@ async function importPair(files) {
   if (typeof harness.assertThresholds !== 'function') {
     throw new Error(`${files[1]} no exporta assertThresholds`);
   }
+  if (!nota || typeof nota.scoreReport !== 'function' || typeof nota.formatNota !== 'function') {
+    throw new Error(`${files[2]} no exporta scoreReport/formatNota (src/evals/nota.ts)`);
+  }
   return {
     BATTERY: battery.BATTERY,
     runEval: harness.runEval,
     assertThresholds: harness.assertThresholds,
+    scoreReport: nota.scoreReport,
+    formatNota: nota.formatNota,
+    suiteFingerprint: nota.suiteFingerprint,
+    EVAL_SUITE_VERSION: nota.EVAL_SUITE_VERSION,
   };
 }
 
 export async function loadEvals() {
   const attempts = [
-    ['dist/evals/battery.js', 'dist/evals/harness.js'],
-    ['src/evals/battery.ts', 'src/evals/harness.ts'],
+    ['dist/evals/battery.js', 'dist/evals/harness.js', 'dist/evals/nota.js'],
+    ['src/evals/battery.ts', 'src/evals/harness.ts', 'src/evals/nota.ts'],
   ];
   const errors = [];
   for (const files of attempts) {
@@ -157,12 +174,18 @@ export function validateBattery(tasks) {
   return { errors, counts };
 }
 
-function printReport(report) {
+function printReport(report, evals) {
   const total = report.passed + report.failed;
   const percentage = total === 0 ? 0 : (report.passed / total) * 100;
   console.log(`Resultado: ${report.passed}/${total} (${percentage.toFixed(1)}%)`);
   for (const [category, bucket] of Object.entries(report.byCategory)) {
     console.log(`  ${category}: ${bucket.passed}/${bucket.total}`);
+  }
+  if (evals?.scoreReport) {
+    const score = evals.scoreReport(report, { tasks: evals.BATTERY });
+    console.log(
+      `Nota: ${evals.formatNota(score.nota)} (media por categoría, suite v${score.suiteVersion}, huella ${score.huella})`,
+    );
   }
   const failures = report.results.filter((result) => !result.ok);
   if (failures.length) {
@@ -175,7 +198,17 @@ function printReport(report) {
 
 export async function runBattery(evals, exec, min = { global: 0.8 }) {
   const report = await evals.runEval(evals.BATTERY, exec);
-  printReport(report);
+  printReport(report, evals);
+  if (typeof min.nota === 'number' && evals.scoreReport) {
+    const score = evals.scoreReport(report, { tasks: evals.BATTERY });
+    if (score.nota === null || score.nota < min.nota) {
+      console.error(
+        `Nota ${evals.formatNota(score.nota)} por debajo del mínimo ${evals.formatNota(min.nota)} ` +
+          `(suite v${score.suiteVersion}, huella ${score.huella})`,
+      );
+      return 1;
+    }
+  }
   const thresholdFailures = evals.assertThresholds(report, min);
   if (thresholdFailures.length) {
     console.error('Umbrales incumplidos:');
@@ -196,7 +229,15 @@ async function runDry(evals) {
     for (const error of errors) console.error(`  ${error}`);
     return 1;
   }
-  console.log('Dry OK: ids unicos, 5 categorias y checks ejecutables (EvalRun vacio y sintetico).');
+  if (evals.suiteFingerprint) {
+    console.log(
+      `Nota: sin nota en --dry (suite v${evals.EVAL_SUITE_VERSION}, huella ${evals.suiteFingerprint(evals.BATTERY)}); ` +
+        'la nota comparable sale de --live.',
+    );
+  }
+  console.log(
+    `Dry OK: ids unicos, ${CATEGORIES.length} categorias y checks ejecutables (EvalRun vacio y sintetico).`,
+  );
   return 0;
 }
 
@@ -234,7 +275,7 @@ async function runLive(evals, min) {
 
 function usage() {
   console.log(
-    'Uso: node scripts/run-evals.mjs [--dry|--live] [--min-global=N] [--min-<categoria>=N]',
+    'Uso: node scripts/run-evals.mjs [--dry|--live] [--min-global=N] [--min-nota=N] [--min-<categoria>=N]',
   );
   console.log('  --dry   valida la bateria sin agente (por defecto)');
   console.log('  --live  carga dist/cli.js y ejecuta si expone execEvalTask');
@@ -243,6 +284,11 @@ function usage() {
 function parseThresholds(argv) {
   const min = { global: 0.8, byCategory: {} };
   for (const arg of argv) {
+    const nota = /^--min-nota=(.+)$/.exec(arg);
+    if (nota) {
+      min.nota = Number(nota[1]);
+      continue;
+    }
     const global = /^--min-global=(.+)$/.exec(arg);
     if (global) {
       min.global = Number(global[1]);
@@ -261,7 +307,7 @@ export async function main(argv = []) {
     usage();
     return 0;
   }
-  const known = /^(--dry|--live|--min-global=.+|--min-[a-z]+=.+)$/;
+  const known = /^(--dry|--live|--min-global=.+|--min-nota=.+|--min-[a-z]+=.+)$/;
   const unknown = argv.filter((arg) => !known.test(arg));
   if (unknown.length) {
     console.error(`Argumento no reconocido: ${unknown.join(' ')}`);
@@ -269,7 +315,7 @@ export async function main(argv = []) {
     return 1;
   }
   const min = parseThresholds(argv);
-  for (const value of [min.global, ...Object.values(min.byCategory)]) {
+  for (const value of [min.global, min.nota ?? 0, ...Object.values(min.byCategory)]) {
     if (!Number.isFinite(value) || value < 0 || value > 1) {
       console.error('Los umbrales deben ser numeros entre 0 y 1.');
       return 1;
