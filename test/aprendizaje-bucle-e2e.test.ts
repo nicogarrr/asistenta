@@ -172,6 +172,7 @@ describe('recallHealth: lector del volcado semanal', () => {
           shareWithAny: 0.9,
           fallbackShare: 0.8,
           meanCrossScope: 0,
+          meanHiddenByCap: 0,
         },
       },
     });
@@ -189,6 +190,7 @@ describe('recallHealth: lector del volcado semanal', () => {
           shareWithAny: 0,
           fallbackShare: 1,
           meanCrossScope: 0,
+          meanHiddenByCap: 0,
         },
       },
     });
