@@ -96,6 +96,7 @@ Ver [«Solapes conocidos»](#solapes-conocidos) más abajo.
 - [Panel desde el móvil, sin abrir puertos (F14)](panel-remoto.md)
 - [Panel editable: qué se puede hacer y qué no (F1)](panel-editable-qa.md)
 - [Asistenta en el móvil como app (PWA) y avatar](pwa-movil.md)
+- [Móvil nativo y camino a tiendas: Capacitor sí, TWA no (todavía)](movil-nativo-tiendas.md)
 - [`pa status`: cómo está Asistenta, sin tocar nada](status-cli-qa.md)
 
 ## MCP e integraciones
@@ -106,6 +107,7 @@ Ver [«Solapes conocidos»](#solapes-conocidos) más abajo.
 - [Conectar tu Google Calendar](google.md)
 - [Conectores OAuth de solo lectura (Gmail, Calendar, Drive) y mensajería](conectores-oauth.md)
 - [Conectores reales tras flag PA_CONECTORES_REALES](conectores-reales.md)
+- [Conectores vivos en 1 paso: Google y Telegram (lista exacta para ti)](conectores-1-paso.md)
 - [Integraciones: lo que tienes que hacer tú (Windows)](SETUP-INTEGRACIONES.md)
 - [Webhook local (`PA_WEBHOOK_PORT`)](webhook.md)
 - [Sandbox opcional para la herramienta shell (F12)](shell-sandbox.md)

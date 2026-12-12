@@ -1,0 +1,89 @@
+# Conectores vivos en 1 paso: Google y Telegram (lista exacta para ti)
+
+Una sola página para encender lo que ya está en main tras flag. Todo es **0 €**,
+con tus propias cuentas, y ningún secreto va por el chat: los tokens se pegan
+solo en el PC (bóveda) o en el navegador de ese PC (consentimiento Google).
+Detalle completo en [conectores-oauth.md](conectores-oauth.md),
+[conectores-reales.md](conectores-reales.md) y [google.md](google.md). En el
+panel, `/conexiones` ya muestra el diagnóstico en 1 paso (semáforo y único
+paso siguiente por cuenta, sin red ni secretos): úsalo para saber en qué punto
+estás antes y después de esta guía.
+
+## Los dos flags (no son lo mismo)
+
+| Flag exacto | Qué abre | Si falta |
+| --- | --- | --- |
+| `PA_CONECTORES_OAUTH=1` | Consentimiento y lectura Google solo-lectura (Gmail/Calendar/Drive por API) | No se toca red ni bóveda Google |
+| `PA_CONECTORES_REALES=1` | Catálogo unificado, búsqueda en metadatos y propuestas de escritura (sin ejecutor) | No se lee Drive/mensajería ni se propone nada |
+
+Solo vale el valor exacto `1` («true»/«sí» no encienden). Ponlos en el `.env`
+del PC y reinicia Asistenta (`pa restart`). Encender un flag **no conecta
+ninguna cuenta**: cada consentimiento sigue siendo un paso tuyo.
+
+## Google (Gmail, Calendar, Drive) — una vez, en el PC
+
+1. En [Google Cloud Console](https://console.cloud.google.com), tu proyecto
+   «Asistenta» (créalo si no existe): «APIs y servicios» → «Biblioteca» →
+   habilita **Gmail API**, **Google Calendar API** y **Google Drive API**
+   (y **People API** si quieres contactos).
+2. «Pantalla de consentimiento de OAuth» → **Publicar app** (en producción).
+   Si queda «en prueba», Google corta el permiso cada 7 días.
+3. «Credenciales» → «ID de cliente de OAuth» tipo **App de escritorio** →
+   descarga el JSON. Si ya conectaste Google antes, este cliente ya existe y
+   te saltas el paso.
+4. En el PC: `pa google conectar C:\ruta\al\client_secret.json` y acepta en el
+   navegador de ese PC. El cliente queda en la bóveda.
+5. Pon `PA_CONECTORES_OAUTH=1` en el `.env`, reinicia, y consiente **uno a
+   uno** (solo la casilla de ese conector, scope de solo lectura):
+   - `pa conexiones oauth conectar gmail` → `gmail.readonly`
+   - `pa conexiones oauth conectar calendario` → `calendar.readonly`
+   - `pa conexiones oauth conectar drive` → `drive.readonly`
+   Google puede avisar de app no verificada: es tu propio cliente.
+6. Pon también `PA_CONECTORES_REALES=1` y reinicia, para catálogo y búsqueda
+   unificada de metadatos (nunca cuerpos ni contenido de archivos).
+7. Comprueba sin secretos a la vista: `pa conexiones oauth` (estado de cada
+   conector y siguiente paso), `pa google estado` y una lectura de prueba
+   `pa conexiones oauth gmail factura`.
+
+Revocar: `pa google desconectar` (o
+[myaccount.google.com/permissions](https://myaccount.google.com/permissions))
+y quitar los flags del `.env`. Apagar el flag corta la lectura al instante
+aunque el permiso siga existiendo en Google.
+
+## Telegram — bot principal y bot de mensajería
+
+**Bot principal (tu canal con Asistenta).** Si ya hablas con ella por Telegram,
+ya está hecho y no necesitas nada de esta sección. Si no:
+
+1. En Telegram, con el perfil verificado de **@BotFather**: `/newbot`, nombre
+   y usuario del bot. Te da un token (formato `123456:ABC…`).
+2. En el PC, guarda el token en la bóveda **sin pegarlo en el chat ni como
+   argumento**: `pa vault set-stdin telegram:botToken` y pégalo en esa
+   terminal privada. Tu ID numérico de Telegram va en
+   `telegram:allowedUserIds` (mismo método).
+3. Reinicia y comprueba con `pa doctor`: la línea de Telegram debe decir que
+   el token está guardado y confirmado.
+
+**Bot de mensajería (ficha de solo metadatos).** La ficha `mensajeria` del
+catálogo (canal/chat/fecha, nunca el texto) necesitaría un **segundo bot
+propio** de BotFather (0 €) para no consumir las actualizaciones del canal
+principal. Hoy esa fuente **aún no está inyectada en el daemon**: la ficha y el
+contrato existen tras `PA_CONECTORES_REALES=1`, pero sin fuente no se lee nada.
+No crees el segundo bot todavía: cuando la fuente se cablee, esta guía dirá el
+único paso (crear bot + guardar token en bóveda). WhatsApp queda fuera: la API
+oficial exige cuenta de empresa verificada y cobra por conversación.
+
+## Lista exacta de lo que solo puedes hacer tú
+
+- [ ] Google Cloud: proyecto, habilitar las 3–4 APIs, publicar la pantalla de
+  consentimiento y descargar el JSON de cliente de escritorio (0 €).
+- [ ] En el PC: `pa google conectar <json>` + los tres
+  `pa conexiones oauth conectar …` aceptando solo cada casilla (0 €).
+- [ ] `.env`: `PA_CONECTORES_OAUTH=1` y `PA_CONECTORES_REALES=1` + reinicio.
+- [ ] Telegram (solo si el bot principal no existe): `/newbot` en BotFather y
+  token + tu ID a la bóveda con `pa vault set-stdin` (0 €).
+- [ ] Decisión sin gasto: dejar los flags encendidos tras la prueba de
+  lectura del paso 7, o apagarlos.
+
+Nada de esto crea cuentas de pago ni gasta dinero. Si un paso falla, el
+comando dice en castellano qué falta; no se rompe nada por intentarlo.
