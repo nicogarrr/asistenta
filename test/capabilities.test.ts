@@ -40,6 +40,7 @@ const BEFORE = {
     'book',
     'repartos',
     'objetivo',
+    'compromisos',
     'gestion',
     'delegate',
     'equipo',
