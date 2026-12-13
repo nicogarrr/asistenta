@@ -7,6 +7,14 @@ import { log } from '../log.js';
 import { idMemoriaValido } from '../memoria-panel.js';
 import { createServer } from '../node-http.js';
 import { paths } from '../paths.js';
+import { ControlDatos } from '../privacidad/control-datos.js';
+import { renderPaginaPrivacidad } from '../privacidad/pagina.js';
+import { declaracionSalidas } from '../privacidad/salidas.js';
+import {
+  interpretarComandoPrivacidad,
+  resumenInventarioParaVoz,
+  resumenSalidasParaVoz,
+} from '../privacidad/voz.js';
 import { ATAJO_FALLO, ATAJO_MAX_TEXTO, atajoModo, responderAtajo } from './atajo.js';
 import { avatarConfig, avatarPng } from './avatar.js';
 import { panelFunciones } from './funciones-view.js';
@@ -217,6 +225,22 @@ export interface WebUiDeps {
    * /api/push/* responden que está apagado sin tocar disco.
    */
   push?: ServicioPush;
+  /**
+   * Control de datos personales (/privacidad y /api/privacidad/*). Sin
+   * inyectar, el servidor crea el suyo sobre el directorio de estado, como
+   * push: todo local, sin tocar cli.ts. La inyección es para tests.
+   */
+  privacidad?: ControlDatos;
+  /** Proveedor del modelo configurado, para declararlo en las salidas. */
+  proveedorModelo?: string;
+}
+
+/** Control de datos por defecto (uno por proceso); la inyección es para tests. */
+let privacidadPorDefecto: ControlDatos | null = null;
+function controlDatos(deps: WebUiDeps): ControlDatos {
+  if (deps.privacidad) return deps.privacidad;
+  if (!privacidadPorDefecto) privacidadPorDefecto = new ControlDatos(paths.state);
+  return privacidadPorDefecto;
 }
 
 /** Servicio push por defecto (uno por proceso); la inyección es para tests. */
@@ -386,7 +410,15 @@ type ApiRoute =
   | { method: 'GET'; kind: 'pushLista' }
   | { method: 'POST'; kind: 'pushSuscribir' }
   | { method: 'POST'; kind: 'pushBaja' }
-  | { method: 'POST'; kind: 'pushPrueba' };
+  | { method: 'POST'; kind: 'pushPrueba' }
+  | { method: 'GET'; kind: 'privacidadInventario' }
+  | { method: 'GET'; kind: 'privacidadSalidas' }
+  | { method: 'POST'; kind: 'privacidadExportar' }
+  | { method: 'POST'; kind: 'privacidadBorrarConfirmar' }
+  | { method: 'POST'; kind: 'privacidadBorrar' }
+  | { method: 'POST'; kind: 'privacidadAprendizaje' }
+  | { method: 'POST'; kind: 'privacidadAccesibilidad' }
+  | { method: 'POST'; kind: 'privacidadVoz' };
 
 function describeError(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
@@ -595,6 +627,22 @@ function matchApiRoute(pathname: string): ApiRoute | null {
       return { method: 'POST', kind: 'pushBaja' };
     case '/api/push/prueba':
       return { method: 'POST', kind: 'pushPrueba' };
+    case '/api/privacidad':
+      return { method: 'GET', kind: 'privacidadInventario' };
+    case '/api/privacidad/salidas':
+      return { method: 'GET', kind: 'privacidadSalidas' };
+    case '/api/privacidad/exportar':
+      return { method: 'POST', kind: 'privacidadExportar' };
+    case '/api/privacidad/borrar/confirmar':
+      return { method: 'POST', kind: 'privacidadBorrarConfirmar' };
+    case '/api/privacidad/borrar':
+      return { method: 'POST', kind: 'privacidadBorrar' };
+    case '/api/privacidad/aprendizaje':
+      return { method: 'POST', kind: 'privacidadAprendizaje' };
+    case '/api/privacidad/accesibilidad':
+      return { method: 'POST', kind: 'privacidadAccesibilidad' };
+    case '/api/privacidad/voz':
+      return { method: 'POST', kind: 'privacidadVoz' };
     default:
       break;
   }
@@ -1142,6 +1190,96 @@ async function respondApi(
         payload = { ok: r.enviadas > 0, ...r };
         break;
       }
+      case 'privacidadInventario': {
+        payload = controlDatos(deps).inventario();
+        break;
+      }
+      case 'privacidadSalidas': {
+        payload = declaracionSalidas(
+          deps.proveedorModelo ? { proveedorModelo: deps.proveedorModelo } : undefined,
+        );
+        break;
+      }
+      case 'privacidadExportar': {
+        const alcance = typeof body.alcance === 'string' ? body.alcance : 'todo';
+        try {
+          payload = controlDatos(deps).exportar(alcance);
+        } catch (error) {
+          throw new HttpError(400, describeError(error));
+        }
+        deps.panelAudit?.('panel:privacidad:exportar', alcance);
+        break;
+      }
+      case 'privacidadBorrarConfirmar': {
+        const alcance = typeof body.alcance === 'string' ? body.alcance : '';
+        try {
+          payload = controlDatos(deps).pedirConfirmacionBorrado(alcance);
+        } catch (error) {
+          throw new HttpError(400, describeError(error));
+        }
+        break;
+      }
+      case 'privacidadBorrar': {
+        const token = typeof body.token === 'string' ? body.token : '';
+        const palabra = typeof body.palabra === 'string' ? body.palabra : '';
+        const resultado = controlDatos(deps).ejecutarBorrado(token, palabra);
+        if (!resultado.ok && resultado.borradas.length === 0) {
+          throw new HttpError(409, resultado.mensaje);
+        }
+        deps.panelAudit?.(
+          'panel:privacidad:borrar',
+          resultado.borradas.map((b) => b.id).join(','),
+          resultado.mensaje,
+        );
+        payload = resultado;
+        break;
+      }
+      case 'privacidadAprendizaje': {
+        if (typeof body.pausar !== 'boolean') {
+          throw new HttpError(400, 'Falta pausar (true o false)');
+        }
+        payload = controlDatos(deps).pausarAprendizaje(body.pausar);
+        deps.panelAudit?.('panel:privacidad:aprendizaje', body.pausar ? 'pausa' : 'reanuda');
+        break;
+      }
+      case 'privacidadAccesibilidad': {
+        payload = { accesibilidad: controlDatos(deps).guardarPreferenciasAccesibilidad(body) };
+        break;
+      }
+      case 'privacidadVoz': {
+        // Voz como alternativa completa: la misma frase que dirías en /voz
+        // ejecuta lo mismo que los botones, y responde texto para leer.
+        const texto = typeof body.texto === 'string' ? body.texto : '';
+        const accion = interpretarComandoPrivacidad(texto);
+        if (!accion) throw new HttpError(400, 'No es un comando de privacidad que conozca.');
+        const control = controlDatos(deps);
+        if (accion.tipo === 'inventario') {
+          payload = { texto: resumenInventarioParaVoz(control.inventario()) };
+        } else if (accion.tipo === 'salidas') {
+          payload = {
+            texto: resumenSalidasParaVoz(
+              declaracionSalidas(
+                deps.proveedorModelo ? { proveedorModelo: deps.proveedorModelo } : undefined,
+              ),
+            ),
+          };
+        } else if (accion.tipo === 'pausar-aprendizaje') {
+          payload = { texto: control.pausarAprendizaje(accion.pausar).mensaje };
+        } else if (accion.tipo === 'accesibilidad') {
+          control.guardarPreferenciasAccesibilidad({ [accion.ajuste]: accion.valor });
+          payload = { texto: 'Preferencia de accesibilidad guardada.' };
+        } else if (accion.tipo === 'exportar') {
+          const exportacion = control.exportar(accion.alcance);
+          payload = {
+            texto: `Exportación lista: ${exportacion.ficheros} ficheros en ${exportacion.nombreFichero}.`,
+            ...exportacion,
+          };
+        } else {
+          const confirmacion = control.pedirConfirmacionBorrado(accion.alcance);
+          payload = { texto: confirmacion.frase, ...confirmacion };
+        }
+        break;
+      }
       case 'approval': {
         const decision = body.decision;
         if (typeof decision !== 'string' || !DECISIONS.has(decision as ApprovalDecision)) {
@@ -1395,6 +1533,24 @@ async function handleRequest(
       res.setHeader('Cache-Control', 'no-store');
       sendPage(req, res, renderPage(), 'text/html; charset=utf-8');
       return;
+    case '/privacidad': {
+      setPageFrameHeaders(req, res);
+      res.setHeader('Cache-Control', 'no-store');
+      const control = controlDatos(deps);
+      sendPage(
+        req,
+        res,
+        renderPaginaPrivacidad(
+          control.inventario(),
+          declaracionSalidas(
+            deps.proveedorModelo ? { proveedorModelo: deps.proveedorModelo } : undefined,
+          ),
+          control.preferenciasAccesibilidad(),
+        ),
+        'text/html; charset=utf-8',
+      );
+      return;
+    }
     case '/voz':
       setPageFrameHeaders(req, res);
       res.setHeader('Cache-Control', 'no-store');

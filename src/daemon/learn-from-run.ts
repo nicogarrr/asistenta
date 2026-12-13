@@ -9,6 +9,8 @@
  * una tarea fallida no prueba que esa vía resolviera nada.
  * Nunca lanza: aprender es un extra; la tarea manda.
  */
+import { paths } from '../paths.js';
+import { aprendizajePausadoEn } from '../privacidad/control-datos.js';
 import { type RunStep, recordLessons } from '../skills/lessons.js';
 import { refineFromLessons } from '../skills/refine.js';
 import type { SkillStore } from '../skills/store.js';
@@ -22,8 +24,12 @@ export function learnFromRun(
   skills: SkillStore,
   result: { steps?: readonly RunStep[]; error?: string | null },
   day: string,
+  stateDir: string = paths.state,
 ): LearnFromRunResult {
   if (result.error) return { learned: [], refined: [] };
+  // Pausa de aprendizaje del panel de privacidad (/privacidad): si el dueño
+  // la encendió, no se guarda ninguna lección nueva hasta reanudarla.
+  if (aprendizajePausadoEn(stateDir)) return { learned: [], refined: [] };
   try {
     const learned = recordLessons(skills, result.steps ?? [], day);
     const refined = learned.length ? refineFromLessons(skills, learned, day) : [];
