@@ -24,6 +24,7 @@ export function summarizeLog(jsonl: string, maxRecent = 3): LogSummary {
   let errors = 0;
   let positive = 0;
   let negative = 0;
+  const limit = Number.isFinite(maxRecent) ? Math.max(0, Math.trunc(maxRecent)) : 0;
   const seen: string[] = [];
   for (const line of jsonl.split('\n')) {
     if (!line.trim()) continue;
@@ -33,6 +34,8 @@ export function summarizeLog(jsonl: string, maxRecent = 3): LogSummary {
     } catch {
       continue;
     }
+    // Un JSON válido (p. ej. null) no siempre es una entrada de log.
+    if (!rec || typeof rec !== 'object' || Array.isArray(rec)) continue;
     if (typeof rec.msg === 'string' && rec.level === 'info') {
       if (rec.msg.endsWith(REACTION_NEGATIVE_LOG_MSG)) negative++;
       else if (rec.msg.endsWith(REACTION_LOG_MSG)) positive++;
@@ -41,14 +44,16 @@ export function summarizeLog(jsonl: string, maxRecent = 3): LogSummary {
     else if (rec.level === 'error') {
       errors++;
       const msg = typeof rec.msg === 'string' ? rec.msg.slice(0, 120) : '';
-      if (msg) {
+      if (msg && limit > 0) {
         const i = seen.indexOf(msg);
         if (i >= 0) seen.splice(i, 1);
+        // Solo interesa el último puñado de mensajes distintos, no todo el día.
         seen.push(msg);
+        if (seen.length > limit) seen.shift();
       }
     }
   }
-  const summary: LogSummary = { warns, errors, recentErrors: seen.slice(-maxRecent).reverse() };
+  const summary: LogSummary = { warns, errors, recentErrors: seen.reverse() };
   if (positive || negative) summary.reactions = { positive, negative };
   return summary;
 }
