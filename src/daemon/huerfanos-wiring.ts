@@ -26,6 +26,7 @@ import {
 } from '../dispositivos/registro.js';
 import { fiabilidadCommand } from '../fiabilidad/comando.js';
 import { log } from '../log.js';
+import { personalCommand } from '../personal/comando.js';
 import { openRecoveryJournal } from '../recuperacion/journal.js';
 import { type ResumeSummary, resumeOnBoot } from '../recuperacion/reanudar.js';
 import {
@@ -54,6 +55,7 @@ export const HUERFANOS_USAGE = [
   '  pa tareas-navegador reanudar <id>           plan de reanudación (no repite pasos hechos)',
   '  pa tareas-navegador confirmar <id> ejecutado|no-ejecutado',
   '                                              tu respuesta sobre el paso en vuelo',
+  '  pa personal entrevista|feedback|evals  onboarding personal, feedback y evals (local)',
 ].join('\n');
 
 export interface HuerfanosDeps {
@@ -227,13 +229,14 @@ async function tareasNavegadorCommand(
   }
 }
 
-/** Despacho CLI de los tres comandos; `fiabilidad` conserva su superficie. */
+/** Despacho CLI de los comandos; `fiabilidad` conserva su superficie. */
 export async function huerfanosCommand(
   command: string,
   rest: readonly string[],
   stateDir: string,
   deps: HuerfanosDeps = {},
 ): Promise<number> {
+  if (command === 'personal') return personalCommand(rest, stateDir, { print: deps.print });
   if (command === 'dispositivos') return dispositivosCommand(rest, stateDir, deps);
   if (command === 'tareas-navegador') return tareasNavegadorCommand(rest, stateDir, deps);
   return fiabilidadCommand(rest, { stateDir, env: deps.env, print: deps.print });

@@ -122,6 +122,7 @@ Ver [«Solapes conocidos»](#solapes-conocidos) más abajo.
 ## Fiabilidad y primeros pasos
 
 - [Seguridad y primer uso](seguridad-onboarding.md)
+- [Onboarding personal, feedback y evals personales](personal-onboarding-feedback-evals.md)
 - [Móvil: PWA, voz, avatar y primer uso](movil-pwa-voz.md)
 - [Memoria entre superficies, objetivos y compromisos](memoria-objetivos-compromisos.md)
 - [Dispositivos emparejados, recuperación y nota de evals](dispositivos-y-recuperacion.md)
