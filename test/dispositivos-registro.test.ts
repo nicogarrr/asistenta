@@ -106,6 +106,26 @@ describe('marco de dispositivos emparejados', () => {
     expect(reopened.list()[0]?.revokedAt).not.toBeNull();
   });
 
+  it('revocar desde otro proceso corta la autenticación en este (sin resucitar al guardar)', () => {
+    const file = registryFile();
+    const daemon = new DeviceRegistry(file);
+    const { code } = daemon.beginPairing(['avisos']);
+    const confirmed = daemon.confirmPairing(code, { name: 'Móvil', kind: 'movil' });
+    if (!confirmed.ok) throw new Error('emparejamiento');
+    expect(daemon.authenticate(confirmed.device.id, confirmed.secret)).not.toBeNull();
+
+    // La CLI es otro proceso sobre el mismo fichero: revoca ahí.
+    const cli = new DeviceRegistry(file);
+    expect(cli.revoke(confirmed.device.id)).toBe(true);
+
+    // El daemon, con su copia vieja en memoria, ya no autentica…
+    expect(daemon.authenticate(confirmed.device.id, confirmed.secret)).toBeNull();
+    expect(daemon.authorize(confirmed.device.id, confirmed.secret, 'avisos')).toBeNull();
+    // …y un guardado suyo posterior no resucita al revocado.
+    daemon.beginPairing(['voz']);
+    expect(new DeviceRegistry(file).list()[0]?.revokedAt).not.toBeNull();
+  });
+
   it('un registro corrupto se aparta y no autentica a nadie', () => {
     const file = registryFile();
     writeFileSync(file, '{esto no es json');
