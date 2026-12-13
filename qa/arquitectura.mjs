@@ -56,10 +56,15 @@ process.chdir(join(dirname(fileURLToPath(import.meta.url)), '..'));
 // 402 (ya por encima del presupuesto por el onboarding personal #2666);
 // presupuesto = cifra medida tras la extracción y el rebase sobre
 // #2667–#2671 (cableado nuevo en cli.ts): 9.939 / 8.121 / 389 (tras fusionarse en main la extracción de la bandeja).
+// Bajada (troceo fase 4, 2026-12-13): briefing diario/proactividad,
+// gimnasio, evolución, consolidación, retención y sus temporizadores
+// salieron a daemon/subsistemas-fondo.ts con dependencias inyectadas
+// (la parte de la fase 4 que no solapa con las fases 5/6 ya fusionadas).
+// Presupuesto = cifra medida tras la extracción: 9.532 / 7.751 / 378.
 const BUDGET = {
-  cliLines: 9_939,
-  serveLines: 8_121,
-  cliFanout: 389,
+  cliLines: 9_532,
+  serveLines: 7_751,
+  cliFanout: 378,
   sccCount: 11,
   sccMaxSize: 4,
 };

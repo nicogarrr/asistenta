@@ -76,7 +76,7 @@ describe('/aprendido y /olvida en el chat del panel', () => {
     const cli = readFileSync(new URL('../src/cli.ts', import.meta.url), 'utf8');
     const calls =
       cli.match(
-        /command: \(t, said\) => learnedRulesCommand\(memory, memoryScopesFor\(t\.key\)\.read, said\)/g,
+        /command: \(t, said\) =>\s*learnedRulesCommand\(\s*memory,\s*ownerReadScopes\(t\.key, memory\.scopes\(\), vigilanteOwnerId\),\s*said,\s*\)/g,
       ) ?? [];
     expect(calls).toHaveLength(1);
   });

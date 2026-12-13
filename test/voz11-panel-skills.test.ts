@@ -31,7 +31,11 @@ describe('panel, reglas aprendidas y skills sin mandar a comandos', () => {
     expect(cli).toContain(
       "preguntas.ask(chatKey(inbound), 'skills', { answer: (t) => skillPickAnswer(hits, t) })",
     );
-    expect(cli).toContain('if (hits.length) onHits?.(hits);');
+    // El pick se pasa a skillsSearchReply/skillsCatalogReply: si hay hits, la
+    // respuesta numérica queda apuntada en preguntas.
+    expect(cli).toContain(
+      'skillsSearchReply(args, process.env.PA_SKILLS_INDEX_URL, undefined, pick)',
+    );
   });
 
   it('una regla que no se puede borrar no manda a /aprendido', () => {

@@ -1,5 +1,5 @@
-import { mkdtempSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { existsSync, mkdtempSync } from 'node:fs';
+import { availableParallelism, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { defineConfig } from 'vitest/config';
 
@@ -9,13 +9,20 @@ import { defineConfig } from 'vitest/config';
 // Un directorio temporal por ejecución, siempre (aunque la shell traiga otro
 // PA_STATE_DIR); los tests que necesitan el suyo lo siguen fijando ellos mismos.
 // global-state-dir.ts lo borra al terminar.
-const testStateDir = mkdtempSync(join(tmpdir(), 'pa-test-state-'));
+// Base CORTA para los temporales de la suite: un TMPDIR profundo (worktrees
+// anidados, CI con rutas largas) empujaba los sockets Unix de control por
+// encima del límite de ~107 bytes y tumbaba 24 tests con «Ruta de control
+// demasiado larga» aunque el código estuviera bien. Si tmpdir() ya es corto
+// se usa tal cual; si no, /tmp (POSIX). global-state-dir.ts conoce ambas.
+const tmpBase =
+  tmpdir().length <= 40 || process.platform === 'win32' || !existsSync('/tmp') ? tmpdir() : '/tmp';
+const testStateDir = mkdtempSync(join(tmpBase, 'pa-test-state-'));
 process.env.PA_TEST_STATE_DIR = testStateDir;
 // Igual con los temporales: cientos de tests hacen mkdtemp(tmpdir()) y no todos
 // lo borran (en una máquina compartida /tmp llegó a llenar el disco: 1.235
 // pa-goals-* en 45 min). Los workers y los procesos que lanzan ven un tmpdir()
 // propio de esta ejecución, que global-state-dir.ts borra entero al terminar.
-const testTmpDir = mkdtempSync(join(tmpdir(), 'pa-test-tmp-'));
+const testTmpDir = mkdtempSync(join(tmpBase, 'pa-test-tmp-'));
 process.env.PA_TEST_TMP_DIR = testTmpDir;
 
 export default defineConfig({
@@ -41,6 +48,7 @@ export default defineConfig({
       TMP: testTmpDir,
     },
     globalSetup: ['test/helpers/global-state-dir.ts'],
+    setupFiles: ['test/helpers/dns-publico.ts'],
     // Generous, because the slow tests are the honest ones: they launch a real Chromium
     // and paint frames with PowerShell and System.Drawing. Both compete for the same
     // processes when the whole suite runs at once, and a 20s budget turned that
@@ -52,7 +60,10 @@ export default defineConfig({
     // Each browser test launches its own persistent context and profile directory.
     // Letting every file in the suite do that at the same time starves them of handles
     // and CPU; eight at a time keeps the wall clock sane and the browsers alive.
-    maxWorkers: 8,
+    // Pero nunca más workers que CPU real: en una VM de 4 núcleos, 8 forks se
+    // repartían la mitad de CPU cada uno y los timeouts de 60 s caían por
+    // contención (prop-*, tg26, bugs29), no por fallos del código.
+    maxWorkers: Math.max(1, Math.min(8, availableParallelism())),
     // Cobertura solo cuando se pide (`npm test -- --coverage`); CI la publica como
     // resumen y artefacto. Los umbrales de abajo son suelos ratchet (líneas 82,
     // statements 82, ramas 84, funciones 85): CI falla si la cobertura baja de ahí.

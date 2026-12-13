@@ -14,16 +14,11 @@
  * PA_BROWSER_GUARD_PROXY=0 lo apaga (interruptor por si rompe la navegacion).
  */
 
-import { lookup as dnsLookup } from 'node:dns/promises';
-import {
-  type ClientRequest,
-  createServer,
-  request as httpRequest,
-  type IncomingMessage,
-  type Server,
-} from 'node:http';
+import type { ClientRequest, IncomingMessage, Server } from 'node:http';
 import { type AddressInfo, connect, type Socket } from 'node:net';
+import { defaultHostResolver } from '../host-resolver.js';
 import { log } from '../log.js';
+import { createServer, request as httpRequest } from '../node-http.js';
 import { isPublicIp } from '../tools/fetch.js';
 
 export type ProxyResolver = (host: string) => Promise<string[]>;
@@ -34,9 +29,6 @@ export const DEFAULT_CONNECT_PORTS: readonly number[] = [80, 443, 8080, 8443];
 export const DEFAULT_CONNECT_TIMEOUT_MS = 15_000;
 /** Tiempo máximo de inactividad en un túnel o petición saliente (ms). */
 export const DEFAULT_IDLE_TIMEOUT_MS = 60_000;
-
-const defaultResolver: ProxyResolver = async (host) =>
-  (await dnsLookup(host, { all: true })).map((a) => a.address);
 
 export function guardProxyEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
   return !/^(0|off|false|no)$/i.test(env.PA_BROWSER_GUARD_PROXY?.trim() ?? '');
@@ -84,7 +76,7 @@ export async function startGuardProxy(
     dial?: (ip: string, port: number) => Socket;
   } = {},
 ): Promise<GuardProxy> {
-  const resolve = opts.resolve ?? defaultResolver;
+  const resolve = opts.resolve ?? defaultHostResolver();
   const allowedConnectPorts = new Set(opts.allowedConnectPorts ?? DEFAULT_CONNECT_PORTS);
   const connectTimeoutMs = Math.max(100, opts.connectTimeoutMs ?? DEFAULT_CONNECT_TIMEOUT_MS);
   const idleTimeoutMs = Math.max(100, opts.idleTimeoutMs ?? DEFAULT_IDLE_TIMEOUT_MS);

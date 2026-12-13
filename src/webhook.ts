@@ -11,9 +11,11 @@
  *
  *   curl -X POST -H "Authorization: Bearer $PA_WEBHOOK_TOKEN" http://127.0.0.1:8787/hook/resumen
  */
+
 import { createHash, createHmac, timingSafeEqual } from 'node:crypto';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { createServer } from './node-http.js';
+import { sliceSafe } from './text.js';
 
 export const WEBHOOK_HOST = '127.0.0.1';
 export const WEBHOOK_MIN_TOKEN = 24;
@@ -179,7 +181,7 @@ export function parseWebhookPayload(
   const data = sanitizeWebhookValue(parsed);
   let serialized = JSON.stringify(data, null, 2) ?? 'null';
   if (serialized.length > WEBHOOK_SUMMARY_MAX_CHARS) {
-    serialized = `${serialized.slice(0, WEBHOOK_SUMMARY_MAX_CHARS - 1)}…`;
+    serialized = `${sliceSafe(serialized, WEBHOOK_SUMMARY_MAX_CHARS - 1)}…`;
   }
   serialized = serialized.replace(/<\/?webhook_payload\b[^>]*>/gi, '[etiqueta_eliminada]');
   const summary = `<webhook_payload untrusted="true">\n${serialized}\n</webhook_payload>`;

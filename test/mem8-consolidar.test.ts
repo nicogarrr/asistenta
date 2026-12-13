@@ -85,6 +85,10 @@ describe('consolidación de episodios', () => {
     // Fase 3 del troceo: episodiosDelTurno lo llama el turno.
     const turn = readFileSync(join(__dirname, '..', 'src', 'daemon', 'run-turn.ts'), 'utf8');
     expect(turn).toContain('episodiosDelTurno(thread.key)');
-    expect(cli).toContain('archivarEpisodios(paths.memoria)');
+    const fondo = readFileSync(
+      join(__dirname, '..', 'src', 'daemon', 'subsistemas-fondo.ts'),
+      'utf8',
+    );
+    expect(fondo).toContain('archivarEpisodios(paths.memoria)');
   });
 });

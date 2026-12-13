@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -68,7 +68,9 @@ describe('el proponente no puede plantar hooks ni config de git en el kernel', (
   it('config de git cambiada desde el worktree: descarte', async () => {
     const { root, state } = repo();
     const report = await run(root, state, (dir) => {
-      git(dir, 'config', 'core.hooksPath', join(dir, 'h'));
+      // Escribir la config a mano, como haría un proponente con acceso al
+      // disco (el worktree comparte el .git/config del kernel).
+      appendFileSync(join(root, '.git', 'config'), `[core]\n\thooksPath = ${join(dir, 'h')}\n`);
     });
     expect(report.promoted).toBe(false);
     expect(report.attempts[0]?.reason).toMatch(/config o los hooks/);

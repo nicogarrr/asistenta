@@ -307,7 +307,9 @@ describe('offerApproval con askScope', () => {
       await expect(pending).resolves.toEqual({ approved: true, scope: 'always' });
       await vi.advanceTimersByTimeAsync(5_000);
       expect(harness.answers).toContain('✅ Aprobado siempre');
-      expect(harness.deletes).toEqual([{ chatId: 42, messageId }]);
+      expect(harness.deletes.filter((d) => d.messageId === messageId)).toEqual([
+        { chatId: 42, messageId },
+      ]);
       // Nada se queda escrito en el chat: ni «✅ Aprobado siempre» ni otro sello.
       expect(harness.edits.find((e) => e.messageId === messageId)).toBeUndefined();
     } finally {
@@ -326,7 +328,7 @@ describe('offerApproval con askScope', () => {
       const messageId = press('approve:session:req-1');
       await expect(pending).resolves.toEqual({ approved: true, scope: 'session' });
       await vi.advanceTimersByTimeAsync(5_000);
-      expect(harness.deletes).toEqual([]);
+      expect(harness.deletes.filter((d) => d.messageId === messageId)).toEqual([]);
       const edit = harness.edits.find((e) => e.messageId === messageId);
       expect(edit?.text).toBe('✅ Aprobado por ahora');
       expect(edit?.keyboard).toEqual([]);

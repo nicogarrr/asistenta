@@ -177,7 +177,7 @@ describe('autoactualización: relanzar y comprobar que la versión nueva arranca
         await stopDaemon(dir);
         expect(await exited(child, DAEMON_EXIT_GRACE_MS + 10_000), err).toBe(true);
         expect(child.exitCode).toBe(0);
-        expect(err).toMatch(/algo seguía abierto \(TCPServerWrap\b/);
+        expect(err).toMatch(/algo seguía abierto \([^)]*\bTCPServerWrap\b/);
       } finally {
         if (child.exitCode === null && child.signalCode === null) {
           child.kill('SIGKILL');

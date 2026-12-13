@@ -106,7 +106,9 @@ describe('McpClient', () => {
   });
 
   it('rechaza por timeout cuando el servidor no responde', async () => {
-    const client = clientFor(['--hang-tools'], 200);
+    // 2 s: el timeout cubre también el spawn+initialize de start(); con 200 ms
+    // una máquina cargada tumbaba el arranque y no se probaba callTool.
+    const client = clientFor(['--hang-tools'], 2_000);
     await client.start();
     await expect(client.callTool('echo', {})).rejects.toThrow(/Tiempo de espera agotado/);
   });

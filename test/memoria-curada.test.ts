@@ -224,13 +224,12 @@ describe('memoria curada (MEMORIA-CURADA.md)', () => {
     expect(curatedFor(() => false, c)).toBeUndefined();
   });
 
-  it('cableado en cli.ts: el getter pasa por curatedFor con isOwnerDm, y consolidar concede el permiso', () => {
-    const src = readFileSync(join(__dirname, '..', 'src', 'cli.ts'), 'utf8');
-    expect(src).toMatch(
-      /curatedFor\(\(\) => isOwnerDm\(inboundFor\(thread\), vigilanteOwnerId\)\)/,
-    );
+  it('cableado: el getter pasa por curatedFor con esHiloDueno (daemon/thread-tools.ts tras el troceo de cli), y consolidar concede el permiso', () => {
+    const src = readFileSync(join(__dirname, '..', 'src', 'daemon', 'thread-tools.ts'), 'utf8');
+    expect(src).toMatch(/curatedFor\(\(\) => esHiloDueno\(thread\)\)/);
     expect(src).not.toMatch(/\?\s*curatedMemory\s*:\s*undefined/);
-    expect(src).toMatch(
+    const cli = readFileSync(join(__dirname, '..', 'src', 'cli.ts'), 'utf8');
+    expect(cli).toMatch(
       /weeklyState\.markSent\('consolida', Date\.now\(\)\);\s*curatedMemory\.grantAfterConsolidation\(\);/,
     );
   });

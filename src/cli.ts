@@ -68,7 +68,7 @@ import {
   retryTarget,
   rewindLastTurn,
 } from './retry-turn.js';
-import { enviarAvisosCompromisos } from './seguimiento/avisos.js';
+import { startCompromisosTimer } from './seguimiento/avisos.js';
 import { CompromisoStore } from './seguimiento/compromisos.js';
 import { arrancaSenuelo, SENUELO_AVISO_FILE } from './senuelo-arranque.js';
 import { fileFallbackText, foldAccents, sliceSafe } from './text.js';
@@ -106,12 +106,7 @@ import {
 } from './audio/altavoz-inbound.js';
 import { ActionLog } from './audit/log.js';
 import { answerPendingNovedades } from './autoupdate-novedades.js';
-import { isBackupDue, localBackupDone, runBackup } from './backup.js';
-import {
-  BACKUP_PASSPHRASE_KEY,
-  BACKUP_PASSPHRASE_MIN_LENGTH,
-  backupEncryptionEnabled,
-} from './backup-crypto.js';
+
 import {
   BOOT_NOTICE_FILE,
   bootBanner,
@@ -168,10 +163,7 @@ import { CloseLoop, closedLine } from './daemon/close-loop.js';
 import { buildCommandTable, dispatchCommand } from './daemon/commands.js';
 import { createGoalNotifySend } from './daemon/goal-notify.js';
 import { createGoalTickExecute } from './daemon/goal-tick.js';
-import {
-  arranqueRecuperacion,
-  huerfanosCommand,
-} from './daemon/huerfanos-wiring.js';
+import { arranqueRecuperacion, huerfanosCommand } from './daemon/huerfanos-wiring.js';
 import {
   beginInbound,
   cachedFullReply,
@@ -220,20 +212,9 @@ import { Store } from './db.js';
 import { formatWakes, recordWake, wakesReport } from './despertares.js';
 import { announceDropped, DROPPED_NOTICE_EVERY_MS } from './dropped-notice.js';
 import { ASK_QUEUED, ASK_QUEUED_BUSY, handleFeatureAsk } from './evolve/ask.js';
-import {
-  applyCandidate,
-  candidateFromReport,
-  discardCandidate,
-  findCandidate,
-  fullPatchText,
-  ghIn,
-  gitIn,
-  latestCandidate,
-  reviewButtons,
-  reviewMessage,
-} from './evolve/review.js';
-import { addHypothesis, describeLast, isEvolveDue, runEvolution } from './evolve/run.js';
-import { repoRoot } from './evolve/worktree.js';
+
+import { addHypothesis, runEvolution } from './evolve/run.js';
+
 import { BaseExpertos } from './expertos/base.js';
 import { panelApuntes } from './expertos/panel.js';
 import { textoComandoExperto } from './expertos/turno.js';
@@ -263,17 +244,9 @@ import type { MailMessage } from './mail/types.js';
 import { necesitaIdle, trasAvisos, vigilarLigero } from './mail/vigilar-ligero.js';
 import { findCurlImpersonate } from './media/download.js';
 import { AudioRecall } from './media/recall.js';
-import { curatedMemory } from './memoria-curada.js';
-import {
-  archivarEpisodios,
-  asegurarCarpetaMemoria,
-  diaLocal,
-  escribirIndiceMemoria,
-  notaEpisodiosRecientes,
-  resumenCarpetaMemoria,
-  textoCarpetaMemoria,
-} from './memory/carpeta.js';
-import { consolidationDue, runConsolidation } from './memory/consolidate.js';
+
+import { asegurarCarpetaMemoria, diaLocal, escribirIndiceMemoria, resumenCarpetaMemoria, textoCarpetaMemoria } from './memory/carpeta.js';
+
 import { DecisionLedger } from './memory/decisions.js';
 import { DocMemory } from './memory/docs.js';
 import { ocrImageBytes } from './memory/images.js';
@@ -313,13 +286,16 @@ import {
 } from './memory/owner-facts.js';
 import { answerOwnerQuestion } from './memory/owner-questions.js';
 import { ownerQuietHours } from './memory/owner-quiet.js';
-import { ownerInstinctScopes, ownerReadScopes } from './memory/superficies.js';
-import { RecallTelemetry, recallHealth } from './memory/recall-telemetry.js';
+import { RecallTelemetry } from './memory/recall-telemetry.js';
 import { aboutTopicAnywhere } from './memory/recuerdas.js';
 import { contradictionsReply } from './memory/review.js';
 import { semanticFromEnv } from './memory/semantic.js';
 import { SessionStore } from './memory/sessions.js';
 import { ENTRY_SEPARATOR, MemorySnapshot } from './memory/snapshot.js';
+import {
+  ownerInstinctScopes,
+  ownerReadScopes,
+} from './memory/superficies.js';
 import { NudgeTracker } from './memory/usermodel.js';
 import { WorkstreamStore } from './memory/workstreams.js';
 import {
@@ -342,14 +318,7 @@ import {
   textoAjustes,
 } from './mercadona/pedido.js';
 import { aplicarModeloPanel, MODELOS_PANEL } from './modelos-panel.js';
-import {
-  noticiasOrden,
-  type Resumidor,
-  resumirTemas,
-  TemasStore,
-  tarjetasDeTemas,
-  temasDelPerfil,
-} from './noticias-temas.js';
+import { noticiasOrden, type Resumidor, TemasStore, tarjetasDeTemas, temasDelPerfil } from './noticias-temas.js';
 import { OcrFolderWatcher, watchModeFromEnv } from './ocrdoc/watcher.js';
 import { windowsDeps } from './ocrdoc/windows.js';
 import { describeBusy, openBusyItems, releaseBusyOpenedBefore, trackBusyIn } from './ocupada.js';
@@ -378,7 +347,7 @@ import { routineHistoryAt } from './routine-history.js';
 import { type ScriptEvent, scriptsCommand, UserScripts } from './scripts-eventos.js';
 import { drainThreadTails } from './shutdown-drain.js';
 import { skillsCatalogReply } from './skills/catalog.js';
-import { curateSkills } from './skills/refine.js';
+
 import { type SkillIndexEntry, skillPickAnswer } from './skills/search.js';
 import { openSqlite } from './sqlite.js';
 import {
@@ -437,13 +406,7 @@ import {
   tvStopperFromVault,
 } from './audio/tv-cast.js';
 import { verifyCallAudit } from './audit/calls.js';
-import {
-  answerBriefingOnDemand,
-  composeDailyBriefing,
-  startDailyBriefingTimer,
-  stopBriefingVoice,
-  weatherConfigFromEnv,
-} from './briefing-daily.js';
+import { composeDailyBriefing, stopBriefingVoice, weatherConfigFromEnv } from './briefing-daily.js';
 import { briefingDoctorLine } from './briefing-env.js';
 import { answerBtw, BTW_USAGE, btwFromText } from './btw.js';
 import { permisosListaReply } from './channels/permisos-lista.js';
@@ -493,7 +456,7 @@ import {
   busyThreadForToken,
   isBusyStopToken,
 } from './daemon/busy-note.js';
-import { createProactividadWiring } from './daemon/proactividad-wiring.js';
+
 import { envHashDoctorLine } from './doctor-env-hash.js';
 import { envUnknownKeysDoctorLine } from './doctor-env-keys.js';
 import { envLinesDoctorLine } from './doctor-env-lines.js';
@@ -532,7 +495,7 @@ import {
   mcpCommandText,
   mcpResourcesDoctorLines,
 } from './mcp/tools.js';
-import { createEntityExtractorFromConfig } from './memory/entity-extract.js';
+
 import { EntityGraphStore } from './memory/entity-graph.js';
 import {
   aprenderHecho,
@@ -545,7 +508,7 @@ import { ESPEJO_PERFIL, OwnerProfile } from './memory/profile.js';
 import { esTemaConocido, textoMemoriaPorTemas, textoTemaMemoria } from './memory/temas-comando.js';
 import { currentLimits, getPace } from './notice-pace.js';
 import { makeStrangerHint } from './owner-id-hint.js';
-import { evolveNowAnswer, unknownCommandText } from './palabras-vigilancia.js';
+import { unknownCommandText } from './palabras-vigilancia.js';
 import {
   type PanelListenProblem,
   panelBootFacts,
@@ -557,7 +520,7 @@ import { ensurePanelToken } from './panel-token.js';
 import { pdfToTextIntent } from './pdfmd/chat-intent.js';
 import { DESKTOP_OFF_MESSAGE, desktopEnabled } from './platform.js';
 import { tvToolDeps } from './plugins/tv.js';
-import { ProactividadStore, startProactividadTimer } from './proactividad.js';
+import { ProactividadStore } from './proactividad.js';
 import { RoutineDeliveryStore } from './routine-delivery.js';
 import {
   canonicalMacroName,
@@ -588,7 +551,7 @@ import { formatServicesList, ServiceStore } from './services/store.js';
 import { guardarSitioIntent } from './sitios.js';
 import { seedBuiltinSkills } from './skills/builtin.js';
 import { seedGeneralSkills } from './skills/general.js';
-import { GrillMe } from './skills/grill.js';
+
 import { fetchSkillMarkdown, importedSkillDraft, installSkill } from './skills/import.js';
 import { RepeatTracker } from './skills/repeats.js';
 import { SkillStore } from './skills/store.js';
@@ -603,7 +566,7 @@ import { textoTemas } from './tools/expertos.js';
 import { fetchPage } from './tools/fetch.js';
 import { refrescarPaginaGastos } from './tools/gastos.js';
 import { createGoalTool } from './tools/goal.js';
-import { type GymKind, gymAnswer } from './tools/opengym.js';
+
 import {
   FiredReminders,
   formatReminderRows,
@@ -712,7 +675,7 @@ import { panelRepartos } from './webui/repartos.js';
 import { panelAllowedHosts, startWebUi } from './webui/server.js';
 import { panelTareas } from './webui/tareas.js';
 import { vozPanelPrompt } from './webui/voz-turno.js';
-import { isWeeklyDue, WeeklyState } from './weekly.js';
+import { WeeklyState } from './weekly.js';
 
 const USAGE = `Asistenta (pa): tu asistente personal en tu propio PC
 En Windows, "pa" es "node dist\\cli.js" dentro de la carpeta de Asistenta.
@@ -776,6 +739,8 @@ Uso:
   pa mcp serve            servidor MCP de solo lectura por stdio (Claude Desktop, Cursor)
   pa iniciar [--solo-comprobar] [--sin-red] [--json]  comprueba todo (verde/rojo) y arranca si está listo
   pa llm-health           probar cada modelo configurado (ok/clave/cuota/tiempo/sin clave)
+  pa fiabilidad           informe de fiabilidad del daemon (solo lectura)
+  pa personal entrevista|feedback|evals  onboarding personal, feedback y evals (local)
 `;
 
 /**
@@ -827,7 +792,7 @@ import { formatSessionHits } from './daemon/session-hits.js';
 import { trimForSpeech } from './daemon/speech-text.js';
 import { summarizeTranscript } from './daemon/transcript-summary.js';
 import { tvButtonAction } from './daemon/tv-button.js';
-import { retentionIfDue } from './maintenance.js';
+
 import { missingPieceMessage } from './setup-missing.js';
 import { emptyResultNotice } from './tools/delegate.js';
 import { tvCommand } from './tv/tv-cli.js';
@@ -855,7 +820,7 @@ export { type TvButtonAction, tvButtonAction } from './daemon/tv-button.js';
 // serveCommand viven en daemon/; aquí se importan para uso interno y se
 // reexportan para no cambiar ningún import existente (tests incluidos).
 import { createBandejaDaemon } from './daemon/bandeja-daemon.js';
-import { createBriefingDeps } from './daemon/briefing-deps.js';
+
 import { createComandosCorreoOjo } from './daemon/comandos-correo-ojo.js';
 import { createComandosRutinas } from './daemon/comandos-rutinas.js';
 import { createComandosVigila } from './daemon/comandos-vigila.js';
@@ -865,19 +830,12 @@ import {
   parseCommand,
 } from './daemon/command-parse.js';
 import { defaultDelegateParentTools, delegatePool, delegateTool } from './daemon/delegate-tool.js';
-import {
-  backupFailedNotice,
-  failedReply,
-  ownerFailNote,
-} from './daemon/owner-notices.js';
+import { failedReply, ownerFailNote } from './daemon/owner-notices.js';
 import { createRunTurn } from './daemon/run-turn.js';
 import { lateSlot } from './daemon/shutdown-late.js';
+import { createSubsistemasFondo } from './daemon/subsistemas-fondo.js';
 import { createThreadTools, type Thread } from './daemon/thread-tools.js';
-import {
-  runMemoryCommand,
-  safeRemember,
-  VIGILANTE_AGENDA_DAYS,
-} from './daemon/turn-helpers.js';
+import { runMemoryCommand, safeRemember, VIGILANTE_AGENDA_DAYS } from './daemon/turn-helpers.js';
 import {
   reminderButtons,
 } from './daemon/watch-buttons.js';
@@ -1008,14 +966,18 @@ export async function main(argv: string[]): Promise<number> {
             .trim();
         },
       });
-    case 'voice': return (await import('./voice/voice-cli.js')).voiceCommand(rest);
-    case 'dictado': return (await import('./dictado/prueba.js')).dictadoCommand(rest);
-    case 'status': return (await import('./daemon-status.js')).statusCommand(rest);
+    case 'voice':
+      return (await import('./voice/voice-cli.js')).voiceCommand(rest);
+    case 'dictado':
+      return (await import('./dictado/prueba.js')).dictadoCommand(rest);
+    case 'status':
+      return (await import('./daemon-status.js')).statusCommand(rest);
     case 'selftest': {
       const { selftestCommand } = await import('./selftest.js');
       return selftestCommand(rest, { stateDir: paths.state });
     }
-    case 'apuntar': return (await import('./aim/cli.js')).apuntarCommand(rest);
+    case 'apuntar':
+      return (await import('./aim/cli.js')).apuntarCommand(rest);
     case 'autostart': {
       const { autostartCommand } = await import('./autostart.js');
       return autostartCommand(rest);
@@ -1052,7 +1014,8 @@ export async function main(argv: string[]): Promise<number> {
       const { diagnoseCommand } = await import('./diagnose-cli.js');
       return diagnoseCommand(rest);
     }
-    case 'vigilancias': return (await import('./watch/overview-cli.js')).vigilanciasCommand(rest);
+    case 'vigilancias':
+      return (await import('./watch/overview-cli.js')).vigilanciasCommand(rest);
     case 'fiabilidad':
     case 'dispositivos': case 'personal': case 'tareas-navegador':
       return huerfanosCommand(command, rest, paths.state);
@@ -3756,32 +3719,24 @@ async function serveCommand(control?: ControlStartup): Promise<number> {
   // el árbitro global aprobando el carril; sin flag no sale nada. Cada aviso
   // va al chat (e hilo) dueño del compromiso, como los de metas.
   const compromisoStore = new CompromisoStore({ db: goalsDb });
-  const compromisosTimer = setInterval(() => {
-    void (async () => {
-      for (const scopeKey of compromisoStore.scopesConAbiertos()) {
-        const target = goalNotifyTarget(scopeKey);
-        if (!target) continue;
-        await enviarAvisosCompromisos({
-          store: compromisoStore,
-          scope: scopeKey,
-          arbitro: arbitroAvisos,
-          send: async (text) => {
-            const sentId = await telegram.send({
-              channel: 'telegram',
-              account: telegram.account,
-              chatId: target.chatId,
-              text,
-              threadId: target.threadId,
-              replyToMessageId: target.replyToMessageId,
-            });
-            if (sentId) messageThread.set(`${target.chatKey}:${sentId}`, scopeKey);
-            return Boolean(sentId);
-          },
-        }).catch((err: unknown) => log.warn('compromisos avisos failed', { err }));
-      }
-    })();
-  }, 30 * 60_000);
-  compromisosTimer.unref();
+  startCompromisosTimer({
+    store: compromisoStore,
+    arbitro: arbitroAvisos,
+    targetOf: goalNotifyTarget,
+    send: async (target, scopeKey, text) => {
+      const sentId = await telegram.send({
+        channel: 'telegram',
+        account: telegram.account,
+        chatId: target.chatId,
+        text,
+        threadId: target.threadId,
+        replyToMessageId: target.replyToMessageId,
+      });
+      if (sentId) messageThread.set(`${target.chatKey}:${sentId}`, scopeKey);
+      return Boolean(sentId);
+    },
+    onError: (err) => log.warn('compromisos avisos failed', { err }),
+  });
   // Tick de objetivo y tarea de rutina: src/daemon/goal-tick.ts y routine-task.ts.
   const threadTickDeps = {
     threadFor: getOrCreateThread,
@@ -5011,425 +4966,63 @@ async function serveCommand(control?: ControlStartup): Promise<number> {
     gymDeps,
   });
 
-  const { briefingOwner, briefingDeps, briefingWeather } = createBriefingDeps({
-    threadChatKeys: () => [...threads.values()].map((t) => t.chatKey),
-    vigilanteOwnerId,
-    proactividadStore,
-    snapshot,
-    weeklyState,
-    telegram,
-    memoryDb,
+  // Subsistemas de fondo (briefing/proactividad y evolución) en
+  // daemon/subsistemas-fondo.ts (troceo fase 4); aquí solo se cablean.
+  const {
+    briefingDeps,
+    briefingOwner,
+    briefingWeather,
+    cmdBriefings,
+    cmdEvolucion,
+    cmdFeed,
+    cmdGym,
+    cmdResumen,
+    episodiosDelTurno,
+    featureAsks,
+    grillMe,
+    isEvolving,
+    proactividad,
+    runEvolveCycle,
+  } = createSubsistemasFondo({
+    allowed,
     arbitroAvisos,
     brakeStore,
+    budgetBrakeActive,
+    checkPageWatch,
+    config,
     desktop,
-    tts,
-    temasStore,
-    noticiasDeTemas,
-    temasResumidor,
-    memory,
-    goalStore,
-    pageWatches,
-    store,
-    routineRunner,
+    docMemory,
+    entityGraph,
     followups,
+    goalStore,
+    gymDeps,
+    instincts,
+    memory,
+    memoryDb,
+    noticiasDeTemas,
     ownerDmFollowupKey,
-  });
-
-  // Proactividad programada (briefings tarde/noche, seguimiento y feed):
-  // runner y comandos en daemon/proactividad-wiring.ts, árbitro global dentro.
-  const {
-    runner: proactividad,
-    cmdBriefings,
-    cmdFeed,
-  } = createProactividadWiring({
-    store: proactividadStore,
-    timeZone: localTimeZone,
-    owner: briefingOwner,
-    send: (chatId, text, buttons) =>
-      telegram
-        .send({
-          channel: 'telegram',
-          account: telegram.account,
-          chatId,
-          text,
-          ...(buttons?.length ? { buttons } : {}),
-        })
-        .then(() => true),
-    arbitro: arbitroAvisos,
-    composeBriefing: async () => {
-      const composed = await composeDailyBriefing(briefingDeps);
-      return { text: composed.text, empty: composed.empty, buttons: composed.buttons };
-    },
-    feed: {
-      cards: () => noticiasDeTemas(),
-      resumir: async (cards) => resumirTemas(cards, await temasResumidor()),
-      goals: briefingDeps.goals,
-      followups: briefingDeps.followups,
-      tasks: briefingDeps.tasks,
-      watches: briefingDeps.watches,
-      markSeen: (urls) => temasStore.markSeen(urls),
-    },
-    say,
-    isOwner: (inbound) => isOwnerDm(inbound, vigilanteOwnerId),
     ownerQuiet,
-    addTask: (inbound, title) =>
-      new TaskBoard(join(paths.state, 'tareas.json')).add(chatKey(inbound), title, localDay()),
-    warn: (msg, meta) => log.warn(msg, meta ?? {}),
+    pageWatches,
+    preguntas,
+    proactividadStore,
+    recallTelemetry,
+    routineRunner,
+    say,
+    semanticRecall,
+    sendWeeklyIfDue,
+    skillUsage,
+    skills,
+    snapshot,
+    store,
+    telegram,
+    temasResumidor,
+    temasStore,
+    threads,
+    tts,
+    vigilanteOwnerId,
+    weeklyState,
+    weeklyText,
   });
-
-  const cmdGym = async (inbound: Inbound, what: GymKind): Promise<void> => {
-    await say(inbound, await gymAnswer(gymDeps, what), { quote: true });
-  };
-
-  let evolving = false;
-  // Una petición hablada que llega con un ciclo en marcha se prueba al terminar ese.
-  let evolveAgain = false;
-  const featureAsks = new Map<string, { idea: string; at: number }>();
-  const grillMe = new GrillMe();
-  const runEvolveCycle = async (chatId: string): Promise<void> => {
-    if (evolving) {
-      evolveAgain = true;
-      return;
-    }
-    evolving = true;
-    try {
-      const out = await runEvolution({
-        stateDir: paths.state,
-        log: (m) => log.info(`evolve: ${m}`),
-      });
-      await telegram
-        .send({ channel: 'telegram', account: telegram.account, chatId, text: out.text })
-        .catch((err: unknown) => log.warn('evolve report failed', { err }));
-      // Revisar antes de aplicar: la ficha del candidato con «Ver parche / Aplicar /
-      // Descartar». Nada entra en la copia sin ese toque.
-      const candidate = candidateFromReport(paths.state, out.report);
-      if (candidate) {
-        const review = reviewMessage(candidate);
-        await telegram
-          .send({
-            channel: 'telegram',
-            account: telegram.account,
-            chatId,
-            text: review.text,
-            buttons: review.buttons,
-          })
-          .catch((err: unknown) => log.warn('evolve review failed', { err }));
-      }
-    } finally {
-      evolving = false;
-    }
-    if (evolveAgain) {
-      evolveAgain = false;
-      void runEvolveCycle(chatId);
-    }
-  };
-
-  /** Domingo de madrugada, una vez por semana. Solo se lanza si hay proponedor configurado. */
-  const evolveIfDue = async (chatId: string): Promise<void> => {
-    if (!process.env.PA_EVOLVE_PROPOSER) return;
-    if (!isEvolveDue(new Date(), weeklyState.lastSent('evolve'))) return;
-    // Freno de presupuesto (F2): la batería se aplaza, no se pierde. No se
-    // marca como enviada: al levantarse el freno toca en el siguiente tick.
-    // No se toca src/evolve/*: solo se retrasa el disparo.
-    if (budgetBrakeActive()) {
-      brakeStore.noteDeferred(localDay(), 'evolve', 1, { oncePerDay: true });
-      return;
-    }
-    weeklyState.markSent('evolve', Date.now());
-    await runEvolveCycle(chatId);
-  };
-
-  /**
-   * Copia diaria del estado, las últimas 7. Solo cuenta como hecha si terminó bien: un
-   * fallo se reintenta en el siguiente tick (10 min) y se AVISA al usuario una vez al día,
-   * porque una copia que falla en silencio es peor que no tenerla.
-   */
-  const backupIfDue = async (chatId: string): Promise<void> => {
-    if (!isBackupDue(new Date(), weeklyState.lastSent('backup'))) return;
-    try {
-      // PA_BACKUP_CIFRADO=1 (apagado por defecto): copia cifrada con la clave
-      // del vault. Si falta la clave NO se cae a copia en claro: falla y avisa.
-      let passphrase: string | undefined;
-      if (backupEncryptionEnabled()) {
-        passphrase = await vaultGet(BACKUP_PASSPHRASE_KEY).catch(() => undefined);
-        if (!passphrase || passphrase.length < BACKUP_PASSPHRASE_MIN_LENGTH) {
-          throw new Error(
-            `PA_BACKUP_CIFRADO=1 pero falta ${BACKUP_PASSPHRASE_KEY} en el vault (${BACKUP_PASSPHRASE_MIN_LENGTH}+ caracteres)`,
-          );
-        }
-      } else if (process.env.PA_BACKUP_MIRROR) {
-        log.warn(
-          'backup: el espejo (PA_BACKUP_MIRROR) recibe la copia EN CLARO; activa PA_BACKUP_CIFRADO=1 con backup:clave en el vault si es una carpeta sincronizada',
-          {},
-        );
-      }
-      const r = runBackup({
-        stateDir: paths.state,
-        destDir: process.env.PA_BACKUP_DIR || undefined,
-        mirrorDir: process.env.PA_BACKUP_MIRROR || undefined,
-        passphrase,
-      });
-      weeklyState.markSent('backup', Date.now());
-      log.info('backup done', {
-        dir: r.dir,
-        databases: r.databases.length,
-        pruned: r.pruned.length,
-        mirror: r.mirrorDir,
-        verifiedFiles: r.verified.files,
-        verifiedDatabases: r.verified.databases.length,
-      });
-    } catch (err) {
-      log.warn('backup failed', { err });
-      // Solo falló el espejo: la copia local está hecha, no repetirla cada 10 minutos.
-      if (localBackupDone(err)) weeklyState.markSent('backup', Date.now());
-      if (Date.now() - weeklyState.lastSent('backup-aviso') < 20 * 3_600_000) return;
-      weeklyState.markSent('backup-aviso', Date.now());
-      await telegram
-        .send({
-          channel: 'telegram',
-          account: telegram.account,
-          chatId,
-          text: backupFailedNotice(err),
-        })
-        .catch((e: unknown) => log.warn('backup notice failed', { e }));
-    }
-  };
-
-  /**
-   * Consolidacion nocturna de la memoria (encendida por defecto; PA_MEMORY_CONSOLIDATE=0 la apaga): fusiona
-   * duplicados con supersedes y copia recuperable previa (src/memory/consolidate.ts).
-   * Mismo patron que el backup de las 03:00: solo cuenta como hecha si termina bien;
-   * un fallo se reintenta en el siguiente tick y queda en el log.
-   */
-  /** Episodios recientes del chat para la nota del turno; nunca rompe el turno. */
-  const episodiosDelTurno = (chat: string): string => {
-    try {
-      return notaEpisodiosRecientes(paths.memoria, chat);
-    } catch {
-      return '';
-    }
-  };
-
-  const consolidateIfDue = async (): Promise<void> => {
-    if (!envSwitchOn('PA_MEMORY_CONSOLIDATE')) return;
-    if (!consolidationDue(weeklyState.lastSent('consolida'), new Date())) return;
-    // Freno de presupuesto (F2): la consolidación se aplaza, no se pierde. No
-    // se marca como hecha: al levantarse el freno toca en el siguiente tick.
-    if (budgetBrakeActive()) {
-      brakeStore.noteDeferred(localDay(), 'consolidación', 1, { oncePerDay: true });
-      return;
-    }
-    try {
-      // Grafo de entidades: solo con ruta gratuita clara (0 €); sin ella la
-      // pasada consolida como siempre y el grafo espera.
-      const entityExtractor = createEntityExtractorFromConfig(config);
-      const report = await runConsolidation({
-        store: memory,
-        snapshot,
-        backupDir: join(paths.state, 'memory-consolidation'),
-        embedder: semanticRecall,
-        reviewQueuePath: join(paths.state, 'contradicciones.json'),
-        entities: entityExtractor ? { graph: entityGraph, extract: entityExtractor } : undefined,
-      });
-      // Los diarios viejos pasan al archivo del mes (sin perder líneas), el índice se rehace
-      // y se curan skills/instintos en la misma pasada diaria.
-      safeRemember(() => {
-        archivarEpisodios(paths.memoria);
-        escribirIndiceMemoria(paths.memoria);
-        const lastUsed = Object.fromEntries(
-          Object.entries(skillUsage.all()).map(([id, use]) => [id, Number(use?.last) || 0]),
-        );
-        curateSkills(skills, { lastUsed });
-        instincts.decay(90);
-      });
-      weeklyState.markSent('consolida', Date.now());
-      curatedMemory.grantAfterConsolidation();
-      log.info('memory consolidation finished', {
-        scopes: report.scopes.length,
-        backups: report.backups.length,
-        contradictionsQueued: report.contradictionsQueued ?? 0,
-      });
-    } catch (err) {
-      log.warn('memory consolidation failed', { err: String(err) });
-    }
-  };
-
-  /**
-   * Retención de conversaciones (src/maintenance.ts): una vez al día, a partir de las
-   * 04:00, borra las sesiones TERMINADAS de hace más de PA_SESSION_RETENTION_DAYS días
-   * (365 por defecto; 0 la apaga). Sin esto la base de sesiones crecía sin límite.
-   */
-  const retentionTick = (): void => {
-    try {
-      const r = retentionIfDue({
-        db: memoryDb,
-        now: new Date(),
-        lastRunMs: weeklyState.lastSent('retencion'),
-        markRun: (at) => weeklyState.markSent('retencion', at),
-        pruneDocs: (ms) => docMemory.pruneOlderThan(ms),
-        stateDir: paths.state,
-      });
-      if (r.ran)
-        log.info('retention done', {
-          sessions: r.sessions,
-          documents: r.documents,
-          files: r.files,
-        });
-    } catch (err) {
-      log.warn('session retention failed', { err: String(err) });
-    }
-  };
-
-  /**
-   * Volcado semanal de la telemetría de recall (#2459): misma cadencia que el
-   * resumen semanal (domingo desde las 18:00, sin repetir en 6 días). Agrega
-   * los últimos 7 días en `<estado>/recall-metrics/recall-weekly-<semana>.json`
-   * y poda los eventos de más de 90 días. Solo cuenta como hecho si termina
-   * bien; un fallo se reintenta en el siguiente tick y queda en el log.
-   */
-  const recallWeeklyIfDue = (): void => {
-    if (!isWeeklyDue(new Date(), weeklyState.lastSent('recall-semanal'))) return;
-    try {
-      const dump = recallTelemetry.weeklyDump(new Date());
-      weeklyState.markSent('recall-semanal', Date.now());
-      if (dump) {
-        // Lector del volcado: salud de recall en el log, aviso si degrada.
-        const health = recallHealth(dump.summary);
-        log.info('recall weekly dump written', {
-          file: dump.file,
-          total: dump.summary.total,
-          health: health.line,
-        });
-        if (health.warn) log.warn('recall degradado esta semana', { health: health.line });
-      } else log.info('recall weekly dump: no events this week');
-    } catch (err) {
-      log.warn('recall weekly dump failed', { err: String(err) });
-    }
-  };
-
-  /**
-   * «Revisar antes de aplicar» (botones de la ficha o `/evolucion revisar|parche|aplicar|
-   * descartar [id]`): ver el candidato, su parche entero, aplicarlo como commit local o
-   * descartarlo. Aplicar y descartar solo el dueño, en su chat privado.
-   */
-  const reviewEvolveCandidate = async (
-    inbound: Inbound,
-    action: string,
-    id: string,
-  ): Promise<void> => {
-    if ((action === 'aplicar' || action === 'descartar') && !isOwnerDm(inbound, vigilanteOwnerId)) {
-      await say(inbound, 'Solo el dueño, en su chat privado, puede aplicar o descartar cambios.', {
-        quote: true,
-      });
-      return;
-    }
-    const candidate = id ? findCandidate(paths.state, id) : latestCandidate(paths.state);
-    if (!candidate) {
-      await say(
-        inbound,
-        id
-          ? 'Ese candidato ya no está pendiente (aplicado, descartado o de otra copia).'
-          : 'No hay ningún cambio de la auto-mejora pendiente de revisar.',
-        { quote: true },
-      );
-      return;
-    }
-    try {
-      if (action === 'revisar') {
-        const review = reviewMessage(candidate);
-        await say(inbound, review.text, { quote: true, buttons: review.buttons });
-      } else if (action === 'parche') {
-        const patch = readFileSync(candidate.patchFile, 'utf8');
-        await say(inbound, fullPatchText(candidate, patch), {
-          quote: true,
-          buttons: reviewButtons(candidate.id).slice(1),
-        });
-      } else if (action === 'aplicar') {
-        const r = await applyCandidate(candidate, gitIn(repoRoot()), ghIn(repoRoot()));
-        await say(inbound, r.text, { quote: true });
-      } else {
-        const r = await discardCandidate(candidate, gitIn(repoRoot()));
-        await say(inbound, r.text, { quote: true });
-      }
-    } catch (err) {
-      await say(inbound, failedReply('No he podido hacerlo', err), { quote: true });
-    }
-  };
-
-  const cmdEvolucion = async (inbound: Inbound, args: string): Promise<void> => {
-    const a = args.trim();
-    if (/^idea\b/i.test(a)) {
-      try {
-        addHypothesis(paths.state, a.replace(/^idea\s*/i, ''));
-        await say(inbound, 'Anotada. La probará el próximo ciclo.', { quote: true });
-      } catch (err) {
-        await say(inbound, failedReply('No la he anotado', err), { quote: true });
-      }
-      return;
-    }
-    const review = /^(revisar|parche|aplicar|descartar)\b\s*(\S*)$/i.exec(a);
-    if (review) {
-      await reviewEvolveCandidate(inbound, (review[1] as string).toLowerCase(), review[2] ?? '');
-      return;
-    }
-    if (/^ahora$/i.test(a)) {
-      if (evolving) {
-        await say(inbound, 'Ya hay un ciclo en marcha.', { quote: true });
-        return;
-      }
-      await say(inbound, 'Lanzo un ciclo de auto-mejora. Tarda; te cuento al terminar.', {
-        quote: true,
-      });
-      void runEvolveCycle(inbound.chatId);
-      return;
-    }
-    preguntas.ask(chatKey(inbound), 'evolucion', {
-      answer: (t) => (evolveNowAnswer(t) ? 'ahora' : null),
-    });
-    await say(inbound, describeLast(paths.state), { quote: true });
-  };
-
-  const cmdResumen = async (inbound: Inbound, args = ''): Promise<void> => {
-    if (/^(hoy|dia|día|manana|mañana)$/i.test(args.trim())) {
-      // El resumen de la mañana bajo demanda: misma composición, sin tocar el ritmo.
-      if (!isOwnerDm(inbound, vigilanteOwnerId)) {
-        await say(
-          inbound,
-          'El resumen del día solo está disponible en el chat privado del dueño.',
-          {
-            quote: true,
-          },
-        );
-        return;
-      }
-      await answerBriefingOnDemand(briefingDeps, inbound.chatId, (text) =>
-        say(inbound, text, { quote: true }),
-      );
-      return;
-    }
-    await say(inbound, await weeklyText(inbound.chatId), { quote: true });
-  };
-
-  const PAGE_WATCH_EVERY_MS = 2 * 60 * 60 * 1000;
-  const pageWatchTimer = setInterval(
-    () => {
-      for (const w of pageWatches.due(PAGE_WATCH_EVERY_MS)) void checkPageWatch(w.id);
-      for (const userId of allowed) void sendWeeklyIfDue(String(userId));
-      const first = [...allowed][0];
-      if (first !== undefined) void evolveIfDue(String(first));
-      if (first !== undefined) void backupIfDue(String(first));
-      if (envSwitchOn('PA_MEMORY_CONSOLIDATE')) void consolidateIfDue();
-      retentionTick();
-      recallWeeklyIfDue();
-    },
-    10 * 60 * 1000,
-  );
-  pageWatchTimer.unref();
-  // El resumen diario se comprueba cada minuto (antes, cada 2 h con las vigilancias).
-  startDailyBriefingTimer(briefingDeps);
-  // Briefings de tarde/noche, seguimiento y feed: mismo tic de un minuto, todo
-  // por el árbitro de silencio/ritmo (src/proactividad.ts).
-  startProactividadTimer(proactividad);
   // 📥 La bandeja (src/bandeja, cableado en daemon/bandeja-daemon.ts): lo que
   // Nico guarda a secas se procesa en segundo plano y a las 21:30 le llega
   // el resumen con botones.
@@ -9566,7 +9159,7 @@ async function serveCommand(control?: ControlStartup): Promise<number> {
               : ({ kind: 'pass' } as const);
           if (grill.kind === 'handled') return;
           if (grill.kind === 'go' && grill.feature) {
-            const busy = evolving;
+            const busy = isEvolving();
             addHypothesis(paths.state, `Petición del dueño: ${grill.request} — ${grill.spec}`);
             await say(inbound, busy ? ASK_QUEUED_BUSY : ASK_QUEUED, { quote: true });
             void runEvolveCycle(inbound.chatId);
@@ -9578,7 +9171,7 @@ async function serveCommand(control?: ControlStartup): Promise<number> {
             (await handleFeatureAsk(chatKey_, inbound.text, {
               isOwner: isOwnerDm(inbound, vigilanteOwnerId),
               addHypothesis: (idea) => addHypothesis(paths.state, idea),
-              busy: () => evolving,
+              busy: () => isEvolving(),
               start: () => void runEvolveCycle(inbound.chatId),
               reply: (text) => say(inbound, text, { quote: true }).then(() => undefined),
               pending: featureAsks,

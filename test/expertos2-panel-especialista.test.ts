@@ -185,7 +185,7 @@ describe('cableado real del turno (daemon/run-turn.ts, fase 3)', () => {
   it('el turno pasa el especialista al panel (solo si la salida es del panel)', () => {
     const source = readFileSync(new URL('../src/daemon/run-turn.ts', import.meta.url), 'utf8');
     const start = source.indexOf('const runTurnInner = async (');
-    const block = source.slice(start, start + 40_000);
+    const block = source.slice(start, start + 90_000);
     // Con salida del panel, al panel; sin ella (Telegram), a la línea del final (expertos-3).
     expect(block).toMatch(
       /onToolEnd: \(info\) => \{[^}]*if \(info\.specialist\) \{\s*if \(out\) out\.specialist\?\.\(info\.specialist\);/s,

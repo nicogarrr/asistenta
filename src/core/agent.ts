@@ -181,6 +181,7 @@ export interface RunHooks {
 /** Frase de progreso por herramienta sin lógica propia (nunca el identificador interno). */
 const TOOL_PHRASES: Readonly<Record<string, string>> = {
   google: 'mirando tu Google (calendario, contactos o Drive)',
+  tarea_navegador: 'haciendo tu tarea en el navegador',
   spotify: 'manejando Spotify',
   tv: 'hablando con la tele',
   actualizarme: 'comprobando mi actualización',
@@ -221,6 +222,8 @@ const TOOL_PHRASES: Readonly<Record<string, string>> = {
   correo_reglas: 'mirando tus reglas de correo',
   objetivo: 'mirando tu objetivo',
   compromisos: 'mirando tus compromisos',
+  gerarai: 'leyendo tus informes guardados',
+  equipo: 'coordinando al equipo',
   gestion: 'preparando un trámite',
   web: 'buscando en la web',
   resumen_video: 'resumiendo un vídeo',

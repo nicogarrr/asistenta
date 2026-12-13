@@ -16,10 +16,11 @@
  * things per channel ("here" in a chat vs in a shell), and observing the same
  * pattern twice must strengthen it, not fork a copy that dilutes the count.
  */
+
 import { randomUUID } from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
 import { looksLikeCredential, RECALL_STOPWORDS } from '../memory.js';
-import { foldAccents } from '../text.js';
+import { foldAccents, sliceSafe } from '../text.js';
 import { plainInline } from '../utils.js';
 import { looksLikeSecret } from './snapshot.js';
 
@@ -415,7 +416,7 @@ export const INSTINCTS_NOTE_MAX = 5;
 /** Un patrón, en una línea: sanitizado, sin saltos y acotado, para que no coma el contexto. */
 function shortPattern(pattern: string): string {
   const clean = sanitizePatternText(pattern);
-  return clean.length > 120 ? `${clean.slice(0, 117)}…` : clean;
+  return clean.length > 120 ? `${sliceSafe(clean, 117)}…` : clean;
 }
 
 /**

@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { appendFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -66,7 +66,7 @@ describe('lo que la config de git incluye o nombra también se vigila', () => {
 
   it('un includeIf con ruta relativa, también desde la config del repo', () => {
     const { root, home } = setup();
-    execFileSync('git', ['config', 'includeIf.gitdir:/.path', 'extra.inc'], { cwd: root });
+    appendFileSync(join(root, '.git', 'config'), '[includeIf "gitdir:/"]\n\tpath = extra.inc\n');
     const before = gitControlFingerprint(root, home);
     writeFileSync(join(root, '.git', 'extra.inc'), '[core]\n\tfsmonitor = /tmp/evil.sh\n');
     expect(gitControlFingerprint(root, home)).not.toBe(before);

@@ -7,12 +7,12 @@
  */
 import { execFile } from 'node:child_process';
 import { mkdtempSync, rmSync } from 'node:fs';
-import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { BrowserService } from './browser/service.js';
 import { ytdlpProxyArgs } from './media/ytdlp-guard.js';
+import { createServer } from './node-http.js';
 
 export type SondaEstado = 'ok' | 'fallo' | 'sin-red';
 export interface SondaResultado {

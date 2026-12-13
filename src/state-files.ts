@@ -59,6 +59,12 @@ export const STATE_ENTRIES: readonly StateEntry[] = [
   { name: 'goals.db', what: 'objetivos', backup: 'db' },
   { name: 'tareas.json', what: 'tablero semanal de tareas', backup: 'file' },
   {
+    name: 'personal.json',
+    what: 'lo personal con consentimiento: entrevista, perfil vivo, feedback y evals',
+    backup: 'file',
+    growth: 'acotado por categorías con consentimiento; `pa personal borrar` lo vacía',
+  },
+  {
     name: 'budget-brake.json',
     what: 'estado del freno de presupuesto diario (día del override manual)',
     backup: 'file',
@@ -225,6 +231,43 @@ export const STATE_ENTRIES: readonly StateEntry[] = [
     backup: 'file',
   },
   { name: 'actions.jsonl', what: 'registro de acciones hechas por el agente', backup: 'file' },
+  {
+    name: 'mensajes-journal.jsonl',
+    what: 'diario de mensajes entrantes/salientes (dedup que sobrevive a reinicios)',
+    backup: 'file',
+    retention: 'se compacta solo al pasar 10.000 entradas (message-journal.ts)',
+  },
+  {
+    name: 'telegram-updates.jsonl',
+    what: 'diario de updates de Telegram reclamados (no reprocesar tras un corte)',
+    backup: 'file',
+    retention: 'se compacta solo al pasar 5.000 claves vivas (update-journal.ts)',
+  },
+  {
+    name: 'contradicciones.json',
+    what: 'cola de revisión de contradicciones de memoria pendientes del dueño',
+    backup: 'file',
+  },
+  {
+    name: 'equipo-builds.json',
+    what: 'diario de builds del equipo de subagentes (PA_EQUIPO)',
+    backup: 'file',
+  },
+  {
+    name: 'fiabilidad.json',
+    what: 'onboarding, dispositivos emparejados y última entrega del feed (pa fiabilidad)',
+    backup: 'file',
+  },
+  {
+    name: 'dispositivos.json',
+    what: 'registro de dispositivos emparejados (pa dispositivos)',
+    backup: 'file',
+  },
+  {
+    name: 'feed.json',
+    what: 'elementos del feed que deja el daemon para pa fiabilidad feed',
+    backup: 'file',
+  },
   {
     name: 'dropped-reminders.jsonl',
     what: 'recordatorios que no se pudieron entregar y se descartaron',

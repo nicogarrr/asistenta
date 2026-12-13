@@ -52,7 +52,7 @@ describe('gaps-16: lo que guardas en la bandeja también «habla de» un tema', 
   });
 
   it('cli: al acabar de leer una cosa de la bandeja, solo del dueño, con «🔕»', () => {
-    const src = readFileSync(join(__dirname, '..', 'src', 'cli.ts'), 'utf8');
+    const src = readFileSync(join(__dirname, '..', 'src', 'daemon', 'bandeja-daemon.ts'), 'utf8');
     const d = src.indexOf('onDone: async (item) => {');
     expect(src.slice(d, d + 300)).toContain('await bandejaIntenciones(item)');
     const f = src.indexOf('const bandejaIntenciones = async');

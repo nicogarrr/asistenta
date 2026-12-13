@@ -1,6 +1,6 @@
 /** Linux-only local control. No PID signal, remote endpoint or Windows fallback. */
 import { spawnSync } from 'node:child_process';
-import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
+import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import {
   closeSync,
   constants,
@@ -15,6 +15,7 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { createConnection, createServer, type Socket } from 'node:net';
+import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 
 type State = 'READY' | 'STOPPING';
@@ -28,7 +29,14 @@ interface RecordV1 {
 const HEX = /^[a-f0-9]{64}$/;
 const NONCE = () => randomBytes(32).toString('hex');
 const LIMIT = 2048;
-const TIMEOUT = 2000;
+// 10 s: el daemon puede estar drenando un turno o la máquina cargada; con
+// 2 s `pa stop` declaraba «sin respuesta» contra un daemon sano (4 tests de
+// daemon-stop-process bajo carga). Esperar es lo correcto en un stop pedido
+// por el dueño; un daemon muerto de verdad se detecta por el socket/lock.
+const TIMEOUT = 10_000;
+// En el servidor, un cliente lento o a medias no puede retener la conexión
+// los 10 s del cliente: su petición es local e inmediata (test acota 3,5 s).
+const SERVER_RECEIVE_TIMEOUT = 2_500;
 
 function supported(): void {
   if (process.platform !== 'linux')
@@ -90,11 +98,43 @@ function recordAt(file: string): RecordV1 {
     closeSync(fd);
   }
 }
+/**
+ * Ruta del socket de control. Normalmente vive en `<estado>/control/`, pero
+ * un socket Unix admite ~107 bytes de ruta: con un directorio de estado
+ * profundo (worktrees anidados, TMPDIR largo de CI) el daemon no podía ni
+ * arrancar («Ruta de control demasiado larga», 24 tests y cualquier
+ * instalación con la ruta larga). En ese caso el socket va a un directorio
+ * privado corto derivado por hash del de control —mismo dueño, 0700,
+ * verificado con ownedPrivate; si otro usuario lo pre-creó, se falla en
+ * cerrado— y la metadata (ready.json, lock, prueba) sigue en el estado.
+ * Cliente y servidor derivan la misma ruta de la misma entrada.
+ */
+export function daemonControlEndpoint(stateDir: string, id: string): string {
+  return endpoint(join(resolve(stateDir), 'control'), id);
+}
+
 function endpoint(dir: string, id: string): string {
   const name = join(dir, `${id.slice(0, 24)}.sock`);
-  if (Buffer.byteLength(name) > 100)
-    throw new Error('Ruta de control demasiado larga para un socket Unix.');
-  return name;
+  if (Buffer.byteLength(name) <= 100) return name;
+  const hash = createHash('sha256').update(dir).digest('hex').slice(0, 16);
+  // XDG_RUNTIME_DIR es el sitio canónico (0700, por usuario); si no está o
+  // también es largo, tmpdir y por último /tmp.
+  const bases = [process.env.XDG_RUNTIME_DIR, tmpdir(), '/tmp'].filter((b): b is string =>
+    Boolean(b?.trim()),
+  );
+  for (const base of bases) {
+    const short = join(base, `pa-ctl-${hash}`);
+    const candidate = join(short, `${id.slice(0, 24)}.sock`);
+    if (Buffer.byteLength(candidate) > 100) continue;
+    try {
+      mkdirSync(short, { mode: 0o700 });
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException).code !== 'EEXIST') continue;
+    }
+    ownedPrivate(short, true);
+    return candidate;
+  }
+  throw new Error('Ruta de control demasiado larga para un socket Unix.');
 }
 function mac(token: string, ...fields: string[]): string {
   return createHmac('sha256', token)
@@ -111,7 +151,7 @@ function equal(a: unknown, b: string): boolean {
 function send(socket: Socket, value: unknown): void {
   socket.write(`${JSON.stringify(value)}\n`);
 }
-function receive(socket: Socket): Promise<Record<string, unknown>> {
+function receive(socket: Socket, timeoutMs = TIMEOUT): Promise<Record<string, unknown>> {
   return new Promise((yes, no) => {
     let bytes = 0;
     let text = '';
@@ -119,7 +159,7 @@ function receive(socket: Socket): Promise<Record<string, unknown>> {
       cleanup();
       socket.destroy();
       no(new Error('Control local sin respuesta a tiempo.'));
-    }, TIMEOUT);
+    }, timeoutMs);
     const cleanup = () => {
       clearTimeout(timer);
       socket.off('data', data);
@@ -226,7 +266,7 @@ export async function openDaemonControl(
       try {
         assertLock();
         const nonce = NONCE();
-        const requestPromise = receive(socket);
+        const requestPromise = receive(socket, SERVER_RECEIVE_TIMEOUT);
         send(socket, {
           version: 1,
           instanceId: id,
@@ -455,7 +495,19 @@ export async function stopDaemon(
   let ack: { instanceId: string; state: State };
   try {
     original = recordAt(join(dir, 'ready.json'));
-    ack = await requestDaemonControl(stateDir, 'stop');
+    // Reintento ante timeout de handshake: con la máquina cargada el daemon
+    // sano tardaba >10 s en contestar el challenge y `pa stop` lo declaraba
+    // caído. Pedir stop otra vez es idempotente (ack STOPPING vale igual).
+    for (let attempt = 0; ; attempt++) {
+      try {
+        ack = await requestDaemonControl(stateDir, 'stop');
+        break;
+      } catch (error) {
+        const timeout =
+          error instanceof Error && error.message === 'Control local sin respuesta a tiempo.';
+        if (!timeout || attempt >= 2) throw error;
+      }
+    }
   } catch (error) {
     // No ready record, or a record left behind with no control socket: nothing is running.
     if (isMissingFile(error)) throw new DaemonNotRunningError();

@@ -124,6 +124,7 @@ describe('registro de especialistas', () => {
       maxDepth: 2,
       maxConcurrent: 2,
       maxToolCalls: 25,
+      maxQueued: 8,
     });
   });
 });
@@ -165,7 +166,8 @@ describe('delegate(specialist)', () => {
 
   it('sin specialist todo sigue igual que antes (rol planner)', async () => {
     const r = await delegate({ task: 'planifica', role: 'planner' });
-    expect(r.details).toEqual({ depth: 1 });
+    expect(r.details).toMatchObject({ depth: 1 });
+    expect(r.details).not.toHaveProperty('specialist');
     expect((specs[0] as ChildSpec).prompt).toContain('Rol PLANNER');
     expect((specs[0] as ChildSpec).toolset.map((t) => t.name).sort()).toEqual(['list', 'read']);
   });

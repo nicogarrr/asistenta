@@ -17,6 +17,7 @@
  * peor que perder el apunte.
  */
 
+import { localDay } from '../datecontext.js';
 import { log } from '../log.js';
 import type { DocMemory } from '../memory/docs.js';
 import type { GerarAiAlerta, GerarAiCartera, GerarAiTesis } from './client.js';
@@ -205,7 +206,7 @@ export function recordIncomingAlert(
   }
   if (alert.severidad !== 'critical') return out;
   try {
-    const day = new Date(deps.now?.() ?? Date.now()).toISOString().slice(0, 10);
+    const day = localDay(new Date(deps.now?.() ?? Date.now()));
     const line = `${day} [crítica] ${alert.titulo}${alert.texto ? ` — ${alert.texto}` : ''}`;
     const existing = deps.workstreams
       .active(deps.scope)
