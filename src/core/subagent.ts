@@ -44,6 +44,7 @@
  */
 
 import type { RunStep } from '../skills/lessons.js';
+import { sliceSafe } from '../text.js';
 
 /** Limites duros del pool. */
 export interface SubagentLimits {
@@ -297,7 +298,7 @@ function timeoutMessage(ms: number): string {
 
 function excerpt(text: string, max: number): string {
   const clean = text.replace(/\s+/g, ' ').trim();
-  return clean.length > max ? `${clean.slice(0, max - 1)}…` : clean;
+  return clean.length > max ? `${sliceSafe(clean, max - 1)}…` : clean;
 }
 
 function contextOwner(context: unknown): string | undefined {

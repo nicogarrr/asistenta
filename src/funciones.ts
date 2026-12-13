@@ -369,6 +369,10 @@ export const TOOL_ABILITIES: Readonly<
     text: 'resumo tu correo por tipos (publicidad, avisos, estafas) y guardo tus reglas de correo',
   },
   objetivo: { area: 'agenda', text: 'persigo un objetivo varios días y te aviso de los avances' },
+  compromisos: {
+    area: 'agenda',
+    text: 'sigo tus planes concretos (reservas, entregas, citas) hasta que se resuelven',
+  },
   gestion: {
     area: 'agenda',
     text: 'llevo un trámite paso a paso y te pregunto antes de ejecutarlo',
@@ -385,6 +389,10 @@ export const TOOL_ABILITIES: Readonly<
   },
   boe: { area: 'investigar', text: 'miro el BOE y te aviso si sale algo de un tema' },
   browser: { area: 'investigar', text: 'navego por webs y relleno formularios' },
+  tarea_navegador: {
+    area: 'investigar',
+    text: 'dejo tareas web reanudables con su diario y las sigo hasta cerrarlas',
+  },
   delegate: {
     area: 'investigar',
     text: 'paso tareas largas a especialistas: correo, calendario, notas, web, PC, tele y casa',

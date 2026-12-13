@@ -10,13 +10,15 @@ describe('bloques cohesivos fuera de cli.ts (fase 2)', () => {
   const cli = readFileSync(join(process.cwd(), 'src/cli.ts'), 'utf8');
 
   it('cli.ts cablea las factories y ya no contiene los bloques', () => {
-    for (const factory of [
-      'createBriefingDeps({',
-      'createThreadTools({',
-      'createComandosCorreoOjo({',
-    ]) {
+    for (const factory of ['createThreadTools({', 'createComandosCorreoOjo({']) {
       expect(cli).toContain(factory);
     }
+    // Fase 4 del troceo: briefingDeps se cablea desde subsistemas-fondo.
+    const fondo = readFileSync(
+      join(process.cwd(), 'src/daemon/subsistemas-fondo.ts'),
+      'utf8',
+    );
+    expect(fondo).toContain('createBriefingDeps({');
     for (const moved of [
       'const briefingDeps: DailyBriefingDeps = {',
       'const threadTools = (thread: Thread): AgentTool[] => {',

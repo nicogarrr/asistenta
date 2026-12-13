@@ -136,16 +136,6 @@ export const TELEGRAM_COMMAND_CATALOG: readonly TelegramCommandEntry[] = [
     group: 'diario',
   },
   {
-    command: 'buscar',
-    description: 'Buscar en conversaciones pasadas',
-    group: 'diario',
-  },
-  {
-    command: 'memoria',
-    description: 'Ver, buscar, olvidar o exportar lo que recuerdo',
-    group: 'diario',
-  },
-  {
     command: 'help',
     description: 'Ver todos los comandos',
     group: 'diario',
@@ -153,6 +143,16 @@ export const TELEGRAM_COMMAND_CATALOG: readonly TelegramCommandEntry[] = [
   {
     command: 'funciones',
     description: 'Todo lo que sé hacer, por áreas y con ejemplos',
+    group: 'diario',
+  },
+  {
+    command: 'buscar',
+    description: 'Buscar en conversaciones pasadas',
+    group: 'diario',
+  },
+  {
+    command: 'memoria',
+    description: 'Ver, buscar, olvidar o exportar lo que recuerdo',
     group: 'diario',
   },
   {

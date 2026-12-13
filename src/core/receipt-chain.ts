@@ -13,7 +13,9 @@
  * suelen viajar tokens. Las referencias al vault viajan por nombre de clave
  * (p. ej. `site:ejemplo.es:password` como NOMBRE, nunca su valor).
  */
+
 import { createHash, randomUUID } from 'node:crypto';
+import { sliceSafe } from '../text.js';
 
 /** Hash del «recibo cero»: el primero de cada cadena cuelga de aquí. */
 export const RECEIPT_GENESIS_HASH = '0'.repeat(64);
@@ -82,7 +84,7 @@ export function sanitizeReceiptSummary(summary: string): string {
     .replace(/([a-z][a-z0-9+.-]*:\/\/[^\s?#]+)[?#][^\s]*/gi, '$1')
     .replace(/\s+/g, ' ')
     .trim();
-  return cleaned.length > SUMMARY_LIMIT ? `${cleaned.slice(0, SUMMARY_LIMIT - 1)}…` : cleaned;
+  return cleaned.length > SUMMARY_LIMIT ? `${sliceSafe(cleaned, SUMMARY_LIMIT - 1)}…` : cleaned;
 }
 
 function validateData(

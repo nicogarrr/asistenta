@@ -2,10 +2,14 @@ import { rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, dirname, resolve } from 'node:path';
 
-/** Solo un directorio nuestro: hijo directo de tmpdir y con nuestro prefijo. */
+/** Solo un directorio nuestro: hijo directo de tmpdir (o de /tmp, la base
+ * corta que vitest.config.ts usa cuando tmpdir() es demasiado profundo para
+ * los sockets Unix) y con nuestro prefijo. */
 function removeOwn(dir: string | undefined, prefix: string): void {
   if (!dir) return;
-  if (dirname(resolve(dir)) !== resolve(tmpdir()) || !basename(dir).startsWith(prefix)) return;
+  const parent = dirname(resolve(dir));
+  if ((parent !== resolve(tmpdir()) && parent !== '/tmp') || !basename(dir).startsWith(prefix))
+    return;
   rmSync(dir, { recursive: true, force: true, maxRetries: 3 });
 }
 

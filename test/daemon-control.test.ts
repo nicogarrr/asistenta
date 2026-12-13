@@ -17,6 +17,7 @@ import { pathToFileURL } from 'node:url';
 import { afterEach, it as baseIt, beforeEach, expect } from 'vitest';
 import {
   type DaemonControl,
+  daemonControlEndpoint,
   openDaemonControl,
   requestDaemonControl,
 } from '../src/daemon-control.js';
@@ -41,7 +42,9 @@ function record() {
   return JSON.parse(readFileSync(join(dir, 'control', 'ready.json'), 'utf8'));
 }
 function address(id: string) {
-  return join(dir, 'control', `${id.slice(0, 24)}.sock`);
+  // La misma derivación que usa el código: con rutas de estado profundas el
+  // socket vive en el directorio corto de reserva, no en control/.
+  return daemonControlEndpoint(dir, id);
 }
 
 it('authenticates status and never returns the secret/PID as authority', async () => {

@@ -1,7 +1,11 @@
-import { lookup as dnsLookup } from 'node:dns/promises';
 import { BlockList, isIP } from 'node:net';
 import type { AgentTool } from '@earendil-works/pi-agent-core';
 import { lazySchema, Type } from '../core/lazy-schema.js';
+import { defaultHostResolver, type HostResolver } from '../host-resolver.js';
+
+export type { HostResolver } from '../host-resolver.js';
+export { setHostResolverForTests } from '../host-resolver.js';
+
 import { log, logHost } from '../log.js';
 import {
   fetchYoutubeTranscript,
@@ -291,11 +295,6 @@ export function isPublicIp(ip: string): boolean {
   return !PRIVATE_RANGES.check(ip, family === 6 ? 'ipv6' : 'ipv4');
 }
 
-export type HostResolver = (host: string) => Promise<string[]>;
-
-const defaultResolver: HostResolver = async (host) =>
-  (await dnsLookup(host, { all: true })).map((a) => a.address);
-
 /**
  * Lexical gate plus DNS: every address the name resolves to must be public. Fails
  * closed (a name that does not resolve is refused). Residual risk, stated honestly:
@@ -304,7 +303,7 @@ const defaultResolver: HostResolver = async (host) =>
  */
 export async function isFetchableResolved(
   url: string,
-  resolve: HostResolver = defaultResolver,
+  resolve: HostResolver = defaultHostResolver(),
 ): Promise<boolean> {
   if (!isFetchable(url)) return false;
   const host = new URL(url).hostname.replace(/^\[(.*)\]$/, '$1');

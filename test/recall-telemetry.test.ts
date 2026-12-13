@@ -323,7 +323,8 @@ describe('herramienta memory: telemetría y transversal al dueño', () => {
     // Desempate a más reciente: el tope corta el hecho más viejo, no uno nuevo.
     expect(text).toContain('el taller está en la calle Uría');
     expect(text).not.toContain('el taller de Gijón abre los sábados');
-    expect(text).toContain('(de otro chat)');
+    expect(text).toContain(`(origen: tu `);
+    expect(text).toContain(GROUP);
     expect(detailsOf(res).crossScope).toBe(CROSS_SCOPE_MAX);
     expect(events).toHaveLength(1);
     expect(events[0]).toMatchObject({

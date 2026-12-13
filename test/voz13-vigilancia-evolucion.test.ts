@@ -50,6 +50,8 @@ describe('vigilancia de precio y /evolucion sin comandos', () => {
     const p = new PreguntasPendientes();
     p.ask('c', 'evolucion', { answer: (t) => (evolveNowAnswer(t) ? 'ahora' : null) });
     expect(p.consume('c', 'prueba ahora')).toEqual({ name: 'evolucion', args: 'ahora' });
-    expect(cli).toContain("preguntas.ask(chatKey(inbound), 'evolucion', {");
+    expect(src('daemon/subsistemas-fondo.ts')).toContain(
+      "preguntas.ask(chatKey(inbound), 'evolucion', {",
+    );
   });
 });

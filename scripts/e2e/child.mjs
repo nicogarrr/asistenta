@@ -34,6 +34,12 @@ if (!c) {
   process.exit(2);
 }
 const started = Date.now();
+// Handshake con el padre: el timeout del caso cuenta desde que run() va a
+// empezar, no desde el spawn (arrancar Node e importar la batería puede
+// pasar de 50 ms en una máquina cargada y el caso moría sin haber empezado).
+try {
+  writeFileSync(`${args.result}.ready`, '');
+} catch {}
 let ok = true;
 let error;
 try {

@@ -12,3 +12,4 @@ import { createRequire } from 'node:module';
 const nodeHttp = createRequire(import.meta.url)('node:http') as typeof NodeHttp;
 
 export const createServer: typeof NodeHttp.createServer = nodeHttp.createServer;
+export const request: typeof NodeHttp.request = nodeHttp.request;

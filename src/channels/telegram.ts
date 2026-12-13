@@ -318,6 +318,15 @@ export class TelegramChannel implements ChannelAdapter {
    * aprueba y hace falta el botón, como siempre.
    */
   readonly #approvalByMessage = new Map<string, string>();
+  /**
+   * 👍 del dueño que llegó ANTES de registrarse la pregunta: el mensaje ya se ve
+   * en su móvil mientras el envío aún no ha vuelto a este proceso, y reaccionar
+   * en ese instante perdía la aprobación (la pregunta caducaba sin contestar).
+   * `chatId:messageId` -> instante; al registrarse una pregunta thumbOk sobre
+   * ese mensaje dentro de la ventana, el 👍 cuenta. Ids de Telegram no se
+   * reutilizan en un chat, así que no puede aprobar otra pregunta.
+   */
+  readonly #earlyThumbs = new Map<string, number>();
   #handlers: ChannelHandlers | null = null;
   #ready = false;
   /** Reconnect state: a terminal polling failure retries with backoff. */
@@ -1038,7 +1047,7 @@ export class TelegramChannel implements ChannelAdapter {
       r.chat.type === 'private' &&
       this.#canApprove(user.id) &&
       added.some(isThumbsUp) &&
-      this.#tryThumbApprove(chatId, messageId)
+      this.#tryThumbApprove(chatId, messageId, true)
     ) {
       handlers.log('info', REACTION_LOG_MSG, { emoji: '👍', messageId });
       return;
@@ -1700,9 +1709,22 @@ export class TelegramChannel implements ChannelAdapter {
    * Devuelve false si ese mensaje no es una aprobación pendiente con 👍 activo;
    * el 👍 sigue entonces su camino normal (una reacción positiva, sin turno).
    */
-  #tryThumbApprove(chatId: string, messageId: string): boolean {
+  #tryThumbApprove(chatId: string, messageId: string, fromReaction = false): boolean {
     const id = this.#approvalByMessage.get(`${chatId}:${messageId}`);
-    if (!id) return false;
+    if (!id) {
+      // Puede que la pregunta aún se esté registrando (ver #earlyThumbs): se
+      // recuerda un momento y, si se registra enseguida, aprueba entonces. Si
+      // no era una pregunta, el recuerdo caduca sin efecto.
+      const now = Date.now();
+      for (const [key, at] of this.#earlyThumbs) {
+        if (now - at > 30_000) this.#earlyThumbs.delete(key);
+      }
+      this.#earlyThumbs.set(`${chatId}:${messageId}`, now);
+      // Una reacción 👍 positiva nunca abre turno, así que se da por tratada;
+      // un «👍» escrito citando un mensaje normal sí debe llegar al asistente
+      // si al final no era una pregunta (el recuerdo caduca sin efecto).
+      return fromReaction;
+    }
     const entry = this.#approvals.get(id);
     // Resuelta, caducada o de otro chat: el índice se limpia al resolver, así que
     // llegar aquí es solo el borde de una carrera; no se aprueba nada.
@@ -1843,6 +1865,11 @@ export class TelegramChannel implements ChannelAdapter {
           // Solo si sigue abierta: un 👍 a una pregunta ya resuelta no la resucita.
           if (opts?.thumbOk === true && sentId && !settled) {
             this.#approvalByMessage.set(`${chatId}:${sentId}`, id);
+            const earlyAt = this.#earlyThumbs.get(`${chatId}:${sentId}`);
+            if (earlyAt !== undefined) {
+              this.#earlyThumbs.delete(`${chatId}:${sentId}`);
+              if (Date.now() - earlyAt <= 30_000) this.#tryThumbApprove(chatId, sentId);
+            }
           }
           // Si el envío terminó justo después de caducar, el mensaje no debe
           // quedarse con botones muertos: se pinta el aviso en cuanto existe.

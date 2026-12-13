@@ -335,10 +335,10 @@ export function createMemoryTool(
     name: 'memory',
     label: 'Memory',
     description: [
-      'Durable memory across sessions (never store credentials/keys/cards).',
-      'Actions: remember (tema/caduca), update (id), recall (query), get/forget/explicar (id; explicar = origin: when, which surface, supersession chain), list, timeline (from/to/cursor), history, enlaces ([[links]]), save_profile/profile/forget_profile, suggest_nudge, curated/save_curated ' +
+      'Durable memory (never store credentials/keys/cards).',
+      'Actions: remember (tema/caduca), update (id), recall (query), get/forget/explicar (id; explicar = origin/surface/supersession), list, timeline (from/to/cursor), history, enlaces ([[links]]), save_profile/profile/forget_profile, suggest_nudge, curated/save_curated ' +
         `(cap ${CURATED_MAX_BYTES}B, owner request/post-consolidation).`,
-      "Superseded hidden unless include_superseded=true. Owner DM recall/history reach other chats (<=3 hits, 'de otro chat').",
+      'Superseded hidden unless include_superseded=true. Owner DM recall/history reach other chats (<=3 hits, marked with origin).',
     ].join('\n'),
     parameters: MemoryParams(),
     executionMode: 'parallel',

@@ -12,6 +12,7 @@
  * compromiso.
  */
 import type { ArbitroAvisos } from '../arbitro-avisos.js';
+import { localDay } from '../datecontext.js';
 import { envSwitchOn } from '../env-flags.js';
 import type { Compromiso, CompromisoStore } from './compromisos.js';
 
@@ -23,8 +24,8 @@ export function textoAvisos(candidatos: Compromiso[], now: Date = new Date()): s
     const cuando = Number.isNaN(vence)
       ? ''
       : vence < now.getTime()
-        ? ` (venció el ${new Date(vence).toISOString().slice(0, 10)})`
-        : ` (vence el ${new Date(vence).toISOString().slice(0, 10)})`;
+        ? ` (venció el ${localDay(vence)})`
+        : ` (vence el ${localDay(vence)})`;
     return `- ${c.titulo}${cuando}`;
   });
   return ['Compromisos que piden ojo:', ...lineas].join('\n');
@@ -63,4 +64,47 @@ export async function enviarAvisosCompromisos(deps: {
   decision.reserva.confirmar();
   for (const c of candidatos) deps.store.marcarAvisado(c.id, now);
   return { enviados: candidatos.length, motivo: 'enviado' };
+}
+
+/** Destino de un aviso de compromiso (chat e hilo dueño del ámbito). */
+export interface CompromisoTarget {
+  chatKey: string;
+  chatId: string;
+  threadId?: string;
+  replyToMessageId?: string;
+}
+
+/**
+ * Temporizador de avisos de compromisos (cada 30 min): recorre los ámbitos
+ * con compromisos abiertos y envía el digest de cada uno a su chat dueño,
+ * con el árbitro global aprobando el carril. Sin PA_COMPROMISOS_AVISOS no
+ * sale nada (lo decide enviarAvisosCompromisos en cada pasada).
+ */
+export function startCompromisosTimer(deps: {
+  store: CompromisoStore;
+  arbitro: Pick<ArbitroAvisos, 'intentar'>;
+  targetOf: (scopeKey: string) => CompromisoTarget | null;
+  send: (target: CompromisoTarget, scopeKey: string, text: string) => Promise<boolean>;
+  onError?: (err: unknown) => void;
+  intervalMs?: number;
+}): ReturnType<typeof setInterval> {
+  const timer = setInterval(
+    () => {
+      void (async () => {
+        for (const scopeKey of deps.store.scopesConAbiertos()) {
+          const target = deps.targetOf(scopeKey);
+          if (!target) continue;
+          await enviarAvisosCompromisos({
+            store: deps.store,
+            scope: scopeKey,
+            arbitro: deps.arbitro,
+            send: (text) => deps.send(target, scopeKey, text),
+          }).catch((err: unknown) => deps.onError?.(err));
+        }
+      })();
+    },
+    deps.intervalMs ?? 30 * 60_000,
+  );
+  timer.unref();
+  return timer;
 }
