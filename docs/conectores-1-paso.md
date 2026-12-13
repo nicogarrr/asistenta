@@ -43,9 +43,16 @@ ninguna cuenta**: cada consentimiento sigue siendo un paso tuyo.
    unificada de metadatos (nunca cuerpos ni contenido de archivos).
 7. Comprueba sin secretos a la vista: `pa conexiones oauth` (estado de cada
    conector y siguiente paso), `pa google estado` y una lectura de prueba
-   `pa conexiones oauth gmail factura`.
+   `pa conexiones oauth gmail factura`. Cada consentimiento crea además su
+   ficha vinculada (sin duplicar el token: el permiso vive solo en la bóveda
+   Google), así que `pa conexiones diagnostico` da el semáforo real de las
+   cinco cuentas y la búsqueda unificada lee calendario/Drive por esa ficha.
+   Drive necesita los dos flags a la vez; si falta uno, el diagnóstico dice
+   cuál, sin fingir verde.
 
-Revocar: `pa google desconectar` (o
+Revocar: `pa conexiones desconectar <id>` revoca una ficha y borra su token
+local (los id salen en `pa conexiones`); para el consentimiento Google en sí,
+`pa google desconectar` (o
 [myaccount.google.com/permissions](https://myaccount.google.com/permissions))
 y quitar los flags del `.env`. Apagar el flag corta la lectura al instante
 aunque el permiso siga existiendo en Google.

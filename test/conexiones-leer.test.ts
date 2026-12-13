@@ -352,9 +352,11 @@ describe('conexiones_leer: puerta y exfiltración', () => {
       join(import.meta.dirname, '..', 'src', 'daemon', 'thread-tools.ts'),
       'utf8',
     );
-    expect(tools).toContain(
-      'createConexionesLeerTool({ registro: conexiones, broker: approvals })',
-    );
+    expect(tools).toContain('createConexionesLeerTool({');
+    expect(tools).toContain('registro: conexiones,');
+    expect(tools).toContain('broker: approvals,');
+    // Fichas vinculadas OAuth: la bóveda Google se inyecta para resolver el token.
+    expect(tools).toContain('googleVault: { get: vaultGet, set: vaultSet, delete: vaultDelete }');
     expect(cli.match(/new RegistroConexiones\(/g)).toHaveLength(2); // CLI de una vez + daemon
     // El registro nace en cli.ts y se inyecta al registro de herramientas.
     expect(cli.indexOf('const conexiones = new RegistroConexiones(')).toBeLessThan(

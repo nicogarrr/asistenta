@@ -52,9 +52,16 @@ describe('diagnóstico de conectores en un paso', () => {
     const sinFlag = diagnosticarConexiones(reg, {}).find((x) => x.conector === 'drive');
     expect(sinFlag?.semaforo).toBe('falta_flag');
     expect(sinFlag?.paso).toContain('PA_CONECTORES_OAUTH=1');
-    const conFlag = diagnosticarConexiones(reg, { PA_CONECTORES_OAUTH: '1' }).find(
+    // Drive pide los dos flags: solo OAuth sigue apagada para leer.
+    const soloOauth = diagnosticarConexiones(reg, { PA_CONECTORES_OAUTH: '1' }).find(
       (x) => x.conector === 'drive',
     );
+    expect(soloOauth?.semaforo).toBe('falta_flag');
+    expect(soloOauth?.paso).toContain('PA_CONECTORES_REALES=1');
+    const conFlag = diagnosticarConexiones(reg, {
+      PA_CONECTORES_OAUTH: '1',
+      PA_CONECTORES_REALES: '1',
+    }).find((x) => x.conector === 'drive');
     expect(conFlag).toMatchObject({ semaforo: 'conectado', paso: null });
     expect(conFlag?.estado).toContain('nico@example.test');
     // Ni el diagnóstico ni su texto llevan el token.

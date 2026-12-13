@@ -52,6 +52,12 @@ export function fichaValida(raw: unknown): Ficha | null {
     ultimoUso: fecha(r.ultimoUso),
     revocadaEn: fecha(r.revocadaEn),
     tokenSinBorrar: r.tokenSinBorrar === true,
+    // Vinculada solo vale para los conectores Google; un fichero editado a
+    // mano no puede vincular GitHub/mensajería ni inventar otro vínculo.
+    ...((r.conector === 'gmail' || r.conector === 'calendario' || r.conector === 'drive') &&
+    r.vinculada === 'google_oauth'
+      ? { vinculada: 'google_oauth' as const }
+      : {}),
   };
 }
 

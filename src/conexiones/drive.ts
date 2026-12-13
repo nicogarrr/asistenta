@@ -8,7 +8,12 @@
  * (host comprobado por `googleFetch`).
  */
 import { googleFetch } from '../google/oauth.js';
-import { ConexionDenegada, ProveedorNoAutoriza, type RegistroConexiones } from './ficha.js';
+import {
+  ConexionDenegada,
+  ProveedorNoAutoriza,
+  type RegistroConexiones,
+  type ResolverVinculada,
+} from './ficha.js';
 import { exigirConectoresReales } from './flag.js';
 
 export const DRIVE_URL = 'https://www.googleapis.com/drive/v3/files';
@@ -26,6 +31,8 @@ export interface ArchivoResumen {
 export interface DriveDeps {
   fetch?: typeof fetch;
   env?: Record<string, string | undefined>;
+  /** Ficha vinculada a Google OAuth: resuelve el access token vigente. */
+  resolverVinculada?: ResolverVinculada;
 }
 
 /** Escapa la consulta para la sintaxis `q` de Drive: ni comillas ni barras pueden salir del literal. */
@@ -73,7 +80,11 @@ export async function leerDrive(
   const buscado = consulta.replace(/\s+/g, ' ').trim().slice(0, NOMBRE_MAX);
   return registro.conToken(
     fichaId,
-    { accion: 'leer', motivo: 'Metadatos de Drive por nombre (sin contenido)' },
+    {
+      accion: 'leer',
+      motivo: 'Metadatos de Drive por nombre (sin contenido)',
+      resolverVinculada: deps.resolverVinculada,
+    },
     async (token) => {
       const url = new URL(DRIVE_URL);
       // Solo por nombre y sin papelera: buscar dentro del contenido revelaría

@@ -13,6 +13,7 @@ import {
   type TipoPropuesta,
 } from '../conexiones/reales.js';
 import { lazySchema, Type } from '../core/lazy-schema.js';
+import { GoogleAuth, GoogleNotConnectedError, type GoogleVault } from '../google/oauth.js';
 import { log } from '../log.js';
 
 /**
@@ -91,12 +92,36 @@ export interface ConexionesLeerDeps {
   /** Solo para pruebas: sustituye la fuente de mensajería (por defecto no hay). */
   fuenteMensajeria?: FuenteMensajeria;
   env?: Record<string, string | undefined>;
+  /** Bóveda Google para fichas vinculadas OAuth (calendario/Drive sin token propio). */
+  googleVault?: GoogleVault;
 }
 
 export function createConexionesLeerTool(
   deps: ConexionesLeerDeps,
 ): AgentTool<ReturnType<typeof Params>> {
-  const calDeps: CalendarioDeps = { fetch: deps.fetchFn, now: deps.now };
+  // Fichas vinculadas a Google OAuth: el access token se resuelve al leer,
+  // solo con PA_CONECTORES_OAUTH=1 exacto; sin consentimiento -> undefined
+  // (la ficha caduca y el diagnóstico pide reconsentir, sin reintentos).
+  const resolverVinculada = deps.googleVault
+    ? async (): Promise<string | undefined> => {
+        if ((deps.env ?? process.env).PA_CONECTORES_OAUTH !== '1') {
+          throw new ConexionDenegada(
+            'Los conectores OAuth están apagados (PA_CONECTORES_OAUTH no vale 1): no se lee nada.',
+          );
+        }
+        try {
+          return await new GoogleAuth({
+            vault: deps.googleVault as GoogleVault,
+            fetch: deps.fetchFn,
+            now: deps.now,
+          }).accessToken();
+        } catch (e) {
+          if (e instanceof GoogleNotConnectedError) return undefined;
+          throw e;
+        }
+      }
+    : undefined;
+  const calDeps: CalendarioDeps = { fetch: deps.fetchFn, now: deps.now, resolverVinculada };
   const ghDeps: GithubDeps = { fetch: deps.fetchFn };
 
   const lista = (): string => {
@@ -144,6 +169,7 @@ export function createConexionesLeerTool(
         buscarCorreo: deps.buscarCorreo,
         fuenteMensajeria: deps.fuenteMensajeria,
         now: deps.now,
+        resolverVinculada,
       });
       const bloques = fuentes.map((f) => {
         if (f.estado !== 'ok') return `• ${f.fuente}: ${f.estado}`;

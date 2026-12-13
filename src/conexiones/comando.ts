@@ -6,6 +6,7 @@
 
 import type { GoogleVault } from '../google/oauth.js';
 import { conectarGithub, conectarGmail } from './conectar.js';
+import { diagnosticarConexiones, textoDiagnostico } from './diagnostico.js';
 import { ConexionDenegada, type RegistroConexiones } from './ficha.js';
 import { buscarGmailOAuth, textoCorreosOAuth } from './gmail-oauth.js';
 import {
@@ -22,6 +23,8 @@ import { vistaConexiones, vistaHistorial } from './panel.js';
 export const USO_CONEXIONES =
   'Uso: pa conexiones                               ver las cuentas conectadas\n' +
   '     pa conexiones historial                     los últimos usos de tus cuentas\n' +
+  '     pa conexiones diagnostico                   semáforo y único paso siguiente por cuenta (sin red ni secretos)\n' +
+  '     pa conexiones desconectar <id> [--si]        revoca esa ficha y borra su token local\n' +
   '     pa conexiones conectar github dueño/repo…   conectar GitHub (solo lectura, solo esos repos)\n' +
   '     pa conexiones conectar gmail tu@gmail.com   conectar Gmail (solo lectura, solo bajo petición; contraseña de aplicación)\n' +
   '     pa conexiones oauth                         estado de los conectores OAuth readonly (tras PA_CONECTORES_OAUTH=1, apagado por defecto)\n' +
@@ -91,7 +94,27 @@ async function comandoOauth(args: readonly string[], d: ComandoDeps): Promise<nu
       );
       d.out(`${flujo.url}\n`);
       await flujo.done;
-      d.out(`Listo: ${descriptor(id).nombre} conectado en solo lectura.\n`);
+      // Ficha vinculada: el diagnóstico y la búsqueda unificada ven la cuenta
+      // sin duplicar el token (el refresh vive solo en la bóveda Google).
+      const previa = d.registro
+        .listar()
+        .find(
+          (f) => f.conector === id && f.vinculada === 'google_oauth' && f.estado !== 'revocada',
+        );
+      if (previa?.estado === 'pendiente' || previa?.estado === 'caducada') {
+        if (previa.estado === 'caducada') {
+          const nueva = d.registro.crear(id, 'Google (OAuth solo lectura)');
+          d.registro.confirmarVinculada(nueva.id);
+        } else {
+          d.registro.confirmarVinculada(previa.id);
+        }
+      } else if (!previa) {
+        const nueva = d.registro.crear(id, 'Google (OAuth solo lectura)');
+        d.registro.confirmarVinculada(nueva.id);
+      }
+      d.out(
+        `Listo: ${descriptor(id).nombre} conectado en solo lectura. Compruébalo con «pa conexiones diagnostico».\n`,
+      );
       return 0;
     }
     if (args[0] === 'gmail') {
@@ -116,6 +139,48 @@ export async function comandoConexiones(args: readonly string[], d: ComandoDeps)
   if (args.length === 1 && args[0] === 'historial') {
     d.out(`${vistaHistorial(d.registro).text}\n`);
     return 0;
+  }
+  if (args.length === 1 && args[0] === 'diagnostico') {
+    d.out(`${textoDiagnostico(diagnosticarConexiones(d.registro, d.env ?? process.env))}\n`);
+    return 0;
+  }
+  if (args[0] === 'desconectar') {
+    const id = (args[1] ?? '').trim();
+    const si = args.includes('--si');
+    const ficha = id ? d.registro.ver(id) : undefined;
+    if (!ficha || args.length > 3 || (args.length === 3 && !si)) {
+      d.err(
+        ficha
+          ? `${USO_CONEXIONES}\n`
+          : 'No existe esa conexión: mira los id con «pa conexiones».\n',
+      );
+      return 2;
+    }
+    const texto = `Desconectar ${ficha.conector} (${ficha.cuenta || ficha.id}): se revoca la ficha y se borra su token local. ¿Seguro?`;
+    let confirmado = false;
+    if (si) {
+      d.out(`${texto} (confirmado con --si)\n`);
+      confirmado = true;
+    } else if (d.preguntar) {
+      confirmado = await d.preguntar(texto);
+    } else {
+      d.err('No hay terminal para confirmar: repite con --si si estás de acuerdo.\n');
+    }
+    if (!confirmado) {
+      d.out('Cancelado: no se ha desconectado nada.\n');
+      return 1;
+    }
+    const r = await d.registro.revocar(id);
+    d.out(
+      `Desconectada: ficha revocada, token local ${r.tokenBorrado ? 'borrado' : 'SIN borrar (reintenta el mismo comando)'}, ` +
+        `proveedor: ${r.proveedor}.\n`,
+    );
+    if (ficha.vinculada === 'google_oauth') {
+      d.out(
+        'Era una ficha vinculada a Google OAuth: para revocar también el consentimiento en Google, «pa google desconectar».\n',
+      );
+    }
+    return r.tokenBorrado ? 0 : 1;
   }
   if (args[0] === 'oauth') {
     return comandoOauth(args.slice(1), d);

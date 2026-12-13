@@ -29,8 +29,8 @@ export interface DiagnosticoConector {
 interface FichaGuia {
   nombre: string;
   lee: string;
-  /** Flag que debe valer 1 para que este conector funcione; null si no pide. */
-  flag: string | null;
+  /** Flags que deben valer 1 para que este conector funcione (Drive pide los dos). */
+  flags: readonly string[];
   /** Comando exacto de conexión en el PC (el token se pide sin eco allí). */
   comando: string;
   /** Qué cuenta/credencial hace falta y su coste, antes de ejecutar el comando. */
@@ -41,7 +41,7 @@ const GUIA: Record<Conector, FichaGuia> = {
   github: {
     nombre: 'GitHub',
     lee: 'número, título, estado y fecha de las PR abiertas de los repos elegidos',
-    flag: null,
+    flags: [],
     comando: 'pa conexiones conectar github dueño/repo',
     necesita:
       'un token fine-grained tuyo, solo lectura y solo de los repos que elijas (0 €); se pide sin eco en el PC, nunca por chat',
@@ -49,15 +49,15 @@ const GUIA: Record<Conector, FichaGuia> = {
   gmail: {
     nombre: 'Gmail',
     lee: 'remitente, asunto y fecha (cabeceras, solo bajo petición; nunca el cuerpo)',
-    flag: null,
+    flags: [],
     comando: 'pa conexiones conectar gmail tu@gmail.com',
     necesita:
-      'una contraseña de aplicación de tu cuenta de Google (0 €); se pide sin eco en el PC, nunca por chat',
+      'una contraseña de aplicación de tu cuenta de Google (0 €); se pide sin eco en el PC, nunca por chat. Alternativa solo-lectura por API: PA_CONECTORES_OAUTH=1 y «pa conexiones oauth conectar gmail» (gmail.readonly)',
   },
   calendario: {
     nombre: 'Calendario',
     lee: 'título y horas de los próximos eventos',
-    flag: 'PA_CONECTORES_OAUTH',
+    flags: ['PA_CONECTORES_OAUTH'],
     comando: 'pa conexiones oauth conectar calendario',
     necesita:
       'tu cuenta de Google y aceptar SOLO la casilla de Calendario (scope calendar.readonly, 0 €)',
@@ -65,7 +65,7 @@ const GUIA: Record<Conector, FichaGuia> = {
   drive: {
     nombre: 'Drive',
     lee: 'nombre, tipo, fecha y tamaño de archivos (sin descargar contenido)',
-    flag: 'PA_CONECTORES_OAUTH',
+    flags: ['PA_CONECTORES_OAUTH', 'PA_CONECTORES_REALES'],
     comando: 'pa conexiones oauth conectar drive',
     necesita:
       'tu cuenta de Google y aceptar SOLO la casilla de Drive (scope drive.readonly, 0 €); la lectura además pide PA_CONECTORES_REALES=1',
@@ -73,10 +73,10 @@ const GUIA: Record<Conector, FichaGuia> = {
   mensajeria: {
     nombre: 'Mensajería',
     lee: 'canal, chat y fecha (sin texto de los mensajes)',
-    flag: 'PA_CONECTORES_REALES',
+    flags: ['PA_CONECTORES_REALES'],
     comando: 'pa conexiones oauth conectar mensajeria',
     necesita:
-      'un bot de Telegram propio creado con BotFather (0 €); WhatsApp oficial es de empresa y de pago, no se activa',
+      'nada todavía: la fuente de metadatos aún no está inyectada en el daemon, así que no crees un segundo bot de BotFather (0 €) hasta que esta guía lo pida; WhatsApp oficial es de empresa y de pago, no se activa',
   },
 };
 
@@ -87,27 +87,40 @@ function flagActivo(nombre: string, env: Record<string, string | undefined>): bo
 /**
  * Un diagnóstico por conector del catálogo, en el orden del catálogo.
  * La mejor ficha manda: conectada > pendiente > caducada > revocada.
+ * `fuenteMensajeria` solo es true si el daemon inyectó la fuente de metadatos;
+ * sin ella, mensajería nunca sale verde aunque haya ficha y flag.
  */
 export function diagnosticarConexiones(
   registro: RegistroConexiones,
   env: Record<string, string | undefined> = process.env,
+  opts: { fuenteMensajeria?: boolean } = {},
 ): DiagnosticoConector[] {
   const fichas = registro.listar();
   return CONECTORES.map((conector) => {
     const guia = GUIA[conector];
     const propias = fichas.filter((f) => f.conector === conector);
     const base = { conector, nombre: guia.nombre, lee: guia.lee };
+    const faltan = guia.flags.filter((f) => !flagActivo(f, env));
+    const pasoFlags = faltan.map((f) => `${f}=1`).join(' y ');
     const conectada = propias.find((f) => f.estado === 'conectada');
     if (conectada) {
       const donde = conectada.cuenta ? ` (${conectada.cuenta})` : '';
       const recursos =
         conectada.recursos.length > 0 ? `, solo: ${conectada.recursos.join(', ')}` : '';
-      if (guia.flag && !flagActivo(guia.flag, env)) {
+      if (faltan.length > 0) {
         return {
           ...base,
           semaforo: 'falta_flag' as const,
-          estado: `conectada${donde}, pero apagada: ${guia.flag} no vale 1 y no se lee nada.`,
-          paso: `Pon ${guia.flag}=1 en el .env del PC y reinicia Asistenta. Nada más: la cuenta ya está conectada.`,
+          estado: `conectada${donde}, pero apagada: ${faltan.join(' y ')} no vale 1 y no se lee nada.`,
+          paso: `Pon ${pasoFlags} en el .env del PC y reinicia Asistenta. Nada más: la cuenta ya está conectada.`,
+        };
+      }
+      if (conector === 'mensajeria' && !opts.fuenteMensajeria) {
+        return {
+          ...base,
+          semaforo: 'revisar' as const,
+          estado: `conectada${donde}, pero sin fuente inyectada en el daemon: no se lee nada todavía.`,
+          paso: 'Nada que hacer tú: falta cablear la fuente de metadatos; no crees un segundo bot todavía.',
         };
       }
       return {
@@ -117,32 +130,59 @@ export function diagnosticarConexiones(
         paso: null,
       };
     }
+    const sinBorrar = propias.find((f) => f.estado === 'revocada' && f.tokenSinBorrar);
+    if (sinBorrar) {
+      return {
+        ...base,
+        semaforo: 'revisar' as const,
+        estado: 'revocada, pero el borrado del token local no se confirmó: no se lee nada.',
+        paso: `Reintenta el borrado en el PC con: pa conexiones desconectar ${sinBorrar.id} --si`,
+      };
+    }
     const pendiente = propias.find((f) => f.estado === 'pendiente');
-    if (pendiente) {
-      return {
-        ...base,
-        semaforo: 'revisar' as const,
-        estado: 'hay una conexión a medias, pendiente de tu autorización: no se lee nada.',
-        paso: `Termínala en el PC con: ${guia.comando} (necesitas ${guia.necesita}).`,
-      };
-    }
     const caducada = propias.find((f) => f.estado === 'caducada');
-    if (caducada) {
-      return {
-        ...base,
-        semaforo: 'revisar' as const,
-        estado: 'la credencial caducó o el proveedor la rechazó: no se lee nada.',
-        paso: `Reconéctala en el PC con: ${guia.comando} (necesitas ${guia.necesita}).`,
-      };
-    }
-    if (guia.flag && !flagActivo(guia.flag, env)) {
+    const revocada = propias.find((f) => f.estado === 'revocada');
+    const previo = pendiente
+      ? {
+          estado: 'hay una conexión a medias, pendiente de tu autorización: no se lee nada.',
+          verbo: 'Termínala',
+        }
+      : caducada
+        ? {
+            estado: 'la credencial caducó o el proveedor la rechazó: no se lee nada.',
+            verbo: 'Reconéctala',
+          }
+        : revocada
+          ? { estado: 'revocada por ti: no se lee nada.', verbo: 'Vuelve a conectarla' }
+          : null;
+    if (faltan.length > 0) {
       return {
         ...base,
         semaforo: 'falta_flag' as const,
-        estado: `sin conectar y apagada: ${guia.flag} no vale 1.`,
+        estado: previo
+          ? `${previo.estado} Además está apagada: ${faltan.join(' y ')} no vale 1.`
+          : `sin conectar y apagada: ${faltan.join(' y ')} no vale 1.`,
         paso:
-          `Primero pon ${guia.flag}=1 en el .env del PC y reinicia; después, en el PC: ${guia.comando} ` +
-          `(necesitas ${guia.necesita}).`,
+          conector === 'mensajeria' && !opts.fuenteMensajeria
+            ? `Nada que hacer tú todavía (necesitas ${guia.necesita}); cuando la fuente se cablee, hará falta ${pasoFlags}.`
+            : `Primero pon ${pasoFlags} en el .env del PC y reinicia; después, en el PC: ${guia.comando} ` +
+              `(necesitas ${guia.necesita}).`,
+      };
+    }
+    if (previo) {
+      return {
+        ...base,
+        semaforo: 'revisar' as const,
+        estado: previo.estado,
+        paso: `${previo.verbo} en el PC con: ${guia.comando} (necesitas ${guia.necesita}).`,
+      };
+    }
+    if (conector === 'mensajeria' && !opts.fuenteMensajeria) {
+      return {
+        ...base,
+        semaforo: 'revisar' as const,
+        estado: 'sin conectar y sin fuente inyectada en el daemon: conectar hoy no leería nada.',
+        paso: `Nada que hacer tú todavía (necesitas ${guia.necesita}).`,
       };
     }
     return {
