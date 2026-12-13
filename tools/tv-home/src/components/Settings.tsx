@@ -1,4 +1,4 @@
-import {useEffect, useRef, useState, type RefObject} from 'react';
+import {useEffect, useLayoutEffect, useRef, useState, type RefObject} from 'react';
 import {APP_VERSION, type HomeConfig} from '../lib/config';
 import {resetOrder, CATS, type CatId} from '../lib/order';
 import {SCREENS} from '../lib/screens';
@@ -144,11 +144,21 @@ function LocationPane ({inputRef, query, setQuery, results, searching, failed, m
 	resultRow: number;
 	currentName: string;
 }) {
+	const selectedRow = useRef<HTMLDivElement>(null);
+	useLayoutEffect(() => {
+		const item = selectedRow.current;
+		if (!item || mode !== 'pick') return;
+		// El mando puede alcanzar opciones fuera del recorte de la lista.
+		item.focus({preventScroll: true});
+		item.scrollIntoView({block: 'nearest'});
+	}, [mode, resultRow, results]);
+
 	return (
 		<div className="flex flex-col gap-3">
-			<div className="px-1 text-base text-white/45">Ahora: <span className="text-white/80">{currentName}</span></div>
+			<div className="truncate px-1 text-xl text-white/70">Ahora: <span className="text-white/95">{currentName}</span></div>
 			<input
 				ref={inputRef}
+				aria-label="Ciudad"
 				value={query}
 				onChange={(e) => setQuery(e.target.value)}
 				placeholder="Busca una ciudad…"
@@ -160,7 +170,8 @@ function LocationPane ({inputRef, query, setQuery, results, searching, failed, m
 					border: `1px solid ${mode === 'type' ? `${ACCENT}aa` : 'rgba(255,255,255,0.14)'}`
 				}}
 			/>
-			<div className="flex max-h-[calc(var(--tv-height)*0.38)] min-h-[6rem] flex-col gap-1 overflow-y-auto pr-1">
+			<div role={results.length ? 'listbox' : undefined} aria-label={results.length ? 'Ciudades' : undefined}
+				className="flex max-h-[calc(var(--tv-height)*0.38)] min-h-[6rem] flex-col gap-1 overflow-y-auto pr-1">
 				{!!query.trim() && results.length === 0 && (
 					<div role="status" className="px-6 py-3 text-xl text-white/80">
 						{searching ? 'Buscando…' : failed ? 'No se pudo buscar. Pulsa OK para reintentar.' : 'Sin resultados'}
@@ -170,14 +181,13 @@ function LocationPane ({inputRef, query, setQuery, results, searching, failed, m
 					const focused = mode === 'pick' && i === resultRow;
 					return (
 						<div
-							key={`${g.label}-${g.latitude}-${g.longitude}`}
-							className="flex items-center rounded-2xl px-6 py-3"
-							style={{
-								background: focused ? `${ACCENT}1f` : 'transparent',
-								border: `1px solid ${focused ? `${ACCENT}66` : 'transparent'}`
-							}}
+							key={`${g.label}-${g.latitude}-${g.longitude}-${i}`}
+							ref={focused ? selectedRow : null}
+							role="option" aria-selected={focused} tabIndex={focused ? 0 : -1}
+							className="flex shrink-0 items-center rounded-2xl px-6 py-3 outline-none"
+							style={focused ? {background: '#daf1ff', color: '#0e1728'} : {color: '#e4e9f4'}}
 						>
-							<span className="text-lg font-medium text-white/90">{g.label}</span>
+							<span className="break-words text-xl font-medium">{g.label}</span>
 						</div>
 					);
 				})}
@@ -380,12 +390,15 @@ export default function Settings ({config, onChange, onClose, onOrderReset, list
 		: pane === 'apps'
 		? '↑↓ elegir · OK mostrar u ocultar · Back volver'
 		: pane === 'location'
-			? (locMode === 'type' ? 'Escribe una ciudad · ↓ resultados · Back volver' : '↑↓ elegir · OK seleccionar · Back editar')
+			? (locMode === 'type' ? '↓ Ver resultados · Atrás Volver' : '↑↓ Elegir · OK Guardar · Atrás Editar')
 			: '↑↓ elegir · ‹ › cambiar · OK abrir · Back cerrar';
 
 	return (
 		<div className="absolute inset-0 z-30 flex items-center justify-center" style={{background: 'rgba(0,0,0,0.72)'}}>
-			<div className="m3-card w-[720px] px-10 py-8" style={{animation: 'rise-in 0.35s var(--m3-ease-emphasized) both'}}>
+			<div className="m3-card px-10 py-8" style={{
+				width: pane === 'location' ? 960 : 720, backgroundColor: '#0d1220',
+				animation: 'rise-in 0.35s var(--m3-ease-emphasized) both'
+			}}>
 				<h2 className="mb-6 text-[34px] font-normal tracking-tight" style={{color: ACCENT}}>{title}</h2>
 
 				{pane === 'name' ? (
@@ -475,7 +488,7 @@ export default function Settings ({config, onChange, onClose, onOrderReset, list
 					</div>
 				)}
 
-				<p className="mt-6 text-center text-base text-white/40">{hint}</p>
+				<p className="mt-6 text-center text-lg text-white/75">{hint}</p>
 			</div>
 		</div>
 	);
