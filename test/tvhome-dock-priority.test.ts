@@ -12,6 +12,8 @@ import {
   dockIndex,
   dockInventory,
   dockWindow,
+  HOMEBREW_ID,
+  libraryApps,
   sortDockByPriority,
   type AppItem as Tile,
   visibleDock,
@@ -49,12 +51,42 @@ describe('Home con mando y cambios del catálogo', () => {
     const copia = { id: 'preview', title: 'Nuvio TV' };
     const oficial = { id: 'space.nuvio.webos' };
     const demo = { id: 'otros', title: 'Otros' };
-    expect(dockInventory([copia])).toEqual({ nuvio: false, extra: [] });
-    expect(dockInventory([null, {}, oficial, oficial, copia, demo, demo])).toEqual({
-      nuvio: true,
-      extra: [{ ...demo, color: '#8ea2ff' }],
-    });
+    expect(dockInventory([copia])).toEqual({ installed: new Map(), extra: [] });
+    const result = dockInventory([null, {}, oficial, oficial, copia, demo, demo]);
+    expect([...result.installed.keys()]).toEqual([oficial.id, demo.id]);
+    expect(result.extra).toEqual([{ ...demo, color: '#8ea2ff' }]);
     expect(() => dockInventory(null)).toThrow('Inventario');
+  });
+
+  it('Homebrew se muestra por id real, no por el nombre, sin saltarse un orden manual', () => {
+    const { installed, extra } = dockInventory([
+      { id: 'preview', title: 'Homebrew Channel' },
+      { id: HOMEBREW_ID, title: 'HBC' },
+      { id: HOMEBREW_ID },
+      { id: 'com.limelight.webos' },
+      { id: 'com.aurora.gamestream' },
+      { id: 'otra.app', title: 'Otra' },
+      { id: 'oculta', title: 'Oculta', visible: false },
+      { id: 'internal.settings', title: 'Ajustes' },
+    ]);
+    const apps = [...CATALOGO, ...extra];
+    const hidden = new Set<string>();
+    const dock = visibleDock(apps, hidden);
+    expect(dock[3]?.id).toBe(HOMEBREW_ID);
+    expect(extra.map((a) => a.id)).toEqual(['otra.app']);
+    expect(libraryApps(dock, installed, hidden).map((a) => a.title)).toEqual([
+      'Homebrew Channel',
+      'Moonlight TV',
+      'Aurora',
+      'Otra',
+    ]);
+    const manual = visibleDock(apps, hidden, true);
+    expect(dockIndex(manual, HOMEBREW_ID)).toBeGreaterThan(
+      dockIndex(manual, 'com.limelight.webos'),
+    );
+    hidden.add(HOMEBREW_ID);
+    hidden.add('com.limelight.webos');
+    expect(libraryApps(visibleDock(apps, hidden), installed, hidden)).toEqual(extra);
   });
 
   it('tras ocultar una app, OK sigue sobre Ajustes y no salta a una aplicación distinta', () => {

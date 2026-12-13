@@ -1,4 +1,4 @@
-import {AURORA_ID} from '../service/pc-game.js';
+import {AURORA_ID, MOONLIGHT_ID} from '../service/pc-game.js';
 import type {ScreenId} from './screens.js';
 
 export interface AppItem {
@@ -15,6 +15,7 @@ export interface AppItem {
 
 // Identidad del manifiesto webOS de Nuvio Media. El título no acredita instalación.
 export const NUVIO_ID = 'space.nuvio.webos';
+export const HOMEBREW_ID = 'org.webosbrew.hbchannel';
 
 // Catálogo de Nico (LG OLED C5, webOS rooteada), minimalista a propósito:
 // solo lo que usa de verdad. Ids verificados contra `listApps` de la TV
@@ -23,7 +24,7 @@ export const APPS: Record<Exclude<ScreenId, 'home'>, AppItem[]> = {
 	// Up — juego (Moonlight) y Nuvio.
 	game: [
 		// Conserva el id de la ficha para no perder la posición ni las preferencias guardadas.
-		{id: 'com.limelight.webos', title: 'Jugar en PC', color: '#7c5cf6'},
+		{id: MOONLIGHT_ID, title: 'Jugar en PC', color: '#7c5cf6'},
 		{id: NUVIO_ID, title: 'Nuvio TV', color: '#e91e63'}
 	],
 	// Down — streaming.
@@ -39,6 +40,7 @@ export const APPS: Record<Exclude<ScreenId, 'home'>, AppItem[]> = {
 	],
 	// Right — herramientas.
 	misc: [
+		{id: HOMEBREW_ID, title: 'Homebrew Channel', color: '#117465'},
 		{id: 'internal.settings', title: 'Ajustes', color: '#94a3b8', icon: 'icons/settings.png', launchType: 'internal'}
 	]
 };
@@ -49,17 +51,21 @@ export const APPS: Record<Exclude<ScreenId, 'home'>, AppItem[]> = {
  * rompe nada, pero silenciosamente no prioriza (bug 2026-11-02: ids antiguos de
  * Nuvio/Movistar que ya no eran los instalados).
  */
-export const DOCK_PRIORITY = [NUVIO_ID, 'netflix', 'com.telefonica.app.nux'];
+export const DOCK_PRIORITY = [NUVIO_ID, 'netflix', 'com.telefonica.app.nux', HOMEBREW_ID];
 
 /** Orden estable: prioritarios primero (en el orden de DOCK_PRIORITY), el resto conserva su sitio. */
-export function sortDockByPriority (items: AppItem[]): AppItem[] {
-	const rank = (a: AppItem) => { const i = DOCK_PRIORITY.indexOf(a.id); return i === -1 ? DOCK_PRIORITY.length : i; };
+export function sortDockByPriority (items: AppItem[], manual = false): AppItem[] {
+	const rank = (a: AppItem) => {
+		const i = DOCK_PRIORITY.indexOf(a.id);
+		// El nuevo acceso no desplaza las fichas de un dock ya personalizado.
+		return i === -1 || (manual && a.id === HOMEBREW_ID) ? DOCK_PRIORITY.length : i;
+	};
 	return [...items].sort((a, b) => rank(a) - rank(b));
 }
 
 /** Ajustes no se puede ocultar, ni siquiera al restaurar preferencias antiguas. */
-export function visibleDock (items: AppItem[], hidden: ReadonlySet<string>): AppItem[] {
-	return sortDockByPriority(items.filter((app) => app.launchType === 'internal' || !hidden.has(app.id)));
+export function visibleDock (items: AppItem[], hidden: ReadonlySet<string>, manual = false): AppItem[] {
+	return sortDockByPriority(items.filter((app) => app.launchType === 'internal' || !hidden.has(app.id)), manual);
 }
 
 /** La selección se guarda por id: los índices cambian al ocultar o descubrir apps. */
@@ -75,23 +81,45 @@ export function dockWindow (count: number, selected: number) {
 	return {visible, first, start: Math.max(0, first - 3), end: Math.min(count, first + visible + 3)};
 }
 
-/** Una respuesta del inventario normal de webOS. El mismo id puede tener
- * varios accesos. Nuvio y la ficha de juego conservan sus nombres locales. */
-export function dockInventory (points: unknown): {nuvio: boolean; extra: AppItem[]} {
+/** Solo accesos visibles que confirmó webOS. No usar la lista fija del dock como
+ * prueba de instalación ni tratar el nombre de un acceso como su identidad. */
+export function dockInventory (points: unknown) {
 	if (!Array.isArray(points)) throw new Error('Inventario no disponible');
-	const known = new Set(Object.values(APPS).flat().map((a) => a.id));
-	known.add(AURORA_ID);
+	const known = new Map(Object.values(APPS).flat().map((app) => [app.id, app]));
+	known.set(MOONLIGHT_ID, {id: MOONLIGHT_ID, title: 'Moonlight TV', color: '#7c5cf6'});
+	known.set(AURORA_ID, {id: AURORA_ID, title: 'Aurora', color: '#116185'});
+	const installed = new Map<string, AppItem>();
 	const extra: AppItem[] = [];
-	let nuvio = false;
 	for (const point of points) {
 		const id = point?.id;
-		if (id === NUVIO_ID) nuvio = true;
-		if (typeof id !== 'string' || !id.trim() || known.has(id)) continue;
-		if (/^(com\.palm\.|com\.webos\.service|tld\.my\.customhome$|com\.webos\.app\.home$)/.test(id)) continue;
+		if (typeof id !== 'string' || !id.trim() || installed.has(id)) continue;
+		if (point.visible === false || point.hidden === true || point.launchable === false) continue;
+		if (/^(internal\.|com\.palm\.|com\.webos\.service|tld\.my\.customhome$|com\.webos\.app\.home$)/.test(id)) continue;
+		const app = known.get(id);
+		if (app) {
+			installed.set(id, app);
+			continue;
+		}
 		const title = typeof point.title === 'string' ? point.title.trim() : '';
-		if (!title || title.toLowerCase() === 'nuvio tv') continue;
-		known.add(id);
-		extra.push({id, title, color: '#8ea2ff'});
+		if (!title || /^(nuvio tv|homebrew( channel)?)$/i.test(title)) continue;
+		const other = {id, title, color: '#8ea2ff'};
+		installed.set(id, other);
+		extra.push(other);
 	}
-	return {nuvio, extra};
+	return {installed, extra};
+}
+
+/** Mismo orden y ocultas que el dock. Aquí los dos clientes de «Jugar en PC»
+ * se pueden abrir por separado, sin contar el atajo ni Ajustes como apps. */
+export function libraryApps (dock: AppItem[], installed: ReadonlyMap<string, AppItem>, hidden: ReadonlySet<string>) {
+	const apps: AppItem[] = [];
+	for (const tile of dock) {
+		const app = installed.get(tile.id);
+		if (app) apps.push(tile.id === MOONLIGHT_ID ? {...app, icon: tile.icon} : tile);
+		if (tile.id === MOONLIGHT_ID && !hidden.has(AURORA_ID)) {
+			const aurora = installed.get(AURORA_ID);
+			if (aurora) apps.push(aurora);
+		}
+	}
+	return apps;
 }

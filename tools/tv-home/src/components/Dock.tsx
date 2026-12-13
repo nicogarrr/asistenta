@@ -1,5 +1,5 @@
 import {useState, memo} from 'react';
-import {dockWindow, NUVIO_ID, type AppItem} from '../lib/apps';
+import {dockWindow, HOMEBREW_ID, NUVIO_ID, type AppItem} from '../lib/apps';
 
 // Una sola etiqueta para el foco; la fila se mueve en el compositor.
 const TILE = 136;
@@ -9,7 +9,7 @@ const PAD = 30;   // holgura del recorte para que el tile enfocado no se corte
 
 const EASE = '140ms var(--m3-ease-emphasized)';
 
-function AppArt ({app}: {app: AppItem}) {
+export function AppArt ({app}: {app: AppItem}) {
 	const [broken, setBroken] = useState(false);
 	const show = app.icon && !broken;
 	if (show) {
@@ -21,6 +21,8 @@ function AppArt ({app}: {app: AppItem}) {
 		switch (app.id) {
 			case 'com.limelight.webos':
 				return <path d="M37 9a24 24 0 1 0 18 32A22 22 0 0 1 37 9ZM48 8l2.5 7L58 18l-7.5 2.5L48 28l-3-7.5L38 18l7-3Z" />;
+			case HOMEBREW_ID:
+				return <path d="M12 17h31v29a6 6 0 0 1-6 6H18a6 6 0 0 1-6-6Zm31 6h5a8 8 0 0 1 0 16h-5M21 25v18m12-18v18M20 6v3m14-3v3" fill="none" stroke="currentColor" strokeWidth="5" strokeLinecap="round" strokeLinejoin="round" />;
 			case NUVIO_ID:
 				return <path d="M14 50V14l36 36V14" fill="none" stroke="currentColor" strokeWidth="10" strokeLinecap="round" strokeLinejoin="round" />;
 			case 'org.webosbrew.youtube.adfree':

@@ -17,6 +17,11 @@ function loadOrders (): Partial<Record<CatId, string[]>> {
 	catch { return {}; }
 }
 
+export function hasSavedOrder (): boolean {
+	const saved = loadOrders();
+	return CATS.some((cat) => Array.isArray(saved[cat]) && saved[cat]?.length);
+}
+
 /**
  * Assemble the full per-category lists (hidden apps INCLUDED — the caller
  * filters for display). `discovered` are launch points read off the TV that
