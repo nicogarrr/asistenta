@@ -86,8 +86,14 @@ async function pedir(deps: MarcoDeps, url: string, token: string): Promise<unkno
   } catch {
     throw new Error('No llego a Gmail ahora mismo (¿sin conexión?). Prueba en un rato.');
   }
+  if (res.status === 429) {
+    throw new Error('Gmail pide esperar un poco (límite de uso). Prueba en unos minutos.');
+  }
   if (res.status === 401 || res.status === 403) {
     const body = await res.text().catch(() => '');
+    if (/rateLimitExceeded|userRateLimitExceeded|quotaExceeded|RESOURCE_EXHAUSTED/i.test(body)) {
+      throw new Error('Gmail pide esperar un poco (límite de uso). Prueba en unos minutos.');
+    }
     if (/has not been used|is disabled|accessNotConfigured|SERVICE_DISABLED/i.test(body)) {
       throw new Error(
         'Falta activar la «Gmail API» en tu proyecto de Google Cloud (console.cloud.google.com → APIs y servicios → Biblioteca). Pasos en docs/conectores-oauth.md.',
