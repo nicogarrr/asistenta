@@ -61,13 +61,25 @@ export const JOURNAL_MAX_BYTES = 1_000_000;
 /** Entradas cerradas que sobreviven a una compactación, como historial. */
 const KEEP_CLOSED = 200;
 
+function redactValue(value: unknown, depth: number): unknown {
+  if (typeof value === 'string') return value.slice(0, MAX_DETAIL);
+  if (Array.isArray(value)) {
+    return depth >= 4 ? '[tachado]' : value.slice(0, 50).map((v) => redactValue(v, depth + 1));
+  }
+  if (value && typeof value === 'object') {
+    if (depth >= 4) return '[tachado]';
+    const out: Record<string, unknown> = {};
+    for (const [key, v] of Object.entries(value as Record<string, unknown>)) {
+      out[key] = SECRET_KEY.test(key) ? '[tachado]' : redactValue(v, depth + 1);
+    }
+    return out;
+  }
+  return value;
+}
+
 function redact(payload: Record<string, unknown> | undefined): Record<string, unknown> | undefined {
   if (!payload) return undefined;
-  const out: Record<string, unknown> = {};
-  for (const [key, value] of Object.entries(payload)) {
-    out[key] = SECRET_KEY.test(key) ? '[tachado]' : value;
-  }
-  return out;
+  return redactValue(payload, 0) as Record<string, unknown>;
 }
 
 function parseLine(line: string): JournalEntry | null {
