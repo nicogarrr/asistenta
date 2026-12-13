@@ -4,7 +4,8 @@ import { routineNameAnswer } from '../src/daemon/pregunta-pendiente.js';
 
 // «/routine Pedir cita» decía «No tengo ninguna rutina llamada "Pedir"» con la rutina
 // «pedir-cita» guardada: solo valía el nombre exacto con guiones y en minúsculas.
-const cli = readFileSync('src/cli.ts', 'utf8');
+// Fase 5 del troceo: /routine vive en daemon/comandos-rutinas.ts.
+const cli = readFileSync('src/daemon/comandos-rutinas.ts', 'utf8');
 const body = cli.slice(
   cli.indexOf('const cmdRoutine = async'),
   cli.indexOf('// A macro takes clave=valor'),

@@ -58,7 +58,7 @@ describe('borrar rutinas y disparadores con la palabra de siempre', () => {
   });
 
   it('/disparador usa las mismas palabras para borrar', () => {
-    const cli = readFileSync('src/cli.ts', 'utf8');
+    const cli = readFileSync('src/daemon/comandos-rutinas.ts', 'utf8');
     const body = cli.slice(
       cli.indexOf('const cmdTrigger = async'),
       cli.indexOf('const parsed = parseTriggerAdd(args.trim());'),
