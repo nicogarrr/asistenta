@@ -29,10 +29,115 @@
  *   dependa de ella no sigue con un contexto vacío fingiendo que lo tiene.
  * - Cada hijo del plan queda en el registro del pool con dueño y etiqueta,
  *   igual que una delegación suelta: `listar`/`parte`/`enviar`/`cerrar` lo ven.
+ * - Contrato de salida verificado (2026-12-13): una subtarea puede declarar
+ *   qué debe traer su texto (secciones, menciones literales, tamaño, fuentes
+ *   con URL). Se comprueba de forma determinista antes de darla por hecha:
+ *   si falta algo, no entra en la síntesis ni alimenta a sus dependientes;
+ *   se reintenta (si quedan reintentos) diciéndole al hijo exactamente qué
+ *   falta. Sin contrato, el comportamiento es el de siempre.
+ * - Aprendizaje con puerta de eval: la traza estructurada (tool/acción/ok,
+ *   saneada, sin texto) solo sube al padre desde subtareas HECHAS —y con
+ *   contrato cumplido si lo había—. Lo que falló o no verificó no enseña:
+ *   que una herramienta respondiera a mitad de una subtarea fallida no prueba
+ *   que esa vía resolviera nada. Así `recordLessons` aprende de planes igual
+ *   que de delegaciones sueltas, sin que el texto del hijo pueda plantar
+ *   lecciones (solo viajan etiquetas cortas, ver skills/lessons.ts).
  */
 import { randomUUID } from 'node:crypto';
+import type { RunStep } from '../skills/lessons.js';
 import { type Receipt, ReceiptChain } from './receipt-chain.js';
-import type { SubagentPool } from './subagent.js';
+import { type SubagentPool, sanitizeSteps } from './subagent.js';
+
+/**
+ * Contrato de salida de una subtarea: lo que su texto debe traer para contar
+ * como hecha. Todo literal y acotado (nada de regex del modelo: un patrón
+ * arbitrario sería lento, frágil y difícil de explicar al hijo al reintentar).
+ */
+export interface OutputContract {
+  /** Encabezados que deben aparecer como línea propia (p. ej. «Fuentes»). */
+  sections?: string[];
+  /** Menciones literales que deben aparecer en el texto. */
+  mustContain?: string[];
+  /** Tamaño mínimo del texto (caracteres, sin espacios de borde). */
+  minChars?: number;
+  /** Tamaño máximo del texto: obliga a resumir en vez de volcar. */
+  maxChars?: number;
+  /** Exige al menos una fuente con URL (http/https o enlace markdown). */
+  requireSources?: boolean;
+}
+
+/** Veredicto del contrato: qué falta, en frases que el hijo puede corregir. */
+export interface ContractVerdict {
+  ok: boolean;
+  missing: string[];
+}
+
+const normalizeForContract = (text: string): string =>
+  text
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/\s+/g, ' ')
+    .trim();
+
+/** Una sección cuenta si una línea propia la encabeza (#, **, - o «Sección:»). */
+function hasSection(text: string, section: string): boolean {
+  const wanted = normalizeForContract(section);
+  return text.split(/\r?\n/).some((line) => {
+    const clean = normalizeForContract(line.replace(/^[#>*\-\s]+/, '').replace(/[*_]+$/g, ''));
+    return clean === wanted || clean.startsWith(`${wanted}:`) || clean.startsWith(`${wanted} `);
+  });
+}
+
+/**
+ * Comprueba el contrato de forma determinista. Sin contrato (o vacío) siempre
+ * cumple: el contrato es opt-in por subtarea, no una barrera nueva para todo.
+ */
+export function verifyOutputContract(
+  text: string,
+  contract: OutputContract | undefined,
+): ContractVerdict {
+  if (!contract) return { ok: true, missing: [] };
+  const missing: string[] = [];
+  const body = text.trim();
+  for (const section of contract.sections ?? []) {
+    if (!hasSection(body, section)) missing.push(`la sección «${section}»`);
+  }
+  const normalized = normalizeForContract(body);
+  for (const mention of contract.mustContain ?? []) {
+    if (!normalized.includes(normalizeForContract(mention)))
+      missing.push(`la mención «${mention}»`);
+  }
+  if (contract.minChars !== undefined && body.length < contract.minChars) {
+    missing.push(`al menos ${contract.minChars} caracteres (trae ${body.length})`);
+  }
+  if (contract.maxChars !== undefined && body.length > contract.maxChars) {
+    missing.push(`como mucho ${contract.maxChars} caracteres (trae ${body.length})`);
+  }
+  if (
+    contract.requireSources &&
+    !/https?:\/\/\S+/.test(body) &&
+    !/\[[^\]]+\]\([^)]+\)/.test(body)
+  ) {
+    missing.push('fuentes con URL');
+  }
+  return { ok: missing.length === 0, missing };
+}
+
+/** Instrucción de contrato para el prompt del hijo (lo que luego se verifica). */
+export function contractInstructions(contract: OutputContract | undefined): string {
+  if (!contract) return '';
+  const parts: string[] = [];
+  if (contract.sections?.length)
+    parts.push(`incluye estas secciones como encabezado propio: ${contract.sections.join(', ')}`);
+  if (contract.mustContain?.length)
+    parts.push(`menciona literalmente: ${contract.mustContain.join(', ')}`);
+  if (contract.minChars !== undefined) parts.push(`al menos ${contract.minChars} caracteres`);
+  if (contract.maxChars !== undefined) parts.push(`como mucho ${contract.maxChars} caracteres`);
+  if (contract.requireSources) parts.push('cita las fuentes con su URL');
+  if (!parts.length) return '';
+  return `\nContrato de salida (se verifica antes de dar la subtarea por hecha): ${parts.join('; ')}.`;
+}
 
 export interface OrchestratedTask {
   id: string;
@@ -56,6 +161,8 @@ export interface OrchestratedTask {
   role?: string;
   /** Lista blanca de herramientas sin efectos para el hijo. */
   tools?: string[];
+  /** Contrato de salida verificado antes de darla por hecha (ver OutputContract). */
+  contract?: OutputContract;
 }
 
 export interface OrchestrationBudget {
@@ -88,6 +195,8 @@ export interface OrchestrationRunResult {
    * Sin marcar, no se reintenta: reintentar a ciegas quema presupuesto.
    */
   retryable?: boolean;
+  /** Traza estructurada del intento (tool/acción/ok, sin texto), para aprender. */
+  steps?: RunStep[];
   /** Id del hijo en el registro del pool (para parte/enviar/cerrar). */
   childId?: string;
   /** Duración medida del intento. */
@@ -120,6 +229,8 @@ export interface TaskOutcome {
   childId?: string;
   /** Duración medida del último intento, si el ejecutor la da. */
   durationMs?: number;
+  /** Veredicto del contrato de salida, si la subtarea declaró uno. */
+  contract?: ContractVerdict;
 }
 
 export interface OrchestrationResult {
@@ -130,6 +241,12 @@ export interface OrchestrationResult {
   spentToolCalls: number;
   budgetToolCalls: number;
   receipts: Receipt[];
+  /**
+   * Traza saneada de las subtareas hechas (en orden del plan, con tope), para
+   * que el padre aprenda fallos→recuperaciones vía recordLessons. Las fallidas
+   * o sin contrato cumplido no aportan: no probaron que su vía funcionara.
+   */
+  steps: RunStep[];
 }
 
 export interface OrchestrationOptions {
@@ -187,6 +304,7 @@ function validatePlan(plan: readonly OrchestratedTask[]): void {
     ) {
       throw new Error(`Plan rechazado: timeout de «${task.id}» debe ser un entero positivo.`);
     }
+    if (task.contract !== undefined) validateContract(task.id, task.contract);
     const deps = task.dependsOn ?? [];
     if (new Set(deps).size !== deps.length) {
       throw new Error(`Plan rechazado: «${task.id}» repite una dependencia.`);
@@ -216,6 +334,38 @@ function validatePlan(plan: readonly OrchestratedTask[]): void {
     state.set(id, 'done');
   };
   for (const task of plan) visit(task.id, []);
+}
+
+function validateContract(id: string, contract: OutputContract): void {
+  const bad = (why: string): never => {
+    throw new Error(`Plan rechazado: contrato de «${id}» ${why}.`);
+  };
+  for (const [name, list] of [
+    ['secciones', contract.sections],
+    ['menciones', contract.mustContain],
+  ] as const) {
+    if (list === undefined) continue;
+    if (!Array.isArray(list) || list.length > 8) bad(`tiene más de 8 ${name}`);
+    for (const item of list) {
+      if (typeof item !== 'string' || !item.trim() || item.trim().length > 80)
+        bad(`trae una entrada de ${name} vacía o de más de 80 caracteres`);
+    }
+  }
+  for (const [name, value] of [
+    ['minChars', contract.minChars],
+    ['maxChars', contract.maxChars],
+  ] as const) {
+    if (value !== undefined && (!Number.isInteger(value) || value < 0 || value > 20_000))
+      bad(`tiene ${name} fuera de 0-20000`);
+  }
+  if (
+    contract.minChars !== undefined &&
+    contract.maxChars !== undefined &&
+    contract.minChars > contract.maxChars
+  )
+    bad('pide más caracteres mínimos que máximos');
+  if (contract.requireSources !== undefined && typeof contract.requireSources !== 'boolean')
+    bad('tiene requireSources no booleano');
 }
 
 const STATUS_LABEL: Record<TaskOutcomeStatus, string> = {
@@ -292,6 +442,8 @@ export async function runOrchestration(
 
   const byId = new Map(plan.map((t) => [t.id, t]));
   const outcomes = new Map<string, TaskOutcome>();
+  /** Trazas de subtareas hechas, por id; se ordenan por el plan al final. */
+  const learnedSteps = new Map<string, RunStep[]>();
   let spent = 0;
   let active = 0;
   const pending = new Set(plan.map((t) => t.id));
@@ -310,6 +462,7 @@ export async function runOrchestration(
         spent: outcome.spentToolCalls,
         spentTotal: spent,
         attempts: outcome.attempts,
+        ...(outcome.contract ? { contractOk: outcome.contract.ok } : {}),
       },
     });
   };
@@ -401,6 +554,7 @@ export async function runOrchestration(
           let spentTotal = 0;
           let previousError: string | undefined;
           let outcome: TaskOutcome | undefined;
+          const attemptSteps: RunStep[] = [];
           while (outcome === undefined) {
             attempt++;
             // Reserva por intento: se aparta ya, para que dos subtareas en
@@ -451,12 +605,22 @@ export async function runOrchestration(
             const charged = Math.min(reported, attemptAllocated + (budgetTotal - spent));
             spent += charged - attemptAllocated;
             spentTotal += charged;
+            attemptSteps.push(...sanitizeSteps(result.steps));
             const empty = !result.error?.trim() && result.text.trim() === '';
+            // Contrato: texto que no trae lo pactado no es «hecha», aunque el
+            // hijo no reporte error. El veredicto dice qué falta para que el
+            // reintento lo corrija en vez de repetir a ciegas.
+            const verdict =
+              !result.error?.trim() && !empty && task.contract
+                ? verifyOutputContract(result.text, task.contract)
+                : undefined;
             const error = result.error?.trim()
               ? result.error.trim()
               : empty
                 ? 'Terminó sin devolver ninguna respuesta; no se da por hecha.'
-                : undefined;
+                : verdict && !verdict.ok
+                  ? `Contrato de salida incumplido: falta ${verdict.missing.join(', ')}.`
+                  : undefined;
             if (error === undefined) {
               outcome = {
                 id,
@@ -468,11 +632,16 @@ export async function runOrchestration(
                 attempts: attempt,
                 ...(result.childId ? { childId: result.childId } : {}),
                 ...(result.durationMs !== undefined ? { durationMs: result.durationMs } : {}),
+                ...(verdict ? { contract: verdict } : {}),
               };
               break;
             }
             const aborted = options.signal?.aborted === true;
-            const retryable = !aborted && (result.retryable ?? empty);
+            // Incumplir el contrato sí se reintenta: el hijo recibe qué falta
+            // y puede corregirlo. (El fallo de contrato que no se reintenta es
+            // el de permisos/presupuesto, que marca retryable=false el pool.)
+            const retryable =
+              !aborted && (verdict && !verdict.ok ? true : (result.retryable ?? empty));
             if (retryable && attempt < maxAttempts) {
               chain.append({
                 taskId: orchestrationId,
@@ -501,7 +670,13 @@ export async function runOrchestration(
               attempts: attempt,
               ...(result.childId ? { childId: result.childId } : {}),
               ...(result.durationMs !== undefined ? { durationMs: result.durationMs } : {}),
+              ...(verdict ? { contract: verdict } : {}),
             };
+          }
+          // Puerta de eval del aprendizaje: solo la subtarea hecha (contrato
+          // cumplido si lo había) deja su traza para recordLessons.
+          if (outcome.status === 'done' && attemptSteps.length) {
+            learnedSteps.set(id, attemptSteps);
           }
           active--;
           record(outcome);
@@ -552,6 +727,7 @@ export async function runOrchestration(
     spentToolCalls: spent,
     budgetToolCalls: budgetTotal,
     receipts: chain.receipts,
+    steps: ordered.flatMap((o) => learnedSteps.get(o.id) ?? []).slice(0, 200),
   };
 }
 
@@ -606,6 +782,7 @@ export function poolRunner(
       attempt > 1 && previousError
         ? `\nIntento ${attempt}: el anterior falló (${previousError}). Cambia de enfoque o de fuentes; no repitas lo mismo.`
         : '',
+      contractInstructions(task.contract),
       `\nPresupuesto: máximo ${budgetToolCalls} llamadas a herramientas.`,
     ].join('');
     const result = await pool.run({
@@ -630,6 +807,7 @@ export function poolRunner(
         ? { error: result.error, retryable: isRetryableSubagentError(result.error) }
         : {}),
       ...(result.toolCalls !== undefined ? { toolCalls: result.toolCalls } : {}),
+      ...(result.steps?.length ? { steps: result.steps } : {}),
       childId: result.id,
       durationMs: result.durationMs,
     };

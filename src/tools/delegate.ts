@@ -124,6 +124,25 @@ const DelegateParams = lazySchema(() =>
                 'Reintentos si falla por algo transitorio (timeout, red, límite del proveedor); por defecto 1. Cada intento gasta del presupuesto total.',
             }),
           ),
+          contrato: Type.Optional(
+            Type.Object(
+              {
+                secciones: Type.Optional(
+                  Type.Array(Type.String({ minLength: 1, maxLength: 80 }), { maxItems: 8 }),
+                ),
+                menciones: Type.Optional(
+                  Type.Array(Type.String({ minLength: 1, maxLength: 80 }), { maxItems: 8 }),
+                ),
+                minCaracteres: Type.Optional(Type.Integer({ minimum: 0, maximum: 20000 })),
+                maxCaracteres: Type.Optional(Type.Integer({ minimum: 0, maximum: 20000 })),
+                exigeFuentes: Type.Optional(Type.Boolean()),
+              },
+              {
+                description:
+                  'Contrato de salida verificado antes de dar la subtarea por hecha: secciones como encabezado propio, menciones literales, tamaño y/o fuentes con URL. Si falta algo se reintenta diciéndole al hijo qué falta; sin contrato no se verifica nada.',
+              },
+            ),
+          ),
           timeoutSegundos: Type.Optional(
             Type.Integer({
               minimum: 10,
@@ -186,6 +205,8 @@ export interface DelegateDetails {
       attempts: number;
       spentToolCalls: number;
       childId?: string;
+      /** Contrato de salida cumplido, si la subtarea declaró uno. */
+      contractOk?: boolean;
     }>;
   };
 }
@@ -388,7 +409,7 @@ export function createDelegateTool(
       'Usalo para trabajo paralelizable o de lectura larga (buscar, resumir, comparar fuentes) que ensuciaria este hilo.',
       'No lo uses para pagos, compras, mensajes a terceros, borrados, escrituras ni decisiones irreversibles: el hijo no hereda aprobaciones previas y esas acciones seguirian necesitando permiso.',
       'Pasa en tools solo herramientas sin efectos secundarios; el hijo no recibe el transcript del padre ni sus permisos, y devuelve un resumen en texto.',
-      'Con plan (2-8 subtareas con dependsOn y budgetToolCalls total) orquestas varios subagentes en paralelo con presupuesto y síntesis única, en vez de delegar de uno en uno.',
+      'Con plan (2-8 subtareas con dependsOn y budgetToolCalls total) orquestas varios subagentes en paralelo con presupuesto y síntesis única, en vez de delegar de uno en uno. Declara contrato por subtarea (secciones, menciones, tamaño, exigeFuentes) cuando el resultado deba traer algo concreto: se verifica antes de darla por hecha y lo que falte se le dice al hijo al reintentar.',
       specialistLine(),
     ].join(' '),
     parameters: DelegateParams(),
@@ -487,6 +508,23 @@ export function createDelegateTool(
               ...(step.timeoutSegundos !== undefined
                 ? { timeoutMs: step.timeoutSegundos * 1000 }
                 : {}),
+              ...(step.contrato
+                ? {
+                    contract: {
+                      ...(step.contrato.secciones ? { sections: step.contrato.secciones } : {}),
+                      ...(step.contrato.menciones ? { mustContain: step.contrato.menciones } : {}),
+                      ...(step.contrato.minCaracteres !== undefined
+                        ? { minChars: step.contrato.minCaracteres }
+                        : {}),
+                      ...(step.contrato.maxCaracteres !== undefined
+                        ? { maxChars: step.contrato.maxCaracteres }
+                        : {}),
+                      ...(step.contrato.exigeFuentes !== undefined
+                        ? { requireSources: step.contrato.exigeFuentes }
+                        : {}),
+                    },
+                  }
+                : {}),
               ...(args.role ? { role: args.role } : {}),
               ...(args.tools ? { tools: args.tools } : {}),
             })),
@@ -523,8 +561,13 @@ export function createDelegateTool(
                   attempts: o.attempts,
                   spentToolCalls: o.spentToolCalls,
                   ...(o.childId ? { childId: o.childId } : {}),
+                  ...(o.contract ? { contractOk: o.contract.ok } : {}),
                 })),
               },
+              // Traza de las subtareas hechas (saneada, sin texto): el padre
+              // aprende fallos→recuperaciones del plan igual que de una
+              // delegación suelta (agent.ts la mete en su traza).
+              ...(result.steps.length ? { steps: result.steps } : {}),
               ...(result.status === 'failed'
                 ? { error: 'Ninguna subtarea del plan terminó bien.' }
                 : {}),
