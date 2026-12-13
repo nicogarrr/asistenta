@@ -76,10 +76,15 @@ process.chdir(join(dirname(fileURLToPath(import.meta.url)), '..'));
 // salieron a daemon/comandos-directo.ts con dependencias inyectadas
 // (mapas liveViews/statusOn compartidos), sin cambiar comportamiento.
 // Presupuesto = cifra medida tras la extracción: 7.886 / 6.213 / 354.
+// Bajada (troceo fase 9, 2026-12-13): captura del PC/página/tele,
+// /screen, /watch, /topic, /topics y /learn salieron a
+// daemon/comandos-pantalla-temas.ts con dependencias inyectadas
+// (startLiveView/stopLiveView/enqueue tardías, por getter).
+// Presupuesto = cifra medida tras la extracción: 7.528 / 5.860 / 353.
 const BUDGET = {
-  cliLines: 7_886,
-  serveLines: 6_213,
-  cliFanout: 354,
+  cliLines: 7_528,
+  serveLines: 5_860,
+  cliFanout: 353,
   sccCount: 11,
   sccMaxSize: 4,
 };
