@@ -10,7 +10,7 @@
  * Nunca lanza: aprender es un extra; la tarea manda.
  */
 import { paths } from '../paths.js';
-import { aprendizajePausadoEn } from '../privacidad/control-datos.js';
+import { aprendizajeTurnoPermitido } from '../personal/contexto.js';
 import { type RunStep, recordLessons } from '../skills/lessons.js';
 import { refineFromLessons } from '../skills/refine.js';
 import type { SkillStore } from '../skills/store.js';
@@ -27,9 +27,10 @@ export function learnFromRun(
   stateDir: string = paths.state,
 ): LearnFromRunResult {
   if (result.error) return { learned: [], refined: [] };
-  // Pausa de aprendizaje del panel de privacidad (/privacidad): si el dueño
-  // la encendió, no se guarda ninguna lección nueva hasta reanudarla.
-  if (aprendizajePausadoEn(stateDir)) return { learned: [], refined: [] };
+  // Puerta única (personal/contexto.ts): la pausa de /privacidad y la
+  // revocación de «aprendizaje» apagan también las lecciones, igual que
+  // reglas, instintos y nudges en el turno de chat.
+  if (!aprendizajeTurnoPermitido(stateDir)) return { learned: [], refined: [] };
   try {
     const learned = recordLessons(skills, result.steps ?? [], day);
     const refined = learned.length ? refineFromLessons(skills, learned, day) : [];
