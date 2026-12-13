@@ -44,13 +44,14 @@ describe('bandeja: lo lento no para Telegram', () => {
   });
 
   it('el daemon corre /bandeja ahora y /kindle aparte (sin esperar dentro de la actualización)', () => {
-    const src = readFileSync(new URL('../src/cli.ts', import.meta.url), 'utf8');
+    const src = readFileSync(new URL('../src/daemon/bandeja-daemon.ts', import.meta.url), 'utf8');
+    const cli = readFileSync(new URL('../src/cli.ts', import.meta.url), 'utf8');
     const at = src.indexOf('const cmdBandeja = async');
     expect(at).toBeGreaterThan(0);
     const body = src.slice(at, at + 1200);
     expect(body).toMatch(/if \(bandejaSlowSub\(args\)\) \{\s*void runBandejaCmd\(inbound, args\)/);
     // «/kindle N» y contestar «kindle» pasan por cmdBandeja → también aparte.
-    expect(src).toMatch(/names: \['kindle'\], run: \(inbound, args\) => cmdBandeja\(/);
+    expect(cli).toMatch(/names: \['kindle'\], run: \(inbound, args\) => cmdBandeja\(/);
   });
 
   it('«⚡ Míralo ya» se pone delante de la cola (antes esperaba detrás de todo)', async () => {

@@ -144,7 +144,7 @@ describe('bandeja: tope de transcripción por debajo del de la cosa', () => {
   });
 
   it('el daemon le pasa el corte de la bandeja a getVideoText', () => {
-    const src = readFileSync(new URL('../src/cli.ts', import.meta.url), 'utf8');
+    const src = readFileSync(new URL('../src/daemon/bandeja-daemon.ts', import.meta.url), 'utf8');
     const at = src.indexOf('const bandejaProcDeps: ProcesarDeps');
     expect(src.slice(at, at + 900)).toMatch(/opts\?\.signal \? \{ signal: opts\.signal \}/);
   });

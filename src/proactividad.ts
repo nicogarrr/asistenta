@@ -139,7 +139,10 @@ export type MotivoRechazo =
   | 'foco'
   | 'descartes'
   | 'presupuesto'
-  | 'cooldown';
+  | 'cooldown'
+  // El árbitro global de avisos (arbitro-avisos.ts) también rechaza por la
+  // entrevista consentida; sin este motivo, cli.ts no tipaba al inyectarlo.
+  | 'proactividad';
 
 export interface ReservaProactiva {
   confirmar(): void;
