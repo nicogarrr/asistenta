@@ -14,9 +14,24 @@ guarda texto alguno y ninguna pregunta pide secretos.
 
 Responder no basta: cada categoría necesita consentimiento explícito
 (`pa personal consentir <categoría> sí|no`) para que sus respuestas se
-apliquen al perfil personal. Sin consentimiento quedan inertes.
-`pa personal revocar <categoría>` revoca y **borra** las respuestas de esa
-categoría en el acto.
+apliquen. Sin consentimiento quedan inertes y ni se mencionan. Con
+consentimiento, las respuestas llegan a cada turno del dueño como nota
+`<perfil-personal>` (`src/personal/contexto.ts`, inyectada en
+`daemon/run-turn.ts` solo en su hilo y nunca con contenido externo):
+idioma, estilo, rutinas, intereses y cuánta proactividad quiere se
+aplican en la respuesta, y una orden suya en el momento manda sobre la
+entrevista. `pa personal revocar <categoría>` revoca y **borra** las
+respuestas de esa categoría en el acto; el siguiente turno ya no las ve.
+
+Revocar vale en todas las superficies: revocar aquí apaga también el
+aprendizaje solo de la categoría equivalente del perfil vivo
+(identidad↔identidad, estilo↔preferencias, rutinas, intereses), y
+`/perfil consentimiento <categoría> no` revoca y borra la parte
+equivalente de la entrevista. Conceder, en cambio, es por alcance:
+consentir que se apliquen tus respuestas no autoriza a aprender hechos
+solo, ni al revés. `pa personal borrar --confirmar` borra lo personal y
+apaga el aprendizaje solo; lo que declaraste en tu perfil sigue hasta
+que lo olvides con `/perfil olvidar`.
 
 ## Feedback tras acciones, con puerta
 
@@ -36,8 +51,9 @@ reglas y repetir el mismo feedback es idempotente.
 
 `pa personal evals` (o `npm run eval:personal` para la puerta de tests)
 genera una batería desde tu propio estado: lo consentido y lo aprendido
-debe estar en el contexto personal; lo saltado, lo no consentido y lo
-rechazado por la puerta no debe estar. La primera corrida fija una línea
+debe estar en la misma nota `<perfil-personal>` que inyecta el turno
+real; lo saltado, lo no consentido y lo rechazado por la puerta no debe
+estar. La primera corrida fija una línea
 base local (solo ids de caso y booleanos); las siguientes avisan de
 regresiones —un caso antes verde ahora rojo— y salen con código 1. El
 informe nunca lleva textos personales.
@@ -49,10 +65,14 @@ línea base. `pa personal borrar --confirmar` borra todo lo personal.
 
 ## Límites honestos
 
-- La superficie cableada es la CLI (`pa personal`); el botón «útil/no
-  útil» en Telegram/panel y la entrevista conversacional en el chat son
-  el siguiente paso sobre estas mismas piezas (`promptFeedback`,
-  `renderPregunta`, `registrarFeedback` ya son reutilizables).
+- La entrevista se responde por CLI (`pa personal`) y se aplica en el
+  chat; el botón «útil/no útil» en Telegram/panel y responder la
+  entrevista conversando en el chat son el siguiente paso sobre estas
+  mismas piezas (`promptFeedback`, `renderPregunta`, `registrarFeedback`
+  ya son reutilizables).
+- Las respuestas de proactividad y horarios orientan al modelo en el
+  turno; el árbitro de avisos sigue gobernado por la rutina declarada
+  (`/briefings rutina`), no parsea el texto libre de la entrevista.
 - La eval mide la fontanería de la personalización (que el contexto
   contiene lo que debe), no la obediencia de un modelo vivo; para eso se
   inyecta otro `responder` en `correrEvalsPersonales`.

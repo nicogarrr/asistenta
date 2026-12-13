@@ -16,6 +16,7 @@
 import {
   CATEGORIAS,
   type CategoriaConsentimiento,
+  categoriaPersonalEquivalente,
   type EstadoPersonal,
   type RespuestaEntrevista,
 } from './estado.js';
@@ -266,4 +267,25 @@ export function renderPregunta(estado: EstadoPersonal): string {
     `Pregunta ${hechas + 1}/${total} [${pregunta.categoria}]: ${pregunta.pregunta}\n` +
     `Ejemplo: ${pregunta.ejemplo}. Responde en una frase, o di «saltar» (también puedes saltar toda la entrevista).`
   );
+}
+
+/**
+ * Revocación llegada desde el perfil vivo (`/perfil consentimiento
+ * <categoría> no`): revoca la categoría personal equivalente y borra sus
+ * respuestas, igual que revocar aquí. Devuelve el estado sin tocar si la
+ * categoría del perfil no tiene equivalente personal.
+ */
+export function revocarPorCategoriaPerfil(
+  estado: EstadoPersonal,
+  categoriaPerfil: string,
+): EstadoPersonal {
+  const personal = categoriaPersonalEquivalente(categoriaPerfil);
+  if (!personal) return estado;
+  if (
+    estado.consentimientos[personal] === false &&
+    !estado.entrevista.respuestas.some((r) => r.categoria === personal)
+  ) {
+    return estado;
+  }
+  return consentir(estado, personal, false);
 }

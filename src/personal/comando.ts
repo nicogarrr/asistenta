@@ -15,6 +15,7 @@
  */
 import { join } from 'node:path';
 import { learnedRules, saveLearnedRule } from '../memory/learned-rules.js';
+import { ConsentimientosPerfil, esCategoria as esCategoriaPerfil } from '../memory/perfil-vivo.js';
 import { ownerReadScopes } from '../memory/superficies.js';
 import { MemoryStore } from '../memory.js';
 import { paths } from '../paths.js';
@@ -27,7 +28,12 @@ import {
   saltarEntrevista,
   saltarPregunta,
 } from './entrevista.js';
-import { AlmacenPersonal, CATEGORIAS, type CategoriaConsentimiento } from './estado.js';
+import {
+  AlmacenPersonal,
+  CATEGORIA_PERFIL_EQUIVALENTE,
+  CATEGORIAS,
+  type CategoriaConsentimiento,
+} from './estado.js';
 import {
   baselineDesdeInforme,
   compararConBaseline,
@@ -57,6 +63,25 @@ export interface PersonalDeps {
 
 const esCategoria = (v: string | undefined): v is CategoriaConsentimiento =>
   CATEGORIAS.includes(v as CategoriaConsentimiento);
+
+/**
+ * Revocar aquí también apaga el aprendizaje solo de la categoría
+ * equivalente del perfil vivo: un «no» vale en todas las superficies.
+ * Conceder, en cambio, es por alcance y no se propaga. Nunca lanza.
+ */
+function revocarEnPerfil(stateDir: string, categoria: CategoriaConsentimiento): void {
+  const equivalente = CATEGORIA_PERFIL_EQUIVALENTE[categoria];
+  if (!equivalente || !esCategoriaPerfil(equivalente)) return;
+  try {
+    new ConsentimientosPerfil(join(stateDir, 'profile', 'consentimientos.json')).decidir(
+      equivalente,
+      false,
+    );
+  } catch {
+    // La revocación personal ya quedó guardada; el perfil se puede
+    // apagar también con /perfil consentimiento <categoría> no.
+  }
+}
 
 const esSi = (v: string | undefined): boolean | null => {
   const n = (v ?? '')
@@ -108,10 +133,11 @@ export function personalCommand(
         return 2;
       }
       almacen.guardar(consentir(estado, args[0], si));
+      if (!si) revocarEnPerfil(stateDir, args[0]);
       print(
         si
-          ? `Consentimiento dado: «${args[0]}» se aplica. Puedes revocarlo cuando quieras.`
-          : `Sin consentimiento: «${args[0]}» no se aplica y sus respuestas se han borrado.`,
+          ? `Consentimiento dado: «${args[0]}» se aplica en tus respuestas. Puedes revocarlo cuando quieras.`
+          : `Sin consentimiento: «${args[0]}» no se aplica, sus respuestas se han borrado y tampoco aprenderé solo hechos de esa categoría.`,
       );
       return 0;
     }
@@ -121,7 +147,8 @@ export function personalCommand(
         return 2;
       }
       almacen.guardar(consentir(estado, args[0], false));
-      print(`«${args[0]}» revocado y borrado.`);
+      revocarEnPerfil(stateDir, args[0]);
+      print(`«${args[0]}» revocado y borrado; tampoco aprenderé solo hechos de esa categoría.`);
       return 0;
     }
     case 'feedback': {
@@ -200,7 +227,13 @@ export function personalCommand(
         );
         return 2;
       }
-      print(almacen.borrar() ? 'Todo lo personal, borrado.' : 'No había nada personal guardado.');
+      const borrado = almacen.borrar();
+      for (const categoria of CATEGORIAS) revocarEnPerfil(stateDir, categoria);
+      print(
+        borrado
+          ? 'Todo lo personal, borrado. El aprendizaje solo de hechos queda apagado; lo que declaraste en tu perfil sigue hasta que lo olvides con /perfil olvidar.'
+          : 'No había nada personal guardado.',
+      );
       return 0;
     }
     default:
