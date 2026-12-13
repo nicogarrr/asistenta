@@ -78,6 +78,7 @@ import { windowsDeps } from '../ocrdoc/windows.js';
 import { paths } from '../paths.js';
 import { pdfSummaryIntent } from '../pdfmd/chat-intent.js';
 import { ocrScannedForModel } from '../pdfmd/scanned.js';
+import { notaPersonalTurno } from '../personal/contexto.js';
 import type { ProactividadRunner } from '../proactividad.js';
 import type { ProjectContextStore } from '../project-context.js';
 import type { LastTurns } from '../retry-turn.js';
@@ -887,6 +888,11 @@ export function createRunTurn(deps: RunTurnDeps) {
       // efecto concreto y registro auditable (/perfil aplicaciones). Solo
       // en el hilo del dueño; nunca rompe el turno.
       let preferenciasNote = '';
+      // Entrevista de onboarding consentida: lo que la persona respondió y
+      // consintió por categoría llega al turno (personal/contexto.ts).
+      // Solo hilo del dueño, nunca contenido externo; sin consentimiento
+      // la nota es vacía y no se menciona nada.
+      let personalNote = '';
       try {
         if (esHiloDueno(thread) && !opts.external) {
           preferenciasNote = aplicarPreferencias(
@@ -894,12 +900,21 @@ export function createRunTurn(deps: RunTurnDeps) {
             RegistroAplicaciones.juntoA(ownerProfile),
             thread.name,
           ).nota;
+          personalNote = notaPersonalTurno(paths.state);
         }
       } catch (err) {
         log.warn('aplicar preferencias del perfil falló', { err: String(err) });
       }
       thread.agent.attachContext(
-        [contextNote, preferenciasNote, othersNote, learnHint, apuntesNote, instinctsNote]
+        [
+          contextNote,
+          personalNote,
+          preferenciasNote,
+          othersNote,
+          learnHint,
+          apuntesNote,
+          instinctsNote,
+        ]
           .filter((part) => Boolean(part))
           .join('\n\n'),
       );

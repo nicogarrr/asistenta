@@ -12,7 +12,10 @@ son opcionales y ajenos a este módulo.
   trabajo, hogar, intereses, salud, finanzas, creencias.
   `/perfil consentimiento` las lista; `/perfil consentimiento <categoría>
   sí|no` concede o revoca. Revocar olvida además lo aprendido solo de esa
-  categoría (lo declarado por el dueño se queda hasta que lo borre).
+  categoría (lo declarado por el dueño se queda hasta que lo borre) y
+  revoca y borra la parte equivalente de la entrevista de onboarding
+  (`pa personal`): un «no» vale en todas las superficies. Conceder es por
+  alcance y no se propaga entre perfil y entrevista.
 - **Lo declarado entra siempre.** «Recuerda que…» o `/perfil guardar …` es
   consentimiento explícito para ese hecho: procedencia `declarado`,
   confianza 100 %.

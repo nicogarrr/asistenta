@@ -32,6 +32,31 @@ export const CATEGORIAS: readonly CategoriaConsentimiento[] = [
   'aprendizaje',
 ];
 
+/**
+ * Equivalencia con las categorías del perfil vivo (memory/perfil-vivo.ts).
+ * Son dos alcances distintos —aplicar respuestas de la entrevista frente a
+ * aprender hechos solo— y conceder uno NO concede el otro. Pero revocar
+ * sí se propaga en ambos sentidos: si la persona dice «deja de usar mi
+ * identidad» en una superficie, ninguna otra puede seguir usándola.
+ * `proactividad` y `aprendizaje` no tienen equivalente en el perfil.
+ */
+export const CATEGORIA_PERFIL_EQUIVALENTE: Partial<Record<CategoriaConsentimiento, string>> = {
+  identidad: 'identidad',
+  estilo: 'preferencias',
+  rutinas: 'rutinas',
+  intereses: 'intereses',
+};
+
+/** Inversa: categoría personal equivalente a una del perfil, si la hay. */
+export function categoriaPersonalEquivalente(
+  categoriaPerfil: string,
+): CategoriaConsentimiento | null {
+  for (const [personal, perfil] of Object.entries(CATEGORIA_PERFIL_EQUIVALENTE)) {
+    if (perfil === categoriaPerfil) return personal as CategoriaConsentimiento;
+  }
+  return null;
+}
+
 export interface RespuestaEntrevista {
   preguntaId: string;
   categoria: CategoriaConsentimiento;

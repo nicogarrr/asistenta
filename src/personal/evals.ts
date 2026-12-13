@@ -15,7 +15,8 @@
  * modelo vivo se mide inyectando otro `responder`.
  */
 
-import { respuestasAplicables, resumenPersonal } from './entrevista.js';
+import { notaPersonalDesdeEstado } from './contexto.js';
+import { respuestasAplicables } from './entrevista.js';
 import type { BaselineEvals, EstadoPersonal } from './estado.js';
 
 export type DimensionEvalPersonal =
@@ -91,14 +92,16 @@ export function generarCasosPersonales(
 }
 
 /**
- * El contexto personal que vería el agente: resumen consentido + reglas
- * aprendidas. Es el `responder` por defecto de la eval (offline, sin modelo).
+ * El contexto personal que ve el agente de verdad: la misma nota que
+ * inyecta el turno del dueño (contexto.ts) + reglas aprendidas. Es el
+ * `responder` por defecto de la eval (offline, sin modelo): si el
+ * cableado del turno se rompe, esta batería lo nota.
  */
 export function contextoPersonal(
   estado: EstadoPersonal,
   reglasAprendidas: readonly string[] = [],
 ): string {
-  return [resumenPersonal(estado), ...reglasAprendidas].filter(Boolean).join('\n');
+  return [notaPersonalDesdeEstado(estado), ...reglasAprendidas].filter(Boolean).join('\n');
 }
 
 const norm = (t: string): string =>

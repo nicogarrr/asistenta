@@ -29,6 +29,8 @@
  */
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
+import { revocarPorCategoriaPerfil } from '../personal/entrevista.js';
+import { AlmacenPersonal, PERSONAL_FILE } from '../personal/estado.js';
 import { foldAccents } from '../text.js';
 import type { OwnerProfile, ProfileFact } from './profile.js';
 
@@ -434,7 +436,25 @@ export function comandoPerfilVivo(args: string, ctx: ContextoComandoPerfil): str
     if (decision === 'no') {
       ctx.consentimientos.decidir(categoria, false);
       const olvidados = ctx.perfil.olvidarCategoria(categoria, { soloAprendidos: true });
-      return `Hecho: dejo de aprender solo «${categoria}»${olvidados ? ` y he olvidado ${olvidados} hecho(s) aprendido(s) de esa categoría` : ''}. Lo que declaraste tú sigue; bórralo con /perfil olvidar si quieres.`;
+      // Un «no» vale en todas las superficies: también revoca la categoría
+      // equivalente de la entrevista de onboarding y borra sus respuestas
+      // (personal.json vive junto a profile/, en el directorio de estado).
+      let entrevista = '';
+      try {
+        const stateDir = dirname(dirname(ctx.perfil.file));
+        if (existsSync(join(stateDir, PERSONAL_FILE))) {
+          const almacen = new AlmacenPersonal(stateDir);
+          const antes = almacen.cargar();
+          const despues = revocarPorCategoriaPerfil(antes, categoria);
+          if (despues !== antes) {
+            almacen.guardar(despues);
+            entrevista = ' También he revocado y borrado esa parte de tu entrevista personal.';
+          }
+        }
+      } catch {
+        entrevista = '';
+      }
+      return `Hecho: dejo de aprender solo «${categoria}»${olvidados ? ` y he olvidado ${olvidados} hecho(s) aprendido(s) de esa categoría` : ''}.${entrevista} Lo que declaraste tú sigue; bórralo con /perfil olvidar si quieres.`;
     }
     return 'Uso: /perfil consentimiento <categoría> sí|no';
   }
