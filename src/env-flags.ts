@@ -38,6 +38,9 @@ export const ENV_SWITCHES: ReadonlyArray<{ name: string; byDefault: boolean }> =
   // Memoria selectiva por relevancia con presupuesto (memory/context.ts): núcleo
   // estable pequeño + relevantes del turno en bloque volátil. 0 = índice clásico.
   { name: 'PA_MEMORIA_SELECTIVA', byDefault: true },
+  // Diferir esquemas de herramientas en todos los modos (core/harness.ts):
+  // núcleo mínimo + precarga por patrón en full. 0 = eager total, como antes.
+  { name: 'PA_DIFERIR_HERRAMIENTAS', byDefault: true },
   // Ahorro: lee el correo (solo lectura) cada 6 h para apuntar suscripciones y cargos repetidos.
   { name: 'PA_AHORRO_ESCANEO', byDefault: false },
   // El feed personal no tiene flag: vive en proactividad (/feed, /briefings).
