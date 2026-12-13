@@ -170,9 +170,7 @@ export function lineaFeedback(feedback: FeedbackAccion, duplicado: boolean): str
  * pulsación se resuelva sin estado compartido; el título es lo que la
  * persona lee y también lo que vuelve como texto en WhatsApp.
  */
-export function botonesFeedback(
-  accionId: string,
-): Array<{ label: string; action: string }> {
+export function botonesFeedback(accionId: string): Array<{ label: string; action: string }> {
   const id = accionId.replace(/[^A-Za-z0-9_-]/g, '-').slice(0, 64) || 'accion';
   return [
     { label: '👍 Útil', action: `fb:util:${id}` },
