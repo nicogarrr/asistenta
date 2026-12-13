@@ -40,22 +40,25 @@ interface RawGeo {
 	admin1?: string; country?: string;
 }
 
-/** City search via Open-Meteo's free geocoding API (no key). Returns [] for a
- *  blank query or on error, so callers can render "no matches" simply. */
-export function searchCity (query: string): Promise<GeoResult[]> {
+/** [] significa búsqueda vacía o sin coincidencias. Un fallo de red se distingue
+ * en Ajustes para poder reintentar sin seleccionar otro resultado. */
+export function searchCity (query: string, signal?: AbortSignal): Promise<GeoResult[]> {
 	const q = query.trim();
 	if (!q) return Promise.resolve([]);
 	const url = 'https://geocoding-api.open-meteo.com/v1/search' +
 		`?name=${encodeURIComponent(q)}&count=6&language=es&format=json`;
-	return fetch(url)
+	return fetch(url, {signal})
 		.then((r) => { if (!r.ok) throw new Error(`geocode ${r.status}`); return r.json(); })
-		.then((d) => ((d.results as RawGeo[] | undefined) || []).map((g) => ({
-			name: g.name,
-			latitude: g.latitude,
-			longitude: g.longitude,
-			label: [g.name, g.admin1, g.country].filter(Boolean).join(', ')
-		})))
-		.catch(() => []);
+		.then((d) => ((d.results as RawGeo[] | undefined) || [])
+			.filter((g) => g && typeof g.name === 'string' && g.name.trim()
+				&& Number.isFinite(g.latitude) && Math.abs(g.latitude) <= 90
+				&& Number.isFinite(g.longitude) && Math.abs(g.longitude) <= 180)
+			.map((g) => ({
+				name: g.name,
+				latitude: g.latitude,
+				longitude: g.longitude,
+				label: [g.name, g.admin1, g.country].filter(Boolean).join(', ')
+			})));
 }
 
 /** Current conditions + next 5 hours + 3-day outlook, one Open-Meteo call. */

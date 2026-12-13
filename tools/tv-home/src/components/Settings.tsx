@@ -10,6 +10,7 @@ import {searchCity, type GeoResult} from '../service/weather';
 // Back closes (or leaves a sub-pane). No blur (TV GPU).
 
 const ACCENT = '#7ca8ff';
+const NO_CITIES: GeoResult[] = [];
 
 type Row =
 	| {kind: 'choice'; label: string; values: string[]; labels: string[]; get: (c: HomeConfig) => string; set: (c: HomeConfig, v: string) => HomeConfig}
@@ -132,12 +133,13 @@ function AppsPane ({lists, hidden, row}: {lists: Record<CatId, AppItem[]>; hidde
 // Location pane: focus the input → the TV's on-screen keyboard opens; typing
 // searches Open-Meteo's geocoder (debounced). ↓/OK drops focus into the results
 // list; OK there saves the city. Back steps out (results → input → settings).
-function LocationPane ({inputRef, query, setQuery, results, searching, mode, resultRow, currentName}: {
+function LocationPane ({inputRef, query, setQuery, results, searching, failed, mode, resultRow, currentName}: {
 	inputRef: RefObject<HTMLInputElement>;
 	query: string;
 	setQuery: (v: string) => void;
 	results: GeoResult[];
 	searching: boolean;
+	failed: boolean;
 	mode: 'type' | 'pick';
 	resultRow: number;
 	currentName: string;
@@ -159,9 +161,10 @@ function LocationPane ({inputRef, query, setQuery, results, searching, mode, res
 				}}
 			/>
 			<div className="flex max-h-[calc(var(--tv-height)*0.38)] min-h-[6rem] flex-col gap-1 overflow-y-auto pr-1">
-				{searching && <div className="px-6 py-3 text-lg text-white/45">Buscando…</div>}
-				{!searching && !!query.trim() && results.length === 0 && (
-					<div className="px-6 py-3 text-lg text-white/45">Sin resultados</div>
+				{!!query.trim() && results.length === 0 && (
+					<div role="status" className="px-6 py-3 text-xl text-white/80">
+						{searching ? 'Buscando…' : failed ? 'No se pudo buscar. Pulsa OK para reintentar.' : 'Sin resultados'}
+					</div>
 				)}
 				{results.map((g, i) => {
 					const focused = mode === 'pick' && i === resultRow;
@@ -201,8 +204,12 @@ export default function Settings ({config, onChange, onClose, onOrderReset, list
 
 	// location-pane state
 	const [query, setQuery] = useState('');
-	const [results, setResults] = useState<GeoResult[]>([]);
-	const [searching, setSearching] = useState(false);
+	const [lookup, setLookup] = useState<{query: string; results: GeoResult[]; failed: boolean} | null>(null);
+	const [attempt, setAttempt] = useState(0);
+	// No pintar ni aceptar con OK la respuesta de otra búsqueda durante el debounce.
+	const current = lookup?.query === query ? lookup : null;
+	const results = current?.results ?? NO_CITIES;
+	const retry = () => { setLookup(null); setAttempt((n) => n + 1); };
 	const [locMode, setLocMode] = useState<'type' | 'pick'>('type');
 	const [resultRow, setResultRow] = useState(0);
 	const inputRef = useRef<HTMLInputElement>(null);
@@ -217,29 +224,43 @@ export default function Settings ({config, onChange, onClose, onOrderReset, list
 	const flatApps = CATS.flatMap((cat) => manageable[cat]);
 	const rowCount = pane === 'main' ? ROWS.length : flatApps.length;
 
-	const openLocation = () => { setPane('location'); setLocMode('type'); setQuery(''); setResults([]); setResultRow(0); };
+	const openLocation = () => { setPane('location'); setLocMode('type'); setQuery(''); setLookup(null); setResultRow(0); };
 	const openTmdb = () => { setPane('tmdb'); setQuery(config.tmdbKey); };
 	const closeTmdb = () => { setPane('main'); setRow(TMDBKEY_ROW); setQuery(''); };
 	const openName = () => { setPane('name'); setQuery(config.userName); };
 	const closeName = () => { setPane('main'); setRow(NAME_ROW); setQuery(''); };
-	const closeLocation = () => { setPane('main'); setRow(LOCATION_ROW); setQuery(''); setResults([]); setLocMode('type'); };
+	const closeLocation = () => { setPane('main'); setRow(LOCATION_ROW); setQuery(''); setLookup(null); setLocMode('type'); };
 
 	// La fila enfocada queda siempre a la vista dentro del panel con scroll.
 	useEffect(() => {
 		if (pane === 'main') rowEls.current[row]?.scrollIntoView({block: 'nearest'});
 	}, [row, pane]);
 
-	// Debounced geocoder search while typing.
+	// Cada búsqueda pertenece a una sola edición del texto. No arrastrar
+	// respuestas al cambiar de consulta, salir del panel o reintentar.
 	useEffect(() => {
-		if (pane !== 'location') return;
-		if (!query.trim()) { setResults([]); setSearching(false); return; }
-		setSearching(true);
+		if (pane !== 'location' || !query.trim()) return;
 		let alive = true;
-		const id = window.setTimeout(() => {
-			searchCity(query).then((res) => { if (alive) { setResults(res); setSearching(false); } });
+		let deadline = 0;
+		const controller = new AbortController();
+		const id = window.setTimeout(async () => {
+			deadline = window.setTimeout(() => controller.abort(), 10_000);
+			try {
+				const matches = await searchCity(query, controller.signal);
+				if (alive) setLookup({query, results: matches, failed: false});
+			} catch {
+				if (alive) setLookup({query, results: [], failed: true});
+			} finally {
+				window.clearTimeout(deadline);
+			}
 		}, 350);
-		return () => { alive = false; window.clearTimeout(id); };
-	}, [query, pane]);
+		return () => {
+			alive = false;
+			window.clearTimeout(id);
+			window.clearTimeout(deadline);
+			controller.abort();
+		};
+	}, [query, pane, attempt]);
 
 	// Keep the input focused whenever we're in typing mode (opens the TV keyboard).
 	useEffect(() => {
@@ -284,10 +305,13 @@ export default function Settings ({config, onChange, onClose, onOrderReset, list
 					return;   // el resto: input nativo
 				}
 				if (isBack) { e.preventDefault(); e.stopPropagation(); closeLocation(); return; }
-				if ((e.key === 'Enter' || e.key === 'ArrowDown') && results.length) {
+				if (!e.isComposing && (e.key === 'Enter' || e.key === 'ArrowDown')) {
 					e.preventDefault(); e.stopPropagation();
-					inputRef.current?.blur();
-					setLocMode('pick'); setResultRow(0);
+					if (e.key === 'Enter' && current?.failed) retry();
+					if (results.length) {
+						inputRef.current?.blur();
+						setLocMode('pick'); setResultRow(0);
+					}
 				}
 				return;   // everything else: native input handling
 			}
@@ -346,7 +370,7 @@ export default function Settings ({config, onChange, onClose, onOrderReset, list
 		// capture phase so the app-wide nav handler never sees these keys
 		window.addEventListener('keydown', onKey, true);
 		return () => window.removeEventListener('keydown', onKey, true);
-	}, [pane, row, rowCount, config, onChange, onClose, onOrderReset, lists, flatApps, onToggleHide, locMode, results, resultRow]);
+	}, [pane, row, rowCount, config, onChange, onClose, onOrderReset, lists, flatApps, onToggleHide, locMode, current, results, resultRow]);
 
 	const title = pane === 'main' ? 'Ajustes' : pane === 'apps' ? 'Gestionar apps' : pane === 'tmdb' ? 'Clave de TMDB' : pane === 'name' ? 'Tu nombre' : 'Elige tu ciudad';
 	const hint = pane === 'tmdb'
@@ -398,8 +422,8 @@ export default function Settings ({config, onChange, onClose, onOrderReset, list
 					<AppsPane lists={manageable} hidden={hidden} row={row} />
 				) : pane === 'location' ? (
 					<LocationPane
-						inputRef={inputRef} query={query} setQuery={setQuery} results={results}
-						searching={searching} mode={locMode} resultRow={resultRow} currentName={config.location.name}
+						inputRef={inputRef} query={query} setQuery={(value) => { setLookup(null); setQuery(value); }} results={results}
+						searching={!current} failed={!!current?.failed} mode={locMode} resultRow={resultRow} currentName={config.location.name}
 					/>
 				) : (
 					<div className="flex max-h-[calc(var(--tv-height)*0.58)] flex-col gap-2 overflow-y-auto pr-2">
