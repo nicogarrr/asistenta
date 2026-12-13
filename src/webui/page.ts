@@ -3348,23 +3348,6 @@ ${renderMiniAppScript()}
         });
       }
 
-      // Instalar la PWA: lo lleva el script de la guía (onboarding.ts), un solo
-      // handler para cabecera y guía; aquí no se duplica.
-      if (botonInstalar) {
-        botonInstalar.addEventListener('click', function () {
-          if (!avisoInstalar) return;
-          avisoInstalar.prompt();
-          avisoInstalar.userChoice.then(function () {
-            avisoInstalar = null;
-            botonInstalar.hidden = true;
-          }).catch(function () {});
-        });
-      }
-      window.addEventListener('appinstalled', function () {
-        avisoInstalar = null;
-        if (botonInstalar) botonInstalar.hidden = true;
-      });
-
       // Las aprobaciones caducan en minutos: se consultan solas mientras el panel está a la vista.
       window.setInterval(function () {
         if (document.visibilityState === 'visible' && token) cargarAprobacionesEnSilencio();
