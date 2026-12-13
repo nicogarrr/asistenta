@@ -4,6 +4,7 @@
  */
 
 import { BackupMirrorError, backupMirrorNotice } from '../backup.js';
+import { BackupVerifyError, backupVerifyNotice } from '../backup-verify.js';
 import { friendlyError } from '../channels/formatters.js';
 import { SttError } from '../voice/stt.js';
 
@@ -70,6 +71,7 @@ export function failedReply(what: string, err: unknown): string {
 /** Aviso al dueño cuando falla la copia de seguridad diaria: motivo en castellano, sin texto técnico. */
 export function backupFailedNotice(err: unknown): string {
   if (err instanceof BackupMirrorError) return backupMirrorNotice(err);
+  if (err instanceof BackupVerifyError) return backupVerifyNotice(err);
   const base = 'No he podido hacer la copia de seguridad de hoy';
   const retry = 'Lo reintento en unos minutos.';
   const code = (err as { code?: unknown } | null)?.code;
