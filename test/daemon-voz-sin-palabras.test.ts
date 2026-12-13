@@ -45,6 +45,8 @@ function fixture() {
   const visible: string[] = [];
   const telegram = {
     account: nota.account,
+    deleteMessage: vi.fn(async (_chatId: string, _id: string) => {}),
+    editMessageText: vi.fn(async () => {}),
     action: vi.fn(async () => {}),
     downloadFile: vi.fn(async (): Promise<Buffer | null> => wav),
     send: vi.fn(async ({ text }: { text: string }) => {
@@ -155,15 +157,22 @@ describe('turnos de voz sin palabras', () => {
   });
 
   it('la marca automática de vídeo no es una pregunta y se respeta el canal de salida', async () => {
+    vi.useFakeTimers();
     const f = fixture();
+    f.deps.statusOn.clear();
     const out = { note: vi.fn(), answer: vi.fn() };
     const video = { ...f.nota, audioIsVideo: true, text: withVideoMark('') };
-    stt.mockResolvedValue({ text: '', durationSeconds: 0.1 });
-    await f.run(f.thread, video, video.text, { out });
+    const audio = Promise.withResolvers<Awaited<ReturnType<typeof transcribeVoiceNote>>>();
+    stt.mockReturnValueOnce(audio.promise);
+    const turno = f.run(f.thread, video, video.text, { out });
+    await vi.advanceTimersByTimeAsync(60_000);
+    audio.resolve({ text: '', durationSeconds: 0.1 });
+    await turno;
     expect(out.note).toHaveBeenCalledExactlyOnceWith(
       '🎬 No he oído palabras en el vídeo. ¿Me lo repites o me lo escribes?',
     );
     expect(f.telegram.action).not.toHaveBeenCalled();
+    expect(f.telegram.send).not.toHaveBeenCalled();
     expect(f.visible).toEqual([]);
     expect(f.deps.tvFastPath).not.toHaveBeenCalled();
   });
@@ -205,5 +214,58 @@ describe('turnos de voz sin palabras', () => {
       '',
     );
     expect(f.deps.autoRetries.schedule).not.toHaveBeenCalled();
+  });
+});
+
+describe('ciclo de la nota de progreso', () => {
+  it.each(['a tiempo', 'tardío', 'fallido'] as const)(
+    'acuse %s con otro hito en cola',
+    async (estado) => {
+      vi.useFakeTimers();
+      const f = fixture();
+      f.deps.statusOn.clear();
+      const acuse = Promise.withResolvers<string>();
+      const audio = Promise.withResolvers<Awaited<ReturnType<typeof transcribeVoiceNote>>>();
+      stt.mockReturnValueOnce(audio.promise);
+      f.telegram.send.mockReturnValueOnce(acuse.promise);
+      const turno = f.recibir();
+      await vi.advanceTimersByTimeAsync(10_000);
+      expect(f.telegram.send).toHaveBeenCalledOnce();
+      if (estado === 'a tiempo') acuse.resolve('progreso');
+      // Al minuto LiveNote quiere editar el acuse; si sigue enviándose, encola la edición.
+      await vi.advanceTimersByTimeAsync(50_000);
+      audio.resolve({ text: '', durationSeconds: 0.1 });
+      await turno;
+      expect(f.visible).toEqual([
+        '🎙️ No he entendido ninguna palabra. ¿Me lo repites o me lo escribes?',
+      ]);
+      if (estado === 'tardío') acuse.resolve('progreso');
+      if (estado === 'fallido') acuse.reject(new Error('sin conexión'));
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(f.telegram.send).toHaveBeenCalledOnce();
+      expect(f.telegram.editMessageText).toHaveBeenCalledTimes(estado === 'a tiempo' ? 1 : 0);
+      if (estado === 'fallido') expect(f.telegram.deleteMessage).not.toHaveBeenCalled();
+      else
+        expect(f.telegram.deleteMessage).toHaveBeenCalledExactlyOnceWith(f.nota.chatId, 'progreso');
+    },
+  );
+
+  it('un borrado lento o rechazado no ocupa la cola del hilo', async () => {
+    vi.useFakeTimers();
+    const f = fixture();
+    f.deps.statusOn.clear();
+    const borrado = Promise.withResolvers<void>();
+    f.telegram.deleteMessage.mockReturnValueOnce(borrado.promise);
+    const audio = Promise.withResolvers<Awaited<ReturnType<typeof transcribeVoiceNote>>>();
+    stt.mockReturnValueOnce(audio.promise);
+    const turno = f.recibir();
+    await vi.advanceTimersByTimeAsync(10_000);
+    audio.resolve({ text: '', durationSeconds: 0.1 });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(f.telegram.deleteMessage).toHaveBeenCalledExactlyOnceWith(f.nota.chatId, 'acuse');
+    expect(f.deps.threadOutputs.release).toHaveBeenCalledOnce();
+    borrado.reject(new Error('no se pudo borrar'));
+    await turno;
+    expect(f.telegram.deleteMessage).toHaveBeenCalledOnce();
   });
 });
