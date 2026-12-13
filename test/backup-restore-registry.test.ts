@@ -23,7 +23,7 @@ function fillState(state: string): void {
       mkdirSync(p, { recursive: true });
       writeFileSync(join(p, 'x.txt'), e.name);
     } else {
-      writeFileSync(p, e.name);
+      writeFileSync(p, e.name.endsWith('.json') ? JSON.stringify({ [e.name]: true }) : e.name);
     }
   }
 }
