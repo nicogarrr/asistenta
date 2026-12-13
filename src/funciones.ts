@@ -170,6 +170,7 @@ export const OWNER_ONLY_COMMANDS: ReadonlySet<string> = new Set([
   'briefings',
   'feed',
   'instintos',
+  'personal',
   'metas',
   'invitacion',
   'tailscale',
