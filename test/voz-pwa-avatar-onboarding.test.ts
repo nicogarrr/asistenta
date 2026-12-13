@@ -176,7 +176,9 @@ describe('PWA instalable', () => {
     expect(sw).toContain("'/voz'");
     expect(sw).toContain("'/icono-192.png'");
     expect(sw).toContain("indexOf('/api/')");
-    expect(sw).toContain('asistenta-webui-v3');
+    expect(sw).toContain('asistenta-webui-v4');
+    // Rotación de suscripción push: se recrea en el SW, no muere en silencio.
+    expect(sw).toContain("addEventListener('pushsubscriptionchange'");
   });
 
   it('los iconos son PNG válidos del tamaño pedido', () => {

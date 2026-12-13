@@ -356,16 +356,41 @@ export function renderOnboardingScript(): string {
     notaPush.textContent = texto || '';
   }
   if (botonPush && 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window) {
+    function pintarPushActivo() {
+      botonPush.textContent = 'Avisos activados en este dispositivo ✓';
+      botonPush.disabled = true;
+      if (botonPushPrueba) botonPushPrueba.hidden = false;
+    }
+    function registrarPush(sub) {
+      return apiPush('/api/push/suscribir', {
+        suscripcion: sub.toJSON(),
+        etiqueta: navigator.platform || 'móvil'
+      }).then(function (r) {
+        if (r && r.ok) pintarPushActivo();
+        return r;
+      });
+    }
     apiPush('/api/push/clave').then(function (datos) {
       if (!datos.activo || !datos.clavePublica) return;
       botonPush.hidden = false;
       return navigator.serviceWorker.ready.then(function (registro) {
         return registro.pushManager.getSubscription().then(function (sub) {
           if (sub) {
-            botonPush.textContent = 'Avisos activados en este dispositivo ✓';
-            botonPush.disabled = true;
-            if (botonPushPrueba) botonPushPrueba.hidden = false;
+            // Auto-reparación silenciosa: re-registrar la suscripción actual
+            // en el PC (idempotente por endpoint) cubre claves rotadas por el
+            // navegador y un estado push perdido en el PC, sin pedir nada.
+            return registrarPush(sub).catch(function () { pintarPushActivo(); });
           }
+          // Sin suscripción pero con permiso ya concedido (rotación que la
+          // borró, datos del sitio limpiados): recrearla sin preguntar otra
+          // vez. Sin permiso concedido no se toca nada: eso es del botón.
+          if (Notification.permission === 'granted') {
+            return registro.pushManager.subscribe({
+              userVisibleOnly: true,
+              applicationServerKey: claveABytes(datos.clavePublica)
+            }).then(registrarPush).catch(function () {});
+          }
+          return undefined;
         });
       });
     }).catch(function () {});

@@ -168,7 +168,9 @@ export function renderPage(cfg: AvatarConfig = avatarConfig()): string {
       body { padding-bottom: calc(76px + env(safe-area-inset-bottom, 0px)); }
       .nav-movil {
         display: grid;
-        grid-template-columns: repeat(3, 1fr);
+        /* Cuatro secciones (Chat, Voz, Objetivos, Aprobar): con 3 columnas
+           la cuarta caía a una segunda fila y tapaba contenido. */
+        grid-template-columns: repeat(4, 1fr);
         position: fixed;
         left: 0; right: 0; bottom: 0;
         z-index: 30;
@@ -181,6 +183,11 @@ export function renderPage(cfg: AvatarConfig = avatarConfig()): string {
         text-align: center;
         color: var(--texto);
         text-decoration: none;
+        /* Objetivo táctil ≥ 48 px (WCAG 2.5.8 / guías móviles). */
+        min-height: 48px;
+        display: flex;
+        align-items: center;
+        justify-content: center;
         padding: 10px 4px;
         border-radius: 10px;
         background: #1b2735;
@@ -638,7 +645,7 @@ export function renderPage(cfg: AvatarConfig = avatarConfig()): string {
               <button id="enviar-chat" type="submit">Enviar</button>
             </div>
           </form>
-          <p id="conexion-chat" class="aviso-conexion" role="status" hidden>Sin conexión con el asistente: tu mensaje no se ha enviado. Pulsa Reintentar cuando vuelva.</p>
+          <p id="conexion-chat" class="aviso-conexion" role="status" hidden>Sin conexión con el asistente: tu mensaje no se ha enviado. Se reenviará solo cuando vuelva la conexión (o pulsa Reintentar).</p>
           <div id="panel-chat" class="chat-respuesta" role="log" aria-live="polite" aria-label="Conversación"></div>
         </div>
       </article>
@@ -1578,6 +1585,22 @@ ${renderMiniAppScript()}
       // Conversación de esta pestaña: el panel no guarda historial en el servidor.
       var MAX_TURNOS_CHAT = 20;
 
+      // Mensaje que no llegó por falta de conexión: al volver la red se
+      // reenvía solo una vez (antes había que pulsar «Reintentar» a mano,
+      // fácil de olvidar en el móvil). Un mensaje nuevo lo sustituye; si el
+      // reenvío también falla sin conexión, queda guardado para el próximo
+      // «online». Solo vive en esta pestaña: nada se persiste.
+      var mensajeSinConexion = null;
+      function guardarSinConexion(texto) { mensajeSinConexion = texto; }
+      function olvidarSinConexion() { mensajeSinConexion = null; }
+      window.addEventListener('online', function () {
+        if (!mensajeSinConexion || chatOcupado) return;
+        var texto = mensajeSinConexion;
+        mensajeSinConexion = null;
+        anunciar('Conexión recuperada: reenvío tu mensaje.');
+        enviarChat(null, texto);
+      });
+
       function anadirTurno(clase, quien, texto) {
         var panel = document.getElementById('panel-chat');
         var turno = nodo('div', 'turno ' + clase);
@@ -1631,12 +1654,17 @@ ${renderMiniAppScript()}
           espera.className = 'turno asistente';
           cuerpo.textContent = respuesta.trim() ? respuesta : '(Sin respuesta de texto.)';
           if (typeof pintarArchivos === 'function') pintarArchivos(espera, datos);
+          if (typeof olvidarSinConexion === 'function') olvidarSinConexion();
           avisoConexion(false);
           if (datos && datos.outage && typeof programarReintento === 'function') {
             programarReintento(espera, 0);
           }
         } catch (error) {
-          if (error && error.sinConexion) avisoConexion(true, true);
+          if (error && error.sinConexion) {
+            avisoConexion(true, true);
+            // Queda para reenviarse solo al volver la conexión («online»).
+            if (typeof guardarSinConexion === 'function') guardarSinConexion(texto);
+          }
           espera.className = 'turno asistente fallo';
           cuerpo.className = 'texto error';
           cuerpo.textContent =

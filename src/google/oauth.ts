@@ -58,10 +58,17 @@ export function tienePermiso(granted: readonly string[], p: GooglePermiso): bool
 }
 
 /** Frase para cuando falta un permiso: el siguiente paso, sin jerga. */
-export function faltaPermiso(p: GooglePermiso): string {
+export function faltaPermiso(p: GooglePermiso, marco = false): string {
   if (p === 'gmail') {
     // Consentimiento incremental del marco de conectores: solo la casilla de Gmail.
     return 'Para leer tu Gmail (solo lectura, por API) necesito tu permiso de Google (una vez). En el PC, con PA_CONECTORES_OAUTH=1: pa conexiones oauth conectar gmail, y acepta solo la casilla de Gmail. Pasos en docs/conectores-oauth.md.';
+  }
+  if (marco && (p === 'calendar' || p === 'drive')) {
+    // Por el marco de conectores el consentimiento es incremental: solo la
+    // casilla readonly de ese conector, no «todas las casillas» de /google.
+    const id = p === 'calendar' ? 'calendario' : 'drive';
+    const nombre = p === 'calendar' ? 'Google Calendar' : 'Google Drive';
+    return `Para ${PERMISO_TEXTO[p]} (solo lectura, por el marco de conectores) necesito tu permiso de Google (una vez). En el PC, con PA_CONECTORES_OAUTH=1: pa conexiones oauth conectar ${id}, y acepta solo la casilla de ${nombre}. Pasos en docs/conectores-oauth.md.`;
   }
   return `Para ${PERMISO_TEXTO[p]} necesito que vuelvas a darle permiso a Google (una vez). Escribe /google conectar estando en el PC y acepta todas las casillas.`;
 }

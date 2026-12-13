@@ -267,24 +267,44 @@ export async function textoEstadoConectores(deps: MarcoDeps): Promise<string> {
 }
 
 /**
+ * Consentimiento del conector comprobado antes de delegar: sin conectar o sin
+ * su scope, el paso exacto es el incremental del marco («pa conexiones oauth
+ * conectar calendario|drive», solo esa casilla), no el «todas las casillas»
+ * del camino /google. No toca la red: solo mira la bóveda.
+ */
+async function exigirConsentimiento(deps: MarcoDeps, id: 'calendario' | 'drive'): Promise<void> {
+  const permiso = PERMISO_DE[id];
+  const auth = new GoogleAuth(deps);
+  if (!(await auth.connected())) {
+    throw new Error(
+      `Google no está conectado para ${descriptor(id).nombre}. En el PC, con ${FLAG_CONECTORES}=1: pa conexiones oauth conectar ${id}, y acepta solo su casilla. Pasos en docs/conectores-oauth.md.`,
+    );
+  }
+  if (!tienePermiso(await auth.scopes(), permiso)) throw new Error(faltaPermiso(permiso, true));
+}
+
+/**
  * Lecturas Calendar/Drive por el marco: flag + scope readonly comprobados antes de
  * delegar en los clientes ya vivos de src/google/workspace.ts (que vuelven a
- * comprobar permiso y host). Con el flag apagado no se toca la red.
+ * comprobar permiso y host). Con el flag apagado no se toca red ni bóveda.
  */
 export async function leerCalendarioOAuth(deps: MarcoDeps, texto?: string): Promise<string> {
   exigirEncendidos(deps.env);
   exigirSoloLectura({ metodo: 'GET', scopes: scopesConsentimiento('calendario') });
+  await exigirConsentimiento(deps, 'calendario');
   return buscarEventos(deps, { texto });
 }
 
 export async function buscarDriveOAuth(deps: MarcoDeps, texto: string): Promise<string> {
   exigirEncendidos(deps.env);
   exigirSoloLectura({ metodo: 'GET', scopes: scopesConsentimiento('drive') });
+  await exigirConsentimiento(deps, 'drive');
   return buscarDrive(deps, texto);
 }
 
 export async function leerDriveOAuth(deps: MarcoDeps, id: string): Promise<string> {
   exigirEncendidos(deps.env);
   exigirSoloLectura({ metodo: 'GET', scopes: scopesConsentimiento('drive') });
+  await exigirConsentimiento(deps, 'drive');
   return leerDrive(deps, id);
 }
