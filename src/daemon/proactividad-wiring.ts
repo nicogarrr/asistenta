@@ -7,6 +7,12 @@
  */
 import type { Inbound } from '../channels/types.js';
 import {
+  aplicarRutinaCommand,
+  PERSONA_DEFECTO,
+  parseRutinaCommand,
+  revisionPersonal,
+} from '../personal/rutina.js';
+import {
   type ArbitroProactividad,
   applyBriefingsCommand,
   buildFeed,
@@ -118,6 +124,54 @@ export function createProactividadWiring(deps: ProactividadWiringDeps): {
       });
       return;
     }
+    // Rutina personal y revisión: «/briefings rutina …», «/briefings revision».
+    const [primera, ...restoArgs] = args.trim().split(/\s+/);
+    if (primera === 'rutina' || primera === 'revisión' || primera === 'revision') {
+      const personal = deps.arbitro.personal;
+      if (!personal) {
+        await deps.say(inbound, 'La rutina personal no está cableada en este arranque.', {
+          quote: true,
+        });
+        return;
+      }
+      if (primera === 'rutina') {
+        await deps.say(
+          inbound,
+          aplicarRutinaCommand(personal, PERSONA_DEFECTO, parseRutinaCommand(restoArgs.join(' '))),
+          { quote: true },
+        );
+        return;
+      }
+      const safe = async <T>(
+        read: () => T | Promise<T | undefined> | undefined,
+        fb: T,
+      ): Promise<T> => {
+        try {
+          return (await read()) ?? fb;
+        } catch {
+          return fb;
+        }
+      };
+      const goals = await safe(() => deps.feed.goals?.(), []);
+      const followups = await safe(() => deps.feed.followups?.(), []);
+      const revision = revisionPersonal({
+        objetivos: goals.map((g) => ({
+          titulo: g.title,
+          estado: g.status,
+          actualizadoAt: null,
+          siguientePaso: g.next ?? null,
+        })),
+        compromisos: followups.map((f) => ({
+          titulo: f.subject,
+          venceAt: f.due ?? null,
+          actualizadoAt: null,
+        })),
+        rutina: personal,
+        persona: PERSONA_DEFECTO,
+      });
+      await deps.say(inbound, revision.texto, { quote: true });
+      return;
+    }
     const applied = applyBriefingsCommand(args, store.config());
     if ('error' in applied) {
       await deps.say(inbound, applied.error, { quote: true });
@@ -165,18 +219,26 @@ export function createProactividadWiring(deps: ProactividadWiringDeps): {
     if (command.kind === 'haz' || command.kind === 'descarta') {
       const idea = store.idea(command.id);
       if (!idea || idea.status !== 'pending') {
-        await deps.say(inbound, 'Esa idea ya no está en tu feed. Pide /feed para ver las de ahora.', {
-          quote: true,
-        });
+        await deps.say(
+          inbound,
+          'Esa idea ya no está en tu feed. Pide /feed para ver las de ahora.',
+          {
+            quote: true,
+          },
+        );
         return;
       }
       if (command.kind === 'descarta') {
         store.setIdeaStatus(idea.id, 'dismissed');
+        // Descartar enseña al anti-spam personal: estrecha presupuesto y,
+        // repetido, pausa el carril feed para esta persona.
+        deps.arbitro.personal?.registrarDescarte(PERSONA_DEFECTO, 'feed');
         await deps.say(inbound, `Descartada: «${idea.title}».`, { quote: true });
         return;
       }
       const task = deps.addTask(inbound, idea.title);
       store.setIdeaStatus(idea.id, 'done');
+      deps.arbitro.personal?.registrarAceptado(PERSONA_DEFECTO, 'feed');
       await deps.say(inbound, `Apuntada como tarea de hoy (#${task.id}): «${idea.title}».`, {
         quote: true,
       });

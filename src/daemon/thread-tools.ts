@@ -825,6 +825,7 @@ export function createThreadTools(deps: ThreadToolsDeps): (thread: Thread) => Ag
       // base que las metas; avisos fuera solo tras PA_COMPROMISOS_AVISOS y árbitro.
       createCompromisosTool({
         db: goalsDb,
+        rutinaDb: memoryDb,
         scopeOf: scope,
         programados: (scopeKey) => [
           ...store

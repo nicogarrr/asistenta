@@ -40,6 +40,7 @@ import type { DatabaseSync } from 'node:sqlite';
 import { commandButton } from './channels/telegram-shared.js';
 import { wallClock, zonedTime } from './datecontext.js';
 import { inQuietHours, type QuietHours } from './ojo.js';
+import type { RutinaPersonal } from './personal/rutina.js';
 import { foldAccents, sliceSafe } from './text.js';
 
 export type BriefingSlot = 'manana' | 'tarde' | 'noche';
@@ -132,7 +133,13 @@ export function sanitizeConfig(raw: unknown): ProactividadConfig {
 // ---------------------------------------------------------------------------
 
 export type PrioridadProactiva = 'critica' | 'alta' | 'normal' | 'baja';
-export type MotivoRechazo = 'duplicado' | 'silencio' | 'presupuesto' | 'cooldown';
+export type MotivoRechazo =
+  | 'duplicado'
+  | 'silencio'
+  | 'foco'
+  | 'descartes'
+  | 'presupuesto'
+  | 'cooldown';
 
 export interface ReservaProactiva {
   confirmar(): void;
@@ -151,6 +158,8 @@ export interface IntentoProactivo {
 /** Lo que el runner necesita del árbitro; el global de avisos cumple esto. */
 export interface ArbitroProactividad {
   intentar(intento: IntentoProactivo): DecisionProactiva;
+  /** Rutina/anti-spam personal del árbitro global, si lo hay (comandos). */
+  personal?: RutinaPersonal;
 }
 
 const DAY_MS = 24 * 3_600_000;
@@ -777,9 +786,7 @@ export interface ProactividadDeps {
   ) => Promise<boolean>;
   arbitro: ArbitroProactividad;
   /** Compone el briefing de una franja (tarde/noche) con las fuentes del daemon. */
-  composeBriefing: (
-    slot: BriefingSlot,
-  ) => Promise<{
+  composeBriefing: (slot: BriefingSlot) => Promise<{
     text: string;
     empty: boolean;
     buttons?: Array<{ label: string; action: string }>;

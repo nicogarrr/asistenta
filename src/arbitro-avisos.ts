@@ -19,6 +19,10 @@
  *   vez aunque cada uno respete su propio ritmo.
  * - SILENCIO: en horas de silencio lo no crítico espera (no se pierde: el
  *   carril reintenta, igual que ya hacía con su propio silencio).
+ * - PERSONA: presupuesto, cooldown, dedup, rutina (sueño/trabajo/foco
+ *   declarado o sueño aprendido) y pausa por descartes son de cada persona
+ *   destinataria (`personal/rutina.ts`); sin franjas ni descartes se comporta
+ *   como antes.
  * - DEDUP entre carriles: la misma clave no sale dos veces en 7 días, la
  *   mande quien la mande. La clave se guarda hasheada; nunca se guarda el
  *   texto del aviso.
@@ -35,9 +39,16 @@ import { createHash } from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
 import type { Pace } from './notice-pace.js';
 import { inQuietHours, type QuietHours } from './ojo.js';
+import { PERSONA_DEFECTO, RutinaPersonal } from './personal/rutina.js';
 
 export type PrioridadAviso = 'critica' | 'alta' | 'normal' | 'baja';
-export type MotivoRechazoAviso = 'duplicado' | 'silencio' | 'presupuesto' | 'cooldown';
+export type MotivoRechazoAviso =
+  | 'duplicado'
+  | 'silencio'
+  | 'foco'
+  | 'descartes'
+  | 'presupuesto'
+  | 'cooldown';
 
 export interface ReservaAviso {
   /** La entrega salió (o es ambigua y no se va a reintentar): el aviso cuenta. */
@@ -54,6 +65,8 @@ export interface IntentoAviso {
   /** Carril que quiere avisar: 'vigilante', 'ojo', 'briefing', 'latido'… */
   carril: string;
   prioridad: PrioridadAviso;
+  /** Persona destinataria: presupuesto, cooldown, dedup y rutina son suyos. */
+  persona?: string;
   /** Identidad del aviso para dedup entre carriles. Sin clave no hay dedup. */
   clave?: string;
   /**
@@ -92,9 +105,12 @@ function hashClave(clave: string): string {
 
 export class ArbitroAvisos {
   private deps: ArbitroAvisosDeps;
+  /** Rutina y anti-spam personal que este árbitro hace cumplir en cada carril. */
+  readonly personal: RutinaPersonal;
 
   constructor(deps: ArbitroAvisosDeps) {
     this.deps = deps;
+    this.personal = new RutinaPersonal(deps.db, { timeZone: deps.timeZone });
     deps.db.exec(`CREATE TABLE IF NOT EXISTS arbitro_avisos (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       clave TEXT,
@@ -106,6 +122,14 @@ export class ArbitroAvisos {
     );
     CREATE INDEX IF NOT EXISTS arbitro_avisos_clave ON arbitro_avisos(clave);
     CREATE INDEX IF NOT EXISTS arbitro_avisos_at ON arbitro_avisos(at);`);
+    // Persona destinataria (rutina/presupuesto por persona). Las filas viejas
+    // sin persona son del dueño: se leen con COALESCE en cada consulta.
+    const cols = deps.db.prepare('PRAGMA table_info(arbitro_avisos)').all() as Array<{
+      name: string;
+    }>;
+    if (!cols.some((c) => c.name === 'persona')) {
+      deps.db.exec('ALTER TABLE arbitro_avisos ADD COLUMN persona TEXT');
+    }
   }
 
   private now(): number {
@@ -119,39 +143,43 @@ export class ArbitroAvisos {
     db.prepare('DELETE FROM arbitro_avisos WHERE at < ?').run(now - DEDUP_MS);
   }
 
-  private esDuplicado(claveHash: string, now: number): boolean {
+  private esDuplicado(claveHash: string, persona: string, now: number): boolean {
     const row = this.deps.db
       .prepare(
-        "SELECT id FROM arbitro_avisos WHERE clave=? AND at>=? AND (estado='confirmado' OR expira>=?) LIMIT 1",
+        `SELECT id FROM arbitro_avisos WHERE clave=? AND COALESCE(persona,'${PERSONA_DEFECTO}')=?
+         AND at>=? AND (estado='confirmado' OR expira>=?) LIMIT 1`,
       )
-      .get(claveHash, now - DEDUP_MS, now);
+      .get(claveHash, persona, now - DEDUP_MS, now);
     return row !== undefined;
   }
 
   /** Avisos que cuentan para el presupuesto en la ventana de 24 h. */
-  private cuentaPresupuesto(now: number): number {
+  private cuentaPresupuesto(now: number, persona: string = PERSONA_DEFECTO): number {
     const row = this.deps.db
       .prepare(
-        "SELECT count(*) AS n FROM arbitro_avisos WHERE at>=? AND prioridad<>'critica' AND (estado='confirmado' OR expira>=?)",
+        `SELECT count(*) AS n FROM arbitro_avisos WHERE at>=? AND prioridad<>'critica'
+         AND COALESCE(persona,'${PERSONA_DEFECTO}')=? AND (estado='confirmado' OR expira>=?)`,
       )
-      .get(now - DAY, now) as { n: number };
+      .get(now - DAY, persona, now) as { n: number };
     return row.n;
   }
 
-  private ultimoAviso(now: number): number | null {
+  private ultimoAviso(now: number, persona: string = PERSONA_DEFECTO): number | null {
     const row = this.deps.db
       .prepare(
-        "SELECT max(at) AS at FROM arbitro_avisos WHERE prioridad<>'critica' AND (estado='confirmado' OR expira>=?)",
+        `SELECT max(at) AS at FROM arbitro_avisos WHERE prioridad<>'critica'
+         AND COALESCE(persona,'${PERSONA_DEFECTO}')=? AND (estado='confirmado' OR expira>=?)`,
       )
-      .get(now) as { at: number | null };
+      .get(persona, now) as { at: number | null };
     return row.at;
   }
 
   intentar(intento: IntentoAviso): DecisionAviso {
     const now = this.now();
     this.limpiar(now);
+    const persona = intento.persona?.trim() || PERSONA_DEFECTO;
     const claveHash = intento.clave ? hashClave(intento.clave) : null;
-    if (claveHash && this.esDuplicado(claveHash, now)) {
+    if (claveHash && this.esDuplicado(claveHash, persona, now)) {
       return { permitido: false, motivo: 'duplicado' };
     }
     if (intento.prioridad !== 'critica') {
@@ -161,16 +189,34 @@ export class ArbitroAvisos {
       ) {
         return { permitido: false, motivo: 'silencio' };
       }
+      // Rutina personal: sueño (declarado o aprendido) silencia todo lo no
+      // crítico; foco frena normal/baja y trabajo solo lo bajo. Lo alto solo
+      // espera al sueño. Sin franjas declaradas ni sueño aprendido, no cambia
+      // nada respecto al silencio de serie de arriba.
+      const bloqueo = this.personal.bloqueo(persona, intento.prioridad, now);
+      if (bloqueo) return { permitido: false, motivo: bloqueo };
+      // Anti-spam aprendido: un carril muy descartado por esta persona se
+      // pausa una semana para lo normal/bajo; lo alto sigue pasando.
+      if (
+        intento.prioridad !== 'alta' &&
+        this.personal.carrilPausado(persona, intento.carril, now)
+      ) {
+        return { permitido: false, motivo: 'descartes' };
+      }
       const pace = this.deps.pace();
-      const presupuesto = PRESUPUESTO_AVISOS[pace];
+      // Presupuesto de ESTA persona: el del ritmo, estrechado por su tope
+      // personal y por sus descartes recientes (personal/rutina.ts).
+      const presupuesto = this.personal.presupuesto(persona, PRESUPUESTO_AVISOS[pace], now);
       // El último cuarto del presupuesto es reserva para avisos alta.
       const tope =
-        intento.prioridad === 'alta' ? presupuesto : presupuesto - Math.ceil(presupuesto / 4);
-      if (this.cuentaPresupuesto(now) >= tope) {
+        intento.prioridad === 'alta'
+          ? presupuesto
+          : Math.max(0, presupuesto - Math.ceil(presupuesto / 4));
+      if (this.cuentaPresupuesto(now, persona) >= tope) {
         return { permitido: false, motivo: 'presupuesto' };
       }
       if (intento.prioridad !== 'alta') {
-        const ultimo = this.ultimoAviso(now);
+        const ultimo = this.ultimoAviso(now, persona);
         if (ultimo !== null && now - ultimo < COOLDOWN_GLOBAL_MS[pace]) {
           return { permitido: false, motivo: 'cooldown' };
         }
@@ -178,9 +224,9 @@ export class ArbitroAvisos {
     }
     const info = this.deps.db
       .prepare(
-        "INSERT INTO arbitro_avisos(clave,carril,prioridad,estado,at,expira) VALUES (?,?,?,'reservado',?,?)",
+        "INSERT INTO arbitro_avisos(clave,carril,prioridad,estado,at,expira,persona) VALUES (?,?,?,'reservado',?,?,?)",
       )
-      .run(claveHash, intento.carril, intento.prioridad, now, now + RESERVA_MS);
+      .run(claveHash, intento.carril, intento.prioridad, now, now + RESERVA_MS, persona);
     const id = Number(info.lastInsertRowid);
     let cerrada = false;
     return {
@@ -209,18 +255,19 @@ export class ArbitroAvisos {
   registrar(intento: IntentoAviso): boolean {
     const now = this.now();
     this.limpiar(now);
+    const persona = intento.persona?.trim() || PERSONA_DEFECTO;
     const claveHash = intento.clave ? hashClave(intento.clave) : null;
-    if (claveHash && this.esDuplicado(claveHash, now)) return false;
+    if (claveHash && this.esDuplicado(claveHash, persona, now)) return false;
     this.deps.db
       .prepare(
-        "INSERT INTO arbitro_avisos(clave,carril,prioridad,estado,at,expira) VALUES (?,?,?,'confirmado',?,?)",
+        "INSERT INTO arbitro_avisos(clave,carril,prioridad,estado,at,expira,persona) VALUES (?,?,?,'confirmado',?,?,?)",
       )
-      .run(claveHash, intento.carril, intento.prioridad, now, now);
+      .run(claveHash, intento.carril, intento.prioridad, now, now, persona);
     return true;
   }
 
   /** Foto de las últimas 24 h para estado/diagnóstico, sin contenido de avisos. */
-  resumen24h(): {
+  resumen24h(persona: string = PERSONA_DEFECTO): {
     pace: Pace;
     presupuesto: number;
     usados: number;
@@ -236,8 +283,8 @@ export class ArbitroAvisos {
     const pace = this.deps.pace();
     return {
       pace,
-      presupuesto: PRESUPUESTO_AVISOS[pace],
-      usados: this.cuentaPresupuesto(now),
+      presupuesto: this.personal.presupuesto(persona, PRESUPUESTO_AVISOS[pace], now),
+      usados: this.cuentaPresupuesto(now, persona),
       porCarril: Object.fromEntries(rows.map((r) => [r.carril, r.n])),
     };
   }

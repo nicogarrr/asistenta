@@ -66,6 +66,7 @@ import {
   setScreenEnabled,
 } from '../ojo-screen.js';
 import { paths } from '../paths.js';
+import { PERSONA_DEFECTO, RutinaPersonal } from '../personal/rutina.js';
 import { sliceSafe } from '../text.js';
 import { vaultGet, vaultSet } from '../vault.js';
 import { getOjoEnabled, isOwnerDm, setOjoEnabled } from '../vigilante.js';
@@ -494,6 +495,15 @@ export function createComandosCorreoOjo(deps: ComandosCorreoOjoDeps): {
       preguntas.ask(chatKey(inbound), 'ignorados', {
         answer: (t) => (SI_RESPUESTA.test(t) ? `activar ${r.id}` : null),
       });
+    }
+    // El descarte también enseña al anti-spam personal del árbitro: estrecha
+    // el presupuesto de la persona y, repetido, pausa el carril ojo.
+    const personal = new RutinaPersonal(memoryDb);
+    personal.registrarDescarte(PERSONA_DEFECTO, 'ojo');
+    if (personal.carrilPausado(PERSONA_DEFECTO, 'ojo')) {
+      lines.push(
+        'Has descartado varios avisos del ojo seguidos: pauso ese carril una semana para ti (lo urgente de plazos/pagos sigue llegando).',
+      );
     }
     const stepped = recordDismissal(memoryDb, Date.now());
     if (stepped) {
