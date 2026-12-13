@@ -55,10 +55,10 @@ import { correctionHint, learnCorrectionsEnabled, learnFromTurn } from '../memor
 import { detectMemoryWorthy } from '../memory/nudges.js';
 import { factSavedLine, type RecentFacts, SAID_PREFIX, statedFact } from '../memory/owner-facts.js';
 import {
-  aprenderHecho,
   aplicarPreferencias,
-  clasificarCategoria,
+  aprenderHecho,
   ConsentimientosPerfil,
+  clasificarCategoria,
   RegistroAplicaciones,
 } from '../memory/perfil-vivo.js';
 import type { OwnerProfile } from '../memory/profile.js';

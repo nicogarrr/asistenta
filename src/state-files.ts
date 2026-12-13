@@ -59,6 +59,12 @@ export const STATE_ENTRIES: readonly StateEntry[] = [
   { name: 'goals.db', what: 'objetivos', backup: 'db' },
   { name: 'tareas.json', what: 'tablero semanal de tareas', backup: 'file' },
   {
+    name: 'avatar.json',
+    what: 'avatar elegido en el panel (nombre/estilo/emoji/color); manda sobre PA_AVATAR_*',
+    backup: 'file',
+    growth: 'una sola elección normalizada; no crece',
+  },
+  {
     name: 'personal.json',
     what: 'lo personal con consentimiento: entrevista, perfil vivo, feedback y evals',
     backup: 'file',

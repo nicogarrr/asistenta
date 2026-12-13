@@ -19,12 +19,7 @@ import { harnessToolOptions, resolveHarness } from './core/harness.js';
 import { resolveModelCaps } from './core/models.js';
 import { RouteStore } from './core/rutas.js';
 import { CREADOS_MAX_FIJADOS, CreadosStore } from './creados.js';
-import {
-  learnNameAnswer,
-  PreguntasPendientes,
-  SI_RESPUESTA,
-} from './daemon/pregunta-pendiente.js';
-import { crearRunPersonalChat, respuestaPersonalArgs } from './personal/chat.js';
+import { learnNameAnswer, PreguntasPendientes, SI_RESPUESTA } from './daemon/pregunta-pendiente.js';
 import {
   ERASE_BUSY_ASK,
   ERASE_PROMPT,
@@ -50,6 +45,7 @@ import {
   parseModelo,
 } from './model-choice.js';
 import { PaginasVivas, panelPagina, panelPaginas } from './paginas-vivas.js';
+import { crearRunPersonalChat, respuestaPersonalArgs } from './personal/chat.js';
 import {
   cleanProjectPath,
   ProjectContextStore,
@@ -68,8 +64,7 @@ import {
   retryTarget,
   rewindLastTurn,
 } from './retry-turn.js';
-import { startCompromisosTimer } from './seguimiento/avisos.js';
-import { CompromisoStore } from './seguimiento/compromisos.js';
+import { arrancaAvisosCompromisos, CompromisoStore } from './seguimiento/avisos.js';
 import { arrancaSenuelo, SENUELO_AVISO_FILE } from './senuelo-arranque.js';
 import { fileFallbackText, foldAccents, sliceSafe } from './text.js';
 import { startWebhookServer, webhookConfig } from './webhook.js';
@@ -97,7 +92,6 @@ import { readLocalCalendar } from './agenda/sources.js';
 import { buildAgenda, calendarDaysFor } from './agenda/unified.js';
 import { FollowupTracker, ownerDmFollowups, ownerDmKeyFor } from './alerts/followups.js';
 import { ArbitroAvisos } from './arbitro-avisos.js';
-import { politicaProactividadTurno } from './personal/contexto.js';
 import {
   altavozConfirmText,
   altavozVoiceReplyEnabled,
@@ -106,7 +100,6 @@ import {
 } from './audio/altavoz-inbound.js';
 import { ActionLog } from './audit/log.js';
 import { answerPendingNovedades } from './autoupdate-novedades.js';
-
 import {
   BOOT_NOTICE_FILE,
   bootBanner,
@@ -144,10 +137,7 @@ import {
   attentionRoute,
   createAttentionJudge,
 } from './core/attention-model.js';
-import {
-  MODEL_ERROR_ACTION_LABEL,
-  type ModelErrorAction,
-} from './core/friendly-error.js';
+import { MODEL_ERROR_ACTION_LABEL, type ModelErrorAction } from './core/friendly-error.js';
 import { countUnverifiedInSummaries, dedupeNewFacts, splitCaducidad } from './core/history.js';
 import {
   checkProviderKey,
@@ -163,7 +153,11 @@ import { CloseLoop, closedLine } from './daemon/close-loop.js';
 import { buildCommandTable, dispatchCommand } from './daemon/commands.js';
 import { createGoalNotifySend } from './daemon/goal-notify.js';
 import { createGoalTickExecute } from './daemon/goal-tick.js';
-import { arranqueRecuperacion, huerfanosCommand } from './daemon/huerfanos-wiring.js';
+import {
+  arranqueRecuperacion,
+  diarioDelEstado,
+  huerfanosCommand,
+} from './daemon/huerfanos-wiring.js';
 import {
   beginInbound,
   cachedFullReply,
@@ -212,9 +206,7 @@ import { Store } from './db.js';
 import { formatWakes, recordWake, wakesReport } from './despertares.js';
 import { announceDropped, DROPPED_NOTICE_EVERY_MS } from './dropped-notice.js';
 import { ASK_QUEUED, ASK_QUEUED_BUSY, handleFeatureAsk } from './evolve/ask.js';
-
 import { addHypothesis, runEvolution } from './evolve/run.js';
-
 import { BaseExpertos } from './expertos/base.js';
 import { panelApuntes } from './expertos/panel.js';
 import { textoComandoExperto } from './expertos/turno.js';
@@ -244,9 +236,13 @@ import type { MailMessage } from './mail/types.js';
 import { necesitaIdle, trasAvisos, vigilarLigero } from './mail/vigilar-ligero.js';
 import { findCurlImpersonate } from './media/download.js';
 import { AudioRecall } from './media/recall.js';
-
-import { asegurarCarpetaMemoria, diaLocal, escribirIndiceMemoria, resumenCarpetaMemoria, textoCarpetaMemoria } from './memory/carpeta.js';
-
+import {
+  asegurarCarpetaMemoria,
+  diaLocal,
+  escribirIndiceMemoria,
+  resumenCarpetaMemoria,
+  textoCarpetaMemoria,
+} from './memory/carpeta.js';
 import { DecisionLedger } from './memory/decisions.js';
 import { DocMemory } from './memory/docs.js';
 import { ocrImageBytes } from './memory/images.js';
@@ -292,10 +288,7 @@ import { contradictionsReply } from './memory/review.js';
 import { semanticFromEnv } from './memory/semantic.js';
 import { SessionStore } from './memory/sessions.js';
 import { ENTRY_SEPARATOR, MemorySnapshot } from './memory/snapshot.js';
-import {
-  ownerInstinctScopes,
-  ownerReadScopes,
-} from './memory/superficies.js';
+import { ownerInstinctScopes, ownerReadScopes } from './memory/superficies.js';
 import { NudgeTracker } from './memory/usermodel.js';
 import { WorkstreamStore } from './memory/workstreams.js';
 import {
@@ -318,14 +311,20 @@ import {
   textoAjustes,
 } from './mercadona/pedido.js';
 import { aplicarModeloPanel, MODELOS_PANEL } from './modelos-panel.js';
-import { noticiasOrden, type Resumidor, TemasStore, tarjetasDeTemas, temasDelPerfil } from './noticias-temas.js';
+import {
+  noticiasOrden,
+  type Resumidor,
+  TemasStore,
+  tarjetasDeTemas,
+  temasDelPerfil,
+} from './noticias-temas.js';
 import { OcrFolderWatcher, watchModeFromEnv } from './ocrdoc/watcher.js';
 import { windowsDeps } from './ocrdoc/windows.js';
 import { describeBusy, openBusyItems, releaseBusyOpenedBefore, trackBusyIn } from './ocupada.js';
 import { inQuietHours, type QuietHours } from './ojo.js';
 import { createDownloadsController, getDownloadsEnabled } from './ojo-downloads.js';
 import { AttentionQueue } from './ojo-events.js';
-import { MEMORIA_FORGET_ASK, memoriaForgetAnswer, } from './ojo-respuestas.js';
+import { MEMORIA_FORGET_ASK, memoriaForgetAnswer } from './ojo-respuestas.js';
 import { type ScanOutcome, scanScreenOnce } from './ojo-screen.js';
 import { openGymCliError, openGymPaired } from './opengym/cli-text.js';
 import { OpenGymError } from './opengym/client.js';
@@ -341,6 +340,7 @@ import {
   writePausa,
 } from './pausa-pc.js';
 import { Gate, runPermisosCommand } from './permissions.js';
+import { politicaProactividadTurno } from './personal/contexto.js';
 import { AskFirstStore, askFirstFromText, runAskFirstCommand } from './preguntar-antes.js';
 import { migrateLocalPresetPin } from './preset-migration.js';
 import { routineHistoryAt } from './routine-history.js';
@@ -357,11 +357,7 @@ import {
   withInboundFailureReply,
 } from './startup.js';
 import { WebDemoRecorder, webDemoFollowUp } from './teach-demo-web.js';
-import {
-  formatTriggerList,
-  parseEventoMatch,
-  TriggerEngine,
-} from './triggers.js';
+import { formatTriggerList, parseEventoMatch, TriggerEngine } from './triggers.js';
 import {
   CONVERSACION_OFF_HINT,
   conversacionOffAnswer,
@@ -499,8 +495,8 @@ import {
 import { EntityGraphStore } from './memory/entity-graph.js';
 import {
   aprenderHecho,
-  comandoPerfilVivo,
   ConsentimientosPerfil,
+  comandoPerfilVivo,
   RegistroAplicaciones,
   textoListarPerfil,
 } from './memory/perfil-vivo.js';
@@ -522,12 +518,7 @@ import { DESKTOP_OFF_MESSAGE, desktopEnabled } from './platform.js';
 import { tvToolDeps } from './plugins/tv.js';
 import { ProactividadStore } from './proactividad.js';
 import { RoutineDeliveryStore } from './routine-delivery.js';
-import {
-  canonicalMacroName,
-  detectMacroParams,
-  isMacroName,
-  RoutineRunner,
-} from './routines.js';
+import { canonicalMacroName, detectMacroParams, isMacroName, RoutineRunner } from './routines.js';
 import {
   applySavedComputerOff,
   computerOffSaved,
@@ -661,15 +652,13 @@ import {
   WakeWordListener,
   wakeVadEnabled,
 } from './voice/wake.js';
-import {
-  PageWatchStore,
-} from './watch/pages.js';
+import { PageWatchStore } from './watch/pages.js';
 import { panelActividadAsync } from './webui/actividad.js';
 import { textoPlano } from './webui/atajo.js';
 import { panelContextoDeHilos } from './webui/contexto.js';
 import { createOwnerGoalsReader } from './webui/goals.js';
 import { mapaMemoria } from './webui/mapa-memoria.js';
-import { panelNextUp, panelRoutines, } from './webui/next-up.js';
+import { panelNextUp, panelRoutines } from './webui/next-up.js';
 import { editarMetaPanel, editarRutinaPanel, editarTareaPanel } from './webui/panel-edit.js';
 import { panelRepartos } from './webui/repartos.js';
 import { panelAllowedHosts, startWebUi } from './webui/server.js';
@@ -776,10 +765,7 @@ import {
 } from './core/background-delegate.js';
 import { BACKGROUND_JOB_MAX_AGE_MS, BackgroundJobJournal } from './core/background-journal.js';
 import { buildContextNote } from './daemon/context-note.js';
-import {
-  commandRoutineTag,
-  inChatScope,
-} from './daemon/cron-command.js';
+import { commandRoutineTag, inChatScope } from './daemon/cron-command.js';
 import {
   approvalsDbPath,
   createDaemonGate,
@@ -824,11 +810,7 @@ import { createBandejaDaemon } from './daemon/bandeja-daemon.js';
 import { createComandosCorreoOjo } from './daemon/comandos-correo-ojo.js';
 import { createComandosRutinas } from './daemon/comandos-rutinas.js';
 import { createComandosVigila } from './daemon/comandos-vigila.js';
-import {
-  capturePageIfOpen,
-  looksLikeFollowUp,
-  parseCommand,
-} from './daemon/command-parse.js';
+import { capturePageIfOpen, looksLikeFollowUp, parseCommand } from './daemon/command-parse.js';
 import { defaultDelegateParentTools, delegatePool, delegateTool } from './daemon/delegate-tool.js';
 import { failedReply, ownerFailNote } from './daemon/owner-notices.js';
 import { createRunTurn } from './daemon/run-turn.js';
@@ -836,12 +818,8 @@ import { lateSlot } from './daemon/shutdown-late.js';
 import { createSubsistemasFondo } from './daemon/subsistemas-fondo.js';
 import { createThreadTools, type Thread } from './daemon/thread-tools.js';
 import { runMemoryCommand, safeRemember, VIGILANTE_AGENDA_DAYS } from './daemon/turn-helpers.js';
-import {
-  reminderButtons,
-} from './daemon/watch-buttons.js';
-import {
-  skillsSearchReply,
-} from './daemon/watch-replies.js';
+import { reminderButtons } from './daemon/watch-buttons.js';
+import { skillsSearchReply } from './daemon/watch-replies.js';
 
 export {
   type AlbumAudioHeard,
@@ -1017,7 +995,9 @@ export async function main(argv: string[]): Promise<number> {
     case 'vigilancias':
       return (await import('./watch/overview-cli.js')).vigilanciasCommand(rest);
     case 'fiabilidad':
-    case 'dispositivos': case 'personal': case 'tareas-navegador':
+    case 'dispositivos':
+    case 'personal':
+    case 'tareas-navegador':
       return huerfanosCommand(command, rest, paths.state);
     case 'backup': {
       const { backupCommand } = await import('./backup-restore.js');
@@ -3715,26 +3695,14 @@ async function serveCommand(control?: ControlStartup): Promise<number> {
   lateGoalDeliveryTimer.set(goalDeliveryTimer);
   goalDeliveryTimer.unref();
   void goalNotifier.flushAll().catch(() => {}); // a reboot delivers at once
-  // Avisos de compromisos vencidos/próximos: tras PA_COMPROMISOS_AVISOS y con
-  // el árbitro global aprobando el carril; sin flag no sale nada. Cada aviso
-  // va al chat (e hilo) dueño del compromiso, como los de metas.
+  // Avisos de compromisos: tras PA_COMPROMISOS_AVISOS, árbitro global aprobando.
   const compromisoStore = new CompromisoStore({ db: goalsDb });
-  startCompromisosTimer({
+  arrancaAvisosCompromisos({
     store: compromisoStore,
     arbitro: arbitroAvisos,
     targetOf: goalNotifyTarget,
-    send: async (target, scopeKey, text) => {
-      const sentId = await telegram.send({
-        channel: 'telegram',
-        account: telegram.account,
-        chatId: target.chatId,
-        text,
-        threadId: target.threadId,
-        replyToMessageId: target.replyToMessageId,
-      });
-      if (sentId) messageThread.set(`${target.chatKey}:${sentId}`, scopeKey);
-      return Boolean(sentId);
-    },
+    telegram,
+    messageThread,
     onError: (err) => log.warn('compromisos avisos failed', { err }),
   });
   // Tick de objetivo y tarea de rutina: src/daemon/goal-tick.ts y routine-task.ts.
@@ -3803,6 +3771,7 @@ async function serveCommand(control?: ControlStartup): Promise<number> {
   // «/cron parar <rutina>»: corta solo esa ejecución (antes solo /stop, que para todo el chat).
   const routineStops = new RoutineStops();
   const runRoutineTask = createRoutineTask(threadTickDeps, {
+    journal: diarioDelEstado(paths.state),
     stops: routineStops,
     abortThread: (t) => {
       t.agent.abort('external');
@@ -8703,7 +8672,17 @@ async function serveCommand(control?: ControlStartup): Promise<number> {
     { names: ['perfil'], run: (inbound, args) => cmdPerfil(inbound, args) },
     // Entrevista/consentimiento/feedback hablando: solo DM del dueño y
     // la respuesta en texto normal completa la pregunta en curso.
-    { names: ['personal'], run: crearRunPersonalChat({ esDueno: (i) => isOwnerDm(i, vigilanteOwnerId), decir: async (i, t) => { await say(i, t, { quote: true }); }, preguntar: (i) => preguntas.ask(chatKey(i), 'personal', { answer: respuestaPersonalArgs }), stateDir: paths.state }) },
+    {
+      names: ['personal'],
+      run: crearRunPersonalChat({
+        esDueno: (i) => isOwnerDm(i, vigilanteOwnerId),
+        decir: async (i, t) => {
+          await say(i, t, { quote: true });
+        },
+        preguntar: (i) => preguntas.ask(chatKey(i), 'personal', { answer: respuestaPersonalArgs }),
+        stateDir: paths.state,
+      }),
+    },
     {
       names: ['skills'],
       run: (inbound, args) => {

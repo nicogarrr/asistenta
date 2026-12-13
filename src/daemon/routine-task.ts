@@ -1,5 +1,6 @@
 import { isOutageError } from '../core/friendly-error.js';
 import { log } from '../log.js';
+import { conDiarioRecuperacion, type RecoveryJournal } from '../recuperacion/journal.js';
 import type { RoutineRunContext } from '../routines.js';
 import { sliceSafe } from '../text.js';
 import { type ThreadTickDeps, type TickThread, threadLabel } from './goal-tick.js';
@@ -7,6 +8,8 @@ import { RoutineOutageError } from './routine-fire.js';
 import { RoutineStoppedError, type RoutineStops } from './rutina-parar.js';
 
 export interface RoutineTaskStopOpts<T extends TickThread> {
+  /** Diario de recuperación (PA_RECUPERACION): apunta inicio/fin/fallo de la rutina. */
+  journal?: RecoveryJournal | null;
   /** Registro de ejecuciones en curso para «/cron parar <rutina>». */
   stops: RoutineStops;
   /** Corta el turno en marcha de ese hilo (agent.abort + sus delegados). */
@@ -73,7 +76,19 @@ export function createRoutineTask<T extends TickThread>(
       }
       return text;
     };
-    const next = thread.tail.then(task).finally(() => stop?.end());
+    const next = thread.tail
+      .then(() =>
+        conDiarioRecuperacion(
+          stopOpts?.journal,
+          {
+            id: `rutina-${ctx.routine.name}-${Date.now()}`,
+            detail: `rutina ${ctx.routine.name}`,
+            payload: { kind: 'rutina', nombre: ctx.routine.name, scope: ctx.scope },
+          },
+          task,
+        ),
+      )
+      .finally(() => stop?.end());
     thread.tail = next.catch(() => {});
     return next;
   };

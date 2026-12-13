@@ -154,9 +154,9 @@ describe('google oauth', () => {
   });
 
   it('rechaza el JSON de un cliente web: solo sirve «App de escritorio»', () => {
-    expect(() =>
-      parseClientJson('{"web":{"client_id":"x","client_secret":"y"}}'),
-    ).toThrow(/App de escritorio/);
+    expect(() => parseClientJson('{"web":{"client_id":"x","client_secret":"y"}}')).toThrow(
+      /App de escritorio/,
+    );
   });
 
   it('loopback: error de consentimiento no guarda nada y cierra; POST no vale', async () => {
@@ -178,9 +178,11 @@ describe('google oauth', () => {
 
   it('si Google rota el refresh token al renovar, se guarda el nuevo', async () => {
     const vault = fakeVault({ ...client, [GOOGLE_KEYS.refreshToken]: 'rt-viejo' });
-    const f = vi.fn().mockResolvedValue(
-      json(200, { access_token: 'at', expires_in: 3600, refresh_token: 'rt-nuevo' }),
-    );
+    const f = vi
+      .fn()
+      .mockResolvedValue(
+        json(200, { access_token: 'at', expires_in: 3600, refresh_token: 'rt-nuevo' }),
+      );
     const auth = new GoogleAuth({
       vault,
       fetch: f as unknown as typeof fetch,

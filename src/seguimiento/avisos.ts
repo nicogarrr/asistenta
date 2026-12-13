@@ -14,7 +14,9 @@
 import type { ArbitroAvisos } from '../arbitro-avisos.js';
 import { localDay } from '../datecontext.js';
 import { envSwitchOn } from '../env-flags.js';
-import type { Compromiso, CompromisoStore } from './compromisos.js';
+import { type Compromiso, CompromisoStore } from './compromisos.js';
+
+export { CompromisoStore };
 
 export const CARRIL_COMPROMISOS = 'compromisos';
 
@@ -107,4 +109,43 @@ export function startCompromisosTimer(deps: {
   );
   timer.unref();
   return timer;
+}
+
+/** Cableado del daemon: avisos de compromisos por Telegram (fuera de cli.ts). */
+export function arrancaAvisosCompromisos(deps: {
+  store: CompromisoStore;
+  arbitro: Pick<ArbitroAvisos, 'intentar'>;
+  targetOf: (scopeKey: string) => CompromisoTarget | null;
+  telegram: {
+    account: string;
+    send(msg: {
+      channel: 'telegram';
+      account: string;
+      chatId: string;
+      text: string;
+      threadId?: string;
+      replyToMessageId?: string;
+    }): Promise<string | number | null | undefined>;
+  };
+  messageThread: { set(key: string, value: string): unknown };
+  onError: (err: unknown) => void;
+}): ReturnType<typeof setInterval> {
+  return startCompromisosTimer({
+    store: deps.store,
+    arbitro: deps.arbitro,
+    targetOf: deps.targetOf,
+    send: async (target, scopeKey, text) => {
+      const sentId = await deps.telegram.send({
+        channel: 'telegram',
+        account: deps.telegram.account,
+        chatId: target.chatId,
+        text,
+        threadId: target.threadId,
+        replyToMessageId: target.replyToMessageId,
+      });
+      if (sentId) deps.messageThread.set(`${target.chatKey}:${sentId}`, scopeKey);
+      return Boolean(sentId);
+    },
+    onError: deps.onError,
+  });
 }

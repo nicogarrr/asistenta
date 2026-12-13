@@ -64,7 +64,9 @@ describe('README al día con el cableado de cli.ts', () => {
     it(`${pieza}: cableada en cli.ts y el README no dice lo contrario`, () => {
       // Si algún día se descablea, este expect avisa de revisar la tabla,
       // en vez de dejar que el guard pase en silencio.
-      expect(cli, `${pieza} ya no aparece en el cableado del daemon: revisa este guard`).toContain(enCli);
+      expect(cli, `${pieza} ya no aparece en el cableado del daemon: revisa este guard`).toContain(
+        enCli,
+      );
       for (const { fichero, texto } of readmes) {
         expect(texto, `${fichero} describe ${pieza} como no cableada`).not.toMatch(caducado);
         expect(texto, `${fichero} no nombra ${debeDecir} (${pieza})`).toContain(debeDecir);

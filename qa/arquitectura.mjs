@@ -61,10 +61,12 @@ process.chdir(join(dirname(fileURLToPath(import.meta.url)), '..'));
 // salieron a daemon/subsistemas-fondo.ts con dependencias inyectadas
 // (la parte de la fase 4 que no solapa con las fases 5/6 ya fusionadas).
 // Presupuesto = cifra medida tras la extracción: 9.532 / 7.751 / 378.
+// Bajada (cableado R4, 2026-12-13): timer de compromisos fuera de cli.ts
+// (seguimiento/avisos.ts) y diario de rutinas dentro: 9.511 / 7.750 / 377.
 const BUDGET = {
-  cliLines: 9_532,
-  serveLines: 7_751,
-  cliFanout: 378,
+  cliLines: 9_511,
+  serveLines: 7_750,
+  cliFanout: 377,
   sccCount: 11,
   sccMaxSize: 4,
 };

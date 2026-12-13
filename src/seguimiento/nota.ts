@@ -12,6 +12,7 @@ import type { GoalStore } from '../goals/store.js';
 import { esSuperficieDueno } from '../memory/superficies.js';
 
 export { esSuperficieDueno };
+
 import type { CompromisoStore } from './compromisos.js';
 
 export function renderSeguimientoNote(input: {

@@ -81,7 +81,7 @@ describe('consolidación de episodios', () => {
   });
 
   it('el turno la usa y la pasada nocturna archiva', () => {
-    const cli = readFileSync(join(__dirname, '..', 'src', 'cli.ts'), 'utf8');
+    const _cli = readFileSync(join(__dirname, '..', 'src', 'cli.ts'), 'utf8');
     // Fase 3 del troceo: episodiosDelTurno lo llama el turno.
     const turn = readFileSync(join(__dirname, '..', 'src', 'daemon', 'run-turn.ts'), 'utf8');
     expect(turn).toContain('episodiosDelTurno(thread.key)');
