@@ -90,6 +90,47 @@ for (const width of [1280, 1920]) {
 	});
 }
 
+// Recomendaciones de LG: 75 px / 20 px en FHD y 50 px / 14 px en HD.
+// Medir después de la escala del escenario, no solo el CSS lógico.
+for (const width of [1280, 1920]) {
+	test('Foco y tamaño del mando con las cinco acciones de Nuvio a ' + width, {skip}, async (t) => {
+		const points = [{...nuvio, version: '1.5.5'}, hb, ...Array.from({length: 5}, (_, i) => ({id: 'extra.' + i, title: 'App ' + i}))];
+		const {page, key, panel, focused, launches} = await openPanel(t, points,
+			(route) => route.fulfill({json: payload('1.5.9')}), width);
+		const check = async (scope) => {
+			const invalid = await scope.evaluate(async (root) => {
+				await document.fonts.ready;
+				const scale = innerWidth / 1920;
+				const controls = root.matches('button') ? [root] : [...root.querySelectorAll('button, p')];
+				return controls.filter((el) => {
+					const b = el.getBoundingClientRect();
+					if (Math.min(b.left, b.top, innerWidth - b.right, innerHeight - b.bottom) < 20) return true;
+					if (parseFloat(getComputedStyle(el).fontSize) * scale < (innerWidth === 1280 ? 14 : 20)) return true;
+					return el.matches('button') && (Math.min(b.width, b.height) < 75 * scale ||
+						!el.contains(document.elementFromPoint(b.x + b.width / 2, b.y + b.height / 2)));
+				}).map((el) => el.innerText);
+			});
+			assert.deepEqual(invalid, []);
+		};
+		await key('ArrowRight');
+		await key('Enter');
+		await panel.getByText('Hay una versión más reciente').waitFor();
+		assert.equal(await panel.getByRole('button').count(), 5);
+		await check(panel);
+		for (let i = 0; i < 3; i++) await key('ArrowDown');
+		await focused('Preparar catálogo de Nuvio');
+		await key('Enter');
+		await focused('No añadir');
+		await check(panel);
+		for (let i = 0; i < 3; i++) await key('Escape');
+		await focused('Nuvio TV');
+		await check(page.getByRole('dialog', {name: 'Todas las apps'}));
+		await key('Escape');
+		await check(page.getByRole('button', {name: /Todas las apps/}));
+		assert.deepEqual(await launches(), []);
+	});
+}
+
 test('Versión ausente: solo consulta la app elegida. Sin Homebrew, no ofrece un botón falso', {skip}, async (t) => {
 	const {page, key, launches, requests, panel, refresh} = await openPanel(t, [{id: NUVIO}, {id: 'demo', title: 'Homebrew Channel'}],
 		(route) => route.fulfill({json: payload('1.5.9')}));

@@ -62,7 +62,7 @@ export default function AppLibrary ({items, selectedId, onSelect, onOpen, onClos
 					<h2 id="apps-title" className="text-5xl font-medium text-white">Todas las apps</h2>
 					<button type="button" ref={mode === 'header' ? current : null} tabIndex={mode === 'header' ? 0 : -1}
 						onClick={() => setMode('updates')} onFocus={() => setMode('header')}
-						className="ml-auto mr-8 rounded-full px-7 py-3 text-2xl font-medium outline-none"
+						className="ml-auto mr-8 min-h-[76px] rounded-full px-7 py-3 text-2xl font-medium outline-none"
 						style={mode === 'header' ? {background: '#daf1ff', color: '#0e1728'} : {background: '#ffffff12', color: '#daf1ff'}}>
 						<span aria-hidden="true">↑ </span>Actualizaciones
 					</button>

@@ -146,7 +146,7 @@ export default function Updates ({items, selected, onSelect, onClose}: {
 
 	const buttons = actions.map(({label, run}, i) => (
 		<button key={label} type="button" ref={i === focused ? current : null} tabIndex={i === focused ? 0 : -1}
-			onFocus={() => setIndex(i)} onClick={run} className="rounded-2xl px-6 py-3 text-left text-2xl font-medium outline-none"
+			onFocus={() => setIndex(i)} onClick={run} className="min-h-[76px] rounded-2xl px-6 py-3 text-left text-2xl font-medium outline-none"
 			style={focused === i ? ACTIVE : REST}>{label}</button>
 	));
 	return (
@@ -172,7 +172,7 @@ export default function Updates ({items, selected, onSelect, onClose}: {
 										<button type="button" role="option" key={item.id} aria-selected={active} aria-posinset={first + i + 1}
 											aria-setsize={items.length} tabIndex={focus ? 0 : -1} disabled={!!busy}
 											ref={focus ? current : null} onClick={() => active ? setIndex(0) : onSelect(item.id)}
-											className="truncate rounded-2xl px-6 py-5 text-left text-2xl font-medium outline-none"
+											className="min-h-[76px] truncate rounded-2xl px-6 py-5 text-left text-2xl font-medium outline-none"
 											style={focus ? ACTIVE : active ? {background: '#284568', color: 'white'} : REST}>
 											{item.title}
 										</button>
@@ -181,14 +181,14 @@ export default function Updates ({items, selected, onSelect, onClose}: {
 							</div>
 						</div>
 						<div className="min-w-0 flex-1 rounded-3xl bg-white/5 p-8">
-							<h3 className="truncate text-4xl font-semibold">{app.title}</h3>
+							<h3 className="truncate text-4xl font-semibold leading-tight">{app.title}</h3>
 							<p className="mt-4 text-2xl">Instalada: {local ?? 'desconocida'}{published && ' · Publicada: ' + published}</p>
 							<p className="my-3 text-2xl text-[#9dbfff]" role="status">
 								{busy === 'checking' ? 'Consultando versión…' : busy ? 'Abriendo…' : notice || comparison(result, online)}
 							</p>
 							<p className="text-2xl font-medium">{route.channel}</p>
-							<p className="mt-2 text-xl text-white/85">{route.help}</p>
-							{nuvio && <p className="mt-2 text-xl text-white/85">Homebrew → Nuvio TV → Update.{!result && ' Si falta la ficha, comprueba la publicación y prepara el catálogo.'}</p>}
+							<p className="mt-2 text-[21px] leading-7 text-white/85">{route.help}</p>
+							{nuvio && <p className="mt-2 text-[21px] leading-7 text-white/85">Homebrew → Nuvio TV → Update.{!result && ' Si falta la ficha, comprueba la publicación y prepara el catálogo.'}</p>}
 							<div className="mt-6 flex flex-col gap-2">{buttons}</div>
 						</div>
 					</div>
