@@ -99,6 +99,7 @@ import { readLocalCalendar } from './agenda/sources.js';
 import { buildAgenda, calendarDaysFor } from './agenda/unified.js';
 import { FollowupTracker, ownerDmFollowups, ownerDmKeyFor } from './alerts/followups.js';
 import { ArbitroAvisos } from './arbitro-avisos.js';
+import { politicaProactividadTurno } from './personal/contexto.js';
 import {
   altavozConfirmText,
   altavozVoiceReplyEnabled,
@@ -2096,6 +2097,9 @@ async function serveCommand(control?: ControlStartup): Promise<number> {
     pace: () => getPace(memoryDb),
     quiet: ownerQuiet,
     timeZone: () => localTimeZone(),
+    // Entrevista consentida: mínima/solo-urgente/silencio declarado
+    // estrechan el árbitro; revocar la categoría lo deshace solo.
+    politica: () => politicaProactividadTurno(paths.state),
   });
   // S5 (encendido; PA_SEMANTIC_RECALL=0 lo apaga): embeddings locales para recall híbrido.
   // El modelo se descarga en segundo plano al arrancar; hasta entonces el recall es léxico.
