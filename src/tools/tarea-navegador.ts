@@ -57,16 +57,31 @@ export class FileBrowserTaskStore implements BrowserTaskStore {
     if (!existsSync(this.#file)) return [];
     try {
       const parsed = JSON.parse(readFileSync(this.#file, 'utf8')) as { tasks?: unknown };
-      return Array.isArray(parsed.tasks) ? (parsed.tasks as BrowserTaskState[]) : [];
+      if (!Array.isArray(parsed.tasks)) throw new Error('formato');
+      return parsed.tasks as BrowserTaskState[];
     } catch {
-      // Diario ilegible: no se inventan tareas ni se pisa el fichero al leer;
-      // el siguiente guardado lo sustituye (las cadenas de recibos mandan).
+      // Diario ilegible: no se inventan tareas y NO se pisa en silencio al
+      // guardar la siguiente: se aparta con marca de tiempo (como el
+      // registro de dispositivos) para poder rescatar los recibos a mano.
+      try {
+        renameSync(this.#file, `${this.#file}.corrupto-${Date.now()}`);
+      } catch {
+        // Si ni apartarlo se puede, el siguiente guardado lo sustituye.
+      }
       return [];
     }
   }
 
   async load(id: string): Promise<BrowserTaskState | undefined> {
-    return this.#readAll().find((t) => t.id === id || t.id.startsWith(id));
+    const tasks = this.#readAll();
+    const exact = tasks.find((t) => t.id === id);
+    if (exact) return exact;
+    // Prefijo corto solo si es el que se enseña (8) y no es ambiguo:
+    // confirmar_en_vuelo sobre la tarea equivocada daría por hecho un pago
+    // que quizá no se hizo. Ambiguo o demasiado corto = no encontrada.
+    if (id.length < 8) return undefined;
+    const matches = tasks.filter((t) => t.id.startsWith(id));
+    return matches.length === 1 ? matches[0] : undefined;
   }
 
   async save(state: BrowserTaskState): Promise<void> {
@@ -121,26 +136,29 @@ export function renderResumePlan(plan: ResumePlan): string {
   return lines.join('\n');
 }
 
-const StepParams = Type.Object({
-  id: Type.String({ minLength: 1, maxLength: 60 }),
-  label: Type.String({ minLength: 1, maxLength: 200 }),
-  kind: Type.Union([
-    Type.Literal('navigate'),
-    Type.Literal('read'),
-    Type.Literal('click'),
-    Type.Literal('fill-vault'),
-    Type.Literal('submit'),
-    Type.Literal('wait-human'),
-  ]),
-  idempotent: Type.Optional(Type.Boolean()),
-  origin: Type.Optional(Type.String({ description: 'Exact origin, e.g. https://ejemplo.es' })),
-  vaultRef: Type.Optional(
-    Type.Object({
-      key: Type.String({ minLength: 1, description: 'Vault key NAME only, never the value.' }),
-      purpose: Type.String({ minLength: 1, maxLength: 200 }),
-    }),
-  ),
-});
+// Perezoso como el resto: construirlo al importar cargaba typebox en cada `pa ayuda`.
+const StepParams = lazySchema(() =>
+  Type.Object({
+    id: Type.String({ minLength: 1, maxLength: 60 }),
+    label: Type.String({ minLength: 1, maxLength: 200 }),
+    kind: Type.Union([
+      Type.Literal('navigate'),
+      Type.Literal('read'),
+      Type.Literal('click'),
+      Type.Literal('fill-vault'),
+      Type.Literal('submit'),
+      Type.Literal('wait-human'),
+    ]),
+    idempotent: Type.Optional(Type.Boolean()),
+    origin: Type.Optional(Type.String({ description: 'Exact origin, e.g. https://ejemplo.es' })),
+    vaultRef: Type.Optional(
+      Type.Object({
+        key: Type.String({ minLength: 1, description: 'Vault key NAME only, never the value.' }),
+        purpose: Type.String({ minLength: 1, maxLength: 200 }),
+      }),
+    ),
+  }),
+);
 
 const Params = lazySchema(() =>
   Type.Object({
@@ -158,7 +176,7 @@ const Params = lazySchema(() =>
     ]),
     id: Type.Optional(Type.String({ description: 'Task id (short prefix from listar works).' })),
     goal: Type.Optional(Type.String({ minLength: 1, maxLength: 300 })),
-    steps: Type.Optional(Type.Array(StepParams, { minItems: 1, maxItems: 30 })),
+    steps: Type.Optional(Type.Array(StepParams(), { minItems: 1, maxItems: 30 })),
     stepId: Type.Optional(Type.String({ minLength: 1 })),
     note: Type.Optional(Type.String({ maxLength: 500 })),
     ejecutado: Type.Optional(
