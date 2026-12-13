@@ -3,9 +3,8 @@ import test from 'node:test';
 import {fileURLToPath} from 'node:url';
 
 // Navegación con el mando sobre el build. Todas las ciudades y respuestas son ficticias.
-test('Ajustes: OK no guarda la sugerencia de una consulta anterior', {
-	skip: process.env.PA_TEST_REAL_BROWSER !== '1'
-}, async (t) => {
+const options = {skip: process.env.PA_TEST_REAL_BROWSER !== '1'};
+async function openLocation (t) {
 	const {chromium} = await import('playwright');
 	const browser = await chromium.launch();
 	t.after(() => browser.close());
@@ -20,6 +19,13 @@ test('Ajustes: OK no guarda la sugerencia de una consulta anterior', {
 		if (url.origin === 'https://geocoding-api.open-meteo.com') {
 			const name = url.searchParams.get('name');
 			if (name === 'Vacío') return route.fulfill({json: {}});
+			if (name === 'Largas') return route.fulfill({json: {
+				results: Array.from({length: 6}, (_, i) => ({
+					name: 'Ciudad ' + (i + 1), latitude: i, longitude: 2,
+					admin1: 'Región de prueba con un nombre largo para ocupar dos líneas',
+					country: 'País del ejemplo'
+				}))
+			}});
 			if (name === 'Dos' && ++attempts === 1) return route.fulfill({status: 503, body: 'Sin conexión'});
 			return route.fulfill({json: {results: [
 				{name: 'Dato incompleto', latitude: null, longitude: 2},
@@ -47,7 +53,13 @@ test('Ajustes: OK no guarda la sugerencia de una consulta anterior', {
 	await key('Enter');
 	for (let i = 0; i < 3; i++) await key('ArrowDown');
 	await key('Enter');
-	const input = page.getByRole('textbox');
+	const input = page.getByRole('textbox', {name: 'Ciudad'});
+	await input.waitFor();
+	return {page, key, saved, input, errors, attempts: () => attempts};
+}
+
+test('Ajustes: OK no guarda la sugerencia de una consulta anterior', options, async (t) => {
+	const {page, key, saved, input, attempts, errors} = await openLocation(t);
 	await input.fill('Uno');
 	await page.getByText('Uno ciudad', {exact: true}).waitFor();
 	assert.equal(await page.getByText('Dato incompleto').count(), 0);
@@ -67,6 +79,32 @@ test('Ajustes: OK no guarda la sugerencia de una consulta anterior', {
 	await key('Enter');
 	await page.getByRole('heading', {name: 'Ajustes'}).waitFor();
 	assert.equal(await saved(), 'Dos ciudad');
-	assert.equal(attempts, 2);
+	assert.equal(attempts(), 2);
+	assert.deepEqual(errors, []);
+});
+
+test('Ajustes: el foco del mando se ve hasta la sexta ciudad y Atrás vuelve al teclado', options, async (t) => {
+	const {page, key, saved, input, errors} = await openLocation(t);
+	await input.fill('Largas');
+	const list = page.getByRole('listbox', {name: 'Ciudades'});
+	await list.waitFor();
+	assert.ok(await list.evaluate((el) => el.scrollHeight > el.clientHeight));
+	for (let n = 1; n <= 6; n++) {
+		await key('ArrowDown');
+		const selected = list.getByRole('option', {selected: true, name: new RegExp('^Ciudad ' + n + ',')});
+		await selected.waitFor();
+		assert.ok(await selected.evaluate((el) => {
+			const row = el.getBoundingClientRect();
+			const box = el.parentElement.getBoundingClientRect();
+			const hit = document.elementFromPoint(row.x + row.width / 2, row.y + row.height / 2);
+			return document.activeElement === el && el.contains(hit) && row.top >= box.top - 1 && row.bottom <= box.bottom + 1;
+		}), 'Ciudad ' + n);
+	}
+	await key('Escape');
+	await page.waitForFunction(() => document.activeElement?.tagName === 'INPUT');
+	assert.equal(await saved(), 'Inicial');
+	await key('ArrowDown');
+	await key('Enter');
+	assert.equal(await saved(), 'Ciudad 1');
 	assert.deepEqual(errors, []);
 });
