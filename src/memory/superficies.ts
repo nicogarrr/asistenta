@@ -241,3 +241,74 @@ export function explicarOrigen(
   }
   return lineas.join('\n');
 }
+
+/**
+ * El dueño también por mensajería tras flag (WhatsApp/Signal).
+ *
+ * Hasta aquí «superficie del dueño» era solo el DM de Telegram y `local`:
+ * si Nicolás enciende WhatsApp (PA_WHATSAPP_CANAL=1, su número en
+ * PA_WHATSAPP_CANAL_DUENO), su hilo era un chat más — sin nota personal,
+ * sin preferencias del perfil y sin `/personal` (entrevista, feedback
+ * útil/no útil, evals), aunque el adaptador ya lo marcaba `authorised`.
+ * La misma persona en otra superficie no puede perder su perfil.
+ *
+ * Reglas, fail-closed como el resto de canales tras flag:
+ * - Solo con el flag del canal en «1» exacto: apagado, ni el hilo viejo
+ *   de una rutina cuenta como dueño.
+ * - Solo DM: en WhatsApp chatId === userId (el número); en Signal el
+ *   grupo lleva chatId `group:…` y nunca cuenta, aunque el dueño hable.
+ * - El número tiene que estar en la lista del dueño del `.env`
+ *   (PA_WHATSAPP_CANAL_DUENO / PA_SIGNAL_CANAL_DUENO), la misma que usa
+ *   el adaptador para `authorised`: aquí se vuelve a comprobar, no se
+ *   fía uno del ámbito solo.
+ * Telegram no pasa por aquí: su dueño ya lo decide `isOwnerDm`.
+ */
+const CANALES_DUENO_MENSAJERIA = [
+  { channel: 'whatsapp', flag: 'PA_WHATSAPP_CANAL', lista: 'PA_WHATSAPP_CANAL_DUENO' },
+  { channel: 'signal', flag: 'PA_SIGNAL_CANAL', lista: 'PA_SIGNAL_CANAL_DUENO' },
+] as const;
+
+const soloDigitos = (s: string): string => s.replace(/\D/g, '');
+
+function numerosDueno(
+  canal: (typeof CANALES_DUENO_MENSAJERIA)[number],
+  env: Record<string, string | undefined>,
+): Set<string> {
+  if (env[canal.flag] !== '1') return new Set();
+  return new Set(
+    (env[canal.lista] ?? '')
+      .split(/[,;\s]+/)
+      .map(soloDigitos)
+      .filter((n) => n.length >= 7),
+  );
+}
+
+/**
+ * ¿Este entrante es el DM del dueño por WhatsApp/Signal? Exige además
+ * `authorised` del adaptador: dos comprobaciones de la misma lista.
+ */
+export function esDmDuenoMensajeria(
+  inbound: { channel: string; chatId: string; userId: string; authorised: boolean },
+  env: Record<string, string | undefined> = process.env,
+): boolean {
+  if (!inbound.authorised || inbound.chatId !== inbound.userId) return false;
+  const canal = CANALES_DUENO_MENSAJERIA.find((c) => c.channel === inbound.channel);
+  if (!canal) return false;
+  return numerosDueno(canal, env).has(soloDigitos(inbound.userId));
+}
+
+/**
+ * ¿Este hilo (clave `canal:cuenta:chatId[:hilo]`, ver chatKey) es el DM
+ * del dueño por WhatsApp/Signal? Es la versión por ámbito de
+ * `esDmDuenoMensajeria`, para turnos sin entrante vivo (rutinas, voz
+ * sobre ese hilo): el chatId del DM es el número del dueño.
+ */
+export function esHiloDuenoMensajeria(
+  threadKey: string,
+  env: Record<string, string | undefined> = process.env,
+): boolean {
+  const [channel, , chatId] = threadKey.split(':');
+  const canal = CANALES_DUENO_MENSAJERIA.find((c) => c.channel === channel);
+  if (!canal || !chatId || chatId.startsWith('group')) return false;
+  return numerosDueno(canal, env).has(soloDigitos(chatId));
+}

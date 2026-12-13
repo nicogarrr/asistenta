@@ -77,7 +77,10 @@ const BASE: ReadonlyArray<Omit<ChannelCapabilities, 'state'>> = [
     channel: 'whatsapp',
     label: 'WhatsApp',
     flag: 'PA_WHATSAPP_CANAL',
-    buttons: false,
+    // Botones interactivos de la Cloud API: máximo 3 (whatsapp.ts lo
+    // hace cumplir). Sirven para decisiones cortas (útil/no útil); las
+    // aprobaciones siguen por código, no por botón.
+    buttons: true,
     editable: false,
     voiceNote: false,
     images: true,
