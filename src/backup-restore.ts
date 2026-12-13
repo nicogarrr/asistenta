@@ -119,7 +119,9 @@ export function restoreBackup(opts: {
   let current = '';
   try {
     for (const name of readdirSync(source)) {
-      if (name === 'backups') continue;
+      // El manifiesto es de la copia, no del estado: ni se restaura ni se
+      // reporta como omitido (asustaba sin motivo en cada restauración).
+      if (name === 'backups' || name === BACKUP_MANIFEST_NAME) continue;
       if (!restorable(name)) {
         skipped.push(name);
         continue;
