@@ -100,11 +100,26 @@ export function comandoPersonalChat(
   const sub = norm(palabras[0] ?? '');
   const resto = palabras.slice(1).join(' ');
 
-  // Feedback hablando: «útil», «no útil <corrección> [aprende esto]».
+  // Feedback hablando: «útil», «no útil <corrección> [aprende esto]» y
+  // también el botón/reacción tal cual vuelve de mensajería («👍 Útil»,
+  // «👎», «👎 No útil <corrección>»): pulsar no puede exigir reescribir.
+  const emoji = palabras[0] ?? '';
+  const trasEmoji = norm(palabras[1] ?? '') === 'util' || norm(palabras[1] ?? '') === 'no'
+    ? palabras.slice(norm(palabras[1] ?? '') === 'no' ? 3 : 2).join(' ')
+    : resto;
   const veredicto =
-    sub === 'util' ? 'util' : sub === 'no' && norm(palabras[1] ?? '') === 'util' ? 'no-util' : null;
+    sub === 'util' || emoji === '👍'
+      ? 'util'
+      : (sub === 'no' && norm(palabras[1] ?? '') === 'util') || emoji === '👎'
+        ? 'no-util'
+        : null;
   if (veredicto) {
-    let correccion = veredicto === 'util' ? resto : palabras.slice(2).join(' ');
+    let correccion =
+      emoji === '👍' || emoji === '👎'
+        ? trasEmoji
+        : veredicto === 'util'
+          ? resto
+          : palabras.slice(2).join(' ');
     const confirmada = /\baprende esto\b/i.test(correccion);
     if (confirmada) correccion = correccion.replace(/\baprende esto\b/i, '').trim();
     const accionId = `chat-${deps.ahora ?? new Date().toISOString()}`;
