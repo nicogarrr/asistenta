@@ -42,7 +42,9 @@ describe('gaps-16: «📲 .ics (iPhone)» de /calendario add', () => {
   });
 
   it('cli: la confirmación de /calendario lleva el botón y «ics» lee el local.ics', () => {
-    const src = readFileSync(join(__dirname, '..', 'src', 'cli.ts'), 'utf8');
+    const src =
+      readFileSync(join(__dirname, '..', 'src', 'cli.ts'), 'utf8') +
+      readFileSync(join(__dirname, '..', 'src/daemon/comandos-personales.ts'), 'utf8');
     expect(src).toMatch(
       /commandButton\(\s*'📲 \.ics \(iPhone\)',\s*'calendario',\s*localUidHash\(title, start\),\s*'ics',?\s*\)/,
     );
