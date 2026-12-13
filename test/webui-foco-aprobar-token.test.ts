@@ -117,7 +117,7 @@ const denegar = { id: 'deny', texto: 'Denegar', hecho: 'Denegado' };
 
 describe('panel: foco tras decidir una aprobación', () => {
   it('tras decidir, el foco va al aviso «Permitido…» y nunca al botón de otra aprobación', async () => {
-    const m = montarAprobacion(() => Promise.resolve({}), true);
+    const m = montarAprobacion(() => Promise.resolve({ ok: true }), true);
     m.botones[0]?.focus();
     await m.aprobar('a1', unaVez, m.tarjeta);
     const aviso = m.contenedor.children[0];
@@ -128,7 +128,10 @@ describe('panel: foco tras decidir una aprobación', () => {
   });
 
   it('si la decisión falla, el foco vuelve al botón pulsado (ya activo) para reintentar', async () => {
-    const m = montarAprobacion(() => Promise.reject(new Error('HTTP 500')), false);
+    const m = montarAprobacion(
+      () => Promise.reject(Object.assign(new Error('HTTP 500'), { estado: 500 })),
+      false,
+    );
     doc.activeElement = doc.body; // el botón pulsado se desactivó y perdió el foco
     await m.aprobar('a1', denegar, m.tarjeta);
     expect(m.botones[1]?.disabled).toBe(false);
