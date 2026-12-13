@@ -4,6 +4,7 @@ import { type CalendarioDeps, leerCalendario } from '../conexiones/calendario.js
 import { ConexionDenegada, type RegistroConexiones } from '../conexiones/ficha.js';
 import { type GithubDeps, leerPrsAbiertas } from '../conexiones/github.js';
 import { type BuscarCorreo, leerCorreo } from '../conexiones/gmail.js';
+import { buscarGmailOAuth, textoCorreosOAuth } from '../conexiones/gmail-oauth.js';
 import { type FuenteMensajeria, fuenteTelegramMensajeria } from '../conexiones/mensajeria.js';
 import {
   buscarUnificado,
@@ -51,7 +52,7 @@ const Params = lazySchema(() =>
   Type.Object({
     accion: Type.String({
       description:
-        '«lista»: las cuentas conectadas (id, tipo, estado, repos). «calendario»: próximos eventos (título y hora) de la ficha de Calendario. «prs»: PR abiertas de un repo de la ficha de GitHub. «correo»: últimos correos (remitente, asunto, fecha; nunca el contenido) de la ficha de Gmail, SOLO si el dueño lo ha pedido en este mensaje. Con PA_CONECTORES_REALES=1 además: «catalogo» (estado de correo/calendario/Drive/mensajería), «buscar» (metadatos en las cuatro fuentes, sin cuerpos ni contenido) y «proponer» (propuesta de escritura con aprobación única; nunca se ejecuta).',
+        '«lista»: las cuentas conectadas (id, tipo, estado, repos). «calendario»: próximos eventos (título y hora) de la ficha de Calendario. «prs»: PR abiertas de un repo de la ficha de GitHub. «correo»: últimos correos (remitente, asunto, fecha; nunca el contenido) de la ficha de Gmail, SOLO si el dueño lo ha pedido en este mensaje. «correo_oauth»: lo mismo por la API de Gmail con gmail.readonly (sin ficha; solo con PA_CONECTORES_OAUTH=1 y consentimiento, si no dice el paso exacto y no lee nada), también SOLO si el dueño lo ha pedido en este mensaje. Con PA_CONECTORES_REALES=1 además: «catalogo» (estado de correo/calendario/Drive/mensajería), «buscar» (metadatos en las cuatro fuentes, sin cuerpos ni contenido) y «proponer» (propuesta de escritura con aprobación única; nunca se ejecuta).',
     }),
     consulta: Type.Optional(
       Type.String({
@@ -195,8 +196,20 @@ export function createConexionesLeerTool(
       });
       return `Propuesta registrada (${p.id}): ${p.tipo} → ${lineaLimpia(p.destino)}. Queda pendiente de aprobación única y, aunque se apruebe, no se ejecutará: no hay ejecutor.`;
     }
+    if (accion === 'correo_oauth') {
+      // Gmail por API (gmail.readonly), sin ficha IMAP: el marco comprueba el
+      // flag antes de tocar bóveda o red; sin consentimiento dice el paso.
+      if (!deps.googleVault) {
+        return 'Gmail por API no está disponible en esta sesión: falta la bóveda de Google. Se conecta en el PC con PA_CONECTORES_OAUTH=1 y «pa conexiones oauth conectar gmail» (docs/conectores-oauth.md).';
+      }
+      const correos = await buscarGmailOAuth(
+        { vault: deps.googleVault, fetch: deps.fetchFn, now: deps.now, env: deps.env },
+        { de: args.de, asunto: args.asunto, sinLeer: args.sin_leer },
+      );
+      return textoCorreosOAuth(correos);
+    }
     if (accion !== 'calendario' && accion !== 'prs' && accion !== 'correo') {
-      return 'Acciones: lista, calendario, prs, correo, catalogo, buscar, proponer. Esta herramienta solo lee; escribir solo se propone y nunca se ejecuta.';
+      return 'Acciones: lista, calendario, prs, correo, correo_oauth, catalogo, buscar, proponer. Esta herramienta solo lee; escribir solo se propone y nunca se ejecuta.';
     }
     const ficha = (args.ficha ?? '').trim();
     if (ficha === '') return 'Falta la ficha: pídela con la acción «lista».';

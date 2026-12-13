@@ -60,7 +60,10 @@ Por cada conector que quieras encender, en el PC:
    (`apagado`, `sin_cliente`, `sin_consentimiento`, `falta_scope`,
    `conectado`) y el siguiente paso, sin mostrar ningún valor secreto.
 7. Prueba de lectura: `pa conexiones oauth gmail` (o con texto:
-   `pa conexiones oauth gmail factura`).
+   `pa conexiones oauth gmail factura`). Con el consentimiento dado, el
+   agente también lo usa en el chat: acción `correo_oauth` de
+   `conexiones_leer` (metadatos, solo si lo pides en ese mensaje; con el
+   flag apagado o sin consentimiento no lee nada y dice el paso exacto).
 
 ## Mensajería
 
