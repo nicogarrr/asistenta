@@ -24,6 +24,7 @@
  */
 import { statSync } from 'node:fs';
 import { join } from 'node:path';
+import { aprendizajePausadoEn } from '../privacidad/control-datos.js';
 import { respuestasAplicables, resumenPersonal } from './entrevista.js';
 import {
   AlmacenPersonal,
@@ -217,4 +218,80 @@ export function notaPersonalTurno(stateDir: string, mensaje?: string): string {
 export function politicaProactividadTurno(stateDir: string): PoliticaProactividad {
   const estado = estadoCacheado(stateDir);
   return estado ? politicaDesdeEstado(estado) : politicaDesdeRespuestas([]);
+}
+
+/**
+ * Puerta única del aprendizaje por turno.
+ *
+ * Hasta aquí cada superficie decidía por su cuenta: la pausa de
+ * aprendizaje del panel de privacidad solo frenaba las lecciones de
+ * herramientas (daemon/learn-from-run.ts) y revocar la categoría
+ * «aprendizaje» solo frenaba el feedback; las reglas de correcciones,
+ * los instintos, los nudges y la captura de datos dichos seguían
+ * aprendiendo tras un «no» explícito del dueño. Un no tiene que valer
+ * en todas partes o no vale.
+ *
+ * Fuentes:
+ * - `explicito`: orden directa de guardar («recuerda que…», feedback
+ *   confirmado). Manda sobre la pausa: es el dueño pidiendo en el
+ *   momento, no el agente aprendiendo solo.
+ * - `correccion`: preferencia declarada al corregir («prefiero…»,
+ *   «no uses…»). Se aprende sin entrevista previa (es declaración en
+ *   el momento, visible con /aprendido y borrable), pero no tras
+ *   pausar ni revocar «aprendizaje».
+ * - `automatico`: lo inferido/observado (instintos, nudges, datos
+ *   dichos sin pedir guardar, lecciones). Igual que `correccion`:
+ *   pausa o revocación lo apagan en el acto. Los hechos inferidos del
+ *   perfil y el feedback siguen exigiendo además su sí explícito en
+ *   sus propias puertas (perfil-vivo.ts, feedback.ts).
+ *
+ * Sin decisión (categoría sin preguntar) no se bloquea: bloquear por
+ * defecto apagaría el aprendizaje que el dueño ya usa y ve. Lo que
+ * esta puerta hace cumplir es el NO y la pausa, en todas las
+ * superficies y desde el siguiente turno (lee disco con la misma
+ * caché por mtime que la nota personal; la pausa se lee directa).
+ */
+export type FuenteAprendizaje = 'explicito' | 'correccion' | 'automatico';
+
+export interface DecisionAprendizaje {
+  permitido: boolean;
+  motivo: 'ok' | 'explicito' | 'pausado' | 'revocado' | 'veto';
+}
+
+const VETO_GUARDAR = /\bno\s+(lo\s+|esto\s+|eso\s+)?(guardes|apuntes|recuerdes|anotes|aprendas)\b/i;
+
+export function decisionAprendizajeTurno(
+  stateDir: string,
+  fuente: FuenteAprendizaje,
+  texto?: string,
+): DecisionAprendizaje {
+  // Veto en el propio mensaje («prefiero X, pero no lo guardes»): manda
+  // sobre todo, también sobre una orden explícita contradictoria.
+  if (texto && VETO_GUARDAR.test(texto)) return { permitido: false, motivo: 'veto' };
+  if (fuente === 'explicito') return { permitido: true, motivo: 'explicito' };
+  try {
+    if (aprendizajePausadoEn(stateDir)) return { permitido: false, motivo: 'pausado' };
+  } catch {
+    // Ajustes ilegibles: aprendizajePausadoEn ya degrada a pausado;
+    // si ni eso se puede leer, no aprender solo es lo seguro.
+    return { permitido: false, motivo: 'pausado' };
+  }
+  const estado = estadoCacheado(stateDir);
+  if (estado?.consentimientos.aprendizaje === false) {
+    return { permitido: false, motivo: 'revocado' };
+  }
+  return { permitido: true, motivo: 'ok' };
+}
+
+/** Atajo booleano para los llamadores del turno. Nunca lanza. */
+export function aprendizajeTurnoPermitido(
+  stateDir: string,
+  fuente: FuenteAprendizaje = 'automatico',
+  texto?: string,
+): boolean {
+  try {
+    return decisionAprendizajeTurno(stateDir, fuente, texto).permitido;
+  } catch {
+    return fuente === 'explicito';
+  }
 }
