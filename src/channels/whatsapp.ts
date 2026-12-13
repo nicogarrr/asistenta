@@ -13,6 +13,16 @@
  * no autorizado y el agente ya sabe qué hacer con eso. La firma del webhook
  * (x-hub-signature-256 con el app secret) se verifica antes de parsear:
  * un POST sin firma válida no es un mensaje, es ruido de internet.
+ *
+ * Botones: la Cloud API admite mensajes interactivos con hasta 3 botones
+ * de respuesta (título ≤20 caracteres, id ≤256). Salen cuando el
+ * `Outbound` trae `buttons` (p. ej. el «👍 Útil / 👎 No útil» del
+ * feedback, personal/feedback.ts); más de 3 es un error claro, no un
+ * recorte en silencio. La pulsación vuelve como `interactive`
+ * (button_reply/list_reply) y entra como texto normal con el título del
+ * botón y `replyToMessageId` al mensaje que llevaba los botones, igual
+ * que una respuesta citada (`context.id`) o una reacción (👍/👎 a una
+ * respuesta: entra como texto entre corchetes, nunca como comando).
  */
 
 import { createHmac, timingSafeEqual } from 'node:crypto';
@@ -96,7 +106,20 @@ interface WaMessage {
   image?: { id?: string; caption?: string };
   document?: { id?: string; caption?: string; filename?: string };
   audio?: { id?: string };
+  /** Respuesta citada o pulsación de botón: id del mensaje original. */
+  context?: { id?: string };
+  interactive?: {
+    type?: string;
+    button_reply?: { id?: string; title?: string };
+    list_reply?: { id?: string; title?: string };
+  };
+  reaction?: { message_id?: string; emoji?: string };
 }
+
+/** Topes de la Cloud API para botones de respuesta interactivos. */
+export const WHATSAPP_MAX_BOTONES = 3;
+export const WHATSAPP_BOTON_TITULO_MAX = 20;
+export const WHATSAPP_BOTON_ID_MAX = 256;
 
 /** Payload del webhook → entrantes normalizados. Lo que no es mensaje, fuera. */
 export function parseWhatsAppWebhook(payload: unknown, config: WhatsAppConfig): Inbound[] {
@@ -116,10 +139,29 @@ export function parseWhatsAppWebhook(payload: unknown, config: WhatsAppConfig): 
       for (const msg of value?.messages ?? []) {
         if (!msg.from || !msg.id) continue;
         const from = digits(msg.from);
-        const text = msg.text?.body ?? msg.image?.caption ?? msg.document?.caption ?? '';
+        // Pulsación de botón/lista: el título ES lo que la persona eligió
+        // («👍 Útil»); el id del botón viaja en el texto entre corchetes
+        // solo si no coincide con el título, para que la acción opaca
+        // (p. ej. `fb:util:<id>`) no se pierda por el camino.
+        const reply = msg.interactive?.button_reply ?? msg.interactive?.list_reply;
+        const emoji = msg.type === 'reaction' ? msg.reaction?.emoji?.trim() : undefined;
+        const text =
+          msg.text?.body ??
+          msg.image?.caption ??
+          msg.document?.caption ??
+          (reply?.title
+            ? reply.id && reply.id !== reply.title
+              ? `${reply.title} [${reply.id}]`
+              : reply.title
+            : emoji
+              ? `[Reacción ${emoji} a tu mensaje]`
+              : '');
         if (!text && msg.type !== 'audio' && msg.type !== 'image' && msg.type !== 'document') {
           continue;
         }
+        const replyTo = msg.context?.id ?? (emoji ? msg.reaction?.message_id : undefined);
+        // Un timestamp corrupto no tumba el lote: sin fecha, no NaN.
+        const ts = msg.timestamp ? Number(msg.timestamp) : NaN;
         out.push({
           channel: WHATSAPP_CHANNEL,
           account: config.phoneNumberId,
@@ -130,9 +172,10 @@ export function parseWhatsAppWebhook(payload: unknown, config: WhatsAppConfig): 
           authorised: config.ownerNumbers.includes(from),
           messageId: msg.id,
           receivedAt: new Date().toISOString(),
-          ...(msg.timestamp
-            ? { sentAt: new Date(Number(msg.timestamp) * 1000).toISOString() }
+          ...(Number.isFinite(ts) && ts > 0
+            ? { sentAt: new Date(ts * 1000).toISOString() }
             : {}),
+          ...(replyTo ? { replyToMessageId: replyTo } : {}),
           ...(msg.image?.id ? { photoFileId: msg.image.id } : {}),
           ...(msg.document?.id
             ? { documentFileId: msg.document.id, documentName: msg.document.filename }
@@ -208,6 +251,38 @@ export class WhatsAppChannel implements ChannelAdapter {
   }
 
   async send(outbound: Outbound): Promise<string | null> {
+    const body = outbound.format === 'marks' ? stripMarks(outbound.text) : outbound.text;
+    const buttons = outbound.buttons ?? [];
+    if (buttons.length > WHATSAPP_MAX_BOTONES) {
+      throw new Error(
+        `WhatsApp admite como mucho ${WHATSAPP_MAX_BOTONES} botones por mensaje y se pidieron ${buttons.length}: la decisión va por Telegram o por código`,
+      );
+    }
+    const payload: Record<string, unknown> = {
+      messaging_product: 'whatsapp',
+      to: digits(outbound.chatId),
+      ...(outbound.replyToMessageId
+        ? { context: { message_id: outbound.replyToMessageId } }
+        : {}),
+      ...(buttons.length
+        ? {
+            type: 'interactive',
+            interactive: {
+              type: 'button',
+              body: { text: body },
+              action: {
+                buttons: buttons.map((b) => ({
+                  type: 'reply',
+                  reply: {
+                    id: b.action.slice(0, WHATSAPP_BOTON_ID_MAX),
+                    title: b.label.slice(0, WHATSAPP_BOTON_TITULO_MAX),
+                  },
+                })),
+              },
+            },
+          }
+        : { type: 'text', text: { body } }),
+    };
     const res = await this.#fetch(
       `https://graph.facebook.com/v21.0/${this.#config.phoneNumberId}/messages`,
       {
@@ -216,12 +291,7 @@ export class WhatsAppChannel implements ChannelAdapter {
           Authorization: `Bearer ${this.#config.token}`,
           'Content-Type': 'application/json',
         },
-        body: JSON.stringify({
-          messaging_product: 'whatsapp',
-          to: digits(outbound.chatId),
-          type: 'text',
-          text: { body: outbound.format === 'marks' ? stripMarks(outbound.text) : outbound.text },
-        }),
+        body: JSON.stringify(payload),
       },
     );
     if (!res.ok) throw new Error(`WhatsApp Graph API respondió ${res.status}`);
