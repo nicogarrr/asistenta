@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process';
 import { runInNewContext } from 'node:vm';
 import { describe, expect, it } from 'vitest';
 import { etiquetaCampo, formatearCampo } from '../src/webui/client-format.js';
@@ -39,6 +40,34 @@ describe('panel: fechas, duraciones y etiquetas legibles', () => {
     expect(etiquetaCampo('uptimeSeconds')).toBe('Tiempo encendido');
     expect(etiquetaCampo('expiresAt')).toBe('Caduca');
     expect(etiquetaCampo('lastRunAt')).toBe('Last Run At');
+  });
+
+  it('el script servido con tsx funciona en el navegador sin helpers de Node', () => {
+    // Vitest y tsc no aplican la misma transformación que npm run dev.
+    const script = execFileSync(
+      process.execPath,
+      [
+        '--import',
+        'tsx',
+        '--input-type=module',
+        '-e',
+        "import {renderFormatScript} from './src/webui/page.ts'; process.stdout.write(renderFormatScript());",
+      ],
+      { encoding: 'utf8', timeout: 10_000 },
+    );
+    const ctx: { asistentaFormato?: typeof import('../src/webui/client-format.js') } = {};
+    runInNewContext(script, ctx);
+    const formato = ctx.asistentaFormato;
+    expect(formato?.resumenAprobacion({ title: 'Revisar' }, 0).titulo).toBe('Revisar');
+    expect(
+      formato?.recordatorioAprobacion({ createdAt: 0, expiresAt: 300_000 }, 181_000),
+    ).toContain('Sigue esperando');
+    expect(formato?.anuncioPendientes(0, 1)).toContain('Nueva aprobación');
+    expect(formato?.formatearCampo('uptimeSeconds', 75)).toBe('1 min 15 s');
+    expect(formato?.resumenSesion({ title: 'Prueba', startedAt: 123_000 }, 0, 123_400).titulo).toBe(
+      'Prueba',
+    );
+    expect(ctx).not.toHaveProperty('__name');
   });
 
   it('la copia del navegador formatea igual y la página la usa', () => {
