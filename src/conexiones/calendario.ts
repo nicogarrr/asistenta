@@ -5,7 +5,12 @@
  * ubicaciones ni descripciones. Solo hace GET a la API de calendario de Google.
  */
 import { googleFetch } from '../google/oauth.js';
-import { ConexionDenegada, ProveedorNoAutoriza, type RegistroConexiones } from './ficha.js';
+import {
+  ConexionDenegada,
+  ProveedorNoAutoriza,
+  type RegistroConexiones,
+  type ResolverVinculada,
+} from './ficha.js';
 
 export const CALENDARIO_URL = 'https://www.googleapis.com/calendar/v3/calendars/primary/events';
 export const CALENDARIO_DIAS = 14;
@@ -23,6 +28,8 @@ export interface EventoResumen {
 export interface CalendarioDeps {
   fetch?: typeof fetch;
   now?: () => number;
+  /** Ficha vinculada a Google OAuth: resuelve el access token vigente. */
+  resolverVinculada?: ResolverVinculada;
 }
 
 const texto = (v: unknown): string => (typeof v === 'string' ? v : '');
@@ -65,7 +72,11 @@ export async function leerCalendario(
   const ahora = (deps.now ?? Date.now)();
   return registro.conToken(
     fichaId,
-    { accion: 'leer', motivo: 'Próximos eventos del calendario' },
+    {
+      accion: 'leer',
+      motivo: 'Próximos eventos del calendario',
+      resolverVinculada: deps.resolverVinculada,
+    },
     async (token) => {
       const url = new URL(CALENDARIO_URL);
       url.searchParams.set('timeMin', new Date(ahora).toISOString());

@@ -420,7 +420,9 @@ export function renderPage(cfg: AvatarConfig = avatarConfig()): string {
     .aprobacion h3 { margin: 0; font-size: 14px; word-break: break-word; }
     /* Rejilla de columnas iguales: 2×2 en escritorio, una columna en el móvil; nunca un botón suelto en su fila. */
     .aprobacion .botones {
-      display: grid; grid-template-columns: repeat(auto-fill, minmax(11.5rem, 1fr));
+      /* A 390px queda una columna de ~308px: min(...,100%) evita desbordar
+         si la tarjeta se estrecha más (zoom, texto grande). */
+      display: grid; grid-template-columns: repeat(auto-fill, minmax(min(11.5rem, 100%), 1fr));
       gap: 6px; margin-top: 9px;
     }
     .aprobacion .pregunta { margin: 0; font-size: 15px; font-weight: 600; line-height: 1.4; word-break: break-word; }
@@ -428,7 +430,7 @@ export function renderPage(cfg: AvatarConfig = avatarConfig()): string {
     .aprobacion .caduca { margin: 6px 0 0; font-size: 13px; color: var(--texto); font-variant-numeric: tabular-nums; }
     .aprobacion .caduca.urgente { color: var(--mal); }
     .aprobacion .recordatorio { margin: 6px 0 0; font-size: 13px; font-weight: 600; color: var(--mal); }
-    .aprobacion .botones button { padding: 8px 12px; font-size: 14px; min-height: 40px; }
+    .aprobacion .botones button { padding: 8px 12px; font-size: 14px; min-height: 44px; }
     .aprobacion .botones button.permitir { border-color: #1d4f35; background: #0f241a; color: var(--ok); }
     .aprobacion .botones button.siempre { border-color: #6b4f1d; color: #fcd34d; background: transparent; }
     .aprobacion .botones button.denegar { border-color: #5b2424; background: #241111; color: var(--mal); }
@@ -440,7 +442,7 @@ export function renderPage(cfg: AvatarConfig = avatarConfig()): string {
     .aprobacion.caducada .botones button:disabled { opacity: 1; color: var(--suave); border-color: var(--borde); border-style: dashed; background: transparent; cursor: not-allowed; }
     .sesion .muted { margin: 2px 0 0; font-size: 13px; }
     .sesion .extracto { margin: 6px 0 0; font-size: 13px; line-height: 1.4; word-break: break-word; }
-    .aprobacion .botones button { white-space: nowrap; }
+    .aprobacion .botones button { white-space: normal; overflow-wrap: anywhere; }
     .tarjeta-cuerpo.sin-tope { max-height: none; }
     .tarjeta.pendiente { border-color: #6b4f1d; box-shadow: 0 0 0 1px #6b4f1d55, 0 14px 40px #0004; }
     .contador {
@@ -539,7 +541,8 @@ export function renderPage(cfg: AvatarConfig = avatarConfig()): string {
     .guia-opciones button { min-width: 44px; min-height: 44px; font-size: 19px; padding: 6px; }
     .guia-opciones button[aria-pressed="true"] { border-color: var(--avatar-color, var(--acento)); box-shadow: 0 0 0 2px var(--avatar-color, var(--acento)); }
     .guia-opciones button.guia-color { border-radius: 50%; width: 40px; height: 40px; min-width: 40px; }
-    .guia-botones { display: flex; align-items: center; gap: 10px; margin-top: 18px; }
+    .guia-botones { display: flex; align-items: center; gap: 10px; margin-top: 18px; flex-wrap: wrap; }
+    .guia button { max-width: 100%; white-space: normal; overflow-wrap: anywhere; min-height: 44px; }
     .guia-hueco { flex: 1; }
     .guia-primario { background: #14532d; border-color: #166534; font-weight: 600; }
     @media (max-width: 760px) {

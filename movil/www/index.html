@@ -36,9 +36,12 @@
      Tailscale y tu token, una sola vez.</p>
   <label for="url">Dirección del panel</label>
   <input id="url" type="url" inputmode="url" autocomplete="off"
+         autocapitalize="none" autocorrect="off" spellcheck="false" enterkeyhint="next"
          placeholder="https://tu-pc.tu-red.ts.net">
   <label for="token">Token del panel</label>
-  <input id="token" type="password" autocomplete="off" placeholder="Token">
+  <input id="token" type="password" autocomplete="off"
+         autocapitalize="none" autocorrect="off" spellcheck="false" enterkeyhint="go"
+         placeholder="Token">
   <button id="entrar" type="button">Entrar</button>
   <p id="error" role="alert"></p>
   <p class="nota">La app guarda solo la dirección, nunca el token: el token se
@@ -66,7 +69,7 @@
     return 'https://' + url.hostname;
   }
 
-  document.getElementById('entrar').addEventListener('click', function () {
+  function entrar() {
     var base = validarUrlPanel(urlInput.value);
     if (!base) {
       error.textContent =
@@ -77,6 +80,13 @@
     try { localStorage.setItem(CLAVE_URL, base); } catch (e) { /* sin memoria: se entra igual */ }
     var token = tokenInput.value.trim();
     window.location.replace(base + '/' + (token ? '?token=' + encodeURIComponent(token) : ''));
+  }
+  document.getElementById('entrar').addEventListener('click', entrar);
+  // Enter en cualquier campo entra igual que tocar el botón (teclado móvil).
+  [urlInput, tokenInput].forEach(function (campo) {
+    campo.addEventListener('keydown', function (ev) {
+      if (ev.key === 'Enter') { ev.preventDefault(); entrar(); }
+    });
   });
 </script>
 </body>

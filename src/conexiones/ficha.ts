@@ -57,7 +57,16 @@ export interface Ficha {
   revocadaEn: number | null;
   /** true mientras la ficha está revocada pero el borrado del token local no se ha confirmado. */
   tokenSinBorrar: boolean;
+  /**
+   * Ficha vinculada al consentimiento OAuth de Google: NO guarda token propio
+   * (el refresh vive solo en la bóveda Google); al leer, el access token se
+   * resuelve en el momento vía `resolverVinculada` de `conToken`.
+   */
+  vinculada?: 'google_oauth';
 }
+
+/** Resuelve el access token vigente de una ficha vinculada; undefined = ya no hay consentimiento. */
+export type ResolverVinculada = (conector: Conector) => Promise<string | undefined>;
 
 export interface UsoRegistro {
   at: number;
@@ -209,6 +218,29 @@ export class RegistroConexiones {
     await this.#tokens.set(claveToken(id), o.token);
     f.alcances = [...new Set(o.alcances)];
     f.recursos = [...new Set((o.recursos ?? []).map((r) => r.trim()).filter((r) => r !== ''))];
+    delete f.vinculada;
+    f.estado = 'conectada';
+    f.conectadaEn = this.#now();
+    this.#guardar();
+    return this.ver(id) as Ficha;
+  }
+
+  /**
+   * Confirmación de una ficha vinculada a Google OAuth (consentimiento ya dado
+   * en el navegador del PC): queda `conectada` solo-lectura SIN guardar ningún
+   * token en este registro. Solo Gmail/Calendario/Drive pueden vincularse.
+   */
+  confirmarVinculada(id: string): Ficha {
+    const f = this.#ficha(id);
+    if (f.estado !== 'pendiente') {
+      throw new ConexionDenegada(`La conexión está «${f.estado}»: no se puede confirmar.`);
+    }
+    if (f.conector !== 'gmail' && f.conector !== 'calendario' && f.conector !== 'drive') {
+      throw new ConexionDenegada('Ese conector no se vincula a Google OAuth.');
+    }
+    f.alcances = ['leer'];
+    f.recursos = [];
+    f.vinculada = 'google_oauth';
     f.estado = 'conectada';
     f.conectadaEn = this.#now();
     this.#guardar();
@@ -266,6 +298,9 @@ export class RegistroConexiones {
     }
     f.tokenSinBorrar = !tokenBorrado;
     this.#guardar();
+    // Vinculada a Google OAuth: no hay token propio que revocar aquí; el
+    // consentimiento se revoca con «pa google desconectar» (lo dice quien llama).
+    if (f.vinculada) return { id, tokenBorrado, proveedor: 'no_aplica' };
     if (token === undefined || token === '') return { id, tokenBorrado, proveedor: 'sin_token' };
     if (!this.#revocarEnProveedor) return { id, tokenBorrado, proveedor: 'no_aplica' };
     try {
@@ -295,7 +330,13 @@ export class RegistroConexiones {
    */
   async conToken<T>(
     id: string,
-    o: { accion: Accion; recurso?: string; motivo: string },
+    o: {
+      accion: Accion;
+      recurso?: string;
+      motivo: string;
+      /** Solo fichas vinculadas: resuelve el access token vigente (Google OAuth). */
+      resolverVinculada?: ResolverVinculada;
+    },
     fn: (token: string) => Promise<T>,
   ): Promise<T> {
     const f = this.#ficha(id);
@@ -313,12 +354,37 @@ export class RegistroConexiones {
     // las dos con una sola plaza libre. Si luego no hay token, la plaza se devuelve.
     const reserva = this.#reservarCupo(f.conector);
     if (reserva === null) negar('Demasiadas lecturas esta hora; espera un poco.');
-    const token = await this.#tokens.get(claveToken(id));
-    if (token === undefined || token === '') {
-      this.#devolverCupo(f.conector, reserva as Plaza);
-      f.estado = 'caducada';
-      this.#guardar();
-      return negar('No hay token guardado: hay que reconectar.');
+    let token: string | undefined;
+    if (f.vinculada) {
+      if (!o.resolverVinculada) {
+        this.#devolverCupo(f.conector, reserva as Plaza);
+        return negar(
+          'Esta conexión va vinculada a Google OAuth y aquí no hay forma de resolver su token: no se lee nada.',
+        );
+      }
+      try {
+        token = await o.resolverVinculada(f.conector);
+      } catch (e) {
+        this.#devolverCupo(f.conector, reserva as Plaza);
+        // Un denegada del resolver (p. ej. flag apagado) no caduca la ficha:
+        // el consentimiento sigue ahí, solo está apagado el interruptor.
+        if (e instanceof ConexionDenegada) return negar(e.message);
+        throw e;
+      }
+      if (token === undefined || token === '') {
+        this.#devolverCupo(f.conector, reserva as Plaza);
+        f.estado = 'caducada';
+        this.#guardar();
+        return negar('Google ya no da token para esta conexión: hay que reconsentir en el PC.');
+      }
+    } else {
+      token = await this.#tokens.get(claveToken(id));
+      if (token === undefined || token === '') {
+        this.#devolverCupo(f.conector, reserva as Plaza);
+        f.estado = 'caducada';
+        this.#guardar();
+        return negar('No hay token guardado: hay que reconectar.');
+      }
     }
     this.#anotar(f, o.accion, recurso, o.motivo, true);
     try {
@@ -328,7 +394,7 @@ export class RegistroConexiones {
         // El token ya no vale: se descarta y la ficha deja de usarse; nada de reintentos en bucle.
         if (f.estado === 'conectada') f.estado = 'caducada';
         this.#guardar();
-        await this.#tokens.delete(claveToken(id)).catch(() => false);
+        if (!f.vinculada) await this.#tokens.delete(claveToken(id)).catch(() => false);
       }
       const texto = e instanceof Error ? e.message : String(e);
       throw new Error(texto.split(token).join('[oculto]'));

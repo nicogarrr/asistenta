@@ -7,12 +7,16 @@ describe('panel: botones de aprobación', () => {
 
   it('van en rejilla de columnas iguales (Denegar no queda solo en otra fila)', () => {
     expect(regla).toContain('display: grid');
-    expect(regla).toMatch(/grid-template-columns: repeat\(auto-fill, minmax\(11\.5rem, 1fr\)\)/);
+    expect(regla).toMatch(
+      /grid-template-columns: repeat\(auto-fill, minmax\(min\(11\.5rem, 100%\), 1fr\)\)/,
+    );
     expect(regla).not.toContain('flex-wrap');
   });
 
-  it('siguen sin partir el texto ni perder el área táctil', () => {
-    expect(html).toMatch(/\.aprobacion \.botones button \{ white-space: nowrap; \}/);
-    expect(html).toMatch(/\.aprobacion \.botones button \{[^}]*min-height: 40px/);
+  it('a 390px el texto envuelve sin desbordar y el área táctil es de 44px', () => {
+    expect(html).toMatch(
+      /\.aprobacion \.botones button \{ white-space: normal; overflow-wrap: anywhere; \}/,
+    );
+    expect(html).toMatch(/\.aprobacion \.botones button \{[^}]*min-height: 44px/);
   });
 });

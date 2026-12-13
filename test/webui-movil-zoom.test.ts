@@ -6,14 +6,24 @@ import { renderPage } from '../src/webui/page.js';
 // Sin navegador: se lee el CSS de la página.
 const html = renderPage();
 function bloqueMovil(): string {
-  const i = html.indexOf('@media (max-width: 780px)');
-  expect(i).toBeGreaterThan(0);
-  let nivel = 0;
-  for (let j = html.indexOf('{', i); j < html.length; j++) {
-    if (html[j] === '{') nivel++;
-    if (html[j] === '}' && --nivel === 0) return html.slice(i, j + 1);
+  // Hay varios bloques @media 780px (nav móvil, rejilla/campos): valen todos.
+  const bloques: string[] = [];
+  let desde = 0;
+  for (;;) {
+    const i = html.indexOf('@media (max-width: 780px)', desde);
+    if (i < 0) break;
+    let nivel = 0;
+    for (let j = html.indexOf('{', i); j < html.length; j++) {
+      if (html[j] === '{') nivel++;
+      if (html[j] === '}' && --nivel === 0) {
+        bloques.push(html.slice(i, j + 1));
+        desde = j + 1;
+        break;
+      }
+    }
   }
-  throw new Error('bloque sin cerrar');
+  expect(bloques.length).toBeGreaterThan(0);
+  return bloques.join('\n');
 }
 function tamanoEnMovil(selector: string): number {
   const bloque = bloqueMovil().replace(/\/\*[\s\S]*?\*\//g, '');

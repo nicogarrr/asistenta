@@ -59,6 +59,18 @@ hoy el push es el de la PWA). Nadie debe pagar nada de esto sin tu sí expreso.
 
 ## Checklist de tiendas (en orden, con dueño)
 
+### Verificable hoy sin cuentas ni gasto (tests en main)
+
+- [x] Primer uso: solo `https://*.ts.net`, guarda solo la URL (nunca el
+  token), Enter entra igual que el botón, sin autocapitalizar la dirección
+  (`test/movil-nativo-conectores.test.ts` + `test/frente-d-conectores-movil.test.ts`).
+- [x] Panel a 390px: aprobaciones en una columna con botones táctiles de
+  44px y texto que envuelve sin desbordar; guía/push sin scroll horizontal.
+- [x] Iconos/splash generados tras `PA_MOVIL_NATIVO=1` exacto; sin flag, el
+  generador se niega y no escribe.
+- [ ] Compilar en Android Studio/Xcode y probar en móvil real (tu PC/Mac):
+  hasta entonces la cáscara es «preparada», no «probada en tienda».
+
 ### Antes de pagar nada (código/decisión)
 
 - [ ] **Decidir el `appId`** (hoy `es.asistenta.app` de marcador en

@@ -613,7 +613,11 @@ export function createThreadTools(deps: ThreadToolsDeps): (thread: Thread) => Ag
       }),
       createAgendaTool((days) => personalAgenda(inboundFor(thread), days)),
       createFestivosTool(),
-      createConexionesLeerTool({ registro: conexiones, broker: approvals }),
+      createConexionesLeerTool({
+        registro: conexiones,
+        broker: approvals,
+        googleVault: { get: vaultGet, set: vaultSet, delete: vaultDelete },
+      }),
       createDeliveriesTool({
         db: memoryDb,
         recentMail: async (since) => {

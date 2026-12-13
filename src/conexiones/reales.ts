@@ -19,7 +19,13 @@
 import type { ApprovalBroker } from '../approvals/broker.js';
 import { leerCalendario } from './calendario.js';
 import { leerDrive } from './drive.js';
-import { type Conector, ConexionDenegada, type Estado, type RegistroConexiones } from './ficha.js';
+import {
+  type Conector,
+  ConexionDenegada,
+  type Estado,
+  type RegistroConexiones,
+  type ResolverVinculada,
+} from './ficha.js';
 import { conectoresRealesActivos, exigirConectoresReales } from './flag.js';
 import { type BuscarCorreo, leerCorreo } from './gmail.js';
 import { type FuenteMensajeria, leerMensajeria } from './mensajeria.js';
@@ -163,6 +169,8 @@ export interface BusquedaDeps {
   buscarCorreo?: BuscarCorreo;
   fuenteMensajeria?: FuenteMensajeria;
   now?: () => number;
+  /** Fichas vinculadas a Google OAuth (calendario/Drive): access token vigente. */
+  resolverVinculada?: ResolverVinculada;
 }
 
 const CONSULTA_MIN = 2;
@@ -197,8 +205,17 @@ export async function buscarUnificado(
     {
       fuente: 'correo',
       leer: async () => {
-        const f = conectada('gmail');
+        const f =
+          registro
+            .listar()
+            .find((x) => x.conector === 'gmail' && x.estado === 'conectada' && !x.vinculada) ??
+          conectada('gmail');
         if (!f) return null;
+        if (f.vinculada) {
+          throw new ConexionDenegada(
+            'Gmail por OAuth no está activada en la búsqueda unificada: se lee con «pa conexiones oauth gmail».',
+          );
+        }
         // Solo cabeceras: asunto (o remitente si parece una dirección).
         const filtro = consulta.includes('@') ? { de: consulta } : { asunto: consulta };
         const correos = await leerCorreo(registro, f.id, filtro, { buscar: deps.buscarCorreo });
@@ -218,6 +235,7 @@ export async function buscarUnificado(
         const eventos = await leerCalendario(registro, f.id, {
           fetch: deps.fetchFn,
           now: deps.now,
+          resolverVinculada: deps.resolverVinculada,
         });
         return eventos
           .filter((e) => plano(e.titulo).includes(aguja))
@@ -238,6 +256,7 @@ export async function buscarUnificado(
         const archivos = await leerDrive(registro, f.id, consulta, {
           fetch: deps.fetchFn,
           env: deps.env,
+          resolverVinculada: deps.resolverVinculada,
         });
         return archivos.slice(0, BUSQUEDA_MAX_POR_FUENTE).map((a) => ({
           fuente: 'drive' as const,
