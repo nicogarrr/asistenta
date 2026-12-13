@@ -35,7 +35,7 @@ for (const [width, height] of [[1280, 720], [1920, 1080]]) {
 		await dialog.getByRole('button', {name: 'Nuvio TV'}).waitFor();
 		await dialog.getByRole('button', {name: 'Moonlight TV'}).waitFor();
 		await dialog.getByRole('button', {name: 'Aurora'}).waitFor();
-		assert.equal(await dialog.getByRole('button').count(), 12);
+		assert.equal(await dialog.getByRole('group', {name: 'Apps visibles'}).getByRole('button').count(), 12);
 		await key('ArrowRight');
 		await focused('Homebrew Channel');
 		await key('ArrowDown');
