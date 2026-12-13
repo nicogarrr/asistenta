@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import {readFileSync} from 'node:fs';
 import {fileURLToPath} from 'node:url';
 
 // Son tamaños de ventana CSS, no modos de captura ni mediciones de una TV.
@@ -82,6 +83,8 @@ test('Home: 3 recomendaciones, tiempo y foco del mando caben al cambiar la panta
 	await page.getByRole('heading', {name: 'Ajustes'}).waitFor();
 	for (let i = 0; i < 24; i++) await press('ArrowDown');
 	const last = page.getByText('Versión', {exact: true});
+	const {version} = JSON.parse(readFileSync(new URL('appinfo.json', dist), 'utf8'));
+	await last.locator('..').getByText('v' + version, {exact: true}).waitFor();
 	assert.ok(await last.evaluate((el) => {
 		const b = el.getBoundingClientRect();
 		return document.elementFromPoint(b.x + b.width / 2, b.y + b.height / 2) === el;
