@@ -38,7 +38,7 @@ export default function Home ({picks, heroSel, dock, dockSel, zone, launchingKey
 			<Dock items={dock} selected={dockSel} active={zone === 'dock'} launchingId={launchingKey} />
 			{appCount > 0 && zone === 'dock' && (
 				<button type="button" tabIndex={-1} onClick={onLibrary}
-					className="absolute right-[7%] flex items-center gap-3 rounded-full border border-white/15 bg-white/5 px-7 py-4 text-2xl font-medium text-white/90"
+					className="absolute right-[7%] flex min-h-[76px] items-center gap-3 rounded-full border border-white/15 bg-white/5 px-7 py-4 text-2xl font-medium text-white/90"
 					style={{bottom: '11%'}}>
 					<span aria-hidden="true">↓</span> Todas las apps
 					<span className="text-[#9dbfff]">{appCount}</span>
