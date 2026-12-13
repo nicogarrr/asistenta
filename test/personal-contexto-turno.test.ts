@@ -75,7 +75,9 @@ describe('nota personal del turno', () => {
 
   it('run-turn inyecta la nota solo en hilo del dueño y sin contenido externo', () => {
     const fuente = readFileSync(join(process.cwd(), 'src/daemon/run-turn.ts'), 'utf8');
-    expect(fuente).toContain('notaPersonalTurno(paths.state)');
+    // Con el mensaje del turno: la nota se selecciona por relevancia
+    // (tokens volátiles); sin mensaje seguiría siendo la completa.
+    expect(fuente).toContain('notaPersonalTurno(paths.state, prompt)');
     const bloque = fuente.slice(fuente.indexOf('let personalNote'));
     expect(bloque.slice(0, 600)).toContain('esHiloDueno(thread) && !opts.external');
   });
