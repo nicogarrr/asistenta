@@ -85,10 +85,35 @@ const PREFER_OR_FROM_NOW = new RegExp(
   ].join('|'),
 );
 
+/**
+ * Feedback de estilo en corto, sin «prefiero» ni «a partir de ahora»:
+ * «más corto», «demasiado largo», «sin rodeos», «háblame en inglés»,
+ * «llámame Nico», «sin emojis». Solo en forma de orden/feedback al
+ * agente: «el viaje es demasiado largo» o «mi hermano me llama…» no
+ * cuentan (exigen arranque o imperativo dirigido a Asistenta).
+ */
+const STYLE_FEEDBACK = new RegExp(
+  [
+    `^(mas )?(corto|breve|directo|conciso|resumido)s?${END}`,
+    `^(demasiado|muy|tan) (largo|larga|largos|largas|extenso|extensa|detallado|detallada)${END}`,
+    `^(sin rodeos|al grano|directo al grano|sin tecnicismos|sin formalidades)${END}`,
+    String.raw`(^|[,.;!¡¿]\s*)(hablame|respondeme|contestame|escribeme|mandame|dime) (en|con) (${LANG}|listas|puntos|prosa)\b`,
+    String.raw`(^|[,.;!¡¿]\s*)(sin|con) (emojis|emoticonos|listas|audios)${END}`,
+    String.raw`(^|[,.;!¡¿]\s*)llamame \S+`,
+    String.raw`(^|[,.;!¡¿]\s*)no me llames \S+`,
+    String.raw`(^|[,.;!¡¿]\s*)(se|sed) (mas )?(breve|corto|directo|conciso|claro)s?${END}`,
+  ].join('|'),
+);
+
 /** ¿Parece el mensaje del dueño una corrección o una preferencia duradera? */
 export function looksLikeCorrection(text: string): boolean {
   const n = norm(text);
-  return CORRECTION.test(n) || LOOSE_CORRECTION.test(n) || PREFER_OR_FROM_NOW.test(n);
+  return (
+    CORRECTION.test(n) ||
+    LOOSE_CORRECTION.test(n) ||
+    PREFER_OR_FROM_NOW.test(n) ||
+    STYLE_FEEDBACK.test(n)
+  );
 }
 
 // Envuelto en <correccion>: el turno cambia (solo aparece cuando el mensaje del
