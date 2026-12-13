@@ -9,6 +9,14 @@
 import type { DatabaseSync } from 'node:sqlite';
 import type { AgentTool, AgentToolResult } from '@earendil-works/pi-agent-core';
 import { lazySchema, Type } from '../core/lazy-schema.js';
+import { GoalStore } from '../goals/store.js';
+import {
+  aplicarRutinaCommand,
+  PERSONA_DEFECTO,
+  parseRutinaCommand,
+  RutinaPersonal,
+  revisionPersonal,
+} from '../personal/rutina.js';
 import { type Programado, textoProgramados } from '../proactividad/programados.js';
 import {
   type Compromiso,
@@ -28,6 +36,8 @@ const Params = lazySchema(() =>
       Type.Literal('reabrir'),
       Type.Literal('avisos'),
       Type.Literal('programados'),
+      Type.Literal('revision'),
+      Type.Literal('rutina'),
     ]),
     id: Type.Optional(Type.String({ description: 'Compromiso id (from apuntar/listar).' })),
     tipo: Type.Optional(
@@ -45,7 +55,10 @@ const Params = lazySchema(() =>
       Type.String({ description: 'apuntar: due date/time ISO, e.g. 2026-12-20T10:00:00.' }),
     ),
     nota: Type.Optional(
-      Type.String({ description: 'anotar/cerrar/cancelar/reabrir: note or closing evidence.' }),
+      Type.String({
+        description:
+          'anotar/cerrar/cancelar/reabrir: note or closing evidence. rutina: command, e.g. "sueno 23:30-07:30", "foco 09:00-11:00 lun-vie", "presupuesto 5", empty to view.',
+      }),
     ),
   }),
 );
@@ -62,6 +75,8 @@ function linea(c: Compromiso): string {
 
 export function createCompromisosTool(deps: {
   db: DatabaseSync;
+  /** Base del árbitro/memoria: ahí vive la rutina personal que manda. */
+  rutinaDb?: DatabaseSync;
   scopeOf: () => string;
   /** Vista unificada cron/objetivos/disparadores del ámbito (lectura). */
   programados?: (scope: string) => Programado[];
@@ -94,6 +109,7 @@ export function createCompromisosTool(deps: {
       'apuntar when the user makes a concrete plan worth following; re-apuntar the same one updates it, never duplicates.',
       'anotar records progress; cerrar/cancelar need the evidence in nota; reabrir revives a closed one.',
       'listar/actividad show state and history; avisos lists what is due or overdue now; programados lists scheduled routines, goal ticks and event triggers with health.',
+      'revision reviews goals + commitments together (blocked, overdue, stale) with the next good moment per the personal routine; rutina views/declares sleep, work and focus windows and the personal notice budget (command in nota).',
       'For long autonomous work use objetivo instead; for live parcel status use repartos.',
     ].join('\n'),
     parameters: Params(),
@@ -126,6 +142,35 @@ export function createCompromisosTool(deps: {
             if (!deps.programados)
               return reply('La vista de programados no está cableada en este chat.', true);
             return reply(textoProgramados(deps.programados(scope)));
+          }
+          case 'revision': {
+            const rutina = deps.rutinaDb ? new RutinaPersonal(deps.rutinaDb) : undefined;
+            const revision = revisionPersonal({
+              objetivos: new GoalStore({ db: deps.db }).list(scope).map((g) => ({
+                titulo: g.title,
+                estado: g.status,
+                actualizadoAt: g.updatedAt,
+                siguientePaso: g.plan.find((paso) => !paso.done)?.text ?? null,
+                bloqueo: g.blockedReason,
+              })),
+              compromisos: store
+                .list(scope, { soloAbiertos: true })
+                .map((c) => ({ titulo: c.titulo, venceAt: c.venceAt, actualizadoAt: c.updatedAt })),
+              rutina,
+              persona: PERSONA_DEFECTO,
+            });
+            return reply(revision.texto);
+          }
+          case 'rutina': {
+            if (!deps.rutinaDb)
+              return reply('La rutina personal no está cableada en este chat.', true);
+            return reply(
+              aplicarRutinaCommand(
+                new RutinaPersonal(deps.rutinaDb),
+                PERSONA_DEFECTO,
+                parseRutinaCommand(args.nota ?? ''),
+              ),
+            );
           }
           case 'avisos': {
             const debidos = store.avisosDebidos(scope);
