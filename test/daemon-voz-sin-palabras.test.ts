@@ -1,0 +1,209 @@
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { withVideoMark } from '../src/channels/telegram-video.js';
+import { chatKey, type Inbound } from '../src/channels/types.js';
+import { beginInbound } from '../src/daemon/inbound.js';
+import { createRunTurn, type RunTurnDeps } from '../src/daemon/run-turn.js';
+import type { Thread } from '../src/daemon/thread-tools.js';
+import { pcmToWavPcm16 } from '../src/voice/audio.js';
+import { SttError, transcribeVoiceNote } from '../src/voice/stt.js';
+
+vi.mock('../src/voice/stt.js', async (original) => ({
+  ...(await original<typeof import('../src/voice/stt.js')>()),
+  transcribeVoiceNote: vi.fn(),
+}));
+
+const stt = vi.mocked(transcribeVoiceNote);
+afterEach(() => {
+  vi.useRealTimers();
+  stt.mockReset();
+});
+
+function fixture() {
+  const nota: Inbound = {
+    channel: 'telegram',
+    account: 'fixture',
+    chatId: '7',
+    userId: '7',
+    text: '',
+    authorised: true,
+    messageId: '101',
+    receivedAt: new Date().toISOString(),
+    audioFileId: 'nota-ficticia',
+    audioMimeType: 'audio/wav',
+  };
+  const wav = pcmToWavPcm16(
+    Float32Array.from({ length: 1600 }, (_, i) => 0.1 * Math.sin(i / 6)),
+    16000,
+  );
+  const thread = {
+    key: chatKey(nota),
+    name: 'main',
+    generation: 0,
+    active: false,
+    gate: { clearTaint: vi.fn(), clearSession: vi.fn() },
+  } as unknown as Thread;
+  const visible: string[] = [];
+  const telegram = {
+    account: nota.account,
+    action: vi.fn(async () => {}),
+    downloadFile: vi.fn(async (): Promise<Buffer | null> => wav),
+    send: vi.fn(async ({ text }: { text: string }) => {
+      visible.push(text);
+      return 'acuse';
+    }),
+  };
+  const deps = {
+    telegram,
+    sessions: { begin: () => '', end: vi.fn() },
+    threadInbound: new Map(),
+    threadOutputs: { bind: vi.fn(), release: vi.fn() },
+    turnWatchdog: { begin: vi.fn(), end: vi.fn() },
+    autoRetries: { cancel: vi.fn(), schedule: vi.fn() },
+    statusOn: new Map([[nota.chatId, false]]),
+    vigilanteOwnerId: 7,
+    baseExpertos: { nombres: () => [] },
+    recall: { retain: vi.fn(), setTranscript: vi.fn() },
+    docMemory: { indexTranscript: vi.fn() },
+    atenderIntencionesDe: vi.fn(async () => false),
+    // Fin del recorrido de prueba: no se llama a ningún dispositivo ni modelo.
+    tvFastPath: vi.fn(async () => true),
+    purchaseApprovals: { forgetThread: vi.fn() },
+    say: vi.fn(async (_: Inbound, text: string) => {
+      visible.push(text);
+      return 'respuesta';
+    }),
+    retryButtons: () => [],
+  };
+  const run = createRunTurn(deps as unknown as RunTurnDeps);
+  const entrada = {
+    seen: new Map<string, number>(),
+    log: { info: vi.fn(), warn: vi.fn() },
+    emitMessageTrigger: vi.fn(async () => {}),
+    setLastChat: vi.fn(),
+    recordAudio: vi.fn(),
+  };
+  const recibir = async (mensaje = nota) => {
+    if (beginInbound(mensaje, chatKey(mensaje), entrada))
+      await run(thread, mensaje, mensaje.text, {});
+  };
+  return { nota, thread, wav, telegram, deps, visible, recibir, run };
+}
+
+describe('turnos de voz sin palabras', () => {
+  it('el indicador de escritura no frena la transcripción del WAV ya descargado', async () => {
+    vi.useFakeTimers();
+    const f = fixture();
+    const typing = Promise.withResolvers<void>();
+    f.telegram.action.mockReturnValue(typing.promise);
+    stt.mockResolvedValue({ text: '', durationSeconds: 0.1 });
+    const turno = f.recibir();
+    expect(f.telegram.action).toHaveBeenCalledExactlyOnceWith(f.nota.chatId, 'typing');
+    await vi.advanceTimersByTimeAsync(100);
+    const llamadas = {
+      indicadores: f.telegram.action.mock.calls.length,
+      transcripciones: stt.mock.calls.length,
+    };
+    typing.resolve();
+    await turno;
+    expect(llamadas).toEqual({ indicadores: 1, transcripciones: 1 });
+    expect(stt).toHaveBeenCalledWith(f.wav, { mimeType: 'audio/wav' });
+  });
+
+  it('un aviso definitivo, sin interpretar ni indexar una orden vacía, aun con /estado off', async () => {
+    const f = fixture();
+    stt.mockResolvedValue({
+      text: '   ',
+      durationSeconds: 0.1,
+      notice: 'Modelo de voz en descarga.',
+    });
+    await f.recibir();
+    expect(f.visible).toEqual([
+      '🎙️ No he entendido ninguna palabra. ¿Me lo repites o me lo escribes?\nModelo de voz en descarga.',
+    ]);
+    expect(f.deps.tvFastPath).not.toHaveBeenCalled();
+    expect(f.deps.atenderIntencionesDe).not.toHaveBeenCalled();
+    expect(f.deps.docMemory.indexTranscript).not.toHaveBeenCalled();
+    expect(f.deps.recall.setTranscript).not.toHaveBeenCalled();
+    expect(f.deps.recall.retain).toHaveBeenCalledOnce();
+    expect(f.deps.autoRetries.schedule).not.toHaveBeenCalled();
+    expect(f.thread.userRequests).toBeUndefined();
+    expect(f.thread.active).toBe(false);
+    expect(f.deps.turnWatchdog.end).toHaveBeenCalledOnce();
+    expect(f.deps.threadOutputs.release).toHaveBeenCalledOnce();
+  });
+
+  it('no solapa indicadores lentos; tras un rechazo vuelve a intentarlo y al terminar se para', async () => {
+    vi.useFakeTimers();
+    const f = fixture();
+    const typing = Promise.withResolvers<void>();
+    f.telegram.action.mockReturnValueOnce(typing.promise);
+    const audio = Promise.withResolvers<Awaited<ReturnType<typeof transcribeVoiceNote>>>();
+    stt.mockReturnValueOnce(audio.promise);
+    const turno = f.recibir();
+    await vi.advanceTimersByTimeAsync(4500);
+    expect(f.telegram.action).toHaveBeenCalledOnce();
+    expect(stt).toHaveBeenCalledOnce();
+    typing.reject(new Error('sin conexión'));
+    await vi.advanceTimersByTimeAsync(4000);
+    expect(f.telegram.action).toHaveBeenCalledTimes(2);
+    audio.resolve({ text: 'abre la tele', durationSeconds: 0.1 });
+    await turno;
+    await vi.advanceTimersByTimeAsync(8000);
+    expect(f.telegram.action).toHaveBeenCalledTimes(2);
+    expect(f.deps.tvFastPath).toHaveBeenCalledExactlyOnceWith(f.nota, 'abre la tele');
+    expect(f.visible).toEqual([]);
+  });
+
+  it('la marca automática de vídeo no es una pregunta y se respeta el canal de salida', async () => {
+    const f = fixture();
+    const out = { note: vi.fn(), answer: vi.fn() };
+    const video = { ...f.nota, audioIsVideo: true, text: withVideoMark('') };
+    stt.mockResolvedValue({ text: '', durationSeconds: 0.1 });
+    await f.run(f.thread, video, video.text, { out });
+    expect(out.note).toHaveBeenCalledExactlyOnceWith(
+      '🎬 No he oído palabras en el vídeo. ¿Me lo repites o me lo escribes?',
+    );
+    expect(f.telegram.action).not.toHaveBeenCalled();
+    expect(f.visible).toEqual([]);
+    expect(f.deps.tvFastPath).not.toHaveBeenCalled();
+  });
+
+  it('una descarga fallida produce un solo aviso aunque Telegram reentregue el mensaje', async () => {
+    const f = fixture();
+    f.deps.statusOn.clear();
+    f.telegram.downloadFile.mockResolvedValueOnce(null);
+    await f.recibir();
+    await f.recibir();
+    expect(f.visible).toEqual(['No he podido descargar el audio.']);
+    expect(f.telegram.downloadFile).toHaveBeenCalledOnce();
+    expect(stt).not.toHaveBeenCalled();
+    expect(f.deps.autoRetries.schedule).not.toHaveBeenCalled();
+    expect(f.deps.tvFastPath).not.toHaveBeenCalled();
+    expect(f.thread.active).toBe(false);
+  });
+
+  it('un update duplicado no repite nada; tras un fallo de voz se admite un nuevo envío', async () => {
+    const f = fixture();
+    stt
+      .mockRejectedValueOnce(new SttError('necesito conexión; vuelve a mandarla'))
+      .mockResolvedValueOnce({ text: 'abre la tele', durationSeconds: 0.1 });
+    await f.recibir();
+    await f.recibir();
+    await f.recibir({ ...f.nota, messageId: '102' });
+    expect(stt).toHaveBeenCalledTimes(2);
+    expect(f.visible).toEqual([
+      'No he entendido la nota de voz: necesito conexión; vuelve a mandarla',
+    ]);
+    expect(f.deps.tvFastPath).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ messageId: '102' }),
+      'abre la tele',
+    );
+    expect(f.deps.docMemory.indexTranscript).toHaveBeenCalledExactlyOnceWith(
+      f.thread.key,
+      '102',
+      'abre la tele',
+      '',
+    );
+    expect(f.deps.autoRetries.schedule).not.toHaveBeenCalled();
+  });
+});

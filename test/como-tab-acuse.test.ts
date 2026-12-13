@@ -84,8 +84,8 @@ describe('acuse de un turno largo', () => {
 });
 
 describe('cableado en el turno de Telegram', () => {
-  it('«escribiendo…» sale al momento y el acuse se mira en cada herramienta y cada tic', async () => {
-    expect(runTurnSrc).toContain("if (!out) void telegram.action(inbound.chatId, 'typing');");
+  // El indicador inmediato se comprueba ejecutando el turno en daemon-voz-sin-palabras.
+  it('el acuse se mira en cada herramienta y cada tic', () => {
     expect(runTurnSrc.match(/turnAck\.tick\(Date\.now\(\) - startedAt, toolNames\)/g)?.length).toBe(
       2,
     );

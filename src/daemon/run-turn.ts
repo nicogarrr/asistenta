@@ -27,6 +27,7 @@ import {
   voiceHeardText,
 } from '../channels/telegram-receipts.js';
 import { tooBigForBotDownload } from '../channels/telegram-shared.js';
+import { VIDEO_HEARD_MARK } from '../channels/telegram-video.js';
 import { chatKey, type Inbound, type Outbound } from '../channels/types.js';
 import type { Config } from '../config.js';
 import type { AgentRunResult } from '../core/agent.js';
@@ -374,11 +375,20 @@ export function createRunTurn(deps: RunTurnDeps) {
     // Telegram expires the typing indicator after ~5s, so it is refreshed while a run
     // is alive. It says "working" without inventing a progress report.
     // Al momento, no a los 4 s: el primer tic del intervalo llegaba tarde.
-    if (!out) void telegram.action(inbound.chatId, 'typing');
-    const typing = setInterval(() => {
-      if (finished || out) return;
-      void telegram.action(inbound.chatId, 'typing');
-    }, 4000);
+    let typingPending = false;
+    const refreshTyping = async () => {
+      if (finished || out || typingPending) return;
+      typingPending = true;
+      try {
+        await telegram.action(inbound.chatId, 'typing');
+      } catch {
+        // El indicador es opcional: ni una demora ni un fallo deben parar el turno.
+      } finally {
+        typingPending = false;
+      }
+    };
+    void refreshTyping();
+    const typing = setInterval(refreshTyping, 4000);
     typing.unref();
     // Acuse con la tarea («Miro tu correo, dame un momento») si el turno tarda; es
     // la primera versión de la nota de progreso, que se edita y se borra al final.
@@ -701,7 +711,6 @@ export function createRunTurn(deps: RunTurnDeps) {
           return;
         }
         recall.retain(chatKey(inbound), inbound.messageId, bytes);
-        await telegram.action(inbound.chatId, 'typing');
         try {
           let heard = await transcribeVoiceNote(bytes, { mimeType: inbound.audioMimeType });
           const firstHeard = heard.text;
@@ -726,35 +735,44 @@ export function createRunTurn(deps: RunTurnDeps) {
             });
             heard = albumHeard(heard, rest, inbound.audioIsVideo);
           }
-          // Marked as a transcription so the model does not treat a misheard word as
-          // something the user typed, and so the reply can be spoken back.
-          prompt = voiceNotePrompt(heard, inbound.forwardedFrom, text);
-          apuntesQuery = heard.text;
-          // El acuse queda con lo entendido: si oyó mal, se ve antes de la respuesta.
-          // Sin acuse con lo entendido (Nico: que haga la acción sin decirme «transcribiendo»).
-          // Solo si no se oyó nada, para que el silencio no parezca que se ignoró el audio.
-          if (!heard.text.trim()) await receipt.show(voiceHeardText('', inbound.audioIsVideo));
-          else await receipt.update(voiceHeardText(heard.text));
-          // Una sola vez: el modelo grande se está bajando y esta nota fue con el pequeño.
-          if (heard.notice) await tell(inbound, heard.notice);
+          // Nunca repetir lo oído. Si solo llegó ruido, dar una salida útil en vez de
+          // pasar «[Nota de voz transcrita]» sin palabras a los atajos y al modelo.
+          if (!heard.text.trim()) {
+            const sinPie =
+              !text.trim() || (inbound.audioIsVideo && text.trim() === VIDEO_HEARD_MARK);
+            const soloAudio = sinPie && !documentNote && !images?.length;
+            const aviso = voiceHeardText('', inbound.audioIsVideo);
+            const respuesta = soloAudio ? `${aviso} ¿Me lo repites o me lo escribes?` : aviso;
+            await tell(inbound, [respuesta, heard.notice].filter(Boolean).join('\n'), {
+              quote: true,
+            });
+            if (soloAudio) return;
+          } else {
+            prompt = voiceNotePrompt(heard, inbound.forwardedFrom, text);
+            apuntesQuery = heard.text;
+            // Una sola vez: el modelo grande se está bajando y esta nota fue con el pequeño.
+            if (heard.notice) await tell(inbound, heard.notice);
+          }
           log.info('voice transcribed', {
             seconds: heard.durationSeconds,
             chars: heard.text.length,
           });
-          // Remembered with the handle, so "suéltame ese audio" two messages later
-          // has something to act on.
-          recall.setTranscript(chatKey(inbound), inbound.messageId, firstHeard);
-          try {
-            docMemory.indexTranscript(
-              memoryScopesFor(thread.key).write,
-              inbound.messageId,
-              firstHeard,
-              inbound.text,
-            );
-          } catch (err) {
-            // The transcript is already in the turn and in the short-term recall;
-            // losing only its long-term index must not kill the turn.
-            log.warn('transcript index failed', { err });
+          if (firstHeard.trim()) {
+            // Remembered with the handle, so "suéltame ese audio" two messages later
+            // has something to act on.
+            recall.setTranscript(chatKey(inbound), inbound.messageId, firstHeard);
+            try {
+              docMemory.indexTranscript(
+                memoryScopesFor(thread.key).write,
+                inbound.messageId,
+                firstHeard,
+                inbound.text,
+              );
+            } catch (err) {
+              // The transcript is already in the turn and in the short-term recall;
+              // losing only its long-term index must not kill the turn.
+              log.warn('transcript index failed', { err });
+            }
           }
           // «cuando hable de Indra, recuérdame…» dicho en una nota de voz: se apunta igual que
           // escrito (sin turno); y si la nota nombra un tema apuntado, el aviso sale antes.
@@ -768,7 +786,7 @@ export function createRunTurn(deps: RunTurnDeps) {
             if (await atenderIntencionesDe(inbound, heard.text, tell)) return;
           }
           // Nota de voz con una orden clara de tele: al momento, sin modelo.
-          if (!opts.external && !inbound.albumAudios?.length) {
+          if (!opts.external && !inbound.albumAudios?.length && heard.text.trim()) {
             try {
               if (await tvFastPath(inbound, heard.text)) return;
             } catch (err) {
