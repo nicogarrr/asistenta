@@ -27,10 +27,23 @@
   }
   #error { color: #ff8a8a; min-height: 1.4em; margin-top: 12px; }
   .nota { font-size: 13px; }
+  button.secundario { background: transparent; border: 1px solid #2a3648; color: #c9d6e8; }
+  .demo-marca {
+    display: inline-block; padding: 2px 10px; border-radius: 999px;
+    border: 1px solid #b98a2f; color: #f2c14e; font-size: 13px; font-weight: 700;
+    letter-spacing: .08em; margin-bottom: 12px;
+  }
+  .burbuja {
+    background: #111827; border: 1px solid #2a3648; border-radius: 14px;
+    padding: 12px 14px; margin: 10px 0; line-height: 1.5; color: #e8eef7;
+  }
+  .burbuja.mia { background: #17335f; margin-left: 40px; }
+  .fila { display: flex; gap: 10px; }
+  .fila button { margin-top: 10px; }
 </style>
 </head>
 <body>
-<main>
+<main id="primer-uso">
   <h1>Asistenta</h1>
   <p>Tu asistente vive en tu PC. Pega aquí la dirección de tu panel por
      Tailscale y tu token, una sola vez.</p>
@@ -47,6 +60,31 @@
   <p class="nota">La app guarda solo la dirección, nunca el token: el token se
      pasa una vez al panel y es el panel quien lo recuerda. Sin Tailscale
      conectado en el móvil, el panel no cargará.</p>
+  <button id="ver-demo" class="secundario" type="button">Ver demo sin conectar nada</button>
+</main>
+<main id="demo" hidden>
+  <span class="demo-marca">DEMO · DATOS DE EJEMPLO</span>
+  <h1>Así se ve Asistenta</h1>
+  <p>Esto es una muestra local para revisores y curiosos: no se conecta a
+     ningún PC, no pide cuentas y no guarda nada. Tu asistente real vive en
+     tu propio ordenador y se abre desde la pantalla anterior.</p>
+  <div class="burbuja mia">Recuérdame mañana a las 9 llamar al taller.</div>
+  <div class="burbuja">Hecho: mañana a las 09:00 te aviso por aquí y por
+     Telegram. Si no respondes, te lo repito una vez a las 09:30.</div>
+  <div class="burbuja mia">¿Qué tengo hoy?</div>
+  <div class="burbuja">Hoy: 10:00 dentista, 13:30 comida con Ana y un correo
+     de tu banco esperando respuesta. Nada urgente.</div>
+  <div class="burbuja" id="demo-aprobacion">
+    <strong>Aprobación pendiente (ejemplo)</strong><br>
+    Asistenta quiere enviar un correo a ana@example.com con el resumen de hoy.
+    Nada se envía sin tu sí.
+    <div class="fila">
+      <button id="demo-aprobar" type="button">Aprobar</button>
+      <button id="demo-rechazar" class="secundario" type="button">Rechazar</button>
+    </div>
+  </div>
+  <p id="demo-resultado" role="status"></p>
+  <button id="salir-demo" class="secundario" type="button">Volver y conectar mi PC</button>
 </main>
 <script>
   'use strict';
@@ -83,6 +121,29 @@
   }
   document.getElementById('entrar').addEventListener('click', entrar);
   // Enter en cualquier campo entra igual que tocar el botón (teclado móvil).
+  // Demo local para revisores (tiendas): sin red, sin cuentas, sin guardar
+  // nada. Solo muestra y oculta secciones de esta misma página.
+  var primerUso = document.getElementById('primer-uso');
+  var demo = document.getElementById('demo');
+  document.getElementById('ver-demo').addEventListener('click', function () {
+    primerUso.hidden = true;
+    demo.hidden = false;
+  });
+  document.getElementById('salir-demo').addEventListener('click', function () {
+    demo.hidden = true;
+    primerUso.hidden = false;
+  });
+  function resultadoDemo(texto) {
+    document.getElementById('demo-aprobacion').hidden = true;
+    document.getElementById('demo-resultado').textContent = texto;
+  }
+  document.getElementById('demo-aprobar').addEventListener('click', function () {
+    resultadoDemo('Aprobado en la demo: en tu PC, solo entonces se enviaría el correo.');
+  });
+  document.getElementById('demo-rechazar').addEventListener('click', function () {
+    resultadoDemo('Rechazado en la demo: no se envía nada, como en tu PC.');
+  });
+
   [urlInput, tokenInput].forEach(function (campo) {
     campo.addEventListener('keydown', function (ev) {
       if (ev.key === 'Enter') { ev.preventDefault(); entrar(); }

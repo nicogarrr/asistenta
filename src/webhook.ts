@@ -18,6 +18,9 @@ import { createServer } from './node-http.js';
 export const WEBHOOK_HOST = '127.0.0.1';
 export const WEBHOOK_MIN_TOKEN = 24;
 export const WEBHOOK_MAX_BODY = 32 * 1024;
+/** Tope del cuerpo del webhook de WhatsApp (payloads de Meta con contactos). */
+export const WEBHOOK_WHATSAPP_MAX_BODY = 256 * 1024;
+export const WEBHOOK_WHATSAPP_PATH = '/webhook/whatsapp';
 /** Margen de la marca de tiempo de la firma V2, hacia atrás y hacia delante. */
 export const WEBHOOK_SIGNATURE_WINDOW_MS = 5 * 60 * 1000;
 const WEBHOOK_MAX_DEPTH = 6;
@@ -81,8 +84,22 @@ export interface WebhookPayloadContext {
   summary: string;
 }
 
+export interface WebhookWhatsApp {
+  /** Handshake GET de Meta: challenge si el verify token cuadra, si no null. */
+  challenge: (query: Record<string, string | undefined>) => string | null;
+  /** POST ya con cuerpo crudo: verifica la firma HMAC dentro; devuelve nº de mensajes. */
+  handle: (rawBody: string, signatureHeader: string | undefined) => Promise<number>;
+}
+
 export interface WebhookServerOptions extends WebhookConfig {
   trigger: (name: string, payload?: WebhookPayloadContext) => Promise<WebhookResult>;
+  /**
+   * Ruta /webhook/whatsapp (solo si el canal WhatsApp está encendido tras su
+   * flag): handshake GET + POST firmado por Meta. Es la única ruta pensada
+   * para que el dueño la exponga tras su proxy HTTPS; el resto sigue solo
+   * en 127.0.0.1 con Bearer/firma V2 y control de Host.
+   */
+  whatsapp?: WebhookWhatsApp;
   now?: () => number;
   log?: (msg: string, fields?: Record<string, unknown>) => void;
 }
@@ -211,12 +228,15 @@ function hostOk(req: IncomingMessage, port: number): boolean {
 }
 
 /** Lee el cuerpo entero; null si pasa del tope. */
-async function readBody(req: IncomingMessage): Promise<string | null> {
+async function readBody(
+  req: IncomingMessage,
+  max: number = WEBHOOK_MAX_BODY,
+): Promise<string | null> {
   let size = 0;
   const chunks: Buffer[] = [];
   for await (const chunk of req) {
     size += (chunk as Buffer).length;
-    if (size > WEBHOOK_MAX_BODY) return null;
+    if (size > max) return null;
     chunks.push(chunk as Buffer);
   }
   return Buffer.concat(chunks).toString('utf8');
@@ -268,6 +288,31 @@ export async function startWebhookServer(
       try {
         // El límite va antes que el token: también frena a quien prueba tokens.
         if (!limiter.take()) return reply(res, 429, 'demasiadas peticiones; espera un minuto');
+        const ruta = new URL(req.url ?? '/', 'http://127.0.0.1');
+        if (opts.whatsapp && ruta.pathname === WEBHOOK_WHATSAPP_PATH) {
+          // Sin control de Host: tras el proxy del dueño el Host es el
+          // público. La autenticación es el verify token (GET) y la firma
+          // HMAC de Meta sobre el cuerpo crudo (POST, dentro de handle).
+          if (req.method === 'GET') {
+            const challenge = opts.whatsapp.challenge(
+              Object.fromEntries(ruta.searchParams.entries()),
+            );
+            if (challenge === null) return reply(res, 403, 'verificación rechazada');
+            res.writeHead(200, { 'content-type': 'text/plain; charset=utf-8' });
+            res.end(challenge);
+            return;
+          }
+          if (req.method !== 'POST') return reply(res, 405, 'solo GET o POST');
+          const cuerpo = await readBody(req, WEBHOOK_WHATSAPP_MAX_BODY);
+          if (cuerpo === null) return reply(res, 413, 'cuerpo demasiado grande');
+          const firma = req.headers['x-hub-signature-256'];
+          const n = await opts.whatsapp.handle(
+            cuerpo,
+            typeof firma === 'string' ? firma : undefined,
+          );
+          opts.log?.('webhook whatsapp', { mensajes: n });
+          return reply(res, 200, 'recibido');
+        }
         if (!hostOk(req, boundPort)) return reply(res, 403, 'host no permitido');
         if (req.method !== 'POST') return reply(res, 405, 'solo POST');
         let body: string | null = null;

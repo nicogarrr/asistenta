@@ -38,9 +38,16 @@ hace falta, en este orden:
 
 1. Un número de WhatsApp Business en la Cloud API de Meta (puede tener coste
    por conversación según país/categoría) y una app de Meta con WhatsApp.
-2. Un webhook HTTPS público que apunte a esta máquina (túnel o dominio) y
-   verifique firma `x-hub-signature-256` con el app secret.
-3. En el `.env`: `PA_WHATSAPP_CANAL=1`, `PA_WHATSAPP_PHONE_ID`,
+2. El servidor webhook local encendido: `PA_WEBHOOK_PORT` y
+   `PA_WEBHOOK_TOKEN` en el `.env` (el mismo de las rutinas). La ruta
+   `/webhook/whatsapp` ya va montada ahí cuando el canal está encendido:
+   handshake GET con tu verify token y POST con firma `x-hub-signature-256`
+   verificada antes de parsear. Si falta el servidor, el daemon lo dice en
+   el log al arrancar.
+3. Un proxy/túnel HTTPS público que exponga **solo** `/webhook/whatsapp`
+   hacia `127.0.0.1:<PA_WEBHOOK_PORT>` (nunca el panel ni `/hook/*`), y esa
+   URL en la configuración del webhook de tu app de Meta.
+4. En el `.env`: `PA_WHATSAPP_CANAL=1`, `PA_WHATSAPP_PHONE_ID`,
    `PA_WHATSAPP_TOKEN`, `PA_WHATSAPP_APP_SECRET`, `PA_WHATSAPP_VERIFY_TOKEN`
    y `PA_WHATSAPP_CANAL_DUENO` con tu número (E.164 sin `+`).
 

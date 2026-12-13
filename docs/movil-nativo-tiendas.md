@@ -76,10 +76,12 @@ hoy el push es el de la PWA). Nadie debe pagar nada de esto sin tu sí expreso.
 - [ ] **Decidir el `appId`** (hoy `es.asistenta.app` de marcador en
   `movil/capacitor.config.json`): es permanente en ambas tiendas una vez
   publicado. Decisión tuya.
-- [ ] **Modo demo para revisores**: hoy un revisor de Apple/Google no puede
-  entrar (necesitaría tu PC, tu Tailscale y tu token). Sin una demo accesible
-  o credenciales de prueba que funcionen, la revisión se cae. Es el bloqueo
-  nº 1 y es de producto, no de dinero.
+- [x] **Modo demo para revisores** (hecho en la cáscara): el primer uso trae
+  «Ver demo sin conectar nada», una muestra local con datos de ejemplo
+  marcados DEMO (chat y tarjeta de aprobación), sin red, sin cuentas y sin
+  guardar nada. Un revisor ya puede recorrer la app sin tu PC ni tu token;
+  en la nota de revisión hay que decirlo y explicar el modelo «tu PC es el
+  servidor» para el uso real.
 - [ ] **Función nativa que supere «web envuelta»**: Apple rechaza apps que no
   elevan la experiencia sobre una web reempaquetada (guía 4.2 de revisión).
   Push nativo, compartir, atajos/widgets o voz nativa tienen que ser reales y
@@ -131,6 +133,6 @@ panel a Internet (Funnel/dominio) ni activar push nativo. Todo eso es tuyo.
 - La cáscara está preparada y verificada por tests (flag, config, validación
   de URL, generación de recursos); **no** se ha compilado con Xcode/Android
   Studio ni probado en un móvil real en esta ronda: eso exige tu Mac/tu móvil.
-- Sin modo demo, hoy la app es para uso propio (APK directo, TestFlight o
-  prueba interna), no para ficha pública. Decirlo así evita pagar para
-  descubrirlo en revisión.
+- Con la demo local el revisor puede entrar, pero la ficha pública sigue
+  necesitando función nativa real (guía 4.2) y política de privacidad:
+  hasta entonces, uso propio (APK directo, TestFlight o prueba interna).
