@@ -10,11 +10,14 @@ import { diagnosticarConexiones, textoDiagnostico } from './diagnostico.js';
 import { ConexionDenegada, type RegistroConexiones } from './ficha.js';
 import { buscarGmailOAuth, textoCorreosOAuth } from './gmail-oauth.js';
 import {
+  buscarDriveOAuth,
   CATALOGO_OAUTH,
   type ConectorId,
   conectoresEncendidos,
   descriptor,
   exigirEncendidos,
+  leerCalendarioOAuth,
+  leerDriveOAuth,
   scopesConsentimiento,
   textoEstadoConectores,
 } from './oauth-marco.js';
@@ -31,6 +34,9 @@ export const USO_CONEXIONES =
   '     pa conexiones oauth                         estado de los conectores OAuth readonly (tras PA_CONECTORES_OAUTH=1, apagado por defecto)\n' +
   '     pa conexiones oauth conectar gmail|calendario|drive   consentimiento incremental de ese conector, solo su scope readonly\n' +
   '     pa conexiones oauth gmail [texto]           buscar en Gmail por API (remitente/asunto/extracto; nunca el cuerpo)\n' +
+  '     pa conexiones oauth calendario [texto]      próximos eventos de Google Calendar (solo lectura)\n' +
+  '     pa conexiones oauth drive <texto>           buscar archivos en Google Drive (solo lectura)\n' +
+  '     pa conexiones oauth drive leer <id>         leer un archivo de Drive por su id (solo lectura)\n' +
   '     El token se pide sin que se vea (o por pipe: echo $TOKEN | pa conexiones conectar github dueño/repo --si).\n' +
   '     No lo pegues en el chat ni lo pongas como argumento.';
 
@@ -55,8 +61,9 @@ const IDS_OAUTH: readonly string[] = CATALOGO_OAUTH.map((c) => c.id);
 
 /**
  * `pa conexiones oauth …`: estado sin secretos, consentimiento incremental por
- * conector y lectura Gmail por API. Todo tras PA_CONECTORES_OAUTH=1: con el flag
- * apagado, `conectar`/`gmail` se niegan sin tocar red ni bóveda; `oauth` a secas
+ * conector y lecturas Gmail/Calendar/Drive por API. Todo tras
+ * PA_CONECTORES_OAUTH=1: con el flag apagado, `conectar` y las lecturas se
+ * niegan sin tocar red ni bóveda; `oauth` a secas
  * solo explica el estado (apagado) y qué habría que autorizar.
  */
 async function comandoOauth(args: readonly string[], d: ComandoDeps): Promise<number> {
@@ -125,6 +132,24 @@ async function comandoOauth(args: readonly string[], d: ComandoDeps): Promise<nu
       const texto = args.slice(1).join(' ').trim();
       const correos = await buscarGmailOAuth(deps, texto ? { asunto: texto } : {});
       d.out(`${textoCorreosOAuth(correos)}\n`);
+      return 0;
+    }
+    if (args[0] === 'calendario') {
+      const texto = args.slice(1).join(' ').trim();
+      d.out(`${await leerCalendarioOAuth(deps, texto || undefined)}\n`);
+      return 0;
+    }
+    if (args[0] === 'drive') {
+      if (args[1] === 'leer' && args.length === 3 && args[2]) {
+        d.out(`${await leerDriveOAuth(deps, args[2])}\n`);
+        return 0;
+      }
+      const texto = args.slice(1).join(' ').trim();
+      if (!texto || args[1] === 'leer') {
+        d.err(`${USO_CONEXIONES}\n`);
+        return 2;
+      }
+      d.out(`${await buscarDriveOAuth(deps, texto)}\n`);
       return 0;
     }
     d.err(`${USO_CONEXIONES}\n`);
