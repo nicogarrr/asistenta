@@ -24,7 +24,7 @@
 - **Coste:** todo es gratis menos la clave del modelo, que tu proveedor cobra por uso.
 - **Versión:** `0.1.0` (`package.json`), Node 24 o más nuevo, licencia MIT.
 
-> **Estado actual (revisado el 12 dic 2026) — léelo primero:** la CI sigue **sin estar verde**: el check de la última pull request fusionada (#2622) no pasa, y la issue [#2478](https://github.com/nicogarrr/asistenta/issues/2478) (trabajos que fallan en 1–4 segundos sin ejecutar ningún paso) es el fallo de infraestructura conocido detrás. Las insignias de CI y Windows de arriba son enlaces, no una señal de verde, y los guards (env-example, orphan-modules, frescura de docs y demás) no protegen una pull request mientras la CI esté caída: ejecútalos en local. Que salga en rojo no significa por sí solo que el cambio esté roto. Ver [Preguntas frecuentes](#preguntas-frecuentes-y-problemas).
+> **Estado actual (revisado el 13 dic 2026) — léelo primero:** la CI sigue **sin estar verde**: las pull requests fusionadas recientes siguen sin check verde, y la issue [#2478](https://github.com/nicogarrr/asistenta/issues/2478) (trabajos que fallan en 1–4 segundos sin ejecutar ningún paso) es el fallo de infraestructura conocido detrás. Las insignias de CI y Windows de arriba son enlaces, no una señal de verde, y los guards (env-example, orphan-modules, frescura de docs y demás) no protegen una pull request mientras la CI esté caída: ejecútalos en local. Que salga en rojo no significa por sí solo que el cambio esté roto. Ver [Preguntas frecuentes](#preguntas-frecuentes-y-problemas).
 
 ## Un vistazo rápido
 
@@ -64,11 +64,28 @@
 - **Los secretos no llegan al modelo.** Las claves viven en un almacén local en tu PC.
 - **Se actualiza sola, sin riesgo.** Si una actualización se queda a medias, vuelve sola a la versión anterior.
 - **Vigila tu dinero, solo lectura.** El carril de ahorro (`src/ahorro/*`) detecta suscripciones y reembolsos en el correo que ya lee. Está conectado al daemon pero apagado salvo que lo actives (`PA_AHORRO_ESCANEO=1`): entonces escanea cada 6 horas y propone las suscripciones nuevas, sin cancelar nunca nada por su cuenta. Ver [Ahorro](#ahorro).
-- **Se conecta con GerarAI.** Vincula tu chat privado con `/link` y las alertas de GerarAI llegan a Asistenta. El cliente de lectura de GerarAI (tesis, cartera, alertas) está en `main`, pero GerarAI aún no expone esos endpoints, así que hoy lo dice tal cual en vez de inventarse datos. Ver [Conexiones](#conexiones-calendario-github-y-gerarai).
+- **Personal por diseño, con tu consentimiento.** Una entrevista de alta consentida y un perfil vivo (preferencias, rutinas, relaciones, objetivos, estilo y horas de silencio) dan forma a cada turno y al árbitro de avisos proactivos — presupuesto, espera y silencio incluidos. Puedes verlo, corregirlo, revocarlo u olvidarlo; revocar no deja estado huérfano. GerarAI no forma parte del núcleo: Asistenta está hecha para adaptarse a quien la use.
+- **Ligera en tokens, no en calidad.** Esquemas de herramientas diferidos y contexto selectivo bajaron un turno de charla corta de 3.670 a 1.095 tokens (−70 %; shell −67 %, escritura −68 %, ordenador −49 %) con evals idénticas antes y después. Lo sensible nunca baja a un modelo más barato para ahorrar.
+- **Conectores tras flag, cerrados por defecto.** Gmail (solo lectura, primero metadatos), lectores de Calendar y Drive, mensajería Telegram/WhatsApp y la superficie móvil PWA/Capacitor están construidos y probados tras flags apagados por defecto. OAuth es fail-closed con rotación de refresh token; nada se activa, y ninguna cuenta se conecta, hasta que tú la conectas y lo enciendes.
+- **Se conecta con GerarAI, opcionalmente.** Vincula tu chat privado con `/link` y las alertas de GerarAI llegan a Asistenta. GerarAI es un conector opcional más, fuera del núcleo y del camino crítico: sin él Asistenta funciona igual. El cliente de lectura (tesis, cartera, alertas) llama a endpoints que GerarAI expone tras su propio flag apagado por defecto, y hasta encender los dos lados lo dice tal cual en vez de inventarse datos. Ver [Conexiones](#conexiones-calendario-github-y-gerarai).
+
+## Dónde está (13 dic 2026)
+
+Asistenta se mide ronda a ronda contra Muse, Hermes Agent, Grok Bot e Instinct con una misma rúbrica ponderada (15 dimensiones: memoria, proactividad, voz, mensajería, navegador/ordenador, conectores, multiagente, objetivos, móvil, aprobaciones, fiabilidad, seguridad, extensibilidad, alta y encaje). Solo puntúa trabajo fusionado y verificado; los referentes no se re-midieron en la última ronda.
+
+| Asistente | Nota |
+| --- | ---: |
+| **Asistenta** | **0,813** |
+| Muse | 0,803 |
+| Hermes Agent | 0,782 |
+| Grok Bot | 0,730 |
+| Instinct | 0,635 |
+
+Léelo con honestidad: **+0,010 sobre Muse es una ventaja estrecha, no una victoria sólida.** Es una autoevaluación, y mucho de lo nuevo está tras flag o sin probar aún en un PC y un móvil reales. Los huecos vivos son conectores con cuentas OAuth reales, profundidad multiagente (el mayor hueco cerrable con código), mensajería y móvil. Un 1,0 no se alcanza solo con código tras flag: exige cuentas vivas, un bot de Telegram dedicado y validación en dispositivos reales. La arquitectura se está troceando fuera del antiguo `cli.ts` monolítico en fases verificadas, y la mayoría de fallos de tests declarados se arregló en la ronda del 0,813.
 
 ## Índice
 
-- [Lo que la hace distinta](#lo-que-la-hace-distinta)
+- [Lo que la hace distinta](#lo-que-la-hace-distinta) · [Dónde está](#dónde-está-13-dic-2026)
 - [Qué es y cómo funciona](#qué-es-y-cómo-funciona)
 - [Empieza aquí (Windows)](#empieza-aquí-windows-10-minutos) · [Instalador .exe](#instalador-exe-recomendado)
 - [Qué puedes hacer](#qué-puedes-hacer)
