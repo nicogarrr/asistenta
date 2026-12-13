@@ -198,7 +198,7 @@ describe('presupuesto y contexto por hijo', () => {
     expect(bad.error).toMatch(/presupuesto/i);
   });
 
-  it('contexto acotado llega al ejecutor; el historial entero se rechaza', async () => {
+  it('contexto acotado llega al ejecutor; el exceso se recorta cabeza+cola con nota', async () => {
     let seenContexto: string | undefined;
     const pool = new SubagentPool({
       run: async (req) => {
@@ -208,8 +208,17 @@ describe('presupuesto y contexto por hijo', () => {
     });
     await pool.run({ task: 'x', contexto: 'hecho comprobado: 42' });
     expect(seenContexto).toBe('hecho comprobado: 42');
-    const big = await pool.run({ task: 'x', contexto: 'x'.repeat(4001) });
-    expect(big.error).toMatch(/extracto/i);
+    // Contrato vigente: no se rechaza la delegación (costaba un turno de
+    // reintento); se conserva cabeza y cola y la nota dice cuánto falta.
+    const big = await pool.run({
+      task: 'x',
+      contexto: `INICIO ${'x'.repeat(6000)} FINAL`,
+    });
+    expect(big.error).toBeUndefined();
+    expect(seenContexto?.length).toBeLessThanOrEqual(4000);
+    expect(seenContexto).toContain('INICIO');
+    expect(seenContexto).toContain('FINAL');
+    expect(seenContexto).toMatch(/caracteres de contexto omitidos/);
   });
 });
 
