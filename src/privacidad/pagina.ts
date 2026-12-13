@@ -122,7 +122,7 @@ Nunca se exporta: ${salidas.nuncaSeExporta.map(escaparHtml).join(', ')}.</p>
 <section id="aprendizaje" aria-labelledby="titulo-aprendizaje">
 <h2 id="titulo-aprendizaje">Aprendizaje</h2>
 <p>Estado: <strong>${inventario.aprendizajePausado ? 'en pausa' : 'activo'}</strong>.
-En pausa no guarda lecciones nuevas; lo ya aprendido se queda hasta que lo borres.</p>
+En pausa no aprende solo nada nuevo (reglas de correcciones, hábitos, datos dichos ni lecciones); solo guarda lo que le pidas expresamente («recuerda que…»). Lo ya aprendido se queda hasta que lo borres.</p>
 <p><button type="button" data-accion="pausar" aria-pressed="${inventario.aprendizajePausado}">
 ${inventario.aprendizajePausado ? 'Reanudar el aprendizaje' : 'Pausar el aprendizaje'}</button></p>
 </section>
