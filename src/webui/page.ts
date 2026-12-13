@@ -157,7 +157,11 @@ export function renderPage(cfg: AvatarConfig = avatarConfig()): string {
       max-width: 1240px;
       margin: 0 auto 18px;
     }
-    .marca { display: flex; align-items: center; gap: 12px; }
+    .marca {
+      display: flex; align-items: center; gap: 12px; min-height: 48px;
+      color: var(--texto); text-decoration: none; border-radius: 12px;
+    }
+    .marca .subtitulo span { color: var(--acento); text-decoration: underline; }
     .marca-icono {
       width: 42px;
       height: 42px;
@@ -165,38 +169,35 @@ export function renderPage(cfg: AvatarConfig = avatarConfig()): string {
       border: 1px solid #264357;
       box-shadow: 0 8px 24px #0006;
     }
-    /* Barra inferior del móvil: chat, voz y estado a un toque, como una app. */
+    /* Un solo dock: cuatro destinos táctiles y Estado en la cabecera. */
     .nav-movil { display: none; }
     @media (max-width: 780px) {
-      body { padding-bottom: calc(76px + env(safe-area-inset-bottom, 0px)); }
+      html { scroll-padding-bottom: calc(80px + env(safe-area-inset-bottom, 0px)); }
       .nav-movil {
         display: grid;
-        /* Cuatro secciones (Chat, Voz, Objetivos, Aprobar): con 3 columnas
-           la cuarta caía a una segunda fila y tapaba contenido. */
         grid-template-columns: repeat(4, 1fr);
         position: fixed;
         left: 0; right: 0; bottom: 0;
         z-index: 30;
-        background: rgba(11, 15, 20, 0.94);
+        background: rgba(13, 20, 29, 0.96);
         border-top: 1px solid var(--borde);
-        padding: 8px 10px calc(8px + env(safe-area-inset-bottom, 0px));
-        gap: 8px;
+        padding: 6px 8px calc(6px + env(safe-area-inset-bottom, 0px));
+        gap: 6px;
       }
       .nav-movil a {
+        display: grid; place-items: center; gap: 1px;
+        min-width: 0; min-height: 48px; padding: 5px 2px;
+        overflow-wrap: anywhere;
         text-align: center;
         color: var(--texto);
         text-decoration: none;
-        /* Objetivo táctil ≥ 48 px (WCAG 2.5.8 / guías móviles). */
-        min-height: 48px;
-        display: flex;
-        align-items: center;
-        justify-content: center;
-        padding: 10px 4px;
-        border-radius: 10px;
+        border-radius: 12px;
         background: #1b2735;
         border: 1px solid #2a3a4d;
-        font-size: 15px;
+        font-size: 13px; font-weight: 600;
       }
+      .nav-movil a span { font-size: 19px; line-height: 1.1; }
+      .nav-movil a:active { background: var(--panel-2); }
     }
     h1 { margin: 0; font-size: 20px; letter-spacing: -0.02em; }
     .subtitulo { margin: 1px 0 0; color: var(--suave); font-size: 13px; }
@@ -473,7 +474,7 @@ export function renderPage(cfg: AvatarConfig = avatarConfig()): string {
     .veredicto { margin-bottom: 10px; }
     [hidden] { display: none !important; }
     @media (max-width: 780px) {
-      body { padding: 14px; }
+      body { padding: 14px 14px calc(80px + env(safe-area-inset-bottom, 0px)); }
       .rejilla { grid-template-columns: 1fr; }
       .tarjeta-cuerpo { max-height: none; }
       .buscador input,
@@ -518,7 +519,6 @@ export function renderPage(cfg: AvatarConfig = avatarConfig()): string {
     .mapa-detalle .texto { margin: 0 0 4px; font-size: 15px; }
     .mapa-detalle ul { list-style: none; margin: 6px 0 0; padding: 0; display: grid; gap: 4px; }
     .marca-icono[data-avatar] { color: var(--avatar-color, var(--acento)); border-color: var(--avatar-color, #264357); }
-    .nav-movil { display: none; }
     .guia {
       border: 1px solid var(--borde);
       border-radius: 18px;
@@ -555,27 +555,6 @@ export function renderPage(cfg: AvatarConfig = avatarConfig()): string {
     .guia button { max-width: 100%; white-space: normal; overflow-wrap: anywhere; min-height: 44px; }
     .guia-hueco { flex: 1; }
     .guia-primario { background: #14532d; border-color: #166534; font-weight: 600; }
-    @media (max-width: 760px) {
-      body { padding-bottom: calc(84px + env(safe-area-inset-bottom, 0px)); }
-      .nav-movil {
-        display: grid;
-        grid-template-columns: repeat(4, 1fr);
-        position: fixed;
-        left: 0; right: 0; bottom: 0;
-        z-index: 30;
-        background: rgba(13, 20, 29, 0.96);
-        border-top: 1px solid var(--borde);
-        padding: 6px 8px calc(6px + env(safe-area-inset-bottom, 0px));
-      }
-      .nav-movil a {
-        display: grid; place-items: center; gap: 1px;
-        min-height: 52px; padding: 5px 2px;
-        color: var(--texto); text-decoration: none;
-        font-size: 13px; font-weight: 600; border-radius: 12px;
-      }
-      .nav-movil a span { font-size: 19px; line-height: 1.1; }
-      .nav-movil a:active { background: var(--panel-2); }
-    }
     @media (prefers-reduced-motion: reduce) {
       * { transition: none !important; }
     }
@@ -584,13 +563,13 @@ export function renderPage(cfg: AvatarConfig = avatarConfig()): string {
 <body>
   <a class="skip" href="#contenido">Saltar al contenido</a>
   <header class="cabecera">
-    <div class="marca">
+    <a class="marca" href="#tarjeta-estado">
       <img class="marca-icono" src="/icon-192.png" alt="" width="42" height="42" />
       <div>
         <h1>${nombre}</h1>
-        <p class="subtitulo">Panel local · chat, voz y control</p>
+        <p class="subtitulo">Panel local · <span>Ver estado</span></p>
       </div>
-    </div>
+    </a>
     <div class="acciones">
       <span id="actualizado" class="actualizado" role="status" aria-live="polite">Sin actualizar</span>
       <button id="instalar" type="button" data-instalar hidden>📲 Instalar app</button>
@@ -3376,11 +3355,6 @@ ${renderMiniAppScript()}
       refrescarTodo();
     })();
   </script>
-  <nav class="nav-movil" aria-label="Secciones">
-    <a href="#tarjeta-chat">💬 Chat</a>
-    <a href="/voz">🎙️ Voz</a>
-    <a href="#tarjeta-estado">● Estado</a>
-  </nav>
 </body>
 </html>`;
 }

@@ -77,12 +77,13 @@ describe('PWA instalable', () => {
     ]);
   });
 
-  it('la página ofrece instalar, nav móvil chat/voz/estado y avatar', () => {
+  it('la página ofrece instalar, una sola barra móvil, acceso a Estado y avatar', () => {
     const html = renderPage(avatarConfig({ PA_AVATAR_NOMBRE: 'Chochi' }));
     expect(html).toContain('<h1>Chochi</h1>');
     expect(html).toContain('id="instalar"');
     expect(html).toContain('beforeinstallprompt');
-    expect(html).toContain('nav-movil');
+    expect(html.match(/<nav class="nav-movil"/g)).toHaveLength(1);
+    expect(html).toContain('href="#tarjeta-estado"');
     expect(html).toContain('href="/voz"');
     expect(html).toContain('id="tarjeta-chat"');
     expect(html).toContain('id="tarjeta-estado"');

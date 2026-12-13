@@ -42,3 +42,49 @@ itBrowser('el panel arranca y carga las aprobaciones sin intervención en la PWA
     await browser.close();
   }
 });
+
+// Dos barras fijas con el mismo z-index pueden parecer visibles pero interceptar
+// los toques de la otra. Medir el rectángulo de cada enlace no basta.
+itBrowser('una sola barra móvil deja pulsables los cuatro destinos y conserva Estado', async () => {
+  const browser = await chromium.launch();
+  try {
+    const page = await browser.newPage({ serviceWorkers: 'block' });
+    await page.route('**/*', (ruta) => ruta.abort());
+    await page.setContent(renderPage());
+    const barra = page.locator('nav.nav-movil');
+    expect(await barra.count()).toBe(1);
+    const enlaces = barra.locator('a');
+    for (const width of [320, 390, 761, 780]) {
+      await page.setViewportSize({ width, height: 844 });
+      const medidas = await enlaces.evaluateAll((lista) =>
+        lista.map((a) => {
+          const r = a.getBoundingClientRect();
+          const centro = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2);
+          return {
+            destino: a.getAttribute('href'),
+            recibeToque: centro?.closest('a') === a,
+            cabe: r.left >= 0 && r.right <= innerWidth && r.height >= 48,
+          };
+        }),
+      );
+      expect(medidas.map((m) => m.destino)).toEqual([
+        '#tarjeta-chat',
+        '/voz',
+        '#tarjeta-objetivos',
+        '#tarjeta-aprobaciones',
+      ]);
+      expect(
+        medidas.every((m) => m.recibeToque && m.cabe),
+        String(width),
+      ).toBe(true);
+    }
+    await barra.getByRole('link', { name: 'Aprobar' }).click({ timeout: 3000 });
+    expect(await page.evaluate(() => location.hash)).toBe('#tarjeta-aprobaciones');
+    await page.locator('a[href="#tarjeta-estado"]').click({ timeout: 3000 });
+    expect(await page.evaluate(() => location.hash)).toBe('#tarjeta-estado');
+    await page.setViewportSize({ width: 781, height: 844 });
+    expect(await barra.isVisible()).toBe(false);
+  } finally {
+    await browser.close();
+  }
+});
