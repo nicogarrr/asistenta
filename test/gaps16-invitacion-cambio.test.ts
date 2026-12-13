@@ -109,7 +109,7 @@ describe('gaps-16: invitación por correo que cambia o se cancela (mismo UID)', 
     if (!p) throw new Error('sin invitación');
     expect(invitacionPasada(p, TZ, NOW)).toBe(false);
     expect(invitacionPasada(p, TZ, new Date('2026-11-21T09:00:00Z'))).toBe(true);
-    const src = readFileSync(join(__dirname, '..', 'src', 'cli.ts'), 'utf8');
+    const src = readFileSync(join(__dirname, '..', 'src', 'daemon', 'comandos-varios.ts'), 'utf8');
     const f = src.indexOf('const cmdInvitacion = async');
     const body = src.slice(f, f + 9000);
     expect(body).toContain('ya pasó; no la apunto.');

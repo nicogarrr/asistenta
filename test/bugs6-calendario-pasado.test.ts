@@ -7,7 +7,8 @@ import { parseFechaCalendario } from '../src/agenda/fecha-natural.js';
 // sin decir nada y el evento quedaba en el pasado. Ahora pregunta antes.
 const TZ = 'Europe/Madrid';
 const NOW = new Date('2026-11-02T10:00:00Z'); // lunes 2 nov, 11:00 en Madrid
-const cli = readFileSync('src/cli.ts', 'utf8');
+const cli =
+  readFileSync('src/cli.ts', 'utf8') + readFileSync('src/daemon/comandos-personales.ts', 'utf8');
 
 describe('/calendario con una fecha que ya pasó', () => {
   it('pregunta antes de apuntarla', () => {

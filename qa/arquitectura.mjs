@@ -63,10 +63,18 @@ process.chdir(join(dirname(fileURLToPath(import.meta.url)), '..'));
 // Presupuesto = cifra medida tras la extracción: 9.532 / 7.751 / 378.
 // Bajada (cableado R4, 2026-12-13): timer de compromisos fuera de cli.ts
 // (seguimiento/avisos.ts) y diario de rutinas dentro: 9.511 / 7.750 / 377.
+// Bajada (troceo fase 7, 2026-12-13): los comandos de servicios y del
+// dueño (modelo/google/biblioteca/intenciones/invitación/noticias/metas/
+// spotify/tailscale/obsidian/atajos/iphone/voz/altavoz/recordatorios)
+// salieron a daemon/comandos-varios.ts y los personales (memoria/exportar/
+// perfil/calendario/skills/voice/steer/btw/compra) a
+// daemon/comandos-personales.ts, con dependencias inyectadas (ninguna
+// tardía) y sin cambiar comportamiento. Presupuesto = cifra medida tras
+// la extracción: 8.264 / 6.569 / 357.
 const BUDGET = {
-  cliLines: 9_511,
-  serveLines: 7_750,
-  cliFanout: 377,
+  cliLines: 8_264,
+  serveLines: 6_569,
+  cliFanout: 357,
   sccCount: 11,
   sccMaxSize: 4,
 };

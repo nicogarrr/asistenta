@@ -86,7 +86,7 @@ describe('gaps-13: /biblioteca fijar N (Grok Bot «Pin» en la Library)', () => 
   });
 
   it('cli: fijar/soltar no manda el archivo y la lista lleva los fijados', () => {
-    const cli = readFileSync(new URL('../src/cli.ts', import.meta.url), 'utf8');
+    const cli = readFileSync(new URL('../src/daemon/comandos-varios.ts', import.meta.url), 'utf8');
     const i = cli.indexOf('const cmdBiblioteca = async');
     const cuerpo = cli.slice(i, i + 4500);
     expect(cuerpo).toContain("if (orden.kind === 'fijar' || orden.kind === 'soltar')");

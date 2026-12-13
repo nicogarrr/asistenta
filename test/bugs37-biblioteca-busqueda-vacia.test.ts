@@ -32,7 +32,9 @@ describe('bugs-37: una búsqueda sin nada no cambia a qué lista cuenta «/bibli
   });
 
   it('cli.ts guarda la lista solo con vistaQueQueda', () => {
-    const cli = readFileSync(new URL('../src/cli.ts', import.meta.url), 'utf8');
+    const cli =
+      readFileSync(new URL('../src/cli.ts', import.meta.url), 'utf8') +
+      readFileSync(new URL('../src/daemon/comandos-varios.ts', import.meta.url), 'utf8');
     expect(cli).toContain('bib.vistaQueQueda(orden.filtro, orden.busca, v.sends.length');
     expect(cli).toContain('bibliotecaUltimaVista.delete(inbound.chatId)');
   });

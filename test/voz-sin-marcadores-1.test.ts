@@ -23,7 +23,8 @@ vi.mock('../src/log.js', () => ({
 // aprendidas, memoria y perfil enseñaban la sintaxis como un manual de terminal
 // («Uso: /olvida <número>»). Ahora: una pregunta normal y un ejemplo real.
 const MARCADOR = /<[^<>\n]{1,40}>|\bUso:|\[[a-z|]+ ?\|/i;
-const cli = readFileSync('src/cli.ts', 'utf8');
+const cli =
+  readFileSync('src/cli.ts', 'utf8') + readFileSync('src/daemon/comandos-varios.ts', 'utf8');
 
 const SCOPE = 'telegram:dm:111#main';
 let dir = '';

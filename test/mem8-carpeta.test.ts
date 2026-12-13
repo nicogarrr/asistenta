@@ -76,10 +76,17 @@ describe('carpeta de memoria', () => {
   });
 
   it('/memoria en Telegram enseña la carpeta', () => {
-    const cli = readFileSync(join(__dirname, '..', 'src', 'cli.ts'), 'utf8');
-    const cmd = cli.slice(cli.indexOf('const cmdMemoria'), cli.indexOf("if (sub === 'buscar'"));
+    const personales = readFileSync(
+      join(__dirname, '..', 'src', 'daemon', 'comandos-personales.ts'),
+      'utf8',
+    );
+    const cmd = personales.slice(
+      personales.indexOf('const cmdMemoria'),
+      personales.indexOf("if (sub === 'buscar'"),
+    );
     expect(cmd.match(/carpetaMemoriaTexto\(\)/g)?.length).toBeGreaterThanOrEqual(2);
-    expect(cli).toContain('registrarEpisodio(paths.memoria');
+    const runTurn = readFileSync(join(__dirname, '..', 'src', 'daemon', 'run-turn.ts'), 'utf8');
+    expect(runTurn).toContain('registrarEpisodio(paths.memoria');
   });
 
   it('las rutas no salen de la carpeta', () => {

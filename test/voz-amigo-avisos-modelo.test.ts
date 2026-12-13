@@ -7,7 +7,11 @@ import { AVISAR_OTRA_VEZ, describeWatch } from '../src/watch/pages.js';
 // Nico (1 nov): «como estamos hablando nosotros». Seguían saliendo «/vigila avisar
 // ID para quitarlo», «Dime /ignorados activar 3», «/ignora <número>» y «Cambia con
 // /modelo <número|nombre>». Ahora se dice normal y la respuesta suelta vale.
-const cli = readFileSync('src/cli.ts', 'utf8');
+const cli =
+  readFileSync('src/cli.ts', 'utf8') +
+  readFileSync('src/daemon/comandos-varios.ts', 'utf8') +
+  readFileSync('src/daemon/comandos-vigila.ts', 'utf8') +
+  readFileSync('src/daemon/comandos-correo-ojo.ts', 'utf8');
 
 describe('avisos, ignorados y modelo sin comandos', () => {
   it('una vigilancia silenciada dice cómo quitarlo con palabras', () => {

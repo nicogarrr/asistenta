@@ -27,7 +27,9 @@ describe('panel, reglas aprendidas y skills sin mandar a comandos', () => {
   });
 
   it('la búsqueda en el chat deja apuntada la respuesta', () => {
-    const cli = readFileSync(new URL('../src/cli.ts', import.meta.url), 'utf8');
+    const cli =
+      readFileSync(new URL('../src/cli.ts', import.meta.url), 'utf8') +
+      readFileSync(new URL('../src/daemon/comandos-personales.ts', import.meta.url), 'utf8');
     expect(cli).toContain(
       "preguntas.ask(chatKey(inbound), 'skills', { answer: (t) => skillPickAnswer(hits, t) })",
     );
