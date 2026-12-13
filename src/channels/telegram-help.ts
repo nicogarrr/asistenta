@@ -212,6 +212,11 @@ export const HELP_SECTIONS: HelpSection[] = [
         description: 'patrones que he aprendido de ti: verlos, confirmarlos u olvidarlos',
       },
       { command: 'obsidian', description: 'ver y editar mi memoria en Obsidian (PC e iPhone)' },
+      {
+        command: 'personal',
+        args: '[entrevista|feedback|evals]',
+        description: 'cómo te conozco: entrevista con tu permiso, feedback y evals',
+      },
       { command: 'olvida', args: '<n>', description: 'borra una' },
       { command: 'exportar', description: 'esta conversación en JSON' },
     ],
