@@ -288,7 +288,12 @@ import { contradictionsReply } from './memory/review.js';
 import { semanticFromEnv } from './memory/semantic.js';
 import { SessionStore } from './memory/sessions.js';
 import { ENTRY_SEPARATOR, MemorySnapshot } from './memory/snapshot.js';
-import { ownerInstinctScopes, ownerReadScopes } from './memory/superficies.js';
+import {
+  esDmDuenoMensajeria,
+  esHiloDuenoMensajeria,
+  ownerInstinctScopes,
+  ownerReadScopes,
+} from './memory/superficies.js';
 import { NudgeTracker } from './memory/usermodel.js';
 import { WorkstreamStore } from './memory/workstreams.js';
 import {
@@ -2992,7 +2997,10 @@ async function serveCommand(control?: ControlStartup): Promise<number> {
   };
 
   const esHiloDueno = (thread: Thread): boolean =>
-    esHiloDelDueno(thread.key, vigilanteOwnerId, isOwnerDm(inboundFor(thread), vigilanteOwnerId));
+    esHiloDelDueno(thread.key, vigilanteOwnerId, isOwnerDm(inboundFor(thread), vigilanteOwnerId)) ||
+    // El dueño por WhatsApp/Signal tras flag: mismo perfil y misma nota
+    // personal que en Telegram (superficies.ts, fail-closed sin flag).
+    esHiloDuenoMensajeria(thread.key);
   const seguimientoNote = (): string =>
     seguimientoNoteSeguro({
       goals: goalStore,
@@ -8675,7 +8683,7 @@ async function serveCommand(control?: ControlStartup): Promise<number> {
     {
       names: ['personal'],
       run: crearRunPersonalChat({
-        esDueno: (i) => isOwnerDm(i, vigilanteOwnerId),
+        esDueno: (i) => isOwnerDm(i, vigilanteOwnerId) || esDmDuenoMensajeria(i),
         decir: async (i, t) => {
           await say(i, t, { quote: true });
         },
