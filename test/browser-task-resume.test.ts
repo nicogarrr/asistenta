@@ -136,3 +136,39 @@ describe('tarea de navegador reanudable', () => {
     await expect(j.beginStep(task.id, 'abrir')).rejects.toThrow(/ya estaba completado/);
   });
 });
+
+describe('store en disco de tareas de navegador (fiabilidad)', () => {
+  it('prefijo ambiguo o corto no resuelve a otra tarea; el corrupto se aparta', async () => {
+    const { mkdtempSync, readdirSync, writeFileSync } = await import('node:fs');
+    const { tmpdir } = await import('node:os');
+    const { join } = await import('node:path');
+    const { BROWSER_TASKS_FILE, FileBrowserTaskStore } = await import(
+      '../src/tools/tarea-navegador.js'
+    );
+    const dir = mkdtempSync(join(tmpdir(), 'pa-tareas-nav-'));
+    const store = new FileBrowserTaskStore(dir);
+    const base = {
+      goal: 'comprar',
+      status: 'paused-approval' as const,
+      steps: STEPS,
+      completedStepIds: [],
+      receipts: [],
+      createdAt: 1,
+      updatedAt: 1,
+    };
+    await store.save({ ...base, id: 'aaaaaaaa-1111' });
+    await store.save({ ...base, id: 'aaaaaaaa-2222' });
+    expect(await store.load('aaaaaaaa')).toBeUndefined(); // ambiguo: no adivina
+    expect(await store.load('aaa')).toBeUndefined(); // demasiado corto
+    expect((await store.load('aaaaaaaa-1111'))?.id).toBe('aaaaaaaa-1111');
+    expect((await store.load('aaaaaaaa-1'))?.id).toBe('aaaaaaaa-1111');
+
+    writeFileSync(join(dir, BROWSER_TASKS_FILE), '{roto');
+    expect(store.list()).toEqual([]);
+    expect(readdirSync(dir).some((f) => f.includes('.corrupto-'))).toBe(true);
+    // Tras apartarlo, guardar funciona y no pisa la copia apartada.
+    await store.save({ ...base, id: 'bbbbbbbb-3333' });
+    expect(store.list().map((t) => t.id)).toEqual(['bbbbbbbb-3333']);
+    expect(readdirSync(dir).some((f) => f.includes('.corrupto-'))).toBe(true);
+  });
+});
