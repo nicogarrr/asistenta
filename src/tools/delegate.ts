@@ -116,12 +116,27 @@ const DelegateParams = lazySchema(() =>
           dependsOn: Type.Optional(Type.Array(Type.String({ minLength: 1 }), { maxItems: 8 })),
           optional: Type.Optional(Type.Boolean()),
           budgetToolCalls: Type.Optional(Type.Integer({ minimum: 0, maximum: 100 })),
+          reintentos: Type.Optional(
+            Type.Integer({
+              minimum: 0,
+              maximum: 2,
+              description:
+                'Reintentos si falla por algo transitorio (timeout, red, límite del proveedor); por defecto 1. Cada intento gasta del presupuesto total.',
+            }),
+          ),
+          timeoutSegundos: Type.Optional(
+            Type.Integer({
+              minimum: 10,
+              maximum: 600,
+              description: 'Timeout de esta subtarea en segundos (el pool pone su propio techo).',
+            }),
+          ),
         }),
         {
           minItems: 2,
           maxItems: 8,
           description:
-            'Orquestación multiagente: subtareas con dependencias que corren en paralelo cuando pueden, con presupuesto total y síntesis única. task pasa a ser el objetivo general. No con specialist ni background.',
+            'Orquestación multiagente: subtareas con dependencias que corren en paralelo cuando pueden, con presupuesto total impuesto a cada hijo, reparto equitativo si una subtarea no trae budgetToolCalls propio, reintento de fallos transitorios y síntesis única. task pasa a ser el objetivo general; contexto llega acotado a todos los hijos. No con specialist ni background.',
         },
       ),
     ),
@@ -164,6 +179,14 @@ export interface DelegateDetails {
     spentToolCalls: number;
     budgetToolCalls: number;
     receiptsHeadHash: string;
+    /** Por subtarea: estado, intentos, gasto real e id en el registro del pool. */
+    outcomes: Array<{
+      id: string;
+      status: string;
+      attempts: number;
+      spentToolCalls: number;
+      childId?: string;
+    }>;
   };
 }
 
@@ -460,10 +483,18 @@ export function createDelegateTool(
               ...(step.budgetToolCalls !== undefined
                 ? { budgetToolCalls: step.budgetToolCalls }
                 : {}),
+              maxRetries: step.reintentos ?? 1,
+              ...(step.timeoutSegundos !== undefined
+                ? { timeoutMs: step.timeoutSegundos * 1000 }
+                : {}),
               ...(args.role ? { role: args.role } : {}),
               ...(args.tools ? { tools: args.tools } : {}),
             })),
-            poolRunner(pool, depthOf()),
+            poolRunner(pool, depthOf(), {
+              ...(owner ? { owner } : {}),
+              ...(args.contexto ? { contexto: args.contexto } : {}),
+              ...(thread ? { parentTools: thread.parentTools } : {}),
+            }),
             {
               budget: { maxToolCalls: budgetToolCalls, maxConcurrent: 2 },
               ...(signal ? { signal } : {}),
@@ -486,6 +517,13 @@ export function createDelegateTool(
                 spentToolCalls: result.spentToolCalls,
                 budgetToolCalls: result.budgetToolCalls,
                 receiptsHeadHash: result.receipts[result.receipts.length - 1]?.hash ?? '',
+                outcomes: result.outcomes.map((o) => ({
+                  id: o.id,
+                  status: o.status,
+                  attempts: o.attempts,
+                  spentToolCalls: o.spentToolCalls,
+                  ...(o.childId ? { childId: o.childId } : {}),
+                })),
               },
               ...(result.status === 'failed'
                 ? { error: 'Ninguna subtarea del plan terminó bien.' }
