@@ -2,8 +2,8 @@
 
 El panel local (`/`) y la pantalla de voz (`/voz`) se pueden instalar en el
 móvil como una app: icono propio, pantalla completa sin barra del navegador,
-atajos a **Voz**, **Chat** y **Estado** (mantén pulsado el icono) y barra
-inferior en el panel con esas tres secciones a un toque.
+atajos a **Voz**, **Chat** y **Objetivos** (mantén pulsado el icono) y barra
+inferior en el panel con Chat, Voz, Objetivos y Aprobar a un toque.
 
 ## Instalar
 
@@ -13,7 +13,12 @@ inferior en el panel con esas tres secciones a un toque.
 - **iPhone (Safari):** abre el panel, Compartir → **Añadir a pantalla de inicio**.
 
 Sin conexión, la app abre la última copia del panel o de /voz y dice que no
-llega al PC; la API nunca se cachea (puede llevar datos privados).
+llega al PC; la API nunca se cachea (puede llevar datos privados). Si un
+mensaje del chat no llega por falta de conexión, queda guardado en la
+pestaña y se reenvía solo una vez al volver la red (anunciado también al
+lector de pantalla); «Reintentar» sigue ahí para hacerlo a mano. La barra
+inferior móvil lleva las cuatro secciones (Chat, Voz, Objetivos, Aprobar)
+en una fila, con objetivos táctiles de al menos 48 px.
 
 ## Avatar configurable
 
@@ -61,6 +66,14 @@ suscripción que el servicio da por muerta (404/410) se borra sola. Apagar
 `PA_PUSH` (o ponerlo a 0) corta todo: no se envía nada y las rutas
 `/api/push/*` responden que está apagado sin tocar disco. Opcional:
 `PA_PUSH_CONTACTO=mailto:tu@correo` como contacto VAPID.
+
+La suscripción se **auto-repara**: si el navegador la rota
+(`pushsubscriptionchange`), el service worker la recrea con la misma clave
+VAPID y el panel la re-registra en el PC en su siguiente apertura; si
+desaparece pero el permiso de notificaciones sigue concedido, el panel la
+recrea y registra sin volver a preguntar. Sin permiso concedido no se crea
+ninguna suscripción por la puerta de atrás: eso sigue siendo del botón.
+Nada de esto enciende `PA_PUSH` ni activa cuentas.
 
 Ya avisa de las **aprobaciones pendientes**: al registrarse una, llega un
 push corto («Asistenta te pregunta por …», sin el texto de la pregunta) que
