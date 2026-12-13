@@ -152,4 +152,42 @@ describe('google oauth', () => {
     expect(vault.m.has(GOOGLE_KEYS.refreshToken)).toBe(false);
     await expect(auth.accessToken()).rejects.toThrow(/pa google conectar/);
   });
+
+  it('rechaza el JSON de un cliente web: solo sirve «App de escritorio»', () => {
+    expect(() =>
+      parseClientJson('{"web":{"client_id":"x","client_secret":"y"}}'),
+    ).toThrow(/App de escritorio/);
+  });
+
+  it('loopback: error de consentimiento no guarda nada y cierra; POST no vale', async () => {
+    const vault = fakeVault(client);
+    const gfetch = vi.fn() as unknown as typeof fetch;
+    const flow = await startLoopbackFlow({ vault, fetch: gfetch });
+    const auth = new URL(flow.url);
+    const redirect = auth.searchParams.get('redirect_uri') ?? '';
+    const state = auth.searchParams.get('state');
+    const post = await fetch(`${redirect}/?code=c&state=${state}`, { method: 'POST' });
+    expect(post.status).toBe(405);
+    const denegado = await fetch(`${redirect}/?error=access_denied&state=${state}`);
+    expect(denegado.status).toBe(400);
+    expect(denegado.headers.get('cache-control')).toBe('no-store');
+    await expect(flow.done).rejects.toThrow(/No se ha dado permiso/);
+    expect(vault.m.has(GOOGLE_KEYS.refreshToken)).toBe(false);
+    expect(gfetch).not.toHaveBeenCalled();
+  });
+
+  it('si Google rota el refresh token al renovar, se guarda el nuevo', async () => {
+    const vault = fakeVault({ ...client, [GOOGLE_KEYS.refreshToken]: 'rt-viejo' });
+    const f = vi.fn().mockResolvedValue(
+      json(200, { access_token: 'at', expires_in: 3600, refresh_token: 'rt-nuevo' }),
+    );
+    const auth = new GoogleAuth({
+      vault,
+      fetch: f as unknown as typeof fetch,
+      sleep: async () => {},
+      now: () => 0,
+    });
+    expect(await auth.accessToken()).toBe('at');
+    expect(vault.m.get(GOOGLE_KEYS.refreshToken)).toBe('rt-nuevo');
+  });
 });
