@@ -60,10 +60,17 @@ Por cada conector que quieras encender, en el PC:
    (`apagado`, `sin_cliente`, `sin_consentimiento`, `falta_scope`,
    `conectado`) y el siguiente paso, sin mostrar ningún valor secreto.
 7. Prueba de lectura: `pa conexiones oauth gmail` (o con texto:
-   `pa conexiones oauth gmail factura`). Con el consentimiento dado, el
-   agente también lo usa en el chat: acción `correo_oauth` de
-   `conexiones_leer` (metadatos, solo si lo pides en ese mensaje; con el
-   flag apagado o sin consentimiento no lee nada y dice el paso exacto).
+   `pa conexiones oauth gmail factura`), `pa conexiones oauth calendario
+   [texto]`, `pa conexiones oauth drive <texto>` y
+   `pa conexiones oauth drive leer <id>`. Con el consentimiento dado, el
+   agente también lo usa en el chat: acciones `correo_oauth` (metadatos,
+   solo si lo pides en ese mensaje), `calendario_oauth` y `drive_oauth`
+   (buscar con `consulta`, leer con `id`) de `conexiones_leer`; con el
+   flag apagado o sin consentimiento no lee nada y dice el paso exacto
+   (el incremental de ese conector, no «todas las casillas»). Lo leído se
+   marca como dato de terceros y va limpio de caracteres invisibles. Si
+   Google responde límite de uso (429 o 403 `rateLimitExceeded`), se dice
+   «espera unos minutos», no «falta permiso».
 
 ## Mensajería
 
