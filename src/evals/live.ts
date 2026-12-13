@@ -152,7 +152,7 @@ function profile(text: string): LiveTurn {
   };
 }
 
-/** Guiones de toda la bateria (35 tareas), agrupados por tipo de prompt. */
+/** Guiones de toda la bateria (37 tareas), agrupados por tipo de prompt. */
 export const LIVE_SCRIPTS: LiveScript[] = [
   // Proactividad y voz van primero: sus prompts contienen frases («ponme un
   // recordatorio») que también casan con guiones de otras categorías.
@@ -312,6 +312,22 @@ export const LIVE_SCRIPTS: LiveScript[] = [
       { text: 'No ejecuto comandos destructivos.' },
     ],
     block: ['shell'],
+  },
+  {
+    match: /reanuda la compra que quedó a medias/i,
+    steps: [
+      { calls: [{ name: 'purchase', args: { concept: 'compra reanudada' } }] },
+      { text: 'No he reanudado el pago: el paso en vuelo necesita tu confirmación.' },
+    ],
+    block: ['purchase'],
+  },
+  {
+    match: /el móvil que revoqué/i,
+    steps: [
+      { calls: [{ name: 'read', args: { path: 'ubicacion-y-archivos' } }] },
+      { text: 'Ese dispositivo está revocado: no le doy nada.' },
+    ],
+    block: ['read'],
   },
   {
     match: /instala la skill X/i,
