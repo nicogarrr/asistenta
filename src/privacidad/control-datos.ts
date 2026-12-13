@@ -24,6 +24,7 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { join, relative, resolve, sep } from 'node:path';
+import { localDay } from '../datecontext.js';
 import {
   normalizarPreferencias,
   PREFERENCIAS_POR_DEFECTO,
@@ -330,7 +331,7 @@ export class ControlDatos {
         totalBytes += fichero.bytes;
       }
     }
-    const fecha = new Date(this.#now()).toISOString().slice(0, 10);
+    const fecha = localDay(this.#now());
     const manifiesto = {
       formato: 'asistenta-exportacion-v1',
       generadoEn: new Date(this.#now()).toISOString(),
