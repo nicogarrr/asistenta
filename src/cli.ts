@@ -1136,8 +1136,7 @@ export async function main(argv: string[]): Promise<number> {
     }
     case 'vigilancias': return (await import('./watch/overview-cli.js')).vigilanciasCommand(rest);
     case 'fiabilidad':
-    case 'dispositivos':
-    case 'tareas-navegador':
+    case 'dispositivos': case 'personal': case 'tareas-navegador':
       return huerfanosCommand(command, rest, paths.state);
     case 'backup': {
       const { backupCommand } = await import('./backup-restore.js');
