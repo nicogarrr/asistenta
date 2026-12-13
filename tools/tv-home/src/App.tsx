@@ -1,13 +1,13 @@
-import {useState, useEffect, useCallback, useMemo, useRef} from 'react';
+import {useState, useEffect, useLayoutEffect, useCallback, useMemo, useRef} from 'react';
 import Background from './components/Background';
 import Settings from './components/Settings';
 import PcGame from './components/PcGame';
-import {AURORA_ID, MOONLIGHT_ID} from './service/pc-game';
+import {MOONLIGHT_ID} from './service/pc-game';
 import Ambient from './components/Ambient';
 import ExitPrompt, {LG_HOME_APP_ID} from './components/ExitPrompt';
 import Home from './screens/Home';
 import {useRemoteNav, type Zone} from './hooks/useRemoteNav';
-import {dockIndex, visibleDock, type AppItem} from './lib/apps';
+import {dockIndex, dockInventory, NUVIO_ID, visibleDock} from './lib/apps';
 import {buildLists, loadHidden, saveHidden, type CatId} from './lib/order';
 import {ConfigContext, loadConfig, saveConfig, type HomeConfig} from './lib/config';
 import {fetchPicks, type Pick} from './service/tmdb';
@@ -26,9 +26,10 @@ export default function App () {
 	const [heroSel, setHeroSel] = useState(0);
 	const [dockId, setDockId] = useState<string | null>(null);
 	const [picks, setPicks] = useState<Pick[]>([]);
-	const [discovered, setDiscovered] = useState<AppItem[]>([]);
+	const [inventory, setInventory] = useState(() => dockInventory([]));
+	const [icons, setIcons] = useState<Record<string, string>>({});
+	const [orderVersion, setOrderVersion] = useState(0);
 	const [hidden, setHidden] = useState<Set<string>>(loadHidden);
-	const [lists, setLists] = useState<Record<CatId, AppItem[]>>(() => buildLists());
 	const [settingsOpen, setSettingsOpen] = useState(false);
 	const [gameOpen, setGameOpen] = useState(false);
 	const [exitAsk, setExitAsk] = useState(false);
@@ -40,11 +41,29 @@ export default function App () {
 	const lastInput = useRef(Date.now());
 	const toastTimer = useRef(0);
 
+	// La misma lista para el dock y Ajustes. No se toca el orden ni los
+	// ocultos guardados si una aplicación desaparece o el inventario llega tarde.
+	const lists = useMemo(() => {
+		const groups = buildLists(inventory.extra);
+		for (const cat of DOCK_ORDER) {
+			groups[cat] = groups[cat]
+				.filter((a) => a.id !== NUVIO_ID || inventory.nuvio)
+				.map((a) => config.liveIcons && icons[a.id] ? {...a, icon: icons[a.id]} : a);
+		}
+		return groups;
+	}, [inventory, icons, config.liveIcons, orderVersion]);
+
 	// Dock aplanado (visibles), en orden de uso. El tile de Ajustes va en misc.
 	const dock = useMemo(() => {
 		return visibleDock(DOCK_ORDER.flatMap((cat) => lists[cat]), hidden);
 	}, [lists, hidden]);
 	const dockSel = dockIndex(dock, dockId);
+	// Fija también la primera selección. Si Nuvio llega después y se inserta
+	// al principio, OK sigue abriendo la ficha que el usuario estaba mirando.
+	const selectedId = dock[dockSel]?.id ?? null;
+	useLayoutEffect(() => {
+		if (dockId !== selectedId) setDockId(selectedId);
+	}, [dockId, selectedId]);
 	const setDockSel = useCallback((move: (prev: number) => number) => {
 		setDockId((id) => dock[move(dockIndex(dock, id))]?.id ?? null);
 	}, [dock]);
@@ -72,54 +91,38 @@ export default function App () {
 		setHeroSel((i) => Math.min(i, Math.max(0, heroPicks.length - 1)));
 	}, [heroPicks.length]);
 
-	// Descubrimiento en caliente: las apps instaladas en la TV que falten en el
-	// catálogo aparecen solas en "Apps" (monograma; los iconos van en el paquete).
-	// Con "Iconos reales" (OPT-IN root Homebrew, patrón Hearth) se piden además las
-	// rutas de icono como root y se leen en base64 en UN round-trip; fallo → monograma.
+	// La consulta normal se repite al volver de otra app. El muestreo
+	// opcional de iconos no se repite por cambiar de visibilidad.
 	useEffect(() => {
 		if (!isWebOS()) return;
 		let alive = true;
-		listLaunchPoints()
-			.then((res) => {
-				if (!alive) return;
-				const known = new Set<string>();
-				for (const cat of ['game', 'stream', 'media', 'misc'] as CatId[]) {
-					for (const a of buildLists()[cat]) known.add(a.id);
-				}
-				// Filtro de basura (idea CleanFrame): servicios internos, utilidades
-				// del sistema, nosotros mismos y el Home de LG no entran al dock.
-				// Lista AFINADA con el inventario de la fase 2; com.lge.* NO se
-				// excluye aún (auditoría: demasiado amplio sin inventario real).
-				const JUNK = /^(com\.palm\.|com\.webos\.service|tld\.my\.customhome$)|^com\.webos\.app\.home$/;
-				const extra: AppItem[] = (res.launchPoints || [])
-					// La ficha de juego agrupa Moonlight y Aurora, no se duplica Aurora en Apps.
-					.filter((lp) => lp?.id && lp.id !== AURORA_ID && !known.has(lp.id) && lp.title && !JUNK.test(lp.id))
-					.map((lp) => ({id: lp.id, title: lp.title, color: '#8ea2ff'}));
-				if (extra.length) {
-					setDiscovered(extra);
-					setLists(buildLists(extra));
-				}
-
-				if (!config.liveIcons) { clearIconCache(localStorage); return; }
-				// Iconos reales: la lista root da rutas de icono que la llamada sin
-				// root no devuelve; se aplican a catálogo Y descubiertas (el mapa
-				// funcional respeta reordenaciones/ocultos que haya hecho Nico).
-				listLaunchPointsRoot()
-					.then((points) => loadIcons(points, localStorage))
-					.then((iconById) => {
-						if (!alive || !Object.keys(iconById).length) return;
-						const withIcon = (a: AppItem): AppItem => (iconById[a.id] ? {...a, icon: iconById[a.id]} : a);
-						setDiscovered((prev) => prev.map(withIcon));
-						setLists((prev) => {
-							const next = {...prev};
-							for (const cat of ['game', 'stream', 'media', 'misc'] as CatId[]) next[cat] = prev[cat].map(withIcon);
-							return next;
-						});
-					})
-					.catch(() => { /* sin root/servicio: monogramas, como siempre */ });
-			})
-			.catch(() => { /* el catálogo basta */ });
-		return () => { alive = false; };
+		let generation = 0;
+		const refresh = async (withIcons: boolean) => {
+			const current = ++generation;
+			try {
+				const result = await listLaunchPoints();
+				if (!alive || current !== generation) return;
+				setInventory(dockInventory(result.launchPoints));
+			} catch {
+				// Una consulta fallida no confirma Nuvio ni borra las preferencias.
+				if (alive && current === generation) setInventory((prev) => ({...prev, nuvio: false}));
+				return;
+			}
+			if (!withIcons) return;
+			if (!config.liveIcons) {
+				setIcons({});
+				try { clearIconCache(localStorage); } catch { /* sin almacenamiento */ }
+				return;
+			}
+			listLaunchPointsRoot()
+				.then((points) => loadIcons(points, localStorage))
+				.then((byId) => { if (alive) setIcons(byId); })
+				.catch(() => { /* sin servicio: monogramas locales */ });
+		};
+		const resume = () => { if (!document.hidden) void refresh(false); };
+		void refresh(true);
+		document.addEventListener('visibilitychange', resume);
+		return () => { alive = false; document.removeEventListener('visibilitychange', resume); };
 	}, [config.liveIcons]);
 
 	// Salvapantallas: 'ambient' (por defecto) veta el de la TV y pone el reloj;
@@ -196,7 +199,7 @@ export default function App () {
 	}, [zone, heroSel, dockSel, heroPicks, dock, showToast]);
 
 	const onConfigChange = useCallback((c: HomeConfig) => { setConfig(c); saveConfig(c); }, []);
-	const onOrderReset = useCallback(() => setLists(buildLists(discovered)), [discovered]);
+	const onOrderReset = useCallback(() => setOrderVersion((v) => v + 1), []);
 	const closeGame = useCallback(() => setGameOpen(false), []);
 	const closeSettings = useCallback(() => setSettingsOpen(false), []);
 	const onBack = useCallback(() => setExitAsk(true), []);

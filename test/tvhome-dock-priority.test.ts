@@ -10,6 +10,7 @@ import {
   APPS,
   DOCK_PRIORITY,
   dockIndex,
+  dockInventory,
   dockWindow,
   sortDockByPriority,
   type AppItem as Tile,
@@ -44,6 +45,18 @@ describe('dock del Home de Nico', () => {
 });
 
 describe('Home con mando y cambios del catálogo', () => {
+  it('solo el ID oficial activa Nuvio y cada acceso aparece una vez', () => {
+    const copia = { id: 'preview', title: 'Nuvio TV' };
+    const oficial = { id: 'space.nuvio.webos' };
+    const demo = { id: 'otros', title: 'Otros' };
+    expect(dockInventory([copia])).toEqual({ nuvio: false, extra: [] });
+    expect(dockInventory([null, {}, oficial, oficial, copia, demo, demo])).toEqual({
+      nuvio: true,
+      extra: [{ ...demo, color: '#8ea2ff' }],
+    });
+    expect(() => dockInventory(null)).toThrow('Inventario');
+  });
+
   it('tras ocultar una app, OK sigue sobre Ajustes y no salta a una aplicación distinta', () => {
     const apps = [...CATALOGO, { id: 'demo', title: 'Prueba', color: '#888' }];
     const before = visibleDock(apps, new Set());

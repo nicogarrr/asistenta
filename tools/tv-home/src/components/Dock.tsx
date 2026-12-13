@@ -1,5 +1,5 @@
 import {useState, memo} from 'react';
-import {dockWindow, type AppItem} from '../lib/apps';
+import {dockWindow, NUVIO_ID, type AppItem} from '../lib/apps';
 
 // Una sola etiqueta para el foco; la fila se mueve en el compositor.
 const TILE = 136;
@@ -21,7 +21,7 @@ function AppArt ({app}: {app: AppItem}) {
 		switch (app.id) {
 			case 'com.limelight.webos':
 				return <path d="M37 9a24 24 0 1 0 18 32A22 22 0 0 1 37 9ZM48 8l2.5 7L58 18l-7.5 2.5L48 28l-3-7.5L38 18l7-3Z" />;
-			case 'space.nuvio.webos':
+			case NUVIO_ID:
 				return <path d="M14 50V14l36 36V14" fill="none" stroke="currentColor" strokeWidth="10" strokeLinecap="round" strokeLinejoin="round" />;
 			case 'org.webosbrew.youtube.adfree':
 				return <path d="M5 32Q5 13 13 13Q32 11 51 13Q59 13 59 32T51 51Q32 53 13 51Q5 51 5 32ZM27 23v18l15-9Z" fillRule="evenodd" />;

@@ -195,6 +195,8 @@ export default function Settings ({config, onChange, onClose, onOrderReset, list
 	const [pane, setPane] = useState<'main' | 'apps' | 'location' | 'tmdb' | 'name'>('main');
 	const [row, setRow] = useState(0);
 	const [resetDone, setResetDone] = useState(false);
+	// No mover la fila bajo el mando si llega un inventario mientras se edita.
+	const [editingLists, setEditingLists] = useState(lists);
 	const rowEls = useRef<(HTMLDivElement | null)[]>([]);
 
 	// location-pane state
@@ -207,10 +209,10 @@ export default function Settings ({config, onChange, onClose, onOrderReset, list
 
 	// internal tiles (this settings screen) can't be hidden — you'd be locked out
 	const manageable = {
-		game: lists.game.filter((a) => a.launchType !== 'internal'),
-		stream: lists.stream.filter((a) => a.launchType !== 'internal'),
-		media: lists.media.filter((a) => a.launchType !== 'internal'),
-		misc: lists.misc.filter((a) => a.launchType !== 'internal')
+		game: editingLists.game.filter((a) => a.launchType !== 'internal'),
+		stream: editingLists.stream.filter((a) => a.launchType !== 'internal'),
+		media: editingLists.media.filter((a) => a.launchType !== 'internal'),
+		misc: editingLists.misc.filter((a) => a.launchType !== 'internal')
 	};
 	const flatApps = CATS.flatMap((cat) => manageable[cat]);
 	const rowCount = pane === 'main' ? ROWS.length : flatApps.length;
@@ -333,7 +335,7 @@ export default function Settings ({config, onChange, onClose, onOrderReset, list
 			if (def.kind === 'action') {
 				if (e.key !== 'Enter') return;
 				if (def.action === 'reset') { resetOrder(); onOrderReset(); setResetDone(true); }
-				else { setPane('apps'); setRow(0); }
+				else { setEditingLists(lists); setPane('apps'); setRow(0); }
 				return;
 			}
 			const cur = def.values.indexOf(def.get(config));
@@ -344,7 +346,7 @@ export default function Settings ({config, onChange, onClose, onOrderReset, list
 		// capture phase so the app-wide nav handler never sees these keys
 		window.addEventListener('keydown', onKey, true);
 		return () => window.removeEventListener('keydown', onKey, true);
-	}, [pane, row, rowCount, config, onChange, onClose, onOrderReset, flatApps, onToggleHide, locMode, results, resultRow]);
+	}, [pane, row, rowCount, config, onChange, onClose, onOrderReset, lists, flatApps, onToggleHide, locMode, results, resultRow]);
 
 	const title = pane === 'main' ? 'Ajustes' : pane === 'apps' ? 'Gestionar apps' : pane === 'tmdb' ? 'Clave de TMDB' : pane === 'name' ? 'Tu nombre' : 'Elige tu ciudad';
 	const hint = pane === 'tmdb'

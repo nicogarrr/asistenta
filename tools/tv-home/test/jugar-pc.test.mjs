@@ -53,8 +53,10 @@ test('mando → Jugar en PC: inventario lento, reintento y apertura de un único
 	const launches = () => page.evaluate(() => window.launched);
 	await page.goto('https://home.test/');
 	await page.getByRole('listbox').waitFor();
-	for (let i = 0; i < 6; i++) await key('ArrowRight');
-	await page.getByRole('option', {name: 'Jugar en PC', selected: true}).waitFor();
+	// El inventario puede cambiar el número de fichas antes de Jugar en PC.
+	const game = page.getByRole('option', {name: 'Jugar en PC', selected: true});
+	for (let i = 0; i < 10 && !(await game.count()); i++) await key('ArrowRight');
+	await game.waitFor();
 	assert.equal(await page.getByRole('option', {name: /Aurora|Moonlight/}).count(), 0);
 
 	// OK no lanza nada a ciegas; Atrás sigue disponible con la consulta pendiente.
