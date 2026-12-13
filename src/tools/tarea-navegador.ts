@@ -36,10 +36,14 @@ import {
   type ResumePlan,
 } from '../core/browser-task.js';
 import { lazySchema, Type } from '../core/lazy-schema.js';
-import { openRecoveryJournal, type RecoveryJournal } from '../recuperacion/journal.js';
+import {
+  openRecoveryJournal,
+  RECOVERY_JOURNAL_FILE,
+  type RecoveryJournal,
+} from '../recuperacion/journal.js';
 
 export const BROWSER_TASKS_FILE = 'tareas-navegador.json';
-export const RECOVERY_JOURNAL_FILE = 'recuperacion-journal.jsonl';
+export { RECOVERY_JOURNAL_FILE };
 
 /** Store en disco: un JSON con todas las tareas, escritura atómica 0600. */
 export class FileBrowserTaskStore implements BrowserTaskStore {

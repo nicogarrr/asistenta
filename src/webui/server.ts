@@ -16,7 +16,8 @@ import {
   resumenSalidasParaVoz,
 } from '../privacidad/voz.js';
 import { ATAJO_FALLO, ATAJO_MAX_TEXTO, atajoModo, responderAtajo } from './atajo.js';
-import { avatarConfig, avatarPng } from './avatar.js';
+import { avatarPng } from './avatar.js';
+import { type AvatarEstado, avatarEstado } from './avatar-estado.js';
 import { panelFunciones } from './funciones-view.js';
 import { renderManifest, renderPage } from './page.js';
 import type { PanelEditResultado } from './panel-edit.js';
@@ -49,6 +50,8 @@ export interface MemoriaPanelResultado {
 
 export interface WebUiDeps {
   token: string;
+  /** Avatar persistido del dueño (avatar-estado.ts); sin él manda PA_AVATAR_*. */
+  avatar?: AvatarEstado;
   status(): unknown | Promise<unknown>;
   sessions(query?: string): unknown | Promise<unknown>;
   memory(scope?: string): unknown | Promise<unknown>;
@@ -236,6 +239,13 @@ export interface WebUiDeps {
 }
 
 /** Control de datos por defecto (uno por proceso); la inyección es para tests. */
+let avatarPorDefecto: AvatarEstado | null = null;
+function avatarDe(deps: WebUiDeps): AvatarEstado {
+  if (deps.avatar) return deps.avatar;
+  if (!avatarPorDefecto) avatarPorDefecto = avatarEstado(paths.state);
+  return avatarPorDefecto;
+}
+
 let privacidadPorDefecto: ControlDatos | null = null;
 function controlDatos(deps: WebUiDeps): ControlDatos {
   if (deps.privacidad) return deps.privacidad;
@@ -418,7 +428,8 @@ type ApiRoute =
   | { method: 'POST'; kind: 'privacidadBorrar' }
   | { method: 'POST'; kind: 'privacidadAprendizaje' }
   | { method: 'POST'; kind: 'privacidadAccesibilidad' }
-  | { method: 'POST'; kind: 'privacidadVoz' };
+  | { method: 'POST'; kind: 'privacidadVoz' }
+  | { method: 'POST'; kind: 'avatar' };
 
 function describeError(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
@@ -643,6 +654,8 @@ function matchApiRoute(pathname: string): ApiRoute | null {
       return { method: 'POST', kind: 'privacidadAccesibilidad' };
     case '/api/privacidad/voz':
       return { method: 'POST', kind: 'privacidadVoz' };
+    case '/api/avatar':
+      return { method: 'POST', kind: 'avatar' };
     default:
       break;
   }
@@ -1246,6 +1259,12 @@ async function respondApi(
         payload = { accesibilidad: controlDatos(deps).guardarPreferenciasAccesibilidad(body) };
         break;
       }
+      case 'avatar': {
+        // La elección del cliente se persiste en el servidor (con token, como
+        // toda /api): manifest/PNG/título la siguen desde avatar.json.
+        payload = { ok: true, avatar: avatarDe(deps).guardar(body) };
+        break;
+      }
       case 'privacidadVoz': {
         // Voz como alternativa completa: la misma frase que dirías en /voz
         // ejecuta lo mismo que los botones, y responde texto para leer.
@@ -1531,7 +1550,7 @@ async function handleRequest(
     case '/':
       setPageFrameHeaders(req, res);
       res.setHeader('Cache-Control', 'no-store');
-      sendPage(req, res, renderPage(), 'text/html; charset=utf-8');
+      sendPage(req, res, renderPage(avatarDe(deps).servidor()), 'text/html; charset=utf-8');
       return;
     case '/privacidad': {
       setPageFrameHeaders(req, res);
@@ -1560,11 +1579,16 @@ async function handleRequest(
       } catch {
         // Calentar es opcional: nunca rompe la página.
       }
-      sendPage(req, res, renderVozPage(), 'text/html; charset=utf-8');
+      sendPage(req, res, renderVozPage(avatarDe(deps).servidor()), 'text/html; charset=utf-8');
       return;
     case '/manifest.webmanifest':
       res.setHeader('Cache-Control', 'no-cache');
-      send(res, 200, renderManifest(), 'application/manifest+json; charset=utf-8');
+      send(
+        res,
+        200,
+        renderManifest(avatarDe(deps).servidor()),
+        'application/manifest+json; charset=utf-8',
+      );
       return;
     case '/icon-180.png':
     case '/icon-192.png':
@@ -1574,7 +1598,7 @@ async function handleRequest(
       // verdad para que Chrome/Android ofrezcan instalar la app.
       const maskable = pathname.includes('maskable');
       const size = pathname.includes('512') ? 512 : pathname.includes('180') ? 180 : 192;
-      const png = avatarPng(avatarConfig(), size, maskable);
+      const png = avatarPng(avatarDe(deps).servidor(), size, maskable);
       res.setHeader('Cache-Control', 'public, max-age=86400');
       res.statusCode = 200;
       res.setHeader('Content-Type', 'image/png');

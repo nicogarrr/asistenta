@@ -16,9 +16,9 @@
  */
 
 import { notaPersonalDesdeEstado, politicaDesdeEstado } from './contexto.js';
-import { resumenPolitica } from './proactividad.js';
 import { respuestasAplicables } from './entrevista.js';
 import type { BaselineEvals, EstadoPersonal } from './estado.js';
+import { resumenPolitica } from './proactividad.js';
 
 export type DimensionEvalPersonal =
   | 'consentido-aplica'
@@ -104,7 +104,9 @@ export function generarCasosPersonales(
       texto: resumen,
       debeAparecer: true,
     });
-  } else if (hayRespuestasProactividad) {
+  } else if (hayRespuestasProactividad || estado.entrevista.completada) {
+    // Revocar borra las respuestas: sin este caso, la dimensión desaparecía
+    // justo cuando hay que medir que la política ya no aparece.
     casos.push({
       id: 'proactividad-politica',
       dimension: 'proactividad-aplica',

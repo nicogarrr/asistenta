@@ -27,7 +27,10 @@ import {
 import { fiabilidadCommand } from '../fiabilidad/comando.js';
 import { log } from '../log.js';
 import { personalCommand } from '../personal/comando.js';
-import { openRecoveryJournal } from '../recuperacion/journal.js';
+import { diarioDelEstado, openRecoveryJournal } from '../recuperacion/journal.js';
+
+export { diarioDelEstado };
+
 import { type ResumeSummary, resumeOnBoot } from '../recuperacion/reanudar.js';
 import {
   FileBrowserTaskStore,

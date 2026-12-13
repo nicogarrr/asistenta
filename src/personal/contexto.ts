@@ -26,16 +26,16 @@ import { statSync } from 'node:fs';
 import { join } from 'node:path';
 import { respuestasAplicables, resumenPersonal } from './entrevista.js';
 import {
-  type PoliticaProactividad,
-  politicaDesdeRespuestas,
-  resumenPolitica,
-} from './proactividad.js';
-import {
   AlmacenPersonal,
   type CategoriaConsentimiento,
   type EstadoPersonal,
   PERSONAL_FILE,
 } from './estado.js';
+import {
+  type PoliticaProactividad,
+  politicaDesdeRespuestas,
+  resumenPolitica,
+} from './proactividad.js';
 
 const norm = (t: string): string => t.toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '');
 

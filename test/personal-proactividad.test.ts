@@ -1,7 +1,7 @@
 import { mkdtempSync, rmSync } from 'node:fs';
-import { DatabaseSync } from 'node:sqlite';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { afterAll, describe, expect, it } from 'vitest';
 import { ArbitroAvisos } from '../src/arbitro-avisos.js';
 import {
@@ -10,7 +10,7 @@ import {
   politicaProactividadTurno,
 } from '../src/personal/contexto.js';
 import { consentir, responderEntrevista, saltarEntrevista } from '../src/personal/entrevista.js';
-import { AlmacenPersonal, estadoVacio, type EstadoPersonal } from '../src/personal/estado.js';
+import { AlmacenPersonal, type EstadoPersonal, estadoVacio } from '../src/personal/estado.js';
 import { correrEvalsPersonales } from '../src/personal/evals.js';
 import {
   enSilencioPolitica,
@@ -112,7 +112,13 @@ describe('el árbitro hace cumplir la política', () => {
       timeZone: () => 'Europe/Madrid',
       politica: () => politicaDesdeEstado(estado),
     });
-    return { arbitro, avanzar: (ms: number) => (now += ms) };
+    return {
+      arbitro,
+      avanzar: (ms: number) => {
+        now += ms;
+        return now;
+      },
+    };
   }
 
   it('solo-urgente frena normal/bajo y briefing, deja pasar alta y crítica', () => {

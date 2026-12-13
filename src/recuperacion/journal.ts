@@ -26,7 +26,7 @@ import {
   statSync,
   writeFileSync,
 } from 'node:fs';
-import { dirname } from 'node:path';
+import { dirname, join } from 'node:path';
 import { envSwitchOn } from '../env-flags.js';
 
 export type JournalEventKind =
@@ -186,4 +186,49 @@ export function openRecoveryJournal(
 ): RecoveryJournal | null {
   if (!recuperacionEnabled(env)) return null;
   return new RecoveryJournal(file, options);
+}
+
+/** Nombre del diario dentro del estado: una sola fuente para todos los que apuntan. */
+export const RECOVERY_JOURNAL_FILE = 'recuperacion-journal.jsonl';
+
+/** Diario del estado si PA_RECUPERACION está encendido; si no, null (no crea nada). */
+export function diarioDelEstado(
+  stateDir: string,
+  env: NodeJS.ProcessEnv = process.env,
+): RecoveryJournal | null {
+  return openRecoveryJournal(join(stateDir, RECOVERY_JOURNAL_FILE), env);
+}
+
+/**
+ * Apunta inicio/fin (o fallo) de un trabajo en el diario, fail-safe: el
+ * diario nunca tira el trabajo. Sin diario (flag apagado) es un paso directo.
+ * Al arrancar, lo que quede abierto sin ejecutor seguro se cierra sin
+ * re-ejecutar (huerfanos-wiring): el diario dice qué quedó a medias, no lo repite.
+ */
+export async function conDiarioRecuperacion<T>(
+  journal: RecoveryJournal | null | undefined,
+  trabajo: { id: string; detail: string; payload?: Record<string, unknown> },
+  run: () => Promise<T>,
+): Promise<T> {
+  const apuntar = (kind: 'inicio' | 'fin' | 'fallo', detail?: string) => {
+    try {
+      journal?.record({
+        id: trabajo.id,
+        kind,
+        detail: detail ?? trabajo.detail,
+        payload: trabajo.payload,
+      });
+    } catch {
+      // El diario es testigo, no juez: si no puede escribir, el trabajo sigue.
+    }
+  };
+  apuntar('inicio');
+  try {
+    const out = await run();
+    apuntar('fin');
+    return out;
+  } catch (err) {
+    apuntar('fallo', `${trabajo.detail}: ${err instanceof Error ? err.message : String(err)}`);
+    throw err;
+  }
 }

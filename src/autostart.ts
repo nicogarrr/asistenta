@@ -37,9 +37,10 @@ import {
   instanceChecksEnabled,
   realCloseDeps,
 } from './instancias.js';
-
 import { logFile } from './log.js';
 import { paths } from './paths.js';
+import { diarioDelEstado } from './recuperacion/journal.js';
+import { watchdogJournal } from './recuperacion/reanudar.js';
 import { formatStartupRecord, readStartupRecord, STARTUP_RECORD_FILE } from './startup-record.js';
 import { unlock, vaultGet } from './vault.js';
 
@@ -165,6 +166,24 @@ async function vigilar(stateDir: string, opts: AutostartOptions): Promise<number
     if (maybeLaunchAutoupdate(stateDir, cliJs, opts.launchAutoupdate)) {
       text += '; miro si hay novedades en main';
     }
+  }
+  // El reinicio/informe del vigilante queda en el diario de recuperación
+  // (PA_RECUPERACION): «murió a las 3:12, el vigilante lo arrancó, esto quedó
+  // abierto». Fail-safe y sin crear nada con el interruptor apagado.
+  try {
+    const diario = diarioDelEstado(stateDir);
+    if (diario && decision.action === 'start') {
+      watchdogJournal(diario)({
+        kind: 'reinicio',
+        at: Date.now(),
+        reason: text,
+        staleMs: 0,
+        restarts: 0,
+        pid: null,
+      });
+    }
+  } catch {
+    // El diario es testigo: nunca tira al vigilante.
   }
   saveWatchdogLast(stateDir, text);
   process.stdout.write(`Vigilante: ${text}\n`);

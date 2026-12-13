@@ -14,10 +14,7 @@ describe('bloques cohesivos fuera de cli.ts (fase 2)', () => {
       expect(cli).toContain(factory);
     }
     // Fase 4 del troceo: briefingDeps se cablea desde subsistemas-fondo.
-    const fondo = readFileSync(
-      join(process.cwd(), 'src/daemon/subsistemas-fondo.ts'),
-      'utf8',
-    );
+    const fondo = readFileSync(join(process.cwd(), 'src/daemon/subsistemas-fondo.ts'), 'utf8');
     expect(fondo).toContain('createBriefingDeps({');
     for (const moved of [
       'const briefingDeps: DailyBriefingDeps = {',

@@ -99,7 +99,7 @@ describe('webhook WhatsApp montado en el servidor local', () => {
           },
         ],
       });
-      const firma = 'sha256=' + createHmac('sha256', config.appSecret).update(cuerpo).digest('hex');
+      const firma = `sha256=${createHmac('sha256', config.appSecret).update(cuerpo).digest('hex')}`;
       const sinFirma = await fetch(`http://127.0.0.1:${s.port}/webhook/whatsapp`, {
         method: 'POST',
         headers: { 'content-type': 'application/json' },

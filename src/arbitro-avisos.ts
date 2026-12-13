@@ -216,9 +216,7 @@ export class ArbitroAvisos {
       // entrevista es suya). «Solo urgente» y «sin resúmenes» frenan lo
       // normal/bajo y el carril de resumen; lo alto y lo crítico pasan.
       const politica =
-        persona === PERSONA_DEFECTO
-          ? (this.deps.politica?.() ?? POLITICA_VACIA)
-          : POLITICA_VACIA;
+        persona === PERSONA_DEFECTO ? (this.deps.politica?.() ?? POLITICA_VACIA) : POLITICA_VACIA;
       if (intento.prioridad !== 'alta') {
         if (politica.soloUrgente) return { permitido: false, motivo: 'proactividad' };
         if (

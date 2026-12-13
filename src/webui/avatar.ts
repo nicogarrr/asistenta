@@ -199,8 +199,8 @@ export function avatarPng(cfg: AvatarConfig, size: number, maskable = false): Bu
 /* el cliente solo guarda la elección del dueño en ese navegador y    */
 /* se convierte de vuelta con avatarServidorDesdeCliente. El SVG es   */
 /* uno solo (avatarSvg). Lo que falta para una fuente única de verdad: */
-/* persistir la elección del cliente en el servidor (endpoint con     */
-/* token + estado), para que manifest/PNG sigan al cliente.            */
+/* persistir la elección del cliente en el servidor: POST /api/avatar */
+/* con token → avatar.json (avatar-estado.ts); manifest/PNG lo siguen. */
 /* ------------------------------------------------------------------ */
 
 export type AvatarEstilo = 'orbe' | 'inicial' | 'emoji';
@@ -406,6 +406,18 @@ export function renderAvatarScript(servidor?: string | AvatarConfig): string {
     if (parcial) for (var k2 in parcial) mezcla[k2] = parcial[k2];
     actual = normalizar(mezcla);
     try { localStorage.setItem(D.clave, JSON.stringify(actual)); } catch (e) {}
+    // Persistir en el servidor para que manifest/PNG/título sigan al cliente.
+    // Best-effort: sin token o sin red, localStorage sigue mandando en este navegador.
+    try {
+      var tk = localStorage.getItem('asistenta.webui.token') || '';
+      if (tk && window.fetch) {
+        window.fetch('/api/avatar', {
+          method: 'POST',
+          headers: { Authorization: 'Bearer ' + tk, 'Content-Type': 'application/json' },
+          body: JSON.stringify(actual)
+        }).catch(function () {});
+      }
+    } catch (e) {}
     aplicar();
     try { document.dispatchEvent(new CustomEvent('asistenta:avatar', { detail: actual })); } catch (e) {}
     return actual;

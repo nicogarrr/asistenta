@@ -307,7 +307,12 @@ export class GoalStore {
       );
     const goal = this.read(id);
     if (!goal) throw new Error('el objetivo recién propuesto no se puede leer');
-    this.logActivity(id, 'propuesto', `Propuesto, esperando el sí del dueño: ${input.title}`, input.scope);
+    this.logActivity(
+      id,
+      'propuesto',
+      `Propuesto, esperando el sí del dueño: ${input.title}`,
+      input.scope,
+    );
     return goal;
   }
 
@@ -376,7 +381,12 @@ export class GoalStore {
   complete(id: string, evidencia?: string): void {
     const goal = this.#mustRead(id);
     this.#set(id, { status: 'done', blocked_reason: null, blocked_at: null });
-    this.logActivity(id, 'cerrado', evidencia?.trim() ? `Cumplido: ${evidencia.trim()}` : 'Cumplido.', goal.scope);
+    this.logActivity(
+      id,
+      'cerrado',
+      evidencia?.trim() ? `Cumplido: ${evidencia.trim()}` : 'Cumplido.',
+      goal.scope,
+    );
   }
 
   cancel(id: string): void {
@@ -392,7 +402,11 @@ export class GoalStore {
     this.#set(id, { plan: JSON.stringify(plan) });
     plan.forEach((paso, i) => {
       if (paso.done && !antes.plan[i]?.done) {
-        this.#log(id, `Paso ${i + 1} hecho: ${paso.text}${paso.note ? ` — ${paso.note}` : ''}`, 'avance');
+        this.#log(
+          id,
+          `Paso ${i + 1} hecho: ${paso.text}${paso.note ? ` — ${paso.note}` : ''}`,
+          'avance',
+        );
       }
     });
   }
