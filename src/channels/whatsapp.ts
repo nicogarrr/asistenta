@@ -165,8 +165,9 @@ export class WhatsAppChannel implements ChannelAdapter {
   }
 
   async start(handlers: ChannelHandlers): Promise<void> {
-    // No hay socket que abrir: los entrantes llegan por el webhook HTTP que
-    // monta quien expone el panel; aquí solo se guardan los handlers.
+    // No hay socket que abrir: los entrantes llegan por la ruta
+    // /webhook/whatsapp del servidor webhook local (src/webhook.ts), que el
+    // dueño expone tras su proxy; aquí solo se guardan los handlers.
     this.#handlers = handlers;
     this.#ready = true;
   }
@@ -184,6 +185,11 @@ export class WhatsAppChannel implements ChannelAdapter {
    * Entrada del webhook ya verificada (firma) por quien monta el HTTP.
    * Devuelve cuántos mensajes pasaron al agente.
    */
+  /** Handshake GET de Meta: challenge solo si el verify token cuadra. */
+  webhookChallenge(query: Record<string, string | undefined>): string | null {
+    return whatsAppWebhookChallenge(query, this.#config.verifyToken);
+  }
+
   async handleWebhook(rawBody: string, signatureHeader: string | undefined): Promise<number> {
     if (!this.#handlers) return 0;
     if (!verifyWhatsAppSignature(rawBody, signatureHeader, this.#config.appSecret)) {

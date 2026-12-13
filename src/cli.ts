@@ -10872,7 +10872,16 @@ async function serveCommand(control?: ControlStartup): Promise<number> {
   startTelegramEstado(paths.state, () => telegram.isReady());
 
   // F3: webhook local para lanzar una rutina (apagado por defecto; docs/webhook.md).
+  // Si el canal WhatsApp está encendido (PA_WHATSAPP_CANAL=1 + cuenta), su
+  // ruta /webhook/whatsapp va montada en este mismo servidor local: sin
+  // PA_WEBHOOK_PORT/TOKEN no hay dónde recibir a Meta y se dice tal cual.
   const hookCfg = webhookConfig();
+  const canalWhatsApp = whatsAppSetup.channel;
+  if (canalWhatsApp && !hookCfg) {
+    log.warn(
+      'whatsapp sin webhook: pon PA_WEBHOOK_PORT y PA_WEBHOOK_TOKEN en el .env y expón solo /webhook/whatsapp tras tu proxy HTTPS (docs/mensajeria.md)',
+    );
+  }
   if (hookCfg && 'error' in hookCfg) {
     log.warn('webhook not started', { reason: hookCfg.error });
   } else if (hookCfg) {
@@ -10896,9 +10905,23 @@ async function serveCommand(control?: ControlStartup): Promise<number> {
           void routineRunner.fire(st.scope, st.name);
           return { status: 202, message: `lanzada "${name}"` };
         },
+        ...(canalWhatsApp
+          ? {
+              whatsapp: {
+                challenge: (q: Record<string, string | undefined>) =>
+                  canalWhatsApp.webhookChallenge(q),
+                handle: (cuerpo: string, firma: string | undefined) =>
+                  canalWhatsApp.handleWebhook(cuerpo, firma),
+              },
+            }
+          : {}),
         log: (msg, fields) => log.info(msg, fields ?? {}),
       });
-      log.info('webhook listening', { host: '127.0.0.1', port: hook.port });
+      log.info('webhook listening', {
+        host: '127.0.0.1',
+        port: hook.port,
+        whatsapp: Boolean(canalWhatsApp),
+      });
     } catch (err) {
       log.warn('webhook not started', { err: String(err) });
     }
