@@ -87,7 +87,7 @@ export default function PcGame ({onClose}: {onClose: () => void}) {
 
 	return (
 		<div role="dialog" aria-modal="true" aria-labelledby="pc-title" className="absolute inset-0 z-30 flex items-center justify-center bg-black/80">
-			<div className="m3-card flex items-stretch gap-12 p-12" style={{width: 'min(1120px, 94vw)', backgroundColor: '#0d1220'}}>
+			<div className="m3-card flex items-stretch gap-12 p-12" style={{width: 1120, backgroundColor: '#0d1220'}}>
 				<div className="flex flex-1 flex-col">
 					<h2 id="pc-title" className="text-4xl font-medium text-white">Jugar en PC</h2>
 					<p className="mt-4 mb-5 min-h-20 text-xl text-white/75" role="status">

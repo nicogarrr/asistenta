@@ -7,7 +7,7 @@ const STEP = 186;
 const DOCK_H = 176;
 const PAD = 30;   // holgura del recorte para que el tile enfocado no se corte
 
-const EASE = 'var(--m3-dur-short) var(--m3-ease-emphasized)';
+const EASE = '140ms var(--m3-ease-emphasized)';
 
 function AppArt ({app}: {app: AppItem}) {
 	const [broken, setBroken] = useState(false);
@@ -46,7 +46,7 @@ const Tile = memo(function Tile ({app, index, count, focused, launching}: {app: 
 	return (
 		<div
 			role="option" aria-label={app.title} aria-selected={focused} aria-posinset={index + 1} aria-setsize={count}
-			className="absolute flex items-center justify-center overflow-hidden"
+			className="tv-focus absolute flex items-center justify-center overflow-hidden"
 			style={{
 				left: index * STEP, width: TILE, height: TILE, borderRadius: 38,
 				background: 'rgba(255,255,255,0.055)',
@@ -68,8 +68,8 @@ export default function Dock ({items, selected, active, launchingId}: {items: Ap
 	const {visible, first, start, end} = dockWindow(items.length, selected);
 	const winW = (visible - 1) * STEP + TILE;
 	return (
-		<div className="absolute left-0 right-0" style={{bottom: '4vh', height: DOCK_H}}>
-			<div role="status" aria-atomic="true" className="absolute bottom-full w-full truncate px-24 text-center text-2xl font-medium text-white/95">
+		<div className="absolute left-0 right-0" style={{bottom: '6%', height: DOCK_H}}>
+			<div role="status" aria-atomic="true" className="absolute bottom-full w-full truncate px-24 text-center text-3xl font-semibold text-white/95">
 				{active ? items[selected]?.title : ''}
 			</div>
 			{/* píldora de cristal ajustada a la ventana visible (sin blur: GPU) */}
