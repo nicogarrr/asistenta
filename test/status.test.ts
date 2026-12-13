@@ -16,6 +16,40 @@ describe('summarizeLog', () => {
     expect(s).toEqual({ warns: 1, errors: 3, recentErrors: ['a', 'b'] });
     expect(JSON.stringify(s)).not.toContain('SECRET');
   });
+  it('keeps the usable log around non-record JSON, including null, in /estado', () => {
+    const log = summarizeLog(
+      [
+        JSON.stringify({ level: 'warn', msg: 'aviso' }),
+        'null',
+        '[]',
+        '0',
+        'false',
+        '"texto"',
+        '{"level":',
+        JSON.stringify({ level: 'error', msg: 'sin conexión', detail: 'dato privado' }),
+      ].join('\n'),
+    );
+    expect(log).toEqual({ warns: 1, errors: 1, recentErrors: ['sin conexión'] });
+    const text = formatStatus({
+      version: 'test',
+      node: 'v24',
+      uptimeMs: 1,
+      tools: [],
+      log,
+      pageWatches: 0,
+    });
+    expect(text).toContain('Log de hoy: 1 error, 1 aviso.');
+    expect(text).not.toContain('dato privado');
+  });
+
+  it('bounds distinct messages while keeping counts and the most recent repeat', () => {
+    const log = ['a', 'b', 'c', 'a', 'a']
+      .map((msg) => JSON.stringify({ level: 'error', msg }))
+      .join('\n');
+    expect(summarizeLog(log, 2)).toEqual({ errors: 5, warns: 0, recentErrors: ['a', 'c'] });
+    expect(summarizeLog(log, 0)).toEqual({ errors: 5, warns: 0, recentErrors: [] });
+  });
+
   it('caps recent errors', () => {
     const log = [1, 2, 3, 4, 5]
       .map((i) => JSON.stringify({ level: 'error', msg: `e${i}` }))
