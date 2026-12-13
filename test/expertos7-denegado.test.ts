@@ -4,6 +4,8 @@ import type { SubagentPool, SubagentRequest, SubagentResult } from '../src/core/
 import { runPanelChat, specialistNote, withSpecialistNote } from '../src/daemon/panel-chat.js';
 import { createDelegateTool } from '../src/tools/delegate.js';
 
+const runTurnSrc = readFileSync(new URL('../src/daemon/run-turn.ts', import.meta.url), 'utf8');
+
 // Un especialista con efectos pide permiso para sus acciones; si Nico las deniega
 // todas, antes la respuesta acababa igual en «🧩 Lo hizo el especialista Tele.» y el
 // modelo leía el texto del hijo como si hubiera hecho algo. Ahora details.denied, el
@@ -134,9 +136,8 @@ describe('la línea 🧩 cuando no tuvo permiso', () => {
   });
 
   it('cli.ts pasa specialistDenied al panel y a Telegram', () => {
-    const source = readFileSync(new URL('../src/cli.ts', import.meta.url), 'utf8');
-    expect(source).toMatch(/if \(out\) out\.specialistDenied\?\.\(info\.specialistDenied\);/);
-    expect(source).toMatch(
+    expect(runTurnSrc).toMatch(/if \(out\) out\.specialistDenied\?\.\(info\.specialistDenied\);/);
+    expect(runTurnSrc).toMatch(
       /withSpecialistNote\(result\.text, specialistsUsed, specialistsDenied\)/,
     );
   });

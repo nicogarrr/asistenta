@@ -211,8 +211,9 @@ describe('el fallo dicho en claro', () => {
 
   it('el chat ya no construye «Fallo: <error>» con el texto crudo', () => {
     const cli = readFileSync(new URL('../src/cli.ts', import.meta.url), 'utf8');
+    const runTurnSrc = readFileSync(new URL('../src/daemon/run-turn.ts', import.meta.url), 'utf8');
     expect(cli).not.toContain(['`Fallo: ', '$', '{result.error}`'].join(''));
-    expect(cli).toContain('chatReplyText(result)');
+    expect(runTurnSrc).toContain('chatReplyText(result)');
   });
 });
 

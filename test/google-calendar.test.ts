@@ -147,8 +147,12 @@ describe('Google Calendar', () => {
 
   it('cli.ts conecta pa google y el calendario de Google solo en el chat privado', () => {
     const cli = readFileSync(new URL('../src/cli.ts', import.meta.url), 'utf8');
+    const threadToolsSrc = readFileSync(
+      new URL('../src/daemon/thread-tools.ts', import.meta.url),
+      'utf8',
+    );
     expect(cli).toContain("case 'google':");
-    expect(cli).toMatch(
+    expect(threadToolsSrc).toMatch(
       /readGoogle: \(\) =>\s*isOwnerDm\(inboundFor\(thread\), vigilanteOwnerId\)\s*\?\s*googleCalendarReader\(\)\(\)/,
     );
   });

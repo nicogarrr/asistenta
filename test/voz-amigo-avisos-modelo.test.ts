@@ -12,6 +12,8 @@ const cli =
   readFileSync('src/daemon/comandos-varios.ts', 'utf8') +
   readFileSync('src/daemon/comandos-vigila.ts', 'utf8') +
   readFileSync('src/daemon/comandos-correo-ojo.ts', 'utf8');
+const comandosCorreoOjoSrc = readFileSync('src/daemon/comandos-correo-ojo.ts', 'utf8');
+const comandosVigilaSrc = readFileSync('src/daemon/comandos-vigila.ts', 'utf8');
 
 describe('avisos, ignorados y modelo sin comandos', () => {
   it('una vigilancia silenciada dice cómo quitarlo con palabras', () => {
@@ -38,13 +40,15 @@ describe('avisos, ignorados y modelo sin comandos', () => {
       expect(AVISAR_OTRA_VEZ.test(t), t).toBe(true);
     for (const t of ['avísame si baja de 300', 'no', 'quita la vigilancia'])
       expect(AVISAR_OTRA_VEZ.test(t), t).toBe(false);
-    expect(cli).toContain('answer: (t) => (AVISAR_OTRA_VEZ.test(t.trim()) ? `avisar ');
+    expect(comandosVigilaSrc).toContain(
+      'answer: (t) => (AVISAR_OTRA_VEZ.test(t.trim()) ? `avisar ',
+    );
   });
 
   it('proponer una regla de ignorar pregunta «sí» y no enseña /ignorados', () => {
     expect(cli).not.toContain('Dime /ignorados activar');
-    expect(cli).toContain('¿Dejo de avisarte de esa clase? Dime «sí».`');
-    expect(cli).toContain('answer: (t) => (SI_RESPUESTA.test(t) ? `activar ');
+    expect(comandosCorreoOjoSrc).toContain('¿Dejo de avisarte de esa clase? Dime «sí».`');
+    expect(comandosCorreoOjoSrc).toContain('answer: (t) => (SI_RESPUESTA.test(t) ? `activar ');
     expect(formatRules([])).toBe(
       'No hay reglas de ignorar. Cuando descartes dos avisos parecidos, te propongo una.',
     );

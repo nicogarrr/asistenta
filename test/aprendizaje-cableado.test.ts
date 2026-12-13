@@ -28,6 +28,10 @@ import {
 } from '../src/memory/instincts.js';
 
 const CLI = readFileSync(new URL('../src/cli.ts', import.meta.url), 'utf8');
+const subsistemasFondoSrc = readFileSync(
+  new URL('../src/daemon/subsistemas-fondo.ts', import.meta.url),
+  'utf8',
+);
 // Fase 3 del troceo: el turno (runTurnInner) vive en daemon/run-turn.ts.
 const TURN = readFileSync(new URL('../src/daemon/run-turn.ts', import.meta.url), 'utf8');
 const ENV_FLAGS = readFileSync(new URL('../src/env-flags.ts', import.meta.url), 'utf8');
@@ -72,9 +76,11 @@ describe('aprendizaje cableado: cada pieza tiene llamador en producción', () =>
   });
 
   it('la consolidación corre en el tick y viene encendida por defecto', () => {
-    expect(CLI).toContain('runConsolidation({');
-    expect(CLI).toContain("consolidationDue(weeklyState.lastSent('consolida'), new Date())");
-    expect(CLI).toContain('void consolidateIfDue()');
+    expect(subsistemasFondoSrc).toContain('runConsolidation({');
+    expect(subsistemasFondoSrc).toContain(
+      "consolidationDue(weeklyState.lastSent('consolida'), new Date())",
+    );
+    expect(subsistemasFondoSrc).toContain('void consolidateIfDue()');
     expect(ENV_FLAGS).toContain("PA_MEMORY_CONSOLIDATE', byDefault: true");
   });
 });
@@ -88,7 +94,7 @@ describe('aprendizaje cableado: subagentes y recall tambien cierran el bucle', (
   });
 
   it('el volcado semanal de recall tiene lector con aviso', () => {
-    expect(CLI).toContain('recallHealth(dump.summary)');
+    expect(subsistemasFondoSrc).toContain('recallHealth(dump.summary)');
     expect(ENV_FLAGS).toContain("PA_LEARN_CORRECTIONS', byDefault: true");
   });
 });

@@ -1,5 +1,8 @@
+import { readFileSync } from 'node:fs';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ACK_AFTER_MS, ackDue, ackLine, TurnAck } from '../src/daemon/turn-ack.js';
+
+const runTurnSrc = readFileSync(new URL('../src/daemon/run-turn.ts', import.meta.url), 'utf8');
 
 /**
  * Como Tab: si un pedido tarda, una línea corta que nombra la tarea; si es rápido,
@@ -82,9 +85,9 @@ describe('acuse de un turno largo', () => {
 
 describe('cableado en el turno de Telegram', () => {
   it('«escribiendo…» sale al momento y el acuse se mira en cada herramienta y cada tic', async () => {
-    const { readFileSync } = await import('node:fs');
-    const src = readFileSync(new URL('../src/cli.ts', import.meta.url), 'utf8');
-    expect(src).toContain("if (!out) void telegram.action(inbound.chatId, 'typing');");
-    expect(src.match(/turnAck\.tick\(Date\.now\(\) - startedAt, toolNames\)/g)?.length).toBe(2);
+    expect(runTurnSrc).toContain("if (!out) void telegram.action(inbound.chatId, 'typing');");
+    expect(runTurnSrc.match(/turnAck\.tick\(Date\.now\(\) - startedAt, toolNames\)/g)?.length).toBe(
+      2,
+    );
   });
 });

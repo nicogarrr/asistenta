@@ -4,6 +4,8 @@ import type { OcrJobResult } from '../src/ocrdoc/job.js';
 import { pdfSummaryIntent } from '../src/pdfmd/chat-intent.js';
 import { ocrScannedForModel } from '../src/pdfmd/scanned.js';
 
+const runTurnSrc = readFileSync(new URL('../src/daemon/run-turn.ts', import.meta.url), 'utf8');
+
 const pdf = (text: string) => ({
   text,
   documentFileId: 'f1',
@@ -101,12 +103,11 @@ describe('PDF escaneado: primero el OCR, luego el modelo', () => {
 });
 
 describe('enganche en el turno', () => {
-  const cli = readFileSync('src/cli.ts', 'utf8');
   it('solo si el PDF no tenía texto y el dueño pide leerlo', () => {
-    expect(cli).toMatch(
-      /!indexed &&\s+!ocrBusy &&\s+isOwnerDm\(inbound, vigilanteOwnerId\) &&\s+pdfSummaryIntent\(inbound\)/,
+    expect(runTurnSrc).toMatch(
+      /!indexed &&\s+!ocrOcupado\(\) &&\s+isOwnerDm\(inbound, vigilanteOwnerId\) &&\s+pdfSummaryIntent\(inbound\)/,
     );
-    expect(cli).toMatch(/await ocrScannedForModel\(bytes, label, \{/);
-    expect(cli).toMatch(/: \(scanned \?\?/);
+    expect(runTurnSrc).toMatch(/await ocrScannedForModel\(bytes, label, \{/);
+    expect(runTurnSrc).toMatch(/: \(scanned \?\?/);
   });
 });

@@ -186,7 +186,12 @@ describe('casa (Home Assistant)', () => {
   });
 
   it('cli.ts solo carga la herramienta con PA_HA_URL', () => {
-    const cli = readFileSync(new URL('../src/cli.ts', import.meta.url), 'utf8');
-    expect(cli).toMatch(/process\.env\.PA_HA_URL\?\.trim\(\)\s*\?\s*\[\s*createCasaTool\(/);
+    const threadToolsSrc = readFileSync(
+      new URL('../src/daemon/thread-tools.ts', import.meta.url),
+      'utf8',
+    );
+    expect(threadToolsSrc).toMatch(
+      /process\.env\.PA_HA_URL\?\.trim\(\)\s*\?\s*\[\s*createCasaTool\(/,
+    );
   });
 });

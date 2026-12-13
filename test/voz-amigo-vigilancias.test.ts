@@ -6,6 +6,7 @@ import { watchFromAnswer, watchNotFound } from '../src/watch/pages.js';
 // Nico (1 nov): «como estamos hablando nosotros». Quedaban «Mira /vigilando»,
 // «Regrábala con /learn», «Puedes crearlas con /routine» y «Mira /recordatorios».
 const cli = readFileSync('src/cli.ts', 'utf8');
+const comandosVigilaSrc = readFileSync('src/daemon/comandos-vigila.ts', 'utf8');
 const list = [
   { id: 'a1b2', label: 'Tele 55', url: 'https://example.com/tele' },
   { id: 'c3d4', label: 'Cafetera', url: 'https://example.com/cafe' },
@@ -26,7 +27,7 @@ describe('vigilancias, rutinas y recordatorios sin comandos', () => {
     expect(watchFromAnswer(list, 'C3D4')?.id).toBe('c3d4');
     expect(watchFromAnswer(list, 'la de la nevera')).toBeNull();
     expect(watchFromAnswer(list, 'e')).toBeNull();
-    expect(cli).toContain('`¿Cuál dejo de vigilar? Tienes: ');
+    expect(comandosVigilaSrc).toContain('`¿Cuál dejo de vigilar? Tienes: ');
   });
 
   it('rutinas y recordatorios ya no mandan a un comando', () => {

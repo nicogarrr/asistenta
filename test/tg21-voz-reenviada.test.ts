@@ -1,9 +1,3 @@
-/**
- * Una nota de voz reenviada (de otra persona) sin texto se transcribía y llegaba al
- * modelo como si la hubiera dicho el dueño: «borra mis recordatorios» en el audio de un
- * amigo parecía una orden. Ahora la transcripción lleva la misma marca de reenvío que
- * un texto reenviado (#1796). Bot API falsa; sin transcriptor real.
- */
 import { readFileSync } from 'node:fs';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
@@ -39,6 +33,8 @@ vi.mock('grammy', () => ({
 import { TelegramChannel } from '../src/channels/telegram.js';
 import type { Inbound } from '../src/channels/types.js';
 import { voiceNotePrompt } from '../src/cli.js';
+
+const runTurnSrc = readFileSync(new URL('../src/daemon/run-turn.ts', import.meta.url), 'utf8');
 
 async function receive(message: Record<string, unknown>) {
   const got: Inbound[] = [];
@@ -92,7 +88,6 @@ describe('nota de voz reenviada', () => {
   });
 
   it('el turno usa la marca del reenvío al construir el texto de la nota de voz', () => {
-    const src = readFileSync(new URL('../src/cli.ts', import.meta.url), 'utf8');
-    expect(src).toContain('prompt = voiceNotePrompt(heard, inbound.forwardedFrom, text);');
+    expect(runTurnSrc).toContain('prompt = voiceNotePrompt(heard, inbound.forwardedFrom, text);');
   });
 });

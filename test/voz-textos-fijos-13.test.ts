@@ -5,13 +5,15 @@ import { describe, expect, it } from 'vitest';
 // Varias respuestas que llegan al chat iban sin tildes («camara», «microfono»,
 // «esta desactivada», «conexion»).
 const cli = readFileSync('src/cli.ts', 'utf8');
+const comandosDirectoSrc = readFileSync('src/daemon/comandos-directo.ts', 'utf8');
+const comandosVigilaSrc = readFileSync('src/daemon/comandos-vigila.ts', 'utf8');
 const media = readFileSync('src/screen/media.ts', 'utf8');
 
 describe('textos fijos sin jerga (13): tildes en el chat', () => {
   it('cámara y micrófono con tilde en lo que se dice al grabar', () => {
-    expect(cli).toContain('Esto veo por la cámara ahora mismo.');
-    expect(cli).toContain('s de cámara...`');
-    expect(cli).toContain('s por el micrófono...`');
+    expect(comandosDirectoSrc).toContain('Esto veo por la cámara ahora mismo.');
+    expect(comandosDirectoSrc).toContain('s de cámara...`');
+    expect(comandosDirectoSrc).toContain('s por el micrófono...`');
     expect(cli).toContain('en el micrófono. Dime');
     expect(cli).not.toMatch(
       /de camara\.\.\.|por la camara|por el microfono\.\.\.|en el microfono\. Dime/,
@@ -19,8 +21,8 @@ describe('textos fijos sin jerga (13): tildes en el chat', () => {
   });
 
   it('investigación amplia y conexión con Telegram bien escritas', () => {
-    expect(cli).toContain('La investigación amplia está desactivada');
-    expect(cli).toContain('Actívala con PA_INVESTIGA_AMPLIO=1');
+    expect(comandosVigilaSrc).toContain('La investigación amplia está desactivada');
+    expect(comandosVigilaSrc).toContain('Actívala con PA_INVESTIGA_AMPLIO=1');
     expect(cli).toContain('He perdido la conexión con Telegram:');
     expect(cli).not.toContain('investigacion amplia esta desactivada');
   });

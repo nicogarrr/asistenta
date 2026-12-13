@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { AgentTool } from '@earendil-works/pi-agent-core';
@@ -10,6 +10,8 @@ import type {
 import { createFauxCore, fauxAssistantMessage, fauxToolCall } from '@earendil-works/pi-ai';
 import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Config } from '../src/config.js';
+
+const runTurnSrc = readFileSync(new URL('../src/daemon/run-turn.ts', import.meta.url), 'utf8');
 
 /**
  * Como Tab: si algo falla a mitad, una línea honesta que dice qué y qué prueba ahora.
@@ -244,8 +246,6 @@ describe('aviso honesto de fallo en el chat', () => {
   });
 
   it('el turno de Telegram lo usa', async () => {
-    const { readFileSync } = await import('node:fs');
-    const cli = readFileSync(new URL('../src/cli.ts', import.meta.url), 'utf8');
-    expect(cli).toContain('setbacks.toolEnded(info)');
+    expect(runTurnSrc).toContain('setbacks.toolEnded(info)');
   });
 });

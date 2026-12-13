@@ -89,8 +89,11 @@ describe('skills check con el entorno real', () => {
   });
 
   it('cli.ts pasa un checkEnv real al crear la herramienta', () => {
-    const cli = readFileSync(new URL('../src/cli.ts', import.meta.url), 'utf8');
-    expect(cli).toMatch(/createSkillsTool\(\{[\s\S]{0,300}checkEnv:/);
-    expect(cli).toContain('detectSkillEnv(');
+    const threadToolsSrc = readFileSync(
+      new URL('../src/daemon/thread-tools.ts', import.meta.url),
+      'utf8',
+    );
+    expect(threadToolsSrc).toMatch(/createSkillsTool\(\{[\s\S]{0,300}checkEnv:/);
+    expect(threadToolsSrc).toContain('detectSkillEnv(');
   });
 });
