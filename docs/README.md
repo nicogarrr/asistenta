@@ -60,6 +60,7 @@ distintas sobre el correo, no una repetida.
 Ver [«Solapes conocidos»](#solapes-conocidos) más abajo.
 
 - [Memoria de Asistenta](memoria.md) — qué recuerda y dónde vive.
+- [Perfil vivo](perfil-vivo.md) — consentimiento por categoría, procedencia, relaciones declaradas y preferencias aplicadas con prueba.
 - [Brecha 2: memoria semántica, mejora de skills en uso y modelo de usuario](brecha2-memoria-aprendizaje.md)
 - [Skills de Matt Pocock adaptadas a Asistenta](skills-matt.md)
 - [Skills incluidas: diagnosticar bugs y TDD](skills-incluidas.md)

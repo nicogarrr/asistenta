@@ -574,6 +574,13 @@ import {
 } from './mcp/tools.js';
 import { createEntityExtractorFromConfig } from './memory/entity-extract.js';
 import { EntityGraphStore } from './memory/entity-graph.js';
+import {
+  aprenderHecho,
+  comandoPerfilVivo,
+  ConsentimientosPerfil,
+  RegistroAplicaciones,
+  textoListarPerfil,
+} from './memory/perfil-vivo.js';
 import { ESPEJO_PERFIL, OwnerProfile } from './memory/profile.js';
 import { esTemaConocido, textoMemoriaPorTemas, textoTemaMemoria } from './memory/temas-comando.js';
 import { currentLimits, getPace } from './notice-pace.js';
@@ -8514,16 +8521,18 @@ async function serveCommand(control?: ControlStartup): Promise<number> {
       espejo: join(paths.memoria, ESPEJO_PERFIL),
     });
     if (!sub || sub === 'listar' || sub === 'lista') {
-      const facts = profile.load().filter((f) => !f.supersededBy);
-      await say(
-        inbound,
-        facts.length
-          ? `Perfil (${facts.length}):\n${facts
-              .map((f) => `- [${f.id}] (${f.updatedAt.slice(0, 10)}) ${f.text}`)
-              .join('\n')}`
-          : 'Aún no sé nada de ti. Cuéntame lo que quieras que recuerde.',
-        { quote: true },
-      );
+      await say(inbound, textoListarPerfil(profile), { quote: true });
+      return;
+    }
+    // Perfil vivo: consentimiento por categoría, corregir, relaciones
+    // declaradas y aplicaciones de preferencias (perfil-vivo.ts).
+    const perfilVivo = comandoPerfilVivo(args, {
+      perfil: profile,
+      consentimientos: ConsentimientosPerfil.juntoA(profile),
+      aplicaciones: RegistroAplicaciones.juntoA(profile),
+    });
+    if (perfilVivo !== null) {
+      await say(inbound, perfilVivo, { quote: true });
       return;
     }
     if (sub === 'guardar' || sub === 'add') {
@@ -8535,8 +8544,18 @@ async function serveCommand(control?: ControlStartup): Promise<number> {
         return;
       }
       try {
-        profile.add(restText, { source: 'user' });
-        await say(inbound, 'Guardado en tu perfil.', { quote: true });
+        const guardado = aprenderHecho(profile, ConsentimientosPerfil.juntoA(profile), {
+          texto: restText,
+          source: 'user',
+          detalleProcedencia: 'declarado con /perfil guardar',
+        });
+        await say(
+          inbound,
+          guardado.ok
+            ? `Guardado en tu perfil (${guardado.hecho.categoria}, declarado por ti).`
+            : 'No lo he guardado.',
+          { quote: true },
+        );
       } catch (err) {
         await say(inbound, ownerFailNote('perfil', err), { quote: true });
       }
@@ -8585,7 +8604,7 @@ async function serveCommand(control?: ControlStartup): Promise<number> {
     }
     await say(
       inbound,
-      'No te he pillado. ¿Quieres ver lo que sé de ti, guardar algo nuevo u olvidar algo?',
+      'No te he pillado. Prueba /perfil listar, guardar <texto>, corregir <id> <texto>, olvidar <texto>, consentimiento, relaciones o aplicaciones.',
       { quote: true },
     );
   };

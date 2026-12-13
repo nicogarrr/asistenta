@@ -54,6 +54,13 @@ import { formatInstinctsNote, type InstinctStore } from '../memory/instincts.js'
 import { correctionHint, learnCorrectionsEnabled, learnFromTurn } from '../memory/learned-rules.js';
 import { detectMemoryWorthy } from '../memory/nudges.js';
 import { factSavedLine, type RecentFacts, SAID_PREFIX, statedFact } from '../memory/owner-facts.js';
+import {
+  aprenderHecho,
+  aplicarPreferencias,
+  clasificarCategoria,
+  ConsentimientosPerfil,
+  RegistroAplicaciones,
+} from '../memory/perfil-vivo.js';
 import type { OwnerProfile } from '../memory/profile.js';
 import type { RecallTelemetry } from '../memory/recall-telemetry.js';
 import type { SessionStore } from '../memory/sessions.js';
@@ -876,8 +883,23 @@ export function createRunTurn(deps: RunTurnDeps) {
       } catch (err) {
         log.warn('instincts note failed', { err: String(err) });
       }
+      // Preferencias del perfil vivo que aplican a este turno: nota con el
+      // efecto concreto y registro auditable (/perfil aplicaciones). Solo
+      // en el hilo del dueño; nunca rompe el turno.
+      let preferenciasNote = '';
+      try {
+        if (esHiloDueno(thread) && !opts.external) {
+          preferenciasNote = aplicarPreferencias(
+            ownerProfile,
+            RegistroAplicaciones.juntoA(ownerProfile),
+            thread.name,
+          ).nota;
+        }
+      } catch (err) {
+        log.warn('aplicar preferencias del perfil falló', { err: String(err) });
+      }
       thread.agent.attachContext(
-        [contextNote, othersNote, learnHint, apuntesNote, instinctsNote]
+        [contextNote, preferenciasNote, othersNote, learnHint, apuntesNote, instinctsNote]
           .filter((part) => Boolean(part))
           .join('\n\n'),
       );
@@ -1276,10 +1298,31 @@ export function createRunTurn(deps: RunTurnDeps) {
               const clause =
                 first >= 0 && last > first ? nudge.suggestion.slice(first + 1, last) : '';
               if (clause && !looksLikeCredential(clause)) {
-                const saved = snapshot.appendEntry(`[auto] ${clause}`);
-                if (saved.ok) {
-                  nudgeTracker.markSaved(nudge.suggestion, localDay());
-                  autosaved = true;
+                // Perfil vivo: repetido no basta; hace falta el
+                // consentimiento explícito de su categoría. Sin él se
+                // pregunta (abajo) y no se guarda nada solo. Lo sensible
+                // nunca se aprende así, ni con consentimiento.
+                const aprendido = aprenderHecho(
+                  ownerProfile,
+                  ConsentimientosPerfil.juntoA(ownerProfile),
+                  {
+                    texto: clause,
+                    source: 'auto',
+                    confianza: 0.8,
+                    detalleProcedencia: 'repetido varios días, con consentimiento de categoría',
+                  },
+                );
+                if (aprendido.ok) {
+                  const saved = snapshot.appendEntry(`[auto] ${clause}`);
+                  if (saved.ok) {
+                    nudgeTracker.markSaved(nudge.suggestion, localDay());
+                    autosaved = true;
+                  }
+                } else {
+                  log.info('perfil vivo: autoguardado bloqueado sin consentimiento', {
+                    categoria: clasificarCategoria(clause),
+                    motivo: aprendido.motivo,
+                  });
                 }
               }
             }
@@ -1293,7 +1336,7 @@ export function createRunTurn(deps: RunTurnDeps) {
           log.info('profile autosaved', { thread: thread.name });
           await tell(
             inbound,
-            'Lo he apuntado en tu perfil (lo repites a menudo). Si no quieres que lo recuerde, dímelo y lo borro.',
+            'Lo he apuntado en tu perfil (lo repites a menudo y me diste permiso para esa categoría). Corrige u olvida con /perfil cuando quieras.',
             { quote: true },
           ).catch(() => {});
         } else {
