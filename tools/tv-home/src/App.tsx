@@ -145,7 +145,17 @@ export default function App () {
 
 	// Idle → ambient. Cualquier input despierta (la tecla que despierta no navega).
 	useEffect(() => {
-		const poke = () => { lastInput.current = Date.now(); setAmbient(false); };
+		const poke = (event: Event) => {
+			lastInput.current = Date.now();
+			if (!ambient) return;
+			// Una tecla de despertar no es una orden para el panel que reaparece.
+			if (event instanceof KeyboardEvent && (event.keyCode === 461 ||
+				['Enter', 'Escape', 'GoBack', 'Tab', ' ', 'ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(event.key))) {
+				event.preventDefault();
+				event.stopImmediatePropagation();
+			}
+			setAmbient(false);
+		};
 		window.addEventListener('keydown', poke, true);
 		window.addEventListener('pointermove', poke, true);
 		window.addEventListener('mousedown', poke, true);
@@ -161,7 +171,7 @@ export default function App () {
 			window.removeEventListener('pointermove', poke, true);
 			window.removeEventListener('mousedown', poke, true);
 		};
-	}, [settingsOpen]);
+	}, [settingsOpen, ambient]);
 
 	// Guardia OLED: jitter lento de toda la UI (se puede apagar en Ajustes).
 	useEffect(() => {
@@ -252,7 +262,8 @@ export default function App () {
 
 				{ambient && <Ambient picks={picks} />}
 				{gameOpen && <PcGame onClose={closeGame} />}
-				{exitAsk && <ExitPrompt onStay={onExitStay} onLeave={onExitLeave} />}
+				{/* El reloj no conserva una salida preseleccionada. Al volver, Quedarse recibe el foco. */}
+				{exitAsk && !ambient && <ExitPrompt onStay={onExitStay} onLeave={onExitLeave} />}
 
 				{settingsOpen && (
 					<Settings
