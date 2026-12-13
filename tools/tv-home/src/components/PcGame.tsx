@@ -106,15 +106,15 @@ export default function PcGame ({onClose}: {onClose: () => void}) {
 				<div className="flex-1 rounded-3xl p-8" style={{background: 'linear-gradient(145deg, #243452, #191c2f)'}}>
 					<h3 className="text-2xl font-semibold text-white">Prueba de fluidez</h3>
 					<p className="mt-4 text-xl text-white/85">1080p · 60 FPS · HEVC</p>
-					<p className="mt-2 text-lg text-white/75">Si tu cliente lo admite, cambia solo la tasa de bits al final de la configuración.</p>
-					<div className="my-6 flex items-center justify-between gap-2">
+					<p className="mt-2 text-lg text-white/75">¿Hay tirones? Prueba a bajar solo la tasa de bits. Ajústala después de la resolución y los FPS.</p>
+					<ol aria-label="Pasadas de la prueba" className="my-6 flex items-center justify-between gap-2">
 						{['A', 'B', 'A'].map((step, i) => (
-							<div key={i} className="flex-1 rounded-2xl bg-black/25 px-2 py-4 text-center">
+							<li key={i} className="flex-1 rounded-2xl bg-black/25 px-2 py-4 text-center">
 								<div className="text-base text-white/70">{i + 1} · {step}</div>
-								<div className="text-2xl font-semibold text-white">{step === 'A' ? 16 : 24} <span className="text-base">Mb/s</span></div>
-							</div>
+								<div className="text-2xl font-semibold text-white">{step === 'A' ? 16 : 12} <span className="text-base">Mb/s</span></div>
+							</li>
 						))}
-					</div>
+					</ol>
 					<p className="text-lg text-white/85">Reconecta entre pasadas. Repite la misma escena 60 s en el mismo cliente. Compara los tirones y la respuesta del mando.</p>
 					<p className="mt-5 text-base text-white/65">Guía manual. El Home no cambia ajustes ni mide la latencia.</p>
 				</div>

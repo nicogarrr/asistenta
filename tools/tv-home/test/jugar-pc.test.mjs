@@ -61,6 +61,8 @@ test('mando → Jugar en PC: inventario lento, reintento y apertura de un único
 	await page.evaluate(() => { window.hold = true; });
 	await key('Enter');
 	await dialog.getByText('Buscando clientes', {exact: false}).waitFor();
+	const passes = await dialog.getByRole('listitem').allTextContents();
+	assert.deepEqual(passes.map((s) => s.match(/(\d+) Mb\/s/)?.[1]), ['16', '12', '16']);
 	await key('Enter');
 	await key('Escape');
 	await dialog.waitFor({state: 'hidden'});

@@ -7,7 +7,7 @@ El panel consulta las apps disponibles al abrirse. Solo ofrece [Moonlight TV](ht
 ## Comparar sin confundir fluidez con latencia
 
 1. Si tu cliente y PC lo admiten, elige 1080p, 60 FPS y HEVC. Ajusta la tasa de bits **después** de la resolución y los FPS.
-2. Prueba 16, 24 y de nuevo 16 Mb/s. Reconecta antes de cada pasada y repite la misma escena durante un minuto, con el mismo cliente, red, modo de imagen y mando. Es un punto de partida, no una recomendación universal.
+2. Para comprobar si al bajar la tasa de bits se reducen los tirones, prueba 16, 12 y de nuevo 16 Mb/s. Reconecta antes de cada pasada y repite la misma escena durante un minuto, con el mismo cliente, red, modo de imagen y mando. Es un punto de partida, no una recomendación universal.
 3. Anota los tirones y cómo responde el control. Si las dos pasadas de 16 no se parecen, repite antes de sacar conclusiones.
 
 El Home no instala clientes, no empareja dispositivos, no ejecuta herramientas en el PC y no cambia la configuración. Esta guía funciona sin conexión. No lee estadísticas de Android ni mide el tiempo hasta que se ilumina el panel. Para estimar el desfase entre pantallas, una grabación simultánea a alta velocidad con un contador de fotogramas sirve como prueba aparte.
