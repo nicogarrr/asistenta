@@ -1,6 +1,7 @@
 import { cpSync, existsSync, mkdirSync, readdirSync, renameSync, rmSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { BACKUP_PASSPHRASE_KEY, decryptBackupDir, isEncryptedBackupDir } from './backup-crypto.js';
+import { BACKUP_MANIFEST_NAME, verifyBackup } from './backup-verify.js';
 import { stateEntry } from './state-files.js';
 
 /**
@@ -30,6 +31,7 @@ export function listBackups(root: string): string[] {
  * agent.pid, browser/, control/…) o desconocido no se restaura aunque esté en la copia.
  */
 export function restorable(name: string): boolean {
+  if (name === BACKUP_MANIFEST_NAME) return false; // es de la copia, no del estado
   const entry = stateEntry(name);
   if (entry) return entry.backup !== false;
   return /\.(json|db|sqlite)$/.test(name);
@@ -74,6 +76,14 @@ export function restoreBackup(opts: {
     );
   }
   const from = join(root, wanted);
+  // No restaurar a ciegas una copia dañada: si tiene manifiesto y no
+  // verifica, se para con el estado intacto y se dice qué falla. Copias
+  // anteriores al manifiesto se restauran como antes (declarado).
+  const check = verifyBackup(from, { passphrase: opts.passphrase });
+  if (!check.manifestMissing && !check.ok)
+    throw new Error(
+      `la copia del ${wanted} no verifica (${check.problems.join('; ')}); no he cambiado nada. Prueba con otra fecha: ${available.join(', ')}`,
+    );
   // Copia cifrada: descifrar en temporal ANTES de apartar nada. Clave
   // equivocada o copia dañada = error con el estado intacto.
   let source = from;
@@ -155,8 +165,37 @@ export async function backupCommand(args: string[]): Promise<number> {
     );
     return 0;
   }
+  if (sub === 'verificar' || sub === 'verify') {
+    const list = listBackups(root);
+    const wanted = !date || date === 'ultima' ? list[0] : date;
+    if (!wanted || !list.includes(wanted)) {
+      process.stderr.write(
+        list.length
+          ? `no hay copia de ${date || 'ninguna fecha'}; copias disponibles: ${list.join(', ')}\n`
+          : 'No hay copias todavía.\n',
+      );
+      return 2;
+    }
+    const { vaultGet } = await import('./vault.js');
+    const passphrase = await vaultGet(BACKUP_PASSPHRASE_KEY).catch(() => undefined);
+    const r = verifyBackup(join(root, wanted), { passphrase });
+    if (r.ok) {
+      const dentro =
+        r.encrypted && !passphrase
+          ? 'cifrada: comprobado el fichero, sin clave no miro dentro'
+          : `${r.filesChecked} ficheros y ${r.databasesChecked.length} bases comprobadas`;
+      process.stdout.write(
+        `Copia del ${wanted} verificada: ${dentro}${r.manifestMissing ? ' (sin manifiesto, copia anterior a la verificación)' : ''}.\n`,
+      );
+      return 0;
+    }
+    process.stderr.write(`La copia del ${wanted} NO verifica: ${r.problems.join('; ')}\n`);
+    return 1;
+  }
   if (sub !== 'restaurar' && sub !== 'restore') {
-    process.stderr.write('uso: pa backup [lista] | pa backup restaurar <AAAA-MM-DD|ultima>\n');
+    process.stderr.write(
+      'uso: pa backup [lista] | pa backup verificar [AAAA-MM-DD|ultima] | pa backup restaurar <AAAA-MM-DD|ultima>\n',
+    );
     return 2;
   }
   if (!date) {
