@@ -167,7 +167,7 @@ describe('frente A · objetivos duraderos con actividad', () => {
     const otra = createGoalTool({
       goals,
       scopeOf: () => HILO_RUTINA,
-      store: { saveRoutine: () => {}, deleteRoutine: () => {} },
+      store: { saveRoutine: (r: never) => r, deleteRoutine: () => true },
       sync: () => {},
       workstreams: { create: () => 'ws1', forget: () => {}, update: () => {} },
       humanRepliedAfter: () => true,
@@ -211,7 +211,7 @@ describe('frente A · objetivos duraderos con actividad', () => {
     const enGrupo = createGoalTool({
       goals,
       scopeOf: () => GRUPO,
-      store: { saveRoutine: () => {}, deleteRoutine: () => {} },
+      store: { saveRoutine: (r: never) => r, deleteRoutine: () => true },
       sync: () => {},
       workstreams: { create: () => 'ws1', forget: () => {}, update: () => {} },
       humanRepliedAfter: () => true,
