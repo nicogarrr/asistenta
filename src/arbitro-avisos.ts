@@ -23,6 +23,9 @@
  *   declarado o sueño aprendido) y pausa por descartes son de cada persona
  *   destinataria (`personal/rutina.ts`); sin franjas ni descartes se comporta
  *   como antes.
+ * - ENTREVISTA: la política de proactividad consentida en el onboarding
+ *   (mínima/solo-urgente/sin-resúmenes/silencio declarado) estrecha lo
+ *   anterior para el dueño; nunca lo afloja ni silencia lo crítico.
  * - DEDUP entre carriles: la misma clave no sale dos veces en 7 días, la
  *   mande quien la mande. La clave se guarda hasheada; nunca se guarda el
  *   texto del aviso.
@@ -37,8 +40,14 @@
  */
 import { createHash } from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
+import { wallClock } from './datecontext.js';
 import type { Pace } from './notice-pace.js';
 import { inQuietHours, type QuietHours } from './ojo.js';
+import {
+  enSilencioPolitica,
+  POLITICA_VACIA,
+  type PoliticaProactividad,
+} from './personal/proactividad.js';
 import { PERSONA_DEFECTO, RutinaPersonal } from './personal/rutina.js';
 
 export type PrioridadAviso = 'critica' | 'alta' | 'normal' | 'baja';
@@ -48,7 +57,8 @@ export type MotivoRechazoAviso =
   | 'foco'
   | 'descartes'
   | 'presupuesto'
-  | 'cooldown';
+  | 'cooldown'
+  | 'proactividad';
 
 export interface ReservaAviso {
   /** La entrega salió (o es ambigua y no se va a reintentar): el aviso cuenta. */
@@ -83,6 +93,13 @@ export interface ArbitroAvisosDeps {
   pace: () => Pace;
   quiet: () => QuietHours;
   timeZone: () => string;
+  /**
+   * Política de proactividad de la entrevista consentida del dueño
+   * (personal/proactividad.ts). Solo estrecha: techo de presupuesto,
+   * suelo de cooldown, solo-urgente, sin resúmenes y silencio declarado.
+   * Sin ella (o vacía) el árbitro se comporta como antes.
+   */
+  politica?: () => PoliticaProactividad;
 }
 
 const HOUR = 3_600_000;
@@ -195,6 +212,28 @@ export class ArbitroAvisos {
       // nada respecto al silencio de serie de arriba.
       const bloqueo = this.personal.bloqueo(persona, intento.prioridad, now);
       if (bloqueo) return { permitido: false, motivo: bloqueo };
+      // Política consentida en la entrevista (solo la persona dueña: la
+      // entrevista es suya). «Solo urgente» y «sin resúmenes» frenan lo
+      // normal/bajo y el carril de resumen; lo alto y lo crítico pasan.
+      const politica =
+        persona === PERSONA_DEFECTO
+          ? (this.deps.politica?.() ?? POLITICA_VACIA)
+          : POLITICA_VACIA;
+      if (intento.prioridad !== 'alta') {
+        if (politica.soloUrgente) return { permitido: false, motivo: 'proactividad' };
+        if (
+          politica.sinResumenes &&
+          (intento.carril === 'briefing' || intento.carril === 'resumen')
+        ) {
+          return { permitido: false, motivo: 'proactividad' };
+        }
+      }
+      if (intento.respetarSilencio !== false && politica.silencio) {
+        const w = wallClock(new Date(now), this.deps.timeZone());
+        if (enSilencioPolitica(politica, w.hour * 60 + w.minute)) {
+          return { permitido: false, motivo: 'silencio' };
+        }
+      }
       // Anti-spam aprendido: un carril muy descartado por esta persona se
       // pausa una semana para lo normal/bajo; lo alto sigue pasando.
       if (
@@ -206,7 +245,11 @@ export class ArbitroAvisos {
       const pace = this.deps.pace();
       // Presupuesto de ESTA persona: el del ritmo, estrechado por su tope
       // personal y por sus descartes recientes (personal/rutina.ts).
-      const presupuesto = this.personal.presupuesto(persona, PRESUPUESTO_AVISOS[pace], now);
+      const presupuestoBase = this.personal.presupuesto(persona, PRESUPUESTO_AVISOS[pace], now);
+      const presupuesto =
+        politica.presupuestoMax === null
+          ? presupuestoBase
+          : Math.min(presupuestoBase, politica.presupuestoMax);
       // El último cuarto del presupuesto es reserva para avisos alta.
       const tope =
         intento.prioridad === 'alta'
@@ -217,7 +260,8 @@ export class ArbitroAvisos {
       }
       if (intento.prioridad !== 'alta') {
         const ultimo = this.ultimoAviso(now, persona);
-        if (ultimo !== null && now - ultimo < COOLDOWN_GLOBAL_MS[pace]) {
+        const cooldown = Math.max(COOLDOWN_GLOBAL_MS[pace], politica.cooldownMinMs ?? 0);
+        if (ultimo !== null && now - ultimo < cooldown) {
           return { permitido: false, motivo: 'cooldown' };
         }
       }
