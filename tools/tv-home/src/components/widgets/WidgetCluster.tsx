@@ -1,7 +1,7 @@
-import {useEffect, useState} from 'react';
+import {useEffect, useMemo, useState} from 'react';
 import Clock from './Clock';
 import {cachedReadingFor, forecastCacheKey, forecastRetryDelayMs, writeForecastCache, staleLabel, FORECAST_FRESH_MS, FORECAST_SHOWN_MS,
-	fetchForecast, type Forecast} from '../../service/weather';
+	fetchForecast} from '../../service/weather';
 import {useConfig} from '../../lib/config';
 
 function DateLine () {
@@ -15,7 +15,7 @@ function DateLine () {
 	return (
 		<div className="text-right">
 			<div className="text-[26px] font-medium leading-tight tracking-tight text-white/92">{weekday}</div>
-			<div className="text-base font-normal text-white/55">{rest}</div>
+			<div className="text-xl font-normal text-white/75">{rest}</div>
 		</div>
 	);
 }
@@ -32,51 +32,65 @@ function hourLabel (h: number, clock24: boolean): string {
 // screen and the retry backs off 2 → 10 → 30 min (pattern from Hearth, MIT).
 function WeatherBlock () {
 	const {tempUnit, clock24, location} = useConfig();
-	const [fc, setFc] = useState<Forecast | null>(null);
+	const loc = useMemo(() => ({...location, temperatureUnit: tempUnit}), [location, tempUnit]);
+	const saved = useMemo(() => cachedReadingFor(localStorage, loc, Date.now()), [loc]);
+	const [reading, setReading] = useState(saved);
 	const [err, setErr] = useState(false);
-	const [at, setAt] = useState(0); // cuando se leyo lo que se ve
 	const [now, setNow] = useState(() => Date.now());
 	useEffect(() => {
-		const id = window.setInterval(() => setNow(Date.now()), 60_000);
-		return () => window.clearInterval(id);
+		const tick = () => setNow(Date.now());
+		const id = window.setInterval(tick, 60_000);
+		document.addEventListener('visibilitychange', tick);
+		return () => { window.clearInterval(id); document.removeEventListener('visibilitychange', tick); };
 	}, []);
 	useEffect(() => {
 		let alive = true;
 		let timer = 0;
-		let readAt = 0;
+		let deadline = 0;
+		let pending: AbortController | undefined;
 		let fails = 0;
-		const loc = {...location, temperatureUnit: tempUnit};
-
-		// show the saved reading for THIS place+unit right away, if still fresh enough
-		const cached = cachedReadingFor(localStorage, loc, Date.now());
-		if (cached) { readAt = cached.at; setFc(cached.forecast); setAt(cached.at); setErr(false); }
-
-		const load = () => fetchForecast(loc)
-			.then((f) => {
+		const load = async () => {
+			const controller = new AbortController();
+			pending = controller;
+			deadline = window.setTimeout(() => controller.abort(), 10_000);
+			try {
+				const forecast = await fetchForecast(loc, controller.signal);
 				if (!alive) return;
+				const at = Date.now();
 				fails = 0;
-				readAt = Date.now();
-				setFc(f);
-				setAt(readAt);
+				setReading({forecast, at});
+				setNow(at);
 				setErr(false);
-				writeForecastCache(localStorage, forecastCacheKey(loc), f, readAt);
+				writeForecastCache(localStorage, forecastCacheKey(loc), forecast, at);
 				timer = window.setTimeout(load, FORECAST_FRESH_MS);
-			})
-			.catch(() => {
+			} catch {
 				if (!alive) return;
-				fails += 1;
-				setErr(true); // only shown when there is no reading at all
-				// una lectura guardada mas vieja que SHOWN ya no se muestra
-				if (readAt && Date.now() - readAt > FORECAST_SHOWN_MS) { readAt = 0; setFc(null); }
-				timer = window.setTimeout(load, forecastRetryDelayMs(fails));
-			});
-		load();
-		return () => { alive = false; window.clearTimeout(timer); };
-	}, [tempUnit, location]);
+				setErr(true);
+				setNow(Date.now());
+				timer = window.setTimeout(load, forecastRetryDelayMs(++fails));
+			} finally {
+				window.clearTimeout(deadline);
+			}
+		};
+		// Volver al Home no debe volver a pedir una lectura de hace segundos.
+		const wait = saved ? saved.at + FORECAST_FRESH_MS - Date.now() : 0;
+		if (wait > 0) timer = window.setTimeout(load, wait);
+		else void load();
+		return () => {
+			alive = false;
+			window.clearTimeout(timer);
+			window.clearTimeout(deadline);
+			pending?.abort();
+		};
+	}, [loc, saved]);
 
-	if (err && !fc) return <div className="text-right text-base font-normal text-white/40">Weather —</div>;
-	if (!fc) return <div className="text-right text-base font-normal text-white/40">Loading…</div>;
-
+	// El reloj del widget también caduca el dato si hay una petición pendiente.
+	if (!reading || now < reading.at || now - reading.at > FORECAST_SHOWN_MS) {
+		return <div role="status" className="text-right text-xl font-normal text-white/80">
+			{err || reading ? 'Tiempo no disponible' : 'Consultando el tiempo…'}
+		</div>;
+	}
+	const {forecast: fc, at} = reading;
 	const stale = staleLabel(at, now);
 	return (
 		<div className="flex w-full flex-col items-end gap-3">
@@ -84,54 +98,57 @@ function WeatherBlock () {
 			<div className="flex items-center justify-end gap-3">
 				<span className="text-[32px] leading-none opacity-95">{fc.now.glyph}</span>
 				<div className="text-right leading-tight">
-					<div className="text-2xl font-medium text-white/92">{fc.now.temp}{fc.now.unit}</div>
-					<div className="text-sm font-normal text-white/55">{fc.now.label}</div>
-					{stale && <div className="text-base font-medium text-amber-200/90">{stale}</div>}
+					<div className="text-[32px] font-semibold text-white/95">{fc.now.temp}{fc.now.unit}</div>
+					<div className="text-xl font-normal text-white/80">{fc.now.label}</div>
+					{stale && <div className="text-lg font-medium text-amber-200">{stale}</div>}
 				</div>
 			</div>
 
 			{/* next 5 hours: con una copia vieja serian horas pasadas presentadas como futuras, no se muestran */}
-			{!stale && <div className="flex justify-end gap-3">
-				{fc.hours.map((h) => (
-					<div key={h.hour} className="flex w-11 flex-col items-center gap-0.5">
-						<span className="text-xs font-medium text-white/45">{hourLabel(h.hour, clock24)}</span>
-						<span className="text-lg leading-tight opacity-90">{h.glyph}</span>
-						<span className="text-sm font-medium text-white/80">{h.temp}°</span>
+			{!stale && fc.hours.length > 0 && <div className="flex w-full justify-between">
+				{fc.hours.map((h, i) => (
+					<div key={i} className="flex w-14 flex-col items-center gap-0.5">
+						<span className="text-base font-medium text-white/75">{hourLabel(h.hour, clock24)}</span>
+						<span className="text-2xl leading-tight opacity-95">{h.glyph}</span>
+						<span className="text-lg font-medium text-white/95">{h.temp}°</span>
 					</div>
 				))}
 			</div>}
 
-			<div className="m3-divider" />
+			{fc.days.length > 0 && <div className="m3-divider" />}
 
 			{/* 3-day outlook — columns, not rows, to keep the card short */}
-			<div className="flex w-full justify-between px-1">
+			{fc.days.length > 0 && <div className="flex w-full justify-between px-1">
 				{fc.days.map((d) => (
 					<div key={d.label} className="flex flex-col items-center gap-0.5">
-						<span className="text-xs font-medium text-white/50">{d.label}</span>
-						<span className="text-lg leading-tight opacity-90">{d.glyph}</span>
-						<span className="text-sm font-medium tabular-nums">
+						<span className="text-lg font-medium text-white/75">{d.label}</span>
+						<span className="text-2xl leading-tight opacity-95">{d.glyph}</span>
+						<span className="text-lg font-medium tabular-nums">
 							<span className="text-white/85">{d.hi}°</span>
-							<span className="text-white/40">/{d.lo}°</span>
+							<span className="text-white/70">/{d.lo}°</span>
 						</span>
 					</div>
 				))}
-			</div>
+			</div>}
 		</div>
 	);
 }
 
-// Top-right Material 3 elevated card: date · weather+forecast · clock, softly
+// Top-right Material 3 elevated card: clock · date · weather+forecast, softly
 // separated. No backdrop-blur — it re-rasterizes over the moving background each
 // frame and tanks the TV GPU; the .m3-card tonal gradient fakes the surface for free.
 export default function WidgetCluster () {
-	const {showWeather} = useConfig();
+	const {showWeather, location, tempUnit} = useConfig();
+	// La identidad del estado incluye ciudad y unidad, no solo la caché en disco.
+	const key = forecastCacheKey({...location, temperatureUnit: tempUnit});
 	return (
-		<div className="m3-card flex w-[340px] flex-col items-end gap-3 px-8 py-5">
+		<div className="m3-card flex w-[374px] flex-col items-end gap-3 px-6 py-6">
+			<Clock compact />
+			<div className="m3-divider" />
 			<DateLine />
 			{showWeather && <div className="m3-divider" />}
-			{showWeather && <WeatherBlock />}
-			<div className="m3-divider" />
-			<Clock compact />
+			{showWeather && <div className="w-full truncate text-right text-xl font-medium text-white/80">{location.name}</div>}
+			{showWeather && <WeatherBlock key={key} />}
 		</div>
 	);
 }

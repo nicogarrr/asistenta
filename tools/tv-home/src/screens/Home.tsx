@@ -17,7 +17,7 @@ export default function Home ({picks, heroSel, dock, dockSel, zone, launchingKey
 	zone: 'hero' | 'dock';
 	launchingKey: string | null;
 }) {
-	const {userName, location, showWeather} = useConfig();
+	const {userName, showWeather} = useConfig();
 	const {greeting} = useGreeting(userName);
 	return (
 		<div className="relative h-full w-full">
@@ -31,7 +31,6 @@ export default function Home ({picks, heroSel, dock, dockSel, zone, launchingKey
 			) : (
 				<div className="absolute left-1/2 top-[37%] w-[940px] -translate-x-1/2 -translate-y-1/2 text-center" style={{animation: 'rise-in 0.7s cubic-bezier(0.05,0.7,0.1,1) 0.1s both'}}>
 					<h1 className="truncate font-light leading-tight text-white/95" style={{fontSize: 58, letterSpacing: '-0.025em'}}>{greeting}</h1>
-					{showWeather && <p className="mt-4 truncate text-2xl font-normal text-white/70">{location.name}</p>}
 				</div>
 			)}
 			<Dock items={dock} selected={dockSel} active={zone === 'dock'} launchingId={launchingKey} />
