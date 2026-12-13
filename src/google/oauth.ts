@@ -7,7 +7,7 @@
  * refresh token viven en la bóveda; el access token solo en memoria. Nada de esto se
  * escribe en el log ni sale a ningún sitio que no sea Google.
  */
-import { createHash, randomBytes } from 'node:crypto';
+import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import type { AddressInfo } from 'node:net';
 import { avisarConexionCaida } from '../conexion-caida.js';
 import { createServer } from '../node-http.js';
@@ -149,7 +149,12 @@ export function parseClientJson(text: string): { clientId: string; clientSecret:
     throw new Error('Ese fichero no es el JSON del cliente de Google.');
   }
   const d = data as Record<string, { client_id?: unknown; client_secret?: unknown }>;
-  const c = d.installed ?? d.web;
+  if (!d.installed && d.web) {
+    throw new Error(
+      'Ese JSON es de un cliente «Aplicación web» y no sirve para el flujo local: crea un cliente «App de escritorio» en Google Cloud y descarga su JSON (docs/google.md).',
+    );
+  }
+  const c = d.installed;
   if (!c || typeof c.client_id !== 'string' || typeof c.client_secret !== 'string') {
     throw new Error('Ese fichero no es el JSON del cliente de Google.');
   }
@@ -216,12 +221,29 @@ export async function startLoopbackFlow(
       res.writeHead(404).end();
       return;
     }
+    if (req.method !== 'GET') {
+      res.writeHead(405, { allow: 'GET' }).end();
+      return;
+    }
     const reply = (ok: boolean, text: string) => {
-      res.writeHead(ok ? 200 : 400, { 'content-type': 'text/html; charset=utf-8' });
+      res.writeHead(ok ? 200 : 400, {
+        'content-type': 'text/html; charset=utf-8',
+        'cache-control': 'no-store',
+        'referrer-policy': 'no-referrer',
+      });
       res.end(`<!doctype html><meta charset="utf-8"><p style="font:18px sans-serif">${text}</p>`);
     };
-    if (u.searchParams.get('state') !== state) {
+    const recibido = Buffer.from(u.searchParams.get('state') ?? '');
+    const esperado = Buffer.from(state);
+    if (recibido.length !== esperado.length || !timingSafeEqual(recibido, esperado)) {
       reply(false, 'Enlace no válido. Vuelve a escribir «pa google conectar» en el PC.');
+      return;
+    }
+    if (u.searchParams.get('error')) {
+      // El dueño canceló o Google denegó: no se guarda nada y el flujo termina.
+      reply(false, 'No se ha dado permiso. Puedes cerrar esta pestaña.');
+      close();
+      fail(new Error('No se ha dado permiso a Google.'));
       return;
     }
     const code = u.searchParams.get('code');
@@ -313,6 +335,10 @@ export class GoogleAuth {
       }
       const token = r.json.access_token;
       if (r.status === 200 && typeof token === 'string') {
+        const rotado = r.json.refresh_token;
+        if (typeof rotado === 'string' && rotado && rotado !== refresh) {
+          await this.deps.vault.set(GOOGLE_KEYS.refreshToken, rotado);
+        }
         const secs = typeof r.json.expires_in === 'number' ? r.json.expires_in : 3600;
         this.#cache = { token, until: now() + Math.max(0, secs - 60) * 1000 };
         return token;
