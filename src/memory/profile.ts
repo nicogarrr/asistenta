@@ -40,6 +40,18 @@ export interface ProfileFact {
   source: 'user' | 'assistant' | 'auto';
   updatedAt: string;
   supersededBy: string | null;
+  /** Categoría del perfil vivo (perfil-vivo.ts); ausente en hechos antiguos. */
+  categoria?: string;
+  /** 0..1: declarado por el dueño = 1; aprendido, menos. */
+  confianza?: number;
+  /** De dónde salió el hecho, para poder auditarlo y corregirlo. */
+  procedencia?: {
+    tipo: 'declarado' | 'confirmado' | 'repetido' | 'inferido' | 'importado';
+    detalle?: string;
+    fecha: string;
+  };
+  /** Relación declarada por el dueño; nunca inferida. */
+  relacion?: { nombre: string; tipo: 'persona' | 'grupo'; relacion: string };
 }
 
 /** Tope duro del fichero: más allá, la memoria deja de ser un perfil legible. */
@@ -118,6 +130,46 @@ function parseFact(value: unknown): ProfileFact | null {
     typeof value.supersededBy === 'string' && value.supersededBy.trim()
       ? value.supersededBy.trim()
       : null;
+  const categoria =
+    typeof value.categoria === 'string' && value.categoria.trim()
+      ? value.categoria.trim().toLowerCase()
+      : undefined;
+  const confianza =
+    typeof value.confianza === 'number' && Number.isFinite(value.confianza)
+      ? Math.min(1, Math.max(0, value.confianza))
+      : undefined;
+  const proc = isRecord(value.procedencia) ? value.procedencia : null;
+  const procedencia: ProfileFact['procedencia'] =
+    proc &&
+    (proc.tipo === 'declarado' ||
+      proc.tipo === 'confirmado' ||
+      proc.tipo === 'repetido' ||
+      proc.tipo === 'inferido' ||
+      proc.tipo === 'importado') &&
+    typeof proc.fecha === 'string' &&
+    !Number.isNaN(Date.parse(proc.fecha))
+      ? {
+          tipo: proc.tipo,
+          ...(typeof proc.detalle === 'string' && proc.detalle.trim()
+            ? { detalle: oneLine(proc.detalle) }
+            : {}),
+          fecha: new Date(proc.fecha).toISOString(),
+        }
+      : undefined;
+  const rel = isRecord(value.relacion) ? value.relacion : null;
+  const relacion: ProfileFact['relacion'] =
+    rel &&
+    typeof rel.nombre === 'string' &&
+    rel.nombre.trim() &&
+    (rel.tipo === 'persona' || rel.tipo === 'grupo') &&
+    typeof rel.relacion === 'string' &&
+    rel.relacion.trim()
+      ? {
+          nombre: oneLine(rel.nombre),
+          tipo: rel.tipo,
+          relacion: oneLine(rel.relacion),
+        }
+      : undefined;
   return {
     id,
     text,
@@ -125,6 +177,10 @@ function parseFact(value: unknown): ProfileFact | null {
     source: isSource(value.source) ? value.source : 'auto',
     updatedAt,
     supersededBy,
+    ...(categoria ? { categoria } : {}),
+    ...(confianza !== undefined ? { confianza } : {}),
+    ...(procedencia ? { procedencia } : {}),
+    ...(relacion ? { relacion } : {}),
   };
 }
 
@@ -248,7 +304,17 @@ export class OwnerProfile {
    * mismo texto no crea duplicados: devuelve el hecho existente y, si hace
    * falta, fusiona las etiquetas nuevas.
    */
-  add(text: string, opts: { tags?: string[]; source?: ProfileFact['source'] } = {}): ProfileFact {
+  add(
+    text: string,
+    opts: {
+      tags?: string[];
+      source?: ProfileFact['source'];
+      categoria?: string;
+      confianza?: number;
+      procedencia?: ProfileFact['procedencia'];
+      relacion?: ProfileFact['relacion'];
+    } = {},
+  ): ProfileFact {
     const clean = validateText(text);
     const tags = cleanTags(opts.tags);
     const source = isSource(opts.source) ? opts.source : 'user';
@@ -270,6 +336,12 @@ export class OwnerProfile {
       source,
       updatedAt: new Date().toISOString(),
       supersededBy: null,
+      ...(opts.categoria ? { categoria: opts.categoria } : {}),
+      ...(opts.confianza !== undefined
+        ? { confianza: Math.min(1, Math.max(0, opts.confianza)) }
+        : {}),
+      ...(opts.procedencia ? { procedencia: opts.procedencia } : {}),
+      ...(opts.relacion ? { relacion: opts.relacion } : {}),
     };
     facts.push(fact);
     this.#evict(facts);
@@ -297,6 +369,15 @@ export class OwnerProfile {
       source: current.source,
       updatedAt: new Date().toISOString(),
       supersededBy: null,
+      ...(current.categoria ? { categoria: current.categoria } : {}),
+      // Corregido por el dueño: pasa a confirmado con confianza plena.
+      confianza: 1,
+      procedencia: {
+        tipo: 'confirmado',
+        detalle: 'corregido por el dueño',
+        fecha: new Date().toISOString(),
+      },
+      ...(current.relacion ? { relacion: current.relacion } : {}),
     };
     current.supersededBy = next.id;
     facts.push(next);
@@ -335,6 +416,24 @@ export class OwnerProfile {
     return removed;
   }
 
+  /**
+   * Olvida los hechos vigentes de una categoría (al revocar su
+   * consentimiento). Con `soloAprendidos`, lo declarado por el dueño se
+   * queda: revocar el aprendizaje automático no borra sus palabras.
+   */
+  olvidarCategoria(categoria: string, opts: { soloAprendidos?: boolean } = {}): number {
+    const facts = this.load();
+    const kept = facts.filter(
+      (fact) =>
+        fact.supersededBy !== null ||
+        fact.categoria !== categoria ||
+        (opts.soloAprendidos && fact.source === 'user'),
+    );
+    const removed = facts.length - kept.length;
+    if (removed > 0) this.#write(kept);
+    return removed;
+  }
+
   /** Búsqueda léxica (todas las palabras deben aparecer) solo entre vigentes. */
   search(query: string): ProfileFact[] {
     const folded = fold(typeof query === 'string' ? query : '');
@@ -353,7 +452,14 @@ export class OwnerProfile {
       .filter((fact) => fact.supersededBy === null)
       .map((fact) => {
         const tags = fact.tags.map((tag) => `#${tag}`).join(' ');
-        const head = `- [${fact.id}] (${fact.updatedAt.slice(0, 10)})`;
+        const meta = [
+          fact.categoria,
+          fact.procedencia?.tipo,
+          fact.confianza === undefined ? null : `confianza ${Math.round(fact.confianza * 100)}%`,
+        ]
+          .filter(Boolean)
+          .join(', ');
+        const head = `- [${fact.id}] (${fact.updatedAt.slice(0, 10)}${meta ? `; ${meta}` : ''})`;
         return tags ? `${head} ${tags} ${fact.text}` : `${head} ${fact.text}`;
       })
       .join('\n');
