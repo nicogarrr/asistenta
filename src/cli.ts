@@ -838,7 +838,7 @@ Uso:
   pa restart              no disponible: para y vuelve a abrir levantar.bat (o pa iniciar)
   pa doctor               revisar la configuración del PC
   pa panel                abrir el panel web en el navegador (ya con su token)
-  pa backup [lista]       copias de seguridad; pa backup restaurar <AAAA-MM-DD|ultima> con el daemon parado
+  pa backup [lista]       copias de seguridad; pa backup verificar [fecha|ultima]; pa backup restaurar <AAAA-MM-DD|ultima> con el daemon parado
   pa auditoria [--tool <n>] [--verdict allow|deny] [--since 24h|7d] [--last N] [--json]  registro de llamadas (solo lectura)
   pa mcp serve            servidor MCP de solo lectura por stdio (Claude Desktop, Cursor)
   pa iniciar [--solo-comprobar] [--sin-red] [--json]  comprueba todo (verde/rojo) y arranca si está listo
@@ -6046,6 +6046,8 @@ async function serveCommand(control?: ControlStartup): Promise<number> {
         databases: r.databases.length,
         pruned: r.pruned.length,
         mirror: r.mirrorDir,
+        verifiedFiles: r.verified.files,
+        verifiedDatabases: r.verified.databases.length,
       });
     } catch (err) {
       log.warn('backup failed', { err });
