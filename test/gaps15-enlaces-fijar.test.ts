@@ -91,7 +91,9 @@ describe('gaps-15: 📌 fijar enlaces en «/biblioteca enlaces» (Grok Bot «Pin
   });
 
   it('cli: los fijados se guardan por chat en enlaces-fijados.json', () => {
-    const src = readFileSync(join(__dirname, '..', 'src', 'cli.ts'), 'utf8');
+    const src =
+      readFileSync(join(__dirname, '..', 'src', 'cli.ts'), 'utf8') +
+      readFileSync(join(__dirname, '..', 'src/daemon/comandos-varios.ts'), 'utf8');
     expect(src).toContain("new en.EnlacesFijados(join(paths.state, 'enlaces-fijados.json'))");
   });
 });
