@@ -38,7 +38,7 @@ describe('F8: /investiga amplio manda la tabla como CSV', () => {
   });
 
   it('el daemon la adjunta en Telegram después del informe, sin romperlo si falla', () => {
-    const src = readFileSync(new URL('../src/cli.ts', import.meta.url), 'utf8');
+    const src = readFileSync(new URL('../src/daemon/comandos-vigila.ts', import.meta.url), 'utf8');
     const i = src.indexOf('renderWideReport(report)');
     const j = src.indexOf('wideCsvAttachment(report)');
     expect(i).toBeGreaterThan(0);
