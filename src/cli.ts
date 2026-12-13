@@ -15,7 +15,7 @@ import { RegistroConexiones, vaultTokenStore } from './conexiones/ficha.js';
 import { atenderConexiones, CB_HISTORIAL, crearBotonConexiones } from './conexiones/panel.js';
 import { persistenciaEnFichero, persistenciaUsosEnFichero } from './conexiones/persistencia.js';
 import { manejarTokenPegado } from './conexiones/token-pegado.js';
-import { resolveHarness } from './core/harness.js';
+import { harnessToolOptions, resolveHarness } from './core/harness.js';
 import { resolveModelCaps } from './core/models.js';
 import { RouteStore } from './core/rutas.js';
 import { CREADOS_MAX_FIJADOS, CreadosStore } from './creados.js';
@@ -1603,8 +1603,20 @@ async function chatCommand(control?: ControlStartup): Promise<number> {
     onFactoryChange: () => void factorySyncLocal(),
   });
 
+  // Mismo harness que el daemon: antes `pa chat`/`pa run` mandaban todos los
+  // esquemas eager en cada turno, también con modelo fuerte.
+  const harness = resolveHarness(process.env, config);
+  const toolOptions = harnessToolOptions(harness, process.env);
+  log.info('harness', {
+    mode: harness.mode,
+    requested: harness.requested,
+    reason: harness.reason,
+    deferTools: toolOptions.deferTools,
+    autoLoadTools: toolOptions.autoLoadTools,
+  });
   const agent = await PersonalAgent.create(config, tools, gate, 'local', {
     sessionId,
+    ...toolOptions,
     // Freno de presupuesto diario (F2): como en el daemon.
     budgetBrake: localBudgetBrake(config),
   });
@@ -1718,8 +1730,20 @@ async function runCommand(prompt: string): Promise<number> {
     onFactoryChange: () => void factorySyncRun(),
   });
 
+  // Mismo harness que el daemon: antes `pa chat`/`pa run` mandaban todos los
+  // esquemas eager en cada turno, también con modelo fuerte.
+  const harness = resolveHarness(process.env, config);
+  const toolOptions = harnessToolOptions(harness, process.env);
+  log.info('harness', {
+    mode: harness.mode,
+    requested: harness.requested,
+    reason: harness.reason,
+    deferTools: toolOptions.deferTools,
+    autoLoadTools: toolOptions.autoLoadTools,
+  });
   const agent = await PersonalAgent.create(config, tools, gate, 'local', {
     sessionId,
+    ...toolOptions,
     // Freno de presupuesto diario (F2): como en el daemon.
     budgetBrake: localBudgetBrake(config),
   });
@@ -3396,17 +3420,21 @@ async function serveCommand(control?: ControlStartup): Promise<number> {
         askFirst.reasonFor(call, chatKey_),
     );
     // Tiering del harness por modelo (lección amarga): lean para vanguardia, full
-    // para modelos débiles/locales, auto decide. PA_HARNESS lo fuerza.
+    // para modelos débiles/locales, auto decide. PA_HARNESS lo fuerza. Ambos
+    // difieren herramientas; full además precarga por patrón para que el modelo
+    // débil no dependa del cargador (core/harness.ts, harnessToolOptions).
     const harness = resolveHarness(process.env, config);
+    const toolOptions = harnessToolOptions(harness, process.env);
     log.info('harness', {
       mode: harness.mode,
       requested: harness.requested,
       reason: harness.reason,
+      deferTools: toolOptions.deferTools,
+      autoLoadTools: toolOptions.autoLoadTools,
     });
     thread.agent = await PersonalAgent.create(config, threadTools(thread), gate, 'telegram-user', {
       sessionId: key,
-      deferTools: harness.mode === 'lean',
-      autoLoadTools: harness.mode !== 'lean',
+      ...toolOptions,
       // Freno de presupuesto diario (F2): los turnos nuevos van al modelo barato
       // cuando el presupuesto está superado; /modelo y una aprobación pendiente
       // mandan sobre el freno (src/core/budget-brake.ts).
