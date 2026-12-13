@@ -46,11 +46,12 @@ Notas de gasto y cuentas, exactas:
   `docs/google.md`). Los scopes de esta capa son solo de lectura
   (`calendar.readonly`, `drive.readonly`, `contacts.readonly` ya existía).
   No hay claves de terceros ni facturación.
-- **Telegram bot: 0 €.** Un bot propio creado con BotFather no cuesta nada.
-  Aun así, la fuente de mensajería **no está conectada por defecto**: leer
-  actualizaciones consumiría las del canal principal, así que hoy la ficha
-  `mensajeria` y el contrato existen, pero sin fuente inyectada no se lee
-  nada.
+- **Telegram bot: 0 €.** La fuente de mensajería es un bot **dedicado**
+  (segundo bot de BotFather, nunca el del canal principal), conectado con
+  `pa conexiones conectar mensajeria` tras `PA_CONECTORES_REALES=1`: se lee
+  con `getUpdates` sin `offset` (mirar sin confirmar, no se consume nada) y
+  solo salen canal/chat/fecha. Sin ficha conectada o con el flag apagado no
+  se toca red ni bóveda. Pasos en [conectores-1-paso.md](conectores-1-paso.md).
 - **WhatsApp: no activar por esta ficha.** Como canal vive tras
   `PA_WHATSAPP_CANAL=1` en el gateway (tabla única
   `src/channels/capabilities.ts`); la API oficial exige una cuenta de

@@ -129,6 +129,7 @@ describe('guías: tiendas y conectores en 1 paso', () => {
     expect(doc).toContain('pa conexiones oauth conectar gmail');
     expect(doc).toContain('@BotFather');
     expect(doc).toContain('pa vault set-stdin telegram:botToken');
-    expect(doc).toContain('aún no está inyectada');
+    expect(doc).toContain('pa conexiones conectar mensajeria');
+    expect(doc).not.toContain('aún no está inyectada');
   });
 });

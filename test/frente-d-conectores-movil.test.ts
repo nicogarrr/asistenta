@@ -173,7 +173,7 @@ describe('frente D: ciclo OAuth completo con mocks', () => {
     expect(e.registro.ver(ficha?.id as string)?.estado).toBe('conectada');
   });
 
-  it('diagnóstico veraz: Drive pide los dos flags; revocada y mensajería sin fuente no fingen verde', async () => {
+  it('diagnóstico veraz: Drive pide los dos flags; revocada no finge verde y mensajería ya tiene fuente', async () => {
     const e = setup();
     await e.cli(['oauth', 'conectar', 'drive']);
     const soloOauth = diagnosticarConexiones(e.registro, { PA_CONECTORES_OAUTH: '1' });
@@ -184,8 +184,14 @@ describe('frente D: ciclo OAuth completo con mocks', () => {
     const mensajeria = diagnosticarConexiones(e.registro, FLAGS).find(
       (d) => d.conector === 'mensajeria',
     );
-    expect(mensajeria?.semaforo).toBe('revisar');
-    expect(mensajeria?.paso).toContain('no crees un segundo bot');
+    // La fuente (bot dedicado) ya va inyectada: lista para conectar en un paso.
+    expect(mensajeria?.semaforo).toBe('listo');
+    expect(mensajeria?.paso).toContain('pa conexiones conectar mensajeria');
+    // Declarando que no hay fuente, sigue sin fingir verde.
+    const sinFuente = diagnosticarConexiones(e.registro, FLAGS, { fuenteMensajeria: false }).find(
+      (d) => d.conector === 'mensajeria',
+    );
+    expect(sinFuente?.semaforo).toBe('revisar');
     // Revocada: se declara, no vuelve a «sin conectar» a secas.
     const gh = e.registro.crear('github', 'GitHub');
     await e.registro.confirmar(gh.id, { alcances: ['leer'], recursos: ['a/b'], token: 'x' });

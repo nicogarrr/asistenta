@@ -106,7 +106,7 @@ export const CATALOGO_OAUTH: readonly DescriptorConector[] = [
     lee: 'los canales y su estado están en la tabla única de mensajería (Telegram real; correo, WhatsApp y Signal tras su flag exacto, apagados por defecto y sin cuenta enlazada)',
     scopes: [],
     autorizacion: [
-      'Telegram: nada nuevo que autorizar (bot y chat del dueño ya configurados).',
+      'Telegram canal principal: nada nuevo que autorizar (bot y chat del dueño ya configurados). Ficha de metadatos: bot dedicado de BotFather (0 €) + PA_CONECTORES_REALES=1 + pa conexiones conectar mensajeria.',
       'Correo-canal (opcional): PA_CORREO_CANAL=1 más PA_CORREO_CANAL_REMITENTES con tus remitentes y DKIM pass; pasos en docs/correo-canal.md. Nunca aprobaciones por correo.',
       'WhatsApp/Signal: adaptador tras PA_WHATSAPP_CANAL/PA_SIGNAL_CANAL=1 exacto más la cuenta/puente de Nicolás (docs/mensajeria.md); sin eso no se toca ninguna cuenta.',
     ],
