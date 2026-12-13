@@ -1,6 +1,12 @@
 import { cpSync, existsSync, mkdirSync, readdirSync, renameSync, rmSync, statSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import { encryptBackupDir } from './backup-crypto.js';
+import {
+  BackupVerifyError,
+  manifestPathFor,
+  verifyBackup,
+  writeManifest,
+} from './backup-verify.js';
 import { wallClock } from './datecontext.js';
 import { loadDatabaseSync } from './sqlite.js';
 import { backedUp, stateEntry } from './state-files.js';
@@ -103,6 +109,8 @@ export interface BackupResult {
   mirrorPruned?: string[];
   /** true si la copia quedó cifrada (copia.enc); el espejo replica el cifrado. */
   encrypted?: boolean;
+  /** Verificación recién hecha: ficheros y bases comprobados. Sin esto no hay copia. */
+  verified: { files: number; databases: string[] };
 }
 
 export function runBackup(opts: {
@@ -196,11 +204,21 @@ export function runBackup(opts: {
     throw err;
   }
 
+  // Verificar ANTES de podar y de espejar: una copia que no abre no cuenta
+  // como hecha (el daemon avisa y reintenta) y no se replica al espejo ni
+  // empuja fuera de la retención a la última copia buena anterior.
+  writeManifest(dir, Boolean(opts.passphrase), now);
+  const verification = verifyBackup(dir, { passphrase: opts.passphrase });
+  if (!verification.ok) throw new BackupVerifyError(verification);
+
   const old = readdirSync(root)
     .filter((n) => /^\d{4}-\d{2}-\d{2}$/.test(n))
     .sort();
   const pruned = old.slice(0, Math.max(0, old.length - keep));
-  for (const n of pruned) rmSync(join(root, n), { recursive: true, force: true });
+  for (const n of pruned) {
+    rmSync(join(root, n), { recursive: true, force: true });
+    rmSync(join(root, `${n}.manifiesto.json`), { force: true });
+  }
 
   let mirrorDir: string | undefined;
   let mirrorPruned: string[] | undefined;
@@ -216,6 +234,7 @@ export function runBackup(opts: {
       cpSync(dir, mtmp, { recursive: true });
       rmSync(mdir, { recursive: true, force: true });
       renameSync(mtmp, mdir);
+      if (opts.passphrase) cpSync(manifestPathFor(dir, true), manifestPathFor(mdir, true));
     } catch (err) {
       try {
         rmSync(mtmp, { recursive: true, force: true });
@@ -229,7 +248,10 @@ export function runBackup(opts: {
       .filter((n) => /^\d{4}-\d{2}-\d{2}$/.test(n))
       .sort();
     mirrorPruned = mold.slice(0, Math.max(0, mold.length - keep));
-    for (const n of mirrorPruned) rmSync(join(mroot, n), { recursive: true, force: true });
+    for (const n of mirrorPruned) {
+      rmSync(join(mroot, n), { recursive: true, force: true });
+      rmSync(join(mroot, `${n}.manifiesto.json`), { force: true });
+    }
     mirrorDir = mdir;
   }
   return {
@@ -240,5 +262,6 @@ export function runBackup(opts: {
     mirrorDir,
     mirrorPruned,
     encrypted: Boolean(opts.passphrase),
+    verified: { files: verification.filesChecked, databases: verification.databasesChecked },
   };
 }
