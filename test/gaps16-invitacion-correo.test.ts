@@ -111,7 +111,9 @@ describe('gaps-16: invitación por correo → «📅 ¿La apunto?» con botón',
   });
 
   it('cli: el aviso de correo nuevo manda la tarjeta; «apuntar» una sola vez', () => {
-    const src = readFileSync(join(__dirname, '..', 'src', 'cli.ts'), 'utf8');
+    const src =
+      readFileSync(join(__dirname, '..', 'src', 'cli.ts'), 'utf8') +
+      readFileSync(join(__dirname, '..', 'src/daemon/comandos-varios.ts'), 'utf8');
     const d = src.indexOf('deliver: async (messages, scope) => {');
     expect(src.slice(d, d + 400)).toContain('await avisarInvitacionesCorreo(messages)');
     expect(src).toContain("commandButton('✅ Sí, apúntala', 'invitacion', inv.clave, 'apuntar')");
