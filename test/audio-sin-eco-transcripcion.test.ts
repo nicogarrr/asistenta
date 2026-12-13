@@ -36,10 +36,8 @@ describe('audio sin eco de la transcripción', () => {
     expect(enviados).toEqual(['🎙️ No he entendido ninguna palabra.']);
   });
 
-  it('cli.ts solo arranca el acuse cuando receiptStartsFor lo permite', () => {
+  // La respuesta sin palabras se comprueba ejecutando el turno en daemon-voz-sin-palabras.
+  it('el turno solo arranca el acuse cuando receiptStartsFor lo permite', () => {
     expect(runTurnSrc).toMatch(/if \(kind && receiptStartsFor\(kind\) &&/);
-    expect(runTurnSrc).toContain(
-      "if (!heard.text.trim()) await receipt.show(voiceHeardText('', inbound.audioIsVideo));",
-    );
   });
 });
