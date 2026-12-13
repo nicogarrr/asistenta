@@ -12,6 +12,10 @@ import {
 // Nico (1 nov): que Asistenta hable como un amigo, sin mandarle a comandos.
 const cli = readFileSync(new URL('../src/cli.ts', import.meta.url), 'utf8');
 const web = readFileSync(new URL('../src/teach-demo-web.ts', import.meta.url), 'utf8');
+const pantallaTemas = readFileSync(
+  new URL('../src/daemon/comandos-pantalla-temas.ts', import.meta.url),
+  'utf8',
+);
 
 describe('grabar en una web y la voz sin mandar a /learn web, /wake on ni /conversacion off', () => {
   it('la grabación en una web pregunta y entiende la respuesta normal', () => {
@@ -27,8 +31,8 @@ describe('grabar en una web y la voz sin mandar a /learn web, /wake on ni /conve
     ).toBe('link');
     expect(webDemoFollowUp('¿En qué web te miro? Pásame el enlace.')).toBe('link');
     expect(webDemoFollowUp('Grabando la demostración en a.com.')).toBeNull();
-    expect(cli).toContain("askWebDemo(inbound, msg, webArg[1] ?? '');");
-    expect(cli).toContain("askWebDemo(inbound, web, '');");
+    expect(pantallaTemas).toContain("askWebDemo(inbound, msg, webArg[1] ?? '');");
+    expect(pantallaTemas).toContain("askWebDemo(inbound, web, '');");
   });
 
   it('el micrófono se vuelve a encender con «sí»', () => {
