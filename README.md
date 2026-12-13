@@ -24,7 +24,7 @@
 - **Cost:** everything is free except the LLM API key, billed by your provider per use.
 - **Version:** `0.1.0` (`package.json`), Node 24 or newer, MIT license.
 
-> **Current status (rechecked 12 Dec 2026) — read this first:** CI is still **not green**: the check on the latest merged pull request (#2622) is not passing, and issue [#2478](https://github.com/nicogarrr/asistenta/issues/2478) (jobs failing in about 1–4 seconds without running any steps) is the known infrastructure failure behind it. The CI and Windows badges above are links, not a green signal, and the guards (env-example, orphan-modules, docs freshness and the rest) do not protect a pull request while CI is down — run them locally. A red badge therefore does not by itself mean the change is broken. See [FAQ](#faq-and-troubleshooting).
+> **Current status (rechecked 13 Dec 2026) — read this first:** CI is still **not green**: recent merged pull requests still do not get a green check, and issue [#2478](https://github.com/nicogarrr/asistenta/issues/2478) (jobs failing in about 1–4 seconds without running any steps) is the known infrastructure failure behind it. The CI and Windows badges above are links, not a green signal, and the guards (env-example, orphan-modules, docs freshness and the rest) do not protect a pull request while CI is down — run them locally. A red badge therefore does not by itself mean the change is broken. See [FAQ](#faq-and-troubleshooting).
 
 > The assistant speaks Spanish: the screenshots below show its real Spanish interface.
 
@@ -66,11 +66,28 @@
 - **Secrets never reach the model.** Keys live in a local vault on your PC.
 - **It updates itself, safely.** If an update fails halfway, it goes back to the previous version on its own.
 - **It watches your money, read-only.** The savings lane (`src/ahorro/*`) detects subscriptions and refunds from mail you already read. It is wired into the daemon but off unless you opt in (`PA_AHORRO_ESCANEO=1`): then it scans every 6 hours and proposes new subscriptions, never cancelling anything on its own. See [Savings (ahorro)](#savings-ahorro).
+- **Personal by design, with your consent.** A consented onboarding interview and a living profile (preferences, routines, relationships, goals, style and quiet hours) shape every turn and the proactive-notice arbiter — budget, cooldown and silence included. You can inspect, correct, revoke or forget it; revoking leaves no orphan state. GerarAI is not part of the core: Asistenta is built to adapt to whoever uses it.
+- **Lean on tokens, not on quality.** Deferred tool schemas and selective context cut a short chat turn from 3,670 to 1,095 tokens (−70 %; shell −67 %, write −68 %, computer −49 %) with identical evals before/after. Sensitive work never drops to a cheaper model to save tokens.
+- **Connectors behind flags, fail-closed.** Gmail (read-only, metadata first), Calendar and Drive readers, Telegram/WhatsApp messaging and the mobile PWA/Capacitor surface are built and tested behind off-by-default flags. OAuth is fail-closed with refresh-token rotation; nothing activates, and no account is connected, until you connect it and switch it on.
 - **It connects to GerarAI — optionally.** GerarAI is an optional connector like Gmail or Calendar, outside the core and the critical path: without it Asistenta works exactly the same, and a GerarAI failure never blocks startup or a turn. Link your private chat with `/link` for alerts; the read-only client (theses, portfolio, alerts) calls endpoints GerarAI exposes behind its own off-by-default flag, and until both sides are switched on it says so plainly instead of inventing data. See [Connections](#connections-calendar-github-and-gerarai).
+
+## Where it stands (13 Dec 2026)
+
+Asistenta is benchmarked round by round against Muse, Hermes Agent, Grok Bot and Instinct on one weighted rubric (15 dimensions: memory, proactivity, voice, messaging, browser/computer use, connectors, multi-agent, goals, mobile, approvals, reliability, security, extensibility, onboarding and fit). Only merged, verified work scores; the references were not re-measured in the latest round.
+
+| Assistant | Score |
+| --- | ---: |
+| **Asistenta** | **0.813** |
+| Muse | 0.803 |
+| Hermes Agent | 0.782 |
+| Grok Bot | 0.730 |
+| Instinct | 0.635 |
+
+Read that honestly: **+0.010 over Muse is a narrow lead, not a solid win.** It is a self-assessment, and much of what is new sits behind flags or has not yet been proven on a real PC and phone. The live gaps are connectors with real OAuth accounts, multi-agent depth (the largest gap closable in code), messaging and mobile. A 1.0 is not reachable with flagged code alone: it needs live accounts, a dedicated Telegram bot, and real-device validation. Architecture is being split out of the old monolithic `cli.ts` in verified phases, and most previously declared test failures were fixed in the 0.813 round.
 
 ## Contents
 
-- [What makes it different](#what-makes-it-different)
+- [What makes it different](#what-makes-it-different) · [Where it stands](#where-it-stands-13-dec-2026)
 - [What it is and how it works](#what-it-is-and-how-it-works)
 - [Start here (Windows)](#start-here-windows-10-minutes) · [.exe installer](#exe-installer-recommended)
 - [What you can do](#what-you-can-do)
