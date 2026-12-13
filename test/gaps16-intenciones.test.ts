@@ -81,7 +81,9 @@ describe('gaps-16: «🔕 No me lo recuerdes más»', () => {
   });
 
   it('el aviso del texto y de la voz lleva el botón (cli.ts)', () => {
-    const src = readFileSync(join(__dirname, '..', 'src', 'cli.ts'), 'utf8');
+    const src =
+      readFileSync(join(__dirname, '..', 'src', 'cli.ts'), 'utf8') +
+      readFileSync(join(__dirname, '..', 'src/daemon/comandos-varios.ts'), 'utf8');
     expect(src).toContain(
       "commandButton(it.OLVIDAR_LABEL, 'intenciones', String(i.id), 'olvidar')",
     );
@@ -120,7 +122,9 @@ describe('gaps-16: intenciones desde notas de voz', () => {
   });
 
   it('el camino de voz llama al ayudante con lo oído, solo en el privado del dueño', () => {
-    const src = readFileSync(join(__dirname, '..', 'src', 'cli.ts'), 'utf8');
+    const src =
+      readFileSync(join(__dirname, '..', 'src', 'cli.ts'), 'utf8') +
+      readFileSync(join(__dirname, '..', 'src/daemon/comandos-varios.ts'), 'utf8');
     // Fase 3 del troceo: la llamada desde la voz vive en el turno.
     const turn = readFileSync(join(__dirname, '..', 'src', 'daemon', 'run-turn.ts'), 'utf8');
     const voz = turn.indexOf('atenderIntencionesDe(inbound, heard.text, tell)');
