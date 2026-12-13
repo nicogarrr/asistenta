@@ -26,6 +26,11 @@ import { statSync } from 'node:fs';
 import { join } from 'node:path';
 import { respuestasAplicables, resumenPersonal } from './entrevista.js';
 import {
+  type PoliticaProactividad,
+  politicaDesdeRespuestas,
+  resumenPolitica,
+} from './proactividad.js';
+import {
   AlmacenPersonal,
   type CategoriaConsentimiento,
   type EstadoPersonal,
@@ -134,10 +139,18 @@ export function notaPersonalDesdeEstado(estado: EstadoPersonal, mensaje?: string
       : '';
   }
   if (!resumen) return '';
+  // La línea de política aplicada solo viaja cuando la nota ya habla de
+  // proactividad/rutinas (o en la nota completa de las evals): en un
+  // turno de otro tema sería tokens volátiles sin efecto.
+  const politica =
+    mensaje === undefined || resumen.includes('[proactividad]') || resumen.includes('[rutinas]')
+      ? resumenPolitica(politicaDesdeEstado(estado))
+      : '';
   return [
     '<perfil-personal>',
     resumen,
-    'Aplícalo en esta respuesta (idioma, estilo, rutinas, intereses y cuánta proactividad quiere). Si la persona pide otra cosa ahora, manda lo de ahora.',
+    ...(politica ? [politica] : []),
+    'Aplícalo ahora; si pide otra cosa, manda lo de ahora.',
     '</perfil-personal>',
   ].join('\n');
 }
@@ -152,14 +165,15 @@ interface CacheEstado {
 let cache: CacheEstado | null = null;
 
 /**
- * Nota personal para este turno leyendo `<stateDir>/personal.json`.
- * Caché del estado por mtime+tamaño: sin cambios en disco no se relee
- * ni se reparsea en cada turno (la selección por mensaje se calcula
- * sobre el estado cacheado, es barata); en cuanto el fichero cambia
- * (responder, consentir, revocar, borrar) se recarga. Nunca lanza: un
- * estado ilegible degrada a sin nota, no tumba el turno.
+ * Política de proactividad que el árbitro hace cumplir, desde las
+ * respuestas aplicables (consentidas) de la entrevista. Sin
+ * consentimiento no hay política: lo no consentido no gobierna nada.
  */
-export function notaPersonalTurno(stateDir: string, mensaje?: string): string {
+export function politicaDesdeEstado(estado: EstadoPersonal): PoliticaProactividad {
+  return politicaDesdeRespuestas(respuestasAplicables(estado));
+}
+
+function estadoCacheado(stateDir: string): EstadoPersonal | null {
   const ruta = join(stateDir, PERSONAL_FILE);
   let stat: { mtimeMs: number; size: number } | null = null;
   try {
@@ -167,7 +181,7 @@ export function notaPersonalTurno(stateDir: string, mensaje?: string): string {
     stat = { mtimeMs: s.mtimeMs, size: s.size };
   } catch {
     cache = null;
-    return '';
+    return null;
   }
   if (!cache || cache.ruta !== ruta || cache.mtimeMs !== stat.mtimeMs || cache.size !== stat.size) {
     let estado: EstadoPersonal | null = null;
@@ -178,5 +192,29 @@ export function notaPersonalTurno(stateDir: string, mensaje?: string): string {
     }
     cache = { ruta, mtimeMs: stat.mtimeMs, size: stat.size, estado };
   }
-  return cache.estado ? notaPersonalDesdeEstado(cache.estado, mensaje) : '';
+  return cache.estado;
+}
+
+/**
+ * Nota personal para este turno leyendo `<stateDir>/personal.json`.
+ * Caché del estado por mtime+tamaño: sin cambios en disco no se relee
+ * ni se reparsea en cada turno (la selección por mensaje se calcula
+ * sobre el estado cacheado, es barata); en cuanto el fichero cambia
+ * (responder, consentir, revocar, borrar) se recarga. Nunca lanza: un
+ * estado ilegible degrada a sin nota, no tumba el turno.
+ */
+export function notaPersonalTurno(stateDir: string, mensaje?: string): string {
+  const estado = estadoCacheado(stateDir);
+  return estado ? notaPersonalDesdeEstado(estado, mensaje) : '';
+}
+
+/**
+ * Política de proactividad vigente para el árbitro de avisos, con la
+ * misma caché por mtime que la nota: revocar una categoría borra sus
+ * respuestas y la política deja de aplicar en el siguiente intento.
+ * Nunca lanza: estado ilegible = política vacía (manda /avisos).
+ */
+export function politicaProactividadTurno(stateDir: string): PoliticaProactividad {
+  const estado = estadoCacheado(stateDir);
+  return estado ? politicaDesdeEstado(estado) : politicaDesdeRespuestas([]);
 }

@@ -90,9 +90,18 @@ viaja como instrucción. Sin mensaje (evals) la nota sigue completa.
   pendiente (una línea, ≤300 caracteres, caduca a los 10 minutos):
   una respuesta más larga sigue su camino normal al modelo y no se
   guarda en la entrevista.
-- Las respuestas de proactividad y horarios orientan al modelo en el
-  turno; el árbitro de avisos sigue gobernado por la rutina declarada
-  (`/briefings rutina`), no parsea el texto libre de la entrevista.
+- Las respuestas de proactividad y horarios ya gobiernan el árbitro de
+  avisos, no solo orientan al modelo: `src/personal/proactividad.ts`
+  parsea solo frases claras («mínima» → máx 3/día y ≥2 h entre avisos,
+  «solo lo urgente», «nada de resúmenes», «no molestar después de las
+  23» → silencio 23:00–08:00, «máximo N avisos al día») y el árbitro lo
+  hace cumplir en todos los carriles. Solo estrecha, nunca afloja
+  («mucha» no sube topes; para eso `/avisos`), lo alto/crítico sigue
+  pasando y lo ambiguo no inventa política. La nota del turno lleva la
+  línea auditable `proactividad aplicada: …` cuando habla de ese tema,
+  y las evals personales la miden (dimensión `proactividad-aplica`);
+  revocar la categoría borra las respuestas y la política desaparece
+  en el siguiente intento.
 - La eval mide la fontanería de la personalización (que el contexto
   contiene lo que debe), no la obediencia de un modelo vivo; para eso se
   inyecta otro `responder` en `correrEvalsPersonales`.
