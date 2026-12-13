@@ -31,6 +31,7 @@ recomendaciones del equipo y lo descartado.
 - [Pedido semanal de Mercadona](MERCADONA.md)
 - [`/consumo`: tokens y coste estimado](consumo.md)
 - [Copias de seguridad](copias-de-seguridad.md)
+- [Privacidad local, control de datos y accesibilidad](privacidad-y-accesibilidad.md)
 - [`/reintentar` y `/compactar`](reintentar-compactar.md)
 - [Filtro de relevancia de eventos (fase 1)](attention-events.md)
 - [Canal de entrada de alertas (CavaAI -> Asistenta)](alerts-inbox.md)
