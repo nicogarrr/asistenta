@@ -80,7 +80,7 @@ export function renderServiceWorkerPwa(): string {
   return `'use strict';
 
 // Cáscara de la PWA: panel, voz, manifest e iconos. La API nunca se cachea.
-const CACHE = 'asistenta-webui-v3';
+const CACHE = 'asistenta-webui-v4';
 const CORE = [
   '/',
   '/voz',
@@ -235,6 +235,24 @@ self.addEventListener('push', function (event) {
       badge: '/icon-192.png',
       data: { url: datos.url }
     })
+  );
+});
+
+// El navegador puede rotar la suscripción (endpoint nuevo) sin avisar a la
+// página: sin esto, el push moría en silencio hasta reactivarlo a mano. Aquí
+// se recrea con la misma clave VAPID; el panel la registra en el PC en su
+// siguiente apertura (el service worker no tiene el token del panel, que
+// vive en localStorage, y no debe tenerlo).
+self.addEventListener('pushsubscriptionchange', function (event) {
+  var clave =
+    event.oldSubscription && event.oldSubscription.options
+      ? event.oldSubscription.options.applicationServerKey
+      : null;
+  if (!clave) return;
+  event.waitUntil(
+    self.registration.pushManager
+      .subscribe({ userVisibleOnly: true, applicationServerKey: clave })
+      .catch(function () {})
   );
 });
 
