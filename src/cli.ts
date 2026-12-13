@@ -16,7 +16,6 @@ import { atenderConexiones, CB_HISTORIAL, crearBotonConexiones } from './conexio
 import { persistenciaEnFichero, persistenciaUsosEnFichero } from './conexiones/persistencia.js';
 import { manejarTokenPegado } from './conexiones/token-pegado.js';
 import { harnessToolOptions, resolveHarness } from './core/harness.js';
-import { resolveModelCaps } from './core/models.js';
 import { RouteStore } from './core/rutas.js';
 import { CREADOS_MAX_FIJADOS, CreadosStore } from './creados.js';
 import { learnNameAnswer, PreguntasPendientes, SI_RESPUESTA } from './daemon/pregunta-pendiente.js';
@@ -36,14 +35,8 @@ import {
   githubTriggerNote,
   startGithubAvisos,
 } from './github-avisos.js';
-import { metasComando } from './goals/metas.js';
 import { corregirRecuerdoPanel, olvidarRecuerdoPanel } from './memoria-panel.js';
-import {
-  formatModelos,
-  ModelChoiceStore,
-  modelSwitchWarnings,
-  parseModelo,
-} from './model-choice.js';
+import { ModelChoiceStore } from './model-choice.js';
 import { PaginasVivas, panelPagina, panelPaginas } from './paginas-vivas.js';
 import { crearRunPersonalChat, respuestaPersonalArgs } from './personal/chat.js';
 import {
@@ -66,7 +59,7 @@ import {
 } from './retry-turn.js';
 import { arrancaAvisosCompromisos, CompromisoStore } from './seguimiento/avisos.js';
 import { arrancaSenuelo, SENUELO_AVISO_FILE } from './senuelo-arranque.js';
-import { fileFallbackText, foldAccents, sliceSafe } from './text.js';
+import { foldAccents, sliceSafe } from './text.js';
 import { startWebhookServer, webhookConfig } from './webhook.js';
 import './envfile.js';
 import { execFile, spawn } from 'node:child_process';
@@ -90,14 +83,26 @@ import { loadCalendar } from './agenda/ics.js';
 import { fetchIcsText } from './agenda/ics-fetch.js';
 import { readLocalCalendar } from './agenda/sources.js';
 import { buildAgenda, calendarDaysFor } from './agenda/unified.js';
+import { AhorroEscaneo } from './ahorro/escaneo.js';
+import { imapMailSource } from './ahorro/fuente-correo.js';
 import { FollowupTracker, ownerDmFollowups, ownerDmKeyFor } from './alerts/followups.js';
+import { type AlertInbox, startAlertInbox } from './alerts/inbox.js';
+import { approvals } from './approvals/broker.js';
 import { ArbitroAvisos } from './arbitro-avisos.js';
+import { AltavozStore, altavozWords, createAltavozPlayer, stopReplyText } from './audio/altavoz.js';
 import {
   altavozConfirmText,
   altavozVoiceReplyEnabled,
   routeInboundToAltavoz,
   routeReplyToAltavoz,
 } from './audio/altavoz-inbound.js';
+import {
+  AUDIO_TELE_KV_KEY,
+  audioTeleOn,
+  tvCasterFromVault,
+  tvStopperFromVault,
+} from './audio/tv-cast.js';
+import { verifyCallAudit } from './audit/calls.js';
 import { ActionLog } from './audit/log.js';
 import { answerPendingNovedades } from './autoupdate-novedades.js';
 import {
@@ -107,27 +112,44 @@ import {
   telegramBotSend,
 } from './boot-notice.js';
 import { BoundedMap } from './bounded-map.js';
+import { composeDailyBriefing, stopBriefingVoice, weatherConfigFromEnv } from './briefing-daily.js';
+import { briefingDoctorLine } from './briefing-env.js';
 import { BrowserService, ownerBrowserProfileKey } from './browser/service.js';
+import { btwFromText } from './btw.js';
 import { emailAuditRecord } from './channels/email.js';
 import { setupEmailChannel } from './channels/email-setup.js';
 import {
   cleanForTelegram,
-  isReminderTitle,
   isStatusTitle,
   marksWithTitles,
   shorten,
   stripVoicePrefix,
 } from './channels/formatters.js';
 import { MessageJournal } from './channels/message-journal.js';
+import { permisosListaReply } from './channels/permisos-lista.js';
 import { ChannelRegistry } from './channels/registry.js';
 import { setupSignalChannel } from './channels/signal.js';
 import type { TelegramChannel } from './channels/telegram.js';
+import { helpReply, startText, startWelcomeDue } from './channels/telegram-help.js';
 import { quickReplyButtons } from './channels/telegram-respuestas.js';
+import {
+  cacheFullReply,
+  commandButton,
+  isMoreRequest,
+  moreButton,
+  takeFullReply,
+} from './channels/telegram-shared.js';
 import type { ChannelAudio, Inbound, Outbound } from './channels/types.js';
 import { chatIdOf, chatKey, parseChatKey } from './channels/types.js';
 import { setupWhatsAppChannel } from './channels/whatsapp.js';
 import { ChatTitulos } from './chat-titulos.js';
 import { aplicarClaveGo } from './clave-panel.js';
+import {
+  CommandRoutineStore,
+  commandRoutinesEnabled,
+  fireCommandRoutine,
+} from './command-routine.js';
+import { CompraStore, compraIntent, compraPress, runCompraIntent } from './compra.js';
 import { type Config, loadConfig, resetConfigForTests } from './config.js';
 import { type ControlStartup, controlledDaemon } from './controlled-daemon.js';
 import type { AgentRunResult } from './core/agent.js';
@@ -137,17 +159,41 @@ import {
   attentionRoute,
   createAttentionJudge,
 } from './core/attention-model.js';
+import {
+  type BudgetBrakeRun,
+  BudgetBrakeStore,
+  budgetBrakeDecision,
+  budgetStatusLine,
+  cheapModelFor,
+  parseBudgetOwnerIntent,
+} from './core/budget-brake.js';
 import { MODEL_ERROR_ACTION_LABEL, type ModelErrorAction } from './core/friendly-error.js';
+import { fetchGoQuota } from './core/go-quota.js';
 import { countUnverifiedInSummaries, dedupeNewFacts, splitCaducidad } from './core/history.js';
 import {
   checkProviderKey,
   createProviderHandle,
-  fallbackChainIds,
   goHeaders,
   isOpenCodeEndpoint,
 } from './core/provider.js';
 import { baseTools } from './core/tool-registry.js';
+import { recentTurns, usageReport, usageToday } from './core/usage.js';
+import {
+  formatGoQuota,
+  formatTurnList,
+  formatUsageReport,
+  parseUsageDays,
+} from './core/usage-format.js';
 import { AUTO_RETRY_DELAYS_MS, AutoRetries } from './daemon/auto-retry.js';
+import {
+  BUSY_STOP_GONE,
+  BUSY_STOP_LABEL,
+  BUSY_STOPPED,
+  busyNoteFor,
+  busyStopToken,
+  busyThreadForToken,
+  isBusyStopToken,
+} from './daemon/busy-note.js';
 import { capturaDeLaPagina, sigueLaTareaEnCurso } from './daemon/captura-tarea.js';
 import { CloseLoop, closedLine } from './daemon/close-loop.js';
 import { buildCommandTable, dispatchCommand } from './daemon/commands.js';
@@ -204,23 +250,50 @@ import { voiceSideInbound, voiceUtteranceTurn } from './daemon/voice-turn.js';
 import { applyConfiguredTimeZone, localDay, localTimeZone, wallHourMinute } from './datecontext.js';
 import { Store } from './db.js';
 import { formatWakes, recordWake, wakesReport } from './despertares.js';
+import { envHashDoctorLine } from './doctor-env-hash.js';
+import { envUnknownKeysDoctorLine } from './doctor-env-keys.js';
+import { envLinesDoctorLine } from './doctor-env-lines.js';
+import { installDoctorLines } from './doctor-install.js';
+import { doctorLinesEs } from './doctor-labels.js';
+import { doctorFetch, telegramDoctorLines } from './doctor-telegram.js';
 import { announceDropped, DROPPED_NOTICE_EVERY_MS } from './dropped-notice.js';
+import { envNumbersDoctorLine, envSwitchesDoctorLine, envSwitchOn } from './env-flags.js';
 import { ASK_QUEUED, ASK_QUEUED_BUSY, handleFeatureAsk } from './evolve/ask.js';
 import { addHypothesis, runEvolution } from './evolve/run.js';
 import { BaseExpertos } from './expertos/base.js';
 import { panelApuntes } from './expertos/panel.js';
 import { textoComandoExperto } from './expertos/turno.js';
 import { createFactorySync } from './factory/loader.js';
+import {
+  FUNCIONES_CALLBACK_PREFIX,
+  findArea,
+  funcionesButtons,
+  funcionesButtonText,
+  funcionesText,
+  TOOL_ABILITIES,
+} from './funciones.js';
+import { recordIncomingAlert } from './gerarai/ingest.js';
 import { PlaybookStore } from './gestor/playbooks.js';
 import { effectOverrideReason, GestorStore } from './gestor/store.js';
 import { GoalNotifier, goalNotifyTarget, NOTIFY_FLUSH_INTERVAL_MS } from './goals/notify.js';
 import { GoalRunner } from './goals/runner.js';
 import { GoalStore, splitGoalScope } from './goals/store.js';
 import { googleCalendarReader } from './google/calendar.js';
-import { borrarEvento, crearEvento, eventoDeInvitacion, moverEvento } from './google/workspace.js';
-import { icsDeEvento, icsNombre } from './ics.js';
+import { eventoDeInvitacion } from './google/workspace.js';
+import { guardarDatosIphone, leerDatos, paraVoz } from './iphone/atajos.js';
+import { OrdenesStore, registrarResultado } from './iphone/ordenes.js';
+import { WdaClient, wdaUrl } from './iphone/wda.js';
 import { LEARN_END_RESPUESTA, LearnRecorder } from './learn.js';
 import { assertNotRunning, installLifecycle } from './lifecycle.js';
+import {
+  atajoLugar,
+  crearLlegada,
+  guardarSitio,
+  type LlegadaDeps,
+  LlegadaStore,
+  llegadaFiredText,
+  llegadaIntent,
+} from './llegada.js';
 import { endpointKind, llmHealthCommand, providerKeyFor, providerKeySource } from './llm-health.js';
 import { log, logFile } from './log.js';
 import { configurarAdjuntos, raicesPorDefecto } from './mail/adjuntos.js';
@@ -234,17 +307,22 @@ import { mailAttentionText } from './mail/triage.js';
 import { createMailTriggerFeed, kvSeenIds } from './mail/trigger.js';
 import type { MailMessage } from './mail/types.js';
 import { necesitaIdle, trasAvisos, vigilarLigero } from './mail/vigilar-ligero.js';
+import { parseMcpServers } from './mcp/client.js';
+import { withEmpleo } from './mcp/empleo.js';
+import { mcpHttpDoctorLines, mcpHttpEnabled, parseMcpHttpServers } from './mcp/http-client.js';
+import { withRea } from './mcp/rea.js';
+import {
+  closeAllMcpClients,
+  createMcpTools,
+  mcpCommandText,
+  mcpResourcesDoctorLines,
+} from './mcp/tools.js';
 import { findCurlImpersonate } from './media/download.js';
 import { AudioRecall } from './media/recall.js';
-import {
-  asegurarCarpetaMemoria,
-  diaLocal,
-  escribirIndiceMemoria,
-  resumenCarpetaMemoria,
-  textoCarpetaMemoria,
-} from './memory/carpeta.js';
+import { asegurarCarpetaMemoria, diaLocal, escribirIndiceMemoria } from './memory/carpeta.js';
 import { DecisionLedger } from './memory/decisions.js';
 import { DocMemory } from './memory/docs.js';
+import { EntityGraphStore } from './memory/entity-graph.js';
 import { ocrImageBytes } from './memory/images.js';
 import {
   IMPORT_FILE_MAX_BYTES,
@@ -282,9 +360,9 @@ import {
 } from './memory/owner-facts.js';
 import { answerOwnerQuestion } from './memory/owner-questions.js';
 import { ownerQuietHours } from './memory/owner-quiet.js';
+import { ESPEJO_PERFIL, OwnerProfile } from './memory/profile.js';
 import { RecallTelemetry } from './memory/recall-telemetry.js';
 import { aboutTopicAnywhere } from './memory/recuerdas.js';
-import { contradictionsReply } from './memory/review.js';
 import { semanticFromEnv } from './memory/semantic.js';
 import { SessionStore } from './memory/sessions.js';
 import { ENTRY_SEPARATOR, MemorySnapshot } from './memory/snapshot.js';
@@ -311,198 +389,18 @@ import {
   textoAjustes,
 } from './mercadona/pedido.js';
 import { aplicarModeloPanel, MODELOS_PANEL } from './modelos-panel.js';
-import {
-  noticiasOrden,
-  type Resumidor,
-  TemasStore,
-  tarjetasDeTemas,
-  temasDelPerfil,
-} from './noticias-temas.js';
+import { currentLimits, getPace } from './notice-pace.js';
+import { type Resumidor, TemasStore, tarjetasDeTemas, temasDelPerfil } from './noticias-temas.js';
 import { OcrFolderWatcher, watchModeFromEnv } from './ocrdoc/watcher.js';
 import { windowsDeps } from './ocrdoc/windows.js';
 import { describeBusy, openBusyItems, releaseBusyOpenedBefore, trackBusyIn } from './ocupada.js';
 import { inQuietHours, type QuietHours } from './ojo.js';
 import { createDownloadsController, getDownloadsEnabled } from './ojo-downloads.js';
 import { AttentionQueue } from './ojo-events.js';
-import { MEMORIA_FORGET_ASK, memoriaForgetAnswer } from './ojo-respuestas.js';
 import { type ScanOutcome, scanScreenOnce } from './ojo-screen.js';
 import { openGymCliError, openGymPaired } from './opengym/cli-text.js';
 import { OpenGymError } from './opengym/client.js';
 import { makeOpenGymClient, NOT_CONFIGURED, pairOpenGym } from './opengym/setup.js';
-import { ensureDirs, paths, REPO_DIR } from './paths.js';
-import { launchPausaHelper, pausaPcButtons } from './pausa-cli.js';
-import {
-  type Comprobacion,
-  clearPausa,
-  createPausaConfirm,
-  informarLevantado,
-  LAUNCH_FAILED as PAUSA_LAUNCH_FAILED,
-  writePausa,
-} from './pausa-pc.js';
-import { Gate, runPermisosCommand } from './permissions.js';
-import { politicaProactividadTurno } from './personal/contexto.js';
-import { AskFirstStore, askFirstFromText, runAskFirstCommand } from './preguntar-antes.js';
-import { migrateLocalPresetPin } from './preset-migration.js';
-import { routineHistoryAt } from './routine-history.js';
-import { type ScriptEvent, scriptsCommand, UserScripts } from './scripts-eventos.js';
-import { drainThreadTails } from './shutdown-drain.js';
-import { skillsCatalogReply } from './skills/catalog.js';
-
-import { type SkillIndexEntry, skillPickAnswer } from './skills/search.js';
-import { openSqlite } from './sqlite.js';
-import {
-  checkTelegramToken,
-  SERVE_TELEGRAM_RETRY_DELAYS_MS,
-  startupFailureMessage,
-  withInboundFailureReply,
-} from './startup.js';
-import { WebDemoRecorder, webDemoFollowUp } from './teach-demo-web.js';
-import { formatTriggerList, parseEventoMatch, TriggerEngine } from './triggers.js';
-import {
-  CONVERSACION_OFF_HINT,
-  conversacionOffAnswer,
-  corteAnswer,
-  corteAsk,
-  MIC_CLOSED_ASK,
-  MIC_OFF_TEXT,
-  WAKE_AGAIN_ASK,
-} from './wake-texts.js';
-
-/**
- * Never-writable paths, in every mode: the user's secrets, the OS, and the
- * parts of this repo that guard the agent itself (protectedRepoPaths locates
- * the repo from the module's own URL, so any cwd works). The self-improve
- * loop runs through these same gates: it can improve any code except the code
- * that keeps it honest. This guards path-carrying tools (write/edit); shell
- * commands that write files are a separate, unsolved surface - partial
- * protection, not a full cage.
- */
-
-import { confirmacionCalendario, preguntaFechaPasada } from './agenda/calendario-pasado.js';
-import { respuestaCalendarioPasado } from './agenda/calendario-respuesta.js';
-import { parseFechaCalendarioDicha, parseTramoCalendario } from './agenda/fecha-natural.js';
-import { appendEvent, localUidHash } from './agenda/write.js';
-import { AhorroEscaneo } from './ahorro/escaneo.js';
-import { imapMailSource } from './ahorro/fuente-correo.js';
-import { type AlertInbox, startAlertInbox } from './alerts/inbox.js';
-import { approvals } from './approvals/broker.js';
-import {
-  ALTAVOZ_USAGE,
-  AltavozStore,
-  altavozStatusText,
-  altavozWords,
-  createAltavozPlayer,
-  parseAltavozArgs,
-  stopReplyText,
-} from './audio/altavoz.js';
-import {
-  AUDIO_TELE_KV_KEY,
-  audioTeleOn,
-  tvCasterFromVault,
-  tvStopperFromVault,
-} from './audio/tv-cast.js';
-import { verifyCallAudit } from './audit/calls.js';
-import { composeDailyBriefing, stopBriefingVoice, weatherConfigFromEnv } from './briefing-daily.js';
-import { briefingDoctorLine } from './briefing-env.js';
-import { answerBtw, BTW_USAGE, btwFromText } from './btw.js';
-import { permisosListaReply } from './channels/permisos-lista.js';
-import { helpReply, startText, startWelcomeDue } from './channels/telegram-help.js';
-import {
-  cacheFullReply,
-  commandButton,
-  isMoreRequest,
-  moreButton,
-  takeFullReply,
-} from './channels/telegram-shared.js';
-import {
-  CommandRoutineStore,
-  commandRoutinesEnabled,
-  fireCommandRoutine,
-} from './command-routine.js';
-import {
-  CompraStore,
-  compraIntent,
-  compraPress,
-  itemsFromText,
-  recetaACompra,
-  runCompraIntent,
-} from './compra.js';
-import {
-  type BudgetBrakeRun,
-  BudgetBrakeStore,
-  budgetBrakeDecision,
-  budgetStatusLine,
-  cheapModelFor,
-  parseBudgetOwnerIntent,
-} from './core/budget-brake.js';
-import { fetchGoQuota } from './core/go-quota.js';
-import { recentTurns, usageReport, usageToday } from './core/usage.js';
-import {
-  formatGoQuota,
-  formatTurnList,
-  formatUsageReport,
-  parseUsageDays,
-} from './core/usage-format.js';
-import {
-  BUSY_STOP_GONE,
-  BUSY_STOP_LABEL,
-  BUSY_STOPPED,
-  busyNoteFor,
-  busyStopToken,
-  busyThreadForToken,
-  isBusyStopToken,
-} from './daemon/busy-note.js';
-
-import { envHashDoctorLine } from './doctor-env-hash.js';
-import { envUnknownKeysDoctorLine } from './doctor-env-keys.js';
-import { envLinesDoctorLine } from './doctor-env-lines.js';
-import { installDoctorLines } from './doctor-install.js';
-import { doctorLinesEs } from './doctor-labels.js';
-import { doctorFetch, telegramDoctorLines } from './doctor-telegram.js';
-import { envNumbersDoctorLine, envSwitchesDoctorLine, envSwitchOn } from './env-flags.js';
-import {
-  FUNCIONES_CALLBACK_PREFIX,
-  findArea,
-  funcionesButtons,
-  funcionesButtonText,
-  funcionesText,
-  TOOL_ABILITIES,
-} from './funciones.js';
-import { recordIncomingAlert } from './gerarai/ingest.js';
-import { guardarDatosIphone, leerDatos, paraVoz } from './iphone/atajos.js';
-import { OrdenesStore, recetasOrdenes, registrarResultado } from './iphone/ordenes.js';
-import { diagnosticoWda, WdaClient, wdaUrl } from './iphone/wda.js';
-import {
-  atajoLugar,
-  crearLlegada,
-  guardarSitio,
-  type LlegadaDeps,
-  LlegadaStore,
-  llegadaFiredText,
-  llegadaIntent,
-} from './llegada.js';
-import { parseMcpServers } from './mcp/client.js';
-import { withEmpleo } from './mcp/empleo.js';
-import { mcpHttpDoctorLines, mcpHttpEnabled, parseMcpHttpServers } from './mcp/http-client.js';
-import { withRea } from './mcp/rea.js';
-import {
-  closeAllMcpClients,
-  createMcpTools,
-  mcpCommandText,
-  mcpResourcesDoctorLines,
-} from './mcp/tools.js';
-
-import { EntityGraphStore } from './memory/entity-graph.js';
-import {
-  aprenderHecho,
-  ConsentimientosPerfil,
-  comandoPerfilVivo,
-  RegistroAplicaciones,
-  textoListarPerfil,
-} from './memory/perfil-vivo.js';
-import { ESPEJO_PERFIL, OwnerProfile } from './memory/profile.js';
-import { esTemaConocido, textoMemoriaPorTemas, textoTemaMemoria } from './memory/temas-comando.js';
-import { currentLimits, getPace } from './notice-pace.js';
 import { makeStrangerHint } from './owner-id-hint.js';
 import { unknownCommandText } from './palabras-vigilancia.js';
 import {
@@ -513,11 +411,26 @@ import {
   panelStartPlan,
 } from './panel-doctor.js';
 import { ensurePanelToken } from './panel-token.js';
+import { ensureDirs, paths, REPO_DIR } from './paths.js';
+import { launchPausaHelper, pausaPcButtons } from './pausa-cli.js';
+import {
+  type Comprobacion,
+  clearPausa,
+  createPausaConfirm,
+  informarLevantado,
+  LAUNCH_FAILED as PAUSA_LAUNCH_FAILED,
+  writePausa,
+} from './pausa-pc.js';
 import { pdfToTextIntent } from './pdfmd/chat-intent.js';
+import { Gate, runPermisosCommand } from './permissions.js';
+import { politicaProactividadTurno } from './personal/contexto.js';
 import { DESKTOP_OFF_MESSAGE, desktopEnabled } from './platform.js';
 import { tvToolDeps } from './plugins/tv.js';
+import { AskFirstStore, askFirstFromText, runAskFirstCommand } from './preguntar-antes.js';
+import { migrateLocalPresetPin } from './preset-migration.js';
 import { ProactividadStore } from './proactividad.js';
 import { RoutineDeliveryStore } from './routine-delivery.js';
+import { routineHistoryAt } from './routine-history.js';
 import { canonicalMacroName, detectMacroParams, isMacroName, RoutineRunner } from './routines.js';
 import {
   applySavedComputerOff,
@@ -537,36 +450,37 @@ import {
 import { ocrAvailable, ocrImage } from './screen/ocr.js';
 import { ffmpegAvailable, recordScreen } from './screen/recorder.js';
 import { hasInteractiveDesktop, WindowsScreen } from './screen/windows.js';
+import { type ScriptEvent, scriptsCommand, UserScripts } from './scripts-eventos.js';
 import { esHiloDelDueno, seguimientoNoteSeguro } from './seguimiento/nota.js';
 import { formatServicesList, ServiceStore } from './services/store.js';
+import { drainThreadTails } from './shutdown-drain.js';
+
 import { guardarSitioIntent } from './sitios.js';
 import { seedBuiltinSkills } from './skills/builtin.js';
 import { seedGeneralSkills } from './skills/general.js';
-
-import { fetchSkillMarkdown, importedSkillDraft, installSkill } from './skills/import.js';
 import { RepeatTracker } from './skills/repeats.js';
 import { SkillStore } from './skills/store.js';
 import { repitchText, wantsRepitch } from './skills/wait-what.js';
+import { openSqlite } from './sqlite.js';
+import {
+  checkTelegramToken,
+  SERVE_TELEGRAM_RETRY_DELAYS_MS,
+  startupFailureMessage,
+  withInboundFailureReply,
+} from './startup.js';
 import { conversationStatus, formatStatus, gruposEstado, summarizeLog } from './status.js';
 import { steerChat } from './steer.js';
 import { TaskBoard } from './tasks/board.js';
+import { WebDemoRecorder, webDemoFollowUp } from './teach-demo-web.js';
 import { startTelegramEstado } from './telegram-estado.js';
 import { backToMainAnswer, topicReadyText } from './temas.js';
 import { timeZoneDoctorLine, withTimeZoneProblem } from './timezone-doctor.js';
 import { textoTemas } from './tools/expertos.js';
-import { fetchPage } from './tools/fetch.js';
 import { refrescarPaginaGastos } from './tools/gastos.js';
 import { createGoalTool } from './tools/goal.js';
-
 import {
   FiredReminders,
-  formatReminderRows,
-  liveNextOf,
-  pickReminder,
   readDroppedReminders,
-  reminderButtonCommand,
-  reminderRows,
-  reminderText,
   snoozeReminder,
   snoozeWhen,
 } from './tools/reminder.js';
@@ -580,6 +494,7 @@ import { TraficoVistosStore } from './tools/trafico.js';
 import { createTvTool, explainTvError, tvLastOrderAt } from './tools/tv.js';
 import { geocodePlace } from './tools/weather.js';
 import { listWindows } from './tools/windows.js';
+import { formatTriggerList, parseEventoMatch, TriggerEngine } from './triggers.js';
 import { startTvButtonListener, type TvButtonListener } from './tv/button-listener.js';
 import { tvFastPathIntent } from './tv/fast-path.js';
 import { tvRequest } from './tv/lgtv.js';
@@ -652,6 +567,26 @@ import {
   WakeWordListener,
   wakeVadEnabled,
 } from './voice/wake.js';
+import {
+  CONVERSACION_OFF_HINT,
+  conversacionOffAnswer,
+  corteAnswer,
+  corteAsk,
+  MIC_CLOSED_ASK,
+  MIC_OFF_TEXT,
+  WAKE_AGAIN_ASK,
+} from './wake-texts.js';
+
+/**
+ * Never-writable paths, in every mode: the user's secrets, the OS, and the
+ * parts of this repo that guard the agent itself (protectedRepoPaths locates
+ * the repo from the module's own URL, so any cwd works). The self-improve
+ * loop runs through these same gates: it can improve any code except the code
+ * that keeps it honest. This guards path-carrying tools (write/edit); shell
+ * commands that write files are a separate, unsolved surface - partial
+ * protection, not a full cage.
+ */
+
 import { PageWatchStore } from './watch/pages.js';
 import { panelActividadAsync } from './webui/actividad.js';
 import { textoPlano } from './webui/atajo.js';
@@ -749,8 +684,6 @@ const WAKE_TAIL_MS = 2_000;
 import { booksSetupCommand } from './books/setup-cli.js';
 import {
   cliFatalMessage,
-  memoryExportCaption,
-  profileMigratedText,
   unknownCommandMessage,
   vaultEmptyValueText,
   vaultListText,
@@ -808,7 +741,9 @@ export { type TvButtonAction, tvButtonAction } from './daemon/tv-button.js';
 import { createBandejaDaemon } from './daemon/bandeja-daemon.js';
 
 import { createComandosCorreoOjo } from './daemon/comandos-correo-ojo.js';
+import { createComandosPersonales } from './daemon/comandos-personales.js';
 import { createComandosRutinas } from './daemon/comandos-rutinas.js';
+import { createComandosVarios } from './daemon/comandos-varios.js';
 import { createComandosVigila } from './daemon/comandos-vigila.js';
 import { capturePageIfOpen, looksLikeFollowUp, parseCommand } from './daemon/command-parse.js';
 import { defaultDelegateParentTools, delegatePool, delegateTool } from './daemon/delegate-tool.js';
@@ -819,7 +754,6 @@ import { createSubsistemasFondo } from './daemon/subsistemas-fondo.js';
 import { createThreadTools, type Thread } from './daemon/thread-tools.js';
 import { runMemoryCommand, safeRemember, VIGILANTE_AGENDA_DAYS } from './daemon/turn-helpers.js';
 import { reminderButtons } from './daemon/watch-buttons.js';
-import { skillsSearchReply } from './daemon/watch-replies.js';
 
 export {
   type AlbumAudioHeard,
@@ -5618,749 +5552,51 @@ async function serveCommand(control?: ControlStartup): Promise<number> {
     await next;
   };
 
-  // /modelo: avisa si el modelo nuevo tiene mucha menos ventana o no ve imágenes.
-  // PA_CONTEXT_WINDOW describe solo PA_MODEL; los demás usan su ficha del catálogo.
-  const modeloWarningText = (prevId: string, nextId: string): string => {
-    const caps = (id: string) =>
-      resolveModelCaps({ ...config, model: id }, { envOverrides: id === config.model });
-    const warnings = modelSwitchWarnings(caps(prevId), caps(nextId));
-    return warnings.length ? `\n${warnings.join('\n')}` : '';
-  };
-
-  // F7: /modelo ve o elige el modelo de esta conversación (solo el dueño, en privado).
-  const cmdModelo = async (inbound: Inbound, args: string): Promise<void> => {
-    if (!isOwnerDm(inbound, vigilanteOwnerId)) {
-      await say(inbound, 'El modelo solo se cambia desde tu chat privado conmigo.', {
-        quote: true,
-      });
-      return;
-    }
-    const thread = await resolveThread(inbound);
-    const action = parseModelo(args, thread.agent.availableModels);
-    if (action.kind === 'show') {
-      const available = thread.agent.availableModels;
-      // «el 2», «normal» o el nombre: la respuesta suelta elige el modelo.
-      if (available.length > 1) {
-        preguntas.ask(chatKey(inbound), 'modelo', {
-          answer: (t) => {
-            const said = t
-              .trim()
-              .replace(/^(?:el|la)\s+/i, '')
-              .replace(/[.!«»"]/g, '');
-            return parseModelo(said, available).kind === 'set' && said ? said : null;
-          },
-        });
-      }
-      await say(inbound, formatModelos(thread.agent.availableModels, thread.agent.modelId), {
-        quote: true,
-      });
-      return;
-    }
-    if (action.kind === 'error') {
-      await say(inbound, action.text, { quote: true });
-      return;
-    }
-    // En cola: no cambia el modelo a mitad de un turno de esta conversación.
-    const next = queueThreadTurn(thread, async () => {
-      const prevModel = thread.agent.modelId;
-      const r = thread.agent.chooseModel(action.id);
-      if (r.ok)
-        modelChoices.set(
-          thread.key,
-          r.model === thread.agent.availableModels[0] ? undefined : r.model,
-        );
-      await say(
-        inbound,
-        r.ok
-          ? `Listo: esta conversación usa ${r.model}${r.model === thread.agent.availableModels[0] ? ' (el principal)' : ''}.${modeloWarningText(prevModel, r.model)}`
-          : `No cambio el modelo: ${r.reason}.`,
-        { quote: true },
-      );
-    });
-    await next;
-  };
-
-  /** /altavoz [pc|tele|off]: notas de voz que suenan solas al llegar (solo el dueño, en privado). */
-  /** /google [conectar]: qué permisos hay y, con conectar, el permiso en el navegador del PC. */
-  const cmdGoogle = async (inbound: Inbound, args: string): Promise<void> => {
-    if (!isOwnerDm(inbound, vigilanteOwnerId)) {
-      await say(inbound, 'Este comando solo funciona en el chat privado del dueño.', {
-        quote: true,
-      });
-      return;
-    }
-    const { googleChatCommand } = await import('./tools/google.js');
-    const { openInBrowser } = await import('./panel-abrir.js');
-    const r = await googleChatCommand(args, {
-      vault: { get: vaultGet, set: vaultSet, delete: vaultDelete },
-      openBrowser: (url) => openInBrowser(url),
-      notify: (text) => void say(inbound, text, { quote: false }),
-    });
-    await say(inbound, r.text, { quote: true, buttons: r.buttons });
-  };
-  /** La última lista de /biblioteca de cada chat: «/biblioteca 2» cuenta en ella (bugs-37). */
-  const bibliotecaUltimaVista = new Map<string, import('./biblioteca.js').BibliotecaUltimaVista>();
-  /** /biblioteca: lo que te he hecho (src/biblioteca.ts), con «📤 N» para que te lo mande. */
-  /** «/biblioteca enlaces» y su «📌 N» / «Soltar N» (enlaces-enviados.ts). */
-  const cmdBibliotecaEnlaces = async (
-    inbound: Inbound,
-    orden:
-      | { kind: 'enlaces'; busca?: string }
-      | { kind: 'enlace-pin'; fijar: boolean; n: number; clave?: string },
-  ): Promise<void> => {
-    const { commandButton } = await import('./channels/telegram-shared.js');
-    const en = await import('./enlaces-enviados.js');
-    const key = (await resolveThread(inbound)).key;
-    const turnos = sessions.recentAssistantTurns(key, 300);
-    const recientes = en.enlacesDe(turnos);
-    // 📌 enlaces fijados de este chat (Grok Bot «Pin»): salen arriba aunque pasen los 10 últimos.
-    const fijos = new en.EnlacesFijados(join(paths.state, 'enlaces-fijados.json'));
-    const chat = chatKey(inbound);
-    if (orden.kind === 'enlace-pin') {
-      const todos = en.enlacesConFijados(recientes, fijos.lista(chat));
-      const e = orden.clave
-        ? (todos.find((x) => en.claveEnlace(x.url) === orden.clave) ?? null)
-        : (todos[orden.n - 1] ?? null);
-      const r = !e
-        ? false
-        : orden.fijar
-          ? fijos.fijar(chat, e)
-          : fijos.soltar(chat, en.claveEnlace(e.url)) !== null;
-      await say(inbound, en.textoFijarEnlace(orden.fijar, e, r), { quote: true });
-      return;
-    }
-    // «/biblioteca enlaces idealista»: busca más atrás que los 10 últimos (y en los fijados).
-    const busca = orden.kind === 'enlaces' ? orden.busca : undefined;
-    const v = busca
-      ? en.enlacesVista(
-          en
-            .buscarEnlaces(en.enlacesDe(turnos, en.ENLACES_BUSCA_MAX), busca)
-            .slice(0, en.ENLACES_MAX),
-          Date.now(),
-          localTimeZone(),
-          en.buscarEnlaces(fijos.lista(chat), busca),
-          busca,
-        )
-      : en.enlacesVista(recientes, Date.now(), localTimeZone(), fijos.lista(chat));
-    // Por fila: «🔗 N» (abre, si es https) y su «📌 N» / «Soltar N».
-    const abrir = new Map(v.buttons.map((b) => [b.label.replace(/^🔗 /, ''), b]));
-    const buttons = v.pins
-      .flatMap((p, i) => [
-        abrir.get(String(i + 1)),
-        commandButton(p.label, 'biblioteca', p.clave, p.sub),
-      ])
-      .filter((b): b is { label: string; action: string } => b !== undefined);
-    await say(inbound, v.text, {
-      quote: true,
-      ...(buttons.length ? { buttons, buttonsPerRow: 4 } : {}),
-    });
-  };
-  const cmdBiblioteca = async (inbound: Inbound, args: string): Promise<void> => {
-    if (!isOwnerDm(inbound, vigilanteOwnerId)) {
-      await say(inbound, 'Este comando solo funciona en el chat privado del dueño.', {
-        quote: true,
-      });
-      return;
-    }
-    const bib = await import('./biblioteca.js');
-    const { commandButton } = await import('./channels/telegram-shared.js');
-    const lista = creados.lista();
-    const fijados = creados.fijados();
-    // «/biblioteca 2» tras «/biblioteca factura»: el 2 de la lista que tiene delante (bugs-37).
-    const orden = bib.bibliotecaConBusqueda(
-      lista,
-      bib.conVistaAnterior(
-        bib.bibliotecaOrden(args),
-        bibliotecaUltimaVista.get(inbound.chatId),
-        Date.now(),
-      ),
-      fijados,
-    );
-    if (orden.kind === 'ayuda') {
-      await say(inbound, bib.BIBLIOTECA_AYUDA, { quote: true });
-      return;
-    }
-    // 📌 «/biblioteca fijar N»: no se poda (Grok Bot «Pin»); «soltar N» lo devuelve a la poda.
-    if (orden.kind === 'fijar' || orden.kind === 'soltar') {
-      const c = bib.bibliotecaElegir(lista, orden, fijados);
-      const r = !c ? 'no' : orden.kind === 'fijar' ? creados.fijar(c.id) : creados.soltar(c.id);
-      await say(inbound, bib.textoFijar(orden.kind, c, r, CREADOS_MAX_FIJADOS), { quote: true });
-      return;
-    }
-    // «/biblioteca enlaces»: los enlaces que te he mandado en este chat (Grok Bot, Library → Links).
-    if (orden.kind === 'enlaces' || orden.kind === 'enlace-pin') {
-      await cmdBibliotecaEnlaces(inbound, orden);
-      return;
-    }
-    if (orden.kind === 'lista') {
-      const v = bib.bibliotecaVista(lista, orden.filtro, Date.now(), fijados, orden.busca);
-      const queda = bib.vistaQueQueda(orden.filtro, orden.busca, v.sends.length, Date.now());
-      if (queda) bibliotecaUltimaVista.set(inbound.chatId, queda);
-      else bibliotecaUltimaVista.delete(inbound.chatId);
-      // Por fila: «📤 N» y su «📌 Fijar N»/«Soltar N» (dos por fila, la misma clave).
-      const pinDe = new Map(v.pins.map((p) => [p.clave, p]));
-      const buttons = v.sends
-        .flatMap((s) => {
-          const pin = pinDe.get(s.clave);
-          return [
-            commandButton(s.label, 'biblioteca', s.clave, 'enviar'),
-            pin ? commandButton(pin.label, 'biblioteca', pin.clave, pin.sub) : undefined,
-          ];
-        })
-        .filter((b): b is { label: string; action: string } => b !== undefined);
-      await say(inbound, v.text, { quote: true, ...(buttons.length ? { buttons } : {}) });
-      return;
-    }
-    const elegido = bib.bibliotecaElegir(lista, orden, fijados);
-    const file = elegido ? creados.leer(elegido.id) : null;
-    if (!elegido || !file) {
-      await say(
-        inbound,
-        'Ese archivo ya no lo tengo (guardo los 40 últimos). /biblioteca para ver los que quedan.',
-        { quote: true },
-      );
-      return;
-    }
-    await telegram.sendDocumentBytes(
-      Number(inbound.chatId),
-      file.bytes,
-      file.nombre,
-      `📚 ${file.nombre}`,
-    );
-  };
-  /**
-   * Recordatorios por tema con lo que dijo el dueño (escrito o su nota de voz ya transcrita):
-   * true si el mensaje ERA uno nuevo (apuntado y contestado: no hace falta turno); si nombra
-   * un tema apuntado, el aviso sale con «🔕 No me lo recuerdes más» y sigue la respuesta normal.
-   * Lo reenviado no crea nada (no lo dijo él), solo avisa.
-   */
-  const atenderIntencionesDe = async (
-    inbound: Inbound,
-    text: string,
-    send: typeof say,
-  ): Promise<boolean> => {
-    const it = await import('./intenciones.js');
-    const intenciones = new it.IntencionesStore(join(paths.state, 'intenciones.json'));
-    const r = it.atenderIntenciones(intenciones, chatKey(inbound), text, Date.now(), {
-      crear: !inbound.forwardedFrom,
-    });
-    if (r.creada) {
-      await send(inbound, it.textoCreada(r.creada), { quote: true });
-      return true;
-    }
-    for (const i of r.avisos) {
-      const quedan = i.veces < it.INTENCION_MAX_VECES;
-      const b = quedan
-        ? commandButton(it.OLVIDAR_LABEL, 'intenciones', String(i.id), 'olvidar')
-        : undefined;
-      await send(inbound, it.textoAviso(i), { quote: true, ...(b ? { buttons: [b] } : {}) });
-    }
-    return false;
-  };
-  /** «✅ Sí, apúntala» que aún están creando su evento (doble toque: uno solo). */
-  const invitacionEnCurso = new Set<string>();
-  /** /invitacion: los botones de la tarjeta de una invitación por correo, y «off»/«on». */
-  const cmdInvitacion = async (inbound: Inbound, args: string): Promise<void> => {
-    if (!isOwnerDm(inbound, vigilanteOwnerId)) {
-      await say(inbound, 'Este comando solo funciona en el chat privado del dueño.', {
-        quote: true,
-      });
-      return;
-    }
-    const iv = await import('./mail/invitacion-aviso.js');
-    const store = new iv.InvitacionesCorreo(join(paths.state, 'invitaciones-correo.json'));
-    const orden = iv.invitacionOrden(args);
-    if (!orden) {
-      await say(
-        inbound,
-        'Las invitaciones de calendario que te llegan al correo traen «✅ Sí, apúntala» y «📲 .ics». «/invitacion off» para no recibir esos avisos; «/invitacion on» para volver.',
-        { quote: true },
-      );
-      return;
-    }
-    if (orden.kind === 'off' || orden.kind === 'on') {
-      store.setApagadas(orden.kind === 'off');
-      await say(
-        inbound,
-        orden.kind === 'off'
-          ? '🔕 Vale, ya no te aviso de las invitaciones del correo. «/invitacion on» para volver.'
-          : '🔔 Te vuelvo a avisar de las invitaciones que te lleguen al correo.',
-        { quote: true },
-      );
-      return;
-    }
-    const inv = store.get(orden.clave);
-    if (!inv) {
-      await say(inbound, 'Ya no tengo esa invitación. Búscala en tu correo.', { quote: true });
-      return;
-    }
-    const tz = localTimeZone();
-    const icsBtn = commandButton('📲 .ics (iPhone)', 'invitacion', inv.clave, 'ics');
-    if (orden.kind === 'ics') {
-      const ics = icsDeEvento(iv.argsDe(inv), tz, {
-        uid: inv.uid ?? `${inv.clave}@asistenta.correo`,
-      });
-      const ok =
-        ics && inbound.channel === 'telegram'
-          ? await telegram
-              .sendDocumentBytes(
-                Number(inbound.chatId),
-                Buffer.from(ics, 'utf8'),
-                icsNombre(inv.titulo),
-                `📲 «${inv.titulo}»: ábrelo en el iPhone y toca «Añadir».`,
-                inbound.threadId,
-              )
-              .then(() => true)
-              .catch(() => false)
-          : false;
-      if (!ok) await say(inbound, 'No he podido mandarte el .ics.', { quote: true });
-      return;
-    }
-    const ws = {
-      vault: { get: vaultGet, set: vaultSet, delete: vaultDelete },
-      timeZone: localTimeZone,
-    };
-    if (orden.kind === 'quitar' || orden.kind === 'cambiar') {
-      const previa = store.previa(inv);
-      if (!previa?.gid) {
-        await say(
-          inbound,
-          `📅 Ya no tengo apuntada la reunión de antes de «${inv.titulo}» (¿ya la cambiaste o la quitaste?).`,
-          { quote: true },
-        );
-        return;
-      }
-      if (orden.kind === 'cambiar' && iv.invitacionPasada(inv, tz, new Date())) {
-        await say(inbound, `📅 «${inv.titulo}» ya pasó; no la cambio.`, { quote: true });
-        return;
-      }
-      const busy = `${previa.clave}:${orden.kind}`;
-      if (invitacionEnCurso.has(busy)) return;
-      invitacionEnCurso.add(busy);
-      try {
-        const text =
-          orden.kind === 'quitar'
-            ? await borrarEvento(ws, { id: previa.gid })
-            : await moverEvento(ws, { ...iv.argsDe(inv), id: previa.gid });
-        // Lo borró él desde el calendario: no queda nada que mover ni quitar.
-        const noEsta = /ya no existe|respondido 4(?:04|10)/.test(text);
-        const ok = text.startsWith(orden.kind === 'quitar' ? '🗑️' : '📅 Movido');
-        if (ok || noEsta) store.olvidarApuntada(previa.clave);
-        if (ok && orden.kind === 'cambiar') store.marcarApuntada(inv.clave, previa.gid);
-        if (noEsta && orden.kind === 'cambiar') {
-          const yes = commandButton('✅ Sí, apúntala', 'invitacion', inv.clave, 'apuntar');
-          await say(
-            inbound,
-            `📅 La de antes ya no está en tu Google Calendar. ¿Apunto «${inv.titulo}», ${iv.cuandoDe(inv)}?`,
-            { quote: true, ...(yes ? { buttons: [yes] } : {}) },
-          );
-          return;
-        }
-        await say(
-          inbound,
-          noEsta
-            ? `🗑️ «${inv.titulo}» ya no estaba en tu Google Calendar.`
-            : ok && orden.kind === 'quitar'
-              ? `🗑️ Quitada de tu Google Calendar: «${inv.titulo}».`
-              : ok
-                ? `📅 Cambiada en tu Google Calendar: «${inv.titulo}», ahora ${iv.cuandoDe(inv)}.`
-                : text,
-          { quote: true },
-        );
-      } finally {
-        invitacionEnCurso.delete(busy);
-      }
-      return;
-    }
-    if (inv.cancela) return;
-    if (inv.apuntada) {
-      await say(inbound, `📅 «${inv.titulo}» ya está apuntada en tu Google Calendar.`, {
-        quote: true,
-      });
-      return;
-    }
-    // Tocar «✅» días después no apunta algo que ya pasó.
-    if (iv.invitacionPasada(inv, tz, new Date())) {
-      await say(inbound, `📅 «${inv.titulo}» ya pasó; no la apunto.`, { quote: true });
-      return;
-    }
-    if (invitacionEnCurso.has(inv.clave)) return;
-    invitacionEnCurso.add(inv.clave);
-    try {
-      const text = await crearEvento(ws, iv.argsDe(inv));
-      const ok = text.startsWith('📅 Apuntado');
-      if (ok) store.marcarApuntada(inv.clave, iv.idDeGoogle(text));
-      await say(
-        inbound,
-        ok ? text : `${text}\n\nSi quieres, te la mando en un .ics para el iPhone.`,
-        {
-          quote: true,
-          ...(!ok && icsBtn ? { buttons: [icsBtn] } : {}),
-        },
-      );
-    } finally {
-      invitacionEnCurso.delete(inv.clave);
-    }
-  };
-
-  /** /intenciones: los recordatorios por tema («cuando hable de X, recuérdame Y»). */
-  const cmdIntenciones = async (inbound: Inbound, args: string): Promise<void> => {
-    if (!isOwnerDm(inbound, vigilanteOwnerId)) {
-      await say(inbound, 'Este comando solo funciona en el chat privado del dueño.', {
-        quote: true,
-      });
-      return;
-    }
-    const it = await import('./intenciones.js');
-    const store = new it.IntencionesStore(join(paths.state, 'intenciones.json'));
-    const orden = it.intencionesOrden(args);
-    const now = Date.now();
-    if (!orden) {
-      await say(inbound, 'Uso: /intenciones (las ves) o /intenciones quitar N.', { quote: true });
-      return;
-    }
-    if (orden.kind === 'olvidar') {
-      const q = store.quitarId(chatKey(inbound), orden.id);
-      await say(
-        inbound,
-        q ? `🔕 Vale, ya no te recuerdo «${q.texto}».` : 'Ese recordatorio ya no estaba.',
-        { quote: true },
-      );
-      return;
-    }
-    if (orden.kind === 'quitar') {
-      const q = store.quitar(chatKey(inbound), orden.n, now);
-      await say(
-        inbound,
-        q
-          ? `Quitado: ya no te recuerdo «${q.texto}».`
-          : 'No tengo ese número. /intenciones para verlas.',
-        { quote: true },
-      );
-      return;
-    }
-    await say(inbound, it.intencionesVista(store.lista(chatKey(inbound), now), now), {
-      quote: true,
-    });
-  };
-  /** /noticias mas|menos <clave>: los 👍/👎 de «Tus temas» curan qué temas entran en el resumen. */
-  const cmdNoticias = async (inbound: Inbound, args: string): Promise<void> => {
-    if (!isOwnerDm(inbound, vigilanteOwnerId)) {
-      await say(inbound, 'Este comando solo funciona en el chat privado del dueño.', {
-        quote: true,
-      });
-      return;
-    }
-    await say(inbound, noticiasOrden(args, temasStore, temasDeNico()), { quote: true });
-  };
-  /** /metas: las metas con su avance y botones (activar y cancelar piden un segundo toque). */
-  const cmdMetas = async (inbound: Inbound, args: string): Promise<void> => {
-    if (!isOwnerDm(inbound, vigilanteOwnerId)) {
-      await say(inbound, 'Este comando solo funciona en el chat privado del dueño.', {
-        quote: true,
-      });
-      return;
-    }
-    const r = await metasComando(args, chatKey(inbound), {
-      list: () => goalStore.list(),
-      run: async (goal, action) => {
-        // La MISMA herramienta que usa el modelo (sus reglas, su cadena de efectos), fijada
-        // al ámbito de esa meta.
-        const tool = createGoalTool({
-          goals: goalStore,
-          scopeOf: () => goal.scope,
-          store,
-          sync: () => routineRunner.sync(),
-          workstreams,
-          humanRepliedAfter: () => false,
-        });
-        try {
-          const out = await tool.execute('metas', { action, id: goal.id });
-          const text = out.content.map((c) => (c.type === 'text' ? c.text : '')).join('\n');
-          return { text, error: out.isError === true };
-        } catch (err) {
-          return { text: err instanceof Error ? err.message : String(err), error: true };
-        }
-      },
-    });
-    await say(inbound, r.text, { quote: true, buttons: r.buttons });
-  };
-  /** /spotify: estado, conectar (permiso en el navegador del PC), desconectar, pausa… */
-  const cmdSpotify = async (inbound: Inbound, args: string): Promise<void> => {
-    if (!isOwnerDm(inbound, vigilanteOwnerId)) {
-      await say(inbound, 'Este comando solo funciona en el chat privado del dueño.', {
-        quote: true,
-      });
-      return;
-    }
-    const { spotifyCommand } = await import('./tools/spotify.js');
-    const { openInBrowser } = await import('./panel-abrir.js');
-    const r = await spotifyCommand(args, {
-      env: process.env,
-      vault: { get: vaultGet, set: vaultSet, delete: vaultDelete },
-      openBrowser: (url) => openInBrowser(url),
-      notify: (text) => void say(inbound, text, { quote: false }),
-    });
-    await say(inbound, r.text, { quote: true, buttons: r.buttons });
-  };
-  /** /tailscale y /panel: estado de Tailscale y botón de la Mini App (docs/SETUP-INTEGRACIONES.md). */
-  const cmdTailscale = async (
-    inbound: Inbound,
-    kind: 'estado' | 'panel' | 'voz',
-  ): Promise<void> => {
-    if (!isOwnerDm(inbound, vigilanteOwnerId)) {
-      await say(inbound, 'Este comando solo funciona en el chat privado del dueño.', {
-        quote: true,
-      });
-      return;
-    }
-    const { defaultTailscaleRun, tailscaleCommand } = await import('./tailscale.js');
-    const r = await tailscaleCommand(kind, { env: process.env, run: defaultTailscaleRun() });
-    await say(inbound, r.text, { quote: true, buttons: r.buttons });
-  };
-  /** /obsidian: la carpeta de memoria como bóveda de Obsidian, en el PC y en el iPhone. */
-  const cmdObsidian = async (inbound: Inbound): Promise<void> => {
-    if (!isOwnerDm(inbound, vigilanteOwnerId)) {
-      await say(inbound, 'Este comando solo funciona en el chat privado del dueño.', {
-        quote: true,
-      });
-      return;
-    }
-    const { BOVEDA } = await import('./paths.js');
-    const { copiasDuplicadas, obsidianActivo, textoObsidian } = await import(
-      './memory/obsidian.js'
-    );
-    await say(
-      inbound,
-      textoObsidian({
-        memoria: paths.memoria,
-        pedida: BOVEDA.pedida,
-        motivo: BOVEDA.motivo,
-        activo: obsidianActivo(),
-        duplicados: copiasDuplicadas(paths.memory),
-      }),
-      { quote: true },
-    );
-  };
-  /** /atajos: cómo montar los atajos del iPhone (docs/atajos-iphone.md), con la URL y el token. */
-  const cmdAtajos = async (inbound: Inbound): Promise<void> => {
-    if (!isOwnerDm(inbound, vigilanteOwnerId)) {
-      await say(inbound, 'Este comando solo funciona en el chat privado del dueño.', {
-        quote: true,
-      });
-      return;
-    }
-    if (panelPlan.kind !== 'start') {
-      await say(
-        inbound,
-        'Los atajos del iPhone van por el panel, y ahora está apagado o con un problema. Escribe /tailscale para ver qué falta.',
-        { quote: true },
-      );
-      return;
-    }
-    const { defaultTailscaleRun, tailscaleCommand } = await import('./tailscale.js');
-    const { ATAJO_TOKEN_BORRAR_MS, atajosInstrucciones, urlPanelDeBotones } = await import(
-      './webui/atajo.js'
-    );
-    const r = await tailscaleCommand('panel', { env: process.env, run: defaultTailscaleRun() });
-    const url = urlPanelDeBotones(r.buttons);
-    if (!url) {
-      await say(
-        inbound,
-        `Para los atajos del iPhone antes tiene que ir el panel por Tailscale. ${r.text}`,
-        {
-          quote: true,
-        },
-      );
-      return;
-    }
-    await say(inbound, atajosInstrucciones(url), { quote: true });
-    const { recetasAutomatizaciones, recetasPagoYSinPc } = await import('./iphone/recetas.js');
-    await say(inbound, recetasAutomatizaciones(url), { quote: false });
-    await say(inbound, recetasPagoYSinPc(), { quote: false });
-    // El token solo, para copiarlo con una pulsación larga; se borra solo del chat.
-    const id = await telegram.send({
-      channel: 'telegram',
-      account: telegram.account,
-      chatId: inbound.chatId,
-      text: `Bearer ${panelPlan.token}`,
-    });
-    if (id) {
-      const borrar = setTimeout(() => {
-        void telegram.deleteMessage(inbound.chatId, id).catch(() => {});
-      }, ATAJO_TOKEN_BORRAR_MS);
-      borrar.unref?.();
-    }
-    // Órdenes desde Asistenta (src/iphone/ordenes.ts): necesitan el correo de Asistenta.
-    const correos = await iphoneCorreos();
-    await say(
-      inbound,
-      correos
-        ? recetasOrdenes({
-            remitente: correos.remitente,
-            clave: iphoneOrdenes.clave(),
-            urlResultado: `${url}api/atajo/resultado`,
-          })
-        : '📨 Para que yo haga cosas en tu iPhone (abrir apps, mandar un WhatsApp…) antes tengo que tener tu correo configurado. Escribe /correo.',
-      { quote: false },
-    );
-  };
-  /** /iphone [diagnostico]: si Asistenta puede ver y tocar el iPhone (WebDriverAgent). */
-  const cmdIphone = async (inbound: Inbound): Promise<void> => {
-    if (!isOwnerDm(inbound, vigilanteOwnerId)) {
-      await say(inbound, 'Este comando solo funciona en el chat privado del dueño.', {
-        quote: true,
-      });
-      return;
-    }
-    await say(inbound, await diagnosticoWda(process.env, iphoneWda()), { quote: true });
-  };
-  /** «/voz diagnostico»: una ida y vuelta de una frase en este PC, con los ms de cada etapa. */
-  const cmdVozDiagnostico = async (inbound: Inbound): Promise<void> => {
-    if (!isOwnerDm(inbound, vigilanteOwnerId)) {
-      await say(inbound, 'Este comando solo funciona en el chat privado del dueño.', {
-        quote: true,
-      });
-      return;
-    }
-    await say(inbound, 'Mido la voz con una frase de prueba; tarda unos segundos…', {
-      quote: true,
-    });
-    const { diagnosticoVoz, textoDiagnostico } = await import('./voice/diagnostico-voz.js');
-    const modeloStt = sttModelFromEnv();
-    const oido = whisperCached(modeloStt)
-      ? (modeloStt.split('/').pop() ?? modeloStt)
-      : 'whisper-small (el grande aún no está descargado)';
-    let modelo: string | undefined;
-    const pensar = async (texto: string): Promise<string> => {
-      const handle = await createProviderHandle(config);
-      modelo = handle.model.id;
-      const reply = await handle.models.completeSimple(
-        handle.modelFor('pa-voz-diagnostico'),
-        {
-          systemPrompt: 'Eres Asistenta. Contesta en una sola frase corta, en castellano.',
-          messages: [
-            { role: 'user', content: [{ type: 'text', text: texto }], timestamp: Date.now() },
-          ],
-        },
-        { maxTokens: 120, sessionId: 'pa-voz-diagnostico', signal: AbortSignal.timeout(45_000) },
-      );
-      return reply.content
-        .map((b) => (b.type === 'text' ? b.text : ''))
-        .join('')
-        .trim();
-    };
-    const etapas = await diagnosticoVoz({
-      speak: (t) => speakWithin(tts, trimForSpeech(t), 30_000),
-      transcribe: async (audio, mime) =>
-        (await transcribeVoiceNote(audio, { mimeType: mime })).text,
-      pensar,
-      voz: tts.estado(),
-      oido,
-      get modelo() {
-        return modelo;
-      },
-    });
-    const texto = textoDiagnostico(etapas, undefined, fallbackChainIds(config));
-    log.info('voz: diagnostico', { etapas });
-    await say(inbound, texto, { quote: false });
-  };
-  const cmdAltavoz = async (inbound: Inbound, args: string): Promise<void> => {
-    if (!isOwnerDm(inbound, vigilanteOwnerId)) {
-      await say(inbound, 'El altavoz solo se controla desde tu chat privado conmigo.', {
-        quote: true,
-      });
-      return;
-    }
-    if (!desktop) {
-      await say(inbound, DESKTOP_OFF_MESSAGE, { quote: true });
-      return;
-    }
-    const key = chatKey(inbound);
-    const parsed = parseAltavozArgs(args);
-    // La respuesta normal («por la tele», «apágalo») completa el /altavoz (Nico, 1 nov).
-    const askAltavoz = () =>
-      preguntas.ask(key, 'altavoz', { accepts: (t) => parseAltavozArgs(t).kind === 'set' });
-    if (parsed.kind === 'error') {
-      askAltavoz();
-      await say(inbound, ALTAVOZ_USAGE, { quote: true });
-      return;
-    }
-    if (parsed.kind === 'set') {
-      if (parsed.mode === 'tele') {
-        // Se activa y persiste en caliente (kv): ni .env ni reinicio. La vía de la
-        // tele aún no está verificada en su modelo: se avisa sin asustar.
-        const primeraVez = !audioTeleOn(store.kvGet(AUDIO_TELE_KV_KEY));
-        store.kvSet(AUDIO_TELE_KV_KEY, '1');
-        altavoz.set(key, parsed.mode);
-        askAltavoz();
-        await say(
-          inbound,
-          altavozStatusText('tele') +
-            (primeraVez
-              ? ' Queda activado ya, sin reiniciar nada. Si la primera nota no suena, dímelo: en algunas teles el audio así no va y lo dejo como estaba.'
-              : ''),
-          { quote: true },
-        );
-        return;
-      }
-      altavoz.set(key, parsed.mode);
-    }
-    askAltavoz();
-    await say(inbound, altavozStatusText(altavoz.get(key)), { quote: true });
-  };
-
-  const cmdRecordatorios = async (inbound: Inbound, args: string): Promise<void> => {
-    const thread = await resolveThread(inbound);
-    const scope = thread.key;
-    const rows = () =>
-      reminderRows(
-        store.listRoutines(scope),
-        liveNextOf(() => routineRunner.status()),
-      );
-    const b = /^(hecho|pospone|manana) ([0-9a-f]{8})$/.exec(args.trim());
-    if (b?.[2]) {
-      const reply = reminderButtonCommand(
-        {
-          fired: firedReminders,
-          store,
-          sameChat: (s) => chatIdOfScope(s) === inbound.chatId,
-        },
-        b[1] === 'hecho' ? 'hecho' : b[1] === 'manana' ? 'manana' : 'pospone',
-        b[2],
-      );
-      if (b[1] !== 'hecho') routineRunner.sync();
-      await say(inbound, reply, { quote: true });
-      return;
-    }
-    const m = /^(borrar|cancelar|quitar|del)\b\s*(.*)$/i.exec(args.trim());
-    if (!m) {
-      if (args.trim()) {
-        await say(
-          inbound,
-          'No te he pillado. Si quieres un recordatorio nuevo, dímelo sin más, como «recuérdame mañana a las 9 llamar al taller».',
-          { quote: true },
-        );
-        return;
-      }
-      await say(inbound, marksWithTitles(formatReminderRows(rows()), isReminderTitle), {
-        quote: true,
-        format: 'marks',
-      });
-      return;
-    }
-    if (!(m[2] ?? '').trim()) {
-      preguntas.ask(chatKey(inbound), 'recordatorios', { prefix: 'borrar ' });
-    }
-    const pick = pickReminder(rows(), m[2] ?? '');
-    if (!pick.ok) {
-      await say(inbound, pick.error, { quote: true });
-      return;
-    }
-    store.deleteRoutine(scope, pick.routine.name);
-    routineRunner.sync();
-    await say(inbound, `Borrado: ${reminderText(pick.routine)}.`, { quote: true });
-  };
+  // Comandos de servicios y del dueño (modelo/google/biblioteca/
+  // intenciones/noticias/metas/spotify/tailscale/obsidian/atajos/iphone/
+  // voz/altavoz/recordatorios) en daemon/comandos-varios.ts (fase 7).
+  const {
+    cmdModelo,
+    cmdGoogle,
+    cmdBiblioteca,
+    atenderIntencionesDe,
+    cmdInvitacion,
+    cmdIntenciones,
+    cmdNoticias,
+    cmdMetas,
+    cmdSpotify,
+    cmdTailscale,
+    cmdObsidian,
+    cmdAtajos,
+    cmdIphone,
+    cmdVozDiagnostico,
+    cmdAltavoz,
+    cmdRecordatorios,
+  } = createComandosVarios({
+    say,
+    config,
+    desktop,
+    telegram,
+    vigilanteOwnerId,
+    preguntas,
+    resolveThread,
+    store,
+    sessions,
+    workstreams,
+    creados,
+    temasStore,
+    temasDeNico,
+    altavoz,
+    modelChoices,
+    iphoneWda,
+    iphoneOrdenes,
+    iphoneCorreos,
+    panelPlan,
+    tts,
+    goalStore,
+    firedReminders,
+    routineRunner,
+  });
 
   /** /tv <orden>: orden simple a la tele sin pasar por el modelo (solo el dueño, en privado). */
   let tvChatTool: ReturnType<typeof createTvTool> | undefined;
@@ -6683,518 +5919,35 @@ async function serveCommand(control?: ControlStartup): Promise<number> {
     await say(inbound, formatSessionHits(hits, query), { quote: true });
   };
 
-  /**
-   * /memoria [listar | buscar <texto> | olvidar <id> | exportar]
-   *
-   * La memoria es lo que más confianza exige: ver qué recuerda, buscar dentro,
-   * borrar una entrada y sacarla fuera (JSON) es lo que la hace auditable. El
-   * scope lo pone el hilo, nunca el texto del comando.
-   */
-  /** Ruta de la carpeta de memoria y qué tiene: lo primero que /memoria debe decir. */
-  const carpetaMemoriaTexto = (): string => {
-    try {
-      return textoCarpetaMemoria(resumenCarpetaMemoria(paths.memoria));
-    } catch {
-      return `📁 Carpeta de memoria: ${paths.memoria}`;
-    }
-  };
-  const MEMORIA_SUBCOMANDOS = new Set([
-    'listar',
-    'lista',
-    'list',
-    'buscar',
-    'search',
-    'importar',
-    'import',
-    'revisar',
-    'contradicciones',
-    'review',
-    'olvidar',
-    'borrar',
-    'forget',
-    'exportar',
-    'export',
-  ]);
-  const cmdMemoria = async (thread: Thread, inbound: Inbound, args: string): Promise<void> => {
-    const [subRaw, ...rest] = args.trim().split(/\s+/).filter(Boolean);
-    const sub = (subRaw ?? '').toLowerCase();
-    const restText = rest.join(' ').trim();
-    const vigentes = () =>
-      memory.allIn(memoryScopesFor(thread.key).read).filter((e) => e.supersededBy === null);
-    if (!sub && memory.porTema) {
-      // Por temas (memoria/notas/<tema>.md): lo de este chat agrupado por tema.
-      const porTemas = textoMemoriaPorTemas(memory, memoryScopesFor(thread.key).read);
-      if (porTemas) {
-        await say(inbound, `${porTemas}\n\n${carpetaMemoriaTexto()}`, { quote: true });
-        return;
-      }
-    }
-    if (sub && memory.porTema && !MEMORIA_SUBCOMANDOS.has(sub)) {
-      const scopes = memoryScopesFor(thread.key).read;
-      const tema = textoTemaMemoria(memory, scopes, args.trim());
-      if (tema) {
-        await say(inbound, tema, { quote: true });
-        return;
-      }
-      if (esTemaConocido(memory, args.trim())) {
-        await say(inbound, `Este chat no tiene nada guardado en el tema «${args.trim()}».`, {
-          quote: true,
-        });
-        return;
-      }
-    }
-    if (!sub || sub === 'listar' || sub === 'lista' || sub === 'list') {
-      const entries = vigentes();
-      if (!entries.length) {
-        await say(
-          inbound,
-          `Este chat no tiene memoria guardada todavía.\n\n${carpetaMemoriaTexto()}`,
-          { quote: true },
-        );
-        return;
-      }
-      await say(
-        inbound,
-        `Memoria de este chat (${entries.length}):\n${entries
-          .map((e) => `- [${e.id}] (${e.date}) ${e.text}`)
-          .join('\n')}\n\n${carpetaMemoriaTexto()}`,
-        { quote: true },
-      );
-      return;
-    }
-    if (sub === 'buscar' || sub === 'search') {
-      if (!restText) {
-        preguntas.ask(chatKey(inbound), 'memoria', { prefix: 'buscar ' });
-        await say(inbound, '¿Qué quieres que busque en lo que recuerdo?', {
-          quote: true,
-        });
-        return;
-      }
-      const hits = memory
-        .recallIn(memoryScopesFor(thread.key).read, restText)
-        .filter((e) => e.supersededBy === null);
-      await say(
-        inbound,
-        hits.length
-          ? hits.map((e) => `- [${e.id}] (${e.date}) ${e.text}`).join('\n')
-          : 'No hay nada guardado que coincida con eso.',
-        { quote: true },
-      );
-      return;
-    }
-    if (sub === 'importar' || sub === 'import') {
-      await cmdImportar(inbound, restText);
-      return;
-    }
-    if (sub === 'revisar' || sub === 'contradicciones' || sub === 'review') {
-      await say(inbound, contradictionsReply(vigentes()), { quote: true });
-      return;
-    }
-    if (sub === 'olvidar' || sub === 'borrar' || sub === 'forget') {
-      if (!restText) {
-        preguntas.ask(chatKey(inbound), 'memoria', { answer: memoriaForgetAnswer });
-        await say(inbound, MEMORIA_FORGET_ASK, {
-          quote: true,
-        });
-        return;
-      }
-      const removed = memory.forgetIn(memoryScopesFor(thread.key).read, restText);
-      await say(
-        inbound,
-        removed ? `Olvidado ${restText}.` : `No había nada con id ${restText} en este chat.`,
-        { quote: true },
-      );
-      return;
-    }
-    if (sub === 'exportar' || sub === 'export') {
-      const entries = memory.allIn(memoryScopesFor(thread.key).read);
-      const payload = {
-        exportado: new Date().toISOString(),
-        chat: thread.key,
-        entradas: entries.map((e) => ({
-          id: e.id,
-          fecha: e.date,
-          texto: e.text,
-          tags: e.tags,
-          sustituidaPor: e.supersededBy,
-        })),
-      };
-      const bytes = Buffer.from(JSON.stringify(payload, null, 2), 'utf8');
-      try {
-        await telegram.sendDocumentBytes(
-          Number(inbound.chatId),
-          bytes,
-          'memoria.json',
-          memoryExportCaption(entries.length),
-        );
-      } catch (err) {
-        log.warn('memory export send failed', { err });
-        await say(inbound, fileFallbackText(bytes.toString('utf8')), { quote: true });
-      }
-      return;
-    }
-    await say(
-      inbound,
-      'No te he pillado. ¿Quieres ver lo que recuerdo, buscar algo u olvidar algo?',
-      {
-        quote: true,
-      },
-    );
-  };
-
-  /**
-   * /exportar [id]: manda la conversación (turnos incluidos) como JSON.
-   * Sin id exporta la última. Solo conversaciones de ESTE chat.
-   */
-  const cmdExportar = async (thread: Thread, inbound: Inbound, args: string): Promise<void> => {
-    const id = args.trim();
-    const session = id
-      ? (sessions.recent(thread.key, 200).find((s) => s.id === id) ?? null)
-      : (sessions.recent(thread.key, 1)[0] ?? null);
-    if (!session) {
-      await say(
-        inbound,
-        id
-          ? 'No encuentro esa conversación en este chat.'
-          : 'Todavía no hay ninguna conversación que exportar.',
-        { quote: true },
-      );
-      return;
-    }
-    const exported = sessions.exportSession(session.id);
-    if (!exported) {
-      await say(inbound, 'No he podido leer esa conversación.', { quote: true });
-      return;
-    }
-    const payload = { exportado: new Date().toISOString(), chat: thread.key, ...exported };
-    const bytes = Buffer.from(JSON.stringify(payload, null, 2), 'utf8');
-    try {
-      await telegram.sendDocumentBytes(
-        Number(inbound.chatId),
-        bytes,
-        `conversacion-${session.id.slice(0, 8)}.json`,
-        `Aquí tienes la conversación «${session.title}».`,
-      );
-    } catch (err) {
-      log.warn('session export send failed', { err });
-      await say(inbound, fileFallbackText(bytes.toString('utf8')), { quote: true });
-    }
-  };
-  /** Perfil v2: hechos estructurados y por propietario, con export y borrado. */
-  const cmdPerfil = async (inbound: Inbound, args: string): Promise<void> => {
-    const [subRaw, ...rest] = args.trim().split(/\s+/).filter(Boolean);
-    const sub = (subRaw ?? '').toLowerCase();
-    const restText = rest.join(' ').trim();
-    // El perfil es del dueño: listar, guardar, olvidar o exportar solo desde su
-    // chat privado. Antes cualquier usuario autorizado, o un grupo, lo leía y editaba.
-    if (!isOwnerDm(inbound, vigilanteOwnerId)) {
-      await say(inbound, 'El perfil solo está disponible en el chat privado del dueño.', {
-        quote: true,
-      });
-      return;
-    }
-    const owner = (await vaultGet('telegram:ownerId').catch(() => null)) ?? 'local';
-    const profile = new OwnerProfile(join(paths.state, 'profile', `${owner}.json`), {
-      espejo: join(paths.memoria, ESPEJO_PERFIL),
-    });
-    if (!sub || sub === 'listar' || sub === 'lista') {
-      await say(inbound, textoListarPerfil(profile), { quote: true });
-      return;
-    }
-    // Perfil vivo: consentimiento por categoría, corregir, relaciones
-    // declaradas y aplicaciones de preferencias (perfil-vivo.ts).
-    const perfilVivo = comandoPerfilVivo(args, {
-      perfil: profile,
-      consentimientos: ConsentimientosPerfil.juntoA(profile),
-      aplicaciones: RegistroAplicaciones.juntoA(profile),
-    });
-    if (perfilVivo !== null) {
-      await say(inbound, perfilVivo, { quote: true });
-      return;
-    }
-    if (sub === 'guardar' || sub === 'add') {
-      if (!restText) {
-        preguntas.ask(chatKey(inbound), 'perfil', { prefix: 'guardar ' });
-        await say(inbound, '¿Qué quieres que recuerde de ti?', {
-          quote: true,
-        });
-        return;
-      }
-      try {
-        const guardado = aprenderHecho(profile, ConsentimientosPerfil.juntoA(profile), {
-          texto: restText,
-          source: 'user',
-          detalleProcedencia: 'declarado con /perfil guardar',
-        });
-        await say(
-          inbound,
-          guardado.ok
-            ? `Guardado en tu perfil (${guardado.hecho.categoria}, declarado por ti).`
-            : 'No lo he guardado.',
-          { quote: true },
-        );
-      } catch (err) {
-        await say(inbound, ownerFailNote('perfil', err), { quote: true });
-      }
-      return;
-    }
-    if (sub === 'buscar' || sub === 'search') {
-      const hits = profile.search(restText);
-      await say(
-        inbound,
-        hits.length
-          ? hits.map((f) => `- [${f.id}] ${f.text}`).join('\n')
-          : 'No hay nada en tu perfil que coincida.',
-        { quote: true },
-      );
-      return;
-    }
-    if (sub === 'olvidar' || sub === 'forget') {
-      if (!restText) {
-        preguntas.ask(chatKey(inbound), 'perfil', { prefix: 'olvidar ' });
-        await say(inbound, '¿Qué quieres que olvide?', { quote: true });
-        return;
-      }
-      const removed = profile.forget(restText);
-      await say(inbound, `Borrado del perfil: ${removed}.`, { quote: true });
-      return;
-    }
-    if (sub === 'migrar') {
-      const legacy = snapshot ? snapshot.load() : '';
-      const migrated = profile.migrateFromLegacy(legacy);
-      await say(inbound, profileMigratedText(migrated), { quote: true });
-      return;
-    }
-    if (sub === 'exportar' || sub === 'export') {
-      const bytes = Buffer.from(profile.export(), 'utf8');
-      try {
-        await telegram.sendDocumentBytes(
-          Number(inbound.chatId),
-          bytes,
-          'perfil.json',
-          'Perfil estructurado (v2)',
-        );
-      } catch {
-        await say(inbound, fileFallbackText(bytes.toString('utf8')), { quote: true });
-      }
-      return;
-    }
-    await say(
-      inbound,
-      'No te he pillado. Prueba /perfil listar, guardar <texto>, corregir <id> <texto>, olvidar <texto>, consentimiento, relaciones o aplicaciones.',
-      { quote: true },
-    );
-  };
-
-  /** Importar una skill desde una URL (SKILL.md) con validación y saneado. */
-  /** /calendario add <fecha> | <titulo>: escribe un evento en el ICS local. */
-  const cmdCalendario = async (inbound: Inbound, args: string): Promise<void> => {
-    if (!isOwnerDm(inbound, vigilanteOwnerId)) {
-      await say(inbound, 'Este comando solo funciona en el chat privado del dueño.', {
-        quote: true,
-      });
-      return;
-    }
-    // «📲 .ics (iPhone)» de un evento recién apuntado: ESE evento en un fichero, sin Google.
-    const icsArg = /^ics\s+(\S+)$/i.exec(args.trim());
-    if (icsArg) {
-      const { eventoLocalIcs } = await import('./agenda/ics-iphone.js');
-      let cal = '';
-      try {
-        cal = await readFile(join(paths.state, 'calendar', 'local.ics'), 'utf8');
-      } catch {
-        cal = '';
-      }
-      const ev = eventoLocalIcs(cal, icsArg[1] ?? '');
-      if (!ev) {
-        await say(inbound, 'Ese evento ya no está en tu calendario.', { quote: true });
-        return;
-      }
-      const sent =
-        inbound.channel === 'telegram'
-          ? await telegram
-              .sendDocumentBytes(
-                Number(inbound.chatId),
-                Buffer.from(ev.ics, 'utf8'),
-                ev.nombre,
-                `📲 «${ev.titulo}»: ábrelo en el iPhone y toca «Añadir».`,
-                inbound.threadId,
-              )
-              .then(() => true)
-              .catch((err: unknown) => {
-                log.warn('calendario: .ics no enviado', { err: String(err) });
-                return false;
-              })
-          : false;
-      if (!sent)
-        await say(inbound, 'No he podido mandarte el .ics. Prueba otra vez en un rato.', {
-          quote: true,
-        });
-      return;
-    }
-    // «confirmado …»: la respuesta «sí» a apuntar una fecha que ya pasó.
-    const confirmed = /^confirmado\s/i.test(args.trim());
-    const m = /^(?:add|anadir|añadir|confirmado)\s+(.+?)\s*\|\s*(.+)$/i.exec(args.trim());
-    // Dicho normal («mañana a las 18:00 dentista»); el formato con barra sigue valiendo.
-    // «mañana de 10 a 12 curso»: un tramo, con hora de acabar.
-    const tramo = m ? null : parseTramoCalendario(args);
-    const natural = m ? null : (tramo ?? parseFechaCalendarioDicha(args));
-    if (!m && !natural) {
-      // La respuesta normal completa el /calendario (Nico, 1 nov).
-      preguntas.ask(chatKey(inbound), 'calendario', {
-        answer: (t) =>
-          parseTramoCalendario(t) || parseFechaCalendarioDicha(t) ? `add ${t}` : null,
-      });
-      await say(
-        inbound,
-        args.trim()
-          ? 'No he pillado la fecha o la hora. Dímelo de otra forma, por ejemplo «el 2 de noviembre a las 18:00 dentista».'
-          : '¿Qué apunto y cuándo? Dímelo normal, por ejemplo «mañana a las 18:00 dentista» o «el viernes a las 10 revisión del coche».',
-        { quote: true },
-      );
-      return;
-    }
-    const start = natural ? natural.start : new Date((m?.[1] ?? '').trim());
-    const title = natural ? natural.title : (m?.[2] ?? '').trim();
-    if (Number.isNaN(start.getTime()) || !title) {
-      await say(
-        inbound,
-        'No entiendo esa fecha. Dímela de otra forma, por ejemplo «el 2 de noviembre a las 18:00».',
-        { quote: true },
-      );
-      return;
-    }
-    const pasado = confirmed ? null : preguntaFechaPasada(start, new Date());
-    if (pasado) {
-      preguntas.ask(chatKey(inbound), 'calendario', {
-        answer: (t) => respuestaCalendarioPasado(t, start, title),
-      });
-      await say(inbound, pasado, { quote: true });
-      return;
-    }
-    const file = join(paths.state, 'calendar', 'local.ics');
-    const end = tramo?.end;
-    await appendEvent(file, end ? { title, start, end } : { title, start });
-    // Este calendario vive en el PC: «📲 .ics (iPhone)» se lo lleva al móvil sin Google.
-    const icsBtn = commandButton(
-      '📲 .ics (iPhone)',
-      'calendario',
-      localUidHash(title, start),
-      'ics',
-    );
-    await say(inbound, confirmacionCalendario(title, start, new Date(), undefined, end), {
-      quote: true,
-      ...(icsBtn ? { buttons: [icsBtn] } : {}),
-    });
-  };
-  const cmdSkillsImport = async (inbound: Inbound, args: string): Promise<void> => {
-    const url = args.trim();
-    if (!url) {
-      await say(inbound, '¿Cuál instalo? Pásame el enlace a su SKILL.md.', { quote: true });
-      return;
-    }
-    try {
-      const md = await fetchSkillMarkdown(url);
-      const meta = await installSkill(md, async (text, m) => {
-        skills.save(importedSkillDraft(text, m, url, skills.read(m.id)));
-      });
-      await say(inbound, `Hecho, ya tengo la skill «${meta.name}».`, { quote: true });
-    } catch (err) {
-      await say(inbound, ownerFailNote('skill', err), { quote: true });
-    }
-  };
-  const cmdSkillsSearch = async (inbound: Inbound, args: string): Promise<void> => {
-    const pick = (hits: readonly SkillIndexEntry[]) =>
-      preguntas.ask(chatKey(inbound), 'skills', { answer: (t) => skillPickAnswer(hits, t) });
-    const reply = await skillsSearchReply(args, process.env.PA_SKILLS_INDEX_URL, undefined, pick);
-    await say(inbound, reply, { quote: true });
-  };
-  const cmdSkillsCatalog = async (inbound: Inbound): Promise<void> => {
-    const pick = (hits: readonly SkillIndexEntry[]) =>
-      preguntas.ask(chatKey(inbound), 'skills', { answer: (t) => skillPickAnswer(hits, t) });
-    const reply = await skillsCatalogReply(
-      skills.list(),
-      process.env.PA_SKILLS_CATALOG_URL,
-      undefined,
-      pick,
-    );
-    await say(inbound, reply, { quote: true });
-  };
-  const cmdVoice = async (inbound: Inbound, args: string): Promise<void> => {
-    const want = args.trim().toLowerCase();
-    const current = voiceOn.get(inbound.chatId) ?? voiceDefault;
-    const next = want === 'on' ? true : want === 'off' ? false : !current;
-    voiceOn.set(inbound.chatId, next);
-    await say(
-      inbound,
-      next
-        ? 'Te contesto con voz cuando me hables por voz (por defecto, solo texto).'
-        : 'Te contesto solo con texto.',
-      { quote: true },
-    );
-  };
-
-  /** /steer <instrucción>: corrige lo que está haciendo ahora mismo sin pararlo. */
-  const cmdSteer = async (inbound: Inbound, args: string): Promise<void> => {
-    const r = steerChat(threads.values(), chatKey(inbound), args);
-    const text = r.error
-      ? r.error
-      : r.sent === 0
-        ? 'No hay nada en marcha ahora mismo. Escríbemelo como un mensaje normal.'
-        : 'Anotado: lo leerá si aún le quedan pasos; si ya está terminando, repítemelo como mensaje normal.';
-    await say(inbound, text, { quote: true });
-  };
-
-  /**
-   * /btw <pregunta>: pregunta rápida al margen. Se contesta al momento, sin herramientas,
-   * sin esperar ni parar el turno en marcha y sin entrar en su historial (src/btw.ts).
-   */
-  const cmdBtw = async (inbound: Inbound, args: string): Promise<void> => {
-    const question = args.trim();
-    if (!question) {
-      await say(inbound, BTW_USAGE, { quote: true });
-      return;
-    }
-    const chatKey_ = chatKey(inbound);
-    const mine = [...threads.values()].filter((t) => t.chatKey === chatKey_);
-    const busy = mine.find((t) => t.active);
-    const context = busy ?? mine.find((t) => t.name === 'main') ?? mine[0];
-    const reply = await answerBtw(question, {
-      llm: await researchLlm(),
-      messages: context?.agent.messages ?? [],
-      busy: Boolean(busy),
-      timeZone: localTimeZone(),
-    });
-    await say(inbound, reply, { quote: true });
-  };
-
-  /** /compra [cosas|limpiar|vaciar]: la lista de la compra con un botón por cosa para tachar. */
-  const cmdCompra = async (inbound: Inbound, args: string): Promise<void> => {
-    const store = new CompraStore(join(paths.state, 'lista-compra.json'), chatKey(inbound));
-    const a = args.trim();
-    // «/compra receta <enlace o texto>»: los ingredientes a la lista (idea de Muse).
-    const receta = /^receta\b[:\s]*/i.exec(a);
-    if (receta) {
-      const view = await recetaACompra(store, a.slice(receta[0].length), (url) =>
-        fetchPage(url, { format: 'html', maxChars: 3_000_000, timeoutMs: 30_000 }).then(
-          (p) => p.text,
-        ),
-      );
-      await say(inbound, view.text, { quote: true, buttons: view.buttons });
-      return;
-    }
-    const intent = !a
-      ? ({ kind: 'show' } as const)
-      : /^(?:limpiar|limpia|tachados)$/i.test(a)
-        ? ({ kind: 'clearDone' } as const)
-        : /^(?:texto|copiar|compartir)$/i.test(a)
-          ? ({ kind: 'text' } as const)
-          : /^(?:vaciar|vacia|vacía|borrar)$/i.test(a)
-            ? ({ kind: 'clearAll' } as const)
-            : ({ kind: 'add', items: itemsFromText(a) } as const);
-    const view = runCompraIntent(store, intent);
-    await say(inbound, view.text, { quote: true, buttons: view.buttons });
-  };
+  // Comandos personales (memoria/perfil/calendario/skills/voice/steer/btw/
+  // compra) en daemon/comandos-personales.ts (troceo fase 7).
+  const {
+    cmdMemoria,
+    cmdExportar,
+    cmdPerfil,
+    cmdCalendario,
+    cmdSkillsImport,
+    cmdSkillsSearch,
+    cmdSkillsCatalog,
+    cmdVoice,
+    cmdSteer,
+    cmdBtw,
+    cmdCompra,
+  } = createComandosPersonales({
+    say,
+    telegram,
+    vigilanteOwnerId,
+    preguntas,
+    sessions,
+    threads,
+    voiceOn,
+    voiceDefault,
+    memory,
+    snapshot,
+    skills,
+    cmdImportar,
+    researchLlm,
+  });
 
   /** El botón «⏹ Pararlo» del aviso de cola para la tarea en marcha de este hilo. */
   const busyStopButtons = (thread: Thread) => {
