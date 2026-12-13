@@ -254,6 +254,12 @@ export default function Settings ({config, onChange, onClose, onOrderReset, list
 			const isBack = e.keyCode === 461 || e.key === 'GoBack' || e.key === 'Escape'
 				|| (e.key === 'Backspace' && !typing);
 
+			// Mantener OK no debe ocultar y volver a mostrar una app ni confirmar
+			// una segunda acción. Las flechas sí pueden repetir para recorrer listas.
+			if (e.repeat && (isBack || e.key === 'Enter')) {
+				e.preventDefault(); e.stopPropagation(); return;
+			}
+
 			// Typing mode: let characters + the IME through; only steal Back and the
 			// "go to results" keys.
 			if (typing) {

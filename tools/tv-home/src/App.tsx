@@ -5,7 +5,7 @@ import Ambient from './components/Ambient';
 import ExitPrompt, {LG_HOME_APP_ID} from './components/ExitPrompt';
 import Home from './screens/Home';
 import {useRemoteNav, type Zone} from './hooks/useRemoteNav';
-import {sortDockByPriority, type AppItem} from './lib/apps';
+import {dockIndex, visibleDock, type AppItem} from './lib/apps';
 import {buildLists, loadHidden, saveHidden, type CatId} from './lib/order';
 import {ConfigContext, loadConfig, saveConfig, type HomeConfig} from './lib/config';
 import {fetchPicks, type Pick} from './service/tmdb';
@@ -22,7 +22,7 @@ const DOCK_ORDER: CatId[] = ['stream', 'media', 'game', 'misc'];
 export default function App () {
 	const [zone, setZone] = useState<Zone>('dock');
 	const [heroSel, setHeroSel] = useState(0);
-	const [dockSel, setDockSel] = useState(0);
+	const [dockId, setDockId] = useState<string | null>(null);
 	const [picks, setPicks] = useState<Pick[]>([]);
 	const [discovered, setDiscovered] = useState<AppItem[]>([]);
 	const [hidden, setHidden] = useState<Set<string>>(loadHidden);
@@ -39,9 +39,12 @@ export default function App () {
 
 	// Dock aplanado (visibles), en orden de uso. El tile de Ajustes va en misc.
 	const dock = useMemo(() => {
-		const flat = DOCK_ORDER.flatMap((cat) => lists[cat].filter((a) => !hidden.has(a.id)));
-		return sortDockByPriority(flat);
+		return visibleDock(DOCK_ORDER.flatMap((cat) => lists[cat]), hidden);
 	}, [lists, hidden]);
+	const dockSel = dockIndex(dock, dockId);
+	const setDockSel = useCallback((move: (prev: number) => number) => {
+		setDockId((id) => dock[move(dockIndex(dock, id))]?.id ?? null);
+	}, [dock]);
 
 	const showToast = useCallback((msg: string) => {
 		setToast(msg);
@@ -60,6 +63,11 @@ export default function App () {
 	}, [config.picksEnabled, config.tmdbKey, config.tmdbRegion]);
 
 	const heroPicks = useMemo(() => picks.slice(0, 3), [picks]);
+	// Si una actualización deja menos recomendaciones, no queda un foco invisible.
+	useEffect(() => {
+		if (!heroPicks.length) setZone('dock');
+		setHeroSel((i) => Math.min(i, Math.max(0, heroPicks.length - 1)));
+	}, [heroPicks.length]);
 
 	// Descubrimiento en caliente: las apps instaladas en la TV que falten en el
 	// catálogo aparecen solas en "Apps" (monograma; los iconos van en el paquete).
@@ -216,6 +224,7 @@ export default function App () {
 
 				<div
 					className="absolute inset-0 z-10 h-full w-full"
+					aria-hidden={settingsOpen || ambient || exitAsk}
 					style={{
 						transform: `translate(${jitter.x}px, ${jitter.y}px)`,
 						transition: 'opacity 1s ease',
@@ -244,7 +253,8 @@ export default function App () {
 				)}
 
 				<div
-					className="absolute left-1/2 top-[6vh] z-50 -translate-x-1/2 whitespace-nowrap rounded-full px-7 py-3.5 text-lg font-medium"
+					role="status" aria-atomic="true"
+					className="absolute left-1/2 top-[6vh] z-50 max-w-[85vw] truncate rounded-full px-7 py-3.5 text-lg font-medium"
 					style={{
 						color: '#eef1ff',
 						background: 'rgba(20,24,38,0.92)',
