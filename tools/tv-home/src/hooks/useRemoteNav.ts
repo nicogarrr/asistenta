@@ -17,11 +17,12 @@ interface Handlers {
 	dockSel: number;
 	setDockSel: (updater: (prev: number) => number) => void;
 	onLaunch: () => void;
+	onLibrary: () => void;
 	onBack: () => void;
 	enabled: boolean;
 }
 
-export function useRemoteNav ({zone, setZone, heroCount, dockCount, heroSel, setHeroSel, dockSel, setDockSel, onLaunch, onBack, enabled}: Handlers) {
+export function useRemoteNav ({zone, setZone, heroCount, dockCount, heroSel, setHeroSel, dockSel, setDockSel, onLaunch, onLibrary, onBack, enabled}: Handlers) {
 	useEffect(() => {
 		if (!enabled) return;
 
@@ -42,7 +43,8 @@ export function useRemoteNav ({zone, setZone, heroCount, dockCount, heroSel, set
 
 			if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
 				e.preventDefault();
-				if (!heroCount) return;   // sin picks solo existe el dock
+				if (zone === 'dock' && e.key === 'ArrowDown') { if (!e.repeat) onLibrary(); return; }
+				if (!heroCount) return;
 				const up = e.key === 'ArrowUp';
 				if (zone === 'hero' && up && heroSel === 2) setHeroSel(() => 1);
 				else if (zone === 'hero' && !up && heroSel === 1 && heroCount > 2) setHeroSel(() => 2);
@@ -60,5 +62,5 @@ export function useRemoteNav ({zone, setZone, heroCount, dockCount, heroSel, set
 
 		window.addEventListener('keydown', onKeyDown);
 		return () => window.removeEventListener('keydown', onKeyDown);
-	}, [zone, setZone, heroCount, dockCount, heroSel, setHeroSel, dockSel, setDockSel, onLaunch, onBack, enabled]);
+	}, [zone, setZone, heroCount, dockCount, heroSel, setHeroSel, dockSel, setDockSel, onLaunch, onLibrary, onBack, enabled]);
 }

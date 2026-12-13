@@ -9,13 +9,15 @@ import {useConfig} from '../lib/config';
 // Pantalla única estilo free-my-tv (referencia de Nico): arriba "Para ti" con
 // las recomendaciones TMDB; abajo el dock de apps con colores de marca; reloj y
 // tiempo arriba a la derecha. Sin textos explicativos ni adornos extra.
-export default function Home ({picks, heroSel, dock, dockSel, zone, launchingKey}: {
+export default function Home ({picks, heroSel, dock, dockSel, zone, launchingKey, appCount, onLibrary}: {
 	picks: Pick[];
 	heroSel: number;
 	dock: AppItem[];
 	dockSel: number;
 	zone: 'hero' | 'dock';
 	launchingKey: string | null;
+	appCount: number;
+	onLibrary: () => void;
 }) {
 	const {userName, showWeather} = useConfig();
 	const {greeting} = useGreeting(userName);
@@ -34,6 +36,14 @@ export default function Home ({picks, heroSel, dock, dockSel, zone, launchingKey
 				</div>
 			)}
 			<Dock items={dock} selected={dockSel} active={zone === 'dock'} launchingId={launchingKey} />
+			{appCount > 0 && zone === 'dock' && (
+				<button type="button" tabIndex={-1} onClick={onLibrary}
+					className="absolute right-[7%] flex items-center gap-3 rounded-full border border-white/15 bg-white/5 px-7 py-4 text-2xl font-medium text-white/90"
+					style={{bottom: '11%'}}>
+					<span aria-hidden="true">↓</span> Todas las apps
+					<span className="text-[#9dbfff]">{appCount}</span>
+				</button>
+			)}
 		</div>
 	);
 }

@@ -26,8 +26,10 @@ the TV completely.
 - **[Jugar en PC](docs/JUEGO_PC.md)** — one entry for installed Moonlight TV and
   Aurora clients, plus a manual A/B/A comparison. No pairing or settings changes.
 
-- **Directional hub** — a center clock with four directions: **Up = Games**
-  (HDMI inputs), **Down = Streaming**, **Left = Media**, **Right = Misc/Tools**.
+- **Todas las apps** — press **↓** from the five-tile dock for a paged view
+  of webOS launch points. **Homebrew Channel** appears in the first five on
+  a default layout only when webOS reports its exact ID. It is not installed
+  by the launcher.
 - **Real launches** — tiles launch the TV's actually-installed apps and switch
   HDMI inputs via LunaService (`applicationManager/launch`).
 - **Widgets** — analog + digital clock, date, and current temperature/conditions
@@ -44,20 +46,23 @@ the TV completely.
 - **Home button + autostart** — an in-package LunaService watches the remote's
   HOME key and relaunches the app; a webosbrew init.d hook boots into it. See
   [How the Home takeover works](#how-the-home-takeover-works).
-- **Reorder & hide apps** in a built-in Settings overlay; layout persists.
+- **Hide and restore apps** in Settings. Preferences persist locally.
 
 ## Screens
 
-Navigate with the four directions on the remote; a short **OK** launches, a long
-**OK** enters reorder mode.
-
-- **Up — Gaming:** HDMI inputs and game apps.
-- **Down — Streaming:** streaming apps.
-- **Left — Media:** media apps.
-- **Right — Misc → Settings:** tools and the in-app settings overlay.
-
-Hold **OK** on any tile to reorder it (arrows move it, cross-axis presses send it
-to another category).
+- **← / →** on the dock moves between apps. **OK** opens the selected tile.
+  **↑** moves to recommendations when enabled.
+- **↓ Todas las apps** shows up to twelve apps per page, with a count. Use
+  the arrows to change rows and pages. **OK** launches a visible app;
+  **Back** returns to the original dock tile. The grid remembers its selection
+  until the launcher closes. Moonlight and Aurora appear separately here;
+  the dock keeps the shared **Jugar en PC** guide.
+- **Ajustes → Gestionar apps** shows or hides entries with **OK**. Hiding
+  **Jugar en PC** also hides both clients in the grid. Hidden entries, the
+  launcher itself, internal shortcuts and services do not count as launchable apps.
+- The grid reuses the normal launch points query at startup and on return.
+  If that query fails, unconfirmed shortcuts like Homebrew and Nuvio are
+  removed until a successful refresh. No new permissions or icon service required.
 
 ## Tech stack
 

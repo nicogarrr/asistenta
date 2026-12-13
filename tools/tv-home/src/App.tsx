@@ -1,14 +1,15 @@
 import {useState, useEffect, useLayoutEffect, useCallback, useMemo, useRef} from 'react';
 import Background from './components/Background';
 import Settings from './components/Settings';
+import AppLibrary from './components/AppLibrary';
 import PcGame from './components/PcGame';
 import {MOONLIGHT_ID} from './service/pc-game';
 import Ambient from './components/Ambient';
 import ExitPrompt, {LG_HOME_APP_ID} from './components/ExitPrompt';
 import Home from './screens/Home';
 import {useRemoteNav, type Zone} from './hooks/useRemoteNav';
-import {dockIndex, dockInventory, NUVIO_ID, visibleDock} from './lib/apps';
-import {buildLists, loadHidden, saveHidden, type CatId} from './lib/order';
+import {dockIndex, dockInventory, HOMEBREW_ID, libraryApps, NUVIO_ID, visibleDock, type AppItem} from './lib/apps';
+import {buildLists, hasSavedOrder, loadHidden, saveHidden, type CatId} from './lib/order';
 import {ConfigContext, loadConfig, saveConfig, type HomeConfig} from './lib/config';
 import {fetchPicks, type Pick} from './service/tmdb';
 import {launchApp, listLaunchPoints, blockScreenSaver, assertSoundOutput, guardSoundOutput, isWebOS, noteVisible} from './service/luna';
@@ -30,6 +31,8 @@ export default function App () {
 	const [icons, setIcons] = useState<Record<string, string>>({});
 	const [orderVersion, setOrderVersion] = useState(0);
 	const [hidden, setHidden] = useState<Set<string>>(loadHidden);
+	const [libraryOpen, setLibraryOpen] = useState(false);
+	const [libraryId, setLibraryId] = useState<string | null>(null);
 	const [settingsOpen, setSettingsOpen] = useState(false);
 	const [gameOpen, setGameOpen] = useState(false);
 	const [exitAsk, setExitAsk] = useState(false);
@@ -47,7 +50,7 @@ export default function App () {
 		const groups = buildLists(inventory.extra);
 		for (const cat of DOCK_ORDER) {
 			groups[cat] = groups[cat]
-				.filter((a) => a.id !== NUVIO_ID || inventory.nuvio)
+				.filter((a) => (a.id !== NUVIO_ID && a.id !== HOMEBREW_ID) || inventory.installed.has(a.id))
 				.map((a) => config.liveIcons && icons[a.id] ? {...a, icon: icons[a.id]} : a);
 		}
 		return groups;
@@ -55,8 +58,19 @@ export default function App () {
 
 	// Dock aplanado (visibles), en orden de uso. El tile de Ajustes va en misc.
 	const dock = useMemo(() => {
-		return visibleDock(DOCK_ORDER.flatMap((cat) => lists[cat]), hidden);
+		return visibleDock(DOCK_ORDER.flatMap((cat) => lists[cat]), hidden, hasSavedOrder());
 	}, [lists, hidden]);
+	const library = useMemo(() => libraryApps(dock, inventory.installed, hidden), [dock, inventory, hidden]);
+	const showLibrary = libraryOpen && library.length > 0;
+	const openLibrary = useCallback(() => {
+		if (!library.length) return;
+		setLibraryId((id) => library.some((app) => app.id === id) ? id : library[dockIndex(library, dockId)].id);
+		setLibraryOpen(true);
+	}, [library, dockId]);
+	const closeLibrary = useCallback(() => setLibraryOpen(false), []);
+	useEffect(() => {
+		if (libraryOpen && !library.some((app) => app.id === libraryId)) closeLibrary();
+	}, [libraryOpen, library, libraryId, closeLibrary]);
 	const dockSel = dockIndex(dock, dockId);
 	// Fija también la primera selección. Si Nuvio llega después y se inserta
 	// al principio, OK sigue abriendo la ficha que el usuario estaba mirando.
@@ -104,8 +118,8 @@ export default function App () {
 				if (!alive || current !== generation) return;
 				setInventory(dockInventory(result.launchPoints));
 			} catch {
-				// Una consulta fallida no confirma Nuvio ni borra las preferencias.
-				if (alive && current === generation) setInventory((prev) => ({...prev, nuvio: false}));
+				// No mantener accesos ya sin confirmar. Las preferencias siguen guardadas.
+				if (alive && current === generation) setInventory(dockInventory([]));
 				return;
 			}
 			if (!withIcons) return;
@@ -162,6 +176,7 @@ export default function App () {
 		const id = window.setInterval(() => {
 			if (!settingsOpen && Date.now() - lastInput.current >= IDLE_MS) {
 				setGameOpen(false);
+				setLibraryOpen(false);
 				setAmbient(true);
 			}
 		}, 5000);
@@ -182,6 +197,16 @@ export default function App () {
 		return () => window.clearInterval(id);
 	}, [config.oledGuard]);
 
+	const launchTile = useCallback((app: AppItem) => {
+		setLibraryOpen(false);
+		setLaunchFx(app.id);
+		window.setTimeout(() => setLaunchFx(null), 700);
+		if (isWebOS()) {
+			window.setTimeout(() => { assertSoundOutput().catch(() => { /* best-effort */ }); }, 1500);
+			launchApp(app.id).catch(() => showToast(`No se pudo abrir ${app.title}`));
+		}
+	}, [showToast]);
+
 	const onLaunch = useCallback(() => {
 		// Clave de pulso para el feedback visual del lanzamiento.
 		if (zone === 'hero') {
@@ -200,13 +225,8 @@ export default function App () {
 		if (!app) return;
 		if (app.id === MOONLIGHT_ID) { setGameOpen(true); return; }
 		if (app.launchType === 'internal') { setSettingsOpen(true); return; }
-		setLaunchFx(app.id);
-		window.setTimeout(() => setLaunchFx(null), 700);
-		if (isWebOS()) {
-			window.setTimeout(() => { assertSoundOutput().catch(() => { /* best-effort */ }); }, 1500);
-			launchApp(app.id).catch(() => showToast(`No se pudo abrir ${app.title}`));
-		}
-	}, [zone, heroSel, dockSel, heroPicks, dock, showToast]);
+		launchTile(app);
+	}, [zone, heroSel, dockSel, heroPicks, dock, showToast, launchTile]);
 
 	const onConfigChange = useCallback((c: HomeConfig) => { setConfig(c); saveConfig(c); }, []);
 	const onOrderReset = useCallback(() => setOrderVersion((v) => v + 1), []);
@@ -233,8 +253,8 @@ export default function App () {
 		zone, setZone,
 		heroCount: heroPicks.length, dockCount: dock.length,
 		heroSel, setHeroSel, dockSel, setDockSel,
-		onLaunch, onBack,
-		enabled: !settingsOpen && !gameOpen && !ambient && !exitAsk
+		onLaunch, onBack, onLibrary: openLibrary,
+		enabled: !settingsOpen && !showLibrary && !gameOpen && !ambient && !exitAsk
 	});
 
 	return (
@@ -243,7 +263,7 @@ export default function App () {
 			<div className="tv-stage">
 				<div
 					className="absolute inset-0 z-10 h-full w-full"
-					aria-hidden={settingsOpen || gameOpen || ambient || exitAsk}
+					aria-hidden={settingsOpen || showLibrary || gameOpen || ambient || exitAsk}
 					style={{
 						transform: `translate(${jitter.x}px, ${jitter.y}px)`,
 						transition: 'opacity 1s ease',
@@ -257,10 +277,15 @@ export default function App () {
 						dockSel={dockSel}
 						zone={zone}
 						launchingKey={launchFx}
+						appCount={library.length} onLibrary={openLibrary}
 					/>
 				</div>
 
 				{ambient && <Ambient picks={picks} />}
+				{showLibrary && (
+					<AppLibrary items={library} selectedId={libraryId} onSelect={setLibraryId}
+						onOpen={launchTile} onClose={closeLibrary} />
+				)}
 				{gameOpen && <PcGame onClose={closeGame} />}
 				{/* El reloj no conserva una salida preseleccionada. Al volver, Quedarse recibe el foco. */}
 				{exitAsk && !ambient && <ExitPrompt onStay={onExitStay} onLeave={onExitLeave} />}
