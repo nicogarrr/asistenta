@@ -78,7 +78,7 @@ import { windowsDeps } from '../ocrdoc/windows.js';
 import { paths } from '../paths.js';
 import { pdfSummaryIntent } from '../pdfmd/chat-intent.js';
 import { ocrScannedForModel } from '../pdfmd/scanned.js';
-import { notaPersonalTurno } from '../personal/contexto.js';
+import { aprendizajeTurnoPermitido, notaPersonalTurno } from '../personal/contexto.js';
 import type { ProactividadRunner } from '../proactividad.js';
 import type { ProjectContextStore } from '../project-context.js';
 import type { LastTurns } from '../retry-turn.js';
@@ -810,12 +810,19 @@ export function createRunTurn(deps: RunTurnDeps) {
       // standing context rather than as something the user just said.
       // Aprender de correcciones (PA_LEARN_CORRECTIONS): solo el texto del dueño, en
       // su chat privado, activa la instrucción; nunca una web, un correo o una herramienta.
+      // Lo dicho por el dueño: texto o transcripción de su nota de voz
+      // (apuntesQuery); un audio reenviado no enseña, solo su pie.
+      const ownerSaid = inbound.forwardedFrom ? text : apuntesQuery;
       const learnHint = correctionHint({
-        enabled: learnCorrectionsEnabled(),
+        // Puerta única: pausa/revocación de «aprendizaje» apagan también
+        // las reglas de correcciones, no solo lecciones y feedback.
+        enabled:
+          learnCorrectionsEnabled() &&
+          aprendizajeTurnoPermitido(paths.state, 'correccion', ownerSaid),
         ownerDm: isOwnerDm(inbound, vigilanteOwnerId),
         // El panel solo lo usa el dueño (loopback + token) y siempre en su hilo principal.
         panelOwner: opts.panel === true && opts.out !== undefined && thread.name === 'main',
-        ownerText: opts.external ? '' : text,
+        ownerText: opts.external ? '' : ownerSaid,
       });
       const contextNote = [
         buildContextNote(
@@ -1008,7 +1015,7 @@ export function createRunTurn(deps: RunTurnDeps) {
         log.info('done claim not verified', { thread: thread.name });
         result = { ...result, text: `${result.text}\n\n${doneNote}`.trim() };
       }
-      if (routeAsked) {
+      if (routeAsked && aprendizajeTurnoPermitido(paths.state, 'automatico', routeAsked)) {
         const routeLine = routeAfterTurn(learnedRoutes, routeAsked, result, doneNote);
         if (result.route) log.info('learned route outcome', { ...result.route });
         if (routeLine) result = { ...result, text: `${result.text}\n\n${routeLine}`.trim() };
@@ -1273,8 +1280,8 @@ export function createRunTurn(deps: RunTurnDeps) {
       // What this turn taught: a stated preference, and the tool sequence that
       // actually happened. Successful turns only - a failed one is not a pattern
       // worth repeating.
-      if (!result.error) {
-        for (const { pattern, category } of instinctsFromTurn(inbound.text, toolNames)) {
+      if (!result.error && aprendizajeTurnoPermitido(paths.state, 'automatico', ownerSaid)) {
+        for (const { pattern, category } of instinctsFromTurn(ownerSaid, toolNames)) {
           safeRemember(() => instincts.observe(pattern, category, instinctWriteScope));
         }
       }
@@ -1282,10 +1289,11 @@ export function createRunTurn(deps: RunTurnDeps) {
       // A durable fact said out loud is worth offering to keep. The user should not
       // have to remember to ask: the moment they say "prefiero X" is the moment it
       // costs least to write it down.
-      const nudge = detectMemoryWorthy(inbound.text);
+      const nudge = detectMemoryWorthy(ownerSaid);
       // «No lo guardes»: rechazo explicito, no repreguntar ni autoguardar.
       const nudgeRejected =
-        nudge.worth && /\bno\s+(lo\s+)?(guardes|apuntes|recuerdes|anotes)\b/i.test(inbound.text);
+        nudge.worth &&
+        /\bno\s+(lo\s+)?(guardes|apuntes|recuerdes|anotes|aprendas)\b/i.test(ownerSaid);
       if (nudgeRejected) {
         try {
           nudgeTracker.reject(nudge.suggestion);
@@ -1294,7 +1302,12 @@ export function createRunTurn(deps: RunTurnDeps) {
         }
       }
       // Ya apuntado al llegar («mi dentista es…»): sin pregunta «¿lo guardo?».
-      if (nudge.worth && !factSaved && !nudgeRejected) {
+      if (
+        nudge.worth &&
+        !factSaved &&
+        !nudgeRejected &&
+        aprendizajeTurnoPermitido(paths.state, 'automatico', ownerSaid)
+      ) {
         // Modelo de usuario auto-enriquecido: el mismo hecho visto en
         // AUTOSAVE_DAYS días distintos deja de ser pregunta y se guarda solo,
         // marcado [auto], visible con action=profile y borrable con

@@ -226,7 +226,7 @@ export class ControlDatos {
     return {
       aprendizajePausado: pausar,
       mensaje: pausar
-        ? 'Aprendizaje en pausa: no guardaré lecciones nuevas hasta que lo reanudes.'
+        ? 'Aprendizaje en pausa: no aprenderé solo nada nuevo hasta que lo reanudes; solo guardaré lo que me pidas expresamente.'
         : 'Aprendizaje reanudado.',
     };
   }

@@ -419,7 +419,7 @@ import {
 } from './pausa-pc.js';
 import { pdfToTextIntent } from './pdfmd/chat-intent.js';
 import { Gate, runPermisosCommand } from './permissions.js';
-import { politicaProactividadTurno } from './personal/contexto.js';
+import { aprendizajeTurnoPermitido, politicaProactividadTurno } from './personal/contexto.js';
 import { DESKTOP_OFF_MESSAGE, desktopEnabled } from './platform.js';
 import { tvToolDeps } from './plugins/tv.js';
 import { AskFirstStore, askFirstFromText, runAskFirstCommand } from './preguntar-antes.js';
@@ -4905,7 +4905,15 @@ async function serveCommand(control?: ControlStartup): Promise<number> {
       return true;
     }
     const fact = statedFact(text);
-    if (fact && !looksLikeCredential(fact)) {
+    // Puerta única: con el aprendizaje en pausa o revocado, lo dicho no se
+    // apunta solo; «recuerda que…» es orden explícita y sí se guarda.
+    const factExplicito =
+      /^(?:recuerda|acuérdate|acuerdate|ten en cuenta|apunta|que sepas)\b/i.test(text.trim());
+    if (
+      fact &&
+      !looksLikeCredential(fact) &&
+      aprendizajeTurnoPermitido(paths.state, factExplicito ? 'explicito' : 'automatico', text)
+    ) {
       const entry = `${SAID_PREFIX} ${fact}`;
       const current = snapshot.load().split(ENTRY_SEPARATOR);
       // Dicho otra vez tal cual: no se apunta dos veces (antes el perfil se llenaba de copias).
