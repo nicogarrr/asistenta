@@ -1,6 +1,6 @@
 import {useEffect} from 'react';
 
-// Navegación por zonas (pantalla única): ↑↓ alterna entre "Para ti" (hero) y el
+// Navegación por zonas (pantalla única): ↑↓ elige entre "Para ti" (hero) y el
 // dock; ←→ mueve dentro de la fila; OK lanza; Back abre la salida al Home de LG
 // (diálogo Quedarse/Salir, estilo CleanFrame). Los overlays capturan antes
 // (enabled). Tecla mantenida actúa una vez (OK/Back), las flechas repiten.
@@ -42,7 +42,7 @@ export function useRemoteNav ({zone, setZone, heroCount, dockCount, heroSel, set
 			if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
 				e.preventDefault();
 				if (!heroCount) return;   // sin picks solo existe el dock
-				setZone(zone === 'dock' ? 'hero' : 'dock');
+				setZone(e.key === 'ArrowUp' ? 'hero' : 'dock');
 				return;
 			}
 

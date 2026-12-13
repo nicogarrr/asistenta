@@ -18,19 +18,19 @@ export interface AppItem {
 export const APPS: Record<Exclude<ScreenId, 'home'>, AppItem[]> = {
 	// Up — juego (Moonlight) y Nuvio.
 	game: [
-		{id: 'com.limelight.webos', title: 'Moonlight', color: '#7c5cf6', icon: 'icons/moonlight.png'},
-		{id: 'space.nuvio.webos', title: 'Nuvio TV', color: '#e91e63', icon: 'icons/nuvio.png'}
+		{id: 'com.limelight.webos', title: 'Moonlight', color: '#7c5cf6'},
+		{id: 'space.nuvio.webos', title: 'Nuvio TV', color: '#e91e63'}
 	],
 	// Down — streaming.
 	stream: [
-		{id: 'iboplayer.lg', title: 'IBO Player', color: '#e11d2e', icon: 'icons/ibo.png'},
+		{id: 'iboplayer.lg', title: 'IBO Player', color: '#e11d2e'},
 		{id: 'netflix', title: 'Netflix', color: '#e50914', icon: 'icons/netflix.png'},
-		{id: 'com.telefonica.app.nux', title: 'Movistar Plus+', color: '#019df4', icon: 'icons/movistar.png'}
+		{id: 'com.telefonica.app.nux', title: 'Movistar Plus+', color: '#019df4'}
 	],
 	// Left — media/alternativo.
 	media: [
-		{id: 'org.webosbrew.youtube.adfree', title: 'YouTube', color: '#ff0033', icon: 'icons/youtubeadfree.png'},
-		{id: 'com.tvweb.dashboard', title: 'Asistenta', color: '#22c1dc', icon: 'icons/asistenta.png'}
+		{id: 'org.webosbrew.youtube.adfree', title: 'YouTube', color: '#ff0033'},
+		{id: 'com.tvweb.dashboard', title: 'Asistenta', color: '#22c1dc'}
 	],
 	// Right — herramientas.
 	misc: [
@@ -50,4 +50,22 @@ export const DOCK_PRIORITY = ['space.nuvio.webos', 'netflix', 'com.telefonica.ap
 export function sortDockByPriority (items: AppItem[]): AppItem[] {
 	const rank = (a: AppItem) => { const i = DOCK_PRIORITY.indexOf(a.id); return i === -1 ? DOCK_PRIORITY.length : i; };
 	return [...items].sort((a, b) => rank(a) - rank(b));
+}
+
+/** Ajustes no se puede ocultar, ni siquiera al restaurar preferencias antiguas. */
+export function visibleDock (items: AppItem[], hidden: ReadonlySet<string>): AppItem[] {
+	return sortDockByPriority(items.filter((app) => app.launchType === 'internal' || !hidden.has(app.id)));
+}
+
+/** La selección se guarda por id: los índices cambian al ocultar o descubrir apps. */
+export function dockIndex (items: AppItem[], id: string | null): number {
+	return Math.max(0, items.findIndex((a) => a.id === id));
+}
+
+/** Cinco posiciones visibles y tres por lado para que las flechas puedan repetir
+ *  sin montar el catálogo completo. Los extremos no dejan huecos. */
+export function dockWindow (count: number, selected: number) {
+	const visible = Math.min(count, 5);
+	const first = Math.max(0, Math.min(selected - 2, count - visible));
+	return {visible, first, start: Math.max(0, first - 3), end: Math.min(count, first + visible + 3)};
 }
