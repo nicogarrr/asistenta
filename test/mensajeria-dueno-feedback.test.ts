@@ -11,7 +11,11 @@ import {
 import { esDmDuenoMensajeria, esHiloDuenoMensajeria } from '../src/memory/superficies.js';
 import { comandoPersonalChat } from '../src/personal/chat.js';
 import { notaPersonalDesdeEstado } from '../src/personal/contexto.js';
-import { consentir, PREGUNTAS_ENTREVISTA, responderEntrevista } from '../src/personal/entrevista.js';
+import {
+  consentir,
+  PREGUNTAS_ENTREVISTA,
+  responderEntrevista,
+} from '../src/personal/entrevista.js';
 import { AlmacenPersonal, estadoVacio } from '../src/personal/estado.js';
 import { correrEvalsPersonales } from '../src/personal/evals.js';
 import { botonesFeedback, parseAccionFeedback } from '../src/personal/feedback.js';
@@ -85,7 +89,9 @@ describe('whatsapp: botones, reacciones y citas entrantes', () => {
 
   it('un timestamp corrupto no tumba el lote ni inventa fecha', () => {
     const [m] = parseWhatsAppWebhook(
-      webhook([{ ...base, id: 'wamid.5', timestamp: 'ayer', type: 'text', text: { body: 'hola' } }]),
+      webhook([
+        { ...base, id: 'wamid.5', timestamp: 'ayer', type: 'text', text: { body: 'hola' } },
+      ]),
       WA_CONFIG,
     );
     expect(m?.text).toBe('hola');
@@ -172,7 +178,10 @@ describe('dueño por mensajería tras flag (perfil y /personal)', () => {
     expect(esDmDuenoMensajeria({ ...dm, authorised: false }, WA_ENV)).toBe(false);
     const otro = '34611111111';
     expect(
-      esDmDuenoMensajeria({ channel: 'whatsapp', chatId: otro, userId: otro, authorised: true }, WA_ENV),
+      esDmDuenoMensajeria(
+        { channel: 'whatsapp', chatId: otro, userId: otro, authorised: true },
+        WA_ENV,
+      ),
     ).toBe(false);
     expect(
       esDmDuenoMensajeria(

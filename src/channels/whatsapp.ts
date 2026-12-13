@@ -172,9 +172,7 @@ export function parseWhatsAppWebhook(payload: unknown, config: WhatsAppConfig): 
           authorised: config.ownerNumbers.includes(from),
           messageId: msg.id,
           receivedAt: new Date().toISOString(),
-          ...(Number.isFinite(ts) && ts > 0
-            ? { sentAt: new Date(ts * 1000).toISOString() }
-            : {}),
+          ...(Number.isFinite(ts) && ts > 0 ? { sentAt: new Date(ts * 1000).toISOString() } : {}),
           ...(replyTo ? { replyToMessageId: replyTo } : {}),
           ...(msg.image?.id ? { photoFileId: msg.image.id } : {}),
           ...(msg.document?.id
@@ -261,9 +259,7 @@ export class WhatsAppChannel implements ChannelAdapter {
     const payload: Record<string, unknown> = {
       messaging_product: 'whatsapp',
       to: digits(outbound.chatId),
-      ...(outbound.replyToMessageId
-        ? { context: { message_id: outbound.replyToMessageId } }
-        : {}),
+      ...(outbound.replyToMessageId ? { context: { message_id: outbound.replyToMessageId } } : {}),
       ...(buttons.length
         ? {
             type: 'interactive',

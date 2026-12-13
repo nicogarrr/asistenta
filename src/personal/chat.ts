@@ -104,9 +104,10 @@ export function comandoPersonalChat(
   // también el botón/reacción tal cual vuelve de mensajería («👍 Útil»,
   // «👎», «👎 No útil <corrección>»): pulsar no puede exigir reescribir.
   const emoji = palabras[0] ?? '';
-  const trasEmoji = norm(palabras[1] ?? '') === 'util' || norm(palabras[1] ?? '') === 'no'
-    ? palabras.slice(norm(palabras[1] ?? '') === 'no' ? 3 : 2).join(' ')
-    : resto;
+  const trasEmoji =
+    norm(palabras[1] ?? '') === 'util' || norm(palabras[1] ?? '') === 'no'
+      ? palabras.slice(norm(palabras[1] ?? '') === 'no' ? 3 : 2).join(' ')
+      : resto;
   const veredicto =
     sub === 'util' || emoji === '👍'
       ? 'util'
