@@ -71,14 +71,26 @@ ya está hecho y no necesitas nada de esta sección. Si no:
 3. Reinicia y comprueba con `pa doctor`: la línea de Telegram debe decir que
    el token está guardado y confirmado.
 
-**Bot de mensajería (ficha de solo metadatos).** La ficha `mensajeria` del
-catálogo (canal/chat/fecha, nunca el texto) necesitaría un **segundo bot
-propio** de BotFather (0 €) para no consumir las actualizaciones del canal
-principal. Hoy esa fuente **aún no está inyectada en el daemon**: la ficha y el
-contrato existen tras `PA_CONECTORES_REALES=1`, pero sin fuente no se lee nada.
-No crees el segundo bot todavía: cuando la fuente se cablee, esta guía dirá el
-único paso (crear bot + guardar token en bóveda). WhatsApp queda fuera: la API
-oficial exige cuenta de empresa verificada y cobra por conversación.
+**Bot de mensajería (ficha de solo metadatos).** Ya está cableado: la ficha
+`mensajeria` (canal/chat/fecha, nunca el texto) lee un **segundo bot propio**
+de BotFather (0 €) con `getUpdates` sin confirmar, para no consumir las
+actualizaciones del canal principal. Pasos exactos, en el PC:
+
+1. @BotFather → `/newbot` (otro nombre/usuario, distinto del principal).
+2. `.env`: `PA_CONECTORES_REALES=1` y reinicia (sin el flag exacto el comando
+   se niega antes de pedir el token y sin tocar red).
+3. `pa conexiones conectar mensajeria` → pega el token sin eco (o por pipe
+   con `--si`); se prueba con `getMe`, te dice qué podrá y qué no, y solo con
+   tu sí guarda la ficha. Añade el bot a los chats que quieras vigilar: sin
+   mensajes recibidos no hay metadatos que enseñar.
+4. Comprueba con la búsqueda unificada (`conexiones_leer` acción `buscar`):
+   la fuente `mensajeria` debe salir `ok`. Si Telegram dice que el bot ya
+   está en uso (409), ese token es del canal principal o tiene webhook: crea
+   uno dedicado de verdad.
+
+WhatsApp queda fuera de esta ficha: la API oficial exige cuenta de empresa
+verificada y cobra por conversación (canal tras `PA_WHATSAPP_CANAL=1`, ver
+[mensajeria.md](mensajeria.md)).
 
 ## Lista exacta de lo que solo puedes hacer tú
 
@@ -89,6 +101,8 @@ oficial exige cuenta de empresa verificada y cobra por conversación.
 - [ ] `.env`: `PA_CONECTORES_OAUTH=1` y `PA_CONECTORES_REALES=1` + reinicio.
 - [ ] Telegram (solo si el bot principal no existe): `/newbot` en BotFather y
   token + tu ID a la bóveda con `pa vault set-stdin` (0 €).
+- [ ] Mensajería metadatos (opcional): segundo `/newbot` dedicado +
+  `PA_CONECTORES_REALES=1` + `pa conexiones conectar mensajeria` (0 €).
 - [ ] Decisión sin gasto: dejar los flags encendidos tras la prueba de
   lectura del paso 7, o apagarlos.
 

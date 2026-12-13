@@ -5,7 +5,7 @@
  */
 
 import type { GoogleVault } from '../google/oauth.js';
-import { conectarGithub, conectarGmail } from './conectar.js';
+import { conectarGithub, conectarGmail, conectarMensajeria } from './conectar.js';
 import { diagnosticarConexiones, textoDiagnostico } from './diagnostico.js';
 import { ConexionDenegada, type RegistroConexiones } from './ficha.js';
 import { buscarGmailOAuth, textoCorreosOAuth } from './gmail-oauth.js';
@@ -27,6 +27,7 @@ export const USO_CONEXIONES =
   '     pa conexiones desconectar <id> [--si]        revoca esa ficha y borra su token local\n' +
   '     pa conexiones conectar github dueño/repo…   conectar GitHub (solo lectura, solo esos repos)\n' +
   '     pa conexiones conectar gmail tu@gmail.com   conectar Gmail (solo lectura, solo bajo petición; contraseña de aplicación)\n' +
+  '     pa conexiones conectar mensajeria           conectar un bot de Telegram dedicado (solo canal/chat/fecha; tras PA_CONECTORES_REALES=1)\n' +
   '     pa conexiones oauth                         estado de los conectores OAuth readonly (tras PA_CONECTORES_OAUTH=1, apagado por defecto)\n' +
   '     pa conexiones oauth conectar gmail|calendario|drive   consentimiento incremental de ese conector, solo su scope readonly\n' +
   '     pa conexiones oauth gmail [texto]           buscar en Gmail por API (remitente/asunto/extracto; nunca el cuerpo)\n' +
@@ -83,6 +84,9 @@ async function comandoOauth(args: readonly string[], d: ComandoDeps): Promise<nu
       if (id === 'mensajeria') {
         d.out(`${descriptor(id).lee}\n`);
         for (const paso of descriptor(id).autorizacion) d.out(`- ${paso}\n`);
+        d.out(
+          'Comando exacto en el PC: pa conexiones conectar mensajeria (token del bot dedicado sin eco; exige PA_CONECTORES_REALES=1).\n',
+        );
         return 0;
       }
       const scopes = scopesConsentimiento(id);
@@ -185,7 +189,10 @@ export async function comandoConexiones(args: readonly string[], d: ComandoDeps)
   if (args[0] === 'oauth') {
     return comandoOauth(args.slice(1), d);
   }
-  if (args[0] !== 'conectar' || (args[1] !== 'github' && args[1] !== 'gmail')) {
+  if (
+    args[0] !== 'conectar' ||
+    (args[1] !== 'github' && args[1] !== 'gmail' && args[1] !== 'mensajeria')
+  ) {
     d.err(`${USO_CONEXIONES}\n`);
     return 2;
   }
@@ -214,6 +221,10 @@ export async function comandoConexiones(args: readonly string[], d: ComandoDeps)
     },
   };
   try {
+    if (args[1] === 'mensajeria' && repos.length !== 0) {
+      d.err(`${USO_CONEXIONES}\n`);
+      return 2;
+    }
     if (args[1] === 'gmail' && repos.length !== 1) {
       d.err(`${USO_CONEXIONES}\n`);
       return 2;
@@ -221,7 +232,9 @@ export async function comandoConexiones(args: readonly string[], d: ComandoDeps)
     const r =
       args[1] === 'gmail'
         ? await conectarGmail(repos[0] ?? '', { ...comun, buscar: d.buscarCorreo })
-        : await conectarGithub(repos, comun);
+        : args[1] === 'mensajeria'
+          ? await conectarMensajeria({ ...comun, env: d.env })
+          : await conectarGithub(repos, comun);
     return r.conectada ? 0 : 1;
   } catch (e) {
     d.err(

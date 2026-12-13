@@ -4,7 +4,7 @@ import { type CalendarioDeps, leerCalendario } from '../conexiones/calendario.js
 import { ConexionDenegada, type RegistroConexiones } from '../conexiones/ficha.js';
 import { type GithubDeps, leerPrsAbiertas } from '../conexiones/github.js';
 import { type BuscarCorreo, leerCorreo } from '../conexiones/gmail.js';
-import type { FuenteMensajeria } from '../conexiones/mensajeria.js';
+import { type FuenteMensajeria, fuenteTelegramMensajeria } from '../conexiones/mensajeria.js';
 import {
   buscarUnificado,
   estadoConexiones,
@@ -89,7 +89,7 @@ export interface ConexionesLeerDeps {
   now?: () => number;
   /** Broker para las propuestas de escritura (aprobación única, sin ejecutor). */
   broker?: ApprovalBroker;
-  /** Solo para pruebas: sustituye la fuente de mensajería (por defecto no hay). */
+  /** Solo para pruebas: sustituye la fuente de mensajería (por defecto, el bot dedicado de Telegram). */
   fuenteMensajeria?: FuenteMensajeria;
   env?: Record<string, string | undefined>;
   /** Bóveda Google para fichas vinculadas OAuth (calendario/Drive sin token propio). */
@@ -167,7 +167,7 @@ export function createConexionesLeerTool(
         env: deps.env,
         fetchFn: deps.fetchFn,
         buscarCorreo: deps.buscarCorreo,
-        fuenteMensajeria: deps.fuenteMensajeria,
+        fuenteMensajeria: deps.fuenteMensajeria ?? fuenteTelegramMensajeria(deps.fetchFn),
         now: deps.now,
         resolverVinculada,
       });

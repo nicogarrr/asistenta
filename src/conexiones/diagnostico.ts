@@ -74,9 +74,9 @@ const GUIA: Record<Conector, FichaGuia> = {
     nombre: 'Mensajería',
     lee: 'canal, chat y fecha (sin texto de los mensajes)',
     flags: ['PA_CONECTORES_REALES'],
-    comando: 'pa conexiones oauth conectar mensajeria',
+    comando: 'pa conexiones conectar mensajeria',
     necesita:
-      'nada todavía: la fuente de metadatos aún no está inyectada en el daemon, así que no crees un segundo bot de BotFather (0 €) hasta que esta guía lo pida; WhatsApp oficial es de empresa y de pago, no se activa',
+      'un bot de Telegram dedicado creado con BotFather (0 €, distinto del canal principal); WhatsApp oficial es de empresa y de pago, no se activa por esta ficha',
   },
 };
 
@@ -93,7 +93,9 @@ function flagActivo(nombre: string, env: Record<string, string | undefined>): bo
 export function diagnosticarConexiones(
   registro: RegistroConexiones,
   env: Record<string, string | undefined> = process.env,
-  opts: { fuenteMensajeria?: boolean } = {},
+  // La fuente de mensajería ya va inyectada (bot dedicado de Telegram en
+  // conexiones_leer); opts solo permite declarar lo contrario en pruebas.
+  opts: { fuenteMensajeria?: boolean } = { fuenteMensajeria: true },
 ): DiagnosticoConector[] {
   const fichas = registro.listar();
   return CONECTORES.map((conector) => {
