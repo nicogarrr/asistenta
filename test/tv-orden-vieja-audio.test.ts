@@ -36,9 +36,14 @@ describe('audio a la tele desde un mensaje viejo', () => {
   });
 
   it('el daemon envuelve el cast de la tool de audio', () => {
-    const cli = readFileSync(new URL('../src/cli.ts', import.meta.url), 'utf8');
+    const threadToolsSrc = readFileSync(
+      new URL('../src/daemon/thread-tools.ts', import.meta.url),
+      'utf8',
+    );
     // staleGuardedCaster envuelve el caster real (en medio puede ir el flag
     // caliente audio:tele de /altavoz tele).
-    expect(cli).toMatch(/staleGuardedCaster\(\s*\(file\) =>[\s\S]{0,500}tvCasterFromVault\(/);
+    expect(threadToolsSrc).toMatch(
+      /staleGuardedCaster\(\s*\(file\) =>[\s\S]{0,500}tvCasterFromVault\(/,
+    );
   });
 });

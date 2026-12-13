@@ -1,9 +1,3 @@
-/**
- * Un álbum (varias fotos de una vez) llega de Telegram como un mensaje por foto con el
- * mismo media_group_id. Antes cada foto era un turno: «¿cuál te gusta más?» con tres fotos
- * recibía tres respuestas sueltas (y las fotos sin texto, «¿qué hago con esta foto?»).
- * Ahora es un solo turno con todas las fotos. Bot API falsa, relojes falsos.
- */
 import { readFileSync } from 'node:fs';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -39,6 +33,8 @@ vi.mock('grammy', () => ({
 import { TelegramChannel } from '../src/channels/telegram.js';
 import type { Inbound } from '../src/channels/types.js';
 import { downloadAlbumPhotos } from '../src/cli.js';
+
+const runTurnSrc = readFileSync(new URL('../src/daemon/run-turn.ts', import.meta.url), 'utf8');
 
 async function open(chat: { id: number; type: string } = { id: 42, type: 'private' }) {
   const got: Inbound[] = [];
@@ -129,7 +125,6 @@ describe('álbum de fotos', () => {
   });
 
   it('el turno añade las fotos del álbum a las imágenes que ve el modelo', () => {
-    const src = readFileSync(new URL('../src/cli.ts', import.meta.url), 'utf8');
-    expect(src).toContain('downloadAlbumPhotos(inbound.albumPhotoFileIds');
+    expect(runTurnSrc).toContain('downloadAlbumPhotos(inbound.albumPhotoFileIds');
   });
 });

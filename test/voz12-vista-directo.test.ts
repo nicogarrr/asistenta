@@ -9,6 +9,10 @@ import {
 
 // Nico (1 nov): que Asistenta hable como un amigo, sin mandarle a comandos.
 const cli = readFileSync(new URL('../src/cli.ts', import.meta.url), 'utf8');
+const comandosDirectoSrc = readFileSync(
+  new URL('../src/daemon/comandos-directo.ts', import.meta.url),
+  'utf8',
+);
 
 describe('la vista en directo se para con un «para» normal', () => {
   it('los avisos no mandan a /screen off ni /camera off', () => {
@@ -47,7 +51,7 @@ describe('la vista en directo se para con un «para» normal', () => {
   });
 
   it('el «para» solo actúa con una vista abierta en ese chat, antes del modelo', () => {
-    expect(cli).toContain(
+    expect(comandosDirectoSrc).toContain(
       'if (!liveViews.has(inbound.chatId) || !liveStopAnswer(inbound.text)) return false;',
     );
     expect(cli).toContain('if (await stopLiveByWords(inbound)) return;');

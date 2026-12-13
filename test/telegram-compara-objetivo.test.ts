@@ -82,8 +82,11 @@ describe('/compara: «🎯 Avisar si baja a …» con el mejor precio', () => {
   });
 
   it('/compara añade el botón con objetivo y /vigila lo usa', () => {
-    const cli = readFileSync(new URL('../src/cli.ts', import.meta.url), 'utf8');
-    expect(cli).toContain('compareTargetButton(report,');
-    expect(cli).toContain('args = vigilaArgsFromCompare(hit);');
+    const comandosVigilaSrc = readFileSync(
+      new URL('../src/daemon/comandos-vigila.ts', import.meta.url),
+      'utf8',
+    );
+    expect(comandosVigilaSrc).toContain('compareTargetButton(report,');
+    expect(comandosVigilaSrc).toContain('args = vigilaArgsFromCompare(hit);');
   });
 });

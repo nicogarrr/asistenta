@@ -11,6 +11,10 @@ import { wideResearch } from '../src/research/wide-research.js';
 
 // Nico (1 nov): que Asistenta hable como un amigo, sin mandarle a comandos.
 const cli = readFileSync(new URL('../src/cli.ts', import.meta.url), 'utf8');
+const comandosCorreoOjoSrc = readFileSync(
+  new URL('../src/daemon/comandos-correo-ojo.ts', import.meta.url),
+  'utf8',
+);
 
 describe('el ojo y la investigación amplia sin mandar a /ojo ni /investiga', () => {
   it('Descargas y Pantalla apagadas se encienden con «enciéndelo»', () => {
@@ -19,9 +23,13 @@ describe('el ojo y la investigación amplia sin mandar a /ojo ni /investiga', ()
     expect(cli).not.toMatch(/\/ojo (descargas|pantalla) on lo enciende/);
     for (const t of ['enciéndelo', 'sí', 'Actívalo!', 'vale']) expect(ojoOnAnswer(t), t).toBe(true);
     for (const t of ['no', 'apágalo', 'qué es esto']) expect(ojoOnAnswer(t), t).toBe(false);
-    expect(cli).toMatch(/answer: \(t\) => \(ojoOnAnswer\(t\) \? `\$\{what\} on` : null\)/);
-    expect(cli).toContain("if (!on) askOjoOn(inbound, 'descargas');");
-    expect(cli).toContain("if (!getScreenEnabled(memoryDb)) askOjoOn(inbound, 'pantalla');");
+    expect(comandosCorreoOjoSrc).toMatch(
+      /answer: \(t\) => \(ojoOnAnswer\(t\) \? `\$\{what\} on` : null\)/,
+    );
+    expect(comandosCorreoOjoSrc).toContain("if (!on) askOjoOn(inbound, 'descargas');");
+    expect(comandosCorreoOjoSrc).toContain(
+      "if (!getScreenEnabled(memoryDb)) askOjoOn(inbound, 'pantalla');",
+    );
   });
 
   it('la investigación amplia pone el ejemplo en palabras y acepta la respuesta', async () => {
@@ -36,6 +44,6 @@ describe('el ojo y la investigación amplia sin mandar a /ojo ni /investiga', ()
       name: 'investiga',
       args: 'amplio precio | iPhone 16, Pixel 9',
     });
-    expect(cli).toContain("preguntas.ask(chatKey(inbound), 'investiga', {");
+    expect(comandosCorreoOjoSrc).toContain("preguntas.ask(chatKey(inbound), 'investiga', {");
   });
 });

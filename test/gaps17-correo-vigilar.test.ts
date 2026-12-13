@@ -158,8 +158,14 @@ describe('gaps-17: «/correo vigilar on|off» — IDLE solo para invitaciones y 
 
   it('el daemon: arranca IDLE con el aviso ligero, y /correo vigilar lo enciende y apaga', () => {
     const cli = readFileSync(new URL('../src/cli.ts', import.meta.url), 'utf8');
+    const comandosCorreoOjoSrc = readFileSync(
+      new URL('../src/daemon/comandos-correo-ojo.ts', import.meta.url),
+      'utf8',
+    );
     expect(cli).toContain('if (necesitaIdle(motivosIdle())) mailIdle.start();');
     expect(cli).toContain("if (paso === 'leido') return;");
-    expect(cli).toMatch(/const vigilar = vigilarOrden\(args\);[\s\S]{0,400}mailIdle\.pause\(\)/);
+    expect(comandosCorreoOjoSrc).toMatch(
+      /const vigilar = vigilarOrden\(args\);[\s\S]{0,400}mailIdle\.pause\(\)/,
+    );
   });
 });

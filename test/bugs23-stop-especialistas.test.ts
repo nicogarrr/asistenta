@@ -1,12 +1,15 @@
-/**
- * Los especialistas y subagentes de `delegate` no llevaban chat: sus marcas de «ocupada»
- * (turno del hijo, permiso que pide) quedaban sin dueño, y /stop en CUALQUIER chat las soltaba
- * 5 s después aunque el hijo siguiera trabajando para otro chat (#1929 solo cubría los hilos).
- * Ahora el hijo hereda el chat del hilo que delega y /stop de otro chat no lo toca.
- */
 import { readFileSync } from 'node:fs';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Config } from '../src/config.js';
+
+const delegateToolSrc = readFileSync(
+  new URL('../src/daemon/delegate-tool.ts', import.meta.url),
+  'utf8',
+);
+const threadToolsSrc = readFileSync(
+  new URL('../src/daemon/thread-tools.ts', import.meta.url),
+  'utf8',
+);
 
 vi.mock('../src/log.js', () => ({
   log: { debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() },
@@ -82,8 +85,9 @@ describe('delegate: el hijo marca «ocupada» a nombre del chat que delega', () 
   });
 
   it('el daemon pasa el chat del hilo a la delegación', () => {
-    const cli = readFileSync('src/cli.ts', 'utf8');
-    expect(cli).toMatch(/startBackgroundDelegate\(thread, job\),[\s\S]{0,160}thread\.chatKey,/);
-    expect(cli).toMatch(/forThread\(threadTools, approve, background, owner\)/);
+    expect(threadToolsSrc).toMatch(
+      /startBackgroundDelegate\(thread, job\),[\s\S]{0,160}thread\.chatKey,/,
+    );
+    expect(delegateToolSrc).toMatch(/forThread\(threadTools, approve, background, owner\)/);
   });
 });

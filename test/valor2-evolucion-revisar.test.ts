@@ -165,9 +165,12 @@ describe('auto-mejora: revisar antes de aplicar', () => {
   });
 
   it('la orden /evolucion entiende revisar / parche / aplicar / descartar y avisa tras el ciclo', () => {
-    const src = readFileSync(new URL('../src/cli.ts', import.meta.url), 'utf8');
-    expect(src).toContain('(revisar|parche|aplicar|descartar)');
-    expect(src).toContain('candidateFromReport(paths.state, out.report)');
-    expect(src).toContain("(action === 'aplicar' || action === 'descartar') &&");
+    const subsistemasFondoSrc = readFileSync(
+      new URL('../src/daemon/subsistemas-fondo.ts', import.meta.url),
+      'utf8',
+    );
+    expect(subsistemasFondoSrc).toContain('(revisar|parche|aplicar|descartar)');
+    expect(subsistemasFondoSrc).toContain('candidateFromReport(paths.state, out.report)');
+    expect(subsistemasFondoSrc).toContain("(action === 'aplicar' || action === 'descartar') &&");
   });
 });

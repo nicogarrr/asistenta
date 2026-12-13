@@ -1,6 +1,8 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it, vi } from 'vitest';
 
+const pageSrc = readFileSync(new URL('../src/webui/page.ts', import.meta.url), 'utf8');
+
 /**
  * Especialistas con efectos pedidos desde el panel web (asis-expertos-3, PR 1). En
  * Telegram nada cambia; en un turno del panel la pregunta sale en la tarjeta
@@ -161,9 +163,15 @@ describe('especialista con efectos desde el panel', () => {
 describe('cableado real', () => {
   it('cli.ts pasa la pregunta del especialista por createSpecialistAsk y /stop la deniega', () => {
     const source = readFileSync(new URL('../src/cli.ts', import.meta.url), 'utf8');
-    expect(source).toContain('createSpecialistAsk({');
-    expect(source).toContain('panelTurn: () => threadOutputs.get(thread.key) !== undefined');
-    expect(source).toContain(
+    const threadToolsSrc = readFileSync(
+      new URL('../src/daemon/thread-tools.ts', import.meta.url),
+      'utf8',
+    );
+    expect(threadToolsSrc).toContain('createSpecialistAsk({');
+    expect(threadToolsSrc).toContain(
+      'panelTurn: () => threadOutputs.get(thread.key) !== undefined',
+    );
+    expect(threadToolsSrc).toContain(
       'viaChannel: (question, signal) => askOncePerTurn(thread, question, signal)',
     );
     expect(source).toContain('denySpecialistAsksForChat(approvals, inbound.chatId)');
@@ -171,9 +179,8 @@ describe('cableado real', () => {
   });
 
   it('el panel solo enseña «una vez» y «denegar» en las preguntas onceOnly', () => {
-    const source = readFileSync(new URL('../src/webui/page.ts', import.meta.url), 'utf8');
-    expect(source).toContain('item.onceOnly === true');
-    expect(source).toMatch(
+    expect(pageSrc).toContain('item.onceOnly === true');
+    expect(pageSrc).toMatch(
       /soloUnaVez && DECISIONES\[j\]\.id !== 'once' && DECISIONES\[j\]\.id !== 'deny'/,
     );
   });

@@ -344,8 +344,12 @@ describe('herramienta ahorro', () => {
 
 describe('cableado en cli.ts (guardas de texto)', () => {
   const cli = readFileSync(new URL('../../src/cli.ts', import.meta.url), 'utf8');
+  const threadToolsSrc = readFileSync(
+    new URL('../../src/daemon/thread-tools.ts', import.meta.url),
+    'utf8',
+  );
   it('la herramienta ahorro solo responde al dueño en su chat privado', () => {
-    expect(cli).toMatch(
+    expect(threadToolsSrc).toMatch(
       /createAhorroTool\(\{\s*db: memoryDb,\s*allowed: \(\) => isOwnerDm\(inboundFor\(thread\), vigilanteOwnerId\),\s*scan: \(\) => scanMail\(memoryDb, ahorroFuenteCorreo\),\s*\}\)/,
     );
   });

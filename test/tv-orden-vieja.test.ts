@@ -142,7 +142,13 @@ describe('la tool tv con un mensaje viejo', () => {
 
   it('el daemon mira la fecha del mensaje del turno y la de /tv', () => {
     const cli = readFileSync(new URL('../src/cli.ts', import.meta.url), 'utf8');
-    expect(cli).toMatch(/staleOrder: \(\) =>\s+staleTvOrderNotice\(inboundFor\(thread\)\.sentAt/);
+    const threadToolsSrc = readFileSync(
+      new URL('../src/daemon/thread-tools.ts', import.meta.url),
+      'utf8',
+    );
+    expect(threadToolsSrc).toMatch(
+      /staleOrder: \(\) =>\s+staleTvOrderNotice\(inboundFor\(thread\)\.sentAt/,
+    );
     expect(cli).toMatch(/staleTvOrderNotice\(inbound\.sentAt/);
   });
 });

@@ -10,6 +10,7 @@ import {
 // «por ejemplo /learn pedir-cita» o «Pásame cada dato así: /routine …». Ahora
 // preguntan normal, nombran las rutinas que hay y la respuesta suelta completa la orden.
 const cli = readFileSync('src/cli.ts', 'utf8');
+const comandosRutinasSrc = readFileSync('src/daemon/comandos-rutinas.ts', 'utf8');
 
 describe('/learn y /routine hablan como un amigo', () => {
   it('ya no enseñan comandos con barra de ejemplo', () => {
@@ -24,7 +25,7 @@ describe('/learn y /routine hablan como un amigo', () => {
     ]) {
       expect(cli).not.toContain(viejo);
     }
-    expect(cli).toContain('`¿Qué rutina repito? Tienes: ${names.slice(0, 10).join(');
+    expect(comandosRutinasSrc).toContain('`¿Qué rutina repito? Tienes: ${names.slice(0, 10).join(');
   });
 
   it('el nombre dicho normal sirve para empezar a grabar', () => {

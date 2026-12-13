@@ -228,8 +228,11 @@ describe('memoria curada (MEMORIA-CURADA.md)', () => {
     const src = readFileSync(join(__dirname, '..', 'src', 'daemon', 'thread-tools.ts'), 'utf8');
     expect(src).toMatch(/curatedFor\(\(\) => esHiloDueno\(thread\)\)/);
     expect(src).not.toMatch(/\?\s*curatedMemory\s*:\s*undefined/);
-    const cli = readFileSync(join(__dirname, '..', 'src', 'cli.ts'), 'utf8');
-    expect(cli).toMatch(
+    const subsistemasFondoSrc = readFileSync(
+      join(import.meta.dirname, '..', 'src', 'daemon', 'subsistemas-fondo.ts'),
+      'utf8',
+    );
+    expect(subsistemasFondoSrc).toMatch(
       /weeklyState\.markSent\('consolida', Date\.now\(\)\);\s*curatedMemory\.grantAfterConsolidation\(\);/,
     );
   });

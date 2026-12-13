@@ -288,6 +288,8 @@ describe('conexiones_leer', () => {
       'de',
       'destino',
       'ficha',
+      // drive_oauth: id del archivo que dio la búsqueda (tras flag y consentimiento).
+      'id',
       'repo',
       'resumen',
       'sin_leer',
@@ -348,6 +350,10 @@ describe('conexiones_leer: puerta y exfiltración', () => {
 
   it('guarda textual: el daemon registra la herramienta con el mismo registro que el panel', () => {
     const cli = readFileSync(join(import.meta.dirname, '..', 'src', 'cli.ts'), 'utf8');
+    const comandosDirectoSrc = readFileSync(
+      join(import.meta.dirname, '..', 'src', 'daemon', 'comandos-directo.ts'),
+      'utf8',
+    );
     const tools = readFileSync(
       join(import.meta.dirname, '..', 'src', 'daemon', 'thread-tools.ts'),
       'utf8',
@@ -362,6 +368,6 @@ describe('conexiones_leer: puerta y exfiltración', () => {
     expect(cli.indexOf('const conexiones = new RegistroConexiones(')).toBeLessThan(
       cli.indexOf('const threadTools = createThreadTools({'),
     );
-    expect(cli).toContain('registro: conexiones,');
+    expect(comandosDirectoSrc).toContain('registro: conexiones,');
   });
 });

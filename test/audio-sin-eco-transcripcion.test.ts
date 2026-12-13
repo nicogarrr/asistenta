@@ -7,6 +7,8 @@ import {
   voiceHeardText,
 } from '../src/channels/telegram-receipts.js';
 
+const runTurnSrc = readFileSync(new URL('../src/daemon/run-turn.ts', import.meta.url), 'utf8');
+
 describe('audio sin eco de la transcripción', () => {
   it('una nota de voz no lleva acuse «transcribiendo»; foto, documento y audio-archivo sí', () => {
     expect(receiptStartsFor('voice')).toBe(false);
@@ -35,9 +37,8 @@ describe('audio sin eco de la transcripción', () => {
   });
 
   it('cli.ts solo arranca el acuse cuando receiptStartsFor lo permite', () => {
-    const src = readFileSync('src/cli.ts', 'utf8');
-    expect(src).toMatch(/if \(kind && receiptStartsFor\(kind\) &&/);
-    expect(src).toContain(
+    expect(runTurnSrc).toMatch(/if \(kind && receiptStartsFor\(kind\) &&/);
+    expect(runTurnSrc).toContain(
       "if (!heard.text.trim()) await receipt.show(voiceHeardText('', inbound.audioIsVideo));",
     );
   });

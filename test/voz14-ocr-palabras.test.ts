@@ -19,8 +19,11 @@ describe('«/ocr» sin archivo habla como un amigo', () => {
 
   it('cli.ts ya no enseña «/ocr md» ni «/ocr todo» y deja el chat esperando el archivo', () => {
     const cli = readFileSync('src/cli.ts', 'utf8');
+    const comandosCorreoOjoSrc = readFileSync('src/daemon/comandos-correo-ojo.ts', 'utf8');
     expect(cli).not.toContain('(también «/ocr md» o «/ocr todo»)');
-    expect(cli).toMatch(/ocrEspera\.arm\(inbound\.chatId\);\s*await say\(inbound, OCR_SIN_ARCHIVO/);
+    expect(comandosCorreoOjoSrc).toMatch(
+      /ocrEspera\.arm\(inbound\.chatId\);\s*await say\(inbound, OCR_SIN_ARCHIVO/,
+    );
   });
 });
 
@@ -96,11 +99,14 @@ describe('el archivo que llega después de «/ocr» sin archivo', () => {
 
   it('el enganche va antes del turno del modelo y solo en el chat del dueño', () => {
     const cli = readFileSync('src/cli.ts', 'utf8');
+    const comandosCorreoOjoSrc = readFileSync('src/daemon/comandos-correo-ojo.ts', 'utf8');
     const control = cli.indexOf("if (control === 'handled') return;");
     const hook = cli.indexOf('const ocrMode = ocrByWords(inbound);', control);
     const turn = cli.indexOf('const thread = await resolveThread(inbound);', control);
     expect(hook).toBeGreaterThan(control);
     expect(hook).toBeLessThan(turn);
-    expect(cli).toMatch(/const ocrByWords = [\s\S]{0,200}isOwnerDm\(inbound, vigilanteOwnerId\)/);
+    expect(comandosCorreoOjoSrc).toMatch(
+      /const ocrByWords = [\s\S]{0,200}isOwnerDm\(inbound, vigilanteOwnerId\)/,
+    );
   });
 });

@@ -177,8 +177,8 @@ describe('el turno del panel dice que fue la red', () => {
   });
 
   it('el daemon lo marca solo en un fallo de red y el servidor lo deja pasar', () => {
-    const cli = readFileSync('src/cli.ts', 'utf8');
-    expect(cli).toContain(
+    const runTurnSrc = readFileSync('src/daemon/run-turn.ts', 'utf8');
+    expect(runTurnSrc).toContain(
       'if (out && autoRetryOn && !result.text.trim() && isOutageError(result.error)) out.outage?.();',
     );
     const server = readFileSync('src/webui/server.ts', 'utf8');

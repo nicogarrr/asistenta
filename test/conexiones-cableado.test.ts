@@ -103,6 +103,10 @@ describe('cableado de /conexiones', () => {
   it('el comando está en el menú, en /help y en la tabla de comandos del daemon', () => {
     expect(TELEGRAM_COMMANDS.map((c) => c.command)).toContain('conexiones');
     const cli = readFileSync(new URL('../src/cli.ts', import.meta.url), 'utf8');
+    const comandosDirectoSrc = readFileSync(
+      new URL('../src/daemon/comandos-directo.ts', import.meta.url),
+      'utf8',
+    );
     expect(cli).toMatch(
       /names: \['conexiones'\], run: \(inbound, args\) => cmdConexiones\(inbound, args\)/,
     );
@@ -110,7 +114,7 @@ describe('cableado de /conexiones', () => {
       /onConexionesButton: crearBotonConexiones\(conexiones, \(press\) =>\s+isOwnerDm\(press, vigilanteOwnerId\),?\s+\)/,
     );
     // El comando exige dueño en privado, no un owner fijo a true.
-    expect(cli).toMatch(
+    expect(comandosDirectoSrc).toMatch(
       /const cmdConexiones = async[\s\S]*?owner: isOwnerDm\(inbound, vigilanteOwnerId\),\s+registro: conexiones,/,
     );
     expect(cli).not.toMatch(/const cmdConexiones = async[\s\S]*?owner: true/);
