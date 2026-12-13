@@ -22,7 +22,6 @@ import { CREADOS_MAX_FIJADOS, CreadosStore } from './creados.js';
 import {
   learnNameAnswer,
   PreguntasPendientes,
-  routineNameAnswer,
   SI_RESPUESTA,
 } from './daemon/pregunta-pendiente.js';
 import { crearRunPersonalChat, respuestaPersonalArgs } from './personal/chat.js';
@@ -87,14 +86,13 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { readFile } from 'node:fs/promises';
-import { homedir, tmpdir } from 'node:os';
+import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { createInterface } from 'node:readline';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import type { AgentTool } from '@earendil-works/pi-agent-core';
 import { loadCalendar } from './agenda/ics.js';
 import { fetchIcsText } from './agenda/ics-fetch.js';
-import { readAgendaOverview } from './agenda/overview.js';
 import { readLocalCalendar } from './agenda/sources.js';
 import { buildAgenda, calendarDaysFor } from './agenda/unified.js';
 import { FollowupTracker, ownerDmFollowups, ownerDmKeyFor } from './alerts/followups.js';
@@ -126,13 +124,8 @@ import { emailAuditRecord } from './channels/email.js';
 import { setupEmailChannel } from './channels/email-setup.js';
 import {
   cleanForTelegram,
-  friendlyError,
-  isAgendaTitle,
-  isCronTitle,
   isReminderTitle,
   isStatusTitle,
-  isWatchListTitle,
-  marksCardTitle,
   marksWithTitles,
   shorten,
   stripVoicePrefix,
@@ -158,9 +151,7 @@ import {
 } from './core/attention-model.js';
 import {
   MODEL_ERROR_ACTION_LABEL,
-  MODEL_ERROR_QUESTION,
   type ModelErrorAction,
-  modelErrorFollowUp,
 } from './core/friendly-error.js';
 import { countUnverifiedInSummaries, dedupeNewFacts, splitCaducidad } from './core/history.js';
 import {
@@ -171,8 +162,6 @@ import {
   isOpenCodeEndpoint,
 } from './core/provider.js';
 import { baseTools } from './core/tool-registry.js';
-import { horarioEnLista, programadaRutinaEs } from './cron/cadencia.js';
-import { parseNatural, parseNaturalConCadencia } from './cron/scheduler.js';
 import { AUTO_RETRY_DELAYS_MS, AutoRetries } from './daemon/auto-retry.js';
 import { capturaDeLaPagina, sigueLaTareaEnCurso } from './daemon/captura-tarea.js';
 import { CloseLoop, closedLine } from './daemon/close-loop.js';
@@ -367,7 +356,7 @@ import { describeBusy, openBusyItems, releaseBusyOpenedBefore, trackBusyIn } fro
 import { inQuietHours, type QuietHours } from './ojo.js';
 import { createDownloadsController, getDownloadsEnabled } from './ojo-downloads.js';
 import { AttentionQueue } from './ojo-events.js';
-import { MEMORIA_FORGET_ASK, memoriaForgetAnswer, WIDE_EXAMPLE } from './ojo-respuestas.js';
+import { MEMORIA_FORGET_ASK, memoriaForgetAnswer, } from './ojo-respuestas.js';
 import { type ScanOutcome, scanScreenOnce } from './ojo-screen.js';
 import { openGymCliError, openGymPaired } from './opengym/cli-text.js';
 import { OpenGymError } from './opengym/client.js';
@@ -385,15 +374,6 @@ import {
 import { Gate, runPermisosCommand } from './permissions.js';
 import { AskFirstStore, askFirstFromText, runAskFirstCommand } from './preguntar-antes.js';
 import { migrateLocalPresetPin } from './preset-migration.js';
-import { deepResearch, renderReport } from './research/deep-research.js';
-import {
-  parseWideArgs,
-  renderWideReport,
-  WIDE_MAX_ITEMS,
-  wideCsvAttachment,
-  wideResearch,
-  wideResearchEnabled,
-} from './research/wide-research.js';
 import { routineHistoryAt } from './routine-history.js';
 import { type ScriptEvent, scriptsCommand, UserScripts } from './scripts-eventos.js';
 import { drainThreadTails } from './shutdown-drain.js';
@@ -409,10 +389,8 @@ import {
 } from './startup.js';
 import { WebDemoRecorder, webDemoFollowUp } from './teach-demo-web.js';
 import {
-  buildTriggerPrompt,
   formatTriggerList,
   parseEventoMatch,
-  parseTriggerAdd,
   TriggerEngine,
 } from './triggers.js';
 import {
@@ -481,7 +459,6 @@ import {
   CommandRoutineStore,
   commandRoutinesEnabled,
   fireCommandRoutine,
-  isCommandRoutine,
 } from './command-routine.js';
 import {
   CompraStore,
@@ -568,7 +545,7 @@ import { ESPEJO_PERFIL, OwnerProfile } from './memory/profile.js';
 import { esTemaConocido, textoMemoriaPorTemas, textoTemaMemoria } from './memory/temas-comando.js';
 import { currentLimits, getPace } from './notice-pace.js';
 import { makeStrangerHint } from './owner-id-hint.js';
-import { evolveNowAnswer, stopWatchingWords, unknownCommandText } from './palabras-vigilancia.js';
+import { evolveNowAnswer, unknownCommandText } from './palabras-vigilancia.js';
 import {
   type PanelListenProblem,
   panelBootFacts,
@@ -583,14 +560,10 @@ import { tvToolDeps } from './plugins/tv.js';
 import { ProactividadStore, startProactividadTimer } from './proactividad.js';
 import { RoutineDeliveryStore } from './routine-delivery.js';
 import {
-  buildMacroPrompt,
   canonicalMacroName,
   detectMacroParams,
   isMacroName,
-  parseMacroArgs,
-  procedurePrompt,
   RoutineRunner,
-  summarizeRoutine,
 } from './routines.js';
 import {
   applySavedComputerOff,
@@ -627,11 +600,10 @@ import { startTelegramEstado } from './telegram-estado.js';
 import { backToMainAnswer, topicReadyText } from './temas.js';
 import { timeZoneDoctorLine, withTimeZoneProblem } from './timezone-doctor.js';
 import { textoTemas } from './tools/expertos.js';
-import { createFetchTool, fetchPage, isFetchableResolved } from './tools/fetch.js';
+import { fetchPage } from './tools/fetch.js';
 import { refrescarPaginaGastos } from './tools/gastos.js';
 import { createGoalTool } from './tools/goal.js';
 import { type GymKind, gymAnswer } from './tools/opengym.js';
-import { parseViajeArgs, preparaViaje } from './tools/prepara-viaje.js';
 import {
   FiredReminders,
   formatReminderRows,
@@ -652,8 +624,7 @@ import { sandboxDoctorLines } from './tools/shell-sandbox.js';
 import { playAudioFile, playbackRestoreText } from './tools/system.js';
 import { TraficoVistosStore } from './tools/trafico.js';
 import { createTvTool, explainTvError, tvLastOrderAt } from './tools/tv.js';
-import { briefingWeatherLine, geocodePlace } from './tools/weather.js';
-import { buildWebBackends } from './tools/web.js';
+import { geocodePlace } from './tools/weather.js';
 import { listWindows } from './tools/windows.js';
 import { startTvButtonListener, type TvButtonListener } from './tv/button-listener.js';
 import { tvFastPathIntent } from './tv/fast-path.js';
@@ -728,35 +699,20 @@ import {
   wakeVadEnabled,
 } from './voice/wake.js';
 import {
-  COMPARE_WATCH_STALE,
-  CompareWatchLinks,
-  compareProduct,
-  describeCompare,
-} from './watch/compare.js';
-import {
-  AVISAR_OTRA_VEZ,
-  describeWatch,
-  eur,
-  PAGE_MUTE_MS,
   PageWatchStore,
-  parseVigilaArgs,
-  watchFromAnswer,
-  watchNamed,
-  watchNotFound,
 } from './watch/pages.js';
-import { WebRouter } from './web/router.js';
 import { panelActividadAsync } from './webui/actividad.js';
 import { textoPlano } from './webui/atajo.js';
 import { panelContextoDeHilos } from './webui/contexto.js';
 import { createOwnerGoalsReader } from './webui/goals.js';
 import { mapaMemoria } from './webui/mapa-memoria.js';
-import { panelNextUp, panelRoutines, panelScopeVisible } from './webui/next-up.js';
+import { panelNextUp, panelRoutines, } from './webui/next-up.js';
 import { editarMetaPanel, editarRutinaPanel, editarTareaPanel } from './webui/panel-edit.js';
 import { panelRepartos } from './webui/repartos.js';
 import { panelAllowedHosts, startWebUi } from './webui/server.js';
 import { panelTareas } from './webui/tareas.js';
 import { vozPanelPrompt } from './webui/voz-turno.js';
-import { buildWeeklySummary, isWeeklyDue, WeeklyState } from './weekly.js';
+import { isWeeklyDue, WeeklyState } from './weekly.js';
 
 const USAGE = `Asistenta (pa): tu asistente personal en tu propio PC
 En Windows, "pa" es "node dist\\cli.js" dentro de la carpeta de Asistenta.
@@ -856,13 +812,8 @@ import {
 import { BACKGROUND_JOB_MAX_AGE_MS, BackgroundJobJournal } from './core/background-journal.js';
 import { buildContextNote } from './daemon/context-note.js';
 import {
-  BORRAR_SUB,
   commandRoutineTag,
   inChatScope,
-  nextRunLabel,
-  routineNameFromPrompt,
-  runCronCommand,
-  scheduledAgendaText,
 } from './daemon/cron-command.js';
 import {
   approvalsDbPath,
@@ -906,6 +857,8 @@ export { type TvButtonAction, tvButtonAction } from './daemon/tv-button.js';
 import { createBandejaDaemon } from './daemon/bandeja-daemon.js';
 import { createBriefingDeps } from './daemon/briefing-deps.js';
 import { createComandosCorreoOjo } from './daemon/comandos-correo-ojo.js';
+import { createComandosRutinas } from './daemon/comandos-rutinas.js';
+import { createComandosVigila } from './daemon/comandos-vigila.js';
 import {
   capturePageIfOpen,
   looksLikeFollowUp,
@@ -926,23 +879,10 @@ import {
   VIGILANTE_AGENDA_DAYS,
 } from './daemon/turn-helpers.js';
 import {
-  compareTargetButton,
-  compareWatchButtons,
-  PRICE_SWEEP_REMOVED_TEXT,
-  precioMuteArgs,
   reminderButtons,
-  vigilaSilenceArgs,
-  vigilaSilenceReply,
 } from './daemon/watch-buttons.js';
 import {
-  cronListButtons,
-  formatWatchList,
-  pageNotice,
   skillsSearchReply,
-  vigilaArgsFromCompare,
-  vigilanciasErrorNote,
-  vigilanciasReply,
-  watchListButtons,
 } from './daemon/watch-replies.js';
 
 export {
@@ -4970,446 +4910,47 @@ async function serveCommand(control?: ControlStartup): Promise<number> {
     );
   };
 
-  const cmdRoutine = async (thread: Thread, inbound: Inbound, args: string): Promise<void> => {
-    const name = args.trim().split(/\s+/)[0] ?? '';
-    if (!name) {
-      const names = store
-        .listRoutines()
-        .filter(
-          (r) =>
-            (r.scope === thread.key || r.scope === `${thread.chatKey}#main`) &&
-            r.kind === 'procedure',
-        )
-        .map((r) => r.name);
-      if (!names.length) {
-        await say(
-          inbound,
-          'Aún no me has enseñado ninguna rutina. Si quieres, dime cómo la llamo y te miro mientras la haces.',
-          { quote: true },
-        );
-        askLearnName(inbound);
-        return;
-      }
-      preguntas.ask(chatKey(inbound), 'routine', {
-        answer: routineNameAnswer(names),
-      });
-      await say(inbound, `¿Qué rutina repito? Tienes: ${names.slice(0, 10).join(', ')}.`, {
-        quote: true,
-      });
-      return;
-    }
-    const routine =
-      store.getRoutine(thread.key, name) ?? store.getRoutine(`${thread.chatKey}#main`, name);
-    if (!routine) {
-      // «/routine Pedir cita» o «/routine Informe»: el nombre dicho normal (mayúsculas,
-      // tildes, espacios en vez de guiones) es el de una rutina que ya existe.
-      const loose = routineNameAnswer(
-        store
-          .listRoutines()
-          .filter((r) => r.scope === thread.key || r.scope === `${thread.chatKey}#main`)
-          .map((r) => r.name),
-      );
-      const whole = loose(args);
-      const first = whole ? null : loose(name);
-      const again =
-        whole ?? (first ? [first, ...args.trim().split(/\s+/).slice(1)].join(' ') : null);
-      if (again && again !== args.trim()) return cmdRoutine(thread, inbound, again);
-      // Not a stored name, so it may be how a person asks for a new one:
-      // "/routine cada mañana a las 8 resumen del día". The Spanish schedule in
-      // the words becomes a real cron routine instead of "no such routine".
-      const parsed = parseNatural(args.trim()) ?? parseNaturalConCadencia(args.trim());
-      if (parsed) {
-        const created = store.saveRoutine({
-          scope: thread.key,
-          name: routineNameFromPrompt(parsed.prompt),
-          kind: 'schedule',
-          prompt: parsed.prompt,
-          schedule: parsed.schedule,
-        });
-        // Live at once: a routine that only fires after a restart is one the user
-        // has to remember they asked for.
-        routineRunner.sync();
-        const live = routineRunner
-          .status()
-          .find((s) => s.scope === created.scope && s.name === created.name);
-        await say(
-          inbound,
-          [
-            `Rutina "${created.name}" ${programadaRutinaEs(created)}.`,
-            `Tarea: ${created.prompt}`,
-            `Próxima ejecución: ${nextRunLabel(created.schedule, live?.next)}.`,
-            'La verás en tu agenda.',
-          ].join('\n'),
-          { quote: true },
-        );
-        return;
-      }
-      await say(inbound, `No tengo ninguna rutina llamada "${name}".`, { quote: true });
-      return;
-    }
-    // A macro takes clave=valor arguments and validates ALL of them before
-    // substituting anything: a bad call gets the full error list and runs
-    // nothing. A plain routine takes no arguments at all.
-    const tokens = args.trim().split(/\s+/).slice(1);
-    let prompt: string;
-    if (isMacroName(routine.name) && !routine.params?.length) {
-      // The macro/ namespace never falls back to a plain replay: without a
-      // valid contract the steps would reach the model with raw {placeholders}.
-      await say(
-        inbound,
-        `La macro ${routine.name} no tiene un contrato de parámetros válido: no se ejecuta. Habría que enseñármela otra vez.`,
-        { quote: true },
-      );
-      return;
-    } else if (routine.params?.length) {
-      const parsed = parseMacroArgs(tokens);
-      if (!parsed.ok) {
-        preguntas.ask(chatKey(inbound), 'routine', {
-          answer: (t) => (/^\S+=\S+(?:\s+\S+=\S+)*$/.test(t) ? `${routine.name} ${t}` : null),
-        });
-        await say(
-          inbound,
-          `${parsed.error} Dime los datos así: «${routine.params.map((p) => `${p.name}=...`).join(' ')}».`,
-          { quote: true },
-        );
-        return;
-      }
-      const built = buildMacroPrompt(routine, parsed.args);
-      if (!built.ok) {
-        await say(inbound, built.error, { quote: true });
-        return;
-      }
-      prompt = built.prompt;
-    } else if (tokens.length) {
-      preguntas.ask(chatKey(inbound), 'routine', {
-        answer: (t) => (SI_RESPUESTA.test(t) ? routine.name : null),
-      });
-      await say(
-        inbound,
-        `"${routine.name}" no tiene parámetros: se repite tal cual. ¿La repito? Dime «sí».`,
-        { quote: true },
-      );
-      return;
-    } else {
-      prompt =
-        routine.kind === 'schedule' && routine.prompt ? routine.prompt : procedurePrompt(routine);
-    }
-    // F4: una rutina de comando jamás se manda al modelo.
-    if (isCommandRoutine(routine)) {
-      preguntas.ask(chatKey(inbound), 'cron', {
-        answer: (t) => (SI_RESPUESTA.test(t) ? `probar ${routine.name}` : null),
-      });
-      await say(
-        inbound,
-        `"${routine.name}" es una rutina de comando: no la hago con el modelo. ¿La pruebo ahora? Dime «sí».`,
-        { quote: true },
-      );
-      return;
-    }
-    store.markRoutineRun(routine.scope, routine.name);
-    messageThread.set(`${chatKey(inbound)}:${inbound.messageId}`, thread.key);
-    await enqueue(thread, () => runTurn(thread, inbound, prompt, {}));
-  };
-
-  const cmdRoutines = async (inbound: Inbound): Promise<void> => {
-    const chatKey_ = chatKey(inbound);
-    const list = store.listRoutines().filter((r) => inChatScope(r.scope, chatKey_));
-    if (!list.length) {
-      await say(inbound, 'Todavía no hay rutinas. Si quieres enseñarme una, dime cómo la llamo.', {
-        quote: true,
-      });
-      return;
-    }
-    await say(
-      inbound,
-      [
-        `Rutinas: ${list.length}`,
-        ...list.map((r) =>
-          [
-            `- ${r.name} (${r.kind})${r.schedule ? ` [${horarioEnLista(r)}]` : ''}`,
-            summarizeRoutine(r),
-          ].join(': '),
-        ),
-      ].join('\n'),
-      { quote: true },
-    );
-  };
-
-  /** /previsto: lo que haré por ti, por hora (recordatorios, rutinas, resumen de la bandeja). */
-  const cmdPrevisto = async (inbound: Inbound, args: string): Promise<void> => {
-    const { extrasBandeja, previstoFilas, previstoRango, previstoTexto } = await import(
-      './previsto.js'
-    );
-    const rango = previstoRango(args);
-    if (!rango) {
-      await say(inbound, 'Uso: /previsto (24 h), /previsto hoy o /previsto semana.', {
-        quote: true,
-      });
-      return;
-    }
-    const chatKey_ = chatKey(inbound);
-    const routines = store.listRoutines().filter((r) => inChatScope(r.scope, chatKey_));
-    const extras: Array<{ at: Date; text: string; cada?: string }> = [];
-    if (isOwnerDm(inbound, vigilanteOwnerId)) {
-      // El resumen de la noche de la bandeja (src/bandeja/resumen.ts), a su hora.
-      // Solo sale si hay algo: se dice cuántas lleva esta noche (extrasBandeja).
-      const { digestHora, digestItems } = await import('./bandeja/resumen.js');
-      const [h, m] = digestHora(bandejaStore).split(':');
-      const hoy = localDay();
-      extras.push(
-        ...extrasBandeja(`${Number(m)} ${Number(h)} * * *`, new Date(), {
-          pendientes: digestItems(bandejaStore, inbound.chatId, hoy).length,
-          yaSalioHoy: bandejaStore.getMeta('last_digest_day') === hoy,
-        }),
-      );
-    }
-    const now = new Date();
-    const out = previstoFilas(
-      routines,
-      liveNextOf(() => routineRunner.status()),
-      rango,
-      now,
-      extras,
-    );
-    await say(inbound, previstoTexto(out, rango, now), { quote: true });
-  };
-
-  /**
-   * /cron: gestión de las rutinas programadas del chat, viva y sin reinicio
-   * (routineRunner.sync tras cada cambio). Limitación declarada (hallazgo del
-   * item 14): las entradas PA_CRON del entorno se parsean y validan al boot
-   * pero NUNCA se programan ni tienen chat destino; este comando opera sobre
-   * las rutinas del store, que son las que de verdad disparan.
-   */
-  /**
-   * /disparador: event triggers for stored routines, token-zero dispatch.
-   * Same live rule as /cron: a saved trigger works without a daemon restart
-   * (the engine reads the store on every event, no timers to rebuild).
-   */
-  const cmdTrigger = async (thread: Thread, inbound: Inbound, args: string): Promise<void> => {
-    const chatKey_ = chatKey(inbound);
-    const [subRaw, ...restParts] = args.trim().split(/\s+/).filter(Boolean);
-    const sub = (subRaw ?? '').toLowerCase();
-    const rest = restParts.join(' ');
-    if (BORRAR_SUB.test(sub)) {
-      const n = Number(rest.trim());
-      const scoped = store.listTriggers().filter((t) => inChatScope(t.scope, chatKey_));
-      const victim = Number.isInteger(n) && n >= 1 ? scoped[n - 1] : undefined;
-      if (!victim) {
-        if (!scoped.length) {
-          await say(inbound, 'No tienes disparadores que quitar.', { quote: true });
-          return;
-        }
-        // La respuesta normal («el 2») completa el /disparador del (Nico, 1 nov).
-        preguntas.ask(chatKey_, 'disparador', {
-          answer: (t) => {
-            const k = Number(/^(?:el\s+|la\s+)?(\d+)[.!]*$/i.exec(t.trim())?.[1]);
-            return Number.isInteger(k) && k >= 1 && k <= scoped.length ? `del ${k}` : null;
-          },
-        });
-        await say(inbound, `¿Cuál quito? Dime su número.\n${formatTriggerList(scoped)}`, {
-          quote: true,
-        });
-        return;
-      }
-      store.deleteTrigger(victim.id);
-      await say(
-        inbound,
-        `Disparador ${n} borrado: [${victim.event}] "${victim.match}" ya no dispara ${victim.routine}.`,
-        { quote: true },
-      );
-      return;
-    }
-    if (!rest.trim() && !sub) {
-      await say(
-        inbound,
-        formatTriggerList(store.listTriggers().filter((t) => inChatScope(t.scope, chatKey_))),
-        { quote: true },
-      );
-      return;
-    }
-    const parsed = parseTriggerAdd(args.trim());
-    if (!parsed.ok) {
-      preguntas.ask(chatKey_, 'disparador', { accepts: (t) => parseTriggerAdd(t).ok });
-      await say(inbound, parsed.error, { quote: true });
-      return;
-    }
-    const { event, match, routine: routineName, args: macroArgs } = parsed.value;
-    const routine =
-      store.getRoutine(thread.key, routineName) ??
-      store.getRoutine(`${chatKey_}#main`, routineName);
-    if (!routine) {
-      await say(
-        inbound,
-        `No tengo ninguna rutina llamada "${routineName}". Enséñamela primero y luego la engancho a este disparador.`,
-        { quote: true },
-      );
-      return;
-    }
-    if (!routine.enabled) {
-      await say(
-        inbound,
-        `La rutina "${routineName}" está desactivada: reactívala antes de dispararla.`,
-        { quote: true },
-      );
-      return;
-    }
-    // A macro is only triggerable when its fixed args satisfy the whole contract
-    // TODAY: an event can never supply what is missing later.
-    const probe = buildTriggerPrompt(routine, {
-      id: '',
-      scope: routine.scope,
-      routine: routine.name,
-      event,
-      match,
-      args: macroArgs,
-      enabled: true,
-      cooldownSeconds: 0,
-      lastFiredAt: null,
-      createdAt: '',
-    });
-    if (!probe.ok) {
-      if (isMacroName(routineName)) {
-        preguntas.ask(chatKey_, 'disparador', {
-          answer: (t) => (/^\S+=\S+(?:\s+\S+=\S+)*$/.test(t) ? `${args.trim()} ${t}` : null),
-        });
-      }
-      await say(
-        inbound,
-        `Esa rutina no se puede disparar por evento: ${probe.error}. ` +
-          (isMacroName(routineName)
-            ? 'Dime sus parámetros fijos como clave=valor, por ejemplo «fichero=documentos», y lo guardo.'
-            : ''),
-        { quote: true },
-      );
-      return;
-    }
-    const scope = routine.scope;
-    const saved = store.saveTrigger({
-      scope,
-      routine: routine.name,
-      event,
-      match,
-      args: macroArgs,
-      // «evento» ya dispara una sola vez por evento (calendar-trigger.ts): con el enfriamiento
-      // de 5 min, dos reuniones seguidas no avisarían la segunda.
-      ...(event === 'evento' ? { cooldownSeconds: 0 } : {}),
-    });
-    // Un disparador de correo necesita la conexión IDLE: arranca ya, sin reiniciar
-    // (start() no hace nada si ya estaba en marcha).
-    if (event === 'correo') mailIdle.start();
-    await say(
-      inbound,
-      `Disparador guardado: cuando [${event}] contenga "${match}", disparo "${routine.name}" ` +
-        `(mínimo cada ${saved.cooldownSeconds}s). Lo verás en la lista de disparadores.`,
-      { quote: true },
-    );
-  };
-
-  const cmdCron = async (thread: Thread, inbound: Inbound, args: string): Promise<void> => {
-    // La lógica vive en runCronCommand (exportada) para que los canarios del
-    // comando — colisiones, aislamiento por chat, sync en vivo — corran
-    // contra un Store y un RoutineRunner reales sin levantar el daemon.
-    const text = marksWithTitles(
-      runCronCommand(
-        {
-          store,
-          routineRunner,
-          threadKey: thread.key,
-          chatKey: chatKey(inbound),
-          delivery: routineDelivery,
-          commands: commandRoutines,
-          isOwner: isOwnerDm(inbound, vigilanteOwnerId),
-          commandCwd: homedir(),
-          goals: goalStore,
-          ask: (opts) => preguntas.ask(chatKey(inbound), 'cron', opts),
-          history: routineHistoryAt(paths.state, routineBornAt),
-          stops: routineStops,
-        },
-        args,
-      ),
-      isCronTitle,
-    );
-    // Solo la lista (/cron sin más) lleva botones; las respuestas de una suborden no.
-    const buttons = args.trim()
-      ? undefined
-      : cronListButtons(store.listRoutines().filter((r) => inChatScope(r.scope, chatKey(inbound))));
-    await say(inbound, text, { quote: true, format: 'marks', buttons });
-  };
-
-  /**
-   * The scheduled half of the routines, with their next fire.
-   *
-   * The live runner is the source of truth for "when": it is what will actually
-   * fire, held first runs included. The store is the source of truth for what
-   * exists, so a routine that failed to register is still listed instead of
-   * silently missing from the agenda.
-   */
-  const scheduledAgenda = (inbound: Inbound): string =>
-    scheduledAgendaText({
-      store,
-      routineRunner,
-      chatKey: chatKey(inbound),
-      commands: commandRoutines,
-    });
-
-  const personalAgenda = (inbound: Inbound, days = 7): Promise<string> =>
-    readAgendaOverview(
-      {
-        authorised: () => inbound.authorised && isOwnerDm(inbound, vigilanteOwnerId),
-        calendar: (window) =>
-          loadCalendar({
-            readLocal: () => readLocalCalendar(join(paths.state, 'calendar', 'local.ics')),
-            getUrl: () => vaultGet('calendar:icsUrl'),
-            fetchText: (url) => fetchIcsText(url),
-            readGoogle: googleCalendarReader(),
-            days: window,
-          }),
-        followups: () => followups.forChat(chatKey(inbound), 200),
-        routines: () => scheduledAgenda(inbound),
-        goals: () => goalStore.list().filter((goal) => inChatScope(goal.scope, chatKey(inbound))),
-        tasks: () => new TaskBoard(join(paths.state, 'tareas.json')).all(chatKey(inbound)),
-        // El tiempo de hoy arriba, el mismo del resumen (PA_WEATHER_*); sin configurar, nada.
-        weather: briefingWeather ? () => briefingWeatherLine(briefingWeather) : undefined,
-      },
-      days,
-    );
-  const cmdAgenda = async (inbound: Inbound, args = ''): Promise<void> => {
-    // Keep the established routine listing available without revealing private sources.
-    const text =
-      args.trim() === 'rutinas' || !isOwnerDm(inbound, vigilanteOwnerId)
-        ? scheduledAgenda(inbound)
-        : await personalAgenda(inbound);
-    await say(inbound, marksWithTitles(text, isAgendaTitle), { quote: true, format: 'marks' });
-  };
-
-  /**
-   * /viaje <origen> <destino> <fecha> [desde HH:MM] [carreteras]: trenes Renfe,
-   * tráfico DGT, tiempo y choques de agenda, sin pasar por el modelo. El calendario
-   * local y Google solo se leen en el chat privado del dueño, como en la herramienta
-   * `calendar`; fuera de ahí, la agenda sale como «sin calendario».
-   */
-  const cmdViaje = async (inbound: Inbound, args = ''): Promise<void> => {
-    const parsed = parseViajeArgs(args, new Date());
-    if (!parsed.ok) {
-      await say(inbound, parsed.error, { quote: true });
-      return;
-    }
-    const owner = isOwnerDm(inbound, vigilanteOwnerId);
-    const { text } = await preparaViaje(parsed.args, {
-      env: process.env,
-      calendarSources: {
-        readLocal: () =>
-          owner
-            ? readLocalCalendar(join(paths.state, 'calendar', 'local.ics'))
-            : Promise.resolve(undefined),
-        getUrl: () => vaultGet('calendar:icsUrl'),
-        fetchText: (url) => fetchIcsText(url),
-        readGoogle: () => (owner ? googleCalendarReader()() : Promise.resolve(undefined)),
-      },
-    });
-    await say(inbound, text, { quote: true });
-  };
+  // Comandos /routine, /routines, /previsto, /trigger, /cron, /agenda y
+  // /viaje en daemon/comandos-rutinas.ts (troceo fase 5). bandejaStore,
+  // briefingWeather, enqueue y runTurn nacen después: getters, se leen
+  // en cada uso (misma semántica tardía del closure, sin TDZ).
+  const {
+    cmdRoutine,
+    cmdRoutines,
+    cmdPrevisto,
+    cmdTrigger,
+    cmdCron,
+    personalAgenda,
+    cmdAgenda,
+    cmdViaje,
+  } = createComandosRutinas({
+    say,
+    store,
+    commandRoutines,
+    routineRunner,
+    routineStops,
+    routineDelivery,
+    routineBornAt,
+    preguntas,
+    askLearnName,
+    messageThread,
+    followups,
+    goalStore,
+    mailIdle,
+    vigilanteOwnerId,
+    get bandejaStore() {
+      return bandejaStore;
+    },
+    get briefingWeather() {
+      return briefingWeather;
+    },
+    get enqueue() {
+      return enqueue;
+    },
+    get runTurn() {
+      return runTurn;
+    },
+  });
 
   const cmdMemory = async (inbound: Inbound): Promise<void> => {
     // Resolución de inspección: NUNCA crea hilo y, a falta de intención
@@ -5436,432 +4977,39 @@ async function serveCommand(control?: ControlStartup): Promise<number> {
     await say(inbound, runMemoryCommand(memory, key), { quote: true });
   };
 
-  /**
-   * Texto de una página pública, por el mismo camino (y el mismo control SSRF) que la tool
-   * fetch. La tool devuelve el texto dentro de una valla `<fetched_content>`; aquí se quita.
-   */
-  const fetchPageText = async (url: string): Promise<string> => {
-    const tool = createFetchTool(50_000);
-    const res = await tool.execute('pagewatch', { url, format: 'text' });
-    const raw = res.content.map((c) => (c.type === 'text' ? c.text : '')).join('\n');
-    const m = /<fetched_content[^>]*>\n?([\s\S]*?)\n?<\/fetched_content>/.exec(raw);
-    return m?.[1] ?? raw;
-  };
-
-  /**
-   * HTML crudo de una ficha, por el MISMO camino con control SSRF (fetchPage). Lo usan
-   * las lecturas estructuradas de tiendas (páginas vigiladas y /compara); el extractor
-   * con consenso necesita el marcado (JSON-LD/meta), no el texto plano.
-   */
-  const fetchPageHtml = async (url: string): Promise<string> =>
-    (await fetchPage(url, { format: 'html', maxChars: 600_000 })).text;
-
-  /**
-   * /vigila <url> [objetivo=500€] [baja=15%] [palabra=agotado] [nombre]: avisa cuando
-   * cambie el precio de una página, cuando baje de un objetivo o un %, o cuando una
-   * palabra aparezca/desaparezca.
-   */
-  // «👀 Vigilar» de /compara: id corto → enlace (una vez, 24 h, mismo chat).
-  const compareWatchLinks = new CompareWatchLinks(
-    Date.now,
-    200,
-    join(paths.state, 'botones', 'compara.json'),
-  );
-  const cmdVigila = async (inbound: Inbound, rawArgs: string): Promise<void> => {
-    let args = rawArgs;
-    const fromButton = /^enlace ([0-9a-f]{8})$/.exec(rawArgs.trim());
-    if (fromButton?.[1]) {
-      const hit = compareWatchLinks.takeEntry(fromButton[1], inbound.chatId);
-      if (!hit) return void (await say(inbound, COMPARE_WATCH_STALE, { quote: true }));
-      args = vigilaArgsFromCompare(hit);
-    }
-    const silence = vigilaSilenceArgs(rawArgs);
-    if (silence) {
-      const w =
-        silence.action === 'silenciar'
-          ? pageWatches.mute(inbound.chatId, silence.id, PAGE_MUTE_MS)
-          : pageWatches.unmute(inbound.chatId, silence.id);
-      const reply = vigilaSilenceReply(silence.action, w);
-      return void (await say(inbound, reply.text, {
-        quote: true,
-        ...(reply.buttons.length ? { buttons: reply.buttons } : {}),
-      }));
-    }
-    let parsed: ReturnType<typeof parseVigilaArgs>;
-    try {
-      parsed = parseVigilaArgs(args);
-    } catch (err) {
-      return void (await say(inbound, friendlyError(err), { quote: true }));
-    }
-    const rawUrl = parsed?.url;
-    if (!parsed || !rawUrl) {
-      preguntas.ask(chatKey(inbound), 'vigila', { needsUrl: true });
-      return void (await say(
-        inbound,
-        '¿Qué página quieres que vigile? Pásame el enlace y te aviso si cambia el precio.',
-        { quote: true },
-      ));
-    }
-    if (!(await isFetchableResolved(rawUrl))) {
-      return void (await say(inbound, 'Solo puedo vigilar enlaces públicos http(s).', {
-        quote: true,
-      }));
-    }
-    try {
-      const w = pageWatches.add(inbound.chatId, rawUrl, parsed.label, parsed.keyword, {
-        targetCents: parsed.targetCents ?? undefined,
-        dropPct: parsed.dropPct ?? undefined,
-        notifySoldOut: parsed.notifySoldOut ?? undefined,
-      });
-      const extra = [
-        w.keyword ? `buscando "${w.keyword}"` : '',
-        w.targetCents !== null ? `objetivo ${eur(w.targetCents)}` : '',
-        w.dropPct !== null ? `aviso si baja un ${w.dropPct} %` : '',
-        w.notifySoldOut ? 'aviso si se agota' : '',
-      ]
-        .filter(Boolean)
-        .join(', ');
-      await say(
-        inbound,
-        `Vale, vigilo ${w.label || w.url} (id ${w.id})${extra ? ` (${extra})` : ''}. Miro cada 2 horas y te aviso si cambia.`,
-        {
-          quote: true,
-        },
-      );
-      void checkPageWatch(w.id);
-    } catch (err) {
-      await say(inbound, friendlyError(err), { quote: true });
-    }
-  };
-
-  const cmdVigilando = async (inbound: Inbound): Promise<void> => {
-    const list = pageWatches.list(inbound.chatId);
-    const text = formatWatchList(list);
-    await say(inbound, marksWithTitles(text, isWatchListTitle), {
-      quote: true,
-      format: 'marks',
-      buttons: watchListButtons(list),
-    });
-  };
-
-  /** /vigilancias: todo lo que vigilo en este chat (páginas, precios, rutinas, ojo); solo lectura. */
-  const cmdVigilancias = async (inbound: Inbound): Promise<void> => {
-    const { collectWatches, defaultSources } = await import('./watch/overview-cli.js');
-    const { entries, errors } = collectWatches(defaultSources());
-    const r = vigilanciasReply(entries, inbound.chatId);
-    const note = vigilanciasErrorNote(errors);
-    await say(inbound, r.text + note, { quote: true, format: 'marks', buttons: r.buttons });
-  };
-
-  /** Silenciada: «avísame otra vez» quita el silencio sin escribir el comando. */
-  const askAvisarOtraVez = (inbound: Inbound, id: string): void =>
-    preguntas.ask(chatKey(inbound), 'vigila', {
-      answer: (t) => (AVISAR_OTRA_VEZ.test(t.trim()) ? `avisar ${id}` : null),
-    });
-  /** Fallo del modelo en el chat: «sí» resume la conversación o repite el mensaje. */
-  const modelErrorAsk = (
-    inbound: Inbound,
-    r: { text: string; error: string | null },
-    ask: boolean,
-  ): string => {
-    const cmd = !ask || r.text.trim() || !r.error ? null : modelErrorFollowUp(r.error);
-    if (!cmd) return '';
-    preguntas.ask(chatKey(inbound), cmd, { answer: (t) => (SI_RESPUESTA.test(t) ? '' : null) });
-    return ` ${MODEL_ERROR_QUESTION[cmd]}`;
-  };
-  /** /precio <id>: histórico de la vigilancia (mín/mediana/máx, evolución y avisos). */
-  const cmdPrecio = async (inbound: Inbound, args: string): Promise<void> => {
-    if (precioMuteArgs(args)) {
-      return void (await say(inbound, PRICE_SWEEP_REMOVED_TEXT, { quote: true }));
-    }
-    const id = args.trim();
-    const w = id ? watchNamed(pageWatches.list(inbound.chatId), id) : null;
-    if (!w) {
-      return void (await say(inbound, watchNotFound(pageWatches.list(inbound.chatId)), {
-        quote: true,
-      }));
-    }
-    if (w.mutedUntil > Date.now()) askAvisarOtraVez(inbound, w.id);
-    await say(inbound, marksCardTitle(describeWatch(w, pageWatches.summary(w.id))), {
-      quote: true,
-      format: 'marks',
-    });
-  };
-
-  /**
-   * /compara <enlace>: el producto de esa ficha en las 7 tiendas, con precio de ficha
-   * verificado (consenso) y emparejamiento declarado (EAN/modelo/título probable).
-   */
-  const cmdCompara = async (inbound: Inbound, args: string): Promise<void> => {
-    const url = args.trim().split(/\s+/)[0] ?? '';
-    if (!url) {
-      preguntas.ask(chatKey(inbound), 'compara', { needsUrl: true });
-      return void (await say(
-        inbound,
-        '¿Qué producto comparo? Pásame el enlace y lo busco en las tiendas grandes.',
-        { quote: true },
-      ));
-    }
-    if (!(await isFetchableResolved(url))) {
-      return void (await say(inbound, 'Solo puedo comparar enlaces públicos http(s).', {
-        quote: true,
-      }));
-    }
-    await say(inbound, 'Voy a compararlo en las 7 tiendas; tardo unos segundos por tienda.', {
-      quote: true,
-    });
-    try {
-      const report = await compareProduct(url, {
-        fetchHtml: fetchPageHtml,
-        sleep: (ms) => new Promise((r) => setTimeout(r, ms)),
-      });
-      await say(inbound, marksCardTitle(describeCompare(report)), {
-        quote: true,
-        format: 'marks',
-        buttons: compareWatchButtons(
-          compareWatchLinks.remember(inbound.chatId, url),
-          ...compareTargetButton(report, (t) => compareWatchLinks.remember(inbound.chatId, url, t)),
-        ),
-      });
-    } catch (err) {
-      await say(inbound, friendlyError(err), { quote: true });
-    }
-  };
-
-  /**
-   * /investiga <pregunta>: modo deep research con citas. Plan de sub-preguntas
-   * (modelo, con plan deterministico de reserva), busqueda y lectura
-   * multi-fuente via el enrutador web propio (tope 0 EUR, fail-closed) y
-   * sintesis en espanol con citas [n] a fuentes con cita verbatim. Lo no
-   * verificado queda marcado. Sin modelo disponible: informe de citas
-   * textuales, nunca una sintesis inventada.
-   */
-  const researchLlm = async (): Promise<
-    ((systemPrompt: string, userPrompt: string, maxTokens: number) => Promise<string>) | undefined
-  > => {
-    try {
-      const handle = await createProviderHandle(config);
-      return async (systemPrompt, userPrompt, maxTokens) => {
-        const reply = await handle.models.completeSimple(
-          handle.modelFor('pa-research'),
-          {
-            systemPrompt,
-            messages: [
-              {
-                role: 'user',
-                content: [{ type: 'text', text: userPrompt }],
-                timestamp: Date.now(),
-              },
-            ],
-          },
-          { maxTokens, sessionId: 'pa-research', signal: AbortSignal.timeout(60_000) },
-        );
-        return reply.content
-          .map((b) => (b.type === 'text' ? b.text : ''))
-          .join('')
-          .trim();
-      };
-    } catch (err) {
-      log.warn('research: sin modelo, modo solo citas', { err });
-      return undefined;
-    }
-  };
-
-  const cmdInvestiga = async (inbound: Inbound, args: string): Promise<void> => {
-    const question = args.trim();
-    if (!question) {
-      preguntas.ask(chatKey(inbound), 'investiga');
-      return void (await say(inbound, '¿Qué quieres que investigue?', { quote: true }));
-    }
-    const wide = /^amplio\b/i.test(question);
-    if (wide) {
-      // F8: «/investiga amplio <pregunta> | a, b, c» → una fila por elemento.
-      if (!wideResearchEnabled()) {
-        return void (await say(
-          inbound,
-          'La investigación amplia está desactivada (hace una consulta al modelo por elemento). Actívala con PA_INVESTIGA_AMPLIO=1 y reinicia Asistenta.',
-          { quote: true },
-        ));
-      }
-      const parsed = parseWideArgs(question.replace(/^amplio\b/i, ''));
-      if (!parsed) {
-        askWideArgs(inbound);
-        return void (await say(
-          inbound,
-          `Dime qué quieres saber y de qué cosas (hasta ${WIDE_MAX_ITEMS}), separando con una barra. Por ejemplo: ${WIDE_EXAMPLE}.`,
-          { quote: true },
-        ));
-      }
-      await say(
-        inbound,
-        `Me pongo con ${parsed.items.length} elementos, 3 a la vez, cada uno con su fuente. Tardo 1-3 minutos.`,
-        { quote: true },
-      );
-      try {
-        const router = new WebRouter({
-          backends: await buildWebBackends(),
-          maxCostEur: config.webMaxCostEur,
-          metricsPath: paths.webMetrics,
-        });
-        const report = await wideResearch(parsed.question, parsed.items, {
-          search: async (q, max) => (await router.routeSearch(q, { maxResults: max })).result.items,
-          fetch: async (url, maxChars) => (await router.routeFetch(url, { maxChars })).result.text,
-          llm: await researchLlm(),
-        });
-        await say(inbound, renderWideReport(report), { quote: true });
-        // La misma tabla como CSV adjunto, para abrirla en una hoja (solo Telegram).
-        const csv = inbound.channel === 'telegram' ? wideCsvAttachment(report) : null;
-        if (csv) {
-          await telegram
-            .sendDocumentBytes(
-              Number(inbound.chatId),
-              csv.bytes,
-              csv.filename,
-              csv.caption,
-              inbound.threadId,
-            )
-            .catch((err) => log.warn('investiga amplio: csv no enviado', { err: String(err) }));
-        }
-      } catch (err) {
-        await say(inbound, friendlyError(err), { quote: true });
-      }
-      return;
-    }
-    await say(
-      inbound,
-      'Me pongo: plan de preguntas, busqueda multi-fuente y sintesis con citas. Tardo 1-2 minutos.',
-      { quote: true },
-    );
-    try {
-      const router = new WebRouter({
-        backends: await buildWebBackends(),
-        maxCostEur: config.webMaxCostEur,
-        metricsPath: paths.webMetrics,
-      });
-      const report = await deepResearch(question, {
-        search: async (q, max) => (await router.routeSearch(q, { maxResults: max })).result.items,
-        fetch: async (url, maxChars) => (await router.routeFetch(url, { maxChars })).result.text,
-        llm: await researchLlm(),
-      });
-      await say(inbound, renderReport(report), { quote: true });
-    } catch (err) {
-      await say(inbound, friendlyError(err), { quote: true });
-    }
-  };
-
-  /** «deja de vigilar» (pregunta cuál) o «deja de vigilar la tele» (si una encaja). */
-  const stopWatchingByWords = async (inbound: Inbound): Promise<boolean> => {
-    const rest = stopWatchingWords(inbound.text);
-    if (rest === null) return false;
-    const list = pageWatches.list(inbound.chatId);
-    if (list.length === 0) return false;
-    if (!rest) {
-      await cmdDejarDeVigilar(inbound, '');
-      return true;
-    }
-    const w = watchFromAnswer(list, rest);
-    if (!w) return false;
-    await cmdDejarDeVigilar(inbound, w.id);
-    return true;
-  };
-
-  const cmdDejarDeVigilar = async (inbound: Inbound, args: string): Promise<void> => {
-    const id = args.trim();
-    const list = pageWatches.list(inbound.chatId);
-    if (!id && list.length > 0) {
-      // «la de la tele» o el código: la respuesta suelta dice cuál.
-      preguntas.ask(chatKey(inbound), 'dejar_de_vigilar', {
-        answer: (t) => watchFromAnswer(list, t)?.id ?? null,
-      });
-      await say(
-        inbound,
-        `¿Cuál dejo de vigilar? Tienes: ${list
-          .slice(0, 8)
-          .map((w) => w.label || w.url)
-          .join(', ')}.`,
-        { quote: true },
-      );
-      return;
-    }
-    const target = id ? watchNamed(list, id) : null;
-    const ok = target ? pageWatches.remove(inbound.chatId, target.id) : false;
-    await say(inbound, ok ? 'Hecho, ya no la vigilo.' : watchNotFound(list), {
-      quote: true,
-    });
-  };
-
-  const checkPageWatch = async (id: string): Promise<void> => {
-    const w = pageWatches.get(id);
-    if (!w?.active) return;
-    const outcome = await pageWatches.check(w, fetchPageText, fetchPageHtml);
-    const notice = pageNotice(w, outcome, Date.now());
-    if (outcome.kind === 'changed' && panelScopeVisible(w.scope, vigilanteOwnerId ?? undefined)) {
-      actions.record({
-        actor: 'asistenta',
-        action: 'vigila_cambio',
-        target: w.label || w.url,
-        result: 'ok',
-      });
-    }
-    // Árbitro global: el cambio ya se detectó y no hay cola de pendientes, así
-    // que no se bloquea; cuenta para el presupuesto y el dedup evita repetir
-    // el mismo aviso si el chequeo se re-dispara.
-    if (
-      notice &&
-      arbitroAvisos.registrar({
-        carril: 'watch',
-        prioridad: 'normal',
-        clave: `watch:${w.id}:${notice.text}`,
-      })
-    ) {
-      await telegram
-        .send({
-          channel: 'telegram',
-          account: telegram.account,
-          chatId: w.scope,
-          text: notice.text,
-          ...(notice.buttons.length ? { buttons: notice.buttons } : {}),
-        })
-        .catch((err: unknown) => log.warn('page watch notice failed', { err }));
-    }
-  };
-
-  const weeklyText = async (chatId: string): Promise<string> => {
-    // El bloque de gimnasio solo aparece si openGym está emparejado; si falla, lo dice.
-    const configured = await makeOpenGymClient().catch(() => null);
-    const extra = configured ? await gymAnswer(gymDeps, 'semana') : '';
-    return buildWeeklySummary({
-      extra,
-      entries: actions.recent(5000),
-      now: Date.now(),
-      // Solo los pendientes de ESTE chat: con varios usuarios permitidos, cada uno
-      // recibía en su privado los de todos.
-      pending: followups.safe(
-        () =>
-          followups.summarize(Date.now(), {
-            chatKey: chatKey({ channel: 'telegram', account: telegram.account, chatId }),
-          }),
-        '',
-      ),
-      playbooks: gestorStore.playbookOutcomes(),
-      barge: bargeStats.totals(Date.now() - 7 * 24 * 3_600_000),
-      watching: pageWatches.list(chatId).length,
-    });
-  };
-
-  /** Domingo por la tarde, una vez por semana y chat. Solo datos propios de Asistenta. */
-  const sendWeeklyIfDue = async (chatId: string): Promise<void> => {
-    if (!isWeeklyDue(new Date(), weeklyState.lastSent(chatId))) return;
-    weeklyState.markSent(chatId, Date.now());
-    await telegram
-      .send({
-        channel: 'telegram',
-        account: telegram.account,
-        chatId,
-        text: await weeklyText(chatId),
-      })
-      .catch((err: unknown) => log.warn('weekly summary failed', { err }));
-  };
+  // Comandos /vigila, /vigilando, /vigilancias, /precio, /compara e
+  // /investiga (+ resumen semanal y aviso de fallo del modelo) en
+  // daemon/comandos-vigila.ts (troceo fase 5).
+  const {
+    cmdVigila,
+    cmdVigilando,
+    cmdVigilancias,
+    modelErrorAsk,
+    cmdPrecio,
+    cmdCompara,
+    researchLlm,
+    cmdInvestiga,
+    stopWatchingByWords,
+    cmdDejarDeVigilar,
+    checkPageWatch,
+    weeklyText,
+    sendWeeklyIfDue,
+  } = createComandosVigila({
+    say,
+    config,
+    telegram,
+    vigilanteOwnerId,
+    preguntas,
+    askWideArgs,
+    pageWatches,
+    arbitroAvisos,
+    actions,
+    followups,
+    gestorStore,
+    bargeStats,
+    weeklyState,
+    gymDeps,
+  });
 
   const { briefingOwner, briefingDeps, briefingWeather } = createBriefingDeps({
     threadChatKeys: () => [...threads.values()].map((t) => t.chatKey),

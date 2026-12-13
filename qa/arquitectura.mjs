@@ -46,10 +46,20 @@ process.chdir(join(dirname(fileURLToPath(import.meta.url)), '..'));
 // ~1.100 líneas) salió de cli.ts a daemon/run-turn.ts con dependencias
 // inyectadas, sin cambiar comportamiento. Presupuesto = cifra medida tras
 // la extracción: 11.079 / 9.209 / 401.
+// Bajada (troceo fase 5, 2026-12-13; la fase 4, subsistemas de fondo,
+// va en paralelo en otro frente): los comandos /routine /routines
+// /previsto /trigger /cron /agenda /viaje salieron a
+// daemon/comandos-rutinas.ts y /vigila /vigilando /vigilancias /precio
+// /compara /investiga (+ resumen semanal y aviso de fallo del modelo) a
+// daemon/comandos-vigila.ts, con dependencias inyectadas (getters para
+// las tardías), sin cambiar comportamiento. Main venía en 11.097 / 9.221 /
+// 402 (ya por encima del presupuesto por el onboarding personal #2666);
+// presupuesto = cifra medida tras la extracción y el rebase sobre
+// #2667–#2671 (cableado nuevo en cli.ts): 9.939 / 8.121 / 389 (tras fusionarse en main la extracción de la bandeja).
 const BUDGET = {
-  cliLines: 10_791,
-  serveLines: 8_913,
-  cliFanout: 399,
+  cliLines: 9_939,
+  serveLines: 8_121,
+  cliFanout: 389,
   sccCount: 11,
   sccMaxSize: 4,
 };

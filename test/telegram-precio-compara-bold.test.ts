@@ -39,7 +39,7 @@ describe('ficha con nombre en negrita', () => {
   });
 
   it('cmdPrecio y cmdCompara mandan la ficha con marksCardTitle y formato marks', () => {
-    const src = readFileSync(new URL('../src/cli.ts', import.meta.url), 'utf8');
+    const src = readFileSync(new URL('../src/daemon/comandos-vigila.ts', import.meta.url), 'utf8');
     const precio = src.slice(src.indexOf('const cmdPrecio = async')).slice(0, 700);
     expect(precio).toContain('marksCardTitle(describeWatch(w, pageWatches.summary(w.id)))');
     expect(precio).toContain("format: 'marks'");

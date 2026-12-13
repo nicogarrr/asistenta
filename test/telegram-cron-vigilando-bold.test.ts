@@ -66,7 +66,7 @@ describe('/vigilando con cabecera en negrita', () => {
   });
 
   it('cmdVigilando manda la lista con marksWithTitles(…, isWatchListTitle) y formato marks', () => {
-    const src = readFileSync(new URL('../src/cli.ts', import.meta.url), 'utf8');
+    const src = readFileSync(new URL('../src/daemon/comandos-vigila.ts', import.meta.url), 'utf8');
     const body = src.slice(src.indexOf('const cmdVigilando = async')).slice(0, 600);
     expect(body).toContain('pageWatches.list(inbound.chatId)');
     expect(body).toContain('formatWatchList(list)');
@@ -96,7 +96,7 @@ describe('/cron (lista) con cabecera en negrita', () => {
   });
 
   it('cmdCron manda runCronCommand con marksWithTitles(…, isCronTitle) y formato marks', () => {
-    const src = readFileSync(new URL('../src/cli.ts', import.meta.url), 'utf8');
+    const src = readFileSync(new URL('../src/daemon/comandos-rutinas.ts', import.meta.url), 'utf8');
     const body = src.slice(src.indexOf('const cmdCron = async')).slice(0, 1500);
     expect(body).toContain('marksWithTitles(\n      runCronCommand(');
     expect(body).toContain('isCronTitle,');
