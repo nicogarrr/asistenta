@@ -2,6 +2,35 @@
 
 [Validación local del IPK, versiones y avisos de webOS](docs/PAQUETE.md)
 
+## Glasshouse Home → Custom (ZIP independiente)
+
+Para [Glasshouse 0.170](https://github.com/rorygallagher2024/glasshouse/blob/v0.170.0/docs/development/WRITING-LAUNCHERS.md)
+en webOS reciente, **no instales el servicio ni el hook** de la versión standalone de abajo.
+Desde `tools/tv-home`, con las dependencias del repositorio y del launcher, Python 3.10+ y Chromium de Playwright:
+
+```sh
+npm run build:glasshouse   # Asistenta-Home-Custom-1.zip y SHA-256
+npm run test:glasshouse    # reconstruye y prueba el ZIP con el kit simulado
+```
+
+- El ZIP contiene una página y recursos relativos; no incluye servicios, instalador ni puente Luna.
+  Objetivo Chromium 108 o posterior. Las pruebas de navegador **no certifican la TV**.
+- Si ya tienes un launcher Custom, **conserva su archivo antes de sustituirlo**.
+  En [Home → Custom](https://github.com/rorygallagher2024/glasshouse/blob/v0.170.0/docs/dashboard/launchers.md#custom-launcher)
+  elige el ZIP, no una URL. Para salir selecciona **Glasshouse Minimal** en Home.
+  Esto cambia de launcher; no restaura el ZIP anterior.
+- El orden, las entradas, las apps ocultas y «Más apps» proceden de Glasshouse. **↓** abre
+  Todas las apps; desde la primera fila, **↑ → OK** abre Actualizaciones. **Atrás** vuelve;
+  **Home** reinicia la vista. Se pausa al quedar cubierta sin abandonar la página del kit.
+- La ficha permite comprobar publicaciones bajo demanda y abrir Homebrew si está visible.
+  El kit no informa de la versión instalada ni acepta parámetros de instalación: no se añade
+  ningún catálogo, no hay actualizaciones silenciosas. Si falta Nuvio, usa su instalador oficial.
+  Moonlight y Aurora se abren por separado, sin alterar la sesión del PC.
+- Ajustes guarda preferencias de pantalla en el kit, no claves. El tiempo usa Open-Meteo,
+  como en la app independiente. Sin conexión, las apps siguen disponibles.
+
+## Standalone (IPK)
+
 A replacement home screen for LG webOS TVs — no ads, no recommendation rows, no
 carousel of things you'll never watch. Just your apps, a clock, and the weather,
 on an OLED-friendly near-black background.

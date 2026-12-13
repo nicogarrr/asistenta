@@ -1,4 +1,5 @@
 import {useEffect, useLayoutEffect, useRef, useState, type RefObject} from 'react';
+import {CUSTOM} from '../service/glasshouse';
 import {APP_VERSION, type HomeConfig} from '../lib/config';
 import {resetOrder, CATS, type CatId} from '../lib/order';
 import {SCREENS} from '../lib/screens';
@@ -12,15 +13,16 @@ import {searchCity, type GeoResult} from '../service/weather';
 const ACCENT = '#7ca8ff';
 const NO_CITIES: GeoResult[] = [];
 
-type Row =
+type Row = (
 	| {kind: 'choice'; label: string; values: string[]; labels: string[]; get: (c: HomeConfig) => string; set: (c: HomeConfig, v: string) => HomeConfig}
 	| {kind: 'action'; label: string; hint: string; action: 'reset' | 'apps'}
 	| {kind: 'location'; label: string}
 	| {kind: 'tmdbkey'; label: string}
 	| {kind: 'name'; label: string}
-	| {kind: 'info'; label: string; value: string};
+	| {kind: 'info'; label: string; value: string}
+) & {standalone?: boolean};
 
-const ROWS: Row[] = [
+const ALL_ROWS: Row[] = [
 	{
 		kind: 'choice', label: 'Formato de hora', values: ['24', '12'], labels: ['24 h', '12 h'],
 		get: (c) => (c.clock24 ? '24' : '12'), set: (c, v) => ({...c, clock24: v === '24'})
@@ -36,7 +38,7 @@ const ROWS: Row[] = [
 		get: (c) => (c.showWeather ? 'on' : 'off'), set: (c, v) => ({...c, showWeather: v === 'on'})
 	},
 	{
-		kind: 'choice', label: 'Salvapantallas', values: ['ambient', 'system'], labels: ['Reloj de la app', 'Arte de la tele'],
+		kind: 'choice', standalone: true, label: 'Salvapantallas', values: ['ambient', 'system'], labels: ['Reloj de la app', 'Arte de la tele'],
 		get: (c) => c.tvScreensaver, set: (c, v) => ({...c, tvScreensaver: v as HomeConfig['tvScreensaver']})
 	},
 	{
@@ -44,7 +46,7 @@ const ROWS: Row[] = [
 		get: (c) => (c.analogClock ? 'on' : 'off'), set: (c, v) => ({...c, analogClock: v === 'on'})
 	},
 	{
-		kind: 'choice', label: 'Fotos del momento', values: ['on', 'off'], labels: ['Sí', 'No'],
+		kind: 'choice', standalone: true, label: 'Fotos del momento', values: ['on', 'off'], labels: ['Sí', 'No'],
 		get: (c) => (c.ambientPhotos ? 'on' : 'off'), set: (c, v) => ({...c, ambientPhotos: v === 'on'})
 	},
 	{
@@ -68,18 +70,26 @@ const ROWS: Row[] = [
 		get: (c) => (c.oledGuard ? 'on' : 'off'), set: (c, v) => ({...c, oledGuard: v === 'on'})
 	},
 	{
-		kind: 'choice', label: 'Recomendaciones', values: ['on', 'off'], labels: ['Sí', 'No'],
+		kind: 'choice', standalone: true, label: 'Recomendaciones', values: ['on', 'off'], labels: ['Sí', 'No'],
 		get: (c) => (c.picksEnabled ? 'on' : 'off'), set: (c, v) => ({...c, picksEnabled: v === 'on'})
 	},
 	{kind: 'tmdbkey', label: 'Clave de TMDB'},
 	{
-		kind: 'choice', label: 'Iconos reales (root)', values: ['off', 'on'], labels: ['No', 'Sí'],
+		kind: 'choice', standalone: true, label: 'Iconos reales (root)', values: ['off', 'on'], labels: ['No', 'Sí'],
 		get: (c) => (c.liveIcons ? 'on' : 'off'), set: (c, v) => ({...c, liveIcons: v === 'on'})
 	},
 	{kind: 'action', label: 'Gestionar apps', hint: 'OK para abrir', action: 'apps'},
 	{kind: 'action', label: 'Orden de apps', hint: 'OK para restablecer', action: 'reset'},
 	{kind: 'info', label: 'Versión', value: `v${APP_VERSION}`}
 ];
+
+// En Custom, Glasshouse gestiona el inventario, el orden y el salvapantallas.
+// No ofrecer acceso root ni pedir una clave dentro del origen compartido.
+const ROWS: Row[] = CUSTOM ? [
+	...ALL_ROWS.filter((r) => !r.standalone && r.kind !== 'action' && r.kind !== 'tmdbkey' && r.kind !== 'info'),
+	{kind: 'info', label: 'Apps y entradas', value: 'Glasshouse → Home'},
+	{kind: 'info', label: 'Versión', value: 'Custom 1 · v' + APP_VERSION}
+] : ALL_ROWS;
 
 const LOCATION_ROW = ROWS.findIndex((r) => r.kind === 'location');
 const APPS_ROW = ROWS.findIndex((r) => r.kind === 'action' && r.action === 'apps');
