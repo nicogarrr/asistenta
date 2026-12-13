@@ -47,9 +47,9 @@ process.chdir(join(dirname(fileURLToPath(import.meta.url)), '..'));
 // inyectadas, sin cambiar comportamiento. Presupuesto = cifra medida tras
 // la extracción: 11.079 / 9.209 / 401.
 const BUDGET = {
-  cliLines: 11_079,
-  serveLines: 9_209,
-  cliFanout: 401,
+  cliLines: 10_791,
+  serveLines: 8_913,
+  cliFanout: 399,
   sccCount: 11,
   sccMaxSize: 4,
 };
