@@ -12,19 +12,127 @@
  * categoría (lo saltado y lo no consentido ni se menciona). Revocar una
  * categoría borra sus respuestas en el acto (entrevista.ts) y la caché
  * por mtime hace que el siguiente turno ya no las vea. Todo local.
+ *
+ * Tokens: la nota es contexto volátil de cada turno (no prefijo
+ * cacheable), así que con el mensaje delante se selecciona por
+ * relevancia igual que la memoria selectiva: identidad y estilo afectan
+ * a TODA respuesta y van siempre; rutinas, intereses y proactividad
+ * solo cuando el mensaje toca ese terreno; «aprendizaje» es un permiso
+ * interno, no una instrucción de respuesta, y con mensaje no viaja.
+ * Sin mensaje (evals personales) la nota es la completa de siempre:
+ * la puerta de calidad mide lo consentido entero, no la selección.
  */
 import { statSync } from 'node:fs';
 import { join } from 'node:path';
-import { resumenPersonal } from './entrevista.js';
-import { AlmacenPersonal, type EstadoPersonal, PERSONAL_FILE } from './estado.js';
+import { respuestasAplicables, resumenPersonal } from './entrevista.js';
+import {
+  AlmacenPersonal,
+  type CategoriaConsentimiento,
+  type EstadoPersonal,
+  PERSONAL_FILE,
+} from './estado.js';
+
+const norm = (t: string): string => t.toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '');
+
+const palabras = (t: string): Set<string> =>
+  new Set(
+    norm(t)
+      .split(/[^a-z0-9]+/)
+      .filter((p) => p.length >= 4),
+  );
+
+/** Terreno de cada categoría selectiva: si el mensaje lo toca, viaja. */
+const TERRENO: Partial<Record<CategoriaConsentimiento, readonly string[]>> = {
+  rutinas: [
+    'horario',
+    'hoy',
+    'manana',
+    'semana',
+    'finde',
+    'trabajo',
+    'dormir',
+    'sueno',
+    'plan',
+    'planes',
+    'cuando',
+    'agenda',
+    'calendario',
+    'cita',
+    'hora',
+    'despertar',
+    'foco',
+    'descanso',
+    'vacaciones',
+    'rutina',
+  ],
+  proactividad: [
+    'avisa',
+    'avisame',
+    'aviso',
+    'avisos',
+    'recuerda',
+    'recordatorio',
+    'novedades',
+    'sugiere',
+    'sugerencia',
+    'recomienda',
+    'recomendacion',
+    'proactivo',
+    'urgente',
+    'resumen',
+    'vigila',
+    'pendiente',
+    'pendientes',
+  ],
+  intereses: [
+    'recomienda',
+    'recomendacion',
+    'busca',
+    'noticias',
+    'sigue',
+    'tema',
+    'temas',
+    'interesa',
+    'objetivo',
+    'objetivos',
+    'novedades',
+  ],
+};
+
+function relevante(
+  categoria: CategoriaConsentimiento,
+  textoRespuesta: string,
+  mensaje: string,
+): boolean {
+  if (categoria === 'identidad' || categoria === 'estilo') return true;
+  if (categoria === 'aprendizaje') return false;
+  const delMensaje = palabras(mensaje);
+  const terreno = TERRENO[categoria] ?? [];
+  if (terreno.some((p) => delMensaje.has(p))) return true;
+  // Solape real con lo que la persona declaró («running» en intereses y
+  // «salgo a running» en el mensaje): la respuesta es del tema del turno.
+  for (const p of palabras(textoRespuesta)) if (delMensaje.has(p)) return true;
+  return false;
+}
 
 /**
  * Nota para el contexto del turno, o '' si nada se consintió. La etiqueta
  * deja claro al modelo que es lo que la persona declaró y consintió, y
  * que una orden suya en el momento manda sobre la entrevista.
+ * Con `mensaje`, selección por relevancia (ver cabecera); sin él, completa.
  */
-export function notaPersonalDesdeEstado(estado: EstadoPersonal): string {
-  const resumen = resumenPersonal(estado);
+export function notaPersonalDesdeEstado(estado: EstadoPersonal, mensaje?: string): string {
+  let resumen: string;
+  if (mensaje === undefined) {
+    resumen = resumenPersonal(estado);
+  } else {
+    const lineas = respuestasAplicables(estado)
+      .filter((r) => r.texto !== null && relevante(r.categoria, r.texto, mensaje))
+      .map((r) => `- [${r.categoria}] ${r.texto}`);
+    resumen = lineas.length
+      ? ['Perfil personal (entrevista consentida por categoría):', ...lineas].join('\n')
+      : '';
+  }
   if (!resumen) return '';
   return [
     '<perfil-personal>',
@@ -34,23 +142,24 @@ export function notaPersonalDesdeEstado(estado: EstadoPersonal): string {
   ].join('\n');
 }
 
-interface CacheNota {
+interface CacheEstado {
   ruta: string;
   mtimeMs: number;
   size: number;
-  nota: string;
+  estado: EstadoPersonal | null;
 }
 
-let cache: CacheNota | null = null;
+let cache: CacheEstado | null = null;
 
 /**
  * Nota personal para este turno leyendo `<stateDir>/personal.json`.
- * Caché por mtime+tamaño: sin cambios en disco no se relee ni se
- * reparsea en cada turno; en cuanto el fichero cambia (responder,
- * consentir, revocar, borrar) la nota se recalcula. Nunca lanza: un
+ * Caché del estado por mtime+tamaño: sin cambios en disco no se relee
+ * ni se reparsea en cada turno (la selección por mensaje se calcula
+ * sobre el estado cacheado, es barata); en cuanto el fichero cambia
+ * (responder, consentir, revocar, borrar) se recarga. Nunca lanza: un
  * estado ilegible degrada a sin nota, no tumba el turno.
  */
-export function notaPersonalTurno(stateDir: string): string {
+export function notaPersonalTurno(stateDir: string, mensaje?: string): string {
   const ruta = join(stateDir, PERSONAL_FILE);
   let stat: { mtimeMs: number; size: number } | null = null;
   try {
@@ -60,15 +169,14 @@ export function notaPersonalTurno(stateDir: string): string {
     cache = null;
     return '';
   }
-  if (cache && cache.ruta === ruta && cache.mtimeMs === stat.mtimeMs && cache.size === stat.size) {
-    return cache.nota;
+  if (!cache || cache.ruta !== ruta || cache.mtimeMs !== stat.mtimeMs || cache.size !== stat.size) {
+    let estado: EstadoPersonal | null = null;
+    try {
+      estado = new AlmacenPersonal(stateDir).cargar();
+    } catch {
+      estado = null;
+    }
+    cache = { ruta, mtimeMs: stat.mtimeMs, size: stat.size, estado };
   }
-  let nota = '';
-  try {
-    nota = notaPersonalDesdeEstado(new AlmacenPersonal(stateDir).cargar());
-  } catch {
-    nota = '';
-  }
-  cache = { ruta, mtimeMs: stat.mtimeMs, size: stat.size, nota };
-  return nota;
+  return cache.estado ? notaPersonalDesdeEstado(cache.estado, mensaje) : '';
 }

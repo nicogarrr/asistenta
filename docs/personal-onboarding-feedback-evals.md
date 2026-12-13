@@ -63,13 +63,33 @@ informe nunca lleva textos personales.
 `pa personal estado` resume entrevista, consentimientos, feedback y
 línea base. `pa personal borrar --confirmar` borra todo lo personal.
 
+## En el chat, hablando (`/personal`)
+
+En el chat privado del dueño, `/personal` hace la entrevista
+conversando (`src/personal/chat.ts` sobre las mismas piezas): la
+siguiente respuesta en texto normal es la respuesta, «saltar» salta
+(sin guardarse como texto) y «saltar todo» cierra. Al terminar,
+«identidad sí» / «estilo no» (o un «sí» a secas para la primera
+pendiente) decide consentimientos, `/personal revocar <categoría>`
+revoca y borra, y «útil» / «no útil <corrección> aprende esto»
+registra feedback con la misma puerta de aprendizaje que por CLI.
+Texto libre sin entrevista en curso no guarda nada.
+
+La nota `<perfil-personal>` del turno se selecciona por relevancia
+con el mensaje delante (tokens volátiles de cada turno): identidad y
+estilo van siempre porque afectan a toda respuesta; rutinas,
+intereses y proactividad solo cuando el mensaje toca ese terreno o
+solapa con lo declarado; «aprendizaje» es un permiso interno y no
+viaja como instrucción. Sin mensaje (evals) la nota sigue completa.
+
 ## Límites honestos
 
-- La entrevista se responde por CLI (`pa personal`) y se aplica en el
-  chat; el botón «útil/no útil» en Telegram/panel y responder la
-  entrevista conversando en el chat son el siguiente paso sobre estas
-  mismas piezas (`promptFeedback`, `renderPregunta`, `registrarFeedback`
-  ya son reutilizables).
+- El botón «útil/no útil» en Telegram/panel sigue pendiente; en el
+  chat se responde hablando (`/personal útil`, `/personal no útil …`).
+- La respuesta conversacional hereda los límites de la pregunta
+  pendiente (una línea, ≤300 caracteres, caduca a los 10 minutos):
+  una respuesta más larga sigue su camino normal al modelo y no se
+  guarda en la entrevista.
 - Las respuestas de proactividad y horarios orientan al modelo en el
   turno; el árbitro de avisos sigue gobernado por la rutina declarada
   (`/briefings rutina`), no parsea el texto libre de la entrevista.

@@ -25,6 +25,7 @@ import {
   routineNameAnswer,
   SI_RESPUESTA,
 } from './daemon/pregunta-pendiente.js';
+import { crearRunPersonalChat, respuestaPersonalArgs } from './personal/chat.js';
 import {
   ERASE_BUSY_ASK,
   ERASE_PROMPT,
@@ -10322,6 +10323,9 @@ async function serveCommand(control?: ControlStartup): Promise<number> {
     },
     { names: ['calendario'], run: (inbound, args) => cmdCalendario(inbound, args) },
     { names: ['perfil'], run: (inbound, args) => cmdPerfil(inbound, args) },
+    // Entrevista/consentimiento/feedback hablando: solo DM del dueño y
+    // la respuesta en texto normal completa la pregunta en curso.
+    { names: ['personal'], run: crearRunPersonalChat({ esDueno: (i) => isOwnerDm(i, vigilanteOwnerId), decir: (i, t) => say(i, t, { quote: true }), preguntar: (i) => preguntas.ask(chatKey(i), 'personal', { answer: respuestaPersonalArgs }), stateDir: paths.state }) },
     {
       names: ['skills'],
       run: (inbound, args) => {

@@ -900,7 +900,7 @@ export function createRunTurn(deps: RunTurnDeps) {
             RegistroAplicaciones.juntoA(ownerProfile),
             thread.name,
           ).nota;
-          personalNote = notaPersonalTurno(paths.state);
+          personalNote = notaPersonalTurno(paths.state, prompt);
         }
       } catch (err) {
         log.warn('aplicar preferencias del perfil falló', { err: String(err) });
