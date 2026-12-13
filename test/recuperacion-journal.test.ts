@@ -111,6 +111,30 @@ describe('diario de recuperación', () => {
   });
 });
 
+describe('diario de recuperación: secretos anidados', () => {
+  it('tacha claves sensibles a cualquier profundidad y recorta cadenas largas', () => {
+    const file = journalFile();
+    const journal = new RecoveryJournal(file, { now: () => 1000 });
+    journal.record({
+      id: 'tarea-1',
+      kind: 'inicio',
+      payload: {
+        tarea: { id: 'abc', credenciales: { password: 'no-debe-salir' } },
+        pasos: [{ vaultToken: 'tampoco' }, { nota: 'x'.repeat(900) }],
+      },
+    });
+    const raw = readFileSync(file, 'utf8');
+    expect(raw).not.toContain('no-debe-salir');
+    expect(raw).not.toContain('tampoco');
+    const payload = journal.entries()[0]?.payload as {
+      tarea: { id: string };
+      pasos: Array<{ nota?: string }>;
+    };
+    expect(payload.tarea.id).toBe('abc');
+    expect(payload.pasos[1]?.nota?.length).toBeLessThanOrEqual(500);
+  });
+});
+
 describe('watchdog con diario', () => {
   function heartbeatFile(ageMs: number, now: number): string {
     const file = join(mkdtempSync(join(tmpdir(), 'pa-wd-')), 'heartbeat');
