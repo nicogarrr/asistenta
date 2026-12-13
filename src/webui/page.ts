@@ -446,6 +446,7 @@ export function renderPage(cfg: AvatarConfig = avatarConfig()): string {
     .aprobacion .botones button.siempre { border-color: #6b4f1d; color: #fcd34d; background: transparent; }
     .aprobacion .botones button.denegar { border-color: #5b2424; background: #241111; color: var(--mal); }
     .aprobacion .resultado { margin: 8px 0 0; font-size: 13px; }
+    .aprobacion[data-estado-decision] .botones { display: none; }
     /* Caducada: atenuada con color, no con opacidad, para que el texto siga legible (≥4,5:1). */
     .aprobacion.caducada { border-style: dashed; background: var(--panel-2); }
     .aprobacion.caducada .pregunta { color: var(--suave); }
@@ -1190,10 +1191,13 @@ ${renderMiniAppScript()}
         return '';
       }
 
-      // Mensaje de la última decisión, para que sobreviva al repintado de la lista.
+      // Una respuesta vieja no puede reponer la tarjeta que ya se decidió.
       var ultimaDecision = '';
+      var consultaAprobaciones = 0;
+      var decisionesEnCurso = new Set();
 
       async function aprobar(id, decision, tarjeta) {
+        if (decisionesEnCurso.has(id) || tarjeta.getAttribute('data-estado-decision')) return;
         if (
           decision.id === 'always' &&
           !window.confirm(
@@ -1202,30 +1206,68 @@ ${renderMiniAppScript()}
         ) {
           return;
         }
+        // El diálogo o una respuesta lenta pueden cruzar el vencimiento entre dos ticks.
+        var marca = tarjeta.querySelector('[data-caduca]');
+        function caducada() {
+          if (!marca) return false;
+          var limite = Number(marca.getAttribute('data-caduca'));
+          return tarjeta.classList.contains('caducada') || !Number.isFinite(limite) || limite <= ahoraPC();
+        }
+        if (caducada()) {
+          actualizarCaducidades();
+          devolverFoco(marca);
+          return;
+        }
+
+        var contenedor = document.getElementById('panel-aprobaciones');
+        consultaAprobaciones += 1;
+        if (contenedor.getAttribute('aria-busy') === 'true') finCarga(contenedor, true);
+        decisionesEnCurso.add(id);
         var botones = tarjeta.querySelectorAll('button');
         for (var i = 0; i < botones.length; i += 1) botones[i].disabled = true;
+        var resultado = tarjeta.querySelector('.resultado');
+        resultado.className = 'resultado';
+        resultado.textContent = 'Esperando confirmación…';
         try {
-          await enviar('/api/approvals/' + encodeURIComponent(id), { decision: decision.id });
-          mostrarAviso('');
-          ultimaDecision = decision.hecho + ': «' + tarjeta.getAttribute('data-titulo') + '».';
-          await cargarAprobaciones();
-          // La tarjeta decidida desaparece y el foco del teclado con ella: pasa al aviso
-          // «Aprobado: …», nunca al botón de otra aprobación (no se decide dos veces).
-          var contenedor = document.getElementById('panel-aprobaciones');
-          devolverFoco(contenedor.querySelector('.resultado.chip') || contenedor);
+          var respuesta = await enviar('/api/approvals/' + encodeURIComponent(id), { decision: decision.id }, 30000);
+          if (!respuesta || respuesta.ok !== true) throw new Error('Decisión sin confirmar');
         } catch (error) {
-          var pulsado = null;
+          var vencida = caducada();
+          var sinConfirmar = !error || (!error.estado && !error.sinToken);
+          // No ofrecer otra decisión si la primera pudo llegar o la solicitud ya no existe.
+          var reintentar = !vencida && !sinConfirmar && (error.estado === 500 || error.estado === 503);
+          resultado.className = 'resultado error';
+          if (vencida) resultado.textContent = 'La solicitud caducó. Actualiza la lista para comprobar el resultado.';
+          else if (sinConfirmar) resultado.textContent = 'No se confirmó la decisión. Actualiza la lista antes de volver a decidir.';
+          else resultado.textContent = error.message || 'No se pudo aplicar la decisión.';
+          if (!reintentar) {
+            tarjeta.setAttribute('data-estado-decision', 'bloqueada');
+            if (marca && !vencida) marca.remove();
+            actualizarCaducidades();
+            devolverFoco(resultado);
+            return;
+          }
           for (var j = 0; j < botones.length; j += 1) {
             botones[j].disabled = false;
-            if (botones[j].textContent === decision.texto) pulsado = botones[j];
+            if (botones[j].textContent === decision.texto) devolverFoco(botones[j]);
           }
-          var resultado = tarjeta.querySelector('.resultado');
-          resultado.className = 'resultado error';
-          resultado.textContent =
-            error && error.message ? error.message : 'No se pudo aplicar la decisión.';
-          // El botón pulsado se desactivó y perdió el foco: vuelve a él para reintentar.
-          devolverFoco(pulsado);
+          return;
+        } finally {
+          decisionesEnCurso.delete(id);
         }
+        mostrarAviso('');
+        tarjeta.setAttribute('data-estado-decision', 'confirmada');
+        if (marca) marca.remove();
+        ultimaDecision = decision.hecho + ': «' + tarjeta.getAttribute('data-titulo') + '».';
+        resultado.textContent = ultimaDecision;
+        // Si hay otra decisión en vuelo, su tarjeta no se debe reemplazar.
+        if (decisionesEnCurso.size) {
+          devolverFoco(resultado);
+          return;
+        }
+        await cargarAprobaciones();
+        // El foco nunca pasa al botón de otra aprobación.
+        devolverFoco(contenedor.querySelector('.resultado.chip') || contenedor);
       }
 
       // Cuenta atrás de cada aprobación; al caducar se desactivan sus botones.
@@ -1246,6 +1288,16 @@ ${renderMiniAppScript()}
             }
           }
         }
+        // Ni el contador ni el lector deben anunciar como activa una solicitud vencida.
+        var total = document.querySelector('#panel-aprobaciones .total-aprobaciones');
+        if (total) {
+          var n = document.querySelectorAll('#panel-aprobaciones .aprobacion:not(.caducada):not([data-estado-decision])').length;
+          if (!total.textContent || n !== pendientesPrevios) {
+            marcarPendientes(n);
+            total.hidden = n === 0;
+            total.textContent = n + (n === 1 ? ' aprobación pendiente' : ' aprobaciones pendientes');
+          }
+        }
         recordarAprobaciones(ahora);
       }
       window.setInterval(actualizarCaducidades, 1000);
@@ -1260,7 +1312,8 @@ ${renderMiniAppScript()}
         var alguno = false;
         for (var i = 0; i < tarjetas.length; i += 1) {
           var t = tarjetas[i];
-          var texto = formato.recordatorioAprobacion(
+          var ocupada = t.getAttribute('data-estado-decision') || decisionesEnCurso.has(t.getAttribute('data-id'));
+          var texto = ocupada ? '' : formato.recordatorioAprobacion(
             { createdAt: Number(t.getAttribute('data-creada')), expiresAt: Number(t.getAttribute('data-expira')) },
             ahora
           );
@@ -1427,7 +1480,8 @@ ${renderMiniAppScript()}
       function pintarAprobaciones(contenedor, datos) {
         var foco = document.activeElement;
         var focoDentro = !!foco && foco !== contenedor && contenedor.contains(foco);
-        if (focoDentro && !ultimaDecision && foco.classList && foco.classList.contains('resultado')) ultimaDecision = foco.textContent;
+        if (focoDentro && !ultimaDecision && foco.classList && foco.classList.contains('resultado') &&
+            foco.classList.contains('chip')) ultimaDecision = foco.textContent;
         pintarListaAprobaciones(contenedor, datos);
         if (focoDentro && !contenedor.contains(document.activeElement)) {
           var tarjetaAprobaciones = contenedor.closest ? contenedor.closest('.tarjeta') : null;
@@ -1442,7 +1496,7 @@ ${renderMiniAppScript()}
           ultimaDecision = '';
         }
         var lista = listaDeAprobaciones(datos);
-        marcarPendientes(lista ? lista.length : 0);
+        if (!lista || !lista.length) marcarPendientes(0);
         if (!lista) {
           contenedor.appendChild(renderValor(datos, 0));
           return;
@@ -1451,13 +1505,7 @@ ${renderMiniAppScript()}
           contenedor.appendChild(nodo('p', 'muted', 'No hay aprobaciones pendientes.'));
           return;
         }
-        contenedor.appendChild(
-          nodo(
-            'p',
-            'muted',
-            lista.length + (lista.length === 1 ? ' aprobación pendiente' : ' aprobaciones pendientes')
-          )
-        );
+        contenedor.appendChild(nodo('p', 'muted total-aprobaciones', ''));
         for (var i = 0; i < lista.length; i += 1) {
           var item = lista[i];
           var id = idAprobacion(item);
@@ -1521,32 +1569,40 @@ ${renderMiniAppScript()}
         actualizarCaducidades();
       }
 
-      async function cargarAprobaciones() {
+      async function cargarAprobaciones(silencio) {
         var contenedor = document.getElementById('panel-aprobaciones');
-        pintarCarga(contenedor);
+        function enUso() {
+          var foco = document.activeElement;
+          return foco && contenedor.contains(foco) && (foco.tagName === 'BUTTON' || foco.tagName === 'SUMMARY');
+        }
+        if (decisionesEnCurso.size) return false;
+        if (silencio && (enUso() || contenedor.getAttribute('aria-busy') === 'true')) return true;
+        var esta = ++consultaAprobaciones;
+        if (!silencio) pintarCarga(contenedor);
         try {
-          pintarAprobaciones(contenedor, await pedir('/api/approvals'));
-          finCarga(contenedor, true);
+          var datos = await pedir('/api/approvals');
+          if (esta !== consultaAprobaciones) return true;
+          // El usuario también puede haber llegado al botón mientras se esperaba la respuesta.
+          if (!silencio || !enUso()) {
+            pintarAprobaciones(contenedor, datos);
+            finCarga(contenedor, true);
+          }
         } catch (error) {
-          avisoConexion(false);
-          pintarError(contenedor, error, cargarAprobaciones); return false;
+          if (esta !== consultaAprobaciones) return true;
+          if (silencio) {
+            if (!(error && error.sinToken)) avisoConexion(true);
+          } else {
+            avisoConexion(false);
+            pintarError(contenedor, error, cargarAprobaciones);
+          }
+          return false;
         }
         avisoConexion(false);
         return true;
       }
 
-      // Recarga periódica: sin «Cargando…» y sin repintar si el usuario está pulsando un botón.
       async function cargarAprobacionesEnSilencio() {
-        var contenedor = document.getElementById('panel-aprobaciones');
-        if (contenedor.contains(document.activeElement) && document.activeElement.tagName === 'BUTTON') return;
-        try {
-          pintarAprobaciones(contenedor, await pedir('/api/approvals'));
-          finCarga(contenedor, true);
-        } catch (error) {
-          if (!(error && error.sinToken)) avisoConexion(true);
-          return;
-        }
-        avisoConexion(false);
+        return cargarAprobaciones(true);
       }
 
       // Si el asistente deja de responder, la recarga automática lo dice y lo quita al volver.
