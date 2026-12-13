@@ -1,6 +1,8 @@
 import {useState, useEffect, useCallback, useMemo, useRef} from 'react';
 import Background from './components/Background';
 import Settings from './components/Settings';
+import PcGame from './components/PcGame';
+import {AURORA_ID, MOONLIGHT_ID} from './service/pc-game';
 import Ambient from './components/Ambient';
 import ExitPrompt, {LG_HOME_APP_ID} from './components/ExitPrompt';
 import Home from './screens/Home';
@@ -28,6 +30,7 @@ export default function App () {
 	const [hidden, setHidden] = useState<Set<string>>(loadHidden);
 	const [lists, setLists] = useState<Record<CatId, AppItem[]>>(() => buildLists());
 	const [settingsOpen, setSettingsOpen] = useState(false);
+	const [gameOpen, setGameOpen] = useState(false);
 	const [exitAsk, setExitAsk] = useState(false);
 	const [ambient, setAmbient] = useState(false);
 	const [config, setConfig] = useState<HomeConfig>(loadConfig);
@@ -89,7 +92,8 @@ export default function App () {
 				// excluye aún (auditoría: demasiado amplio sin inventario real).
 				const JUNK = /^(com\.palm\.|com\.webos\.service|tld\.my\.customhome$)|^com\.webos\.app\.home$/;
 				const extra: AppItem[] = (res.launchPoints || [])
-					.filter((lp) => !known.has(lp.id) && lp.title && !JUNK.test(lp.id))
+					// La ficha de juego agrupa Moonlight y Aurora, no se duplica Aurora en Apps.
+					.filter((lp) => lp?.id && lp.id !== AURORA_ID && !known.has(lp.id) && lp.title && !JUNK.test(lp.id))
 					.map((lp) => ({id: lp.id, title: lp.title, color: '#8ea2ff'}));
 				if (extra.length) {
 					setDiscovered(extra);
@@ -144,6 +148,7 @@ export default function App () {
 		window.addEventListener('mousedown', poke, true);
 		const id = window.setInterval(() => {
 			if (!settingsOpen && Date.now() - lastInput.current >= IDLE_MS) {
+				setGameOpen(false);
 				setAmbient(true);
 			}
 		}, 5000);
@@ -180,6 +185,7 @@ export default function App () {
 		}
 		const app = dock[dockSel];
 		if (!app) return;
+		if (app.id === MOONLIGHT_ID) { setGameOpen(true); return; }
 		if (app.launchType === 'internal') { setSettingsOpen(true); return; }
 		setLaunchFx(app.id);
 		window.setTimeout(() => setLaunchFx(null), 700);
@@ -191,6 +197,7 @@ export default function App () {
 
 	const onConfigChange = useCallback((c: HomeConfig) => { setConfig(c); saveConfig(c); }, []);
 	const onOrderReset = useCallback(() => setLists(buildLists(discovered)), [discovered]);
+	const closeGame = useCallback(() => setGameOpen(false), []);
 	const closeSettings = useCallback(() => setSettingsOpen(false), []);
 	const onBack = useCallback(() => setExitAsk(true), []);
 	const onExitStay = useCallback(() => setExitAsk(false), []);
@@ -214,7 +221,7 @@ export default function App () {
 		heroCount: heroPicks.length, dockCount: dock.length,
 		heroSel, setHeroSel, dockSel, setDockSel,
 		onLaunch, onBack,
-		enabled: !settingsOpen && !ambient && !exitAsk
+		enabled: !settingsOpen && !gameOpen && !ambient && !exitAsk
 	});
 
 	return (
@@ -224,7 +231,7 @@ export default function App () {
 
 				<div
 					className="absolute inset-0 z-10 h-full w-full"
-					aria-hidden={settingsOpen || ambient || exitAsk}
+					aria-hidden={settingsOpen || gameOpen || ambient || exitAsk}
 					style={{
 						transform: `translate(${jitter.x}px, ${jitter.y}px)`,
 						transition: 'opacity 1s ease',
@@ -242,6 +249,7 @@ export default function App () {
 				</div>
 
 				{ambient && <Ambient picks={picks} />}
+				{gameOpen && <PcGame onClose={closeGame} />}
 				{exitAsk && <ExitPrompt onStay={onExitStay} onLeave={onExitLeave} />}
 
 				{settingsOpen && (

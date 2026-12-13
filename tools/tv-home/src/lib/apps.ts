@@ -18,7 +18,8 @@ export interface AppItem {
 export const APPS: Record<Exclude<ScreenId, 'home'>, AppItem[]> = {
 	// Up — juego (Moonlight) y Nuvio.
 	game: [
-		{id: 'com.limelight.webos', title: 'Moonlight', color: '#7c5cf6'},
+		// Conserva el id de la ficha para no perder la posición ni las preferencias guardadas.
+		{id: 'com.limelight.webos', title: 'Jugar en PC', color: '#7c5cf6'},
 		{id: 'space.nuvio.webos', title: 'Nuvio TV', color: '#e91e63'}
 	],
 	// Down — streaming.

@@ -21,6 +21,9 @@ the TV completely.
 
 ## What you get
 
+- **[Jugar en PC](docs/JUEGO_PC.md)** — one entry for installed Moonlight TV and
+  Aurora clients, plus a manual A/B/A comparison. No pairing or settings changes.
+
 - **Directional hub** — a center clock with four directions: **Up = Games**
   (HDMI inputs), **Down = Streaming**, **Left = Media**, **Right = Misc/Tools**.
 - **Real launches** — tiles launch the TV's actually-installed apps and switch
