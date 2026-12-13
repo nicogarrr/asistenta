@@ -162,3 +162,29 @@ export function lineaFeedback(feedback: FeedbackAccion, duplicado: boolean): str
     ? 'Gracias, queda registrado como útil.'
     : 'Queda registrado como no útil; si me dices cómo lo quieres, lo aprendo con tu confirmación.';
 }
+
+/**
+ * Botones «👍 Útil / 👎 No útil» para superficies con botones (Telegram,
+ * WhatsApp interactivo: máximo 3, título ≤20). La acción codifica el
+ * veredicto y la acción valorada (`fb:util:<accionId>`), para que la
+ * pulsación se resuelva sin estado compartido; el título es lo que la
+ * persona lee y también lo que vuelve como texto en WhatsApp.
+ */
+export function botonesFeedback(
+  accionId: string,
+): Array<{ label: string; action: string }> {
+  const id = accionId.replace(/[^A-Za-z0-9_-]/g, '-').slice(0, 64) || 'accion';
+  return [
+    { label: '👍 Útil', action: `fb:util:${id}` },
+    { label: '👎 No útil', action: `fb:no-util:${id}` },
+  ];
+}
+
+/** Lee una acción de `botonesFeedback`; null si no es de feedback. */
+export function parseAccionFeedback(
+  action: string,
+): { veredicto: 'util' | 'no-util'; accionId: string } | null {
+  const m = /^fb:(util|no-util):([A-Za-z0-9_-]{1,64})$/.exec(action.trim());
+  if (!m) return null;
+  return { veredicto: m[1] as 'util' | 'no-util', accionId: m[2] as string };
+}
