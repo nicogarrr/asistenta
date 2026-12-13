@@ -1,6 +1,6 @@
 {
   "id": "tld.my.customhome",
-  "version": "0.2.0",
+  "version": "0.4.3",
   "vendor": "me",
   "type": "web",
   "main": "index.html",
@@ -13,7 +13,3 @@
   "resolution": "1920x1080",
   "disableBackHistoryAPI": true
 }
-
-
-
-

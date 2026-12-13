@@ -1,5 +1,7 @@
 # Custom webOS Home
 
+[Validación local del IPK, versiones y avisos de webOS](docs/PAQUETE.md)
+
 A replacement home screen for LG webOS TVs — no ads, no recommendation rows, no
 carousel of things you'll never watch. Just your apps, a clock, and the weather,
 on an OLED-friendly near-black background.
