@@ -47,7 +47,7 @@ export function searchCity (query: string, signal?: AbortSignal): Promise<GeoRes
 	if (!q) return Promise.resolve([]);
 	const url = 'https://geocoding-api.open-meteo.com/v1/search' +
 		`?name=${encodeURIComponent(q)}&count=6&language=es&format=json`;
-	return fetch(url, {signal})
+	return fetch(url, {signal, credentials: 'omit', referrerPolicy: 'no-referrer'})
 		.then((r) => { if (!r.ok) throw new Error(`geocode ${r.status}`); return r.json(); })
 		.then((d) => ((d.results as RawGeo[] | undefined) || [])
 			.filter((g) => g && typeof g.name === 'string' && g.name.trim()
@@ -70,7 +70,7 @@ export function fetchForecast (loc = LOCATION, signal?: AbortSignal): Promise<Fo
 		'&daily=weather_code,temperature_2m_max,temperature_2m_min,sunrise,sunset' +
 		'&forecast_days=3&timezone=auto' +
 		`&temperature_unit=${loc.temperatureUnit}`;
-	return fetch(url, {signal})
+	return fetch(url, {signal, credentials: 'omit', referrerPolicy: 'no-referrer'})
 		.then((r) => { if (!r.ok) throw new Error(`weather ${r.status}`); return r.json(); })
 		.then((data) => {
 			const cur = data.current || {};

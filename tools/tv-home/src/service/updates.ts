@@ -1,4 +1,5 @@
 import {HOMEBREW_ID, NUVIO_ID, type AppItem} from '../lib/apps.js';
+import {CUSTOM, openTile} from './glasshouse.js';
 import {launchApp, lunaCall} from './luna.js';
 import {AURORA_ID, MOONLIGHT_ID} from './pc-game.js';
 
@@ -92,7 +93,7 @@ export async function checkPublished (id: string, signal: AbortSignal) {
  * el servicio root. Si no está autorizado se mantiene «desconocida». */
 export async function checkInstalled (app: AppItem) {
 	const current = versionOf(app.version);
-	if (current) return current;
+	if (CUSTOM || current) return current;
 	const result = await lunaCall<{returnValue?: boolean; appInfo?: {id?: string; version?: string}}>(
 		'com.webos.applicationManager', 'getAppInfo', {id: app.id, properties: ['id', 'version']}
 	);
@@ -130,12 +131,14 @@ export type Destination = 'homebrew' | 'store' | 'nuvio' | 'catalog';
 export async function openUpdater (action: Destination, items: AppItem[], app: AppItem, local?: string, published?: string) {
 	if (!items.some((item) => item.id === app.id)) throw new Error('App no disponible');
 	const route = routeFor(app.id, items, local);
-	const add = action === 'catalog' && app.id === NUVIO_ID && route.target === HOMEBREW_ID &&
+	const add = !CUSTOM && action === 'catalog' && app.id === NUVIO_ID && route.target === HOMEBREW_ID &&
 		!!versionOf(published) && (!local || compareVersions(local, published) === -1);
 	const id = action === 'store' && route.target === LG_STORE_ID ? LG_STORE_ID :
 		action === 'homebrew' && route.target === HOMEBREW_ID ? HOMEBREW_ID :
 		action === 'nuvio' && route.inApp ? NUVIO_ID : add ? HOMEBREW_ID : null;
-	if (!id) throw new Error('Canal no disponible');
+	const target = items.find((item) => item.id === id);
+	if (!target || !id) throw new Error('Canal no disponible');
+	if (CUSTOM) return openTile(target);
 	const result = await launchApp(id, add ? {launchMode: 'addRepository', url: NUVIO_CATALOG} : {}) as {returnValue?: boolean};
 	if (result?.returnValue !== true) throw new Error('Apertura no confirmada');
 }

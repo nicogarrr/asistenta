@@ -33,7 +33,9 @@ function hourLabel (h: number, clock24: boolean): string {
 function WeatherBlock () {
 	const {tempUnit, clock24, location} = useConfig();
 	const loc = useMemo(() => ({...location, temperatureUnit: tempUnit}), [location, tempUnit]);
-	const saved = useMemo(() => cachedReadingFor(localStorage, loc, Date.now()), [loc]);
+	const saved = useMemo(() => {
+		try { return cachedReadingFor(localStorage, loc, Date.now()); } catch { return null; }
+	}, [loc]);
 	const [reading, setReading] = useState(saved);
 	const [err, setErr] = useState(false);
 	const [now, setNow] = useState(() => Date.now());
@@ -61,7 +63,7 @@ function WeatherBlock () {
 				setReading({forecast, at});
 				setNow(at);
 				setErr(false);
-				writeForecastCache(localStorage, forecastCacheKey(loc), forecast, at);
+				try { writeForecastCache(localStorage, forecastCacheKey(loc), forecast, at); } catch { /* sin caché */ }
 				timer = window.setTimeout(load, FORECAST_FRESH_MS);
 			} catch {
 				if (!alive) return;

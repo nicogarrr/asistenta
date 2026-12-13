@@ -8,9 +8,10 @@ import Ambient from './components/Ambient';
 import ExitPrompt, {LG_HOME_APP_ID} from './components/ExitPrompt';
 import Home from './screens/Home';
 import {useRemoteNav, type Zone} from './hooks/useRemoteNav';
-import {dockIndex, dockInventory, HOMEBREW_ID, libraryApps, NUVIO_ID, visibleDock, type AppItem} from './lib/apps';
+import {APPS, dockIndex, dockInventory, HOMEBREW_ID, libraryApps, NUVIO_ID, visibleDock, type AppItem} from './lib/apps';
 import {buildLists, hasSavedOrder, loadHidden, saveHidden, type CatId} from './lib/order';
-import {ConfigContext, loadConfig, saveConfig, type HomeConfig} from './lib/config';
+import {CUSTOM, catalogue, openTile, readDisplay, saveDisplay} from './service/glasshouse';
+import {DEFAULT_CONFIG, ConfigContext, loadConfig, saveConfig, type HomeConfig} from './lib/config';
 import {fetchPicks, type Pick} from './service/tmdb';
 import {launchApp, listLaunchPoints, blockScreenSaver, assertSoundOutput, guardSoundOutput, isWebOS, noteVisible} from './service/luna';
 import {clearIconCache, listLaunchPointsRoot, loadIcons} from './service/appexec';
@@ -22,31 +23,42 @@ const PICKS_REFRESH_MS = 30 * 60_000;
 // Orden del dock: sus categorías de siempre en orden de uso.
 const DOCK_ORDER: CatId[] = ['stream', 'media', 'game', 'misc'];
 
-export default function App () {
+export default function App ({revision = 0}: {revision?: number}) {
 	const [zone, setZone] = useState<Zone>('dock');
 	const [heroSel, setHeroSel] = useState(0);
 	const [dockId, setDockId] = useState<string | null>(null);
 	const [picks, setPicks] = useState<Pick[]>([]);
 	const [inventory, setInventory] = useState(() => dockInventory([]));
+	const [catalogueFailed, setCatalogueFailed] = useState(false);
+	const [loadedRevision, setLoadedRevision] = useState(-1);
+	const loading = CUSTOM && loadedRevision !== revision;
 	const [icons, setIcons] = useState<Record<string, string>>({});
 	const [orderVersion, setOrderVersion] = useState(0);
-	const [hidden, setHidden] = useState<Set<string>>(loadHidden);
+	const [hidden, setHidden] = useState<Set<string>>(() => CUSTOM ? new Set() : loadHidden());
 	const [libraryOpen, setLibraryOpen] = useState(false);
 	const [libraryId, setLibraryId] = useState<string | null>(null);
 	const [settingsOpen, setSettingsOpen] = useState(false);
 	const [gameOpen, setGameOpen] = useState(false);
 	const [exitAsk, setExitAsk] = useState(false);
 	const [ambient, setAmbient] = useState(false);
-	const [config, setConfig] = useState<HomeConfig>(loadConfig);
+	const [config, setConfig] = useState<HomeConfig>(() => CUSTOM ? readDisplay(DEFAULT_CONFIG) : loadConfig());
 	const [toast, setToast] = useState<string | null>(null);
 	const [launchFx, setLaunchFx] = useState<string | null>(null);
 	const [jitter, setJitter] = useState({x: 0, y: 0});
 	const lastInput = useRef(Date.now());
 	const toastTimer = useRef(0);
+	const launchTimer = useRef(0);
+	useEffect(() => () => {
+		window.clearTimeout(toastTimer.current);
+		window.clearTimeout(launchTimer.current);
+	}, []);
 
 	// La misma lista para el dock y Ajustes. No se toca el orden ni los
 	// ocultos guardados si una aplicación desaparece o el inventario llega tarde.
 	const lists = useMemo(() => {
+		if (CUSTOM) return {game: [], stream: [], media: [], misc: [
+			...inventory.extra, ...APPS.misc.filter((app) => app.launchType === 'internal')
+		]};
 		const groups = buildLists(inventory.extra);
 		for (const cat of DOCK_ORDER) {
 			groups[cat] = groups[cat]
@@ -58,10 +70,12 @@ export default function App () {
 
 	// Dock aplanado (visibles), en orden de uso. El tile de Ajustes va en misc.
 	const dock = useMemo(() => {
+		if (CUSTOM) return lists.misc;
 		return visibleDock(DOCK_ORDER.flatMap((cat) => lists[cat]), hidden, hasSavedOrder());
 	}, [lists, hidden]);
-	const library = useMemo(() => libraryApps(dock, inventory.installed, hidden), [dock, inventory, hidden]);
-	const showLibrary = libraryOpen && library.length > 0;
+	const library = useMemo(() => CUSTOM
+		? dock.filter((app) => inventory.installed.has(app.id)) : libraryApps(dock, inventory.installed, hidden), [dock, inventory, hidden]);
+	const showLibrary = !loading && libraryOpen && library.length > 0;
 	const openLibrary = useCallback(() => {
 		if (!library.length) return;
 		setLibraryId((id) => library.some((app) => app.id === id) ? id : library[dockIndex(library, dockId)].id);
@@ -76,8 +90,8 @@ export default function App () {
 	// al principio, OK sigue abriendo la ficha que el usuario estaba mirando.
 	const selectedId = dock[dockSel]?.id ?? null;
 	useLayoutEffect(() => {
-		if (dockId !== selectedId) setDockId(selectedId);
-	}, [dockId, selectedId]);
+		if (!loading && dockId !== selectedId) setDockId(selectedId);
+	}, [dockId, selectedId, loading]);
 	const setDockSel = useCallback((move: (prev: number) => number) => {
 		setDockId((id) => dock[move(dockIndex(dock, id))]?.id ?? null);
 	}, [dock]);
@@ -90,7 +104,7 @@ export default function App () {
 
 	// Recomendaciones TMDB (free-my-tv). Sin clave: sección oculta.
 	useEffect(() => {
-		if (!config.picksEnabled || !config.tmdbKey.trim()) { setPicks([]); return; }
+		if (CUSTOM || !config.picksEnabled || !config.tmdbKey.trim()) { setPicks([]); return; }
 		let alive = true;
 		const load = () => { fetchPicks(config.tmdbKey, config.tmdbRegion).then((p) => { if (alive) setPicks(p); }); };
 		load();
@@ -108,8 +122,25 @@ export default function App () {
 	// La consulta normal se repite al volver de otra app. El muestreo
 	// opcional de iconos no se repite por cambiar de visibilidad.
 	useEffect(() => {
-		if (!isWebOS()) return;
 		let alive = true;
+		if (CUSTOM) {
+			void catalogue().then(({apps, inputs}) => {
+				if (!alive) return;
+				const {installed} = dockInventory(apps);
+				const images = new Map(apps.map((app) => [app.id, app.icon]));
+				const tiles = [...installed.values()].map((app) => ({...app, icon: images.get(app.id) || app.icon}));
+				setInventory({installed, extra: [...tiles, ...inputs]});
+				setCatalogueFailed(false);
+				setLoadedRevision(revision);
+			}).catch(() => {
+				if (!alive) return;
+				setInventory(dockInventory([]));
+				setCatalogueFailed(true);
+				setLoadedRevision(revision);
+			});
+			return () => { alive = false; };
+		}
+		if (!isWebOS()) return;
 		let generation = 0;
 		const refresh = async (withIcons: boolean) => {
 			const current = ++generation;
@@ -137,19 +168,19 @@ export default function App () {
 		void refresh(true);
 		document.addEventListener('visibilitychange', resume);
 		return () => { alive = false; document.removeEventListener('visibilitychange', resume); };
-	}, [config.liveIcons]);
+	}, [config.liveIcons, revision]);
 
 	// Salvapantallas: 'ambient' (por defecto) veta el de la TV y pone el reloj;
 	// 'system' lo deja pasar (kit de arte, una vez verificado en la TV).
 	useEffect(() => {
-		if (config.tvScreensaver !== 'ambient') return;
+		if (CUSTOM || config.tvScreensaver !== 'ambient') return;
 		return blockScreenSaver();
 	}, [config.tvScreensaver]);
 
 	// Guardia eARC (ver luna.ts): LG home renegocia el audio al enfocar apps; al
 	// sustituirlo hay que reafirmar la salida configurada tras lanzar y al volver.
 	useEffect(() => {
-		if (!isWebOS()) return;
+		if (CUSTOM || !isWebOS()) return;
 		const cancelGuard = guardSoundOutput();
 		const onVis = () => { if (!document.hidden) { assertSoundOutput().catch(() => { /* best-effort */ }); noteVisible(); } };
 		noteVisible();
@@ -200,8 +231,11 @@ export default function App () {
 	const launchTile = useCallback((app: AppItem) => {
 		setLibraryOpen(false);
 		setLaunchFx(app.id);
-		window.setTimeout(() => setLaunchFx(null), 700);
-		if (isWebOS()) {
+		window.clearTimeout(launchTimer.current);
+		launchTimer.current = window.setTimeout(() => setLaunchFx(null), 700);
+		if (CUSTOM) {
+			openTile(app).catch(() => showToast(`No se pudo abrir ${app.title}`));
+		} else if (isWebOS()) {
 			window.setTimeout(() => { assertSoundOutput().catch(() => { /* best-effort */ }); }, 1500);
 			launchApp(app.id).catch(() => showToast(`No se pudo abrir ${app.title}`));
 		}
@@ -209,7 +243,7 @@ export default function App () {
 
 	const onLaunch = useCallback(() => {
 		// Clave de pulso para el feedback visual del lanzamiento.
-		if (zone === 'hero') {
+		if (!CUSTOM && zone === 'hero') {
 			const pick = heroPicks[heroSel];
 			if (!pick) return;
 			const key = `${pick.kind}-${pick.id}`;
@@ -223,20 +257,25 @@ export default function App () {
 		}
 		const app = dock[dockSel];
 		if (!app) return;
-		if (app.id === MOONLIGHT_ID) { setGameOpen(true); return; }
+		if (!CUSTOM && app.id === MOONLIGHT_ID) { setGameOpen(true); return; }
 		if (app.launchType === 'internal') { setSettingsOpen(true); return; }
 		launchTile(app);
 	}, [zone, heroSel, dockSel, heroPicks, dock, showToast, launchTile]);
 
-	const onConfigChange = useCallback((c: HomeConfig) => { setConfig(c); saveConfig(c); }, []);
+	const onConfigChange = useCallback((c: HomeConfig) => {
+		setConfig(c);
+		if (CUSTOM) saveDisplay(c); else saveConfig(c);
+	}, []);
 	const onOrderReset = useCallback(() => setOrderVersion((v) => v + 1), []);
 	const closeGame = useCallback(() => setGameOpen(false), []);
 	const closeSettings = useCallback(() => setSettingsOpen(false), []);
-	const onBack = useCallback(() => setExitAsk(true), []);
+	const onBack = useCallback(() => {
+		if (CUSTOM) setDockId(null); else setExitAsk(true);
+	}, []);
 	const onExitStay = useCallback(() => setExitAsk(false), []);
 	const onExitLeave = useCallback(() => {
 		setExitAsk(false);
-		if (isWebOS()) {
+		if (!CUSTOM && isWebOS()) {
 			launchApp(LG_HOME_APP_ID).catch(() => showToast('No se pudo abrir el Home de LG'));
 		}
 	}, [showToast]);
@@ -254,8 +293,14 @@ export default function App () {
 		heroCount: heroPicks.length, dockCount: dock.length,
 		heroSel, setHeroSel, dockSel, setDockSel,
 		onLaunch, onBack, onLibrary: openLibrary,
-		enabled: !settingsOpen && !showLibrary && !gameOpen && !ambient && !exitAsk
+		enabled: !loading && !settingsOpen && !showLibrary && !gameOpen && !ambient && !exitAsk
 	});
+
+	const status = toast || (CUSTOM && !settingsOpen && !ambient && (
+		loading ? 'Leyendo el catálogo…' :
+		catalogueFailed ? 'Sin catálogo. Pulsa Home para reintentar o elige Glasshouse Minimal en el panel Home.' :
+		!inventory.extra.length && 'Sin accesos visibles. Elige las apps y entradas en Glasshouse → Home.'
+	));
 
 	return (
 		<ConfigContext.Provider value={config}>
@@ -273,11 +318,11 @@ export default function App () {
 					<Home
 						picks={heroPicks}
 						heroSel={heroSel}
-						dock={dock}
+						dock={loading ? [] : dock}
 						dockSel={dockSel}
 						zone={zone}
 						launchingKey={launchFx}
-						appCount={library.length} onLibrary={openLibrary}
+						appCount={loading ? 0 : library.length} onLibrary={openLibrary}
 					/>
 				</div>
 
@@ -286,9 +331,9 @@ export default function App () {
 					<AppLibrary items={library} selectedId={libraryId} onSelect={setLibraryId}
 						onOpen={launchTile} onClose={closeLibrary} />
 				)}
-				{gameOpen && <PcGame onClose={closeGame} />}
+				{!CUSTOM && gameOpen && <PcGame onClose={closeGame} />}
 				{/* El reloj no conserva una salida preseleccionada. Al volver, Quedarse recibe el foco. */}
-				{exitAsk && !ambient && <ExitPrompt onStay={onExitStay} onLeave={onExitLeave} />}
+				{!CUSTOM && exitAsk && !ambient && <ExitPrompt onStay={onExitStay} onLeave={onExitLeave} />}
 
 				{settingsOpen && (
 					<Settings
@@ -305,13 +350,13 @@ export default function App () {
 						color: '#eef1ff',
 						background: 'rgba(20,24,38,0.92)',
 						border: '1px solid rgba(124,168,255,0.4)',
-						opacity: toast ? 1 : 0,
-						transform: `translateX(-50%) translateY(${toast ? 0 : -8}px)`,
+						opacity: status ? 1 : 0,
+						transform: `translateX(-50%) translateY(${status ? 0 : -8}px)`,
 						transition: 'opacity 0.3s ease, transform 0.3s ease',
 						pointerEvents: 'none'
 					}}
 				>
-					{toast}
+					{status}
 				</div>
 			</div>
 		</ConfigContext.Provider>

@@ -3,6 +3,8 @@ import {createRoot} from 'react-dom/client';
 import '@fontsource-variable/inter';
 import App from './App';
 import './index.css';
+import {CUSTOM, startCustom} from './service/glasshouse';
+import {DEFAULT_CONFIG} from './lib/config';
 
 document.documentElement.classList.add('dark');
 
@@ -20,8 +22,12 @@ function fitHome () {
 fitHome();
 window.addEventListener('resize', fitHome);
 
-createRoot(root).render(
-	<StrictMode>
-		<App />
-	</StrictMode>
-);
+const view = createRoot(root);
+if (CUSTOM) {
+	// Conservar el aviso de recuperación del HTML si falta el kit.
+	void startCustom(DEFAULT_CONFIG, (covered, home, revision) => {
+		view.render(covered ? null : <App key={home} revision={revision} />);
+	}).catch(() => { /* el HTML explica cómo elegir Glasshouse Minimal */ });
+} else {
+	view.render(<StrictMode><App /></StrictMode>);
+}

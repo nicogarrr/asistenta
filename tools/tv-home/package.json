@@ -6,6 +6,8 @@
   "scripts": {
     "dev": "vite",
     "build": "vite build",
+    "build:glasshouse": "vite build --mode glasshouse --outDir dist-glasshouse && python3 scripts/glasshouse-zip.py",
+    "test:glasshouse": "npm run build:glasshouse && node --test test/glasshouse.mjs",
     "preview": "vite preview",
     "deploy": "node scripts/deploy.mjs",
     "test": "sh service/homehook/test-homehook.sh",

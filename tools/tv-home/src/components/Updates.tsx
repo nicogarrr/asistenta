@@ -1,4 +1,5 @@
 import {useEffect, useLayoutEffect, useRef, useState} from 'react';
+import {CUSTOM} from '../service/glasshouse';
 import {HOMEBREW_ID, NUVIO_ID, type AppItem} from '../lib/apps';
 import {checkInstalled, checkPublished, compareVersions, LG_STORE_ID, NUVIO_CATALOG, openUpdater,
 	routeFor, sourceFor, versionOf, type Destination} from '../service/updates';
@@ -43,7 +44,7 @@ export default function Updates ({items, selected, onSelect, onClose}: {
 	const online = !!sourceFor(app.id);
 	const route = routeFor(app.id, items, local);
 	const nuvio = app.id === NUVIO_ID && route.target === HOMEBREW_ID;
-	const canPrepare = nuvio && !!published && (!local || compareVersions(local, published) === -1);
+	const canPrepare = !CUSTOM && nuvio && !!published && (!local || compareVersions(local, published) === -1);
 
 	const cancel = () => {
 		pending.current?.abort();
@@ -106,7 +107,7 @@ export default function Updates ({items, selected, onSelect, onClose}: {
 	} else if (busy === 'checking') {
 		actions.push({label: 'Cancelar consulta', run: cancel});
 	} else if (!busy) {
-		if (online || !local) actions.push({label: online ? 'Comprobar en GitHub' : 'Consultar versión en la TV', run: () => void check()});
+		if (online || (!CUSTOM && !local)) actions.push({label: online ? 'Comprobar en GitHub' : 'Consultar versión en la TV', run: () => void check()});
 		if (route.inApp) actions.push({label: 'Abrir Nuvio TV', run: () => void open('nuvio')});
 		if (route.target === HOMEBREW_ID) actions.push({label: 'Abrir Homebrew', run: () => void open('homebrew')});
 		if (route.target === LG_STORE_ID) actions.push({label: 'Abrir LG Content Store', run: () => void open('store')});
@@ -182,13 +183,15 @@ export default function Updates ({items, selected, onSelect, onClose}: {
 						</div>
 						<div className="min-w-0 flex-1 rounded-3xl bg-white/5 p-8">
 							<h3 className="truncate text-4xl font-semibold leading-tight">{app.title}</h3>
-							<p className="mt-4 text-2xl">Instalada: {local ?? 'desconocida'}{published && ' · Publicada: ' + published}</p>
+							<p className="mt-4 text-2xl">Instalada: {local ?? (CUSTOM ? 'no indicada por Glasshouse' : 'desconocida')}{published && ' · Publicada: ' + published}</p>
 							<p className="my-3 text-2xl text-[#9dbfff]" role="status">
 								{busy === 'checking' ? 'Consultando versión…' : busy ? 'Abriendo…' : notice || comparison(result, online)}
 							</p>
 							<p className="text-2xl font-medium">{route.channel}</p>
 							<p className="mt-2 text-[21px] leading-7 text-white/85">{route.help}</p>
-							{nuvio && <p className="mt-2 text-[21px] leading-7 text-white/85">Homebrew → Nuvio TV → Update.{!result && ' Si falta la ficha, comprueba la publicación y prepara el catálogo.'}</p>}
+							{nuvio && <p className="mt-2 text-[21px] leading-7 text-white/85">Homebrew → Nuvio TV → Update.{CUSTOM
+								? ' Glasshouse no puede añadir el catálogo. Si no aparece la ficha, usa Nuvio WebTV Installer.'
+								: !result && ' Si falta la ficha, comprueba la publicación y prepara el catálogo.'}</p>}
 							<div className="mt-6 flex flex-col gap-2">{buttons}</div>
 						</div>
 					</div>
