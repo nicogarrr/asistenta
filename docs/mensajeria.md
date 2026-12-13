@@ -9,7 +9,7 @@ página la resume y un test contrasta que no se desincronicen.
 |---|---|---|---|---|---|
 | Telegram | real | sí | sí, borrador vivo | botones | 4096 |
 | Correo | tras `PA_CORREO_CANAL=1` | no | no | nunca | 8000 |
-| WhatsApp | tras `PA_WHATSAPP_CANAL=1` | no | no | código `APROBAR <id>` | 4096 |
+| WhatsApp | tras `PA_WHATSAPP_CANAL=1` | sí, máx. 3 | no | código `APROBAR <id>` | 4096 |
 | Signal | tras `PA_SIGNAL_CANAL=1` | no | no | código `APROBAR <id>` | 4000 |
 
 ## Qué hace el gateway
@@ -30,6 +30,18 @@ página la resume y un test contrasta que no se desincronicen.
   petición está pendiente y sin caducar; correo nunca (un «sí» por correo se
   falsifica demasiado fácil). Si solo hay correo listo, la petición no sale
   y queda registrado el motivo.
+- Botones en WhatsApp: mensajes interactivos de la Cloud API, máximo 3
+  (título ≤20 caracteres); pedir más es un error claro. La pulsación vuelve
+  como texto con el título («👍 Útil») y cita al mensaje de los botones;
+  las reacciones 👍/👎 y las respuestas citadas también entran citando el
+  mensaje original. Las aprobaciones no usan estos botones: siguen por
+  código.
+- El dueño es el dueño en cada superficie: con el canal encendido y su
+  número en la lista del dueño, el DM de WhatsApp/Signal recibe la misma
+  nota personal y preferencias de perfil que Telegram, y `/personal`
+  (entrevista, feedback útil/no útil, evals) funciona igual. Sin flag o
+  fuera de la lista, nada de eso se aplica (fail-closed); los grupos nunca
+  cuentan como superficie del dueño.
 
 ## Encender WhatsApp (decisión y cuenta de Nicolás)
 
