@@ -329,18 +329,33 @@ export function createRunTurn(deps: RunTurnDeps) {
     const startedAt = Date.now();
     const milestones = new ProgressMilestones();
     let finished = false;
-    /** The progress notes this turn sent, so they can be taken out of the chat at the end. */
-    const progressIds: string[] = [];
+    const progressIds = new Set<string>();
+    // El borrado es auxiliar: no retener el turno ni su cola si Telegram tarda.
+    const removeProgress = (id: string) => {
+      void telegram.deleteMessage(inbound.chatId, id).catch(() => {});
+    };
     /** La nota de progreso del turno: se publica una vez y después se edita. */
     const liveProgress = new LiveNote({
-      send: (text) =>
-        telegram.send({
+      send: async (text) => {
+        if (finished) return null;
+        const id = await telegram.send({
           channel: 'telegram',
           account: telegram.account,
           chatId: inbound.chatId,
           text,
-        }),
-      edit: (id, text) => telegram.editMessageText(inbound.chatId, id, text),
+        });
+        if (!id) return null;
+        // Puede llegar el id después del finally, con otro hito aún en cola.
+        if (finished) {
+          removeProgress(id);
+          return null;
+        }
+        progressIds.add(id);
+        return id;
+      },
+      edit: async (id, text) => {
+        if (!finished) await telegram.editMessageText(inbound.chatId, id, text);
+      },
     });
 
     /**
@@ -393,21 +408,13 @@ export function createRunTurn(deps: RunTurnDeps) {
     // Acuse con la tarea («Miro tu correo, dame un momento») si el turno tarda; es
     // la primera versión de la nota de progreso, que se edita y se borra al final.
     const turnAck = new TurnAck({
-      show: (text) =>
-        liveProgress.show(text).then(() => {
-          if (liveProgress.id && !progressIds.includes(liveProgress.id))
-            progressIds.push(liveProgress.id);
-        }),
+      show: (text) => liveProgress.show(text),
       enabled: () =>
         !finished && !out && statusOn.get(inbound.chatId) !== false && receipt.id === null,
     });
     // Si algo falla a mitad, una línea honesta en la misma nota: qué y qué prueba ahora.
     const setbacks = new TurnSetbacks({
-      show: (text) =>
-        liveProgress.show(text).then(() => {
-          if (liveProgress.id && !progressIds.includes(liveProgress.id))
-            progressIds.push(liveProgress.id);
-        }),
+      show: (text) => liveProgress.show(text),
       enabled: () => !finished && !out && statusOn.get(inbound.chatId) !== false,
     });
 
@@ -425,18 +432,13 @@ export function createRunTurn(deps: RunTurnDeps) {
         // time reads as an automated nag; this is the same information in the
         // voice of someone checking in. UNA sola nota por turno, editada: antes cada
         // 45 s salía un mensaje nuevo (y una notificación en el móvil).
-        const hadNote = liveProgress.id !== null;
-        void liveProgress
-          .show(
-            progressNote({
-              elapsedMs: now - startedAt,
-              summary: lastSummary,
-              toolCalls: toolNames.length,
-            }),
-          )
-          .then(() => {
-            if (!hadNote && liveProgress.id) progressIds.push(liveProgress.id);
-          });
+        void liveProgress.show(
+          progressNote({
+            elapsedMs: now - startedAt,
+            summary: lastSummary,
+            toolCalls: toolNames.length,
+          }),
+        );
       }
     }, 5000);
     status.unref();
@@ -463,7 +465,7 @@ export function createRunTurn(deps: RunTurnDeps) {
     const settleFileReceipt = async (): Promise<void> => {
       if (!receipt.id || kind === 'voice') return;
       await receipt.update(RECEIPT_READ_TEXT);
-      progressIds.push(receipt.id);
+      progressIds.add(receipt.id);
     };
 
     // Borrador en flujo del turno (se crea dentro, junto al agente); el
@@ -697,7 +699,7 @@ export function createRunTurn(deps: RunTurnDeps) {
       if (inbound.audioFileId) {
         const bytes = await telegram.downloadFile(inbound.audioFileId);
         if (!bytes) {
-          if (receipt.id) progressIds.push(receipt.id);
+          if (receipt.id) progressIds.add(receipt.id);
           const tooBig = tooBigForBotDownload(inbound.audioSizeBytes);
           // Un vídeo que se oye va por este camino: el aviso dice «vídeo», no «audio».
           const what = inbound.audioIsVideo ? 'el vídeo' : 'el audio';
@@ -794,7 +796,7 @@ export function createRunTurn(deps: RunTurnDeps) {
             }
           }
         } catch (err) {
-          if (receipt.id) progressIds.push(receipt.id);
+          if (receipt.id) progressIds.add(receipt.id);
           await tell(
             inbound,
             failedReply(
@@ -1427,9 +1429,7 @@ export function createRunTurn(deps: RunTurnDeps) {
       // them turns a chat into a log of what the agent did instead of a dialogue, so
       // they go once the real answer has arrived. Best effort: a note Telegram will
       // not delete stays, and that is fine.
-      for (const id of progressIds) {
-        await telegram.deleteMessage(inbound.chatId, id).catch(() => {});
-      }
+      for (const id of progressIds) removeProgress(id);
       // Approval scope is one task: a memo or grant must never leak into the next
       // turn, where the user has new context that the approval did not cover.
       thread.gate.clearSession(thread.key);

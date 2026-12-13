@@ -110,9 +110,9 @@ describe('chat del panel → turno normal del daemon (paso 2)', () => {
       expect(runTurnSrc).toMatch(/if \(!out\) return say\(to, text, o\);/);
       // Ningún aviso sale directo por say(): todos pasan por tell().
       expect(runTurnSrc.match(/\bsay\(/g)).toHaveLength(1);
-      expect(runTurnSrc).toMatch(
-        /const typing = setInterval\(\(\) => \{\s*if \(finished \|\| out\) return;/,
-      );
+      // El primer indicador y los refrescos usan la misma guarda. También se ejecuta
+      // un minuto con salida propia y reloj simulado en daemon-voz-sin-palabras.
+      expect(runTurnSrc).toContain('if (finished || out || typingPending) return;');
       expect(runTurnSrc).toMatch(
         /const status = setInterval\(\(\) => \{\s*if \(finished \|\| out\) return;/,
       );
