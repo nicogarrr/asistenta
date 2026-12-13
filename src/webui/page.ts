@@ -47,6 +47,9 @@ function iconDataUri(cfg: AvatarConfig): string {
 export function renderFormatScript(): string {
   return `var asistentaFormato = (function () {
   'use strict';
+  // tsx (npm run dev) envuelve funciones internas en __name(fn, nombre).
+  // Al copiarlas sin el módulo original solo necesitamos la función.
+  function __name(fn) { return fn; }
   var resumenAprobacion = ${resumenAprobacion.toString()};
   var recordatorioAprobacion = ${recordatorioAprobacion.toString()};
   var desfaseReloj = ${desfaseReloj.toString()};
