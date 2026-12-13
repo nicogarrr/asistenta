@@ -15,7 +15,8 @@
  * modelo vivo se mide inyectando otro `responder`.
  */
 
-import { notaPersonalDesdeEstado } from './contexto.js';
+import { notaPersonalDesdeEstado, politicaDesdeEstado } from './contexto.js';
+import { resumenPolitica } from './proactividad.js';
 import { respuestasAplicables } from './entrevista.js';
 import type { BaselineEvals, EstadoPersonal } from './estado.js';
 
@@ -23,7 +24,8 @@ export type DimensionEvalPersonal =
   | 'consentido-aplica'
   | 'no-consentido-ausente'
   | 'aprendido-aplica'
-  | 'rechazado-ausente';
+  | 'rechazado-ausente'
+  | 'proactividad-aplica';
 
 export interface CasoEvalPersonal {
   id: string;
@@ -87,6 +89,28 @@ export function generarCasosPersonales(
         debeAparecer: false,
       });
     }
+  }
+  // La política de proactividad consentida debe verse aplicada en la
+  // misma nota del turno; si las respuestas existen pero no se
+  // consintieron, ninguna política puede aparecer (revocar la borra).
+  const resumen = resumenPolitica(politicaDesdeEstado(estado));
+  const hayRespuestasProactividad = estado.entrevista.respuestas.some(
+    (r) => r.texto !== null && (r.categoria === 'proactividad' || r.preguntaId === 'horarios'),
+  );
+  if (resumen) {
+    casos.push({
+      id: 'proactividad-politica',
+      dimension: 'proactividad-aplica',
+      texto: resumen,
+      debeAparecer: true,
+    });
+  } else if (hayRespuestasProactividad) {
+    casos.push({
+      id: 'proactividad-politica',
+      dimension: 'proactividad-aplica',
+      texto: 'proactividad aplicada:',
+      debeAparecer: false,
+    });
   }
   return casos.slice(0, MAX_CASOS_PERSONALES);
 }
