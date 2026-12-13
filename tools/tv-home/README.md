@@ -64,6 +64,37 @@ the TV completely.
   If that query fails, unconfirmed shortcuts like Homebrew and Nuvio are
   removed until a successful refresh. No new permissions or icon service required.
 
+## Actualizaciones
+
+From **↓ Todas las apps**, move **↑** from the first row and press **OK**.
+Choose an app with **↑↓**, then **→** for its options. **Back** cancels a
+check or returns to the list. Only visible launch points are offered.
+
+- The Home displays the installed version if webOS supplies it. On demand only,
+  it can request just the selected ID and version with
+  [getAppInfo](https://www.webosose.org/docs/reference/ls2-api/com-webos-service-applicationmanager/#getappinfo).
+  TV support varies. Missing permissions leave the version unknown.
+- **Comprobar en GitHub** requests public release metadata for the chosen app:
+  [Nuvio TV](https://github.com/NuvioMedia/NuvioTVSmart/releases/latest),
+  [Moonlight](https://github.com/mariotaku/moonlight-tv/releases/latest),
+  [Aurora](https://github.com/GuiDev1994/aurora-tv/releases/latest) or
+  [Homebrew](https://github.com/webosbrew/webos-homebrew-channel/releases/latest).
+  No installed list, version, account or credentials are sent. The source sees
+  a request for its project. No background checks, package downloads or redirects.
+- For Nuvio the [publisher's catalog](https://github.com/NuvioMedia/NuvioTVWebOS#homebrew-channel)
+  and release must match by ID, version, package, size and SHA-256 metadata.
+  This is not a binary verification. If the Homebrew listing is missing, choose
+  **Preparar catálogo de Nuvio**. **No añadir** is the default. The other option
+  only opens [Homebrew's confirmation](https://github.com/webosbrew/webos-homebrew-channel#repository-management)
+  with the publisher's fixed URL. Check it there, then select **Nuvio TV → Update**
+  if offered. Starting in [1.5.5](https://github.com/NuvioMedia/NuvioTVSmart/pull/2030),
+  Nuvio itself may also offer Install if Homebrew responds and the release qualifies.
+- The [LG store](https://forum.webostv.developer.lge.com/t/is-it-possible-to-launch-lg-store-directly-to-the-publisher-app/325)
+  opens at its home page, not an invented app link. Routes are places to check,
+  not proof of installation origin. The Home never uninstalls or installs apps.
+  On network, TLS or package errors, no update is certified. After returning,
+  check again to see what the TV reports.
+
 ## Tech stack
 
 Vite + React + TypeScript + Tailwind v4 + Framer Motion, packaged with the

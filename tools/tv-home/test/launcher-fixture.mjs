@@ -29,12 +29,17 @@ export async function launcher (t, {width, height, points, order = {}, hidden = 
 		localStorage.setItem('home-app-order-v1', JSON.stringify(order));
 		window.inventory = {launchPoints: points};
 		window.launches = [];
+		window.infoCalls = [];
 		window.calls = [];
 		window.PalmServiceBridge = class {
 			call (uri, params) {
 				window.calls.push(uri);
 				let result = {returnValue: true};
 				if (uri.endsWith('/listLaunchPoints')) result = window.inventory;
+				if (uri.endsWith('/getAppInfo')) {
+					window.infoCalls.push(JSON.parse(params));
+					result = window.infoResult || {returnValue: false};
+				}
 				if (uri.endsWith('/launch')) {
 					window.launches.push(JSON.parse(params));
 					if (window.launchResult) result = window.launchResult;

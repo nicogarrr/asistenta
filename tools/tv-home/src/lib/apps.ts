@@ -9,6 +9,8 @@ export interface AppItem {
 	 *  dir, so cross-app icon paths are blocked — we ship copies pulled off the TV.
 	 *  Monogram fallback if it ever fails to load. */
 	icon?: string;
+	/** Solo si el punto de lanzamiento incluye la versión de la app. */
+	version?: string;
 	/** 'internal' opens one of OUR screens (no luna launch) — e.g. the settings overlay */
 	launchType?: 'app' | 'input' | 'internal';
 }
@@ -96,13 +98,15 @@ export function dockInventory (points: unknown) {
 		if (point.visible === false || point.hidden === true || point.launchable === false) continue;
 		if (/^(internal\.|com\.palm\.|com\.webos\.service|tld\.my\.customhome$|com\.webos\.app\.home$)/.test(id)) continue;
 		const app = known.get(id);
+		const version = typeof point.version === 'string' && point.version.length <= 32 ? point.version : undefined;
 		if (app) {
-			installed.set(id, app);
+			installed.set(id, version ? {...app, version} : app);
 			continue;
 		}
 		const title = typeof point.title === 'string' ? point.title.trim() : '';
 		if (!title || /^(nuvio tv|homebrew( channel)?)$/i.test(title)) continue;
-		const other = {id, title, color: '#8ea2ff'};
+		const other: AppItem = {id, title, color: '#8ea2ff'};
+		if (version) other.version = version;
 		installed.set(id, other);
 		extra.push(other);
 	}
@@ -115,7 +119,7 @@ export function libraryApps (dock: AppItem[], installed: ReadonlyMap<string, App
 	const apps: AppItem[] = [];
 	for (const tile of dock) {
 		const app = installed.get(tile.id);
-		if (app) apps.push(tile.id === MOONLIGHT_ID ? {...app, icon: tile.icon} : tile);
+		if (app) apps.push({...app, icon: tile.icon});
 		if (tile.id === MOONLIGHT_ID && !hidden.has(AURORA_ID)) {
 			const aurora = installed.get(AURORA_ID);
 			if (aurora) apps.push(aurora);
