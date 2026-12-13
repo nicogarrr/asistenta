@@ -93,7 +93,7 @@ function AppsPane ({lists, hidden, row}: {lists: Record<CatId, AppItem[]>; hidde
 
 	let i = -1;
 	return (
-		<div className="flex max-h-[52vh] flex-col gap-1 overflow-hidden overflow-y-auto pr-2">
+		<div className="flex max-h-[calc(var(--tv-height)*0.52)] flex-col gap-1 overflow-hidden overflow-y-auto pr-2">
 			{CATS.map((cat) => (
 				<div key={cat}>
 					<div className="px-6 pb-1 pt-3 text-sm font-semibold uppercase tracking-widest" style={{color: SCREENS[cat].accent}}>
@@ -158,7 +158,7 @@ function LocationPane ({inputRef, query, setQuery, results, searching, mode, res
 					border: `1px solid ${mode === 'type' ? `${ACCENT}aa` : 'rgba(255,255,255,0.14)'}`
 				}}
 			/>
-			<div className="flex max-h-[38vh] min-h-[6rem] flex-col gap-1 overflow-y-auto pr-1">
+			<div className="flex max-h-[calc(var(--tv-height)*0.38)] min-h-[6rem] flex-col gap-1 overflow-y-auto pr-1">
 				{searching && <div className="px-6 py-3 text-lg text-white/45">Buscando…</div>}
 				{!searching && !!query.trim() && results.length === 0 && (
 					<div className="px-6 py-3 text-lg text-white/45">Sin resultados</div>
@@ -402,7 +402,7 @@ export default function Settings ({config, onChange, onClose, onOrderReset, list
 						searching={searching} mode={locMode} resultRow={resultRow} currentName={config.location.name}
 					/>
 				) : (
-					<div className="flex max-h-[58vh] flex-col gap-2 overflow-y-auto pr-2">
+					<div className="flex max-h-[calc(var(--tv-height)*0.58)] flex-col gap-2 overflow-y-auto pr-2">
 						{ROWS.map((def, i) => {
 							const focused = i === row;
 							return (

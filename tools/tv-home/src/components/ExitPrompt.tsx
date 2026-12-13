@@ -40,7 +40,7 @@ export default function ExitPrompt ({onStay, onLeave}: {onStay: () => void; onLe
 	);
 
 	return (
-		<div className="absolute inset-0 z-50 flex items-end justify-center" style={{background: 'rgba(0,0,0,0.45)', paddingBottom: '12vh', animation: 'rise-in 0.25s ease both'}}>
+		<div className="absolute inset-0 z-50 flex items-end justify-center" style={{background: 'rgba(0,0,0,0.45)', paddingBottom: 'calc(var(--tv-height) * 0.12)', animation: 'rise-in 0.25s ease both'}}>
 			<div
 				className="flex flex-col items-center gap-6 rounded-[28px] px-12 py-8"
 				style={{background: 'rgba(14,16,22,0.88)', border: '1px solid rgba(255,255,255,0.12)', backdropFilter: 'blur(20px)', WebkitBackdropFilter: 'blur(20px)'}}

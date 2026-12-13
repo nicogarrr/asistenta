@@ -229,9 +229,8 @@ export default function App () {
 
 	return (
 		<ConfigContext.Provider value={config}>
-			<div className="relative h-full w-full overflow-hidden bg-background">
-				<Background screen="home" ambient={ambient} />
-
+			<Background screen="home" ambient={ambient} />
+			<div className="tv-stage">
 				<div
 					className="absolute inset-0 z-10 h-full w-full"
 					aria-hidden={settingsOpen || gameOpen || ambient || exitAsk}
@@ -265,7 +264,7 @@ export default function App () {
 
 				<div
 					role="status" aria-atomic="true"
-					className="absolute left-1/2 top-[6vh] z-50 max-w-[85vw] truncate rounded-full px-7 py-3.5 text-lg font-medium"
+					className="absolute left-1/2 top-[6%] z-50 max-w-[85%] truncate rounded-full px-7 py-3.5 text-lg font-medium"
 					style={{
 						color: '#eef1ff',
 						background: 'rgba(20,24,38,0.92)',

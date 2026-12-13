@@ -155,6 +155,35 @@ html, body, #root {
 	user-select: none;
 }
 
+/* El fondo cubre toda la ventana. La UI y los diálogos comparten un área
+   segura 16:9 centrada, incluso al redimensionar la vista previa en PC.
+   clip evita que el foco de un diálogo desplace el escenario entero. */
+#root {
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	overflow: clip;
+}
+.tv-stage {
+	position: relative;
+	flex: none;
+	width: var(--tv-width);
+	height: var(--tv-height);
+	transform: var(--tv-transform);
+}
+
+.tv-focus[aria-selected="true"] {
+	outline: 5px solid white;
+	outline-offset: 4px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+	*, *::before, *::after {
+		animation: none !important;
+		transition: none !important;
+	}
+}
+
 /* Soft glow helpers for the elegant dark look. */
 .glow-sm { text-shadow: 0 0 12px rgba(255, 255, 255, 0.18); }
 .glow-accent { text-shadow: 0 0 18px var(--glow, rgba(140, 170, 255, 0.55)); }
