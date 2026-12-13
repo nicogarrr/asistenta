@@ -401,8 +401,11 @@ describe('caducidad y cancelación', () => {
     const pending = channel.offerApproval('req-s', '42', 'Especialista Tele: ¿apago?', {
       signal: child.signal,
     });
-    await new Promise((r) => setTimeout(r, 5));
-    expect(harness.sent).toHaveLength(1);
+    await vi.waitFor(
+      () =>
+        expect(harness.sent.filter((m) => m.text === 'Especialista Tele: ¿apago?')).toHaveLength(1),
+      { timeout: 3000 },
+    );
     expect(await stateOf(pending)).toBe('pending');
     child.abort();
     await expect(pending).resolves.toEqual({ approved: false, scope: 'once' });

@@ -38,7 +38,7 @@ describe('webhook WhatsApp montado en el servidor local', () => {
     const canal = new WhatsAppChannel(config);
     const recibidos: string[] = [];
     await canal.start({
-      onMessage: async (m) => {
+      onMessage: async (m: { text: string }) => {
         recibidos.push(m.text);
       },
       log: () => {},

@@ -60,15 +60,13 @@ export const STATE_ENTRIES: readonly StateEntry[] = [
   { name: 'tareas.json', what: 'tablero semanal de tareas', backup: 'file' },
   {
     name: 'avatar.json',
-    what: 'avatar elegido en el panel (nombre/estilo/emoji/color); manda sobre PA_AVATAR_*',
+    what: 'avatar elegido en el panel (nombre/estilo/emoji/color); manda sobre PA_AVATAR_*; una sola elección normalizada, no crece',
     backup: 'file',
-    growth: 'una sola elección normalizada; no crece',
   },
   {
     name: 'personal.json',
-    what: 'lo personal con consentimiento: entrevista, perfil vivo, feedback y evals',
+    what: 'lo personal con consentimiento: entrevista, perfil vivo, feedback y evals; acotado por categorías, `pa personal borrar` lo vacía',
     backup: 'file',
-    growth: 'acotado por categorías con consentimiento; `pa personal borrar` lo vacía',
   },
   {
     name: 'budget-brake.json',

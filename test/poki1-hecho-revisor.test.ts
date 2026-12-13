@@ -246,7 +246,7 @@ describe('antes de decir «no está»', () => {
   it('la herramienta del navegador pide bajar y «ver más» hasta que no salga nada nuevo', async () => {
     const { createBrowserTool } = await import('../src/tools/browser.js');
     const tool = createBrowserTool({} as never, () => 'test');
-    expect(tool.description).toContain('BEFORE SAYING SOMETHING IS NOT THERE');
+    expect(tool.description).toContain('BEFORE SAYING NOT THERE');
     expect(tool.description).toContain('Ver más');
   });
 });

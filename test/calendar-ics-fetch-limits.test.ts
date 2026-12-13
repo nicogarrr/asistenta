@@ -79,8 +79,16 @@ describe('calendario: lectura de la dirección iCal con topes', () => {
     await expect(p).rejects.toThrow('el calendario ha respondido 404');
   });
 
-  it('todas las lecturas del calendario en cli.ts pasan por los topes (también la del chat)', () => {
-    const cli = readFileSync(join(__dirname, '..', 'src', 'cli.ts'), 'utf8');
+  it('todas las lecturas del calendario pasan por los topes (también la del chat)', () => {
+    // Troceo de cli: las lecturas viven en cli.ts y en daemon/*.
+    const cli = [
+      'cli.ts',
+      'daemon/briefing-deps.ts',
+      'daemon/comandos-rutinas.ts',
+      'daemon/thread-tools.ts',
+    ]
+      .map((f) => readFileSync(join(__dirname, '..', 'src', f), 'utf8'))
+      .join('\n');
     const reads = cli.split("getUrl: () => vaultGet('calendar:icsUrl'),").slice(1);
     expect(reads.length).toBeGreaterThanOrEqual(4);
     for (const after of reads)

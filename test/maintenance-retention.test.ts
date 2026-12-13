@@ -88,7 +88,7 @@ describe('retención de sesiones (pasada diaria del daemon)', () => {
 });
 
 describe('cableado en el daemon', () => {
-  const cli = readFileSync('src/cli.ts', 'utf8');
+  const cli = readFileSync('src/daemon/subsistemas-fondo.ts', 'utf8');
 
   it('el tick de 10 min del daemon ejecuta la retención', () => {
     const tick = cli.slice(cli.indexOf('const pageWatchTimer = setInterval('));

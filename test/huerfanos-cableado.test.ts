@@ -100,12 +100,12 @@ describe('huérfanos cableados (ronda 3)', () => {
       actor: 'local',
     });
     expect(decision.verdict).not.toBe('allow');
-    expect(gate.classifyEffect({ tool: 'tarea_navegador', args: { action: 'listar' } })).toBe(
-      'lee',
-    );
-    expect(gate.classifyEffect({ tool: 'tarea_navegador', args: { action: 'crear' } })).toBe(
-      'escribe-local',
-    );
+    expect(
+      gate.classifyEffect({ tool: 'tarea_navegador', args: { action: 'listar' }, actor: 'local' }),
+    ).toBe('lee');
+    expect(
+      gate.classifyEffect({ tool: 'tarea_navegador', args: { action: 'crear' }, actor: 'local' }),
+    ).toBe('escribe-local');
   });
 
   it('dispositivos: superficie CLI tras PA_DISPOSITIVOS=1 exacto, sin activar nada', async () => {

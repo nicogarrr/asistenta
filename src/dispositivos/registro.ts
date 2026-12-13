@@ -174,6 +174,31 @@ export class DeviceRegistry {
     }
   }
 
+  /**
+   * Relee el fichero antes de operar: el daemon y `pa dispositivos` son
+   * procesos distintos sobre el mismo registro. Sin esto, revocar desde la
+   * CLI no cortaba nada en el daemon (seguía autenticando con su copia en
+   * memoria) y su siguiente guardado resucitaba al revocado y pisaba
+   * emparejamientos hechos fuera. Si el fichero desapareció o se corrompió
+   * entre medias, se conserva el estado en memoria (no se inventa un vacío
+   * que autentique a nadie nuevo ni borre revocaciones conocidas).
+   */
+  #reload(): void {
+    if (!existsSync(this.#file)) return;
+    try {
+      const parsed = JSON.parse(readFileSync(this.#file, 'utf8')) as Partial<RegistryFile>;
+      if (parsed.version !== 1 || !Array.isArray(parsed.devices)) return;
+      this.#state = {
+        version: 1,
+        devices: parsed.devices.filter(isStoredDevice),
+        pending:
+          parsed.pending && typeof parsed.pending.codeHash === 'string' ? parsed.pending : null,
+      };
+    } catch {
+      // Corrupto a mitad de camino: manda lo último bueno conocido.
+    }
+  }
+
   #save(): void {
     mkdirSync(dirname(this.#file), { recursive: true });
     const tmp = `${this.#file}.tmp-${process.pid}`;
@@ -189,6 +214,7 @@ export class DeviceRegistry {
     capabilities: readonly DeviceCapability[],
     info: { name?: string; kind?: DeviceKind } = {},
   ): { code: string; expiresAt: number } {
+    this.#reload();
     const digits = String(randomInt(0, 1_000_000)).padStart(6, '0');
     const expiresAt = this.#now() + PAIRING_TTL_MS;
     this.#state.pending = {
@@ -205,6 +231,7 @@ export class DeviceRegistry {
 
   /** Cancela el emparejamiento pendiente, si lo hay. */
   cancelPairing(): void {
+    this.#reload();
     if (this.#state.pending === null) return;
     this.#state.pending = null;
     this.#save();
@@ -216,6 +243,7 @@ export class DeviceRegistry {
    * aquí solo queda su hash.
    */
   confirmPairing(code: string, info?: { name: string; kind: DeviceKind }): ConfirmPairingResult {
+    this.#reload();
     const pending = this.#state.pending;
     if (!pending) return { ok: false, reason: 'sin-emparejamiento' };
     if (this.#now() > pending.expiresAt) {
@@ -253,11 +281,16 @@ export class DeviceRegistry {
    * fuera (no dar pistas a quien prueba secretos).
    */
   authenticate(id: string, secret: string): PairedDevice | null {
+    this.#reload();
     const device = this.#state.devices.find((d) => d.id === id);
     if (!device || device.revokedAt !== null) return null;
     if (!hashEquals(hash(secret), device.secretHash)) return null;
-    device.lastSeenAt = this.#now();
-    this.#save();
+    // lastSeenAt no merece un guardado (ni una carrera con la CLI) por
+    // llamada: se refresca como mucho una vez por minuto.
+    if (device.lastSeenAt === null || this.#now() - device.lastSeenAt >= 60_000) {
+      device.lastSeenAt = this.#now();
+      this.#save();
+    }
     return publicView(device);
   }
 
@@ -270,6 +303,7 @@ export class DeviceRegistry {
 
   /** Revoca un dispositivo. Devuelve false si no existía o ya estaba revocado. */
   revoke(id: string): boolean {
+    this.#reload();
     const device = this.#state.devices.find((d) => d.id === id);
     if (!device || device.revokedAt !== null) return false;
     device.revokedAt = this.#now();
@@ -286,6 +320,7 @@ export class DeviceRegistry {
    * aquí y no traen capacidades aprobadas. Idempotente por id.
    */
   importLegacy(legacy: unknown): { importados: number; pendientesDescartados: number } {
+    this.#reload();
     if (!legacy || typeof legacy !== 'object') return { importados: 0, pendientesDescartados: 0 };
     const r = legacy as Record<string, unknown>;
     const pendientesDescartados = Array.isArray(r.pendientes) ? r.pendientes.length : 0;
@@ -317,6 +352,7 @@ export class DeviceRegistry {
 
   /** Todos los dispositivos (incluidos revocados), sin hashes. */
   list(): PairedDevice[] {
+    this.#reload();
     return this.#state.devices.map(publicView);
   }
 
