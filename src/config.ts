@@ -1,6 +1,7 @@
 import { sharedCircuitBreaker } from './core/circuit-breaker.js';
 import { resetSharedKeyPoolsForTests } from './core/key-pool.js';
 import {
+  assertTinteroEnabled,
   autoDetectProviderProfile,
   findProviderProfile,
   VALID_PROVIDER_PRESETS,
@@ -267,7 +268,9 @@ export function loadConfig(): Config {
   // universal (openrouter, openai, anthropic, gemini, groq, deepseek, xai, mistral,
   // cerebras, together, fireworks, deepinfra, sambanova, moonshot, zhipu, qwen,
   // perplexity, huggingface, ollama, lmstudio, llamacpp, vllm, opencode-local, auto).
+  // tintero (GPU local) además exige PA_TINTERO=1: apagado por defecto.
   const rawPreset = str('PA_PROVIDER_PRESET')?.toLowerCase() ?? 'opencode';
+  if (rawPreset === 'tintero') assertTinteroEnabled(process.env);
   if (!VALID_PROVIDER_PRESETS.includes(rawPreset)) {
     throw new Error(
       `PA_PROVIDER_PRESET must be one of ${VALID_PROVIDER_PRESETS.join(', ')}, got ${JSON.stringify(rawPreset)}`,
