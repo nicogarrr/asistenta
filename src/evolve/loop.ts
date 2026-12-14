@@ -18,6 +18,7 @@ import {
   comparable,
   isGreenKernel,
   judge,
+  type Measurement,
   scoreOf,
   touchesForbidden,
 } from './score.js';
