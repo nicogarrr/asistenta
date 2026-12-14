@@ -1,9 +1,72 @@
 import { describe, expect, it } from 'vitest';
+import { stripMarks, telegramHtml } from '../src/channels/formatters.js';
 import { chunkText } from '../src/channels/telegram.js';
 
 const para = (n: number, word: string) => Array.from({ length: n }, () => word).join(' ');
 
 describe('chunkText corta en fronteras naturales', () => {
+  it('un salto no consume el primer espacio de la línea siguiente', () => {
+    expect(chunkText('123456789\n una línea', 12)).toEqual(['123456789', ' una línea']);
+  });
+
+  it('si solo cabe la apertura tras la prosa, pasa al trozo que contiene el código', () => {
+    const intro = 'i'.repeat(3988);
+    const text = [intro, '```py', ' print(42)', '```'].join('\n');
+    const parts = chunkText(text, 4000, { marks: true, utf16: true });
+    expect(parts.map(telegramHtml)).toEqual([
+      intro,
+      '<pre><code class="language-py"> print(42)</code></pre>',
+    ]);
+  });
+
+  it.each(['', '\n\nFin.'])(
+    'no reabre un bloque vacío al cortar justo antes del cierre %j',
+    (suffix) => {
+      const line = 'x'.repeat(3989);
+      const text = `~~~~ts\n${line}\n~~~~${suffix}`;
+      const parts = chunkText(text, 4000, { marks: true, utf16: true });
+      expect(parts.map(telegramHtml)).toEqual([
+        `<pre><code class="language-ts">${line}</code></pre>`,
+        ...(suffix ? ['Fin.'] : []),
+      ]);
+    },
+  );
+
+  it.each(['\n', '\r\n'])(
+    'conserva sangría y líneas en blanco en cada corte de código (%j)',
+    (eol) => {
+      const lines = Array.from({ length: 10 }, (_, n) => [
+        `def f${n}():  `,
+        ' return "🙂"  ',
+        '',
+        '\t ',
+        '',
+      ]).flat();
+      lines.push(' fin');
+      const text = ['```py', ...lines, '```'].join(eol);
+      const parts = chunkText(text, 64, { marks: true, utf16: true });
+      expect(parts.length).toBeGreaterThan(2);
+      for (const part of parts) expect(part.length).toBeLessThanOrEqual(64);
+      const bodies = parts.map((part) => {
+        const html = telegramHtml(part);
+        const match = /^<pre><code class="language-py">([\s\S]*)<\/code><\/pre>$/.exec(html);
+        expect(match).not.toBeNull();
+        const plain = stripMarks(part).replace(/\r\n/g, '\n').split('\n').slice(1, -1).join('\n');
+        expect(match?.[1]).toBe(plain);
+        return plain;
+      });
+      expect(bodies.join('\n')).toBe(lines.join('\n'));
+    },
+  );
+
+  it('un corte a mitad de una línea de código no recorta sus espacios', () => {
+    const line = `const texto = "${'palabra   '.repeat(22)}";`;
+    const parts = chunkText(['```', line, '```'].join('\n'), 42, { marks: true });
+    expect(parts.length).toBeGreaterThan(2);
+    const bodies = parts.map((p) => telegramHtml(p).replace(/^<pre>|<\/pre>$/g, ''));
+    expect(bodies.join('')).toBe(line);
+  });
+
   it('parte entre párrafos, no a mitad de palabra', () => {
     const a = `${para(60, 'recordatorio')}.`;
     const b = `${para(60, 'calendario')}.`;

@@ -2964,14 +2964,15 @@ export function chunkText(
       break;
     }
     const budget = Math.max(1, size - len(prefix));
-    let piece = splitAt(rest, budget, opts.utf16);
+    const split = (units: number) => splitAt(rest, units, prefix, opts.utf16);
+    let piece = split(budget);
     let body: string = prefix + piece.head;
-    reopen = openFence(body);
+    reopen = piece.fence;
     if (reopen && len(prefix) + FENCE_CLOSE_LENGTH < size) {
       // Al reservar el cierre, el nuevo corte puede caer antes de la apertura.
-      piece = splitAt(rest, budget - FENCE_CLOSE_LENGTH, opts.utf16);
+      piece = split(budget - FENCE_CLOSE_LENGTH);
       body = prefix + piece.head;
-      reopen = openFence(body);
+      reopen = piece.fence;
       // telegramHtml reconoce ambos delimitadores de tres caracteres como cierre.
       if (reopen) body += reopen.startsWith('~') ? '\n~~~' : '\n```';
     } else {
@@ -2982,7 +2983,7 @@ export function chunkText(
     reopenBold = false;
     if (opts.marks && !reopen && piece.midLine && boldOpen(body)) {
       if (len(body) + BOLD.length > size) {
-        piece = splitAt(rest, Math.max(1, budget - BOLD.length), opts.utf16);
+        piece = split(Math.max(1, budget - BOLD.length));
         body = prefix + piece.head;
       }
       if (piece.midLine && boldOpen(body) && !openFence(body)) {
@@ -2991,13 +2992,25 @@ export function chunkText(
       }
     }
     if (body.trim()) out.push(body);
-    rest = piece.rest;
+    // Si lo siguiente ya era el cierre, el que añadimos lo sustituye:
+    // reabrir ahora crearía un bloque vacío y una línea extra al copiar.
+    const following = reopen && !piece.midLine ? afterClosingFence(piece.rest) : null;
+    if (following !== null) reopen = null;
+    rest = following ?? piece.rest;
   }
   return out;
 }
 
 const BOLD = '**';
 const FENCE_CLOSE_LENGTH = '\n```'.length;
+const LEADING_BREAKS = /^(?:[ \t]*\r?\n)+/u;
+
+/** Devuelve la prosa posterior al cierre, o null si aún queda código. */
+function afterClosingFence(text: string): string | null {
+  const end = text.indexOf('\n');
+  if (!FENCE_LINE.test(end < 0 ? text : text.slice(0, end))) return null;
+  return end < 0 ? '' : text.slice(end).replace(LEADING_BREAKS, '');
+}
 
 /** ¿Queda un `**` sin pareja en la última línea (fuera de bloques y de `código`)? */
 function boldOpen(text: string): boolean {
@@ -3026,15 +3039,16 @@ function openFence(text: string): string | null {
 function splitAt(
   text: string,
   units: number,
+  prefix: string,
   utf16 = false,
-): { head: string; rest: string; midLine: boolean } {
+): { head: string; rest: string; midLine: boolean; fence: string | null } {
   const points = Array.from(text);
   const budget = utf16 ? pointsWithin(points, units) : units;
   const window = points.slice(0, budget + 1).join('');
   const minimum = Math.floor(budget / 2);
   const rules: Array<{ pattern: RegExp; after: boolean }> = [
-    { pattern: /\n[ \t]*\n/gu, after: false },
-    { pattern: /\n/gu, after: false },
+    { pattern: /\r?\n[ \t]*\r?\n/gu, after: false },
+    { pattern: /\r?\n/gu, after: false },
     { pattern: /[.!?…:;](?=\s)/gu, after: true },
     { pattern: /\s/gu, after: false },
   ];
@@ -3052,14 +3066,31 @@ function splitAt(
   }
   cut = outsideMdLink(points, cut);
   cut = beforeArtificialFence(points, cut);
-  const head = points.slice(0, cut).join('').replace(/\s+$/u, '');
+  const head = points.slice(0, cut).join('');
   const tail = points.slice(cut).join('');
-  // El separador se queda en el corte: sin líneas en blanco ni espacio inicial en el
-  // siguiente mensaje, pero conservando la sangría de la primera línea real.
-  const rest = tail.replace(/^(?:[ \t]*\r?\n)+/u, '').replace(/^ (?=\S)/u, '');
-  // midLine: el corte no cae en un salto de línea (la línea sigue en el próximo trozo).
+  const fence = openFence(prefix + head);
+  if (fence) {
+    // No dejemos la apertura sola al final de la prosa: ese <pre> vacío
+    // introduciría un salto extra antes de la primera línea de código.
+    const lineStart = head.lastIndexOf('\n') + 1;
+    if (lineStart > 0 && FENCE_LINE.test(head.slice(lineStart))) {
+      return {
+        head: head.slice(0, lineStart).trimEnd(),
+        rest: text.slice(lineStart),
+        midLine: false,
+        fence: null,
+      };
+    }
+    // La frontera entre bloques sustituye solo UN salto. En código, incluso
+    // los espacios finales, las líneas vacías y la sangría son parte del texto.
+    const rest = tail.replace(/^\r?\n/u, '');
+    return { head, rest, midLine: rest === tail, fence };
+  }
+  // En prosa el espacio entre palabras se consume solo a mitad de línea:
+  // tras un salto sería la sangría de la siguiente línea.
   const midLine = cut < points.length && !/^[ \t]*\r?\n/u.test(tail);
-  return { head: head || points.slice(0, cut).join(''), rest, midLine };
+  const rest = midLine ? tail.replace(/^ (?=\S)/u, '') : tail.replace(LEADING_BREAKS, '');
+  return { head: head.trimEnd() || head, rest, midLine, fence };
 }
 
 /** Un corte a mitad de línea no debe convertir código literal en una cerca Markdown. */
