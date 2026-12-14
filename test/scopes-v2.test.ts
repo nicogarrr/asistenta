@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, renameSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -56,36 +56,48 @@ describe('scopes v2: claves por acción', () => {
     expect(asked).toBe(1);
   });
 
-  it('recarga la clave exacta, sin ampliar a toda la herramienta si la BD falla', async () => {
-    const dir = mkdtempSync(join(tmpdir(), 'pa-action-cache-'));
-    const dbPath = join(dir, 'scopes.db');
-    try {
-      const args = { action: 'click', selector: 'text=Ver menú' };
-      const key = scopeKey('browser', 'click', args);
-      const before = new Gate({ dbPath, grantWindowMs: 0 });
-      before.setScope('before', key, 'always');
-      const ask = vi.fn(() => false);
-      const after = new Gate({ dbPath, grantWindowMs: 0, approver: ask });
-
-      // Fail the first read after restart, before scopeFor can repair the cache.
-      rmSync(dbPath);
-      mkdirSync(dbPath);
-      expect(after.scopeFor('after', 'browser')).toBe('unset');
-      expect(after.scopeFor('after', key)).toBe('always');
-      expect((await after.check('after', { tool: 'browser', args, actor: 'local' })).reason).toBe(
-        'always-allow scope',
-      );
-      const other = await after.check('after', {
-        tool: 'browser',
-        args: { action: 'click', selector: 'text=Siguiente' },
-        actor: 'local',
-      });
-      expect(other.verdict).toBe('deny');
-      expect(ask).toHaveBeenCalledTimes(1);
-    } finally {
-      rmSync(dir, { recursive: true, force: true });
-    }
-  });
+  it.each([false, true])(
+    'si falla la lectura no aplica permisos en caché, ni exactos (revocado en otra gate: %s)',
+    async (revoked) => {
+      const dir = mkdtempSync(join(tmpdir(), 'pa-action-cache-'));
+      const dbPath = join(dir, 'scopes.db');
+      const backup = join(dir, 'original.db');
+      try {
+        const args = { action: 'click', selector: 'text=Ver menú' };
+        const key = scopeKey('browser', 'click', args);
+        const owner = new Gate({ dbPath, grantWindowMs: 0 });
+        owner.setScope('owner', key, 'always');
+        const ask = vi.fn(() => false);
+        const reader = new Gate({ dbPath, grantWindowMs: 0, approver: ask });
+        expect(reader.scopeFor('reader', 'browser')).toBe('unset');
+        expect(reader.scopeFor('reader', key)).toBe('always');
+        // Otra instancia escribe en la misma base, sin avisar a la que ya leyó el permiso.
+        if (revoked) expect(owner.revokeAlways('browser')).toBe(true);
+        renameSync(dbPath, backup);
+        mkdirSync(dbPath); // No se puede abrir como SQLite, tampoco con privilegios.
+        expect(reader.scopeFor('reader', 'browser')).toBe('unset');
+        expect(reader.scopeFor('reader', key)).toBe('unset');
+        expect(
+          (await reader.check('reader', { tool: 'browser', args, actor: 'local' })).verdict,
+        ).toBe('deny');
+        const other = await reader.check('reader', {
+          tool: 'browser',
+          args: { action: 'click', selector: 'text=Siguiente' },
+          actor: 'local',
+        });
+        expect(other.verdict).toBe('deny');
+        expect(ask).toHaveBeenCalledTimes(2);
+        // Al recuperarse, se honra solo lo que sigue en disco, sin ensanchar el alcance.
+        rmSync(dbPath, { recursive: true });
+        renameSync(backup, dbPath);
+        expect(reader.scopeFor('reader', key)).toBe(revoked ? 'unset' : 'always');
+        expect(reader.scopeFor('reader', 'browser')).toBe('unset');
+        expect(reader.listPersistedAlways()).toEqual(revoked ? [] : ['browser']);
+      } finally {
+        rmSync(dir, { recursive: true, force: true });
+      }
+    },
+  );
 
   it('un scope por herramienta sigue funcionando para acciones seguras', async () => {
     let asked = 0;

@@ -45,6 +45,20 @@ describe('bases SQLite compartidas: esperan en vez de «database is locked»', (
     plain.close();
   });
 
+  it('la espera se elige por conexión y no cambia la predeterminada', () => {
+    for (const ms of [0, 16_000, undefined]) {
+      const db = openSqlite(':memory:', { busyTimeoutMs: ms });
+      try {
+        expect(db.prepare('PRAGMA busy_timeout').get()).toEqual({ timeout: ms ?? 5000 });
+      } finally {
+        db.close();
+      }
+    }
+    for (const ms of [-1, 0.5, Number.NaN, 2 ** 31]) {
+      expect(() => openSqlite(':memory:', { busyTimeoutMs: ms })).toThrow(RangeError);
+    }
+  });
+
   it('con otro proceso escribiendo, la escritura espera y entra (antes fallaba al instante)', async () => {
     dir = mkdtempSync(join(tmpdir(), 'pa-sqlite-'));
     const file = join(dir, 'goals.db');
