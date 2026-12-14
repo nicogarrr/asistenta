@@ -128,7 +128,6 @@ import { MessageJournal } from './channels/message-journal.js';
 import { permisosListaReply } from './channels/permisos-lista.js';
 import { ChannelRegistry } from './channels/registry.js';
 import { setupSignalChannel } from './channels/signal.js';
-import type { TelegramChannel } from './channels/telegram.js';
 import { quickReplyButtons } from './channels/telegram-respuestas.js';
 import {
   cacheFullReply,
@@ -674,6 +673,7 @@ import {
 import {
   BackgroundDelegates,
   type BackgroundJob,
+  type BackgroundReceipt,
   backgroundTurnInbound,
 } from './core/background-delegate.js';
 import { BACKGROUND_JOB_MAX_AGE_MS, BackgroundJobJournal } from './core/background-journal.js';
@@ -1911,14 +1911,15 @@ async function serveCommand(control?: ControlStartup): Promise<number> {
   // Canal de QA solo en la sandbox (PA_QA_CHANNEL=1): mismo pipeline, entrada y salida por ficheros.
   // grammY (~35 módulos) solo se carga aquí, al arrancar el canal: `pa ayuda` y las
   // demás órdenes que no abren Telegram no lo pagan (ver channels/telegram-shared.ts).
-  const telegram: TelegramChannel =
+  const { TelegramChannel, sendDefinitelyFailed } = await import('./channels/telegram.js');
+  const telegram =
     process.env.PA_QA_CHANNEL === '1'
       ? new (await import('./channels/qa.js')).QaChannel({
           token,
           allowedUserIds: allowed,
           dir: join(paths.state, 'qa'),
         })
-      : new (await import('./channels/telegram.js')).TelegramChannel({
+      : new TelegramChannel({
           token,
           allowedUserIds: allowed,
           ...(gateOwnerId !== null ? { ownerUserId: gateOwnerId } : {}),
@@ -2806,18 +2807,27 @@ async function serveCommand(control?: ControlStartup): Promise<number> {
    */
   const startBackgroundDelegate = (thread: Thread, job: BackgroundJob): boolean => {
     if (threadOutputs.get(thread.key) !== undefined) return false;
+    // Congela solo la dirección antes de soltar el hilo: el siguiente mensaje
+    // del usuario no puede adueñarse de la respuesta. Un diario antiguo no cita.
+    const origin = backgroundTurnInbound(inboundFor(thread), '', new Date());
+    origin.messageId = job.originMessageId ?? (job.resumed ? '' : origin.messageId);
     return backgroundDelegates.start(
       { key: thread.key, generation: () => thread.generation },
-      job,
-      (note, signal) =>
+      { ...job, originMessageId: origin.messageId },
+      (note, signal, beforeSend) =>
         queueThreadTurn(thread, async () => {
           // /stop sobre el hilo (botón Pararlo) aborta sin subir la generación: el turno
           // de entrega encolado debe comprobar la cancelación al ejecutarse.
           if (signal.aborted) {
             return signal.reason === 'shutdown' ? 'deferred-for-shutdown' : undefined;
           }
-          const turnInbound = backgroundTurnInbound(inboundFor(thread), note, new Date());
-          await runTurn(thread, turnInbound, note, { external: 'subtarea en segundo plano' });
+          const turnInbound = backgroundTurnInbound(origin, note, new Date());
+          const receipt: BackgroundReceipt = { beforeSend, status: 'failed' };
+          await runTurn(thread, turnInbound, note, {
+            external: 'subtarea en segundo plano',
+            backgroundReceipt: receipt,
+          });
+          return receipt.status;
         }),
     );
   };
@@ -2839,6 +2849,12 @@ async function serveCommand(control?: ControlStartup): Promise<number> {
         log.warn('stale background job dropped at startup', { task: sliceSafe(entry.task, 80) });
         continue;
       }
+      // El adaptador ya agotó los reintentos seguros por trozo. Repetir el
+      // turno no es un reintento de transporte: puede duplicar mensajes.
+      if (entry.delivery) {
+        log.warn('background delivery needs review', { id: entry.id, status: entry.delivery });
+        continue;
+      }
       const hash = entry.threadKey.lastIndexOf('#');
       if (hash <= 0 || hash === entry.threadKey.length - 1) {
         backgroundJournal.remove(entry.id);
@@ -2857,6 +2873,7 @@ async function serveCommand(control?: ControlStartup): Promise<number> {
             resumed: true,
             id: entry.id,
             startedAt: entry.startedAt,
+            originMessageId: entry.originMessageId,
             ...(entry.role ? { role: entry.role } : {}),
             ...(entry.tools ? { tools: entry.tools } : {}),
             ...(entry.result !== undefined ? { result: entry.result } : {}),
@@ -3314,18 +3331,34 @@ async function serveCommand(control?: ControlStartup): Promise<number> {
   const say = async (
     inbound: Inbound,
     text: string,
-    opts: {
+    options: {
       audio?: ChannelAudio;
       images?: Inbound['images'];
       quote?: boolean;
       format?: Outbound['format'];
       buttons?: Outbound['buttons'];
       buttonsPerRow?: number;
+      backgroundReceipt?: BackgroundReceipt;
       /** Cada id de mensaje enviado (todos los trozos), p. ej. para apuntar su hilo. */
       onSent?: (messageId: string) => void;
     } = {},
   ): Promise<string | null> => {
-    return telegram
+    const receipt = options.backgroundReceipt;
+    let opts = options;
+    let partial = false;
+    if (receipt) {
+      // Si no se puede guardar la marca, el arranque podría duplicar el envío.
+      if (!receipt.beforeSend()) return null;
+      receipt.status = 'uncertain';
+      opts = {
+        ...options,
+        onSent: (sentId) => {
+          partial = true;
+          options.onSent?.(sentId);
+        },
+      };
+    }
+    const id = await telegram
       .send(
         {
           channel: 'telegram',
@@ -3346,9 +3379,12 @@ async function serveCommand(control?: ControlStartup): Promise<number> {
         opts.onSent,
       )
       .catch((err: unknown) => {
+        if (receipt && !partial && sendDefinitelyFailed(err)) receipt.status = 'failed';
         log.warn('send failed', { err });
         return null;
       });
+    if (receipt && id) receipt.status = 'confirmed';
+    return id;
   };
 
   /**
@@ -3366,9 +3402,12 @@ async function serveCommand(control?: ControlStartup): Promise<number> {
     inbound: Inbound,
     text: string,
     draftId?: string | null,
+    backgroundReceipt?: BackgroundReceipt,
   ): Promise<void> => {
-    const wantsVoice = voiceOn.get(inbound.chatId) ?? voiceDefault;
-    const asked = voiceAsked.delete(inbound.messageId);
+    // Las subtareas solo entregan texto. No consumen una petición de voz
+    // de otro chat con el mismo message_id ni cierran un borrador ajeno.
+    const wantsVoice = !backgroundReceipt && (voiceOn.get(inbound.chatId) ?? voiceDefault);
+    const asked = !backgroundReceipt && voiceAsked.delete(inbound.messageId);
     // keepMarks: títulos y **negritas** salen en negrita de verdad (HTML escapado,
     // con texto plano de respaldo si Telegram rechaza el formato).
     const cleaned = cleanForTelegram(stripVoicePrefix(text.trim()), { keepMarks: true });
@@ -3391,7 +3430,10 @@ async function serveCommand(control?: ControlStartup): Promise<number> {
     // Recortada: botón «📖 Ver todo» (además de poder escribir «más»).
     // Si acaba con una pregunta de sí o no, botones «Sí» / «No» (telegram-respuestas.ts).
     // Si el turno falló, «🔄 Reintentar» (manda sobre «Sí» / «No»).
-    const retry = retryOffered.delete(inbound.messageId) ? retryButtons(thread) : undefined;
+    const retry =
+      !backgroundReceipt && retryOffered.delete(inbound.messageId)
+        ? retryButtons(thread)
+        : undefined;
     const buttons =
       short.truncated && text.trim()
         ? [moreButton(thread.key, inbound.chatId, inbound.threadId), ...(retry ?? [])]
@@ -3402,7 +3444,7 @@ async function serveCommand(control?: ControlStartup): Promise<number> {
     // mismo mensaje (sin duplicar); si el cierre falla, borrador fuera y
     // envío normal, para no perder la respuesta.
     let id: string | null = null;
-    if (draftId && Number.isFinite(Number(inbound.chatId))) {
+    if (!backgroundReceipt && draftId && Number.isFinite(Number(inbound.chatId))) {
       const closed = await telegram
         .finishDraft(Number(inbound.chatId), draftId, short.text, { format: 'marks', buttons })
         .catch(() => false);
@@ -3415,12 +3457,14 @@ async function serveCommand(control?: ControlStartup): Promise<number> {
     }
     if (!id) {
       id = await say(inbound, short.text, {
+        backgroundReceipt,
         format: 'marks',
         buttons,
         onSent: threadForSentIds(messageThread, chatKey(inbound), thread.key),
       });
     }
     if (id) messageThread.set(`${chatKey(inbound)}:${id}`, thread.key);
+    if (backgroundReceipt) return;
     // Texto ya fuera: ahora sí, la nota de voz si la síntesis terminó bien.
     const spoken = await spokenPromise;
     if (spoken) {

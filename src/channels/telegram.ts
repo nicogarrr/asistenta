@@ -250,19 +250,24 @@ const SEND_METHOD = /\b(?:send(?!ChatAction\b)[A-Z][A-Za-z]*|copyMessages?|forwa
  * out») y grammY también («Network request for 'sendMessage' failed!»).
  */
 export function sendMayHaveArrived(err: unknown): boolean {
-  if (err instanceof GrammyError) return false;
   const message = err instanceof Error ? err.message : String(err);
-  if (!SEND_METHOD.test(message)) return false;
+  return SEND_METHOD.test(message) && !sendDefinitelyFailed(err);
+}
+
+/** Solo un rechazo explícito o un fallo anterior al envío descartan la entrega. */
+export function sendDefinitelyFailed(err: unknown): boolean {
+  if (err instanceof GrammyError) return true;
+  if (!err || typeof err !== 'object') return false;
   const holder = err as { error?: unknown; cause?: unknown };
-  const cause = (holder.error ?? holder.cause) as
+  const cause = (holder.error ?? holder.cause ?? err) as
     | { code?: unknown; erroredSysCall?: unknown; syscall?: unknown }
     | undefined;
   if (cause && typeof cause === 'object') {
-    if (typeof cause.code === 'string' && NOT_SENT_CODES.has(cause.code)) return false;
+    if (typeof cause.code === 'string' && NOT_SENT_CODES.has(cause.code)) return true;
     const call = cause.erroredSysCall ?? cause.syscall;
-    if (call === 'connect' || call === 'getaddrinfo') return false;
+    if (call === 'connect' || call === 'getaddrinfo') return true;
   }
-  return true;
+  return false;
 }
 
 /** Cuánto más se espera la respuesta de un envío que superó su tiempo, antes de darlo por dudoso. */
@@ -1951,7 +1956,7 @@ export class TelegramChannel implements ChannelAdapter {
               20_000,
               'sendMessage timed out',
             ),
-          { chatId, priority: 'alta' },
+          { chatId, priority: 'alta', createsMessage: true },
         );
       // Negritas reales: si Telegram rechaza el HTML («can't parse entities»), el
       // mismo trozo sale UNA vez como texto plano en vez de perder la respuesta.
@@ -1986,6 +1991,7 @@ export class TelegramChannel implements ChannelAdapter {
       }
       if (sent?.message_id) {
         const sentId = sent.message_id;
+        firstId ??= String(sentId);
         if (withButtons) {
           bindMoreButtons(outbound.buttons, String(chatId), () =>
             this.#clearKeyboard(chatId, sentId),
@@ -1998,8 +2004,10 @@ export class TelegramChannel implements ChannelAdapter {
           text: chunk,
           threadId: outbound.threadId,
         });
+      } else {
+        // El id de un trozo anterior no confirma la respuesta entera.
+        return null;
       }
-      if (firstId === null && sent?.message_id) firstId = String(sent.message_id);
     }
 
     for (const image of outbound.images ?? []) {
@@ -2532,7 +2540,7 @@ export class TelegramChannel implements ChannelAdapter {
    */
   async #throttled<T>(
     call: () => Promise<T>,
-    opts?: { chatId?: number | string; priority?: SendPriority },
+    opts?: { chatId?: number | string; priority?: SendPriority; createsMessage?: boolean },
   ): Promise<T> {
     const deadline = Date.now() + SEND_MAX_TOTAL_MS;
     for (let attempt = 0; ; attempt++) {
@@ -2562,9 +2570,14 @@ export class TelegramChannel implements ChannelAdapter {
           }
           if (late.state === 'error') err = late.error;
         }
-        const wait = backoffFor(err, attempt);
+        // Algunos errores de transporte no mencionan el método. Si sabemos que
+        // crea un mensaje, la ausencia del nombre no basta para darlo por fallido.
+        const uncertain = opts?.createsMessage
+          ? !sendDefinitelyFailed(err)
+          : sendMayHaveArrived(err);
+        const wait = uncertain ? null : backoffFor(err, attempt);
         if (wait === null || attempt + 1 >= SEND_MAX_ATTEMPTS || Date.now() + wait > deadline) {
-          if (sendMayHaveArrived(err)) {
+          if (uncertain) {
             log.warn('telegram send may have arrived; not resending to avoid a duplicate', {
               error: describeError(err),
             });

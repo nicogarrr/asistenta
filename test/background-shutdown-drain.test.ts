@@ -58,7 +58,15 @@ function startLikeDaemon(background: BackgroundDelegates, runTurn: () => Promise
       receivedAt: '',
       text: '',
     }),
-    runTurn,
+    async (
+      _thread: unknown,
+      _inbound: unknown,
+      _note: string,
+      opts: { backgroundReceipt: { status: string } },
+    ) => {
+      await runTurn();
+      opts.backgroundReceipt.status = 'confirmed';
+    },
   );
 }
 

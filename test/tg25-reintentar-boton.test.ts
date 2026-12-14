@@ -71,8 +71,9 @@ describe('dónde sale', () => {
     expect(turn).toMatch(
       /if \(!out && result\.error !== null && !autoRetryLater && !opts\.external\)\s+retryOffered\.add\(inbound\.messageId\);/,
     );
-    expect(cli).toContain(
-      'const retry = retryOffered.delete(inbound.messageId) ? retryButtons(thread) : undefined;',
+    // Un resultado de fondo no consume el botón del turno ordinario con el mismo id.
+    expect(cli).toMatch(
+      /const retry =\s+!backgroundReceipt && retryOffered\.delete\(inbound\.messageId\)\s+\? retryButtons\(thread\)\s+: undefined;/,
     );
     expect(turn).toContain('autoRetryLater = delay !== null;');
     expect(cli).toContain(': (retry ?? quickReplyButtons(short.text));');

@@ -31,6 +31,7 @@ import { VIDEO_HEARD_MARK } from '../channels/telegram-video.js';
 import { chatKey, type Inbound, type Outbound } from '../channels/types.js';
 import type { Config } from '../config.js';
 import type { AgentRunResult } from '../core/agent.js';
+import type { BackgroundReceipt } from '../core/background-delegate.js';
 import { budgetWarningText, cheapModelFor } from '../core/budget-brake.js';
 import {
   chatReplyText,
@@ -132,6 +133,7 @@ export interface RunTurnDeps {
     inbound: Inbound,
     text: string,
     draftId?: string | null,
+    backgroundReceipt?: BackgroundReceipt,
   ) => Promise<void>;
   atenderIntencionesDe: (inbound: Inbound, text: string, send: SayFn) => Promise<boolean>;
   autoRetries: AutoRetries;
@@ -279,6 +281,7 @@ export function createRunTurn(deps: RunTurnDeps) {
        * el turno va marcado como contenido de fuera y no enseña reglas.
        */
       external?: string;
+      backgroundReceipt?: BackgroundReceipt;
       /** Reintento automático número N (0 = el primero) del último mensaje que falló por la red. */
       autoRetry?: number;
     },
@@ -371,7 +374,8 @@ export function createRunTurn(deps: RunTurnDeps) {
      * screenshot actions) but it can no longer forget the first one, and the user gets
      * to see the machine while the agent is still working on it.
      */
-    if (!out && wantsScreenshot(inbound.text)) {
+    // Una nota de subtarea puede mencionar la pantalla sin pedir una foto.
+    if (!out && !opts.backgroundReceipt && wantsScreenshot(inbound.text)) {
       if (wantsTvScreenshot(inbound.text)) {
         // «enséñame la pantalla de la tele» (o «ponme un vídeo»): la captura es de la
         // TELE por SSAP, no del escritorio del PC.
@@ -1214,12 +1218,22 @@ export function createRunTurn(deps: RunTurnDeps) {
       if (!out && result.error !== null && !autoRetryLater && !opts.external)
         retryOffered.add(inbound.messageId);
       // Tarjeta de error (Hermes): la UNA acción que lo arregla, no siempre «Reintentar».
-      const card = retryOffered.has(inbound.messageId) ? modelErrorCard(result.error) : null;
-      if (card) errorActions.set(inbound.messageId, card.action);
-      else errorActions.delete(inbound.messageId);
+      if (!opts.backgroundReceipt) {
+        const card = retryOffered.has(inbound.messageId) ? modelErrorCard(result.error) : null;
+        if (card) errorActions.set(inbound.messageId, card.action);
+        else errorActions.delete(inbound.messageId);
+      }
       if (out) out.answer(text2);
-      else if (text2) await answer(thread, inbound, text2, await draftStream?.settle());
-      else await discardDraft();
+      else if (text2) {
+        await answer(thread, inbound, text2, await draftStream?.settle(), opts.backgroundReceipt);
+        // Un aviso de error confirmado no equivale a entregar el resultado.
+        if (
+          opts.backgroundReceipt?.status === 'confirmed' &&
+          (result.error !== null || !result.text.trim())
+        ) {
+          opts.backgroundReceipt.status = 'failed';
+        }
+      } else await discardDraft();
       // Spoken sessions (capability 6) read the answer out loud on this machine. After
       // the chat copy, so a TTS failure never costs the text.
       if (opts.spoken && text2.trim()) {
@@ -1267,7 +1281,10 @@ export function createRunTurn(deps: RunTurnDeps) {
         actor: 'asistenta',
         action: 'reply',
         target: thread.name,
-        result: result.error ? 'error' : 'ok',
+        result:
+          result.error || (opts.backgroundReceipt && opts.backgroundReceipt.status !== 'confirmed')
+            ? 'error'
+            : 'ok',
         detail: sliceSafe(text2, 80).replace(/\s+/g, ' '),
       });
       // Disparador (a) del multi-agente (ROADMAP.md): builds grandes
