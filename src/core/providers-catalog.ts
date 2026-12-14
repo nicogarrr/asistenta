@@ -495,9 +495,7 @@ export function tinteroEnabled(env: Record<string, string | undefined> = process
 }
 
 /** Falla cerrado si se pide Tintero sin encender su flag. */
-export function assertTinteroEnabled(
-  env: Record<string, string | undefined> = process.env,
-): void {
+export function assertTinteroEnabled(env: Record<string, string | undefined> = process.env): void {
   if (!tinteroEnabled(env)) {
     throw new Error(
       'Tintero está apagado por defecto: pon PA_TINTERO=1 para usar el preset tintero ' +
