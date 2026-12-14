@@ -112,6 +112,7 @@ Ver [«Solapes conocidos»](#solapes-conocidos) más abajo.
 - [Conectar tu Google Calendar](google.md)
 - [Conectores OAuth de solo lectura (Gmail, Calendar, Drive) y mensajería](conectores-oauth.md)
 - [Conectores reales tras flag PA_CONECTORES_REALES](conectores-reales.md)
+- [Tintero: inferencia local en GPU tras flag PA_TINTERO](tintero-local.md)
 - [Conectores vivos en 1 paso: Google y Telegram (lista exacta para ti)](conectores-1-paso.md)
 - [Integraciones: lo que tienes que hacer tú (Windows)](SETUP-INTEGRACIONES.md)
 - [Webhook local (`PA_WEBHOOK_PORT`)](webhook.md)

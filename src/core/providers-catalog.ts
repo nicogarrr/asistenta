@@ -8,6 +8,8 @@
  *   Perplexity, HuggingFace.
  * - Locales sin clave: Ollama, LM Studio, llama.cpp, vLLM, OpenCode Local y
  *   cualquier endpoint loopback (`127.0.0.1` / `localhost` / `[::1]`).
+ * - Tintero (inferencia local en GPU, https://github.com/GodGMN/tintero):
+ *   preset `tintero`, apagado por defecto; solo se usa con `PA_TINTERO=1`.
  * - Modo `PA_PROVIDER_PRESET=auto`: detecta el proveedor a partir de la clave
  *   presente en el entorno o del prefijo de `PA_API_KEY`.
  * - Enrutamiento multi-proveedor heterogéneo: `provider:model` en `PA_MODEL`,
@@ -17,6 +19,8 @@
  * Invariante de seguridad estricta: la clave de un proveedor NUNCA se envía al
  * endpoint de otro. Un host custom desconocido falla cerrado salvo `PA_API_KEY`.
  */
+
+import { envSwitch } from '../env-flags.js';
 
 export type ProviderApiKind = 'openai-completions' | 'anthropic-messages';
 
@@ -462,7 +466,43 @@ export const PROVIDER_PROFILES: readonly ProviderProfile[] = [
     envKeys: ['VLLM_API_KEY', 'PA_API_KEY'],
     keyless: true,
   },
+  {
+    // Tintero (GodGMN/tintero, MIT): servidor local de inferencia para
+    // Qwen4-35B-A3B / Inkling-2-Mini en GPU NVIDIA/AMD/Apple Silicon, con API
+    // compatible con OpenAI en 127.0.0.1:8085 por defecto. Apagado por
+    // defecto: exige PA_TINTERO=1 (ver assertTinteroEnabled). La clave es
+    // opcional y solo la suya (TINTERO_API_KEY, si el servidor la exige).
+    // Nunca se envía `ablate`: la abliteración en tiempo de ejecución de
+    // Tintero queda fuera de Asistenta.
+    id: 'tintero',
+    label: 'Tintero (local, GPU)',
+    providerId: 'tintero',
+    api: 'openai-completions',
+    baseUrl: 'http://127.0.0.1:8085/v1',
+    defaultModel: 'qwen4',
+    promptCache: {
+      kind: 'local-prefix',
+      note: 'KV local en la GPU del dueño; sin factura por token',
+    },
+    envKeys: ['TINTERO_API_KEY'],
+    keyless: true,
+  },
 ];
+
+/** Tintero nace apagado: solo `PA_TINTERO=1` (o sí/true/on) lo enciende. */
+export function tinteroEnabled(env: Record<string, string | undefined> = process.env): boolean {
+  return envSwitch(env.PA_TINTERO, false);
+}
+
+/** Falla cerrado si se pide Tintero sin encender su flag. */
+export function assertTinteroEnabled(env: Record<string, string | undefined> = process.env): void {
+  if (!tinteroEnabled(env)) {
+    throw new Error(
+      'Tintero está apagado por defecto: pon PA_TINTERO=1 para usar el preset tintero ' +
+        '(servidor local en http://127.0.0.1:8085/v1; guía en docs/tintero-local.md)',
+    );
+  }
+}
 
 const BY_NAME = new Map<string, ProviderProfile>();
 for (const p of PROVIDER_PROFILES) {

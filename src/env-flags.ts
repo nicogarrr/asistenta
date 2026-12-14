@@ -51,6 +51,9 @@ export const ENV_SWITCHES: ReadonlyArray<{ name: string; byDefault: boolean }> =
   // Diario de recuperación + reanudación tras caída (src/recuperacion/).
   // Apagado hasta cablearlo en el arranque y probarlo en vivo.
   { name: 'PA_RECUPERACION', byDefault: false },
+  // Tintero: inferencia local en GPU (preset tintero). Apagado por defecto;
+  // sin PA_TINTERO=1 el preset y el enrutado tinter:modelo fallan cerrado.
+  { name: 'PA_TINTERO', byDefault: false },
 ];
 
 /** Lee un interruptor de ENV_SWITCHES con su valor por defecto. */
