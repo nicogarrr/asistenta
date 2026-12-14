@@ -11,7 +11,14 @@ import { checkPatch } from './guard.js';
 import { measure as realMeasure } from './measure.js';
 import { reapAttempt } from './reap.js';
 import { checklistPasses, renderReceipt, verificationChecklist } from './receipt.js';
-import { checkRegressions, comparable, isGreenKernel, judge, touchesForbidden } from './score.js';
+import {
+  checkRegressions,
+  comparable,
+  isGreenKernel,
+  judge,
+  sameTestOutcomes,
+  touchesForbidden,
+} from './score.js';
 import { toolchainFingerprint } from './toolchain.js';
 import {
   changedFiles,
@@ -391,6 +398,39 @@ export async function runWeek(opts: EvolveOptions): Promise<WeekReport> {
               ...verdict,
               reason: `${verdict.reason}; ${bv.reason} (sin nuevos casos en batería)`,
             };
+          }
+        }
+        // La suite se mide una vez por lado y un solo run puede pasar por ruido: un test
+        // inestable que falla en la base y pasa en el candidato infla la «mejora» con la
+        // propia inestabilidad. Antes de promover se mide la MISMA copia una segunda vez:
+        // si los tests o checks que pasan se movieron entre las dos corridas del mismo
+        // árbol, o la segunda medición ya no supera la regla, el número era frágil y el
+        // intento vuelve a la cola (retry) en vez de entrar al kernel. La batería no se
+        // repite aquí porque ya pasa cada caso por mayoría de repeticiones.
+        if (verdict.kind === 'promote') {
+          const second = await measure({ cwd: sandbox.dir });
+          if (!sameTestOutcomes(candidate, second)) {
+            verdict = {
+              kind: 'retry',
+              delta: verdict.delta,
+              reason:
+                'la segunda medición del mismo árbol movió tests o checks (resultado inestable): ' +
+                'la mejora podía ser ruido, así que no se promueve esta medición.',
+            };
+          } else {
+            const verdictSecond = judge(baseline, second, { minGainPct });
+            if (verdictSecond.kind !== 'promote') {
+              verdict = {
+                kind: 'retry',
+                delta: verdict.delta,
+                reason: `la segunda medición del mismo árbol ya no supera la regla (${verdictSecond.reason}): la mejora no se sostiene y no se promueve.`,
+              };
+            } else {
+              verdict = {
+                ...verdict,
+                reason: `${verdict.reason}; segunda medición del mismo árbol idéntica y también por encima del umbral`,
+              };
+            }
           }
         }
         reapNow(sandbox.dir, 'tras medir');

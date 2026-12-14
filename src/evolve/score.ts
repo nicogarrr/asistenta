@@ -65,6 +65,35 @@ export function comparable(a: Measurement, b: Measurement, ceilingMs = 15 * 60_0
   return a.passed + a.checks > 0 && b.passed + b.checks > 0;
 }
 
+/**
+ * Whether two measurements of the SAME tree saw the same tests and probe checks pass
+ * and fail. Compared as sets: the runner's order does not matter, the outcomes do.
+ *
+ * The suite is measured once per side, and a single run can pass by noise (a test that
+ * is flaky on this machine fails in the baseline and passes in the candidate, and the
+ * "improvement" is the flake, not the change). Before promoting, the loop measures the
+ * same sandbox a second time and asks this function whether the two runs agree. Missing
+ * per-test or per-check reports count as disagreement: without them there is nothing to
+ * compare, and a promote without comparison is exactly what this gate exists to stop.
+ */
+export function sameTestOutcomes(a: Measurement, b: Measurement): boolean {
+  // Per-test lists are mandatory: they are what makes two runs comparable at all (the
+  // regression gate already refuses a promote without them), so without them there is no
+  // stability to demonstrate.
+  if (!a.passingTests || !b.passingTests || !a.failingTests || !b.failingTests) return false;
+  const same = (x: readonly string[], y: readonly string[]) =>
+    x.length === y.length && new Set(x).size === x.length && x.every((v) => y.includes(v));
+  if (!same(a.passingTests, b.passingTests) || !same(a.failingTests, b.failingTests)) return false;
+  if (a.passingChecks && b.passingChecks) {
+    return (
+      same(a.passingChecks, b.passingChecks) && same(a.failingChecks ?? [], b.failingChecks ?? [])
+    );
+  }
+  // The probe does not always print per-check labels; between two runs of the SAME tree
+  // the counts are then the only comparable thing, and a check that flips sides moves them.
+  return a.checks === b.checks && a.checksFailed === b.checksFailed;
+}
+
 export type Verdict =
   | { kind: 'promote'; delta: number; reason: string }
   | { kind: 'retry'; delta: number; reason: string }
