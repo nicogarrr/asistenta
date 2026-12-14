@@ -14,7 +14,13 @@ import {
 import { TelegramClock } from '../tv/telegram-clock.js';
 import { TV_CALLBACK_PREFIX } from '../tv/tv-chat-command.js';
 import { Mutex, withTimeout } from '../utils.js';
-import { cleanForTelegram, stripMarks, stripVoicePrefix, telegramHtml } from './formatters.js';
+import {
+  cleanForTelegram,
+  FENCE_LINE,
+  stripMarks,
+  stripVoicePrefix,
+  telegramHtml,
+} from './formatters.js';
 import { TELEGRAM_COMMANDS } from './telegram-commands.js';
 import { sharedKindText } from './telegram-compartido.js';
 import { SentTexts } from './telegram-enviados.js';
@@ -2936,10 +2942,10 @@ export function chunkText(
   if (len(text) <= size) return [text];
   const out: string[] = [];
   let rest = text;
-  let reopen = false;
+  let reopen: string | null = null;
   let reopenBold = false;
   while (rest.length > 0) {
-    const prefix: string = reopen ? FENCE_OPEN : reopenBold ? BOLD : '';
+    const prefix: string = reopen ? `${reopen}\n` : reopenBold ? BOLD : '';
     if (len(prefix + rest) <= size) {
       out.push(prefix + rest);
       break;
@@ -2947,15 +2953,16 @@ export function chunkText(
     const budget = Math.max(1, size - len(prefix));
     let piece = splitAt(rest, budget, opts.utf16);
     let body: string = prefix + piece.head;
-    reopen = countFences(body) % 2 === 1;
-    if (reopen && len(prefix) + FENCE_CLOSE.length < size) {
-      // Hace falta cerrar el bloque: vuelve a cortar dejando sitio para el cierre.
-      piece = splitAt(rest, Math.max(1, budget - FENCE_CLOSE.length), opts.utf16);
+    reopen = openFence(body);
+    if (reopen && len(prefix) + FENCE_CLOSE_LENGTH < size) {
+      // Al reservar el cierre, el nuevo corte puede caer antes de la apertura.
+      piece = splitAt(rest, budget - FENCE_CLOSE_LENGTH, opts.utf16);
       body = prefix + piece.head;
-      reopen = countFences(body) % 2 === 1;
-      if (reopen) body += FENCE_CLOSE;
+      reopen = openFence(body);
+      // telegramHtml reconoce ambos delimitadores de tres caracteres como cierre.
+      if (reopen) body += reopen.startsWith('~') ? '\n~~~' : '\n```';
     } else {
-      reopen = false;
+      reopen = null;
     }
     // Con marcas (HTML), una **negrita** partida a mitad de línea se cierra al final
     // de este trozo y se reabre en el siguiente; si no, cada trozo pierde la suya.
@@ -2965,7 +2972,7 @@ export function chunkText(
         piece = splitAt(rest, Math.max(1, budget - BOLD.length), opts.utf16);
         body = prefix + piece.head;
       }
-      if (piece.midLine && boldOpen(body) && countFences(body) % 2 === 0) {
+      if (piece.midLine && boldOpen(body) && !openFence(body)) {
         body = body.endsWith(BOLD) ? body.slice(0, -BOLD.length) : body + BOLD;
         reopenBold = true;
       }
@@ -2977,20 +2984,23 @@ export function chunkText(
 }
 
 const BOLD = '**';
+const FENCE_CLOSE_LENGTH = '\n```'.length;
 
 /** ¿Queda un `**` sin pareja en la última línea (fuera de bloques y de `código`)? */
 function boldOpen(text: string): boolean {
-  if (countFences(text) % 2 === 1) return false;
+  if (openFence(text) !== null) return false;
   const last = text.slice(text.lastIndexOf('\n') + 1);
   const marks = last.replace(/`[^`\n]+`/g, '').match(/\*\*/g) ?? [];
   return marks.length % 2 === 1;
 }
 
-const FENCE_OPEN = '```\n';
-const FENCE_CLOSE = '\n```';
-
-function countFences(text: string): number {
-  return (text.match(/^```/gmu) ?? []).length;
+/** Misma sintaxis que telegramHtml; conserva la marca de apertura y su lenguaje. */
+function openFence(text: string): string | null {
+  let opening: string | null = null;
+  for (const line of text.split('\n')) {
+    if (FENCE_LINE.test(line)) opening = opening ? null : line.trim();
+  }
+  return opening;
 }
 
 /**
@@ -3028,6 +3038,7 @@ function splitAt(
     }
   }
   cut = outsideMdLink(points, cut);
+  cut = beforeArtificialFence(points, cut);
   const head = points.slice(0, cut).join('').replace(/\s+$/u, '');
   const tail = points.slice(cut).join('');
   // El separador se queda en el corte: sin líneas en blanco ni espacio inicial en el
@@ -3036,6 +3047,32 @@ function splitAt(
   // midLine: el corte no cae en un salto de línea (la línea sigue en el próximo trozo).
   const midLine = cut < points.length && !/^[ \t]*\r?\n/u.test(tail);
   return { head: head || points.slice(0, cut).join(''), rest, midLine };
+}
+
+/** Un corte a mitad de línea no debe convertir código literal en una cerca Markdown. */
+function beforeArtificialFence(points: string[], cut: number): number {
+  let markerStart = cut;
+  while (markerStart < points.length && /[ \t]/u.test(points[markerStart] ?? '')) markerStart++;
+  if (points[markerStart] !== '`' && points[markerStart] !== '~') return cut;
+  let end = markerStart;
+  while (end < points.length && points[end] !== '\n') end++;
+  if (!FENCE_LINE.test(points.slice(cut, end).join(''))) return cut;
+  // Dejamos un carácter visible al comienzo de la continuación; la sangría sola
+  // no basta porque el formateador acepta cercas con espacio inicial.
+  let previous = cut - 1;
+  while (previous >= 0 && points[previous] !== '\n' && /\s/u.test(points[previous] ?? ''))
+    previous--;
+  if (previous <= 0 || points[previous] === '\n') return cut;
+  const suffix = points.slice(previous, end).join('');
+  if (!FENCE_LINE.test(suffix)) return previous;
+  // Retroceder dentro de una racha de marcas iguales aún puede parecer una cerca.
+  const marker = points[previous];
+  while (previous > 0 && points[previous] === marker) previous--;
+  return previous > 0 &&
+    points[previous] !== '\n' &&
+    !FENCE_LINE.test(points.slice(previous, end).join(''))
+    ? previous
+    : cut;
 }
 
 /** Cuántos puntos de código caben en `units` unidades UTF-16 (al menos 1: siempre se avanza). */
