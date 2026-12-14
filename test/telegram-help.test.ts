@@ -59,6 +59,8 @@ describe('/start', () => {
 
   it('el despachador responde a /start con la bienvenida y a /help con la ayuda', () => {
     expect(cli).toMatch(/names: \['start'\],\s*run: \(inbound\) => cmdStart\(inbound\)/);
-    expect(cli).toMatch(/names: \['help'\],\s*run: \(inbound, args\) => cmdHelp\(inbound, args\)/);
+    expect(cli).toMatch(
+      /names: \['help', 'ayuda'\],\s*run: \(inbound, args\) => cmdHelp\(inbound, args\)/,
+    );
   });
 });

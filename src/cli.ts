@@ -603,6 +603,9 @@ Uso:
   pa tv conectar          primera conexión guiada: busca la tele (LG/Samsung/Roku/Sony) y la deja lista
   pa tv setup-samsung <ip>  emparejar una Samsung Tizen de la wifi (acepta el aviso en la tele, una vez)
   pa tv setup-roku <ip>   guardar un Roku (o tele con Roku) de la wifi; sin emparejar, por su API local
+  pa tv setup-sony <ip>   emparejar una Sony Bravia (la clave PSK se pone en la tele: Ajustes > Red > IP control)
+  pa tv sony estado|volumen <n>|mute|sonido|apaga  control directo de la Sony emparejada
+  pa tv donde             reencontrar la tele activa si ha cambiado de IP
   pa tv buscar            buscar las teles de la wifi (LG y Sony) y reencontrar las que cambiaron de IP
   pa tv teles             listar las teles emparejadas (la activa, marcada)
   pa tv usar <ip|nombre>  cambiar la tele activa sin volver a emparejar
@@ -6757,7 +6760,8 @@ async function serveCommand(control?: ControlStartup): Promise<number> {
       names: ['expertos', 'experto', 'apuntes'],
       run: (inbound, args) => cmdExpertos(inbound, args),
     },
-    { names: ['help'], run: (inbound, args) => cmdHelp(inbound, args) },
+    // «/ayuda»: la palabra que escribe quien usa el bot en español; mismo handler.
+    { names: ['help', 'ayuda'], run: (inbound, args) => cmdHelp(inbound, args) },
   ]);
 
   const strangerHint = makeStrangerHint();
