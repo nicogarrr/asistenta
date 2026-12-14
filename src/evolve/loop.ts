@@ -8,6 +8,12 @@ import {
   batteryVerdict,
   measureBattery,
 } from './battery-gate.js';
+import {
+  FLAKY_WINDOW_WEEKS,
+  readFlaky,
+  recordUnstable,
+  recurringUnstable,
+} from './flaky-history.js';
 import { checkPatch } from './guard.js';
 import { measure as realMeasure } from './measure.js';
 import { reapAttempt } from './reap.js';
@@ -130,6 +136,8 @@ export interface WeekReport {
    * base no es fiable y la semana NO prueba candidatos (falla cerrado, sin excluirlos).
    */
   baselineUnstable?: string[];
+  /** Tests o checks inestables en varias semanas distintas (historial persistente). */
+  recurringUnstable?: Array<{ name: string; weeks: number }>;
   /** Nota de la batería en el kernel, si se midió. */
   batteryBaseline?: BatteryRun['score'];
   attempts: Array<{
@@ -163,6 +171,7 @@ export async function runWeek(opts: EvolveOptions): Promise<WeekReport> {
   };
   const week = isoWeek();
   const archive = new Archive(join(opts.stateDir, 'evolve', 'attempts.jsonl'));
+  const flakyPath = join(opts.stateDir, 'evolve', 'flaky.jsonl');
 
   // A dirty tree is not a baseline: the "before" number would describe uncommitted work
   // that the candidate does not contain, and every comparison after it would be wrong.
@@ -191,6 +200,7 @@ export async function runWeek(opts: EvolveOptions): Promise<WeekReport> {
     say(
       `Base inestable (${unstable.length}): ${unstable.slice(0, 5).join('; ')}. No se prueba ningún candidato.`,
     );
+    recordUnstable(flakyPath, { week, kernel, source: 'baseline', unstable });
     return {
       week,
       kernel,
@@ -198,6 +208,7 @@ export async function runWeek(opts: EvolveOptions): Promise<WeekReport> {
       attempts: [],
       promoted: false,
       baselineUnstable: unstable,
+      recurringUnstable: recurringUnstable(readFlaky(flakyPath), undefined, week),
     };
   }
   let batteryBase: BatteryRun | undefined;
@@ -477,7 +488,15 @@ export async function runWeek(opts: EvolveOptions): Promise<WeekReport> {
         // repite aquí porque ya pasa cada caso por mayoría de repeticiones.
         if (verdict.kind === 'promote') {
           const second = await measure({ cwd: sandbox.dir });
-          const assess = assessRepeat(candidate, second);
+          const assessed = assessRepeat(candidate, second);
+          // Una segunda medición que no es comparable (error, tiempo fuera de rango, sin
+          // resultados) no demuestra estabilidad aunque sus nombres coincidan: se anota la razón.
+          const assess = comparable(candidate, second)
+            ? assessed
+            : {
+                stable: false,
+                unstable: [...assessed.unstable, '(la segunda medición no es comparable)'],
+              };
           repeat = {
             basis: promotedBySuite ? 'suite' : 'battery',
             baselineRuns: 2,
@@ -491,6 +510,12 @@ export async function runWeek(opts: EvolveOptions): Promise<WeekReport> {
               runRow('candidate', 2, second),
             ],
           };
+          recordUnstable(flakyPath, {
+            week,
+            kernel,
+            source: 'candidate',
+            unstable: assess.unstable,
+          });
           receiptInput.repeat = repeat;
           checklist = verificationChecklist(receiptInput);
           if (!repeat.stable || !checklistPasses(checklist)) {
@@ -648,7 +673,13 @@ export function summarize(report: WeekReport): string {
     : '';
   const head = `Evolución ${report.week}: base ${report.baseline.passed} tests / ${report.baseline.checks} checks.${bat}`;
   if (report.baselineUnstable?.length) {
-    return `${head} Base inestable: ${report.baselineUnstable.slice(0, 5).join('; ')}. No se probó ningún candidato; arregla esos tests o checks primero.`;
+    const rec = report.recurringUnstable?.length
+      ? ` Recurrentes en el historial reciente (hasta ${FLAKY_WINDOW_WEEKS} semanas): ${report.recurringUnstable
+          .slice(0, 5)
+          .map((r) => `${r.name} (${r.weeks})`)
+          .join('; ')}.`
+      : '';
+    return `${head} Base inestable: ${report.baselineUnstable.slice(0, 5).join('; ')}. No se probó ningún candidato; arregla esos tests o checks primero.${rec}`;
   }
   if (!report.attempts.length) return `${head} No había hipótesis nuevas que probar.`;
   const lines = report.attempts.map(
