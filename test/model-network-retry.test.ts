@@ -143,6 +143,22 @@ describe('fallo de red al hablar con el modelo', () => {
     expect(reply).toMatch(/No puedo hablar con el modelo/);
   });
 
+  it('no vuelve a llamar antes del mínimo pedido si supera el tope de espera', async () => {
+    faux.setResponses([errorTurn('429 rate limit, retry-after: 1'), answer('no llega')]);
+    const agent = await makeAgent();
+    const result = await agent.run('Hola');
+    expect(result.error).toMatch(/429/);
+    expect(result.attempts).toBe(1);
+  });
+
+  it('no duerme ni vuelve a llamar si el mínimo pedido agota el plazo de la corrida', async () => {
+    faux.setResponses([errorTurn('503 Service Unavailable, retry-after: 6'), answer('no llega')]);
+    const agent = await makeAgent({ retry: { attempts: 3, baseDelayMs: 1, maxDelayMs: 7000 } });
+    const result = await agent.run('Hola');
+    expect(result.error).toMatch(/503/);
+    expect(result.attempts).toBe(1);
+  });
+
   it('un 401 no se reintenta', async () => {
     faux.setResponses([errorTurn('401 Unauthorized: invalid api key'), answer('no llega')]);
     const agent = await makeAgent();

@@ -2076,7 +2076,7 @@ export class PersonalAgent {
           Date.now() < shared.deadline &&
           isTransientProviderError(result.error)
         ) {
-          attempt++;
+          const nextAttempt = attempt + 1;
           failsHere++;
           // Sin cuota (429): primero otra clave del mismo proveedor, mismo modelo.
           // Si no queda ninguna (o no hay más), a la reserva: en cuanto el modelo en
@@ -2109,7 +2109,12 @@ export class PersonalAgent {
                   : 'model keeps failing: falling back for this run',
                 { to: next.id, step: chainAt + 1, of: chain.length },
               );
-            } else if (!chain.length && !fellBack && this.#fallbackFor && (quota || attempt >= 2)) {
+            } else if (
+              !chain.length &&
+              !fellBack &&
+              this.#fallbackFor &&
+              (quota || nextAttempt >= 2)
+            ) {
               fellBack = true;
               switchedTarget = true;
               this.#agent.state.model = this.#fallbackFor(`pa-${this.#sessionId}`);
@@ -2121,20 +2126,29 @@ export class PersonalAgent {
               );
             }
           }
+          const retryAfter = switchedTarget ? 0 : (retryAfterMs(result.error) ?? 0);
+          // Retry-After es un mínimo, no se puede recortar al máximo local.
+          // Si no cabe, devolvemos el último fallo sin gastar otra llamada.
+          if (retryAfter > this.#config.retry.maxDelayMs) break;
           const delay = switchedTarget
             ? 0
-            : Math.max(
-                retryDelay(attempt, this.#config.retry),
-                Math.min(retryAfterMs(result.error) ?? 0, this.#config.retry.maxDelayMs),
-              );
+            : Math.max(retryDelay(nextAttempt, this.#config.retry), retryAfter);
+          if (Date.now() + delay >= shared.deadline) break;
           log.warn('retrying after a transient provider failure', {
-            attempt,
+            attempt: nextAttempt,
             of: this.#config.retry.attempts,
             delayMs: delay,
             error: result.error?.slice(0, 120),
           });
           if (delay > 0) await sleep(delay, this.#runAbort.signal);
-          if (this.#externalAbort || this.#runAbort.signal.aborted) break;
+          if (
+            this.#externalAbort ||
+            this.#runAbort.signal.aborted ||
+            Date.now() >= shared.deadline
+          ) {
+            break;
+          }
+          attempt = nextAttempt;
           syncThinkingLevel();
           const next = retryInput();
           outcomeRecorded = false;
