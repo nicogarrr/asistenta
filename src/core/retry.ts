@@ -125,8 +125,8 @@ export function retryDelay(attempt: number, policy: RetryPolicy = DEFAULT_RETRY)
 
 /**
  * Espera que pide el proveedor («retry-after: 7», «try again in 2.5s»), en ms.
- * El bucle de reintento la respeta (con el tope de la política) en vez de volver
- * a llamar antes de tiempo y gastar el intento en otro 429.
+ * Es una espera mínima: si no cabe en el tope o el plazo del turno, no se
+ * reintenta contra el mismo destino antes de tiempo.
  */
 export function retryAfterMs(message: string | null | undefined): number | undefined {
   if (!message) return undefined;
