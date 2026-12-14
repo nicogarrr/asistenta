@@ -4,6 +4,7 @@
  * cli.ts las usa y el arnés e2e (test/helpers/e2e-core.ts) importa las mismas.
  */
 
+import { telegramLinkArgs } from '../channels/telegram-shared.js';
 import type { Inbound } from '../channels/types.js';
 import { sliceSafe } from '../text.js';
 import type { UpdateJournal } from './update-journal.js';
@@ -232,10 +233,10 @@ export interface InboundLog {
   warn(msg: string, meta?: Record<string, unknown>): void;
 }
 
-/** Pie de un audio que se recuerda 2 h en disco; un `/link` (código de un solo uso) no. */
+/** Pie de un audio que se recuerda 2 h en disco; los códigos de vinculación no. */
 export function audioCaption(text: string): string | undefined {
   const t = text.trim();
-  if (!t || /^\/link(?:@\w+)?(?:\s|$)/i.test(t)) return undefined;
+  if (!t || telegramLinkArgs(t) !== null) return undefined;
   return t;
 }
 
@@ -304,7 +305,7 @@ export function beginInbound(
 
   // Disparador 'mensaje': texto normal (nunca un comando) cruza los
   // triggers del chat. No bloquea la respuesta al usuario.
-  if (inbound.text && !inbound.text.startsWith('/')) {
+  if (inbound.text && !inbound.text.trimStart().startsWith('/')) {
     void deps.emitMessageTrigger(chatKey, inbound.text).catch((err) => {
       deps.log.warn('trigger mensaje falló', { err: String(err) });
     });
@@ -321,7 +322,7 @@ export function beginInbound(
       mimeType: inbound.audioMimeType ?? 'audio/ogg',
       messageId: inbound.messageId,
       durationSeconds: inbound.audioDurationSeconds,
-      // «/link <código>» lleva un secreto de un solo uso: nunca se guarda en disco.
+      // Ni /link ni /start ga_… deben guardar un código de un solo uso en disco.
       caption: audioCaption(inbound.text),
     });
     // El resto de audios de un álbum, cada uno con su message_id: «/play» respondiendo
