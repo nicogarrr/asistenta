@@ -476,7 +476,16 @@ export function readRecentCallAudit(
   if (!existsSync(file) || !(opts.limit > 0)) return empty;
   let window = Math.max(opts.limit * 2, 256);
   for (;;) {
-    const { out, done } = scanTailWindow(readTailLines(file, window), state, filter, opts);
+    const tail = readTailLines(file, window);
+    // Mismo guardia que la versión async: un fichero inexistente es una cola
+    // vacía desde el inicio (no hay nada), pero una cola vacía sin llegar al
+    // inicio es una lectura fallida a mitad de consulta (borrado o sin
+    // permiso tras la carga): se denuncia en vez de ensanchar sin fin.
+    if (tail.lines.length === 0 && tail.startsAtBeginning) return empty;
+    if (tail.lines.length === 0) {
+      throw new Error('no se pudo leer la cola del registro de llamadas');
+    }
+    const { out, done } = scanTailWindow(tail, state, filter, opts);
     if (done) return out;
     window *= 4;
   }
