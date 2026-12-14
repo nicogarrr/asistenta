@@ -258,6 +258,26 @@ describe('Telegram → GerarAI, comando privado antes del modelo', () => {
     expect(h.publicOutput()).not.toContain(code);
   });
 
+  it.each(['start', 'link'])(
+    '409 en /%s: pide otro código y retira el mensaje sin citarlo',
+    async (command) => {
+      const h = await setup();
+      h.post.mockResolvedValueOnce({ status: 409 });
+      const text = command === 'start' ? link : `/link ${code}`;
+      await h.receive(text);
+      await h.receive(text);
+      expect(h.post).toHaveBeenCalledTimes(1);
+      expect(h.responses).toEqual([
+        { text: expect.stringMatching(/caducó.*ya se usó.*Genera uno nuevo/), quote: false },
+      ]);
+      expect(h.responses[0]?.text).not.toMatch(/\d|mismo código|candidato/);
+      expect(bot.remove.mock.calls).toEqual([[7, 21]]);
+      expect(h.publicOutput()).not.toContain(code);
+      expect(h.publicOutput()).not.toContain(secret);
+      expect(h.model).not.toHaveBeenCalled();
+    },
+  );
+
   it('una prueba ya usada no se repite aunque falle el aviso de Telegram', async () => {
     const h = await setup({ failSend: true });
     h.post.mockResolvedValueOnce({ status: 410 });
