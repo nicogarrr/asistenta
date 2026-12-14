@@ -96,7 +96,7 @@ export function dropEnglishMonologue(text: string): string {
 }
 
 /** ``` or ~~~ fences, with an optional language tag. */
-const FENCE_LINE = /^\s*(?:```+|~~~+)\s*\w*\s*$/;
+export const FENCE_LINE = /^\s*(?:```+|~~~+)\s*\w*\s*$/;
 
 /** `#`-style headings. The marks are noise in a chat bubble; the words are not. */
 const HEADER_LINE = /^#{1,6}\s+/;

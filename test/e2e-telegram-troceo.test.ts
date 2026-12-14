@@ -186,6 +186,45 @@ describe('e2e troceo de respuestas largas en Telegram', () => {
       expect(lines.filter((l) => l.endsWith(`// línea ${i}`)).length).toBe(1);
   });
 
+  it.each(['```ts', '~~~~ts'])(
+    'mantiene el lenguaje y el código de %s en todos los trozos',
+    async (opening) => {
+      const closing = opening.slice(0, -2);
+      const code = Array.from({ length: 220 }, (_, i) => `  const fila${i} = a < b && c > d;`);
+      await send(`Inicio.\n\n${opening}\n${code.join('\n')}\n${closing}\n\nFin.`);
+      expect(state.sent.length).toBeGreaterThan(1);
+      const bodies = state.sent.flatMap((message) => {
+        expect(message.parseMode).toBe('HTML');
+        expect(balanced(message.text)).toBe(true);
+        expect(visible(message.text).length).toBeLessThanOrEqual(LIMIT);
+        return [
+          ...message.text.matchAll(/<pre><code class="language-ts">([\s\S]*?)<\/code><\/pre>/g),
+        ].map((match) => visible(match[1] ?? ''));
+      });
+      expect(bodies.length).toBe(state.sent.length);
+      expect(bodies.join('\n')).toBe(code.join('\n'));
+      expect(visible(state.sent[0]?.text ?? '')).toContain('Inicio.');
+      expect(visible(state.sent.at(-1)?.text ?? '')).toContain('Fin.');
+    },
+  );
+
+  it.each(['```', '~~~'])('conserva %s literal al cortar una línea de código', async (marker) => {
+    const code = `${'x'.repeat(4000 - 6 - 4)}${marker}ts`;
+    await send(`\`\`\`ts\n${code}\n\`\`\``);
+    expect(state.sent.length).toBe(2);
+    const bodies = state.sent.map((message) => {
+      expect(message.parseMode).toBe('HTML');
+      expect(balanced(message.text)).toBe(true);
+      expect(visible(message.text).length).toBeLessThanOrEqual(LIMIT);
+      const codeBody = /^<pre><code class="language-ts">([\s\S]+)<\/code><\/pre>$/.exec(
+        message.text,
+      );
+      expect(codeBody).not.toBeNull();
+      return visible(codeBody?.[1] ?? '');
+    });
+    expect(bodies.join('')).toBe(code);
+  });
+
   it('una negrita larga que cruza el corte no deja asteriscos sueltos', async () => {
     const bold = `**${'palabra importante '.repeat(300)}**`;
     await send(`${'Intro corta. '.repeat(250)}${bold} y cierre.`);
