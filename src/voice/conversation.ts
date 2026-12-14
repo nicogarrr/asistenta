@@ -25,6 +25,9 @@ import { plainVoiceError } from './plain-error.js';
 
 export const SAMPLE_RATE = 16_000;
 
+/** Audio budget beyond idle for the current phrase only, including its trailing silence. */
+const FINAL_UTTERANCE_GRACE_MS = 2_000;
+
 export type CloseReason = 'inactividad' | 'cierre' | 'apagado' | 'fallo';
 
 export interface ConversationOptions {
@@ -40,7 +43,7 @@ export interface ConversationOptions {
   preRollMs?: number;
   /** Voiced audio below this is a click, not speech. Default 300 ms. */
   minVoicedMs?: number;
-  /** Listening time without an utterance before the session closes. Default 45 s. */
+  /** Listening time without a turn. Default 45 s; a detected phrase can finish within 2 s more. */
   idleMs?: number;
   /** Audio ignored after the agent stops speaking (room echo). Default 800 ms. */
   tailMs?: number;
@@ -507,14 +510,7 @@ export class ConversationSession {
       this.#skipSamples = Math.max(0, this.#skipSamples - pcm.length);
       return;
     }
-    // Every listened sample counts, voiced or not: only a REAL turn resets the clock
-    // (see #resumeListening), so a room that keeps making noise cannot hold the
-    // microphone open by feeding whisper discarded transcripts.
-    if (!thinking) this.#idleSamples += pcm.length;
-    if (!thinking && this.#idleSamples >= msToSamples(this.#o.idleMs)) {
-      this.close('inactividad');
-      return;
-    }
+    if (!thinking && !this.#advanceListeningClock(pcm.length)) return;
     const voiced = rms(pcm) >= this.#o.gateRms;
 
     if (!this.#inSpeech) {
@@ -548,6 +544,28 @@ export class ConversationSession {
     if (ended || tooLong) void (thinking ? this.#finishSteer() : this.#finishUtterance());
   }
 
+  /** Only a real turn resets this clock. Don't discard the last phrase while
+   * collecting its closing silence or checking its speaker, but never start
+   * another one after idle. The grace deadline cannot slide with room noise. */
+  #advanceListeningClock(samples: number): boolean {
+    this.#idleSamples += samples;
+    const overrun = this.#idleSamples - msToSamples(this.#o.idleMs);
+    if (overrun < 0) return true;
+    if (overrun < msToSamples(FINAL_UTTERANCE_GRACE_MS)) {
+      if (this.#gating) return false; // Discard new audio while checking the last phrase.
+      if (this.#inSpeech) return true;
+    }
+    this.close('inactividad');
+    return false;
+  }
+
+  /** A discarded final phrase must not buy another window (or an echo tail). */
+  #closeIfIdle(): boolean {
+    if (this.#idleSamples < msToSamples(this.#o.idleMs)) return false;
+    this.close('inactividad');
+    return true;
+  }
+
   #pushPreRoll(pcm: Float32Array): void {
     this.#preRoll.push(pcm);
     this.#preRollSamples += pcm.length;
@@ -577,6 +595,7 @@ export class ConversationSession {
     if (this.#state === 'cerrada') return;
     this.#resetUtterance();
     if (realTurn) this.#idleSamples = 0;
+    else if (this.#closeIfIdle()) return;
     this.#skipSamples = msToSamples(this.#o.tailMs);
     this.#state = 'escuchando';
   }
@@ -594,6 +613,7 @@ export class ConversationSession {
     this.#resetUtterance();
     if (voiced < msToSamples(this.#o.minVoicedMs)) {
       this.#dropSeededUnclassified();
+      this.#closeIfIdle();
       return;
     }
 
@@ -603,6 +623,7 @@ export class ConversationSession {
     if (this.#transcribing || this.#gating) {
       this.#dropSeededUnclassified();
       this.#lastError = 'la transcripción anterior sigue en curso; descarto esta frase';
+      this.#closeIfIdle();
       return;
     }
 
@@ -625,6 +646,7 @@ export class ConversationSession {
       if (!allowed) {
         this.#dropSeededUnclassified();
         this.#onSpeakerRejected?.();
+        this.#closeIfIdle();
         return;
       }
     }
