@@ -24,8 +24,16 @@ export interface BackgroundJob {
   /** Rol y herramientas pedidos: se guardan para reaplicarlos al retomar. */
   role?: SubagentRole;
   tools?: string[];
+  /** Mensaje que pidió el trabajo, incluso si luego cambia el turno activo. */
+  originMessageId?: string;
   /** Resultado ya calculado antes del reinicio: solo falta entregarlo, no se repite. */
   result?: string;
+}
+
+/** Solo la respuesta final puede confirmar la entrega, nunca un aviso de progreso. */
+export interface BackgroundReceipt {
+  beforeSend: () => boolean;
+  status: 'failed' | 'uncertain' | 'confirmed';
 }
 
 /** Subtareas en segundo plano a la vez por hilo (el pool ya limita a 2 en total). */
@@ -123,7 +131,11 @@ export class BackgroundDelegates {
   start(
     thread: { key: string; generation: () => number },
     job: BackgroundJob,
-    deliver: (note: string, signal: AbortSignal) => Promise<unknown>,
+    deliver: (
+      note: string,
+      signal: AbortSignal,
+      beforeSend: () => boolean,
+    ) => Promise<BackgroundReceipt['status'] | 'deferred-for-shutdown' | undefined> | Promise<void>,
   ): boolean {
     if (this.#shuttingDown) return false;
     const set = this.#running.get(thread.key) ?? new Map<AbortController, () => void>();
@@ -148,6 +160,7 @@ export class BackgroundDelegates {
         threadKey: thread.key,
         task: job.task,
         startedAt: job.startedAt ?? Date.now(),
+        ...(job.originMessageId ? { originMessageId: job.originMessageId } : {}),
         ...(job.role ? { role: job.role } : {}),
         ...(job.tools ? { tools: job.tools } : {}),
         ...(job.result !== undefined ? { result: job.result } : {}),
@@ -210,9 +223,21 @@ export class BackgroundDelegates {
         // mientras el turno espera en cola, así que /stop aún lo alcanza (abortThread
         // lo aborta y borra su entrada del diario) y no se entrega ni se retoma.
         try {
-          // El llamador distingue la entrega que nunca empezó por cierre de
-          // la que ya salió de la cola. Solo la primera se difiere aquí.
-          if ((await deliver(note, ctl.signal)) !== 'deferred-for-shutdown') forget();
+          // Antes de salir a la red: si muere el proceso con el envío en vuelo,
+          // no hay forma de saber si llegó. Telegram no ofrece idempotencia.
+          const status = await deliver(
+            note,
+            ctl.signal,
+            () => this.#journal?.complete(id, note, 'uncertain') !== false,
+          );
+          if (status === 'failed' || status === 'uncertain') {
+            this.#journal?.complete(id, note, status);
+            this.#onError(new Error(`background delivery ${status}`));
+          } else if (status === 'confirmed' || status === undefined) {
+            // Los consumidores sin transporte resuelven sin valor; la cola
+            // también lo hace cuando /stop cancela por cambio de generación.
+            forget();
+          }
         } catch (err) {
           // Sin entrega confirmada la entrada se queda para el próximo arranque.
           this.#onError(err);

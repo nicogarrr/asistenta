@@ -31,6 +31,7 @@ import { VIDEO_HEARD_MARK } from '../channels/telegram-video.js';
 import { chatKey, type Inbound, type Outbound } from '../channels/types.js';
 import type { Config } from '../config.js';
 import type { AgentRunResult } from '../core/agent.js';
+import type { BackgroundReceipt } from '../core/background-delegate.js';
 import { budgetWarningText, cheapModelFor } from '../core/budget-brake.js';
 import {
   chatReplyText,
@@ -132,6 +133,7 @@ export interface RunTurnDeps {
     inbound: Inbound,
     text: string,
     draftId?: string | null,
+    backgroundReceipt?: BackgroundReceipt,
   ) => Promise<void>;
   atenderIntencionesDe: (inbound: Inbound, text: string, send: SayFn) => Promise<boolean>;
   autoRetries: AutoRetries;
@@ -279,6 +281,7 @@ export function createRunTurn(deps: RunTurnDeps) {
        * el turno va marcado como contenido de fuera y no enseña reglas.
        */
       external?: string;
+      backgroundReceipt?: BackgroundReceipt;
       /** Reintento automático número N (0 = el primero) del último mensaje que falló por la red. */
       autoRetry?: number;
     },
@@ -1218,8 +1221,15 @@ export function createRunTurn(deps: RunTurnDeps) {
       if (card) errorActions.set(inbound.messageId, card.action);
       else errorActions.delete(inbound.messageId);
       if (out) out.answer(text2);
-      else if (text2) await answer(thread, inbound, text2, await draftStream?.settle());
-      else await discardDraft();
+      else if (text2) {
+        await answer(
+          thread,
+          inbound,
+          text2,
+          await draftStream?.settle(),
+          result.error === null && result.text.trim() ? opts.backgroundReceipt : undefined,
+        );
+      } else await discardDraft();
       // Spoken sessions (capability 6) read the answer out loud on this machine. After
       // the chat copy, so a TTS failure never costs the text.
       if (opts.spoken && text2.trim()) {
@@ -1267,7 +1277,10 @@ export function createRunTurn(deps: RunTurnDeps) {
         actor: 'asistenta',
         action: 'reply',
         target: thread.name,
-        result: result.error ? 'error' : 'ok',
+        result:
+          result.error || (opts.backgroundReceipt && opts.backgroundReceipt.status !== 'confirmed')
+            ? 'error'
+            : 'ok',
         detail: sliceSafe(text2, 80).replace(/\s+/g, ' '),
       });
       // Disparador (a) del multi-agente (ROADMAP.md): builds grandes
