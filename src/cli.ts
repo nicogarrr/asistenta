@@ -3404,8 +3404,10 @@ async function serveCommand(control?: ControlStartup): Promise<number> {
     draftId?: string | null,
     backgroundReceipt?: BackgroundReceipt,
   ): Promise<void> => {
-    const wantsVoice = voiceOn.get(inbound.chatId) ?? voiceDefault;
-    const asked = voiceAsked.delete(inbound.messageId);
+    // Las subtareas solo entregan texto. No consumen una petición de voz
+    // de otro chat con el mismo message_id ni cierran un borrador ajeno.
+    const wantsVoice = !backgroundReceipt && (voiceOn.get(inbound.chatId) ?? voiceDefault);
+    const asked = !backgroundReceipt && voiceAsked.delete(inbound.messageId);
     // keepMarks: títulos y **negritas** salen en negrita de verdad (HTML escapado,
     // con texto plano de respaldo si Telegram rechaza el formato).
     const cleaned = cleanForTelegram(stripVoicePrefix(text.trim()), { keepMarks: true });
@@ -3428,7 +3430,10 @@ async function serveCommand(control?: ControlStartup): Promise<number> {
     // Recortada: botón «📖 Ver todo» (además de poder escribir «más»).
     // Si acaba con una pregunta de sí o no, botones «Sí» / «No» (telegram-respuestas.ts).
     // Si el turno falló, «🔄 Reintentar» (manda sobre «Sí» / «No»).
-    const retry = retryOffered.delete(inbound.messageId) ? retryButtons(thread) : undefined;
+    const retry =
+      !backgroundReceipt && retryOffered.delete(inbound.messageId)
+        ? retryButtons(thread)
+        : undefined;
     const buttons =
       short.truncated && text.trim()
         ? [moreButton(thread.key, inbound.chatId, inbound.threadId), ...(retry ?? [])]
@@ -3439,7 +3444,7 @@ async function serveCommand(control?: ControlStartup): Promise<number> {
     // mismo mensaje (sin duplicar); si el cierre falla, borrador fuera y
     // envío normal, para no perder la respuesta.
     let id: string | null = null;
-    if (draftId && Number.isFinite(Number(inbound.chatId))) {
+    if (!backgroundReceipt && draftId && Number.isFinite(Number(inbound.chatId))) {
       const closed = await telegram
         .finishDraft(Number(inbound.chatId), draftId, short.text, { format: 'marks', buttons })
         .catch(() => false);
@@ -3459,6 +3464,7 @@ async function serveCommand(control?: ControlStartup): Promise<number> {
       });
     }
     if (id) messageThread.set(`${chatKey(inbound)}:${id}`, thread.key);
+    if (backgroundReceipt) return;
     // Texto ya fuera: ahora sí, la nota de voz si la síntesis terminó bien.
     const spoken = await spokenPromise;
     if (spoken) {

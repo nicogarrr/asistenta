@@ -374,7 +374,8 @@ export function createRunTurn(deps: RunTurnDeps) {
      * screenshot actions) but it can no longer forget the first one, and the user gets
      * to see the machine while the agent is still working on it.
      */
-    if (!out && wantsScreenshot(inbound.text)) {
+    // Una nota de subtarea puede mencionar la pantalla sin pedir una foto.
+    if (!out && !opts.backgroundReceipt && wantsScreenshot(inbound.text)) {
       if (wantsTvScreenshot(inbound.text)) {
         // «enséñame la pantalla de la tele» (o «ponme un vídeo»): la captura es de la
         // TELE por SSAP, no del escritorio del PC.
@@ -1217,18 +1218,21 @@ export function createRunTurn(deps: RunTurnDeps) {
       if (!out && result.error !== null && !autoRetryLater && !opts.external)
         retryOffered.add(inbound.messageId);
       // Tarjeta de error (Hermes): la UNA acción que lo arregla, no siempre «Reintentar».
-      const card = retryOffered.has(inbound.messageId) ? modelErrorCard(result.error) : null;
-      if (card) errorActions.set(inbound.messageId, card.action);
-      else errorActions.delete(inbound.messageId);
+      if (!opts.backgroundReceipt) {
+        const card = retryOffered.has(inbound.messageId) ? modelErrorCard(result.error) : null;
+        if (card) errorActions.set(inbound.messageId, card.action);
+        else errorActions.delete(inbound.messageId);
+      }
       if (out) out.answer(text2);
       else if (text2) {
-        await answer(
-          thread,
-          inbound,
-          text2,
-          await draftStream?.settle(),
-          result.error === null && result.text.trim() ? opts.backgroundReceipt : undefined,
-        );
+        await answer(thread, inbound, text2, await draftStream?.settle(), opts.backgroundReceipt);
+        // Un aviso de error confirmado no equivale a entregar el resultado.
+        if (
+          opts.backgroundReceipt?.status === 'confirmed' &&
+          (result.error !== null || !result.text.trim())
+        ) {
+          opts.backgroundReceipt.status = 'failed';
+        }
       } else await discardDraft();
       // Spoken sessions (capability 6) read the answer out loud on this machine. After
       // the chat copy, so a TTS failure never costs the text.

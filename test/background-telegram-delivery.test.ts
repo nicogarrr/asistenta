@@ -47,25 +47,34 @@ afterEach(() => {
   for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
 });
 
-function fixture(long = false) {
+function fixture(long = false, ownerVoice = false) {
   vi.useFakeTimers();
   const dir = mkdtempSync(join(tmpdir(), 'background-tg-'));
   dirs.push(dir);
   const path = join(dir, 'jobs.json');
   const journal = new BackgroundJobJournal(path);
   const background = new BackgroundDelegates({ journal });
-  const telegram = new TelegramChannel({ token: 'fake', allowedUserIds: [7] });
+  const telegram = new TelegramChannel({ token: 'fake', allowedUserIds: [ownerVoice ? 42 : 7] });
+  const send = telegram.send.bind(telegram);
+  const dispatch = vi
+    .spyOn(telegram, 'send')
+    .mockImplementation((outbound, onSent) =>
+      outbound.audio || outbound.images ? Promise.resolve('extra') : send(outbound, onSent),
+    );
+  const finishDraft = vi.spyOn(telegram, 'finishDraft').mockResolvedValue(true);
   const origin: Inbound = {
     channel: 'telegram',
     account: telegram.account,
     chatId: '42',
-    userId: '7',
-    threadId: '5',
+    userId: ownerVoice ? '42' : '7',
+    threadId: ownerVoice ? undefined : '5',
     text: 'informe',
     messageId: '101',
     authorised: true,
     receivedAt: new Date().toISOString(),
     audioFileId: 'sin-repetir',
+    documentFileId: 'sin-repetir',
+    images: [{ type: 'image', mimeType: 'image/png', data: 'AA==' }],
   };
   const thread = {
     key: `${chatKey(origin)}#main`,
@@ -114,9 +123,19 @@ function fixture(long = false) {
     delegatePool: vi.fn(),
     log: { warn: vi.fn(), info: vi.fn() },
     voiceOn: new Map(),
-    voiceDefault: false,
+    voiceDefault: ownerVoice,
     voiceAsked,
-    desktop: false,
+    desktop: ownerVoice,
+    tts: {},
+    REPLY_TTS_BUDGET_MS: 500,
+    trimForSpeech: (text: string) => text,
+    speakWithin: vi.fn(async () => ({
+      mimeType: 'audio/ogg',
+      data: Buffer.from('fake'),
+      durationSeconds: 1,
+    })),
+    sendScreenShot: vi.fn(async () => true),
+    cmdScreenTv: vi.fn(async () => {}),
     messageThread,
     retryOffered,
     cleanForTelegram,
@@ -128,7 +147,7 @@ function fixture(long = false) {
     routeReplyToAltavoz: vi.fn(),
     altavozVoiceReplyEnabled: () => false,
     altavoz: new Map(),
-    vigilanteOwnerId: null,
+    vigilanteOwnerId: ownerVoice ? 42 : null,
     altavozPlayer: null,
     runTurn: (...args: Parameters<typeof runTurn>) => runTurn(...args),
   };
@@ -150,6 +169,9 @@ function fixture(long = false) {
     instincts: { scopes: () => [], rulesIn: () => [], suggestIn: () => [] },
     memory: { scopes: () => [] },
     recentFacts: { peek: () => null },
+    skills: { list: () => [] },
+    skillRepeats: { observe: vi.fn() },
+    proactividad: { noteConversation: vi.fn() },
     modelErrorAsk: () => '',
     errorActions: new Map(),
     actions: { record },
@@ -172,6 +194,11 @@ function fixture(long = false) {
     thread,
     threadInbound,
     origin,
+    answer,
+    dispatch,
+    finishDraft,
+    voiceAsked,
+    deps,
     getThread: deps.getOrCreateThread,
     messageThread,
     journal,
@@ -211,6 +238,63 @@ describe('entrega de subtareas por Telegram', () => {
       expect.objectContaining({ action: 'reply', result: 'ok' }),
     );
     expect(f.read()).toEqual([]);
+  });
+
+  it('un resultado externo no abre el borrador, activa capturas ni hereda la voz de otro turno', async () => {
+    const f = fixture(false, true);
+    f.voiceAsked.add('101');
+    f.deps.retryOffered.add('101');
+    f.run.mockResolvedValue('El informe menciona una captura de pantalla del PC.');
+    let state: string | undefined;
+    sendMessage.mockImplementation(async () => {
+      state = f.read()[0]?.delivery;
+      return { message_id: 501 };
+    });
+    f.start();
+    await f.flush();
+    expect(state).toBe('uncertain');
+    expect(f.thread.agent.run).toHaveBeenCalledWith(
+      expect.any(String),
+      undefined,
+      expect.not.objectContaining({ onTextDelta: expect.any(Function) }),
+    );
+    expect(f.finishDraft).not.toHaveBeenCalled();
+    expect(f.deps.sendScreenShot).not.toHaveBeenCalled();
+    expect(f.deps.cmdScreenTv).not.toHaveBeenCalled();
+    expect(f.deps.speakWithin).not.toHaveBeenCalled();
+    expect(f.deps.routeReplyToAltavoz).not.toHaveBeenCalled();
+    expect(f.voiceAsked.has('101')).toBe(true);
+    expect(f.deps.retryOffered.has('101')).toBe(true);
+    expect(f.dispatch).toHaveBeenCalledOnce();
+    expect(f.dispatch.mock.calls[0]?.[0]).toMatchObject({
+      text: 'Resultado listo',
+      replyToMessageId: '101',
+      audio: undefined,
+      images: undefined,
+    });
+    expect(f.read()).toEqual([]);
+  });
+
+  it('incluso con un borrador residual, la subtarea pasa por el envío con recibo', async () => {
+    const f = fixture(false, true);
+    const receipt = { beforeSend: vi.fn(() => true), status: 'failed' };
+    sendMessage.mockResolvedValue({ message_id: 501 });
+    await f.answer(f.thread, f.origin, 'Informe', '999', receipt);
+    expect(f.finishDraft).not.toHaveBeenCalled();
+    expect(receipt.beforeSend).toHaveBeenCalledOnce();
+    expect(receipt.status).toBe('confirmed');
+    expect(f.deps.speakWithin).not.toHaveBeenCalled();
+    expect(f.dispatch).toHaveBeenCalledOnce();
+  });
+
+  it('en una respuesta ordinaria sí cierra el borrador y envía la voz sin repetir el texto', async () => {
+    const f = fixture(false, true);
+    await f.answer(f.thread, f.origin, 'Respuesta hablada', '999');
+    expect(f.finishDraft).toHaveBeenCalledOnce();
+    expect(f.deps.speakWithin).toHaveBeenCalledOnce();
+    expect(f.dispatch).toHaveBeenCalledOnce();
+    expect(f.dispatch.mock.calls[0]?.[0]?.audio?.mimeType).toBe('audio/ogg');
+    expect(sendMessage).not.toHaveBeenCalled();
   });
 
   it.each([
