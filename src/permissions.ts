@@ -902,9 +902,8 @@ export function listAlwaysGrantsWithChat(dbPath: string | undefined): AlwaysGran
 
 /**
  * Delete one standing grant from the shared database. Idempotent; returns
- * whether a row existed. Live gates ALSO keep a memory copy - deleting here
- * alone would leave a running daemon trusting the grant until its restart,
- * so callers pair this with `Gate.revokeAlways` on every live gate.
+ * whether a row existed. Callers also use `Gate.revokeAlways` on every live
+ * gate to discard any trust windows and approvals derived from that grant.
  */
 export function deleteAlwaysGrant(
   dbPath: string | undefined,
@@ -1137,7 +1136,7 @@ export class Gate {
   /** SQLite file for `always` scopes; undefined means memory only. */
   readonly #dbPath: string | undefined;
   readonly #autoApproveReads: boolean;
-  /** Tools with a standing `always` grant. Persisted when `dbPath` is set. */
+  /** Solo para gates sin dbPath. Una concesión en disco se consulta siempre allí. */
   readonly #alwaysAllow = new Set<string>();
   readonly #approvalChat: string;
   /** sessionId -> tool -> declared non-always scope (see `setScope`). */
@@ -1195,13 +1194,10 @@ export class Gate {
     this.#egressTaint = options.egressTaint ?? !taintGateDisabledByEnv();
     this.#dbPath = options.dbPath;
     this.#autoApproveReads = options.autoApproveReads ?? false;
-    // Standing grants from an earlier run are part of the policy, so they are
-    // loaded before anything can be checked against them.
-    // Si la base está cogida por otro proceso más allá de la espera, el hilo arranca
-    // igual y sin permisos guardados: pregunta de nuevo (cerrado por defecto) en vez de
-    // no poder atender el mensaje. `#hasAlways` ya relee el fichero en cada comprobación.
+    // Preparar el esquema, sin copiar permisos a memoria. Si la base está
+    // ocupada, el hilo arranca igual y #hasAlways vuelve a probar al consultar.
     try {
-      this.#loadPersistedAlways();
+      this.#withScopeDb(0, () => undefined);
     } catch {
       /* sin permisos guardados por ahora */
     }
@@ -2573,7 +2569,7 @@ export class Gate {
         return;
       }
       if (scope === 'always') {
-        this.#alwaysAllow.add(key);
+        if (!this.#dbPath) this.#alwaysAllow.add(key);
         return;
       }
       if (scope === 'session') {
@@ -2629,7 +2625,7 @@ export class Gate {
   /**
    * Take back a standing `always` grant: out of this process's memory AND out
    * of the shared database, so gates built later never see it. Every live
-   * gate must hear this call - each caches its own copy - which is why
+   * gate must hear this call to drop any derived trust, which is why
    * `/permisos revocar` fans it out to all of them. Returns whether the grant
    * existed anywhere. Narrowing a grant instead of removing it stays
    * `setScope`'s job.
@@ -2682,11 +2678,9 @@ export class Gate {
   }
 
   /**
-   * Whether `tool` has a standing `always` grant right now. With a database the file
-   * is the truth, not this gate's copy: one gate lives per conversation, so a grant
-   * given ("Siempre") or revoked in one thread must be honoured by gates that were
-   * built before it. The in-memory set is refreshed from the read and is only the
-   * answer when there is no database or it cannot be read.
+   * Con dbPath solo vale una lectura actual de la fila exacta. Otra instancia
+   * puede haberla revocado desde la última consulta: si la base no responde,
+   * volvemos a preguntar en vez de conceder desde una copia obsoleta.
    */
   #hasAlways(tool: string): boolean {
     if (!this.#dbPath) return this.#alwaysAllow.has(tool);
@@ -2700,31 +2694,10 @@ export class Gate {
           .get(chatScopeRowKey(this.#approvalChat, tool), this.#approvalChat);
         return row !== undefined;
       });
-      if (found === undefined) return this.#alwaysAllow.has(tool);
-      if (found) this.#alwaysAllow.add(tool);
-      else this.#alwaysAllow.delete(tool);
-      return found;
-    } catch (err) {
-      if (isSqliteBusy(err)) return false;
-      return this.#alwaysAllow.has(tool);
+      return found === true;
+    } catch {
+      return false;
     }
-  }
-
-  #loadPersistedAlways(): void {
-    this.#withScopeDb(0, (db) => {
-      const rows = db
-        .prepare(`SELECT grant_key FROM approval_scopes WHERE level = 'always' AND chat_key = ?`)
-        .all(this.#approvalChat);
-      for (const row of rows) {
-        // The tool column is only a display/revocation group. An action grant
-        // must stay exact in the fallback cache, even before its first DB read.
-        // Otherwise a disk failure after restart turns one action into all of them.
-        // Solo las filas de ESTE chat: las de otro chat o sin chat no se cargan.
-        if (typeof row.grant_key === 'string' && row.grant_key) {
-          this.#alwaysAllow.add(row.grant_key);
-        }
-      }
-    });
   }
 
   /**
