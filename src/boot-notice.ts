@@ -54,7 +54,7 @@ export type BootProblem =
 
 const PROBLEM_TEXT: Record<BootProblem, string> = {
   modelo:
-    'No puedo contestarte: falta la clave del modelo o no vale. Revísala en el PC con «pa iniciar».',
+    'Asistenta no ha podido iniciar el modelo y ahora no puede responder. En el PC, ejecuta «pa iniciar --solo-comprobar --sin-red» y mira la línea «Modelo».',
   // El panel web no se enciende: antes solo se decía en la consola del PC, que en
   // Windows casi nunca está a la vista. Aquí se avisa una vez, no en cada reinicio.
   'panel-puerto':
