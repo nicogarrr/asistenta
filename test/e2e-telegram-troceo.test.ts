@@ -208,6 +208,29 @@ describe('e2e troceo de respuestas largas en Telegram', () => {
     },
   );
 
+  it.each(['```', '~~~~'])(
+    'no cambia los espacios ni las líneas en blanco del código %s',
+    async (marker) => {
+      const code = Array.from(
+        { length: 240 },
+        (_, n) => `def f${n}():\n return "🧭 <&>"  \n\n\t \n`,
+      ).join('\n');
+      await send(`${marker}py\n${code}\n${marker}`);
+      expect(state.sent.length).toBeGreaterThan(1);
+      const bodies = state.sent.map((message) => {
+        expect(message.parseMode).toBe('HTML');
+        expect(balanced(message.text)).toBe(true);
+        expect(visible(message.text).length).toBeLessThanOrEqual(LIMIT);
+        const match = /^<pre><code class="language-py">([\s\S]+)<\/code><\/pre>$/.exec(
+          message.text,
+        );
+        expect(match).not.toBeNull();
+        return visible(match?.[1] ?? '');
+      });
+      expect(bodies.join('\n')).toBe(code);
+    },
+  );
+
   it.each(['```', '~~~'])('conserva %s literal al cortar una línea de código', async (marker) => {
     const code = `${'x'.repeat(4000 - 6 - 4)}${marker}ts`;
     await send(`\`\`\`ts\n${code}\n\`\`\``);
