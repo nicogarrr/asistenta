@@ -41,7 +41,8 @@ export type ModelPreset =
   | 'ollama'
   | 'lmstudio'
   | 'llamacpp'
-  | 'vllm';
+  | 'vllm'
+  | 'tintero';
 
 export interface ModelCaps {
   /** Modelo al que pertenecen estas capacidades. */
@@ -380,6 +381,10 @@ export const MODEL_CATALOG: Readonly<Record<ModelPreset, Readonly<Record<string,
   lmstudio: { '*': { ...LOCAL_DEFAULT, id: 'local-model' } },
   llamacpp: { '*': { ...LOCAL_DEFAULT, id: 'local-model' } },
   vllm: { '*': { ...LOCAL_DEFAULT, id: 'local-model' } },
+  // Tintero sirve Qwen4-35B-A3B (hasta 131K según preset/hardware) o
+  // Inkling-2-Mini; se declara la ventana local conservadora y se corrige
+  // con PA_CONTEXT_WINDOW según la GPU. Precio 0: inferencia en casa.
+  tintero: { '*': { ...LOCAL_DEFAULT, id: 'qwen4' } },
 };
 
 /** Numero de entorno finito; `min` excluye valores absurdos (una ventana de 0). */
@@ -412,6 +417,7 @@ function resolvePreset(config: ModelConfigLike): ModelPreset {
     }
     if (lower.includes(':11434')) return 'ollama';
     if (lower.includes(':1234')) return 'lmstudio';
+    if (lower.includes(':8085')) return 'tintero';
     const byUrl = providerProfileForUrl(baseUrl);
     if (byUrl && byUrl.id in MODEL_CATALOG) return byUrl.id as ModelPreset;
   }
