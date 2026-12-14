@@ -19,6 +19,8 @@ const m = (over: Partial<Measurement> = {}): Measurement => ({
   failed: 0,
   checks: 10,
   checksFailed: 0,
+  passingChecks: Array.from({ length: 10 }, (_, i) => `c${i}`),
+  failingChecks: [],
   durationMs: 1000,
   passingTests: ['t::a'],
   failingTests: [],
@@ -95,7 +97,7 @@ describe('evolve: the loop on a real git repo', () => {
     const before = git(root, 'rev-parse', 'main');
     const report = await cycle(
       (dir) => writeFileSync(join(dir, 'src', 'a.ts'), 'export const a = 2;\n'),
-      m({ checks: 20 }),
+      m({ passed: 120 }),
     );
     expect(report.promoted).toBe(true);
     expect(report.branch).toMatch(/^evolve\//);

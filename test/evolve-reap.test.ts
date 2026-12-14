@@ -112,6 +112,8 @@ describe.runIf(process.platform === 'linux')('el bucle cierra lo que deja el pro
     failed: 1,
     checks: 10,
     checksFailed: 0,
+    passingChecks: Array.from({ length: 10 }, (_, i) => `c${i}`),
+    failingChecks: [],
     durationMs: 1000,
     passingTests: ['t::a'],
     failingTests: ['t::b'],

@@ -12,6 +12,18 @@ import { localTimeZone, wallClock } from '../datecontext.js';
  * mid-week loses nothing and the file can be read while the daemon holds it open.
  */
 
+/** Evidencia de repetición de mediciones del mismo árbol, para auditar la estabilidad. */
+export interface RepeatEvidence {
+  /** Por qué se promovía: ganancia de la suite o mejora de la batería con la suite igual. */
+  basis: 'suite' | 'battery';
+  baselineRuns: number;
+  candidateRuns: number;
+  /** El candidato dio los mismos tests y checks identificados en sus dos mediciones. */
+  stable: boolean;
+  /** Nombres (o marcas de «no identificable») que se movieron o no se pudieron comparar. */
+  unstable: string[];
+}
+
 export type AttemptKind = 'hypothesis' | 'patch' | 'verdict';
 
 export interface Attempt {
@@ -37,6 +49,8 @@ export interface Attempt {
    * máquina ocupada, informe por test que falta) o no había batería. No dice nada de la idea.
    */
   unmeasured?: boolean;
+  /** Repetición de la medición del candidato antes de promover, si se hizo. */
+  repeat?: RepeatEvidence;
 }
 
 /** Descartes sin medir que hacen falta para dar una idea por muerta. */

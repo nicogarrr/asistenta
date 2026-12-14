@@ -1,11 +1,11 @@
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { runWeek } from '../src/evolve/loop.js';
+import { runWeek, summarize } from '../src/evolve/loop.js';
 import type { Measurement } from '../src/evolve/score.js';
-import { sameTestOutcomes } from '../src/evolve/score.js';
+import { probeIdentified, sameTestOutcomes, unstableOutcomes } from '../src/evolve/score.js';
 
 const git = (cwd: string, ...args: string[]) =>
   execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', ...args], {
@@ -13,11 +13,14 @@ const git = (cwd: string, ...args: string[]) =>
     encoding: 'utf8',
   }).trim();
 
+const labels = (n: number) => Array.from({ length: n }, (_, i) => `c${i}`);
 const m = (over: Partial<Measurement> = {}): Measurement => ({
   passed: 100,
   failed: 0,
   checks: 10,
   checksFailed: 0,
+  passingChecks: labels(10),
+  failingChecks: [],
   durationMs: 1000,
   passingTests: ['t::a'],
   failingTests: [],
@@ -42,27 +45,31 @@ afterEach(() => {
   rmSync(state, { recursive: true, force: true });
 });
 
-const battery = {
+const okBattery = {
   cases: [{ id: 'ok', prompt: 'p', machine: { mustMention: ['hola'] } }],
   run: async () => ({ reply: 'hola', toolCalls: [], approvalsAsked: 0 }),
+  repeats: 1,
 };
 
-/**
- * Medición por tandas: la base (cwd === root) siempre devuelve `base`; la copia del
- * intento devuelve cada elemento de `candidateRuns` en orden y repite el último.
- */
-const measureScript = (base: Measurement, candidateRuns: Measurement[], calls?: { n: number }) => {
-  let i = 0;
+/** Base: cada medición de la raíz devuelve el siguiente de `baseRuns` (repite el último); idem la copia. */
+const script = (
+  baseRuns: Measurement[],
+  candRuns: Measurement[],
+  calls: { base: number; cand: number } = { base: 0, cand: 0 },
+) => {
   return async (o: { cwd: string }) => {
-    if (o.cwd === root) return base;
-    if (calls) calls.n += 1;
-    const r = candidateRuns[Math.min(i, candidateRuns.length - 1)];
-    i += 1;
+    if (o.cwd === root) {
+      const r = baseRuns[Math.min(calls.base, baseRuns.length - 1)] as Measurement;
+      calls.base += 1;
+      return r;
+    }
+    const r = candRuns[Math.min(calls.cand, candRuns.length - 1)] as Measurement;
+    calls.cand += 1;
     return r;
   };
 };
 
-const week = (measure: ReturnType<typeof measureScript>) =>
+const week = (measure: ReturnType<typeof script>, battery = okBattery) =>
   runWeek({
     root,
     stateDir: state,
@@ -75,127 +82,180 @@ const week = (measure: ReturnType<typeof measureScript>) =>
     battery,
   });
 
-describe('re-medición de estabilidad antes de promover', () => {
-  it('promueve cuando la segunda medición del mismo árbol es idéntica y sigue sobre el umbral', async () => {
-    const calls = { n: 0 };
-    // La mejora: diez checks nuevos que pasan (score 120 -> 140, +16,7 %).
-    const better = m({ checks: 20 });
-    const report = await week(measureScript(m(), [better], calls));
+const better = () => m({ passed: 120, passingTests: ['t::a', 't::b'] });
+
+describe('base estable: se mide dos veces y falla cerrado si se mueve', () => {
+  it('buen camino: base idéntica dos veces y candidato idéntico dos veces promueve, con evidencia', async () => {
+    const calls = { base: 0, cand: 0 };
+    const report = await week(script([m()], [better()], calls));
     expect(report.promoted).toBe(true);
-    expect(report.attempts[0].reason).toContain('segunda medición');
-    // Dos mediciones del candidato: la original y la re-medición de estabilidad.
-    expect(calls.n).toBe(2);
+    expect(report.baselineUnstable).toBeUndefined();
+    expect(calls).toEqual({ base: 2, cand: 2 });
+    expect(report.attempts[0]?.reason).toContain('segunda medición');
+    const archive = readFileSync(join(state, 'evolve', 'attempts.jsonl'), 'utf8');
+    expect(archive).toContain(
+      '"repeat":{"basis":"suite","baselineRuns":2,"candidateRuns":2,"stable":true',
+    );
+    const receipt = readFileSync(report.receiptFile as string, 'utf8');
+    expect(receipt).toContain('## Repetición de mediciones');
+    expect(receipt).toContain('Estable: sí');
   });
 
-  it('no promueve cuando la segunda medición mueve un test que pasaba (inestable)', async () => {
-    const first = m({ checks: 20 });
-    const second = m({
-      checks: 20,
-      passed: 99,
-      failed: 1,
-      passingTests: ['t::a'],
-      failingTests: ['t::b'],
+  it('candidato mejor contra base inestable: no se prueba ningún candidato y se nombra el test', async () => {
+    // t::flaky falla en la primera medición de la base y pasa en la segunda: el candidato
+    // «mejoraría» solo por esa inestabilidad.
+    const baseA = m({ passingTests: ['t::a'], failingTests: ['t::flaky'], failed: 1 });
+    const baseB = m({ passingTests: ['t::a', 't::flaky'], failingTests: [] });
+    let proposed = 0;
+    const report = await runWeek({
+      root,
+      stateDir: state,
+      maxTries: 1,
+      propose: async () => {
+        proposed += 1;
+      },
+      hypotheses: async () => ['añadir b para cubrir el caso nuevo'],
+      measure: script([baseA, baseB], [better()]),
+      battery: okBattery,
     });
-    // El primer run cuenta t::a sola y el segundo mueve t::b a fallo: mismos totales de
-    // checks pero distintos tests que pasan.
-    const firstWithB = m({ checks: 20, passingTests: ['t::a', 't::b'] });
-    const report = await week(measureScript(m(), [firstWithB, second]));
     expect(report.promoted).toBe(false);
-    expect(report.attempts[0].verdict).not.toBe('promote');
-    expect(report.attempts[0].reason).toContain('inestable');
-    expect(first.checks).toBe(20);
+    expect(report.attempts).toEqual([]);
+    expect(proposed).toBe(0);
+    expect(report.baselineUnstable).toContain('t::flaky');
+    expect(summarize(report)).toContain('Base inestable');
   });
 
-  it('no promueve cuando la segunda medición mueve la cuenta de checks de la sonda', async () => {
-    const first = m({ checks: 20 });
-    const second = m({ checks: 19, checksFailed: 1 });
-    const report = await week(measureScript(m(), [first, second]));
+  it('base con checks sin etiquetas: no se demuestra estabilidad, falla cerrado', async () => {
+    const unlabeled = m({ passingChecks: undefined, failingChecks: undefined });
+    const report = await week(script([unlabeled], [better()]));
     expect(report.promoted).toBe(false);
-    expect(report.attempts[0].reason).toContain('inestable');
-  });
-
-  it('no promueve cuando la segunda medición, con los mismos resultados por test, ya no supera el umbral', async () => {
-    // Base alta (score 140): el primer run llega justo al 5 % (147) y el segundo, con
-    // los mismos tests y checks que pasan pero menos tests contados, se queda en 4,3 %.
-    const base = m({ checks: 20 });
-    const first = m({ checks: 20, passed: 107, passingTests: ['t::a', 't::b'] });
-    const second = m({ checks: 20, passed: 106, passingTests: ['t::a', 't::b'] });
-    const report = await week(measureScript(base, [first, second]));
-    expect(report.promoted).toBe(false);
-    expect(report.attempts[0].reason).toContain('ya no supera la regla');
-  });
-
-  it('sin informe por test en la segunda medición no hay estabilidad demostrable: no promueve', async () => {
-    const first = m({ checks: 20 });
-    const second = m({ checks: 20, passingTests: undefined, failingTests: undefined });
-    const report = await week(measureScript(m(), [first, second]));
-    expect(report.promoted).toBe(false);
-    expect(report.attempts[0].reason).toContain('inestable');
-  });
-
-  it('la re-medición solo corre cuando hay un candidato a promover', async () => {
-    const calls = { n: 0 };
-    // Sin mejora (misma medición que la base): descarte directo, una sola medición.
-    const report = await week(measureScript(m(), [m()], calls));
-    expect(report.promoted).toBe(false);
-    expect(calls.n).toBe(1);
+    expect(report.baselineUnstable?.length).toBeGreaterThan(0);
   });
 });
 
-describe('sameTestOutcomes', () => {
-  it('mismos tests y checks en distinto orden: estable', () => {
-    expect(
-      sameTestOutcomes(
-        m({
-          passingTests: ['a', 'b'],
-          failingTests: ['c'],
-          passingChecks: ['x', 'y'],
-          failingChecks: [],
+describe('re-medición del candidato', () => {
+  it('no promueve cuando la segunda medición mueve un test que pasaba', async () => {
+    const second = m({ passed: 119, failed: 1, passingTests: ['t::a'], failingTests: ['t::b'] });
+    const report = await week(script([m()], [better(), second]));
+    expect(report.promoted).toBe(false);
+    expect(report.attempts[0]?.reason).toContain('inestable');
+  });
+
+  it('no promueve cuando la segunda medición mueve un check identificado', async () => {
+    const second = { ...better(), passingChecks: [...labels(9), 'otro'] };
+    const report = await week(script([m()], [better(), second]));
+    expect(report.promoted).toBe(false);
+    expect(report.attempts[0]?.reason).toContain('inestable');
+  });
+
+  it('con las mismas identidades pero sin superar el umbral en la segunda: no promueve', async () => {
+    const first = m({ passed: 107, passingTests: ['t::a', 't::b'] });
+    const second = m({ passed: 100, passingTests: ['t::a', 't::b'] });
+    const report = await week(script([m()], [first, second]));
+    expect(report.promoted).toBe(false);
+  });
+
+  it('sin informe por test en la segunda medición: no hay estabilidad demostrable', async () => {
+    const second = { ...better(), passingTests: undefined, failingTests: undefined };
+    const report = await week(script([m()], [better(), second]));
+    expect(report.promoted).toBe(false);
+    expect(report.attempts[0]?.reason).toContain('inestable');
+  });
+
+  it('descarte directo sin mejora: una sola medición del candidato', async () => {
+    const calls = { base: 0, cand: 0 };
+    const report = await week(script([m()], [m()], calls));
+    expect(report.promoted).toBe(false);
+    expect(calls.cand).toBe(1);
+  });
+});
+
+describe('promoción por batería con la suite sin cambios (motivo original)', () => {
+  const batteryWeek = (measure: ReturnType<typeof script>) =>
+    runWeek({
+      root,
+      stateDir: state,
+      maxTries: 1,
+      propose: async (dir) => {
+        writeFileSync(join(dir, 'src', 'b.ts'), 'export const b = 2;\n');
+      },
+      hypotheses: async () => ['que el asistente salude bien al abrir la conversación'],
+      measure,
+      battery: {
+        cases: [{ id: 'saluda', prompt: 'p', machine: { mustMention: ['hola'] } }],
+        // El kernel no saluda; la copia del intento sí: mejora de batería, suite igual.
+        run: async (_c, cwd) => ({
+          reply: cwd === root ? 'adios' : 'hola',
+          toolCalls: [],
+          approvalsAsked: 0,
         }),
-        m({
-          passingTests: ['b', 'a'],
-          failingTests: ['c'],
-          passingChecks: ['y', 'x'],
-          failingChecks: [],
-        }),
-      ),
-    ).toBe(true);
+        repeats: 1,
+      },
+    });
+
+  it('sigue promoviendo con la suite igual y estable, sin exigir ganancia de suite', async () => {
+    const report = await batteryWeek(script([m()], [m()]));
+    expect(report.promoted).toBe(true);
+    expect(report.attempts[0]?.reason).toContain('mejora en batería');
+    const archive = readFileSync(join(state, 'evolve', 'attempts.jsonl'), 'utf8');
+    expect(archive).toContain('"basis":"battery"');
   });
 
-  it('un test que cambia de lado: inestable', () => {
+  it('no promueve por batería si la segunda medición de la suite muestra una regresión', async () => {
+    const regressed = m({ passed: 99, failed: 1, passingTests: [], failingTests: ['t::a'] });
+    const report = await batteryWeek(script([m()], [m(), regressed]));
+    expect(report.promoted).toBe(false);
+  });
+});
+
+describe('identidad de la sonda', () => {
+  it('etiquetas únicas y con la misma cardinalidad que las cuentas: identificada', () => {
+    expect(probeIdentified(m())).toBe(true);
+    expect(probeIdentified(m({ checks: 0, passingChecks: undefined }))).toBe(true);
+  });
+
+  it('cuentas sin etiquetas, cardinalidad distinta o duplicados: no identificada', () => {
+    expect(probeIdentified(m({ passingChecks: undefined }))).toBe(false);
+    expect(probeIdentified(m({ passingChecks: labels(9) }))).toBe(false);
+    expect(probeIdentified(m({ passingChecks: [...labels(9), 'c0'] }))).toBe(false);
+    expect(probeIdentified(m({ checksFailed: 1, failingChecks: [] }))).toBe(false);
     expect(
-      sameTestOutcomes(
-        m({ passingTests: ['a'], failingTests: [] }),
-        m({ passingTests: [], failingTests: ['a'] }),
+      probeIdentified(
+        m({ checks: 1, passingChecks: ['x'], checksFailed: 1, failingChecks: ['x'] }),
       ),
     ).toBe(false);
   });
 
-  it('con etiquetas por check, una que aparece o desaparece: inestable', () => {
-    expect(
-      sameTestOutcomes(
-        m({ passingChecks: ['x'], failingChecks: [] }),
-        m({ passingChecks: ['x', 'z'], failingChecks: [] }),
-      ),
-    ).toBe(false);
+  it('las mismas cuentas con checks distintos no son estabilidad; sin etiquetas tampoco', () => {
+    expect(sameTestOutcomes(m(), m())).toBe(true);
+    expect(sameTestOutcomes(m(), m({ passingChecks: [...labels(9), 'otro'] }))).toBe(false);
+    const bare = m({ passingChecks: undefined, failingChecks: undefined });
+    expect(sameTestOutcomes(bare, bare)).toBe(false);
+    expect(unstableOutcomes(bare, bare).length).toBeGreaterThan(0);
+  });
+});
+
+describe('sameTestOutcomes y unstableOutcomes', () => {
+  it('mismo contenido en distinto orden es estable', () => {
+    const a = m({ passingTests: ['a', 'b'], failingTests: ['c'] });
+    const b = m({
+      passingTests: ['b', 'a'],
+      failingTests: ['c'],
+      passingChecks: [...labels(10)].reverse(),
+    });
+    expect(sameTestOutcomes(a, b)).toBe(true);
+    expect(unstableOutcomes(a, b)).toEqual([]);
   });
 
-  it('sin etiquetas por check, la cuenta es lo comparable: si se mueve, inestable', () => {
-    expect(sameTestOutcomes(m({ checks: 10 }), m({ checks: 10 }))).toBe(true);
-    expect(sameTestOutcomes(m({ checks: 10 }), m({ checks: 9, checksFailed: 1 }))).toBe(false);
+  it('un test que cambia de lado se nombra', () => {
+    const a = m({ passingTests: ['a'], failingTests: [] });
+    const b = m({ passingTests: [], failingTests: ['a'] });
+    expect(sameTestOutcomes(a, b)).toBe(false);
+    expect(unstableOutcomes(a, b)).toContain('a');
   });
 
-  it('un check que pasa a fallar entre corridas con etiquetas: inestable', () => {
-    expect(
-      sameTestOutcomes(
-        m({ passingChecks: ['x'], failingChecks: [] }),
-        m({ passingChecks: [], failingChecks: ['x'] }),
-      ),
-    ).toBe(false);
-  });
-
-  it('sin informe por test en cualquiera de los dos lados: no comparable', () => {
+  it('sin informe por test no es comparable', () => {
     expect(sameTestOutcomes(m({ passingTests: undefined }), m())).toBe(false);
-    expect(sameTestOutcomes(m(), m({ failingTests: undefined }))).toBe(false);
+    expect(unstableOutcomes(m(), m({ failingTests: undefined })).length).toBeGreaterThan(0);
   });
 });

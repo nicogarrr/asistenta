@@ -162,6 +162,8 @@ const m = (over: Partial<Measurement> = {}): Measurement => ({
   failed: 0,
   checks: 10,
   checksFailed: 0,
+  passingChecks: Array.from({ length: 10 }, (_, i) => `c${i}`),
+  failingChecks: [],
   durationMs: 1000,
   passingTests: ['t::a'],
   failingTests: [],

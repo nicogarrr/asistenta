@@ -66,6 +66,25 @@ export function comparable(a: Measurement, b: Measurement, ceilingMs = 15 * 60_0
 }
 
 /**
+ * Whether a measurement identifies its probe checks: when it counted any, the labels must be
+ * present, unique and match the counts exactly. Counts alone cannot say WHICH checks passed
+ * (one can swap for another), so they are never stability evidence.
+ */
+export function probeIdentified(m: Measurement): boolean {
+  if (m.checks + m.checksFailed === 0) return true;
+  const pass = m.passingChecks;
+  const fail = m.failingChecks ?? [];
+  if (!pass) return false;
+  return (
+    new Set(pass).size === pass.length &&
+    new Set(fail).size === fail.length &&
+    pass.length === m.checks &&
+    fail.length === m.checksFailed &&
+    !pass.some((c) => fail.includes(c))
+  );
+}
+
+/**
  * Whether two measurements of the SAME tree saw the same tests and probe checks pass
  * and fail. Compared as sets: the runner's order does not matter, the outcomes do.
  *
@@ -89,9 +108,45 @@ export function sameTestOutcomes(a: Measurement, b: Measurement): boolean {
       same(a.passingChecks, b.passingChecks) && same(a.failingChecks ?? [], b.failingChecks ?? [])
     );
   }
-  // The probe does not always print per-check labels; between two runs of the SAME tree
-  // the counts are then the only comparable thing, and a check that flips sides moves them.
-  return a.checks === b.checks && a.checksFailed === b.checksFailed;
+  // Without per-check labels, equal counts do not show the same checks passed (one can swap
+  // for another). That is unidentified evidence, not stability: only a probe that ran no
+  // checks at all has nothing to compare. The real measurement always labels its checks.
+  return a.checks === 0 && b.checks === 0 && a.checksFailed === 0 && b.checksFailed === 0;
+}
+
+/**
+ * Outcomes that differ between two measurements of the SAME tree (the kernel), by name.
+ *
+ * Empty means the two runs agree. Anything listed is unstable on this machine and the
+ * baseline it came from cannot be trusted: it could swing a verdict either way (a flake
+ * that failed in the base inflates the candidate's gain; one that passed by luck reads as
+ * a regression). Unidentifiable differences (no per-test report, or only counts for the
+ * probe) are listed with a generic marker so the caller still fails closed.
+ */
+export function unstableOutcomes(a: Measurement, b: Measurement): string[] {
+  if (!a.passingTests || !b.passingTests || !a.failingTests || !b.failingTests) {
+    return ['(sin informe por test: la estabilidad de la base no es demostrable)'];
+  }
+  const diff = (x: readonly string[], y: readonly string[]) => [
+    ...x.filter((v) => !y.includes(v)),
+    ...y.filter((v) => !x.includes(v)),
+  ];
+  const out = new Set<string>([
+    ...diff(a.passingTests, b.passingTests),
+    ...diff(a.failingTests, b.failingTests),
+  ]);
+  if (!probeIdentified(a) || !probeIdentified(b)) {
+    // Counts alone cannot identify which checks moved, so they are never stability evidence.
+    out.add('(checks de la sonda sin identidad o con cuenta distinta de sus etiquetas)');
+  } else {
+    for (const c of diff(a.passingChecks ?? [], b.passingChecks ?? [])) out.add(c);
+    for (const c of diff(a.failingChecks ?? [], b.failingChecks ?? [])) out.add(c);
+  }
+  // Same sets but different totals (duplicated keys, miscounts) are still disagreement.
+  if (out.size === 0 && (a.passed !== b.passed || a.failed !== b.failed)) {
+    out.add('(totales de tests distintos con los mismos nombres)');
+  }
+  return [...out];
 }
 
 export type Verdict =

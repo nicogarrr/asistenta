@@ -1,6 +1,6 @@
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { Archive, isoWeek } from './archive.js';
+import { Archive, isoWeek, type RepeatEvidence } from './archive.js';
 import {
   type BatteryGate,
   type BatteryRun,
@@ -18,6 +18,7 @@ import {
   judge,
   sameTestOutcomes,
   touchesForbidden,
+  unstableOutcomes,
 } from './score.js';
 import { toolchainFingerprint } from './toolchain.js';
 import {
@@ -89,6 +90,11 @@ export interface WeekReport {
   week: string;
   kernel: string;
   baseline: Awaited<ReturnType<typeof realMeasure>>;
+  /**
+   * Tests o checks que difieren entre dos mediciones del mismo kernel. Si hay alguno la
+   * base no es fiable y la semana NO prueba candidatos (falla cerrado, sin excluirlos).
+   */
+  baselineUnstable?: string[];
   /** Nota de la batería en el kernel, si se midió. */
   batteryBaseline?: BatteryRun['score'];
   attempts: Array<{
@@ -137,6 +143,27 @@ export async function runWeek(opts: EvolveOptions): Promise<WeekReport> {
     throw new Error(`la medición base no es válida: ${baseline.error ?? 'sin resultados'}`);
   }
   say(`Base: ${baseline.passed} tests, ${baseline.checks} checks.`);
+  // Una sola medición de la base no distingue un test inestable de uno sano: se mide el
+  // MISMO kernel una segunda vez (una vez por semana, no por intento). Si algo se mueve,
+  // la base no sirve de referencia para juzgar candidatos: ni se excluye lo inestable ni se
+  // promueve nada; queda en el informe para arreglar la inestabilidad antes de evolucionar.
+  const baseline2 = await measure({ cwd: root });
+  const unstable = comparable(baseline, baseline2)
+    ? unstableOutcomes(baseline, baseline2)
+    : ['(la segunda medición de la base no es válida)'];
+  if (unstable.length) {
+    say(
+      `Base inestable (${unstable.length}): ${unstable.slice(0, 5).join('; ')}. No se prueba ningún candidato.`,
+    );
+    return {
+      week,
+      kernel,
+      baseline,
+      attempts: [],
+      promoted: false,
+      baselineUnstable: unstable,
+    };
+  }
   let batteryBase: BatteryRun | undefined;
   if (opts.battery) {
     batteryBase = await measureBattery(opts.battery, root);
@@ -338,6 +365,7 @@ export async function runWeek(opts: EvolveOptions): Promise<WeekReport> {
           verdictReason: verdict.reason,
           delta: verdict.delta,
           minGainPct,
+          repeat: undefined as RepeatEvidence | undefined,
         };
         const checklist = verificationChecklist(receiptInput);
         if (verdict.kind === 'promote' && !checklistPasses(checklist)) {
@@ -355,6 +383,10 @@ export async function runWeek(opts: EvolveOptions): Promise<WeekReport> {
         // En un kernel ya verde (failed === 0 && checksFailed === 0) y sin regresiones,
         // permitimos evaluar la batería aunque la suite no sume tests nuevos: si la batería
         // mejora (>= 1 caso nuevo pasando y 0 regresiones), el candidato se promueve.
+        // Un promote de la suite se re-mide contra el umbral; uno del kernel verde sale de la
+        // batería con la suite sin cambios y se re-mide por regresión y estabilidad, no por ganancia.
+        const promotedBySuite = verdict.kind === 'promote';
+        let repeat: RepeatEvidence | undefined;
         let batteryAfter: BatteryRun | undefined;
         const greenBatteryEligible =
           verdict.kind !== 'promote' &&
@@ -409,6 +441,14 @@ export async function runWeek(opts: EvolveOptions): Promise<WeekReport> {
         // repite aquí porque ya pasa cada caso por mayoría de repeticiones.
         if (verdict.kind === 'promote') {
           const second = await measure({ cwd: sandbox.dir });
+          const moved = unstableOutcomes(candidate, second);
+          repeat = {
+            basis: promotedBySuite ? 'suite' : 'battery',
+            baselineRuns: 2,
+            candidateRuns: 2,
+            stable: moved.length === 0 && sameTestOutcomes(candidate, second),
+            unstable: moved,
+          };
           if (!sameTestOutcomes(candidate, second)) {
             verdict = {
               kind: 'retry',
@@ -417,7 +457,7 @@ export async function runWeek(opts: EvolveOptions): Promise<WeekReport> {
                 'la segunda medición del mismo árbol movió tests o checks (resultado inestable): ' +
                 'la mejora podía ser ruido, así que no se promueve esta medición.',
             };
-          } else {
+          } else if (promotedBySuite) {
             const verdictSecond = judge(baseline, second, { minGainPct });
             if (verdictSecond.kind !== 'promote') {
               verdict = {
@@ -431,6 +471,20 @@ export async function runWeek(opts: EvolveOptions): Promise<WeekReport> {
                 reason: `${verdict.reason}; segunda medición del mismo árbol idéntica y también por encima del umbral`,
               };
             }
+          } else {
+            // Promoción por batería con la suite igual: no hay ganancia de suite que repetir;
+            // la segunda medición debe seguir mostrando «sin regresiones».
+            const regSecond = checkRegressions(baseline, second);
+            verdict = regSecond.ok
+              ? {
+                  ...verdict,
+                  reason: `${verdict.reason}; segunda medición del mismo árbol idéntica y sin regresiones`,
+                }
+              : {
+                  kind: 'retry',
+                  delta: verdict.delta,
+                  reason: `la segunda medición del mismo árbol muestra una regresión (${regSecond.reason}): no se promueve.`,
+                };
           }
         }
         reapNow(sandbox.dir, 'tras medir');
@@ -473,6 +527,7 @@ export async function runWeek(opts: EvolveOptions): Promise<WeekReport> {
           };
         }
         receiptInput.verdictReason = verdict.reason;
+        receiptInput.repeat = repeat;
         archive.add({
           week,
           kind: 'verdict',
@@ -480,6 +535,7 @@ export async function runWeek(opts: EvolveOptions): Promise<WeekReport> {
           verdict: verdict.kind,
           reason: verdict.reason,
           ...(unmeasured ? { unmeasured: true } : {}),
+          ...(repeat ? { repeat } : {}),
           kernel,
           candidate: sandbox.branch,
           measured: {
@@ -548,6 +604,9 @@ export function summarize(report: WeekReport): string {
     ? ` Batería ${report.batteryBaseline.passed}/${report.batteryBaseline.total}.`
     : '';
   const head = `Evolución ${report.week}: base ${report.baseline.passed} tests / ${report.baseline.checks} checks.${bat}`;
+  if (report.baselineUnstable?.length) {
+    return `${head} Base inestable: ${report.baselineUnstable.slice(0, 5).join('; ')}. No se probó ningún candidato; arregla esos tests o checks primero.`;
+  }
   if (!report.attempts.length) return `${head} No había hipótesis nuevas que probar.`;
   const lines = report.attempts.map(
     (a) =>

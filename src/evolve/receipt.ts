@@ -8,6 +8,7 @@
  * no contra un «está listo». Un candidato sin todas las casillas en verde no se
  * promueve: «listo» sin prueba verificable no cuenta.
  */
+import type { RepeatEvidence } from './archive.js';
 import { comparable, type Measurement } from './score.js';
 
 export interface ChecklistItem {
@@ -29,6 +30,8 @@ export interface ReceiptInput {
   verdictReason: string;
   delta: number;
   minGainPct: number;
+  /** Repetición de mediciones (opcional: los receipts antiguos no la llevan). */
+  repeat?: RepeatEvidence;
 }
 
 /** Spec mínima: una hipótesis con contenido, no una palabra suelta. */
@@ -129,6 +132,16 @@ export function renderReceipt(i: ReceiptInput, items: readonly ChecklistItem[]):
     '',
     ...items.map((it) => `- [${it.ok ? 'x' : ' '}] ${it.label}: ${it.detail}`),
     '',
+    ...(i.repeat
+      ? [
+          '## Repetición de mediciones',
+          '',
+          `- Base medida ${i.repeat.baselineRuns} vez/veces; candidato ${i.repeat.candidateRuns}.`,
+          `- Base de la promoción: ${i.repeat.basis === 'battery' ? 'batería (suite sin cambios)' : 'ganancia de la suite'}.`,
+          `- Estable: ${i.repeat.stable ? 'sí' : 'NO'}${i.repeat.unstable.length ? ` (${i.repeat.unstable.slice(0, 5).join('; ')})` : ''}.`,
+          '',
+        ]
+      : []),
     '## Ficheros tocados',
     '',
     ...(i.touched.length ? i.touched.map((f) => `- ${f}`) : ['- (ninguno)']),
