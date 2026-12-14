@@ -259,7 +259,8 @@ describe('evidencia inconsistente nunca promueve (una sola puerta)', () => {
       ),
     ).toBe(false);
     expect(testsIdentified(raw({ failingTests: ['x', 'y'], failed: 1 }))).toBe(false);
-    expect(testsIdentified(raw({ failingTests: ['x'], failed: 3 }))).toBe(true);
+    expect(testsIdentified(raw({ failingTests: ['x'], failed: 3 }))).toBe(false);
+    expect(testsIdentified(raw({ failingTests: ['x', 'y'], failed: 2 }))).toBe(true);
   });
 
   it('el archivo guarda cuentas, nota e identidad de cada medición repetida', async () => {
@@ -269,6 +270,28 @@ describe('evidencia inconsistente nunca promueve (una sola puerta)', () => {
     expect(archive).toContain('"subject":"candidate","run":2');
     expect(archive).toMatch(/"identity":"[0-9a-f]{16}"/);
     expect(archive).toContain('"score":');
+  });
+});
+
+describe('fallos repetidos sin nombre (medidor genérico inyectado)', () => {
+  const unnamed = () => raw({ failed: 2, failingTests: [] });
+
+  it('dos mediciones idénticas con fallos sin nombre no son estabilidad', () => {
+    expect(assessRepeat(unnamed(), unnamed()).stable).toBe(false);
+    expect(testsIdentified(unnamed())).toBe(false);
+  });
+
+  it('base con fallos sin nombre repetidos: falla cerrado, ningún candidato', async () => {
+    const report = await week(script([unnamed()], [better()]));
+    expect(report.promoted).toBe(false);
+    expect(report.attempts).toEqual([]);
+    expect(report.baselineUnstable?.length).toBeGreaterThan(0);
+  });
+
+  it('candidato con fallos sin nombre repetidos en las dos mediciones: no promueve', async () => {
+    const cand = raw({ ...better(), failed: 1, failingTests: [] });
+    const report = await week(script([m()], [cand]));
+    expect(report.promoted).toBe(false);
   });
 });
 

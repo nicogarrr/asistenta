@@ -86,9 +86,8 @@ export function probeIdentified(m: Measurement): boolean {
 
 /**
  * Whether a measurement identifies its tests: names present, unique, disjoint between
- * passed and failed, and as many passing names as passed tests. Failed may exceed the
- * failing names (a file that fails to load counts as failed without a test name), but
- * never the other way round. Anything else is unidentified evidence.
+ * passed and failed, and exactly as many names as reported passed and failed tests.
+ * Failures that carry no name (repeated or unnamed) are unidentified evidence.
  */
 export function testsIdentified(m: Measurement): boolean {
   const pass = m.passingTests;
@@ -99,7 +98,7 @@ export function testsIdentified(m: Measurement): boolean {
     new Set(fail).size === fail.length &&
     !pass.some((t) => fail.includes(t)) &&
     pass.length === m.passed &&
-    fail.length <= m.failed
+    fail.length === m.failed
   );
 }
 
