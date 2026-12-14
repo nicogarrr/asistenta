@@ -7,6 +7,7 @@ import { createHy4ZeroFetch, HY4, HY4_BASE } from './hy4-zero.js';
 import { type KeyPool, parseExtraKeys, sharedKeyPool } from './key-pool.js';
 import { resolveModelCaps } from './models.js';
 import {
+  assertTinteroEnabled,
   findProviderProfile,
   isLoopbackEndpoint,
   type ProviderApiKind,
@@ -274,6 +275,15 @@ export async function createProviderHandle(config: Config): Promise<ProviderHand
       ...fastModelIds(config),
     ]),
   ];
+
+  // Tintero tras flag también por enrutado: preset, modelo principal o
+  // cualquier secundario `tintero:modelo` sin PA_TINTERO=1 falla cerrado.
+  if (
+    primaryProfile?.id === 'tintero' ||
+    allSecondarySpecs.some((s) => parseModelSpec(s).profile?.id === 'tintero')
+  ) {
+    assertTinteroEnabled(process.env);
+  }
 
   const sameProviderSecondary: string[] = [];
   const crossByProvider = new Map<
@@ -592,6 +602,7 @@ export async function checkProviderKey(config: Config): Promise<void> {
     providerProfileForUrl(config.baseUrl) ??
     findProviderProfile(config.providerPreset) ??
     findProviderProfile(config.provider);
+  if (profile?.id === 'tintero') assertTinteroEnabled(process.env);
   const url = parsed.profile ? parsed.profile.baseUrl : config.baseUrl;
   await resolveApiKey(url, profile);
 }
