@@ -6,24 +6,26 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { Archive } from '../src/evolve/archive.js';
 import { runWeek } from '../src/evolve/loop.js';
 import type { Measurement } from '../src/evolve/score.js';
+import { named } from './evolve-fixture-names.js';
 
 // Una idea descartada queda como «callejón sin salida» y no se vuelve a probar nunca. Pero
 // un descarte que no midió la idea (sin batería configurada, suite que se pasa de tiempo
 // con la máquina ocupada) la mataba igual: con el bucle sin batería, CADA idea buena se
 // perdía para siempre.
 
-const m = (over: Partial<Measurement> = {}): Measurement => ({
-  passed: 100,
-  failed: 0,
-  checks: 5,
-  checksFailed: 0,
-  passingChecks: Array.from({ length: 5 }, (_, i) => `c${i}`),
-  failingChecks: [],
-  durationMs: 60_000,
-  passingTests: ['t::a'],
-  failingTests: [],
-  ...over,
-});
+const m = (over: Partial<Measurement> = {}): Measurement =>
+  named({
+    passed: 100,
+    failed: 0,
+    checks: 5,
+    checksFailed: 0,
+    passingChecks: Array.from({ length: 5 }, (_, i) => `c${i}`),
+    failingChecks: [],
+    durationMs: 60_000,
+    passingTests: ['t::a'],
+    failingTests: [],
+    ...over,
+  });
 
 const IDEA = 'acortar el prompt del sistema sin perder ninguna instrucción';
 

@@ -5,23 +5,25 @@ import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { runWeek } from '../src/evolve/loop.js';
 import type { Measurement } from '../src/evolve/score.js';
+import { named } from './evolve-fixture-names.js';
 
 // El guard revisa el commit del intento, pero se mide el disco de su copia. Un proceso que el
 // proponente deja vivo, o el código del intento mientras corren sus tests, podía cambiar un
 // test, node_modules o el git de la copia después del guard: se medía otro árbol que el parche.
 
-const m = (over: Partial<Measurement> = {}): Measurement => ({
-  passed: 100,
-  failed: 1,
-  checks: 10,
-  checksFailed: 0,
-  passingChecks: Array.from({ length: 10 }, (_, i) => `c${i}`),
-  failingChecks: [],
-  durationMs: 1000,
-  passingTests: ['t::a'],
-  failingTests: ['t::b'],
-  ...over,
-});
+const m = (over: Partial<Measurement> = {}): Measurement =>
+  named({
+    passed: 100,
+    failed: 1,
+    checks: 10,
+    checksFailed: 0,
+    passingChecks: Array.from({ length: 10 }, (_, i) => `c${i}`),
+    failingChecks: [],
+    durationMs: 1000,
+    passingTests: ['t::a'],
+    failingTests: ['t::b'],
+    ...over,
+  });
 const better = () =>
   m({ passed: 200, failed: 0, passingTests: ['t::a', 't::b'], failingTests: [] });
 

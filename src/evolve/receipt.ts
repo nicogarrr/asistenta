@@ -64,6 +64,7 @@ export function verificationChecklist(i: ReceiptInput): ChecklistItem[] {
     },
     testsItem(b, c),
     checksItem(b, c),
+    ...(i.repeat ? [repeatItem(i.repeat)] : []),
   ];
 }
 
@@ -112,6 +113,17 @@ function checksItem(b: Measurement, c: Measurement): ChecklistItem {
   };
 }
 
+/** Misma decisión que el bucle: la estabilidad sale de assessRepeat, no se recalcula aquí. */
+function repeatItem(r: RepeatEvidence): ChecklistItem {
+  return {
+    ok: r.stable && r.baselineRuns >= 2 && r.candidateRuns >= 2 && r.unstable.length === 0,
+    label: 'Mediciones repetidas estables (base y candidato, mismas identidades y cuentas)',
+    detail: r.unstable.length
+      ? `inestable: ${r.unstable.slice(0, 3).join('; ')}`
+      : `base ${r.baselineRuns} y candidato ${r.candidateRuns} mediciones idénticas`,
+  };
+}
+
 export function checklistPasses(items: readonly ChecklistItem[]): boolean {
   return items.every((it) => it.ok);
 }
@@ -138,6 +150,10 @@ export function renderReceipt(i: ReceiptInput, items: readonly ChecklistItem[]):
           '',
           `- Base medida ${i.repeat.baselineRuns} vez/veces; candidato ${i.repeat.candidateRuns}.`,
           `- Base de la promoción: ${i.repeat.basis === 'battery' ? 'batería (suite sin cambios)' : 'ganancia de la suite'}.`,
+          ...i.repeat.runs.map(
+            (r) =>
+              `- ${r.subject} #${r.run}: ${r.passed} ok / ${r.failed} fallan, checks ${r.checks}/${r.checksFailed}, nota ${r.score}, identidad ${r.identity}`,
+          ),
           `- Estable: ${i.repeat.stable ? 'sí' : 'NO'}${i.repeat.unstable.length ? ` (${i.repeat.unstable.slice(0, 5).join('; ')})` : ''}.`,
           '',
         ]

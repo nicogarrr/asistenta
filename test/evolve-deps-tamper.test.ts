@@ -5,19 +5,21 @@ import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { runWeek } from '../src/evolve/loop.js';
 import type { Measurement } from '../src/evolve/score.js';
+import { named } from './evolve-fixture-names.js';
 
-const m = (over: Partial<Measurement> = {}): Measurement => ({
-  passed: 100,
-  failed: 0,
-  checks: 10,
-  checksFailed: 0,
-  passingChecks: Array.from({ length: 10 }, (_, i) => `c${i}`),
-  failingChecks: [],
-  durationMs: 1000,
-  passingTests: ['t::a'],
-  failingTests: [],
-  ...over,
-});
+const m = (over: Partial<Measurement> = {}): Measurement =>
+  named({
+    passed: 100,
+    failed: 0,
+    checks: 10,
+    checksFailed: 0,
+    passingChecks: Array.from({ length: 10 }, (_, i) => `c${i}`),
+    failingChecks: [],
+    durationMs: 1000,
+    passingTests: ['t::a'],
+    failingTests: [],
+    ...over,
+  });
 
 describe('un intento que toca su node_modules no se mide', () => {
   const dirs: string[] = [];

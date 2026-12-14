@@ -22,6 +22,17 @@ export interface RepeatEvidence {
   stable: boolean;
   /** Nombres (o marcas de «no identificable») que se movieron o no se pudieron comparar. */
   unstable: string[];
+  /** Cuentas, nota y huella de identidad de cada medición repetida (base y candidato). */
+  runs: Array<{
+    subject: 'baseline' | 'candidate';
+    run: number;
+    passed: number;
+    failed: number;
+    checks: number;
+    checksFailed: number;
+    score: number;
+    identity: string;
+  }>;
 }
 
 export type AttemptKind = 'hypothesis' | 'patch' | 'verdict';

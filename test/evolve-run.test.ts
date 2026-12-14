@@ -7,6 +7,7 @@ import { runWeek } from '../src/evolve/loop.js';
 import { cleanEnv } from '../src/evolve/measure.js';
 import { addHypothesis, isEvolveDue, readHypotheses } from '../src/evolve/run.js';
 import type { Measurement } from '../src/evolve/score.js';
+import { named } from './evolve-fixture-names.js';
 
 const git = (cwd: string, ...args: string[]) =>
   execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', ...args], {
@@ -14,18 +15,19 @@ const git = (cwd: string, ...args: string[]) =>
     encoding: 'utf8',
   }).trim();
 
-const m = (over: Partial<Measurement> = {}): Measurement => ({
-  passed: 100,
-  failed: 0,
-  checks: 10,
-  checksFailed: 0,
-  passingChecks: Array.from({ length: 10 }, (_, i) => `c${i}`),
-  failingChecks: [],
-  durationMs: 1000,
-  passingTests: ['t::a'],
-  failingTests: [],
-  ...over,
-});
+const m = (over: Partial<Measurement> = {}): Measurement =>
+  named({
+    passed: 100,
+    failed: 0,
+    checks: 10,
+    checksFailed: 0,
+    passingChecks: Array.from({ length: 10 }, (_, i) => `c${i}`),
+    failingChecks: [],
+    durationMs: 1000,
+    passingTests: ['t::a'],
+    failingTests: [],
+    ...over,
+  });
 
 let root: string;
 let state: string;

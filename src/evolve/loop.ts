@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { Archive, isoWeek, type RepeatEvidence } from './archive.js';
@@ -12,14 +13,47 @@ import { measure as realMeasure } from './measure.js';
 import { reapAttempt } from './reap.js';
 import { checklistPasses, renderReceipt, verificationChecklist } from './receipt.js';
 import {
+  assessRepeat,
   checkRegressions,
   comparable,
   isGreenKernel,
   judge,
-  sameTestOutcomes,
+  scoreOf,
   touchesForbidden,
-  unstableOutcomes,
 } from './score.js';
+
+/** Huella de identidad de una medición: nombres de tests y checks, sin orden. */
+function identityHash(m: {
+  passingTests?: string[];
+  failingTests?: string[];
+  passingChecks?: string[];
+  failingChecks?: string[];
+}): string {
+  const sorted = (x?: string[]) => [...(x ?? [])].sort();
+  return createHash('sha256')
+    .update(
+      JSON.stringify([
+        sorted(m.passingTests),
+        sorted(m.failingTests),
+        sorted(m.passingChecks),
+        sorted(m.failingChecks),
+      ]),
+    )
+    .digest('hex')
+    .slice(0, 16);
+}
+
+const runRow = (subject: 'baseline' | 'candidate', run: number, m: Measurement) => ({
+  subject,
+  run,
+  passed: m.passed,
+  failed: m.failed,
+  checks: m.checks,
+  checksFailed: m.checksFailed,
+  score: scoreOf(m),
+  identity: identityHash(m),
+});
+
 import { toolchainFingerprint } from './toolchain.js';
 import {
   changedFiles,
@@ -148,9 +182,10 @@ export async function runWeek(opts: EvolveOptions): Promise<WeekReport> {
   // la base no sirve de referencia para juzgar candidatos: ni se excluye lo inestable ni se
   // promueve nada; queda en el informe para arreglar la inestabilidad antes de evolucionar.
   const baseline2 = await measure({ cwd: root });
-  const unstable = comparable(baseline, baseline2)
-    ? unstableOutcomes(baseline, baseline2)
-    : ['(la segunda medición de la base no es válida)'];
+  const baseAssess = comparable(baseline, baseline2)
+    ? assessRepeat(baseline, baseline2)
+    : { stable: false, unstable: ['(la segunda medición de la base no es válida)'] };
+  const unstable = baseAssess.unstable;
   if (unstable.length) {
     say(
       `Base inestable (${unstable.length}): ${unstable.slice(0, 5).join('; ')}. No se prueba ningún candidato.`,
@@ -367,7 +402,7 @@ export async function runWeek(opts: EvolveOptions): Promise<WeekReport> {
           minGainPct,
           repeat: undefined as RepeatEvidence | undefined,
         };
-        const checklist = verificationChecklist(receiptInput);
+        let checklist = verificationChecklist(receiptInput);
         if (verdict.kind === 'promote' && !checklistPasses(checklist)) {
           const missing = checklist
             .filter((it) => !it.ok)
@@ -441,15 +476,23 @@ export async function runWeek(opts: EvolveOptions): Promise<WeekReport> {
         // repite aquí porque ya pasa cada caso por mayoría de repeticiones.
         if (verdict.kind === 'promote') {
           const second = await measure({ cwd: sandbox.dir });
-          const moved = unstableOutcomes(candidate, second);
+          const assess = assessRepeat(candidate, second);
           repeat = {
             basis: promotedBySuite ? 'suite' : 'battery',
             baselineRuns: 2,
             candidateRuns: 2,
-            stable: moved.length === 0 && sameTestOutcomes(candidate, second),
-            unstable: moved,
+            stable: assess.stable,
+            unstable: assess.unstable,
+            runs: [
+              runRow('baseline', 1, baseline),
+              runRow('baseline', 2, baseline2),
+              runRow('candidate', 1, candidate),
+              runRow('candidate', 2, second),
+            ],
           };
-          if (!sameTestOutcomes(candidate, second)) {
+          receiptInput.repeat = repeat;
+          checklist = verificationChecklist(receiptInput);
+          if (!repeat.stable || !checklistPasses(checklist)) {
             verdict = {
               kind: 'retry',
               delta: verdict.delta,
@@ -527,7 +570,6 @@ export async function runWeek(opts: EvolveOptions): Promise<WeekReport> {
           };
         }
         receiptInput.verdictReason = verdict.reason;
-        receiptInput.repeat = repeat;
         archive.add({
           week,
           kind: 'verdict',

@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { runWeek } from '../src/evolve/loop.js';
 import { pickAttempt, reapAttempt, SANDBOX_ENV } from '../src/evolve/reap.js';
 import type { Measurement } from '../src/evolve/score.js';
+import { named } from './evolve-fixture-names.js';
 
 // execFile solo mata al hijo directo: lo que el proponente deja en marcha (en segundo plano,
 // con setsid) seguía vivo mientras se medía el intento y podía cambiar la copia o el informe.
@@ -107,18 +108,19 @@ describe.runIf(process.platform === 'linux')('el bucle cierra lo que deja el pro
       cwd,
       encoding: 'utf8',
     }).trim();
-  const m = (over: Partial<Measurement> = {}): Measurement => ({
-    passed: 100,
-    failed: 1,
-    checks: 10,
-    checksFailed: 0,
-    passingChecks: Array.from({ length: 10 }, (_, i) => `c${i}`),
-    failingChecks: [],
-    durationMs: 1000,
-    passingTests: ['t::a'],
-    failingTests: ['t::b'],
-    ...over,
-  });
+  const m = (over: Partial<Measurement> = {}): Measurement =>
+    named({
+      passed: 100,
+      failed: 1,
+      checks: 10,
+      checksFailed: 0,
+      passingChecks: Array.from({ length: 10 }, (_, i) => `c${i}`),
+      failingChecks: [],
+      durationMs: 1000,
+      passingTests: ['t::a'],
+      failingTests: ['t::b'],
+      ...over,
+    });
 
   it('antes de medir el intento ya no queda vivo', async () => {
     const root = mkdtempSync(join(tmpdir(), 'evo-reap-r-'));

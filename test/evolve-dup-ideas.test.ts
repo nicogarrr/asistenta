@@ -5,22 +5,24 @@ import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { runWeek } from '../src/evolve/loop.js';
 import type { Measurement } from '../src/evolve/score.js';
+import { named } from './evolve-fixture-names.js';
 
 // La misma idea apuntada dos veces con /evolucion idea se probaba dos veces la misma semana:
 // otra medición entera (y otra batería con el modelo) para una idea ya descartada.
 
-const m = (over: Partial<Measurement> = {}): Measurement => ({
-  passed: 100,
-  failed: 0,
-  checks: 5,
-  checksFailed: 0,
-  passingChecks: Array.from({ length: 5 }, (_, i) => `c${i}`),
-  failingChecks: [],
-  durationMs: 60_000,
-  passingTests: ['t::a'],
-  failingTests: [],
-  ...over,
-});
+const m = (over: Partial<Measurement> = {}): Measurement =>
+  named({
+    passed: 100,
+    failed: 0,
+    checks: 5,
+    checksFailed: 0,
+    passingChecks: Array.from({ length: 5 }, (_, i) => `c${i}`),
+    failingChecks: [],
+    durationMs: 60_000,
+    passingTests: ['t::a'],
+    failingTests: [],
+    ...over,
+  });
 
 const dirs: string[] = [];
 afterEach(() => {

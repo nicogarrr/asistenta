@@ -5,7 +5,14 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { runWeek, summarize } from '../src/evolve/loop.js';
 import type { Measurement } from '../src/evolve/score.js';
-import { probeIdentified, sameTestOutcomes, unstableOutcomes } from '../src/evolve/score.js';
+import {
+  assessRepeat,
+  probeIdentified,
+  sameTestOutcomes,
+  testsIdentified,
+  unstableOutcomes,
+} from '../src/evolve/score.js';
+import { named } from './evolve-fixture-names.js';
 
 const git = (cwd: string, ...args: string[]) =>
   execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', ...args], {
@@ -14,18 +21,19 @@ const git = (cwd: string, ...args: string[]) =>
   }).trim();
 
 const labels = (n: number) => Array.from({ length: n }, (_, i) => `c${i}`);
-const m = (over: Partial<Measurement> = {}): Measurement => ({
-  passed: 100,
-  failed: 0,
-  checks: 10,
-  checksFailed: 0,
-  passingChecks: labels(10),
-  failingChecks: [],
-  durationMs: 1000,
-  passingTests: ['t::a'],
-  failingTests: [],
-  ...over,
-});
+const m = (over: Partial<Measurement> = {}): Measurement =>
+  named({
+    passed: 100,
+    failed: 0,
+    checks: 10,
+    checksFailed: 0,
+    passingChecks: labels(10),
+    failingChecks: [],
+    durationMs: 1000,
+    passingTests: ['t::a'],
+    failingTests: [],
+    ...over,
+  });
 
 let root: string;
 let state: string;
@@ -81,6 +89,8 @@ const week = (measure: ReturnType<typeof script>, battery = okBattery) =>
     measure,
     battery,
   });
+
+const raw = (over: Partial<Measurement>): Measurement => ({ ...m(), ...over });
 
 const better = () => m({ passed: 120, passingTests: ['t::a', 't::b'] });
 
@@ -208,6 +218,60 @@ describe('promoción por batería con la suite sin cambios (motivo original)', (
   });
 });
 
+describe('evidencia inconsistente nunca promueve (una sola puerta)', () => {
+  it('segunda medición con cuenta de tests distinta de sus nombres: no promueve y repeat.stable es false', async () => {
+    const inconsistent = raw({ ...better(), passed: 130 });
+    const report = await week(script([m()], [better(), inconsistent]));
+    expect(report.promoted).toBe(false);
+    const archive = readFileSync(join(state, 'evolve', 'attempts.jsonl'), 'utf8');
+    expect(archive).toContain('"stable":false');
+    expect(archive).not.toContain('"stable":true');
+  });
+
+  it('primera medición con nombres repetidos: no promueve', async () => {
+    const dup = raw({ ...better(), passingTests: Array(120).fill('t::a') });
+    const report = await week(script([m()], [dup]));
+    expect(report.promoted).toBe(false);
+  });
+
+  it('mismos nombres pero totales distintos entre las dos mediciones: no promueve', async () => {
+    const second = raw({ ...better(), failed: 1 });
+    const report = await week(script([m()], [better(), second]));
+    expect(report.promoted).toBe(false);
+  });
+
+  it('la decisión, el archivo y el receipt salen de la misma evaluación (stable<=>sin marcas)', () => {
+    const a = m();
+    for (const b of [m(), m({ passed: 99 }), raw({ passingChecks: undefined })]) {
+      const r = assessRepeat(a, b);
+      expect(r.stable).toBe(r.unstable.length === 0);
+      expect(sameTestOutcomes(a, b)).toBe(r.stable);
+      expect(unstableOutcomes(a, b)).toEqual(r.unstable);
+    }
+  });
+
+  it('testsIdentified exige nombres únicos, disjuntos y cuenta de passed', () => {
+    expect(testsIdentified(m())).toBe(true);
+    expect(testsIdentified(raw({ passed: 101 }))).toBe(false);
+    expect(
+      testsIdentified(
+        raw({ passingTests: ['t::a'], passed: 1, failingTests: ['t::a'], failed: 1 }),
+      ),
+    ).toBe(false);
+    expect(testsIdentified(raw({ failingTests: ['x', 'y'], failed: 1 }))).toBe(false);
+    expect(testsIdentified(raw({ failingTests: ['x'], failed: 3 }))).toBe(true);
+  });
+
+  it('el archivo guarda cuentas, nota e identidad de cada medición repetida', async () => {
+    await week(script([m()], [better()]));
+    const archive = readFileSync(join(state, 'evolve', 'attempts.jsonl'), 'utf8');
+    expect(archive).toContain('"subject":"baseline","run":2');
+    expect(archive).toContain('"subject":"candidate","run":2');
+    expect(archive).toMatch(/"identity":"[0-9a-f]{16}"/);
+    expect(archive).toContain('"score":');
+  });
+});
+
 describe('identidad de la sonda', () => {
   it('etiquetas únicas y con la misma cardinalidad que las cuentas: identificada', () => {
     expect(probeIdentified(m())).toBe(true);
@@ -237,8 +301,10 @@ describe('identidad de la sonda', () => {
 
 describe('sameTestOutcomes y unstableOutcomes', () => {
   it('mismo contenido en distinto orden es estable', () => {
-    const a = m({ passingTests: ['a', 'b'], failingTests: ['c'] });
+    const a = m({ passed: 2, passingTests: ['a', 'b'], failed: 1, failingTests: ['c'] });
     const b = m({
+      passed: 2,
+      failed: 1,
       passingTests: ['b', 'a'],
       failingTests: ['c'],
       passingChecks: [...labels(10)].reverse(),
@@ -255,7 +321,7 @@ describe('sameTestOutcomes y unstableOutcomes', () => {
   });
 
   it('sin informe por test no es comparable', () => {
-    expect(sameTestOutcomes(m({ passingTests: undefined }), m())).toBe(false);
-    expect(unstableOutcomes(m(), m({ failingTests: undefined })).length).toBeGreaterThan(0);
+    expect(sameTestOutcomes(raw({ passingTests: undefined }), m())).toBe(false);
+    expect(unstableOutcomes(m(), raw({ failingTests: undefined })).length).toBeGreaterThan(0);
   });
 });

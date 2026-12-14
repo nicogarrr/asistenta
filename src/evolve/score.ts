@@ -85,68 +85,75 @@ export function probeIdentified(m: Measurement): boolean {
 }
 
 /**
- * Whether two measurements of the SAME tree saw the same tests and probe checks pass
- * and fail. Compared as sets: the runner's order does not matter, the outcomes do.
- *
- * The suite is measured once per side, and a single run can pass by noise (a test that
- * is flaky on this machine fails in the baseline and passes in the candidate, and the
- * "improvement" is the flake, not the change). Before promoting, the loop measures the
- * same sandbox a second time and asks this function whether the two runs agree. Missing
- * per-test or per-check reports count as disagreement: without them there is nothing to
- * compare, and a promote without comparison is exactly what this gate exists to stop.
+ * Whether a measurement identifies its tests: names present, unique, disjoint between
+ * passed and failed, and as many passing names as passed tests. Failed may exceed the
+ * failing names (a file that fails to load counts as failed without a test name), but
+ * never the other way round. Anything else is unidentified evidence.
  */
-export function sameTestOutcomes(a: Measurement, b: Measurement): boolean {
-  // Per-test lists are mandatory: they are what makes two runs comparable at all (the
-  // regression gate already refuses a promote without them), so without them there is no
-  // stability to demonstrate.
-  if (!a.passingTests || !b.passingTests || !a.failingTests || !b.failingTests) return false;
-  const same = (x: readonly string[], y: readonly string[]) =>
-    x.length === y.length && new Set(x).size === x.length && x.every((v) => y.includes(v));
-  if (!same(a.passingTests, b.passingTests) || !same(a.failingTests, b.failingTests)) return false;
-  if (a.passingChecks && b.passingChecks) {
-    return (
-      same(a.passingChecks, b.passingChecks) && same(a.failingChecks ?? [], b.failingChecks ?? [])
-    );
-  }
-  // Without per-check labels, equal counts do not show the same checks passed (one can swap
-  // for another). That is unidentified evidence, not stability: only a probe that ran no
-  // checks at all has nothing to compare. The real measurement always labels its checks.
-  return a.checks === 0 && b.checks === 0 && a.checksFailed === 0 && b.checksFailed === 0;
+export function testsIdentified(m: Measurement): boolean {
+  const pass = m.passingTests;
+  const fail = m.failingTests;
+  if (!pass || !fail) return false;
+  return (
+    new Set(pass).size === pass.length &&
+    new Set(fail).size === fail.length &&
+    !pass.some((t) => fail.includes(t)) &&
+    pass.length === m.passed &&
+    fail.length <= m.failed
+  );
+}
+
+export interface RepeatAssessment {
+  stable: boolean;
+  /** Names that moved, or markers for evidence that cannot be identified. */
+  unstable: string[];
 }
 
 /**
- * Outcomes that differ between two measurements of the SAME tree (the kernel), by name.
+ * THE gate for two measurements of the SAME tree (two baseline runs, or two candidate runs).
+ * One function decides stability for the verdict, the archive and the receipt, so they can
+ * never disagree.
  *
- * Empty means the two runs agree. Anything listed is unstable on this machine and the
- * baseline it came from cannot be trusted: it could swing a verdict either way (a flake
- * that failed in the base inflates the candidate's gain; one that passed by luck reads as
- * a regression). Unidentifiable differences (no per-test report, or only counts for the
- * probe) are listed with a generic marker so the caller still fails closed.
+ * A single run can pass by noise (a flaky test fails in the base and passes in the
+ * candidate and the "improvement" is the flake). Stable means: both sides identify their
+ * tests and probe checks (names, uniqueness, counts), the sets of passing/failing tests and
+ * checks are equal, and the totals are equal. Missing or inconsistent evidence is never
+ * stable: it is listed with a marker so the caller fails closed.
  */
-export function unstableOutcomes(a: Measurement, b: Measurement): string[] {
-  if (!a.passingTests || !b.passingTests || !a.failingTests || !b.failingTests) {
-    return ['(sin informe por test: la estabilidad de la base no es demostrable)'];
+export function assessRepeat(a: Measurement, b: Measurement): RepeatAssessment {
+  const out = new Set<string>();
+  if (!testsIdentified(a) || !testsIdentified(b)) {
+    out.add('(tests sin identidad: nombres ausentes, repetidos o con cuenta distinta)');
   }
-  const diff = (x: readonly string[], y: readonly string[]) => [
-    ...x.filter((v) => !y.includes(v)),
-    ...y.filter((v) => !x.includes(v)),
-  ];
-  const out = new Set<string>([
-    ...diff(a.passingTests, b.passingTests),
-    ...diff(a.failingTests, b.failingTests),
-  ]);
   if (!probeIdentified(a) || !probeIdentified(b)) {
-    // Counts alone cannot identify which checks moved, so they are never stability evidence.
     out.add('(checks de la sonda sin identidad o con cuenta distinta de sus etiquetas)');
-  } else {
-    for (const c of diff(a.passingChecks ?? [], b.passingChecks ?? [])) out.add(c);
-    for (const c of diff(a.failingChecks ?? [], b.failingChecks ?? [])) out.add(c);
   }
-  // Same sets but different totals (duplicated keys, miscounts) are still disagreement.
-  if (out.size === 0 && (a.passed !== b.passed || a.failed !== b.failed)) {
-    out.add('(totales de tests distintos con los mismos nombres)');
+  const diff = (x: readonly string[] | undefined, y: readonly string[] | undefined) => [
+    ...(x ?? []).filter((v) => !(y ?? []).includes(v)),
+    ...(y ?? []).filter((v) => !(x ?? []).includes(v)),
+  ];
+  for (const n of diff(a.passingTests, b.passingTests)) out.add(n);
+  for (const n of diff(a.failingTests, b.failingTests)) out.add(n);
+  for (const n of diff(a.passingChecks, b.passingChecks)) out.add(n);
+  for (const n of diff(a.failingChecks, b.failingChecks)) out.add(n);
+  if (
+    a.passed !== b.passed ||
+    a.failed !== b.failed ||
+    a.checks !== b.checks ||
+    a.checksFailed !== b.checksFailed
+  ) {
+    out.add('(totales distintos entre las dos mediciones)');
   }
-  return [...out];
+  const unstable = [...out];
+  return { stable: unstable.length === 0, unstable };
+}
+
+export function sameTestOutcomes(a: Measurement, b: Measurement): boolean {
+  return assessRepeat(a, b).stable;
+}
+
+export function unstableOutcomes(a: Measurement, b: Measurement): string[] {
+  return assessRepeat(a, b).unstable;
 }
 
 export type Verdict =
