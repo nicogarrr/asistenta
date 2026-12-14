@@ -12,7 +12,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { FollowupTracker } from '../alerts/followups.js';
 import type { ArbitroAvisos } from '../arbitro-avisos.js';
-import { isBackupDue, localBackupDone, runBackup } from '../backup.js';
+import { isBackupDue, localBackupDone, runBackup, staleStagingNotice } from '../backup.js';
 import {
   BACKUP_PASSPHRASE_KEY,
   BACKUP_PASSPHRASE_MIN_LENGTH,
@@ -341,7 +341,15 @@ export function createSubsistemasFondo(deps: SubsistemasFondoDeps) {
         mirror: r.mirrorDir,
         verifiedFiles: r.verified.files,
         verifiedDatabases: r.verified.databases.length,
+        staleTmp: r.staleTmp.count,
       });
+      // Restos a medias o diagnóstico incompleto (un escaneo que falló sin ver
+      // nada también avisa): visibles en el registro, nunca borrados por
+      // Asistenta. Aviso acotado: total, muestra ≤5 nombres y códigos cortos.
+      const staleNotice = staleStagingNotice(r);
+      if (staleNotice) {
+        log.warn('backup staging leftovers o diagnóstico incompleto (no se borra nada)', staleNotice);
+      }
     } catch (err) {
       log.warn('backup failed', { err });
       // Solo falló el espejo: la copia local está hecha, no repetirla cada 10 minutos.
