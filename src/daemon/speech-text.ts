@@ -7,6 +7,53 @@ import { sliceSafe } from '../text.js';
  * lo reexporta para no cambiar ningún import.
  */
 
+/** Omite el código antes de aplicar el presupuesto de voz. Si la respuesta se
+ * cortó dentro del bloque, no hay que recitar el resto por faltar el cierre. */
+function omitCodeBlocks(text: string): string {
+  if (!text.includes('```') && !text.includes('~~~')) return text.replace(/\r\n?/g, '\n');
+  const lines: string[] = [];
+  let fence = '';
+  let quoted = false;
+  for (const line of text.split(/\r\n?|\n/)) {
+    if (fence) {
+      // Una cadena que contiene la marca o una cerca más corta no cierran el bloque.
+      const end = quoted ? line.trim().replace(/^(?:>[ \t]*)+/, '') : line.trim();
+      if (end.startsWith(fence) && /^(?:`+|~+)$/.test(end)) fence = '';
+      continue;
+    }
+
+    let spoken = '';
+    let from = 0;
+    for (const { 0: mark, index } of line.matchAll(/`{3,}|~{3,}/g)) {
+      const after = index + mark.length;
+      if (fence) {
+        // Bloque de una línea: la prosa que sigue al cierre sí se lee.
+        if (mark.startsWith(fence)) {
+          fence = '';
+          from = after;
+        }
+        continue;
+      }
+      const prefix = line.slice(from, index);
+      const intro = prefix.trim();
+      // Admite «Mira: ```js» sin confundir «escribe ~~~ para abrir» con un bloque.
+      if (
+        intro &&
+        !intro.endsWith(':') &&
+        !intro.startsWith('>') &&
+        !line.includes(mark, after) &&
+        !/^[\w+#.-]*[ \t]*$/.test(line.slice(after))
+      )
+        continue;
+      spoken += `${prefix} (bloque de codigo omitido) `;
+      fence = mark;
+      quoted = intro.startsWith('>');
+    }
+    lines.push(fence ? spoken : spoken + line.slice(from));
+  }
+  return lines.join('\n');
+}
+
 /**
  * Text destined for speech.
  *
@@ -15,8 +62,7 @@ import { sliceSafe } from '../text.js';
  * marker, because a model quoting a stack trace at 2am on a phone is useless.
  */
 export function trimForSpeech(text: string): string {
-  const cleaned = text
-    .replace(/```[\s\S]*?```/g, ' (bloque de codigo omitido) ')
+  const cleaned = omitCodeBlocks(text)
     .replace(/`([^`]+)`/g, '$1')
     .replace(/\[([^\]]+)\]\([^)]+\)/g, '$1')
     .replace(/https?:\/\/\S+/g, '')
