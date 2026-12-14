@@ -126,18 +126,46 @@ export function parseLocalStamp(raw: string): Date | null {
 }
 
 /**
- * «2027-03-28T02:30» en Madrid no existe: esa noche el reloj salta de las 2:00 a las 3:00.
- * La hora de después del salto (como hace la alarma del móvil), o null si el texto no es
- * eso (formato roto, un 31 de febrero, una hora que sí existe).
+ * For a nonexistent wall time, preserve its position inside the actual clock
+ * gap (e.g. Madrid 02:30 -> 03:30; Lord Howe 02:15 -> 02:45).
+ * Never correct an invalid date or move the reminder to another civil day.
  */
-export function springForwardShift(raw: string): Date | null {
+function forwardGap(raw: string): { at: Date; minutes: number } | null {
   const m = /^(\d{4})-(\d{2})-(\d{2})[T ](\d{2}):(\d{2})(?::\d{2})?$/.exec(raw.trim());
   if (!m || parseLocalStamp(raw)) return null;
   const [y, mo, d, h, mi] = m.slice(1).map(Number) as [number, number, number, number, number];
-  const day = new Date(Date.UTC(y, mo - 1, d));
-  if (day.getUTCMonth() !== mo - 1 || day.getUTCDate() !== d || h > 23 || mi > 59) return null;
-  const pad = (n: number): string => String(n).padStart(2, '0');
-  return h < 23 ? parseLocalStamp(`${y}-${pad(mo)}-${pad(d)}T${pad(h + 1)}:${pad(mi)}`) : null;
+  const naive = Date.UTC(y, mo - 1, d, h, mi);
+  const parts = new Date(naive);
+  if (
+    parts.getUTCFullYear() !== y ||
+    parts.getUTCMonth() !== mo - 1 ||
+    parts.getUTCDate() !== d ||
+    h > 23 ||
+    mi > 59
+  ) {
+    return null;
+  }
+
+  const zone = localTimeZone();
+  const wallMillis = (at: number): number => {
+    const w = wallClock(new Date(at), zone);
+    return Date.UTC(w.year, w.month - 1, w.day, w.hour, w.minute);
+  };
+  const offsetAt = (at: number): number => wallMillis(at) - at;
+  // Sample either side of the wall date, outside even the largest zone offset.
+  const before = offsetAt(naive - 36 * 3_600_000);
+  const after = offsetAt(naive + 36 * 3_600_000);
+  const gap = after - before;
+  if (gap <= 0 || gap >= 86_400_000 || new Date(naive + gap).getUTCDate() !== d) return null;
+  // The two interpretations must straddle this specific gap. Do not infer a
+  // correction just because a transition happened near the requested date.
+  const later = naive - before;
+  if (wallMillis(later) !== naive + gap || wallMillis(naive - after) !== naive - gap) return null;
+  return { at: new Date(later), minutes: gap / 60_000 };
+}
+
+export function springForwardShift(raw: string): Date | null {
+  return forwardGap(raw)?.at ?? null;
 }
 
 /**
@@ -941,10 +969,10 @@ export function createReminderTool(deps: ReminderDeps): AgentTool<ReturnType<typ
         let parsed = parseLocalStamp(String(args.at));
         // La noche del cambio a horario de verano las 2:xx no existen: antes salía «at debe
         // ser … fecha real», que no decía qué pasaba. Va a la hora de después del salto.
-        const shifted = parsed || fromWords ? null : springForwardShift(String(args.at));
+        const shifted = parsed || fromWords ? null : forwardGap(String(args.at));
         if (shifted) {
-          parsed = shifted;
-          corrected = ` Esa noche el reloj salta de las 2:00 a las 3:00 (horario de verano), así que lo he puesto a las ${stamp(shifted).slice(11)}.`;
+          parsed = shifted.at;
+          corrected = ` Esa hora no existe: el reloj se adelanta ${shifted.minutes} minutos. Lo he puesto para el ${stamp(shifted.at)}.`;
         }
         if (!parsed && !fromWords && !franja) {
           return reply('at debe ser YYYY-MM-DDTHH:MM (hora local, fecha real).', true);
