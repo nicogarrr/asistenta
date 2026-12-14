@@ -1,4 +1,5 @@
 import { spawn } from 'node:child_process';
+import { once } from 'node:events';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -70,9 +71,8 @@ describe('approvals.db bloqueada', () => {
   it('si el candado se levanta, el reintento con backoff SÍ guarda el «Siempre»', async () => {
     // Windows: el antivirus o OneDrive retienen approvals.db unos segundos. Antes
     // un solo intento (5 s de busy_timeout) perdía el permiso; ahora el reintento
-    // lo caza cuando el fichero se libera. El candado lo tiene OTRO PROCESO (un
-    // timer del propio test no podría correr: la espera de SQLite es síncrona y
-    // bloquea el hilo).
+    // lo caza cuando el fichero se libera. Aquí el candado lo tiene otro proceso;
+    // approval-db-responsive cubre además un timer del propio daemon.
     const aviso = vi.fn();
     const gate = createDaemonGate({
       threadKey: 'telegram:dm:1#main',
@@ -89,18 +89,24 @@ describe('approvals.db bloqueada', () => {
         `const { DatabaseSync } = require('node:sqlite');
          const db = new DatabaseSync(process.argv[1]);
          db.exec('BEGIN EXCLUSIVE');
+         process.stdout.write('locked');
          setTimeout(() => process.exit(0), 6500);`,
         db,
       ],
-      { stdio: 'ignore' },
+      { stdio: ['ignore', 'pipe', 'ignore'] },
     );
-    // Da al hijo un momento para coger el candado antes de pedir la aprobación.
-    await new Promise((resolve) => setTimeout(resolve, 700));
+    // El hijo ya habrá salido cuando el siguiente intento asíncrono consiga el lock.
+    const exited = once(holder, 'exit');
+    const acquired = await Promise.race([
+      once(holder.stdout, 'data').then(() => true),
+      exited.then(() => false),
+    ]);
+    expect(acquired).toBe(true);
     let d: { verdict: string } | undefined;
     try {
       d = await gate.check('telegram:dm:1#main', shell);
     } finally {
-      await new Promise((resolve) => holder.once('exit', resolve));
+      await exited;
     }
     expect(d?.verdict).toBe('allow');
     expect(aviso).not.toHaveBeenCalled();

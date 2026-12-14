@@ -308,14 +308,9 @@ function chatScopeRowKey(chatKey: string, key: string): string {
   return `always:${key}\u0000chat:${chatKey}`;
 }
 
-/**
- * SQLITE_BUSY (otro proceso con la base cogida, el antivirus de Windows o
- * OneDrive reteniendo el fichero): antes de rendirse se reintenta con este
- * backoff. El `busy_timeout` de SQLite ya espera 5 s por intento; sin esta
- * segunda capa, un candado de 6 s perdía el «Siempre» que el usuario acababa
- * de dar (el «no persisten» reportado en Windows).
- */
-const SCOPE_BUSY_BACKOFF_MS = [250, 750] as const;
+// Mismo presupuesto que los tres busy_timeout de 5 s + 250/750 ms de antes.
+// No se puede reducir a 5 s: en Windows el candado a veces dura más de 6 s.
+const SCOPE_WRITE_BUDGET_MS = 16_000;
 
 function isSqliteBusy(err: unknown): boolean {
   const e = (err ?? {}) as { code?: unknown; errcode?: unknown };
@@ -324,13 +319,33 @@ function isSqliteBusy(err: unknown): boolean {
   return sqliteCode === 5 || /database is locked|SQLITE_BUSY|\bEBUSY\b/i.test(raw);
 }
 
-/**
- * Espera síncrona corta entre reintentos. node:sqlite es síncrono y las
- * escrituras de scope son raras y a ritmo humano, así que bloquear el hilo
- * un segundo como mucho es mejor que perder el permiso.
- */
-function sleepSync(ms: number): void {
-  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+/** No es una denegación del usuario ni un fallo de persistencia. */
+export class ScopeSupersededError extends Error {}
+
+// Solo durante el backoff. Las gates de varios hilos comparten approvals.db:
+// revocar o estrechar un permiso no puede dejar un «Siempre» anterior en cola.
+interface PendingScope {
+  dbPath: string | undefined;
+  chat: string;
+  sessionId: string;
+  key: string;
+  scope: ApprovalScope;
+}
+const pendingScopes = new Set<PendingScope>();
+
+function cancelPendingScopes(
+  dbPath: string | undefined,
+  chat: string | undefined,
+  key?: string,
+  replacement?: ApprovalScope,
+): void {
+  for (const pending of pendingScopes) {
+    if (pending.dbPath !== dbPath || (chat !== undefined && pending.chat !== chat)) continue;
+    if (key !== undefined && pending.key !== key && !pending.key.startsWith(`${key}:`)) continue;
+    // Dos «Siempre» compatibles en paralelo siguen siendo dos acciones aprobadas.
+    if (pending.key === key && pending.scope === replacement) continue;
+    pendingScopes.delete(pending);
+  }
 }
 
 /** Chat de una conversación `chatKey#hilo` (el último `#`: nunca une dos chats). */
@@ -898,6 +913,7 @@ export function deleteAlwaysGrant(
   chat?: string,
 ): boolean {
   if (!dbPath) return false;
+  cancelPendingScopes(dbPath, chat, tool);
   mkdirSync(dirname(dbPath), { recursive: true });
   const db = openSqlite(dbPath, { wal: true });
   try {
@@ -2134,6 +2150,15 @@ export class Gate {
    * standing decision, not part of any one task.
    */
   clearSession(sessionId: string): void {
+    for (const pending of pendingScopes) {
+      if (
+        pending.dbPath === this.#dbPath &&
+        pending.chat === this.#approvalChat &&
+        pending.sessionId === sessionId
+      ) {
+        pendingScopes.delete(pending);
+      }
+    }
     this.#autonomous.delete(sessionId);
     this.#approved.delete(sessionId);
     this.#denied.delete(sessionId);
@@ -2470,6 +2495,47 @@ export class Gate {
    * prohibida no se guarda: allí solo cabe `once` (la aprobación exacta).
    */
   setScope(sessionId: string, key: string, scope: ApprovalScope): void {
+    const commit = this.#prepareScope(sessionId, key, scope);
+    commit(SCOPE_WRITE_BUDGET_MS);
+  }
+
+  /**
+   * Botones del daemon: un intento corto, soltar la conexión, esperar sin ocupar
+   * el hilo y volver a probar. Una revocación cancela la acción pendiente;
+   * un fallo real de guardado sube para avisar al usuario.
+   */
+  async setScopeAsync(sessionId: string, key: string, scope: ApprovalScope): Promise<void> {
+    const commit = this.#prepareScope(sessionId, key, scope);
+    const deadline = performance.now() + SCOPE_WRITE_BUDGET_MS;
+    const pending = { dbPath: this.#dbPath, chat: this.#approvalChat, sessionId, key, scope };
+    let delay = 50;
+    try {
+      for (;;) {
+        try {
+          commit(0);
+          return;
+        } catch (err) {
+          if (!isSqliteBusy(err) || !pending.dbPath) throw err;
+          const remaining = deadline - performance.now();
+          if (remaining <= 0) throw err;
+          pendingScopes.add(pending);
+          await new Promise((resolve) => setTimeout(resolve, Math.min(delay, remaining)));
+          if (!pendingScopes.has(pending)) throw new ScopeSupersededError();
+          if (performance.now() >= deadline) throw err;
+          delay = Math.min(1000, delay * 2);
+        }
+      }
+    } finally {
+      pendingScopes.delete(pending);
+    }
+  }
+
+  #prepareScope(
+    sessionId: string,
+    key: string,
+    scope: ApprovalScope,
+  ): (busyTimeoutMs: number) => void {
+    cancelPendingScopes(this.#dbPath, this.#approvalChat, key, scope);
     const actionTarget = parseActionScopeKey(key);
     const tool = actionTarget?.tool ?? key;
     const withDescendants = actionTarget === null;
@@ -2493,27 +2559,30 @@ export class Gate {
     // conserva el que hubiera: la próxima llamada vuelve a preguntar.
     const blocked =
       scope !== 'once' && this.#isBlockedScopeTarget(tool, actionTarget?.action ?? null);
-    // Borrado del alcance anterior + alta del nuevo en UNA transacción: antes
-    // eran dos aperturas seguidas y un fallo entre ambas (o un apagón) dejaba
-    // la base sin el permiso viejo y sin el nuevo.
-    this.#replacePersistedAlways(
-      key,
-      scope === 'always' && !blocked ? tool : null,
-      withDescendants,
-    );
-    if (blocked) {
-      return;
-    }
-    if (scope === 'always') {
-      this.#alwaysAllow.add(key);
-      return;
-    }
-    if (scope === 'session') {
-      // "The rest of this task" is exactly the grant window, not wall-clock forever.
-      perSession.set(key, { level: 'session', until: Date.now() + this.#grantWindowMs });
-      return;
-    }
-    perSession.set(key, { level: 'once', until: null });
+    return (busyTimeoutMs) => {
+      // Borrado del alcance anterior + alta del nuevo en UNA transacción: antes
+      // eran dos aperturas seguidas y un fallo entre ambas (o un apagón) dejaba
+      // la base sin el permiso viejo y sin el nuevo.
+      this.#replacePersistedAlways(
+        key,
+        scope === 'always' && !blocked ? tool : null,
+        withDescendants,
+        busyTimeoutMs,
+      );
+      if (blocked) {
+        return;
+      }
+      if (scope === 'always') {
+        this.#alwaysAllow.add(key);
+        return;
+      }
+      if (scope === 'session') {
+        // "The rest of this task" is exactly the grant window, not wall-clock forever.
+        perSession.set(key, { level: 'session', until: Date.now() + this.#grantWindowMs });
+        return;
+      }
+      perSession.set(key, { level: 'once', until: null });
+    };
   }
 
   /** The scope currently in force for a tool or action key, or 'unset'. */
@@ -2598,38 +2667,17 @@ export class Gate {
     return inMemory || inDb;
   }
 
-  /**
-   * One open-write-close pass on the scope database. No handle is kept between
-   * calls: approvals are rare and human-paced, and a second Gate over the same
-   * file (tests, a restarting daemon) must never wait on a lock this one forgot.
-   * WAL: leer no bloquea al que escribe (como memory.db y la de rutinas).
-   * SQLITE_BUSY se reintenta con backoff; si aun así no entra, el error sube
-   * (el gate del daemon lo registra y avisa al usuario: nunca se traga).
-   */
-  #withScopeDb<T>(fn: (db: DatabaseSync) => T, attempt = 0): T | undefined {
+  // Un intento por conexión; nunca queda un handle abierto entre reintentos.
+  // Las lecturas síncronas no esperan un candado: el daemon preguntará de nuevo.
+  #withScopeDb<T>(busyTimeoutMs: number, fn: (db: DatabaseSync) => T): T | undefined {
     if (!this.#dbPath) return undefined;
+    mkdirSync(dirname(this.#dbPath), { recursive: true });
+    const db = openSqlite(this.#dbPath, { wal: true, busyTimeoutMs });
     try {
-      mkdirSync(dirname(this.#dbPath), { recursive: true });
-      // Con espera: otro proceso (pa permisos, el panel) puede tener la base cogida.
-      const db = openSqlite(this.#dbPath, { wal: true });
-      try {
-        ensureScopeTable(db);
-        return fn(db);
-      } finally {
-        db.close();
-      }
-    } catch (err) {
-      if (isSqliteBusy(err) && attempt < SCOPE_BUSY_BACKOFF_MS.length) {
-        log.warn('approvals.db ocupada; reintento con backoff', {
-          attempt: attempt + 1,
-          backoffMs: SCOPE_BUSY_BACKOFF_MS[attempt],
-        });
-        sleepSync(SCOPE_BUSY_BACKOFF_MS[attempt] ?? 0);
-        return this.#withScopeDb(fn, attempt + 1);
-      }
-      if (isSqliteBusy(err))
-        log.error('approvals.db sigue ocupada tras los reintentos', redact({ err }));
-      throw err;
+      ensureScopeTable(db);
+      return fn(db);
+    } finally {
+      db.close();
     }
   }
 
@@ -2643,7 +2691,7 @@ export class Gate {
   #hasAlways(tool: string): boolean {
     if (!this.#dbPath) return this.#alwaysAllow.has(tool);
     try {
-      const found = this.#withScopeDb((db) => {
+      const found = this.#withScopeDb(0, (db) => {
         const row = db
           .prepare(
             `SELECT 1 AS hit FROM approval_scopes
@@ -2656,13 +2704,14 @@ export class Gate {
       if (found) this.#alwaysAllow.add(tool);
       else this.#alwaysAllow.delete(tool);
       return found;
-    } catch {
+    } catch (err) {
+      if (isSqliteBusy(err)) return false;
       return this.#alwaysAllow.has(tool);
     }
   }
 
   #loadPersistedAlways(): void {
-    this.#withScopeDb((db) => {
+    this.#withScopeDb(0, (db) => {
       const rows = db
         .prepare(`SELECT grant_key FROM approval_scopes WHERE level = 'always' AND chat_key = ?`)
         .all(this.#approvalChat);
@@ -2687,8 +2736,13 @@ export class Gate {
    * acción; `tool` es la columna que lee /permisos, para que una acción
    * aparezca bajo su herramienta y se revoque con ella.
    */
-  #replacePersistedAlways(key: string, tool: string | null, withDescendants: boolean): void {
-    this.#withScopeDb((db) => {
+  #replacePersistedAlways(
+    key: string,
+    tool: string | null,
+    withDescendants: boolean,
+    busyTimeoutMs: number,
+  ): void {
+    this.#withScopeDb(busyTimeoutMs, (db) => {
       db.exec('BEGIN IMMEDIATE');
       try {
         // Las filas antiguas sin chat ya no valen; se limpian igual.
@@ -3067,6 +3121,10 @@ export class Gate {
     try {
       ok = await this.#approver(call, askReason);
     } catch (err) {
+      // No escribir en #denied: la sesión puede haberse cerrado y empezado otra.
+      if (err instanceof ScopeSupersededError) {
+        return this.#record(call, { verdict: 'deny', reason: 'approval superseded' });
+      }
       log.error('approver threw, failing closed', { tool: call.tool, ...redact({ err }) });
       ok = false;
       // Si preguntar falló (Telegram caído), Nico no ha dicho que no: se vuelve a preguntar.
@@ -3951,6 +4009,8 @@ export function runPermisosCommand(
   }
   const target = parts.slice(1).join(' ').toLowerCase();
   if (target === '') return 'Uso: /permisos revocar <herramienta>|todo';
+  // Un permiso pendiente no figura aún en la lista de los guardados.
+  cancelPendingScopes(dbPath, undefined, target === 'todo' ? undefined : target);
   const revokeOne = (tool: string): boolean => {
     let had = false;
     for (const gate of gates) had = gate.revokeAlways(tool) || had;
@@ -3990,6 +4050,7 @@ function revokeHere(
     return 'No sé desde qué chat me escribes, así que no he quitado nada. Usa /permisos revocar <herramienta> para quitarlo en todos los chats.';
   }
   if (target === '') return 'Uso: /permisos revocar <herramienta>|todo este chat';
+  cancelPendingScopes(dbPath, currentChat, target === 'todo' ? undefined : target);
   const here = [...chatsOf.entries()]
     .filter(([, chats]) => chats.has(currentChat))
     .map(([tool]) => tool)

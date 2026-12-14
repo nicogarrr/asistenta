@@ -11,6 +11,7 @@ import {
   Gate,
   GOOGLE_READ_ACTIONS,
   protectedRepoPaths,
+  ScopeSupersededError,
   SPOTIFY_FREE_ACTIONS,
 } from '../permissions.js';
 import { checkoutStageOf } from '../tools/checkout.js';
@@ -89,7 +90,7 @@ export interface DaemonGateOptions {
    * Publish the question and wait for the human.
    *
    * The answer carries the scope, so the choice is applied here, where it arrives:
-   * `setScope` writes to disk before the tool call it just authorised even returns,
+   * `setScopeAsync` writes to disk before the tool call it just authorised even returns,
    * and the next call of the same tool is already covered.
    */
   ask: (
@@ -123,12 +124,9 @@ export interface DaemonGateOptions {
  *
  * Approval scope has two widths, and the difference is the whole point of this file.
  * `session` and `once` die with the turn (`clearSession` at the end of every turn),
- * because approval scope is one task and never the next one. `always` is the user's
- * standing decision about a tool, so it is written to `dbPath` keyed by tool alone:
- * global, and read back by every conversation in every chat on the next run. Keying it
- * per conversation instead would be indistinguishable to the user from not persisting
- * it at all - the next message arrives in a new thread and asks again - and it would
- * silently widen into a global grant the moment two threads shared a session id.
+ * because approval scope is one task and never the next one. `always` is persisted
+ * per chat and approval key (specific action where applicable). A new thread of the
+ * same chat can use it after commit; a different chat cannot.
  *
  * `always` is never consulted for money or credentials; that exclusion lives in
  * `Gate.check` and is not this file's to weaken. The same goes for the purchase charge:
@@ -208,9 +206,12 @@ export function createDaemonGate(options: DaemonGateOptions): Gate {
         });
         if (choice.approved && choice.scope !== 'once') {
           try {
-            gate.setScope(options.threadKey, approvalScopeKey(call), choice.scope);
+            // Esperamos al COMMIT, no bloqueamos otros hilos. Una revocación durante
+            // la espera cancela esta aprobación; nunca se reabre el permiso anterior.
+            await gate.setScopeAsync(options.threadKey, approvalScopeKey(call), choice.scope);
             notSavedNotified = false;
           } catch (err) {
+            if (err instanceof ScopeSupersededError) throw err;
             // A grant that could not be written is a nuisance; losing the call the
             // user just approved because of it would be a bug. Carry on, and say so:
             // the next run will ask again rather than pretend the grant survived.
