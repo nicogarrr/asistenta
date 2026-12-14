@@ -949,8 +949,12 @@ export async function tvCommand(args: string[], deps: TvCliDeps = {}): Promise<n
       return 0;
     }
     default:
+      // Suborden desconocida (o ninguna): lo dice y enseña el uso completo.
+      // Antes faltaban setup-samsung, setup-roku, setup-sony, sony y donde, y
+      // no se sabía si la orden había llegado. El test help-tv-subcommands
+      // exige que cada suborden de esta línea salga en «pa --help».
       process.stderr.write(
-        'uso: pa tv <orden|setup|conectar|buscar|teles|usar|nombre|toast|apps|launch|key|shot|off|mac|wake>\n',
+        `${sub ? `No conozco «${sub}» en pa tv. ` : ''}uso: pa tv <orden|setup|conectar|setup-samsung|setup-roku|setup-sony|sony|buscar|donde|teles|usar|nombre|toast|apps|launch|key|shot|off|mac|wake>\n`,
       );
       return 2;
   }
