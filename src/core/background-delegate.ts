@@ -73,6 +73,8 @@ function abortableSleep(ms: number, signal: AbortSignal): Promise<void> {
 export class BackgroundDelegates {
   /** Por hilo, los trabajos en marcha: cada controlador con el borrado de su entrada del diario. */
   readonly #running = new Map<string, Map<AbortController, () => void>>();
+  readonly #pending = new Set<Promise<void>>();
+  #shuttingDown = false;
   readonly #max: number;
   readonly #onError: (err: unknown) => void;
   readonly #retryDelays: readonly number[];
@@ -123,6 +125,7 @@ export class BackgroundDelegates {
     job: BackgroundJob,
     deliver: (note: string, signal: AbortSignal) => Promise<unknown>,
   ): boolean {
+    if (this.#shuttingDown) return false;
     const set = this.#running.get(thread.key) ?? new Map<AbortController, () => void>();
     if (set.size >= this.#max) return false;
     const ctl = new AbortController();
@@ -158,7 +161,7 @@ export class BackgroundDelegates {
       set.delete(ctl);
       if (set.size === 0 && this.#running.get(thread.key) === set) this.#running.delete(thread.key);
     };
-    void (async () => {
+    const pending = (async () => {
       try {
         let note = '';
         // Sin internet o con el modelo caído, la subtarea fallaba y llegaba «no terminó
@@ -190,6 +193,7 @@ export class BackgroundDelegates {
             break;
           }
         }
+        if (this.#shuttingDown) return; // La ejecución pendiente se retoma al arrancar.
         if (ctl.signal.aborted || thread.generation() !== generation) {
           // Cortada a propósito (/stop, hilo nuevo): no se entrega ni se retoma.
           forget();
@@ -206,8 +210,9 @@ export class BackgroundDelegates {
         // mientras el turno espera en cola, así que /stop aún lo alcanza (abortThread
         // lo aborta y borra su entrada del diario) y no se entrega ni se retoma.
         try {
-          await deliver(note, ctl.signal);
-          forget();
+          // El llamador distingue la entrega que nunca empezó por cierre de
+          // la que ya salió de la cola. Solo la primera se difiere aquí.
+          if ((await deliver(note, ctl.signal)) !== 'deferred-for-shutdown') forget();
         } catch (err) {
           // Sin entrega confirmada la entrada se queda para el próximo arranque.
           this.#onError(err);
@@ -216,7 +221,24 @@ export class BackgroundDelegates {
         cleanup();
       }
     })();
+    this.#pending.add(pending);
+    void pending.then(
+      () => this.#pending.delete(pending),
+      (err) => {
+        this.#pending.delete(pending);
+        this.#onError(err);
+      },
+    );
     return true;
+  }
+
+  /** Bloquea nuevos arranques y corta hijos/entregas sin borrar el diario. */
+  stopForShutdown(): Promise<void>[] {
+    this.#shuttingDown = true;
+    for (const set of this.#running.values()) {
+      for (const ctl of set.keys()) ctl.abort('shutdown');
+    }
+    return [...this.#pending];
   }
 
   /**

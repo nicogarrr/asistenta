@@ -2810,7 +2810,9 @@ async function serveCommand(control?: ControlStartup): Promise<number> {
         queueThreadTurn(thread, async () => {
           // /stop sobre el hilo (botón Pararlo) aborta sin subir la generación: el turno
           // de entrega encolado debe comprobar la cancelación al ejecutarse.
-          if (signal.aborted) return;
+          if (signal.aborted) {
+            return signal.reason === 'shutdown' ? 'deferred-for-shutdown' : undefined;
+          }
           const turnInbound = backgroundTurnInbound(inboundFor(thread), note, new Date());
           await runTurn(thread, turnInbound, note, { external: 'subtarea en segundo plano' });
         }),
@@ -3527,6 +3529,7 @@ async function serveCommand(control?: ControlStartup): Promise<number> {
       // agenda) corre en paralelo con el resto del apagado y se espera justo
       // antes de cerrar las bases de datos.
       const vigilanteDrain = lateVigilante.get()?.stop();
+      const backgroundDrain = backgroundDelegates.stopForShutdown();
       const idleDrain = lateMailIdle.get()?.stop();
       const attentionDrain = lateAttention.get()?.stop();
       const channelDrain = registry.stopAll(true);
@@ -3538,7 +3541,7 @@ async function serveCommand(control?: ControlStartup): Promise<number> {
       telegram.cancelApprovals();
       denySpecialistAsksForChat(approvals);
       const pending = [...threads.values()].map((t) => t.tail.catch(() => {}));
-      await drainThreadTails(pending);
+      await drainThreadTails([...pending, ...backgroundDrain]);
       const goalTimer = lateGoalDeliveryTimer.get();
       if (goalTimer) clearInterval(goalTimer);
       lateRoutineRunner.get()?.stop();
