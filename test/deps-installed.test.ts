@@ -27,20 +27,57 @@ function installedVersion(name: string): string | null {
   }
 }
 
+function directDependencies(pkg: Pkg): Record<string, string> {
+  return { ...pkg.dependencies, ...pkg.devDependencies, ...pkg.optionalDependencies };
+}
+
+function lockedDirectDependencyProblems(pkg: Pkg, lock: Lock): string[] {
+  const problems: string[] = [];
+  for (const [name, pin] of Object.entries(directDependencies(pkg))) {
+    const locked = lock.packages[`node_modules/${name}`]?.version;
+    if (locked !== pin)
+      problems.push(`${name}: package.json pide ${pin}, lock: ${locked ?? 'sin versión'}`);
+  }
+  return problems;
+}
+
+const pkg = readJson<Pkg>('package.json');
+const lock = readJson<Lock>('package-lock.json');
+
+describe('las versiones directas están fijadas en package-lock.json', () => {
+  it('cada dependencia declarada tiene una versión exacta correspondiente en el lock', () => {
+    expect(Object.keys(directDependencies(pkg)).length).toBeGreaterThan(0);
+    expect(lockedDirectDependencyProblems(pkg, lock)).toEqual([]);
+  });
+
+  it('detecta entradas ausentes y versiones distintas, aunque sean opcionales', () => {
+    const example = {
+      dependencies: { app: '1.0.0' },
+      devDependencies: { build: '2.1.0', lint: '4.0.0' },
+      optionalDependencies: { native: '3.0.0' },
+    };
+    expect(
+      lockedDirectDependencyProblems(example, {
+        packages: {
+          'node_modules/app': { version: '1.0.0' },
+          'node_modules/build': { version: '2.0.0' },
+          'node_modules/native': { optional: true },
+        },
+      }),
+    ).toEqual([
+      'build: package.json pide 2.1.0, lock: 2.0.0',
+      'lint: package.json pide 4.0.0, lock: sin versión',
+      'native: package.json pide 3.0.0, lock: sin versión',
+    ]);
+  });
+});
+
 describe('node_modules coincide con package-lock.json', () => {
   it('cada dependencia directa está instalada en la versión del lock', () => {
-    const pkg = readJson<Pkg>('package.json');
-    const lock = readJson<Lock>('package-lock.json');
-    const names = Object.keys({
-      ...pkg.dependencies,
-      ...pkg.devDependencies,
-      ...pkg.optionalDependencies,
-    });
-    expect(names.length).toBeGreaterThan(0);
     const stale: string[] = [];
-    for (const name of names) {
+    for (const name of Object.keys(directDependencies(pkg))) {
       const entry = lock.packages[`node_modules/${name}`];
-      if (!entry?.version) continue;
+      if (!entry?.version) continue; // La comprobación del lock anterior informa de este caso.
       const have = installedVersion(name);
       if (have === null && entry.optional) continue;
       if (have !== entry.version)
