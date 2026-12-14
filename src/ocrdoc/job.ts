@@ -170,7 +170,7 @@ export async function runOcrJob(
       err instanceof OcrDocError
         ? err.message
         : 'Ha fallado algo al procesarlo y no he podido terminar.';
-    const kept = progress?.count() ?? 0;
+    const kept = progress?.savedCount() ?? 0;
     const resume = kept
       ? ` Lo hecho (${kept === 1 ? '1 página' : `${kept} páginas`}) queda guardado: mándamelo otra vez y sigo por donde iba.`
       : '';
