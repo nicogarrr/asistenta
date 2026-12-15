@@ -317,6 +317,19 @@ function emptyMemoryText(store: MemoryStore, read: readonly string[], query: str
     : 'No queda nada vigente: todo está sustituido. include_superseded=true muestra la historia.';
 }
 
+/**
+ * Acciones de memoria que ESCRIBEN: se cortan si el turno ya se canceló.
+ * suggest_nudge es pura (no escribe) y curated/profile/history… son lecturas.
+ */
+const MEMORY_WRITE_ACTIONS = new Set([
+  'remember',
+  'update',
+  'forget',
+  'save_profile',
+  'forget_profile',
+  'save_curated',
+]);
+
 export function createMemoryTool(
   store: MemoryStore,
   scopeOf: () => string,
@@ -342,8 +355,16 @@ export function createMemoryTool(
     ].join('\n'),
     parameters: MemoryParams(),
     executionMode: 'parallel',
-    execute: async (_id, args) => {
+    execute: async (_id, args, signal) => {
       const scope = scopeOf();
+      // Las escrituras se cortan si el turno ya se canceló: un remember que entra
+      // tras cerrarse el turno es un efecto que ya nadie pidió. Las lecturas
+      // (recall, list, history…) sí se permiten, como la captura en computer.
+      if (signal?.aborted && MEMORY_WRITE_ACTIONS.has(String(args.action))) {
+        throw new Error(
+          'cancelada: la ejecución se paró antes de esta escritura en memoria (parada solicitada)',
+        );
+      }
       const { write, read } = memoryScopesFor(scope);
       const snapshot =
         typeof snapshotOrGetter === 'function' ? snapshotOrGetter() : snapshotOrGetter;

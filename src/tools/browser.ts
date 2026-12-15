@@ -707,8 +707,16 @@ export function createBrowserTool(
       const summary = await service.summarisePage(scopeOf()).catch(() => '');
       return summary ? `${target}\nRESUMEN DE LA PÁGINA:\n${summary}` : target;
     },
-    execute: async (_id, args) => {
+    execute: async (_id, args, signal) => {
       const scope = scopeOf();
+      // Parada segura: esta herramienta ignoraba la señal de aborto y sus efectos
+      // (un clic, un fill) llegaban DESPUÉS de cerrado el turno. Se mira al entrar
+      // y justo antes de despachar la acción, tras las relecturas anti-cambio.
+      const paradaSolicitada = (): Error =>
+        new Error(
+          'cancelada: la ejecución se paró antes de esta acción del navegador (parada solicitada)',
+        );
+      if (signal?.aborted) throw paradaSolicitada();
       const record = args as unknown as Record<string, unknown>;
       expandRefArgs(record);
       // El elemento que Nico aprobó tiene que ser el que recibe la acción. Si entre
@@ -740,6 +748,10 @@ export function createBrowserTool(
         );
       }
       if (args.action === 'open' || args.action === 'back') selectionLocked.delete(scope);
+
+      // Justo antes del efecto: las relecturas de drift de arriba pueden tardar
+      // (una aprobación lenta) y la parada pudo llegar mientras tanto.
+      if (signal?.aborted) throw paradaSolicitada();
 
       switch (args.action) {
         case 'open': {
