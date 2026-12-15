@@ -92,6 +92,7 @@ import { sliceSafe } from '../text.js';
 import { isOwnerDm } from '../vigilante.js';
 import { transcribeVoiceNote } from '../voice/stt.js';
 import {
+  albumAudioFailureNotice,
   albumHeard,
   albumVideosNote,
   downloadAlbumPhotos,
@@ -721,6 +722,7 @@ export function createRunTurn(deps: RunTurnDeps) {
         try {
           let heard = await transcribeVoiceNote(bytes, { mimeType: inbound.audioMimeType });
           const firstHeard = heard.text;
+          let albumFailureNotice = '';
           // Varios audios enviados de una vez: todos en este turno, numerados. Antes cada
           // uno era su propio turno y «¿de qué hablan?» se contestaba oyendo solo uno.
           if (inbound.albumAudios?.length) {
@@ -740,7 +742,9 @@ export function createRunTurn(deps: RunTurnDeps) {
                 ),
               warn: (err) => log.warn('transcript index failed', { err }),
             });
-            heard = albumHeard(heard, rest, inbound.audioIsVideo);
+            const album = albumHeard(heard, rest, inbound.audioIsVideo);
+            heard = album;
+            albumFailureNotice = albumAudioFailureNotice(album.failures);
           }
           // Nunca repetir lo oído. Si solo llegó ruido, dar una salida útil en vez de
           // pasar «[Nota de voz transcrita]» sin palabras a los atajos y al modelo.
@@ -750,9 +754,13 @@ export function createRunTurn(deps: RunTurnDeps) {
             const soloAudio = sinPie && !documentNote && !images?.length;
             const aviso = voiceHeardText('', inbound.audioIsVideo);
             const respuesta = soloAudio ? `${aviso} ¿Me lo repites o me lo escribes?` : aviso;
-            await tell(inbound, [respuesta, heard.notice].filter(Boolean).join('\n'), {
-              quote: true,
-            });
+            await tell(
+              inbound,
+              [respuesta, albumFailureNotice, heard.notice].filter(Boolean).join('\n'),
+              {
+                quote: true,
+              },
+            );
             if (soloAudio) return;
           } else {
             prompt = voiceNotePrompt(heard, inbound.forwardedFrom, text);

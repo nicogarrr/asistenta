@@ -92,6 +92,49 @@ function fixture() {
 }
 
 describe('turnos de voz sin palabras', () => {
+  it('un álbum silencioso cierra el turno con el aviso de que no se oyó ninguna palabra', async () => {
+    const f = fixture();
+    f.telegram.downloadFile.mockResolvedValue(pcmToWavPcm16(new Float32Array(1600), 16000));
+    stt.mockResolvedValue({ text: ' ', durationSeconds: 0.1 });
+    await f.recibir({
+      ...f.nota,
+      albumAudios: [{ fileId: 'segundo', messageId: '102', mimeType: 'audio/wav' }],
+    });
+    expect(stt).toHaveBeenCalledTimes(2);
+    expect(f.visible).toEqual([
+      '🎙️ No he entendido ninguna palabra. ¿Me lo repites o me lo escribes?',
+    ]);
+    expect(f.deps.tvFastPath).not.toHaveBeenCalled();
+    expect(f.thread.userRequests).toBeUndefined();
+  });
+  it('un álbum sin palabras avisa si el resto incluye fallos de descarga y transcripción', async () => {
+    const f = fixture();
+    const silent = pcmToWavPcm16(new Float32Array(1600), 16000);
+    f.telegram.downloadFile
+      .mockResolvedValueOnce(silent)
+      .mockResolvedValueOnce(silent)
+      .mockResolvedValueOnce(null)
+      .mockResolvedValueOnce(silent);
+    stt
+      .mockResolvedValueOnce({ text: '', durationSeconds: 0.1 })
+      .mockResolvedValueOnce({ text: ' ', durationSeconds: 0.1 })
+      .mockRejectedValueOnce(new SttError('no está disponible el transcriptor'));
+    await f.recibir({
+      ...f.nota,
+      albumAudios: [
+        { fileId: 'silencio', messageId: '102' },
+        { fileId: 'descarga', messageId: '103' },
+        { fileId: 'transcripcion', messageId: '104' },
+      ],
+    });
+    expect(stt).toHaveBeenCalledTimes(3);
+    expect(f.visible).toEqual([
+      '🎙️ No he entendido ninguna palabra. ¿Me lo repites o me lo escribes?\nDel álbum: 1 clip no se pudo descargar y 1 clip no se pudo transcribir.',
+    ]);
+    expect(f.deps.tvFastPath).not.toHaveBeenCalled();
+    expect(f.thread.userRequests).toBeUndefined();
+  });
+
   it('el indicador de escritura no frena la transcripción del WAV ya descargado', async () => {
     vi.useFakeTimers();
     const f = fixture();

@@ -11,7 +11,7 @@ export function voiceNotePrompt(
   caption?: string,
 ): string {
   const what =
-    heard.count && heard.count > 1 ? `${heard.count} audios transcritos` : 'Nota de voz transcrita';
+    heard.count && heard.count > 1 ? `Álbum de ${heard.count} audios` : 'Nota de voz transcrita';
   const voice = `[${what}${heard.truncated ? ' (audio largo: solo los primeros 15 minutos)' : ''}] ${heard.text}`;
   // El texto que acompañaba al audio se perdía. Si es tuyo va delante, como tus palabras;
   // si el audio es reenviado, va dentro de la marca del reenvío, como lo demás del otro.
@@ -180,30 +180,46 @@ export function keepAlbumTranscripts(
   }
 }
 
+type AlbumAudioFailures = { download: number; transcribe: number };
+
+/** Resume los fallos cuando no hay transcripción que mostrar. */
+export function albumAudioFailureNotice(failures: AlbumAudioFailures): string {
+  const item = (n: number, action: string) =>
+    n === 1 ? `1 clip no se pudo ${action}` : `${n} clips no se pudieron ${action}`;
+  const notes = [];
+  if (failures.download) notes.push(item(failures.download, 'descargar'));
+  if (failures.transcribe) notes.push(item(failures.transcribe, 'transcribir'));
+  return notes.length ? `Del álbum: ${notes.join(' y ')}.` : '';
+}
+
 /** Junta lo oído del primer audio y del resto del álbum, numerado («(2/3) …»). */
 export function albumHeard<T extends { text: string; truncated?: boolean }>(
   first: T,
   rest: readonly AlbumAudioHeard[],
   firstIsVideo?: boolean,
-): T & { count: number } {
+): T & { count: number; failures: AlbumAudioFailures } {
   const n = rest.length + 1;
+  const truncated = first.truncated || rest.some((r) => r.heard?.truncated) || undefined;
+  const failures = { download: 0, transcribe: 0 };
+  for (const r of rest) if (r.failed) failures[r.failed]++;
+  // La numeración y los motivos de fallo son anotaciones, no palabras reconocidas.
+  if (!first.text.trim() && !rest.some((r) => r.heard?.text.trim())) {
+    return { ...first, text: '', truncated, count: n, failures };
+  }
   // El sonido de un vídeo lo dice en su línea: el modelo no lo toma por una nota de voz.
   const tag = (i: number, video?: boolean) => `(${i}/${n}${video ? ', sonido de un vídeo' : ''})`;
-  const lines = [`${tag(1, firstIsVideo)} ${first.text}`];
+  const lines = [`${tag(1, firstIsVideo)} ${first.text.trim() ? first.text : '[sin palabras]'}`];
   for (const [i, r] of rest.entries()) {
     const said = r.heard
-      ? r.heard.text
+      ? r.heard.text.trim()
+        ? r.heard.text
+        : '[sin palabras]'
       : r.failed === 'download'
         ? '[no se pudo descargar]'
         : '[no se pudo transcribir]';
     lines.push(`${tag(i + 2, r.audio.video)} ${said}`);
   }
-  return {
-    ...first,
-    text: lines.join('\n'),
-    truncated: first.truncated || rest.some((r) => r.heard?.truncated) || undefined,
-    count: n,
-  };
+  return { ...first, text: lines.join('\n'), truncated, count: n, failures };
 }
 
 export async function downloadAlbumPhotos(
