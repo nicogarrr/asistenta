@@ -1,6 +1,8 @@
+import { spawnSync } from 'node:child_process';
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { canonicalKey, detectCapture, explicitCapture, kindOfUrl } from '../src/bandeja/captura.js';
 import { bandejaCommand, captureAndAck, captureOn } from '../src/bandeja/comando.js';
@@ -432,6 +434,63 @@ describe('bandeja: procesado (red y modelo falsos)', () => {
     },
     videoText: async () => ({ ok: false, reason: 'YouTube bloqueó la descarga' }),
     ...over,
+  });
+
+  it('comparte una sola espera por id en una ráfaga y conserva la prioridad', async () => {
+    const start = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    const seen: string[] = [];
+    const markers = ['actual-sintético', 'normal-sintético', 'urgente-sintético'] as const;
+    const add = (note: string) =>
+      store.add(CHAT, { kind: 'texto', note }, NOV11, '2026-11-11').item;
+    const active = add(markers[0]);
+    const normal = add(markers[1]);
+    const priority = add(markers[2]);
+    const queue = new BandejaQueue(
+      store,
+      base({
+        complete: async () => async (_system, user) => {
+          const marker = markers.find((candidate) => user.includes(candidate));
+          if (!marker) throw new Error('falta marcador sintético');
+          seen.push(marker);
+          if (marker === markers[0]) {
+            start.resolve();
+            await release.promise;
+          }
+          return REPLY;
+        },
+      }),
+    );
+    const running = queue.enqueue(active.id);
+    await start.promise;
+    const waiting = queue.enqueue(normal.id);
+    const urgent = queue.enqueue(priority.id);
+    const duplicates = Array.from({ length: 1000 }, () => queue.enqueue(priority.id));
+    const promoted = queue.enqueue(priority.id, { first: true });
+    const runningAgain = queue.enqueue(active.id, { first: true });
+    expect(queue.size).toBe(3);
+    release.resolve();
+    await Promise.all([running, waiting, urgent, ...duplicates, promoted, runningAgain]);
+    await queue.idle();
+    expect(seen).toEqual([markers[0], markers[2], markers[1]]);
+    expect(new Set([urgent, promoted, ...duplicates]).size).toBe(1);
+    expect(runningAgain).toBe(running);
+    expect(queue.size).toBe(0);
+    const retry = queue.enqueue(priority.id);
+    await retry;
+    expect(retry).not.toBe(urgent);
+    expect(seen.at(-1)).toBe(markers[2]);
+  });
+
+  it('un duplicado prioritario reaviva la cola tras un fallo previo del pump', () => {
+    const probe = fileURLToPath(new URL('./helpers/bandeja-pump-probe.ts', import.meta.url));
+    const child = spawnSync(process.execPath, ['--import', 'tsx', probe], {
+      encoding: 'utf8',
+      timeout: 5_000,
+      env: { PATH: process.env.PATH, SystemRoot: process.env.SystemRoot },
+    });
+    expect(child.status, child.error?.message ?? child.stderr).toBe(0);
+    expect(child.stdout.trim()).toBe('cola drenada');
   });
 
   it('vídeo con transcripción: duración real y veredicto', async () => {
