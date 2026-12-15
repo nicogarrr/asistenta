@@ -1189,35 +1189,32 @@ export function createComputerTool(
           throw new Error('map solo vale con la captura completa, sin roi');
         }
         if (roi) {
-          const cropped = await captureRoi(backend, roi);
+          const capture: { source?: ScreenShot } = {};
+          const cropped = await captureRoi(
+            {
+              screenshot: async () => {
+                const source = await backend.screenshot();
+                capture.source = source;
+                return source;
+              },
+            },
+            roi,
+          );
           if (cropped.image.length === 0) {
             // The capture itself failed: an empty image would reach the model (which
             // refuses an empty image and fails the turn) and the chat. Say why instead.
             throw new Error(cropped.detail ?? 'no pude capturar la pantalla para la roi');
           }
+          // A crop's rounded dimensions can't recover both scales. Adopt the
+          // source frame only when initializing a view; otherwise preserve the
+          // old frame's geometry until an explicit full capture refreshes it.
+          if (!view && capture.source) recordView(capture.source);
           // The picture has to reach the chat, not just this context: the user asked
           // for it, and an image they cannot see is an image nobody sent.
           const sent =
             record.send === true
               ? await sendPhoto?.(cropped.image, { width: cropped.width, height: cropped.height })
               : undefined;
-          if (!view) {
-            // No full frame yet: reconstruct the capture scale from the crop's
-            // own ratio so later clicks translate correctly even when the very
-            // first thing the model asked for was a region.
-            const native = await backend.screenSize();
-            const scale = cropped.nativeWidth > 0 ? cropped.width / cropped.nativeWidth : 1;
-            view = {
-              width: Math.max(1, Math.round(native.width * scale)),
-              height: Math.max(1, Math.round(native.height * scale)),
-            };
-            viewNative = {
-              width: native.width,
-              height: native.height,
-              ...(native.originX !== undefined ? { originX: native.originX } : {}),
-              ...(native.originY !== undefined ? { originY: native.originY } : {}),
-            };
-          }
           log.debug('screenshot roi', {
             ...cropped,
             image: undefined,
