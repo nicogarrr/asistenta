@@ -1592,10 +1592,15 @@ async function pressUpdateButton(
     now: Date.now,
     // Aparte y desligado: espera a que acabe el turno, para este daemon, instala y lo
     // vuelve a arrancar (y vuelve atrás si algo falla).
-    launch: (onExit) => {
+    launch: (onExit, expectedCommit) => {
       const child = spawn(
         process.execPath,
-        [join(autostartRepo(), 'dist', 'cli.js'), 'autoupdate', 'boton'],
+        [
+          join(autostartRepo(), 'dist', 'cli.js'),
+          'autoupdate',
+          'boton',
+          ...(expectedCommit ? [expectedCommit] : []),
+        ],
         { detached: true, stdio: 'ignore', windowsHide: true },
       );
       child.once('exit', onExit);

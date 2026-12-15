@@ -90,7 +90,7 @@ export interface AutoupdateState {
    * PC se apagó, se suspendió o se cortó a mitad: se vuelve a la versión anterior.
    */
   pending?: { from: string; to: string; at: string };
-  /** PA_AUTOUPDATE_MODO=preguntar: cuándo se ofreció la última vez (una vez al día como mucho). */
+  /** Modo preguntar: cuándo salió la última oferta, también si se pidió con el botón. */
   offeredAt?: string;
 }
 
@@ -99,7 +99,7 @@ export function autoupdateAsks(env: NodeJS.ProcessEnv = process.env): boolean {
   return /^(preguntar|ask)$/i.test(env.PA_AUTOUPDATE_MODO?.trim() ?? '');
 }
 
-/** En modo «preguntar», como mucho una oferta al día aunque main cambie más veces. */
+/** En modo «preguntar», como mucho una oferta automática cada 24 h, aunque main cambie. */
 export const OFFER_GAP_MS = 24 * 60 * 60_000;
 
 export function offerText(changes: number, to: string): string {
@@ -249,7 +249,7 @@ export interface AutoupdateDeps {
   /** Salida del paso que falló, para el registro de esta revisión. */
   log?(text: string): void;
   /** Oferta con los botones «Actualizar» / «Luego» (modo preguntar). */
-  offer?(text: string): Promise<void>;
+  offer?(text: string, target: string): Promise<void>;
   /** Una línea por paso al log de la autoactualización (log/autoupdate.log). */
   logStep?(line: string): void;
   /**
@@ -531,6 +531,10 @@ export async function runAutoupdate(
   deps: AutoupdateDeps,
   opts: {
     force?: boolean;
+    /** Commit explicitly approved from a Telegram version offer. */
+    expectedCommit?: string;
+    /** Una búsqueda explícita puede volver a mostrar la oferta, no instalarla. */
+    offerOnRequest?: boolean;
     env?: NodeJS.ProcessEnv;
     healthTimeoutMs?: number;
     /** Justo antes de parar Asistenta para instalar una versión nueva (el botón lo avisa). */
@@ -607,6 +611,11 @@ export async function runAutoupdate(
     if (!old || !remote)
       return skip('no sé qué versión tengo instalada: prueba «pa doctor»', 'error');
     step(`revisión: tengo ${old.slice(0, 7)}, origin/main ${remote.slice(0, 7)}`);
+    if (opts.expectedCommit !== undefined && opts.expectedCommit !== remote) {
+      return skip(
+        'la versión ofrecida ha cambiado. Pulsa «Buscar actualización ahora» para ver la nueva versión y decidir si la instalas',
+      );
+    }
     if (old === remote) return done('al-dia', `al día (${old.slice(0, 7)})`);
     const failedAt =
       state.failedRemote === remote && state.failedAt ? Date.parse(state.failedAt) : Number.NaN;
@@ -624,16 +633,17 @@ export async function runAutoupdate(
     const toMove = [...plan.aside, ...(plan.discardLock ? ['package-lock.json'] : [])];
     if (toMove.length && !deps.moveAside) return skip('cambios-locales');
     if (!opts.force && autoupdateAsks(opts.env)) {
-      // Nunca instala sin un toque del dueño: ofrece (una vez al día) y espera al botón.
+      // El vigilante espera 24 h entre avisos. El botón de búsqueda puede pedir otra oferta
+      // en el acto, sin convertirla en permiso para instalar ni desactivar el límite automático.
       const offered = state.offeredAt ? Date.parse(state.offeredAt) : Number.NaN;
-      if (deps.now() - offered < OFFER_GAP_MS || !deps.offer)
+      if ((!opts.offerOnRequest && deps.now() - offered < OFFER_GAP_MS) || !deps.offer)
         return done(
           'omitida',
           `hay versión nueva (${remote.slice(0, 7)}): esperando tu toque en Telegram`,
         );
       const log = await git(['log', '--no-merges', '--format=%s', `${old}..${remote}`]);
       const n = log.out.split('\n').filter((l) => l.trim()).length;
-      await deps.offer(offerText(n, remote)).catch(() => {});
+      await deps.offer(offerText(n, remote), remote).catch(() => {});
       const fresh = readAutoupdateState(stateDir);
       writeAutoupdateState(stateDir, { ...fresh, offeredAt: new Date(deps.now()).toISOString() });
       step(`ofrecida ${remote.slice(0, 7)} (modo preguntar)`);
