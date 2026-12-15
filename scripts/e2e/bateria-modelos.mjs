@@ -27,8 +27,22 @@ import { createServer } from 'node:http';
 import { join } from 'node:path';
 import { horaMadrid, REPO, startQaDaemon } from './qa-harness.mjs';
 
-/** ¿Hay endpoint + modelo reales configurados? Entonces el guion no se usa. */
-const REAL = Boolean(process.env.E2E_MODEL_BASE_URL?.trim() && process.env.E2E_MODEL_ID?.trim());
+// El guion es una validación explícitamente sin proveedor. Una configuración
+// incompleta de medición no puede degradarse en silencio a ese modo.
+const baseUrl = process.env.E2E_MODEL_BASE_URL?.trim();
+const modelId = process.env.E2E_MODEL_ID?.trim();
+const realRequested =
+  process.env.E2E_MODEL_BASE_URL !== undefined || process.env.E2E_MODEL_ID !== undefined;
+if (realRequested && (!baseUrl || !modelId)) {
+  throw new Error(
+    'Medición incompleta: E2E_MODEL_BASE_URL y E2E_MODEL_ID deben estar configuradas y no vacías. ' +
+      'Para validar sin modelo, quita las dos variables.',
+  );
+}
+const REAL = realRequested;
+const modelEnv = REAL ? { PA_BASE_URL: baseUrl, PA_MODEL: modelId } : {};
+// Selección solicitada, no identidad observada en cada llamada (puede haber fallback).
+export const measurement = REAL ? { mode: 'real', modelId } : { mode: 'scripted' };
 
 export const esTexto = (t) => (r) => r.kind === 'text' && String(r.text ?? '').includes(t);
 // Para texto que escribe el MODELO: con modelo real la capitalización es libre
@@ -65,17 +79,12 @@ function enUnRato() {
  * solo corre en modo validación (sin clave). `opts.env` se aplica en ambos modos.
  */
 async function conDaemonModelo(script, fn, opts = {}) {
-  const env = REAL
-    ? {
-        PA_BASE_URL: process.env.E2E_MODEL_BASE_URL.trim(),
-        PA_MODEL: process.env.E2E_MODEL_ID.trim(),
-        ...(opts.env ?? {}),
-      }
-    : opts.env;
+  const env = { ...modelEnv, ...opts.env };
   const qa = await startQaDaemon({
     script: REAL ? [] : script,
-    modeloReal: REAL,
     ...opts,
+    modeloReal: REAL,
+    offlineValidation: !REAL,
     env,
   });
   try {
@@ -400,12 +409,8 @@ export const cases = [
               { text: 'Apuntado.' },
             ],
         modeloReal: REAL,
-        env: REAL
-          ? {
-              PA_BASE_URL: process.env.E2E_MODEL_BASE_URL.trim(),
-              PA_MODEL: process.env.E2E_MODEL_ID.trim(),
-            }
-          : {},
+        offlineValidation: !REAL,
+        env: modelEnv,
       });
       const dir = qa1.workDir;
       let qa2 = null;
@@ -422,13 +427,9 @@ export const cases = [
                 { text: `Tu talla de bici es ${dato}.` },
               ],
           modeloReal: REAL,
+          offlineValidation: !REAL,
           workDir: dir,
-          env: REAL
-            ? {
-                PA_BASE_URL: process.env.E2E_MODEL_BASE_URL.trim(),
-                PA_MODEL: process.env.E2E_MODEL_ID.trim(),
-              }
-            : {},
+          env: modelEnv,
         });
         qa2.say('mem', '¿qué talla de bici tengo?');
         await qa2.waitOutbox(esTexto(dato), T, 'el dato tras reiniciar el daemon');

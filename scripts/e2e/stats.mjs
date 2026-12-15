@@ -152,6 +152,10 @@ export function markdown(summary, verdict, meta = {}, tr = null) {
   out.push('');
   if (meta.when) out.push(`Fecha: ${meta.when}${meta.target ? ` · Entorno: ${meta.target}` : ''}`);
   if (meta.commit) out.push(`Commit: ${meta.commit}`);
+  if (meta.measurement?.mode === 'scripted') out.push('Modo: guionizado, sin modelo real.');
+  if (meta.measurement?.mode === 'real') {
+    out.push(`Modo: modelo real solicitado (${meta.measurement.modelId}).`);
+  }
   out.push('');
   out.push(
     `**${verdict.ok ? 'CUMPLE' : 'NO CUMPLE'}**: global ${pct(summary.global.rate)} (${summary.global.passes}/${summary.global.runs}), cota inferior 95 %: ${pct(summary.global.wilsonLower)}`,

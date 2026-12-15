@@ -7,7 +7,14 @@ respuesta del modelo. Sirve para medir el salto 6→8/10 y para comparar modelos
 
 ## Modo validación (determinista, sin modelo)
 
-Sin variables de entorno la batería corre contra fakellm y se autocomprueba:
+Sin `E2E_MODEL_BASE_URL` ni `E2E_MODEL_ID` la batería corre contra fakellm y se
+autocomprueba. Si una de las variables está definida, las dos deben estar completas;
+una configuración a medias se rechaza antes de correr un caso. Usa un checkout
+sin `.env`: el modo guionizado no hereda claves ni selectores de proveedor del
+entorno y usa fakellm en loopback. Desactiva las rutas conocidas de descarga
+por arranque: embedder de recall, consolidación de fondo y precargas de voz (inmediata
+y diferida). Este aislamiento de configuración no impone una barrera general de red;
+usa solo fixtures controlados y no dirige la batería a sitios reales.
 
 ```
 node scripts/e2e/run.mjs --battery scripts/e2e/bateria-modelos.mjs --repeats 1 --label validacion --out e2e-report
@@ -48,3 +55,27 @@ node scripts/e2e/run.mjs --battery scripts/e2e/bateria-modelos.mjs --repeats 5 -
   vía sonda con la tele falsa, `fake-lg.mjs`).
 - El caso `recordatorios/disparar` espera un cron real (~2-3 min): es el más lento
   con diferencia.
+
+## Protocolo para medir computer use con DeepSeek
+
+- Usar un entorno desechable con Chrome, perfil nuevo y páginas de prueba en loopback.
+  Empezar con una tarea de pestaña, una de formulario y una de descarga. Los guiones
+  de `qa/bench-tareas/` son la referencia para las páginas y los oráculos, no los pasos
+  que recibe el modelo. El modelo recibe solo el objetivo y la URL del fixture.
+- Antes de gastar cuota, confirmar proveedor, identificador de modelo, permiso y
+  presupuesto de llamadas. OpenCode Go y `opencode-local` son recorridos distintos.
+  El informe identifica el modo y, para real, el modelo **solicitado**, nunca demuestra
+  qué modelo respondió. Registrar aparte fallbacks y reintentos; no contabilizar una
+  respuesta del fallback como un acierto de DeepSeek. No registrar prompts ni claves.
+  El runner no calcula tendencias de N2 real hasta poder confirmar el recorrido y
+  el modelo efectivos de las dos pasadas.
+- Propuesta de instrumentación: por turno medir con reloj monotónico la espera del
+  proveedor (envío, primer contenido, fin de stream por intento), el tiempo de ejecución
+  de browser (con resolución, acción y verificación interna por separado), y el oráculo
+  externo (DOM o bytes). Medir además la pared de extremo a extremo; no sumar dos
+  intervalos que se solapan. Separar arranque, cola del canal QA y espera humana.
+- Los ms del runner actual son pared del caso: incluyen arranque y oráculo, no son
+  tiempo del proveedor. La batería de 33 tareas Chrome usa un guion sin LLM y tampoco
+  mide decisiones ni latencia de DeepSeek. Hasta que haya una corrida real autorizada,
+  cualquier prueba de este protocolo sin cuota es una validación del mecanismo, no
+  evidencia de calidad o tiempo del modelo.

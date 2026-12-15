@@ -97,6 +97,87 @@ function leeJsonl(file, desdeByte = 0) {
     });
 }
 
+// N2 en modo guion no hereda llaves, rutas de proveedor, proxies, precargas de
+// Node ni ajustes de modelos del proceso que invoca la batería. Conserva solo
+// lo necesario para localizar ejecutables, temporales y el entorno de Windows.
+const OFFLINE_HOST_KEYS = new Set([
+  'PATH',
+  'PATHEXT',
+  'SYSTEMROOT',
+  'WINDIR',
+  'SYSTEMDRIVE',
+  'COMSPEC',
+  'TEMP',
+  'TMP',
+  'TMPDIR',
+  'LANG',
+  'LC_ALL',
+  'LC_CTYPE',
+  'DISPLAY',
+  'WAYLAND_DISPLAY',
+]);
+const OFFLINE_FIXTURE_KEYS = new Set([
+  'PA_SECRET_SITE_127_0_0_1_USERNAME',
+  'PA_SECRET_SITE_127_0_0_1_PASSWORD',
+]);
+
+export function offlineHarnessEnv(host, fixtures) {
+  const env = Object.fromEntries(
+    Object.entries(host).filter(([key]) => OFFLINE_HOST_KEYS.has(key.toUpperCase())),
+  );
+  for (const [key, value] of Object.entries(fixtures ?? {})) {
+    if (!OFFLINE_FIXTURE_KEYS.has(key)) {
+      throw new Error('La validación N2 guionizada solo admite las claves del fixture local.');
+    }
+    env[key] = value;
+  }
+  return env;
+}
+
+export function assertOfflineCheckout(root) {
+  // El CLI lee .env desde cwd y el directorio de instalación. Ambos apuntan
+  // aquí en los modos src y dist del harness. No se lee ni copia el archivo.
+  if (existsSync(join(root, '.env'))) {
+    throw new Error('La validación N2 guionizada requiere un checkout sin .env.');
+  }
+}
+
+/** Entorno final que se entrega al proceso del daemon, sin iniciar ningún hijo. */
+export function buildQaDaemonEnv(host, { real, isolated, fixtures, stateDir, home, port }) {
+  return {
+    ...(isolated ? offlineHarnessEnv(host, fixtures) : host),
+    PA_STATE_DIR: stateDir,
+    PA_QA_CHANNEL: '1',
+    PA_QA_OWNER_DM: '1',
+    PA_VAULT_BACKEND: 'portable',
+    PA_DESKTOP: '0',
+    PA_WEB_PORT: '0',
+    TZ: 'Europe/Madrid',
+    PA_SECRET_TELEGRAM_BOTTOKEN: '123456:fake-token-never-used',
+    PA_SECRET_TELEGRAM_ALLOWEDUSERIDS: '4242',
+    PA_SECRET_TELEGRAM_OWNERID: '4242',
+    PA_SECRET_PROVIDER_APIKEY: 'fake',
+    PA_API_KEY: 'fake',
+    PA_PROVIDER_PRESET: 'openrouter',
+    // Con modelo real el endpoint y el modelo llegan por opts.env; sin él, fakellm.
+    ...(real ? {} : { PA_BASE_URL: `http://127.0.0.1:${port}/v1`, PA_MODEL: 'test/model' }),
+    HOME: home,
+    // La cache de modelos (whisper del STT) se comparte entre casos de la máquina:
+    // una descarga la primera vez y la batería no depende de la red después.
+    HF_HOME: isolated
+      ? join(home, 'hf-cache')
+      : (host.HF_HOME ?? join(tmpdir(), 'pa-e2e-hf-cache')),
+    ...(isolated
+      ? {
+          PA_SEMANTIC_RECALL: '0',
+          PA_MEMORY_CONSOLIDATE: '0',
+          PA_VOZ_PRECALENTAR: '0', // Whisper y TTS diferidos en el arranque.
+          PA_TTS_LOCAL: 'off', // También la precarga inmediata, incluso en Windows.
+        }
+      : (fixtures ?? {})),
+  };
+}
+
 /**
  * Arranca daemon + fakellm. Devuelve el manejador del caso:
  * { workDir, stateDir, say, waitOutbox, outbox, dbRoutines, stop }.
@@ -108,8 +189,13 @@ function leeJsonl(file, desdeByte = 0) {
  * daemon tarda lo que tarde el modelo: sube los timeouts de arranque y de outbox.
  */
 export async function startQaDaemon(opts = {}) {
-  registraHooks();
   const real = opts.modeloReal === true;
+  const isolated = opts.offlineValidation === true;
+  if (isolated && real)
+    throw new Error('N2 no puede ejecutar un modelo real en validación offline.');
+  if (isolated) assertOfflineCheckout(REPO);
+  const fakeHostEnv = isolated ? offlineHarnessEnv(process.env) : process.env;
+  registraHooks();
   const workDir = opts.workDir ?? mkdtempSync(join(tmpdir(), 'pa-e2e-qa-'));
   mkdirSync(workDir, { recursive: true });
   chmodSync(workDir, 0o700);
@@ -127,12 +213,21 @@ export async function startQaDaemon(opts = {}) {
   writeFileSync(`${scriptFile}.idx`, '0');
   const requestsLog = join(workDir, 'requests.jsonl');
   const port = 20_000 + Math.floor(Math.random() * 20_000);
+  const daemonEnv = buildQaDaemonEnv(process.env, {
+    real,
+    isolated,
+    fixtures: opts.env,
+    stateDir,
+    home,
+    port,
+  });
 
   let fakellm = null;
   if (!real) {
     const fakellmLog = openSync(join(workDir, 'fakellm.log'), 'a');
     fakellm = spawn(process.execPath, [FAKELLM, String(port), scriptFile, requestsLog], {
       stdio: ['ignore', 'ignore', fakellmLog],
+      env: fakeHostEnv,
     });
     closeSync(fakellmLog);
     vivos.add(fakellm);
@@ -147,29 +242,7 @@ export async function startQaDaemon(opts = {}) {
     // SIGTERM (p. ej. el MCP stdio de vendor/tech-pay-spain) y el stop tiene que
     // llevarse el grupo entero; si no, el runner declara fuga aunque el caso pasara.
     detached: process.platform !== 'win32',
-    env: {
-      ...process.env,
-      PA_STATE_DIR: stateDir,
-      PA_QA_CHANNEL: '1',
-      PA_QA_OWNER_DM: '1',
-      PA_VAULT_BACKEND: 'portable',
-      PA_DESKTOP: '0',
-      PA_WEB_PORT: '0',
-      TZ: 'Europe/Madrid',
-      PA_SECRET_TELEGRAM_BOTTOKEN: '123456:fake-token-never-used',
-      PA_SECRET_TELEGRAM_ALLOWEDUSERIDS: '4242',
-      PA_SECRET_TELEGRAM_OWNERID: '4242',
-      PA_SECRET_PROVIDER_APIKEY: 'fake',
-      PA_API_KEY: 'fake',
-      PA_PROVIDER_PRESET: 'openrouter',
-      // Con modelo real el endpoint y el modelo llegan por opts.env; sin él, fakellm.
-      ...(real ? {} : { PA_BASE_URL: `http://127.0.0.1:${port}/v1`, PA_MODEL: 'test/model' }),
-      HOME: home,
-      // La cache de modelos (whisper del STT) se comparte entre casos de la máquina:
-      // una descarga la primera vez y la batería no depende de la red después.
-      HF_HOME: process.env.HF_HOME ?? join(tmpdir(), 'pa-e2e-hf-cache'),
-      ...(opts.env ?? {}),
-    },
+    env: daemonEnv,
   });
   closeSync(daemonLog);
   vivos.add(daemon);

@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
@@ -15,6 +15,63 @@ describe('run.mjs de punta a punta', () => {
     writeFileSync(file, cuerpo);
     return file;
   };
+
+  it.each([
+    { E2E_MODEL_BASE_URL: 'https://opencode.ai/inference/go/openai/v1' },
+    { E2E_MODEL_ID: 'deepseek-v4.1-flash' },
+    { E2E_MODEL_BASE_URL: '  ', E2E_MODEL_ID: '' },
+  ])('rechaza configuración parcial de modelo antes de correr casos: %j', (envModel) => {
+    const dir = nuevoDir();
+    const out = join(dir, 'out');
+    try {
+      const r = spawnSync(
+        process.execPath,
+        [script, '--battery', resolve('scripts/e2e/bateria-modelos.mjs'), '--out', out],
+        { encoding: 'utf8', env: { ...envModel } },
+      );
+      expect(r.status, r.stderr).toBe(2);
+      expect(r.stderr).toContain('Medición incompleta');
+      expect(existsSync(out)).toBe(false);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('etiqueta el modo y no compara resultados reales ni con el mismo modelo solicitado', () => {
+    const dir = nuevoDir();
+    const out = join(dir, 'out');
+    try {
+      const modes = [
+        { mode: 'scripted' },
+        { mode: 'real', modelId: 'modelo-a' },
+        { mode: 'real', modelId: 'modelo-b' },
+        { mode: 'real', modelId: 'modelo-b' },
+      ];
+      const history = [];
+      for (const [i, measurement] of modes.entries()) {
+        const bat = escribeBateria(
+          dir,
+          `export const measurement = ${JSON.stringify(measurement)};
+           export const cases = [{ id: 'uno', flow: 'a', run: async () => {} }];`,
+        );
+        const r = spawnSync(
+          process.execPath,
+          [script, '--battery', bat, '--out', out, '--repeats', '1'],
+          {
+            encoding: 'utf8',
+          },
+        );
+        expect(r.status, r.stderr).toBe(0);
+        const md = readFileSync(join(out, 'latest.md'), 'utf8');
+        expect(md).toContain(i === 0 ? 'Modo: guionizado' : 'Modo: modelo real solicitado');
+        expect(md).not.toContain('Respecto al informe anterior:');
+        history.push(JSON.parse(readFileSync(join(out, 'latest.json'), 'utf8')).meta.measurement);
+      }
+      expect(history).toEqual(modes);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
 
   it('batería verde: exit 0 y escribe latest.json, latest.md e history.jsonl', () => {
     const dir = nuevoDir();
