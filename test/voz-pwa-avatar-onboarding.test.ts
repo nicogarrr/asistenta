@@ -134,6 +134,20 @@ describe('onboarding de primer uso', () => {
     expect(parseOnboarding('{roto')).toEqual(ONBOARDING_INICIAL);
   });
 
+  it('la guía se autoabre tras el load, no antes de que se guarde el token de la URL', () => {
+    const html = renderPage();
+    // El script de la guía corre antes que el que guarda ?token=; el chequeo
+    // de primer uso tiene que esperar al load o la primera visita no vería
+    // nunca la guía (regresión medida con navegador real 2026-12-15).
+    expect(html).toContain("window.addEventListener('load', autoAbrirPrimerUso)");
+    expect(html).toContain("document.readyState === 'complete'");
+  });
+
+  it('todas las secciones de lo programado tienen texto de vacío', () => {
+    const html = renderPage();
+    expect(html).toContain('El ojo de águila no vigila nada.');
+  });
+
   it('el panel trae la guía, el avatar y la navegación móvil', () => {
     const html = renderPage();
     expect(html).toContain('<dialog id="guia"');
