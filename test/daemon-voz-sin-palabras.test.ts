@@ -12,6 +12,8 @@ vi.mock('../src/voice/stt.js', async (original) => ({
   transcribeVoiceNote: vi.fn(),
 }));
 
+vi.mock('../src/daemon/context-note.js', () => ({ buildContextNote: () => '' }));
+
 const stt = vi.mocked(transcribeVoiceNote);
 afterEach(() => {
   vi.useRealTimers();
@@ -42,6 +44,16 @@ function fixture() {
     active: false,
     gate: { clearTaint: vi.fn(), clearSession: vi.fn() },
   } as unknown as Thread;
+  // Captura el prompt completo sin llamar a un proveedor ni enviar una respuesta guionizada.
+  const agentRun = vi.fn(async (_prompt: string) => {
+    thread.generation += 1;
+    return null;
+  });
+  thread.agent = {
+    run: agentRun,
+    attachContext: vi.fn(),
+    messages: [],
+  } as unknown as Thread['agent'];
   const visible: string[] = [];
   const telegram = {
     account: nota.account,
@@ -58,6 +70,12 @@ function fixture() {
     telegram,
     sessions: { begin: () => '', end: vi.fn() },
     threadInbound: new Map(),
+    messageThread: new Map(),
+    inboundFor: () => nota,
+    threads: new Map(),
+    esHiloDueno: () => false,
+    episodiosDelTurno: () => '',
+    instincts: { scopes: () => [], rulesIn: () => [], suggestIn: () => [] },
     threadOutputs: { bind: vi.fn(), release: vi.fn() },
     turnWatchdog: { begin: vi.fn(), end: vi.fn() },
     autoRetries: { cancel: vi.fn(), schedule: vi.fn() },
@@ -88,10 +106,87 @@ function fixture() {
     if (beginInbound(mensaje, chatKey(mensaje), entrada))
       await run(thread, mensaje, mensaje.text, {});
   };
-  return { nota, thread, wav, telegram, deps, visible, recibir, run };
+  return { nota, thread, wav, telegram, deps, visible, recibir, run, agentRun };
 }
 
 describe('turnos de voz sin palabras', () => {
+  it.each(['descarga', 'decodificación'] as const)(
+    'recupera la voz posterior sin sustituir el primer clip con fallo de %s',
+    async (failure) => {
+      const f = fixture();
+      const failedDownload = failure === 'descarga';
+      const first = Buffer.from('clip ilegible');
+      const firstAction = failedDownload ? 'descargar' : 'transcribir';
+      f.telegram.downloadFile
+        .mockResolvedValueOnce(failedDownload ? null : first)
+        .mockResolvedValueOnce(f.wav)
+        .mockResolvedValueOnce(f.wav);
+      if (!failedDownload) {
+        stt.mockRejectedValueOnce(new SttError('entrada de audio ilegible'));
+      }
+      stt
+        .mockResolvedValueOnce({ text: 'abre la tele', durationSeconds: 1 })
+        .mockResolvedValueOnce({ text: ' ', durationSeconds: 1 });
+      await f.recibir({
+        ...f.nota,
+        text: 'Resume este álbum.',
+        replyToMessageId: '99',
+        replyQuote: 'Cita del mensaje anterior.',
+        albumAudios: [
+          { fileId: 'segundo', messageId: '102', mimeType: 'audio/wav' },
+          { fileId: 'tercero', messageId: '103', mimeType: 'audio/wav' },
+        ],
+      });
+      expect(f.telegram.downloadFile.mock.calls).toEqual([
+        [f.nota.audioFileId],
+        ['segundo'],
+        ['tercero'],
+      ]);
+      expect(stt).toHaveBeenCalledTimes(failedDownload ? 2 : 3);
+      expect(f.deps.recall.setTranscript).toHaveBeenCalledWith(f.thread.key, '102', 'abre la tele');
+      expect(f.deps.recall.setTranscript).not.toHaveBeenCalledWith(
+        f.thread.key,
+        '101',
+        expect.anything(),
+      );
+      expect(f.deps.docMemory.indexTranscript).toHaveBeenCalledWith(
+        expect.anything(),
+        '102',
+        'abre la tele',
+        'Resume este álbum.',
+      );
+      expect(f.visible).toEqual([`Del álbum: 1 clip no se pudo ${firstAction}.`]);
+      expect(f.agentRun.mock.calls[0]?.[0]).toBe(
+        `Cita del mensaje anterior.\nResume este álbum.\n[Álbum de 3 audios] (1/3) [no se pudo ${firstAction}]\n(2/3) abre la tele\n(3/3) [sin palabras]`,
+      );
+      expect(f.deps.tvFastPath).not.toHaveBeenCalled();
+      expect(f.deps.atenderIntencionesDe).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each([false, true])(
+    'si no hay palabras, avisa sin inventar transcripción (todos fallan: %s)',
+    async (allFailed) => {
+      const f = fixture();
+      f.telegram.downloadFile
+        .mockRejectedValueOnce(new Error('descarga fallida'))
+        .mockResolvedValueOnce(f.wav);
+      if (allFailed) stt.mockRejectedValueOnce(new SttError('transcripción no disponible'));
+      else stt.mockResolvedValueOnce({ text: ' ', durationSeconds: 0.1 });
+      await f.recibir({ ...f.nota, albumAudios: [{ fileId: 'segundo', messageId: '102' }] });
+      expect(f.telegram.downloadFile.mock.calls).toEqual([[f.nota.audioFileId], ['segundo']]);
+      expect(stt).toHaveBeenCalledOnce();
+      const expected = allFailed
+        ? 'No he podido procesar ningún clip del álbum.'
+        : 'No he oído palabras en los clips del álbum que pude procesar.';
+      const suffix = allFailed ? ' y 1 clip no se pudo transcribir' : '';
+      expect(f.visible).toEqual([
+        `${expected} ¿Me lo repites o me lo escribes?\nDel álbum: 1 clip no se pudo descargar${suffix}.`,
+      ]);
+      expect(f.agentRun).not.toHaveBeenCalled();
+      expect(f.thread.userRequests).toBeUndefined();
+    },
+  );
   it('un álbum silencioso cierra el turno con el aviso de que no se oyó ninguna palabra', async () => {
     const f = fixture();
     f.telegram.downloadFile.mockResolvedValue(pcmToWavPcm16(new Float32Array(1600), 16000));
