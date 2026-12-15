@@ -89,7 +89,10 @@ function scripted(build: () => AssistantMessage): FauxResponseFactory {
 }
 
 /** Navegador falso: devuelve el texto que se le dé para cada acción. */
-function fakeBrowser(answers: Record<string, string>): AgentTool {
+function fakeBrowser(
+  answers: Record<string, string>,
+  details: Record<string, Record<string, unknown>> = {},
+): AgentTool {
   return {
     name: 'browser',
     label: 'browser',
@@ -97,7 +100,10 @@ function fakeBrowser(answers: Record<string, string>): AgentTool {
     parameters: { type: 'object', properties: { action: { type: 'string' } } },
     execute: async (_id: string, args: unknown) => {
       const action = String((args as { action?: unknown }).action ?? '');
-      return { content: [{ type: 'text', text: answers[action] ?? 'ok' }], details: {} };
+      return {
+        content: [{ type: 'text', text: answers[action] ?? 'ok' }],
+        details: details[action] ?? {},
+      };
     },
   } as unknown as AgentTool;
 }
@@ -193,6 +199,44 @@ describe('revisor del «hecho»: el bucle real', () => {
     const result = await agent.run('añade leche al carrito');
     expect(doneCheckLine(result, {})).toBeNull();
   });
+
+  it.each([false, true])(
+    'aviso si afirma guardado tras arrastrar (snapshot: %s)',
+    async (preview) => {
+      faux.setResponses([
+        scripted(() => browserCall('c1', 'drag')),
+        ...(preview ? [scripted(() => browserCall('c2', 'snapshot'))] : []),
+        scripted(() => fauxAssistantMessage('El nuevo orden quedó guardado.')),
+      ]);
+      const agent = await makeAgent(
+        fakeBrowser(
+          { drag: 'Gesto enviado', snapshot: 'Nuevo orden visible: C, A, B' },
+          { drag: { ok: true, outcomeVerified: false } },
+        ),
+        makeGate({ allow: ['browser'] }),
+      );
+      const result = await agent.run('mueve C al principio y guarda el orden');
+      expect(result.steps[0]).toMatchObject({ tool: 'browser', action: 'drag', ok: true });
+      expect(result.steps[0]?.warn).toContain('no se comprobó que se guardara');
+      expect(result.steps.filter((s) => s.action === 'drag')).toHaveLength(1);
+      expect(doneCheckLine(result, {})).toContain('no se comprobó que se guardara');
+      expect(
+        doneCheckLine(
+          {
+            ...result,
+            text: 'El orden quedó guardado, pero no he podido comprobar la sincronización.',
+          },
+          {},
+        ),
+      ).toContain('no se comprobó que se guardara');
+      expect(
+        doneCheckLine(
+          { ...result, text: 'Guardé el nuevo orden; otro campo quedó sin guardar.' },
+          {},
+        ),
+      ).toContain('no se comprobó que se guardara');
+    },
+  );
 
   it('un clic limpio y «hecho»: sin aviso', async () => {
     faux.setResponses([

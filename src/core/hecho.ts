@@ -71,6 +71,15 @@ export function stepWarning(resultText: string): string {
   return '';
 }
 
+const DRAG_UNVERIFIED = 'el gesto de arrastre se envió, pero no se comprobó que se guardara';
+
+/** Consume browser.drag's structured result, not words quoted from the page. */
+export function dragOutcomeWarning(tool: string, action: string, result: unknown): string {
+  if (tool !== 'browser' || action !== 'drag') return '';
+  const details = (result as { details?: { outcomeVerified?: unknown } } | null)?.details;
+  return details?.outcomeVerified === false ? DRAG_UNVERIFIED : '';
+}
+
 const CLAIM =
   /(?<![\p{L}\p{N}])(?:hecho(?! de)|listo|ya est[aá]|terminad[oa]|completad[oa]|he (?:a[ñn]adido|enviado|mandado|comprado|pedido|reservado|creado|guardado|puesto|cambiado|borrado|apuntado|rellenado|pagado|hecho|completado|activado|desactivado|programado|subido|publicado|cancelado|quitado|metido|seleccionado|elegido|marcado)|a[ñn]adid[oa]s? al carrito|enviad[oa] correctamente)(?![\p{L}\p{N}])/iu;
 
@@ -96,7 +105,6 @@ function isRead(step: RunStep): boolean {
  * snapshot, una captura): el modelo vio el resultado y su «hecho» se basa en eso.
  */
 export function unverifiedDone(text: string, steps: readonly RunStep[]): string | null {
-  if (!claimsDone(text)) return null;
   let last = -1;
   for (let i = steps.length - 1; i >= 0; i--) {
     const step = steps[i];
@@ -107,6 +115,13 @@ export function unverifiedDone(text: string, steps: readonly RunStep[]): string 
   }
   if (last < 0) return null;
   const step = steps[last] as RunStep;
+  if (step.tool === 'browser' && step.action === 'drag' && step.warn === DRAG_UNVERIFIED) {
+    // A snapshot can show the reordered preview even when drop was rejected.
+    // A read in the trace, by itself, is not proof that the new order was saved.
+    // A caveat about something else in the reply cannot clear this warning.
+    return text.trim() ? DRAG_UNVERIFIED : null;
+  }
+  if (!claimsDone(text)) return null;
   const problem = !step.ok
     ? `la última acción (${step.tool}${step.action ? ` · ${step.action}` : ''}) dio error`
     : step.warn

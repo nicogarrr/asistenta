@@ -17,10 +17,14 @@ reformatea el valor después de escribir; la tool debe verificar el estado final
 El informe JSON (`PA_BENCH_OUT`) incluye `latency`: p50/p95 por acción y global. Una
 mejora que baje del 100 % de aciertos no entra aunque sea más rápida.
 
-Dos precisiones sobre la medición: la tarea de descarga CSV verifica los BYTES del fichero
+Precisiones sobre la medición: la tarea de descarga CSV verifica los BYTES del fichero
 bajado (contenido real en disco), no el DOM; y los percentiles por acción solo cuentan
 llamadas que no lanzaron excepción — el tiempo por tarea sí incluye los timeouts que
-acaban en excepción (p. ej. los 15 s del combobox en la base).
+acaban en excepción (p. ej. los 15 s del combobox en la base). El caso de arrastre
+HTML5 comprueba el orden visible: un widget puede cambiarlo durante la previsualización
+sin llegar a guardar en `drop`. No mide persistencia del arrastre. El aviso al
+revisar la respuesta se limita a cuando el arrastre es la última acción que
+cambió algo; no atribuye a un arrastre anterior lo que pasó tras otras escrituras.
 
 Un agente ideal guionizado hace las llamadas; el resultado lo decide el DOM final (oráculo), no el
 mensaje de la tool. Mide las PRIMITIVAS, no al modelo. NO demuestra que Renfe, Uber o Cabify

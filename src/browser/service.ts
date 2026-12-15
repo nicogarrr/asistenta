@@ -2736,9 +2736,9 @@ export class BrowserService {
    * sliders that do not react to keyboard). Real mouse moves, not a synthetic
    * dragstart: the sortable widgets that broke real tasks listen to pointer or
    * mouse events, and several intermediate moves are what make them re-sort.
-   * Native HTML5 drags do start (dragstart/dragover fire) but Chromium never
-   * delivers `drop` to the page: a widget that only COMMITS on drop shows the
-   * reordered list without confirming it. Known limitation, no fake events.
+   * A resolved gesture is not proof of a saved result. HTML5 widgets can paint
+   * a preview in dragover and then reject drop. This method does not inspect
+   * the app's commit or manufacture a drop event.
    */
   async dragTarget(
     scope: string,
