@@ -643,7 +643,7 @@ export function createBrowserTool(
       'Control a real browser (prefer over computer: uses DOM).',
       'Flow: 1) action=open at site root (never guess deep URLs); visible: true if user wants to watch/hear (headless: no audio, nothing shown).',
       '2) action=snapshot to read page text and elements (ref/selector); full: true lists off-screen elements.',
-      '3) action=click/fill/press/choose/pick via snapshot refs or visible text; action=back/tabs/close for navigation and tab management. download (selector) saves to Asistenta downloads (no executables); upload (selector, file in Documents/Desktop/Downloads) attaches. Both ask owner every time.',
+      '3) action=click/fill/press/choose/pick via snapshot refs or visible text; action=back/tabs/close for navigation and tab management. download (selector) saves to Asistenta downloads (no executables); upload (selector, file in Documents/Desktop/Downloads) selects a file; the page may send it automatically. Both ask owner every time.',
       'Menus that only open on mouseover: action=hover on the trigger first, then click the item. Sortable lists/cards: action=drag (selector, dest).',
       'Scroll: omit the target to scroll the page; use direction plus unique CSS or a snapshot ref for a panel in the main document to move that panel; omit direction and give CSS, ref or visible text to bring an element into view.',
       '4) action=screenshot only for canvas/video/rendered UI (send=true to show user).',
@@ -1239,12 +1239,13 @@ export function createBrowserTool(
               {
                 type: 'text',
                 text: r.ok
-                  ? `Fichero «${approved.name}» puesto en el campo. Todavía no se ha enviado nada: el envío es el botón de la página, que pregunta aparte.${dialogsNote(service, scope)}`
+                  ? `Fichero «${approved.name}» puesto en el campo. No he comprobado si la página lo envió. Comprueba el estado en la página antes de pulsar Enviar o repetir.${dialogsNote(service, scope)}`
                   : `${r.error ?? 'No he podido subir el fichero.'}${dialogsNote(service, scope)}`,
               },
             ],
             details: {
               ok: r.ok,
+              delivery: 'unverified',
               name: approved.name,
               size: approved.size,
               candidates: r.candidates,
