@@ -6,6 +6,7 @@ import { dirname, join } from 'node:path';
 import { afterAll, beforeAll, expect, it } from 'vitest';
 import { ROUTES } from '../qa/bench-tareas/fixtures.js';
 import { BrowserService } from '../src/browser/service.js';
+import { configurarAdjuntos } from '../src/mail/adjuntos.js';
 import { createBrowserTool } from '../src/tools/browser.js';
 import { describeBrowser } from './helpers/real-browser.js';
 
@@ -68,11 +69,22 @@ describeBrowser('batería de tareas del navegador (sintética)', () => {
     });
     await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
     base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+    // Uploads pasan por la misma cerca que en producción: una carpeta de usuario
+    // («Descargas») registrada como raíz de adjuntos, y la foto de aprobación que
+    // deja gateHint antes de ejecutar.
+    mkdirSync(join(root, 'Descargas'), { recursive: true });
+    writeFileSync(join(root, 'Descargas', 'factura.pdf'), '%PDF-1.4 factura de prueba');
+    configurarAdjuntos({
+      creadosDir: join(root, 'creados'),
+      stateDir: join(root, 'estado'),
+      roots: [join(root, 'Descargas')],
+    });
   });
 
   afterAll(async () => {
     await service.closeAll();
     server.close();
+    configurarAdjuntos(null);
     rmSync(root, { recursive: true, force: true });
     const ok = results.filter((r) => r.ok).length;
     console.log(
@@ -217,6 +229,106 @@ describeBrowser('batería de tareas del navegador (sintética)', () => {
     async () => {
       const v = await dom("return document.getElementById('nac').value");
       return [v === '17/03/1990', `valor=${v}`];
+    },
+  );
+
+  task(
+    'filtro de precio con deslizador (range)',
+    '/deslizador',
+    async () => {
+      await call({ action: 'fill', selector: 'Precio máximo', text: '100' });
+    },
+    async () => {
+      const v = await dom(
+        "return document.getElementById('precio').value + '|' + document.getElementById('lista').innerText",
+      );
+      return [v === '100|Ratón 25 €\nTeclado 60 €', `estado=${v}`];
+    },
+  );
+
+  task(
+    'lista ordenable arrastrando (pointer events)',
+    '/ordenar',
+    async () => {
+      await call({ action: 'drag', selector: 'Enviar el CV', dest: 'Pagar facturas' });
+    },
+    async () => {
+      const v = await dom("return document.getElementById('orden').textContent");
+      return [v === 'Orden: c,a,b', `orden=${v}`];
+    },
+  );
+
+  task(
+    'menú que solo se abre al pasar el ratón',
+    '/menu-hover',
+    async () => {
+      await call({ action: 'hover', selector: 'Productos' });
+      await call({ action: 'click', selector: 'Ofertas' });
+    },
+    async () => {
+      const v = await dom("return document.getElementById('titulo').textContent");
+      return [v === 'Ofertas de temporada', `titulo=${v}`];
+    },
+  );
+
+  task(
+    'scroll infinito dentro de un contenedor',
+    '/infinito',
+    async () => {
+      await call({ action: 'wait_for', with: 'Vuelo 10' });
+      await call({ action: 'scroll', selector: '#caja', direction: 'bottom' });
+      await call({ action: 'wait_for', with: 'Vuelo 20' });
+      await call({ action: 'scroll', selector: '#caja', direction: 'bottom' });
+      await call({ action: 'wait_for', with: 'Vuelo 30' });
+      await call({ action: 'scroll', selector: '#caja', direction: 'bottom' });
+      await call({ action: 'wait_for', with: 'Vuelo 40' });
+    },
+    async () => {
+      const v = await dom("return document.getElementById('lista').children.length");
+      return [Number(v) >= 40, `items=${v}`];
+    },
+  );
+
+  task(
+    'input de fichero oculto detrás de una etiqueta',
+    '/subida',
+    async () => {
+      const args = { action: 'upload', selector: 'Subir factura', file: 'factura.pdf' };
+      await tool.gateHint(args);
+      await call(args);
+    },
+    async () => {
+      const v = await dom("return document.getElementById('subido').textContent");
+      return [v === 'Recibida: factura.pdf', `texto=${v}`];
+    },
+  );
+
+  task(
+    'formulario dentro de shadow DOM',
+    '/sombra',
+    async () => {
+      await call({ action: 'fill', selector: 'Alias', text: 'nico' });
+      await call({ action: 'click', selector: 'Guardar alias' });
+    },
+    async () => {
+      const v = await dom(
+        "return document.querySelector('mi-form').shadowRoot.getElementById('ok').textContent",
+      );
+      return [v === 'Alias guardado: nico', `texto=${v}`];
+    },
+  );
+
+  task(
+    'enlace que abre una pestaña nueva',
+    '/pestana',
+    async () => {
+      await call({ action: 'click', selector: 'Abrir documento' });
+      await call({ action: 'tabs', sub: 'switch', index: 1 });
+      await call({ action: 'wait_for', with: 'condiciones' });
+    },
+    async () => {
+      const v = await dom('return document.title');
+      return [v === 'Documento', `titulo=${v}`];
     },
   );
 });
