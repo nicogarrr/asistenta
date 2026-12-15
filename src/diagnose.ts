@@ -29,6 +29,7 @@ import type { DatabaseSync } from 'node:sqlite';
 import { type ActionEntry, ActionLog } from './audit/log.js';
 import type { Config } from './config.js';
 import { wallHourMinute } from './datecontext.js';
+import { scrubLogValue } from './log.js';
 import { describeBusy, readBusyDetail } from './ocupada.js';
 import { paths, REPO_DIR } from './paths.js';
 import { loadDatabaseSync } from './sqlite.js';
@@ -114,7 +115,7 @@ export interface MessageGroup {
   level: 'warn' | 'error';
   /** Normalized key, so the same problem with different ids groups together. */
   key: string;
-  /** A verbatim example, never normalized: the reader needs the real message. */
+  /** A scrubbed example, not normalized: the reader needs the error context. */
   example: string;
   count: number;
   firstSeen: string;
@@ -181,6 +182,7 @@ export type DiagnoseData = {
   context: {
     provider: string | null;
     model: string | null;
+    /** Only the HTTP(S) origin; never provider credentials, route or query. */
     baseUrl: string | null;
     threads: number | null;
     wake: WakeStatus | null;
@@ -203,6 +205,16 @@ export interface DiagnoseReport {
 }
 
 const HOUR_MS = 3_600_000;
+
+/** Extra protection at the shareable-report boundary, including partially masked legacy headers. */
+function scrubDiagnosticText(text: string): string {
+  return scrubLogValue(
+    text.replace(
+      /\b((?:set[-_]?)?cookie|(?:proxy[-_]?)?authorization)["']?[ \t]*[:=][^\r\n]*(?:(?:\r\n|\r|\n)[ \t]+[^\r\n]*)*/gi,
+      '$1=[redacted]',
+    ),
+  );
+}
 
 function asText(value: unknown): string {
   return typeof value === 'string' ? value : '';
@@ -259,7 +271,9 @@ export function groupRepeated(entries: readonly LogEntry[], limit = 10): Message
     if (entry.level !== 'warn' && entry.level !== 'error') continue;
     // The error text is part of the key: "unhandled rejection: socket hang up" and
     // "unhandled rejection: ENOENT" are different problems that share a message.
-    const full = entry.detail ? `${entry.msg}: ${entry.detail}` : entry.msg;
+    const message = scrubDiagnosticText(entry.msg);
+    const detail = entry.detail ? scrubDiagnosticText(entry.detail) : null;
+    const full = detail ? `${message}: ${detail}` : message;
     const key = normalizeMessage(full);
     const seen = groups.get(key);
     if (seen) {
@@ -326,6 +340,16 @@ function parseLogLine(line: string): LogEntry | null {
 function readFileSafe(file: string): string | null {
   try {
     return readFileSync(file, 'utf8');
+  } catch {
+    return null;
+  }
+}
+
+function diagnosticOrigin(value: string | undefined): string | null {
+  if (!value) return null;
+  try {
+    const url = new URL(value);
+    return url.protocol === 'http:' || url.protocol === 'https:' ? url.origin : null;
   } catch {
     return null;
   }
@@ -522,8 +546,11 @@ export async function diagnose(deps: DiagnoseInput = {}): Promise<DiagnoseReport
       state.lastExit = {
         at: ex.at,
         reason: ex.reason,
-        error: ex.error ? `${ex.error.name ?? 'Error'}: ${ex.error.message ?? ''}` : undefined,
-        stack: ex.error?.stack,
+        error: ex.error
+          ? scrubDiagnosticText(`${ex.error.name ?? 'Error'}: ${ex.error.message ?? ''}`)
+          : undefined,
+        stack:
+          typeof ex.error?.stack === 'string' ? scrubDiagnosticText(ex.error.stack) : undefined,
       };
     }
   } catch {
@@ -565,7 +592,13 @@ export async function diagnose(deps: DiagnoseInput = {}): Promise<DiagnoseReport
     if (existsSync(pathsOf.actions)) files.push(pathsOf.actions);
     // ActionLog is the canonical reader: same parser as the rest of the daemon, and it
     // picks up the rotated generation too, so a rotation cannot hide the last actions.
-    read = new ActionLog({ file: pathsOf.actions }).recent(2000);
+    // Older action files did not scrub tool-supplied targets and details. Clean
+    // the copy here before both the recent list and per-tool summaries use it.
+    read = new ActionLog({ file: pathsOf.actions }).recent(2000).map((entry) => ({
+      ...entry,
+      ...(entry.target === undefined ? {} : { target: scrubDiagnosticText(entry.target) }),
+      ...(entry.detail === undefined ? {} : { detail: scrubDiagnosticText(entry.detail) }),
+    }));
   } catch (err) {
     problems.push(
       `no se pudo leer ${pathsOf.actions}: ${err instanceof Error ? err.message : String(err)}`,
@@ -663,7 +696,7 @@ export async function diagnose(deps: DiagnoseInput = {}): Promise<DiagnoseReport
   const context: DiagnoseData['context'] = {
     provider: model?.provider ?? null,
     model: model?.model ?? null,
-    baseUrl: model?.baseUrl ?? null,
+    baseUrl: diagnosticOrigin(model?.baseUrl),
     threads,
     wake,
     memory: dirStats(pathsOf.memory),
@@ -680,7 +713,7 @@ export async function diagnose(deps: DiagnoseInput = {}): Promise<DiagnoseReport
     approvals,
     context,
     files,
-    problems,
+    problems: problems.map(scrubDiagnosticText),
   };
 
   return { text: renderText(data), data: data as DiagnoseData & Record<string, unknown> };
@@ -870,7 +903,7 @@ function renderText(data: DiagnoseData): string {
   const contextLines: string[] = [];
   contextLines.push(
     context.model
-      ? `modelo: ${context.model} (${context.provider}) en ${context.baseUrl}`
+      ? `modelo: ${context.model} (${context.provider})${context.baseUrl ? ` en ${context.baseUrl}` : ''}`
       : 'modelo: no informado desde aquí (esta vista no ha recibido la configuración)',
   );
   contextLines.push(
