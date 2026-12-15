@@ -52,15 +52,31 @@ const PERMANENT_MARKERS = [
   /context length|too many tokens|maximum context/i,
   /invalid api key|unauthorized|\b401\b/i,
   /insufficient funds|\b402\b/i,
-  /model not found|\b404\b/i,
+  /\b404\b/i,
   /content filter/i,
 ];
 
 import { sliceSafe } from '../text.js';
 
+/** Solo una declaración directa o un código estructurado, no menciones en prosa. */
+export function isModelNotFoundError(message: string | null | undefined): boolean {
+  const body = (message ?? '')
+    .trim()
+    .replace(/^opencode serve:\s*/i, '')
+    .replace(/^(?:http\s+)?404\b(?:\s+not found\b)?[:\s]*/i, '');
+  if (/^(?:model_not_found|model not found)(?:\s*[:.!]|$)/i.test(body)) return true;
+  if (!body.startsWith('{')) return false;
+  try {
+    const payload: { code?: unknown; error?: { code?: unknown } } = JSON.parse(body);
+    return payload.code === 'model_not_found' || payload.error?.code === 'model_not_found';
+  } catch {
+    return false;
+  }
+}
+
 export function isTransientProviderError(message: string | null | undefined): boolean {
   if (!message) return false;
-  if (PERMANENT_MARKERS.some((p) => p.test(message))) return false;
+  if (isModelNotFoundError(message) || PERMANENT_MARKERS.some((p) => p.test(message))) return false;
   return FLAKY_MARKERS.some((p) => p.test(message));
 }
 
@@ -86,7 +102,7 @@ export function isContextOverflow(error: string | undefined | null): boolean {
 
 export function isQuotaError(message: string | null | undefined): boolean {
   if (!message) return false;
-  if (PERMANENT_MARKERS.some((p) => p.test(message))) return false;
+  if (isModelNotFoundError(message) || PERMANENT_MARKERS.some((p) => p.test(message))) return false;
   return QUOTA_MARKERS.some((p) => p.test(message));
 }
 

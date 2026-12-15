@@ -7,6 +7,8 @@
  * saturado, clave mala) y el texto crudo se queda solo en el log.
  */
 
+import { isModelNotFoundError } from './retry.js';
+
 /** Sin internet o el nombre del servicio no se resuelve (DNS). */
 const NO_INTERNET = [/ENOTFOUND/, /EAI_AGAIN/, /ENETUNREACH/, /EHOSTUNREACH/, /ENETDOWN/];
 /** El servicio no contesta: conexión rechazada, cortada o sin respuesta. */
@@ -66,6 +68,9 @@ export function friendlyModelError(raw: string): string {
   if (any(NO_FUNDS, error)) {
     return 'No puedo hablar con el modelo: el proveedor dice que no hay saldo en la cuenta.';
   }
+  if (isModelNotFoundError(error)) {
+    return 'El proveedor no encuentra el modelo configurado. Revisa cuál está seleccionado y elige un modelo disponible.';
+  }
   if (any(TOO_LONG, error)) {
     return TOO_LONG_TEXT;
   }
@@ -94,7 +99,13 @@ export function friendlyModelError(raw: string): string {
 export function isOutageError(raw: string | null | undefined): boolean {
   const error = (raw ?? '').trim();
   if (!error || /^Te detuve\b/.test(error)) return false;
-  if (any(BAD_KEY, error) || any(FORBIDDEN, error) || any(NO_FUNDS, error) || any(TOO_LONG, error))
+  if (
+    any(BAD_KEY, error) ||
+    any(FORBIDDEN, error) ||
+    any(NO_FUNDS, error) ||
+    isModelNotFoundError(error) ||
+    any(TOO_LONG, error)
+  )
     return false;
   return (
     any(NO_INTERNET, error) ||
@@ -146,7 +157,12 @@ export interface ModelErrorCard {
 export function modelErrorCard(raw: string | null | undefined): ModelErrorCard | null {
   const error = (raw ?? '').trim();
   if (!error || /^Te detuve\b/.test(error)) return null;
-  if (any(BAD_KEY, error) || any(FORBIDDEN, error) || any(NO_FUNDS, error))
+  if (
+    any(BAD_KEY, error) ||
+    any(FORBIDDEN, error) ||
+    any(NO_FUNDS, error) ||
+    isModelNotFoundError(error)
+  )
     return { kind: 'bloqueante', action: 'estado' };
   if (any(TOO_LONG, error)) return { kind: 'bloqueante', action: 'compactar' };
   if (isOutageError(error)) return { kind: 'pasajero', action: 'reintentar' };
