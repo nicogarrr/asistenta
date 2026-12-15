@@ -102,6 +102,7 @@ async function main() {
     commit = undefined;
   }
   const meta = { label: args.label, target: args.target, when: new Date().toISOString(), commit };
+  if (mod.measurement) meta.measurement = mod.measurement;
   if (only) {
     meta.partialOnly = only;
     meta.skippedFlows = [...new Set(cases.map((c) => c.flow))].filter((f) => f !== only).sort();
@@ -121,7 +122,11 @@ async function main() {
   } else {
     const latestJson = join(out, 'latest.json');
     const previous = existsSync(latestJson) ? JSON.parse(readFileSync(latestJson, 'utf8')) : null;
-    const tr = previous ? trend(previous.summary, summary) : null;
+    // El modelo solicitado no demuestra que respondió el mismo proveedor o
+    // que no hubo fallback. Sin identidad efectiva no hay tendencia de N2 real.
+    const mode = meta.measurement?.mode;
+    const comparable = mode !== 'real' && previous?.meta?.measurement?.mode === mode;
+    const tr = previous && comparable ? trend(previous.summary, summary) : null;
     writeFileSync(latestJson, `${JSON.stringify(report, null, 2)}\n`);
     writeFileSync(join(out, 'latest.md'), markdown(summary, verdict, meta, tr));
     appendFileSync(
