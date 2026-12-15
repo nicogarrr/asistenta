@@ -23,6 +23,7 @@ import { type DaemonRunState, startDaemonTaskArgs } from './autostart-watchdog.j
 import {
   AUTOUPDATE_DIR,
   type AutoupdateDeps,
+  autoupdateAsks,
   autoupdateDue,
   autoupdateEnabled,
   autoupdateEnvEnabled,
@@ -36,6 +37,7 @@ import {
 } from './autoupdate.js';
 import {
   offerButtons,
+  UPDATE_COMMIT_RE,
   UPDATE_NOT_WINDOWS,
   type UpdateButton,
   updateButtons,
@@ -278,8 +280,8 @@ export function realAutoupdateDeps(
       }
     },
     moveAside: (paths) => movePathsAside(repo, stateDir, paths),
-    offer: async (text) => {
-      await send(text, undefined, offerButtons());
+    offer: async (text, target) => {
+      await send(text, undefined, offerButtons(target));
     },
     log: (text) => {
       try {
@@ -408,6 +410,7 @@ async function autoupdateButtonRun(
   deps: AutoupdateDeps,
   env: NodeJS.ProcessEnv,
   version: string | undefined,
+  expectedCommit?: string,
 ): Promise<Outcome> {
   let notified = false;
   const tracked: AutoupdateDeps = {
@@ -422,8 +425,11 @@ async function autoupdateButtonRun(
     // Pedida desde un turno («actualízate», /actualizar): ese turno sigue abierto unos
     // segundos tras lanzarla. Se espera a que Asistenta quede libre en vez de aplazarla.
     await waitUntilFree(deps, BUTTON_WAIT_FREE_MS);
+    const asks = autoupdateAsks(env);
     out = await runAutoupdate(stateDir, tracked, {
-      force: true,
+      force: expectedCommit !== undefined || !asks,
+      offerOnRequest: asks && expectedCommit === undefined,
+      expectedCommit,
       env,
       onUpdating: ({ from, to, changes }) =>
         deps.notify(
@@ -457,7 +463,14 @@ export async function autoupdateCommand(
 ): Promise<number> {
   const action = args[0] ?? 'status';
   // `aplicar` (vigilante) y `boton` (Telegram) son internas: no salen en la ayuda.
-  if (args.length > 1 || !['status', 'now', 'off', 'on', 'aplicar', 'boton'].includes(action)) {
+  const expectedCommit = args[1];
+  const validArgs =
+    args.length <= 1 ||
+    (action === 'boton' &&
+      args.length === 2 &&
+      expectedCommit !== undefined &&
+      UPDATE_COMMIT_RE.test(expectedCommit));
+  if (!validArgs || !['status', 'now', 'off', 'on', 'aplicar', 'boton'].includes(action)) {
     process.stderr.write(`${AUTOUPDATE_USAGE}\n`);
     return 2;
   }
@@ -478,7 +491,13 @@ export async function autoupdateCommand(
     const deps = opts.deps ?? realAutoupdateDeps(opts.repo, stateDir);
     const out =
       action === 'boton'
-        ? await autoupdateButtonRun(stateDir, deps, env, opts.version ?? packageVersion(opts.repo))
+        ? await autoupdateButtonRun(
+            stateDir,
+            deps,
+            env,
+            opts.version ?? packageVersion(opts.repo),
+            expectedCommit,
+          )
         : await runAutoupdate(stateDir, deps, { force: action === 'now', env });
     process.stdout.write(`Autoactualización: ${out.text}\n`);
     return out.kind === 'revertida' || out.kind === 'error' ? 1 : 0;
