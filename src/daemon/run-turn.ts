@@ -90,7 +90,7 @@ import type { RepeatTracker } from '../skills/repeats.js';
 import type { SkillStore } from '../skills/store.js';
 import { sliceSafe } from '../text.js';
 import { isOwnerDm } from '../vigilante.js';
-import { transcribeVoiceNote } from '../voice/stt.js';
+import { SttSilence, transcribeVoiceNote } from '../voice/stt.js';
 import {
   type AlbumAudioHeard,
   albumAudioFailureNotice,
@@ -727,7 +727,7 @@ export function createRunTurn(deps: RunTurnDeps) {
           const first = bytes
             ? await transcribeVoiceNote(bytes, { mimeType: inbound.audioMimeType }).catch((err) => {
                 if (!restoAlbum) throw err;
-                firstFailed = 'transcribe';
+                if (!(err instanceof SttSilence)) firstFailed = 'transcribe';
                 return undefined;
               })
             : undefined;

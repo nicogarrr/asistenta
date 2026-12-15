@@ -4,6 +4,7 @@
  */
 
 import type { AlbumAudio, AlbumDocument, Inbound } from '../channels/types.js';
+import { SttSilence } from '../voice/stt.js';
 
 export function voiceNotePrompt(
   heard: { text: string; truncated?: boolean; count?: number },
@@ -147,8 +148,12 @@ export async function transcribeAlbumAudios(
     }
     try {
       out.push({ audio, heard: await transcribe(bytes, audio.mimeType) });
-    } catch {
-      out.push({ audio, failed: 'transcribe' });
+    } catch (err) {
+      out.push(
+        err instanceof SttSilence
+          ? { audio, heard: { text: '' } }
+          : { audio, failed: 'transcribe' },
+      );
     }
   }
   return out;
@@ -169,7 +174,7 @@ export function keepAlbumTranscripts(
   },
 ): void {
   for (const r of rest) {
-    if (!r.heard) continue;
+    if (!r.heard?.text.trim()) continue;
     const id = r.audio.messageId ?? r.audio.fileId;
     if (r.audio.messageId) deps.recall(r.audio.messageId, r.heard.text);
     try {

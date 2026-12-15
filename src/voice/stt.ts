@@ -475,7 +475,7 @@ export function createLocalWhisperStt(opts: { model?: string } = {}): Stt {
         // Refused here rather than transcribed: an empty note sent to whisper
         // reliably returns a hallucinated sentence, and a hallucinated
         // instruction is worse than no reply at all.
-        throw new Error('la nota de voz está vacía o en silencio');
+        throw new SttSilence();
       }
 
       const padded = padWithSilence(samples, sampleRate, EDGE_PAD_SECONDS);
@@ -559,6 +559,13 @@ export class SttError extends Error {
   constructor(message: string) {
     super(message);
     this.name = 'SttError';
+  }
+}
+
+/** Decoded audio below the existing silence threshold; not a decoder/model failure. */
+export class SttSilence extends SttError {
+  constructor() {
+    super('la nota de voz está vacía o en silencio');
   }
 }
 
@@ -777,12 +784,12 @@ async function transcribeVoiceNoteNow(
     readyModels.add(model);
     return notice ? { ...result, notice } : result;
   } catch (err) {
+    if (err instanceof SttSilence) throw err;
     const detail = err instanceof Error ? err.message : String(err);
     log.warn('stt failed', { error: detail });
     // Matched on message text rather than error classes: the underlying throws
     // come from three unrelated libraries (opus decoder, onnxruntime, fetch), so
     // this is the only shape they share.
-    if (detail.includes('silencio')) throw new SttError('la nota de voz está vacía o en silencio');
     if (detail.includes('no opus frames')) {
       throw new SttError('no pude entender el audio recibido (no es un ogg/opus válido)');
     }
