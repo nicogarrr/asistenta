@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { Config } from '../src/config.js';
+import { parseMap } from '../src/screen/ui-map.js';
 import {
   type ActionGate,
   type BatchItemResult,
@@ -156,5 +157,86 @@ describe('computer · parada segura', () => {
       ],
     });
     expect(calls).toEqual(['key:a', 'key:b']);
+  });
+
+  it('/stop a mitad de un type largo corta el texto y cancela el resto del batch', async () => {
+    const ctrl = new AbortController();
+    const { backend, calls } = backendWith();
+    // Backend que respeta la señal entre trozos, como el de Windows.
+    backend.type = async (t: string, opts?: { signal?: AbortSignal }) => {
+      for (const ch of t) {
+        if (opts?.signal?.aborted) {
+          throw new Error(
+            'cancelada: la ejecución se paró mientras se escribía (parada solicitada)\n' +
+              'Parcial: se habían escrito algunos caracteres antes de la parada',
+          );
+        }
+        calls.push(`char:${ch}`);
+        if (ch === 'c') ctrl.abort();
+      }
+    };
+    const tool = createComputerTool(config, backend, allow);
+    const r = await tool.execute(
+      't',
+      {
+        action: 'batch',
+        actions: [
+          { action: 'type', text: 'abcdef' },
+          { action: 'key', key: 'b' },
+          { action: 'key', key: 'c' },
+        ],
+      },
+      ctrl.signal,
+    );
+    // El type se cortó tras 'c'; ninguna tecla posterior se pulsó.
+    expect(calls).toEqual(['char:a', 'char:b', 'char:c']);
+    const results = (r.details as { results: BatchItemResult[] }).results;
+    expect(results[0]?.ok).toBe(false);
+    expect(results[0]?.error).toMatch(/cancelada/);
+    expect(results[0]?.error).toMatch(/Parcial/);
+    // Las siguientes son canceladas, no «la anterior falló»: el modelo sabe que
+    // debe esperar al usuario, no reintentar el lote.
+    expect(results[1]?.error).toMatch(/cancelada/);
+    expect(results[2]?.error).toMatch(/cancelada/);
+  });
+
+  it('/stop a mitad de un type suelto devuelve el parcial en vez de «falló»', async () => {
+    const ctrl = new AbortController();
+    const { backend, calls } = backendWith();
+    backend.type = async (t: string, opts?: { signal?: AbortSignal }) => {
+      for (const ch of t) {
+        if (opts?.signal?.aborted) {
+          throw new Error('cancelada: la ejecución se paró mientras se escribía');
+        }
+        calls.push(`char:${ch}`);
+        if (ch === 'a') ctrl.abort();
+      }
+    };
+    const tool = createComputerTool(config, backend, allow);
+    await expect(
+      tool.execute('t', { action: 'type', text: 'abcdef' }, ctrl.signal),
+    ).rejects.toThrow(/cancelada/);
+    expect(calls).toEqual(['char:a']);
+  });
+
+  it('/stop entre el foco y el texto de un type con element no escribe nada', async () => {
+    const ctrl = new AbortController();
+    const { backend, calls } = backendWith();
+    backend.uiMap = async (id) =>
+      parseMap(
+        'UIMAP {"w":"Bloc","c":1,"i":[{"t":"Edit","n":"Campo","l":100,"o":200,"w":300,"h":40,"e":true,"f":false}]}',
+        id,
+      );
+    backend.elementLookup = async () => {
+      // El foco ya se dio; la parada llega antes de teclear.
+      ctrl.abort();
+      return { state: 'ok', x: 250, y: 220 };
+    };
+    const tool = createComputerTool(config, backend, allow);
+    await tool.execute('m', { action: 'screenshot', map: true });
+    await expect(
+      tool.execute('t', { action: 'type', element: 1, text: 'no' }, ctrl.signal),
+    ).rejects.toThrow(/cancelada/);
+    expect(calls.filter((c) => c.startsWith('type:'))).toEqual([]);
   });
 });
