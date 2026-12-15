@@ -40,7 +40,18 @@ function errorText(err: unknown): string {
 }
 
 /** There is no acknowledgement, but the control may already have acted. */
-class UiaOutcomeUnknown extends Error {}
+export class UiaOutcomeUnknown extends Error {}
+
+/** Authenticated by the in-script guard: this fragment sent no input. */
+export class VerifiedTypeTargetLost extends Error {
+  readonly done: number;
+  constructor(done: number) {
+    super(
+      `El campo ya no tiene el foco verificado. No se escribió este fragmento; ${done} caracteres anteriores enviados. Comprueba el estado antes de continuar.`,
+    );
+    this.done = done;
+  }
+}
 
 /** `verified` in details: true/false only when a comparison really ran. */
 function verifiedOf(check: FrameDiff | null): boolean | null {
@@ -132,6 +143,9 @@ export interface BatchItemResult {
 /** /stop llegó a mitad de una acción compuesta, antes del siguiente despacho. */
 class CancelledMidAction extends Error {}
 
+/** A confirmed fallback click ran, but no further input could be sent safely. */
+class UiaFallbackPartial extends Error {}
+
 /** La persona cogió el ratón a mitad del lote, antes del siguiente despacho. */
 class TakeoverStop extends Error {}
 
@@ -140,12 +154,12 @@ class TakeoverStop extends Error {}
  * El lote lo cuenta como «a medias», no como «sin ejecutar».
  */
 export class TypePartialCancel extends Error {
-  constructor(
-    message: string,
-    readonly done: number,
-    readonly total: number,
-  ) {
+  readonly done: number;
+  readonly total: number;
+  constructor(message: string, done: number, total: number) {
     super(message);
+    this.done = done;
+    this.total = total;
     this.name = 'TypePartialCancel';
   }
 }
@@ -183,7 +197,10 @@ export interface ScreenBackend {
    * `signal` se mira ENTRE trozos de texto, nunca a mitad de un SendKeys: la
    * parada no deja teclas a medias y el error lleva el recuento parcial.
    */
-  type(text: string, opts?: { signal?: AbortSignal }): Promise<void>;
+  type(
+    text: string,
+    opts?: { signal?: AbortSignal; target?: { mapId: string; n: number } },
+  ): Promise<void>;
   key(key: string): Promise<void>;
   /** Rueda del ratón en un punto real: positivo baja, negativo sube (muescas). */
   scroll?(x: number, y: number, notches: number): Promise<void>;
@@ -198,6 +215,8 @@ export interface ScreenBackend {
   uiMap?(mapId: string, limit: number): Promise<UiMap>;
   /** Vuelve a mirar el elemento `n` del mapa justo antes de usarlo. */
   elementLookup?(mapId: string, n: number, op: 'point' | 'focus'): Promise<ElementLookup>;
+  /** Revalida identidad en vivo para un fallback de Control Pattern. */
+  strictElementLookup?(mapId: string, n: number, op: 'point' | 'focus'): Promise<ElementLookup>;
   /** Ejecuta un Control Pattern nativo de UIA sobre el elemento `n` del mapa (solo Windows). */
   controlPattern?(
     mapId: string,
@@ -211,7 +230,6 @@ export interface ScreenBackend {
  * guardados solo se usan si el mapa es reciente: una ventana que se movió después
  * haría clicar donde ya no hay nada.
  */
-export const MAP_STALE_MS = 60_000;
 
 /**
  * Cuánto puede desviarse el cursor de donde el lote lo dejó antes de contar como
@@ -788,8 +806,14 @@ export function createComputerTool(
     }
     if (res.state === 'ok' && res.pattern === uiaAction.pattern) return res;
     if (res.state === 'gone') {
+      const reason =
+        res.reason === 'ambiguous'
+          ? 'tiene varias coincidencias'
+          : res.reason === 'unsigned'
+            ? 'no tiene una identidad verificable'
+            : 'ya no está en pantalla';
       throw new Error(
-        `el elemento ${ref.n} (${describeElement(ref.el)}) ya no está en pantalla: haz otra captura con map: true`,
+        `el elemento ${ref.n} (${describeElement(ref.el)}) ${reason}: haz otra captura con map: true`,
       );
     }
     if (res.state === 'nomap') {
@@ -815,35 +839,53 @@ export function createComputerTool(
   /**
    * El elemento `n` del último mapa, donde está AHORA. Con el PowerShell persistente se
    * vuelve a preguntar a Windows (si la ventana se movió, vale el sitio nuevo; si el
-   * elemento ya no está, se dice en vez de clicar a ciegas). Sin él, el rectángulo del
-   * mapa, solo si es reciente.
+   * elemento ya no está, se dice en vez de clicar a ciegas). Sin mapa vivo no hay
+   * identidad verificable: no se cae NUNCA a coordenadas guardadas.
    */
   const resolveElement = async (
     record: Record<string, unknown>,
     op: 'point' | 'focus',
+    requireLive = false,
   ): Promise<{ el: UiElement; x: number; y: number }> => {
     const { n, mapId, el } = validateElementRef(record);
-    const found: ElementLookup = backend.elementLookup
-      ? await backend.elementLookup(mapId, n, op)
-      : { state: 'nomap' };
+    const focusUnknown = (cause?: unknown) =>
+      new UiaOutcomeUnknown(
+        `El foco del elemento ${n} puede haber cambiado, pero no se pudo confirmar. ` +
+          'No se escribió texto. Haz otra captura con map: true y verifica el estado; no repitas a ciegas.',
+        { cause },
+      );
+    let found: ElementLookup;
+    try {
+      found =
+        requireLive && backend.strictElementLookup
+          ? await backend.strictElementLookup(mapId, n, op)
+          : ((await backend.elementLookup?.(mapId, n, op)) ?? { state: 'nomap' });
+    } catch (err) {
+      if (op === 'focus') throw focusUnknown(err);
+      throw err;
+    }
+    if (found.state === 'unknown' && op === 'focus') throw focusUnknown();
     if (found.state === 'gone') {
       throw new Error(
         `el elemento ${n} (${describeElement(el)}) ya no está en pantalla: haz otra captura con map: true`,
       );
     }
     if (found.state === 'ok') return { el, x: found.x, y: found.y };
+    if (requireLive) {
+      throw new Error(
+        `no se pudo verificar el elemento ${n} en el mapa vivo: haz otra captura con map: true`,
+      );
+    }
     if (op === 'focus') {
       throw new Error(
         `no puedo dar el foco al elemento ${n} (${describeElement(el)}) sin el mapa vivo: ` +
           `haz click con element: ${n} y después type sin element`,
       );
     }
-    if (Date.now() - (lastMap?.takenAt ?? 0) > MAP_STALE_MS) {
-      throw new Error(
-        `el mapa tiene más de ${Math.round(MAP_STALE_MS / 1000)} s: haz otra captura con map: true`,
-      );
-    }
-    return { el, x: el.x, y: el.y };
+    throw new Error(
+      `no puedo verificar el elemento ${n} (${describeElement(el)}) sin el mapa vivo: ` +
+        'haz otra captura con map: true',
+    );
   };
 
   /**
@@ -1088,11 +1130,38 @@ export function createComputerTool(
     const dispatch = async <T>(
       fn: () => Promise<T>,
       cursorEnd: { x: number; y: number } | null = null,
+      dispatched: (out: T) => boolean = () => true,
     ): Promise<T> => {
       await opts.dispatchGuard?.before();
       const out = await fn();
-      opts.dispatchGuard?.after(cursorEnd);
+      if (dispatched(out)) opts.dispatchGuard?.after(cursorEnd);
       return out;
+    };
+    // A confirmed unsupported result proves the native pattern was not sent.
+    // Still guard its attempt, but don't count it as a completed effect on /stop.
+    const attemptPattern = (
+      ref: Parameters<typeof tryControlPattern>[0],
+      action: UiaControlPatternAction,
+    ) =>
+      dispatch(
+        () => tryControlPattern(ref, action),
+        null,
+        (result) => result !== null,
+      );
+    const focusElement = async (): Promise<void> => {
+      // Windows first reads without changing focus. If /stop or takeover happens
+      // during that read, dispatch checks again before calling the focus script.
+      // The focus script still resolves the signed target immediately before SetFocus.
+      if (backend.strictElementLookup) {
+        try {
+          await resolveElement(record, 'point', true);
+        } catch (err) {
+          // A cancellation during a failed read takes priority over its error.
+          await opts.dispatchGuard?.before();
+          throw err;
+        }
+      }
+      await dispatch(() => resolveElement(record, 'focus', true));
     };
     /**
      * Run one input action, wrapped in verification only when this action owns
@@ -1255,12 +1324,12 @@ export function createComputerTool(
             const check = await act(
               async () => {
                 // El patrón UIA ES un despacho (invoke/toggle/setValue), aunque no mueva el cursor.
-                const patOk = await dispatch(() => tryControlPattern(ref, uiaAction));
+                const patOk = await attemptPattern(ref, uiaAction);
                 if (patOk) {
                   usedPattern = patOk;
                   return;
                 }
-                const target = await resolveElement(record, 'point');
+                const target = await resolveElement(record, 'point', true);
                 if (!isWithinVirtualBounds(target.x, target.y, virtualBoundsOf(native))) {
                   throw new Error(
                     `el elemento ${record.element} (${describeElement(target.el)}) está fuera de la pantalla principal`,
@@ -1272,8 +1341,35 @@ export function createComputerTool(
                   y: target.y,
                 });
                 if (pattern === 'setValue' && uiaText) {
-                  // El clic ya cayó: escribir el valor es un despacho aparte.
-                  await dispatch(() => backend.type(uiaText, { signal: opts.signal }));
+                  try {
+                    await focusElement();
+                  } catch (err) {
+                    if (err instanceof CancelledMidAction || err instanceof TakeoverStop) throw err;
+                    if (err instanceof UiaOutcomeUnknown) {
+                      throw new UiaOutcomeUnknown(
+                        `El clic alternativo sí se ejecutó. ${err.message}`,
+                        { cause: err },
+                      );
+                    }
+                    throw new UiaFallbackPartial(
+                      `El clic alternativo sí se ejecutó. No se escribió texto: ${errorText(err)}`,
+                      { cause: err },
+                    );
+                  }
+                  await dispatch(async () => {
+                    try {
+                      await backend.type(uiaText, {
+                        signal: opts.signal,
+                        target: { mapId: ref.mapId, n: ref.n },
+                      });
+                    } catch (err) {
+                      if (!(err instanceof VerifiedTypeTargetLost)) throw err;
+                      throw new UiaFallbackPartial(
+                        `El clic alternativo sí se ejecutó. ${err.message}`,
+                        { cause: err },
+                      );
+                    }
+                  });
                 }
               },
               at,
@@ -1553,14 +1649,16 @@ export function createComputerTool(
           const uiaAction = buildUiaPatternAction(pattern, text);
           let usedPattern: Extract<UiaPatternResult, { state: 'ok' }> | null = null;
           const check = await act(async () => {
-            const patOk = await dispatch(() => tryControlPattern(ref, uiaAction));
+            const patOk = await attemptPattern(ref, uiaAction);
             if (patOk) {
               usedPattern = patOk;
               return;
             }
-            await resolveElement(record, 'focus');
+            await focusElement();
             // El foco ya cambió: escribir es un despacho aparte y cede a /stop y a la toma de control.
-            await dispatch(() => backend.type(text, { signal: opts.signal }));
+            await dispatch(() =>
+              backend.type(text, { signal: opts.signal, target: { mapId: ref.mapId, n: ref.n } }),
+            );
           });
           const okPat = usedPattern as Extract<UiaPatternResult, { state: 'ok' }> | null;
           if (okPat) {
@@ -1610,8 +1708,16 @@ export function createComputerTool(
           };
         }
         // Con element, el foco del teclado va antes a ese campo (sin clicar nada).
-        const into = record.element !== undefined ? await resolveElement(record, 'focus') : null;
-        const check = await act(() => dispatch(() => backend.type(text, { signal: opts.signal })));
+        const into = record.element !== undefined ? validateElementRef(record) : null;
+        const check = await act(async () => {
+          if (into) await focusElement();
+          await dispatch(() =>
+            backend.type(text, {
+              signal: opts.signal,
+              ...(into ? { target: { mapId: into.mapId, n: into.n } } : {}),
+            }),
+          );
+        });
         log.info('typed', { chars, changed: check?.changed ?? null });
         return {
           content: [
@@ -1853,6 +1959,8 @@ export function createComputerTool(
         // Un type cortado con caracteres ya escritos, o un paso compuesto parado
         // tras despachar algo, quedó A MEDIAS: distinto de «sin ejecutar».
         const aMedias =
+          err instanceof UiaFallbackPartial ||
+          (err instanceof VerifiedTypeTargetLost && dispatchedCount > 0) ||
           (err instanceof TypePartialCancel && err.done > 0) ||
           (err instanceof CancelledMidAction && dispatchedCount > 0);
         results.push({
@@ -1919,8 +2027,8 @@ export function createComputerTool(
     let uncompared: string | null = null;
     const unknownCount = results.filter((r) => r.outcome === 'unknown').length;
     const beforeShot = before;
-    if (unknownCount) {
-      // The last action may have changed this frame, so a final diff cannot
+    if (unknownCount || results.some((r) => r.partial)) {
+      // An uncertain or partial action may have changed this frame, so a final diff cannot
       // attribute the change to an earlier step with a confirmed dispatch.
       baseline.clear();
     } else if (config.verifyActions && targets.length > 0 && !beforeShot && baselineError) {

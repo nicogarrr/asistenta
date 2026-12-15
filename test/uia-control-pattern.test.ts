@@ -94,7 +94,8 @@ describe('UIA Control Patterns · script y parseo', () => {
   it('invoke/toggle/select/setValue usan su patrón y escapan el valor', () => {
     const invoke = uiaControlPatternScript('m1', 3, { pattern: 'invoke' });
     expect(invoke).toContain('InvokePattern');
-    expect(invoke).toContain('$els[2]');
+    expect(invoke).toContain('$global:paMapSig[2]');
+    expect(invoke.indexOf('UIPAT NOSIG')).toBeLessThan(invoke.indexOf('$pat.Invoke()'));
     expect(invoke).toContain("Write-Output 'UIPAT OK invoke'");
 
     const toggle = uiaControlPatternScript('m1', 4, { pattern: 'toggle' });
