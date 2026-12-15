@@ -53,7 +53,11 @@ describe('Configurar Asistenta', () => {
   it('docs en castellano y aviso claro de SmartScreen', () => {
     const doc = readFileSync('docs/app-windows.md', 'utf8');
     expect(doc).toContain('SmartScreen');
-    expect(doc).toContain('Ejecutar de todas formas');
+    // El aviso se nombra para que el usuario lo reconozca, pero la guía nunca
+    // manda saltárselo: la instrucción vieja de «Ejecutar de todas formas»
+    // solo puede aparecer dentro de la prohibición.
+    expect(doc).toContain('no elijas «Ejecutar de todas formas»');
+    expect(doc).not.toContain('Pulsa «Más información»');
     // La guía en castellano vive en README.es.md (README.md es la versión en inglés).
     expect(readFileSync('README.es.md', 'utf8')).toContain('### Instalador .exe (recomendado)');
     expect(readFileSync('README.es.md', 'utf8')).toContain('### Instalador .exe (recomendado)');
