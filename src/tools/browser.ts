@@ -175,6 +175,11 @@ const BrowserParams = lazySchema(() =>
     with: Type.Optional(
       Type.String({ description: 'wait/wait_for: selector/text. pick: option label.' }),
     ),
+    frame: Type.Optional(
+      Type.String({
+        description: 'wait/wait_for: CSS of one visible, direct same-origin iframe (optional).',
+      }),
+    ),
     from: Type.Optional(Type.String({ description: 'pick: field selector/label (required).' })),
     timeoutMs: Type.Optional(
       Type.Number({ description: 'wait/pick/click/fill ms (3000..30000).' }),
@@ -635,7 +640,7 @@ export function createBrowserTool(
       '4) action=screenshot only for canvas/video/rendered UI (send=true to show user).',
       'BEFORE SAYING NOT THERE: scroll, click "Ver más"/"Siguiente", snapshot again until nothing new loads.',
       'Autocomplete/dropdowns: use action=choose (selector, text, option if ambiguous) or action=pick (from, with) instead of fill+click.',
-      'Waiting: action=wait (or wait_for) with selector/text instead of blind delays.',
+      'Waiting: action=wait (or wait_for) with selector/text instead of blind delays. For one known iframe on the same origin, pass its exact CSS in frame; this only reads it.',
       'Logins/payments: never ask/type passwords or cards; fill secret_key (site:<domain>:<field>) for vault logins. Verify selections (snapshot/expect=) before continuing.',
       'Captchas: result "captcha_detectado" = stop, tell user (screenshot+visible window handed over); never bypass.',
       'Media: ads auto-skip; never click "Patrocinado"/"Ad". Never claim success on ok:false/unverified.',
@@ -1059,12 +1064,20 @@ export function createBrowserTool(
                 'por ejemplo with="#resultados" o with="Sin resultados"',
             );
           }
-          const result = await service.waitFor(scope, { selector, text }, readTimeout(record));
+          const frame = record.frame === undefined ? undefined : String(record.frame).trim();
+          const result =
+            frame === undefined
+              ? await service.waitFor(scope, { selector, text }, readTimeout(record))
+              : await service.waitForInFrame(scope, frame, { selector, text }, readTimeout(record));
+          const message =
+            frame !== undefined && result.ok
+              ? `Se comprobó «${result.waitedFor}» visible en el iframe «${frame}» (${result.waitedMs}ms).`
+              : describeWait(result);
           return {
             content: [
               {
                 type: 'text',
-                text: `${describeWait(result)}${dialogsNote(service, scope)}${visibleNote(result.visible)}`,
+                text: `${message}${dialogsNote(service, scope)}${visibleNote(result.visible)}`,
               },
             ],
             details: { ...result },

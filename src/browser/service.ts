@@ -3009,6 +3009,227 @@ export class BrowserService {
     };
   }
 
+  /** Read one explicitly selected, direct, same-origin iframe. No rescue or navigation. */
+  async waitForInFrame(
+    scope: string,
+    frameSelector: string,
+    target: { selector: string; text: string },
+    timeoutMs = 3000,
+  ): Promise<WaitResult> {
+    const session = await this.#session(scope);
+    const page = session.page;
+    const started = performance.now();
+    const until = started + waitBudget(timeoutMs);
+    const label = (target.selector || target.text).trim();
+    const left = () => until - performance.now();
+    const unavailable = (why: string): WaitResult => ({
+      ok: false,
+      waitedFor: label,
+      waitedMs: Math.round(performance.now() - started),
+      reason: `No comprobado en el iframe «${frameSelector}»: ${why}.`,
+      candidates: [],
+      visible: session.visible,
+    });
+    if (!frameSelector || !label || (target.selector && target.text)) {
+      return unavailable('hacen falta el selector CSS de un iframe y un solo objetivo');
+    }
+    // Keep the original element AND document in this execution context, not an
+    // ID/URL we would re-resolve after a replacement. contentDocument uses the
+    // browser's same-origin boundary; no CDP read, navigation or policy override.
+    const pendingAnchor = page.evaluateHandle((selector) => {
+      const matches = document.querySelectorAll(selector);
+      const el = matches.length === 1 ? matches.item(0) : null;
+      if (!(el instanceof HTMLIFrameElement) || !el.isConnected) return null;
+      const rect = el.getBoundingClientRect();
+      if (
+        !el.checkVisibility({ opacityProperty: true, visibilityProperty: true }) ||
+        rect.width <= 0 ||
+        rect.height <= 0
+      )
+        return null;
+      const doc = el.contentDocument;
+      if (
+        !doc ||
+        !doc.location ||
+        !/^https?:$/.test(doc.location.protocol) ||
+        doc.location.origin !== location.origin
+      )
+        return null;
+      return { owner: document, el, doc };
+    }, frameSelector);
+    const anchor = await withTimeout(
+      pendingAnchor,
+      Math.max(1, left()),
+      'iframe inspection timed out',
+    ).catch(() => null);
+    if (!anchor) {
+      void pendingAnchor.then((handle) => handle.dispose()).catch(() => {});
+      return unavailable('no se pudo identificar un único marco visible del mismo origen');
+    }
+    try {
+      while (left() > 0) {
+        if (session.page !== page) return unavailable('cambió la pestaña activa');
+        const state = await withTimeout(
+          anchor.evaluate(
+            async (original, { frameSelector, target, remainingMs, sliceMs }) => {
+              if (!original) return 'invalid';
+              const readUntil = performance.now() + remainingMs;
+              const { el, doc } = original;
+              const sameFrame = () => {
+                const matches = document.querySelectorAll(frameSelector);
+                return (
+                  original.owner === document &&
+                  el.isConnected &&
+                  matches.length === 1 &&
+                  matches.item(0) === el &&
+                  el.contentDocument === doc &&
+                  doc.location?.origin === location.origin
+                );
+              };
+              if (!sameFrame()) return 'unknown';
+              const visible = (node: Element): boolean => {
+                const r = node.getBoundingClientRect();
+                return (
+                  r.width > 0 &&
+                  r.height > 0 &&
+                  node.checkVisibility({ opacityProperty: true, visibilityProperty: true })
+                );
+              };
+              if (!visible(el)) return 'unknown';
+              // Unlike a bounding box or checkVisibility, this uses the browser's
+              // rendered intersection through the viewport and clipping ancestors.
+              const painted = (node: Element): Promise<IntersectionObserverEntry | null> =>
+                new Promise((resolve) => {
+                  const view = node.ownerDocument.defaultView;
+                  const sampleMs = Math.min(sliceMs, readUntil - performance.now());
+                  if (!view || sampleMs <= 0) return resolve(null);
+                  const options: IntersectionObserverInit & {
+                    trackVisibility: boolean;
+                    delay: number;
+                  } = { trackVisibility: true, delay: 100 };
+                  const observer = new view.IntersectionObserver(([entry]) => {
+                    observer.disconnect();
+                    clearTimeout(timer);
+                    resolve(
+                      entry?.isIntersecting &&
+                        'isVisible' in entry &&
+                        entry.isVisible &&
+                        entry.intersectionRect.width > 0 &&
+                        entry.intersectionRect.height > 0
+                        ? entry
+                        : null,
+                    );
+                  }, options);
+                  const timer = setTimeout(() => {
+                    observer.disconnect();
+                    resolve(null);
+                  }, sampleMs);
+                  observer.observe(node);
+                });
+              const geometry = (r: DOMRectReadOnly) => [r.x, r.y, r.width, r.height].join(',');
+              const probe = async (node: Element) => {
+                const frameBox = geometry(el.getBoundingClientRect());
+                const nodeBox = geometry(node.getBoundingClientRect());
+                const [frame, entry] = await Promise.all([painted(el), painted(node)]);
+                if (!sameFrame() || !visible(el)) return 'unknown';
+                if (
+                  performance.now() >= readUntil ||
+                  !frame ||
+                  !entry ||
+                  !node.isConnected ||
+                  !visible(node) ||
+                  frameBox !== geometry(frame.boundingClientRect) ||
+                  frameBox !== geometry(el.getBoundingClientRect()) ||
+                  nodeBox !== geometry(entry.boundingClientRect) ||
+                  nodeBox !== geometry(node.getBoundingClientRect())
+                )
+                  return 'missing';
+                return entry.intersectionRect;
+              };
+              if (target.selector) {
+                const node = doc.querySelector(target.selector);
+                if (!node || !visible(node)) return 'missing';
+                const clipped = await probe(node);
+                if (typeof clipped === 'string') return clipped;
+                return doc.querySelector(target.selector) === node ? 'found' : 'missing';
+              }
+              const body = doc.body;
+              if (!body) return 'missing';
+              const normalize = (text: string) => text.replace(/\s+/g, ' ').trim().toLowerCase();
+              const expected = normalize(target.text);
+              // A parent's visible sliver is not proof that its text is visible.
+              // Conservatively require an unclipped single text run. Text split
+              // across nodes can instead be checked by an explicit selector.
+              const walker = doc.createTreeWalker(body, NodeFilter.SHOW_TEXT);
+              const range = doc.createRange();
+              for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+                if (performance.now() >= readUntil) break;
+                const text = node.textContent ?? '';
+                if (!normalize(text).includes(expected)) continue;
+                const parent = node.parentElement;
+                if (!parent || !visible(parent)) continue;
+                range.selectNodeContents(node);
+                const rect = range.getBoundingClientRect();
+                if (rect.width <= 0 || rect.height <= 0) continue;
+                const clipped = await probe(parent);
+                if (clipped === 'unknown') return clipped;
+                // A miss applies only to this copy in the same pinned document.
+                if (
+                  clipped === 'missing' ||
+                  node.parentElement !== parent ||
+                  node.textContent !== text ||
+                  geometry(rect) !== geometry(range.getBoundingClientRect())
+                )
+                  continue;
+                const { left, right, top, bottom } = clipped;
+                if (
+                  rect.left < left ||
+                  rect.right > right ||
+                  rect.top < top ||
+                  rect.bottom > bottom
+                )
+                  continue;
+                // The parent can itself clip its text while retaining a visible box.
+                const hit = doc.elementFromPoint(
+                  (rect.left + rect.right) / 2,
+                  (rect.top + rect.bottom) / 2,
+                );
+                if (hit && (hit === parent || parent.contains(hit))) return 'found';
+              }
+              return 'missing';
+            },
+            { frameSelector, target, remainingMs: Math.max(0, left()), sliceMs: WAIT_SLICE_MS },
+          ),
+          Math.max(1, left()),
+          'iframe read timed out',
+        ).catch(() => 'unknown' as const);
+        if (left() <= 0) break;
+        if (state === 'invalid') {
+          return unavailable('no se pudo identificar un único marco visible del mismo origen');
+        }
+        if (state === 'unknown' || session.page !== page) {
+          return unavailable('el marco se ocultó, cambió o no se pudo volver a identificar');
+        }
+        if (state === 'found') {
+          return {
+            ok: true,
+            waitedFor: label,
+            waitedMs: Math.round(performance.now() - started),
+            candidates: [],
+            visible: session.visible,
+          };
+        }
+        await new Promise((resolve) =>
+          setTimeout(resolve, Math.max(0, Math.min(WAIT_SLICE_MS, left()))),
+        );
+      }
+      return unavailable('no se confirmó el objetivo visible dentro del plazo');
+    } finally {
+      // Releasing the handle cannot delay the already classified result.
+      void anchor.dispose().catch(() => {});
+    }
+  }
+
   /**
    * Wait until something exists and is visible.
    *
