@@ -124,7 +124,7 @@ In this guide `pa` means `node dist\cli.js`, run from the Asistenta folder.
 2. Download Asistenta. Best with git, so it updates itself: `git clone https://github.com/nicogarrr/asistenta` (if Windows says "git is not recognized", install it free from https://git-scm.com and open a new window). "Code -> Download ZIP" also works (unzip before opening anything), but then it does not self-update: download the ZIP again for a new version. Put it outside OneDrive (e.g. `C:\Asistenta`): OneDrive locks files and the install fails.
 3. In Telegram, talk to @BotFather, create your bot with `/newbot` and copy the token it gives you.
 4. Get the model key from your provider's website (OpenCode by default). This is the only paid part.
-5. With internet access, double-click `instalar.bat`. It checks Node and npm, downloads the pieces, installs, compiles and asks for the token and the key (they are not shown as you paste them). If you see "Windows protected your PC", click "More info" and then "Run anyway" (on a Spanish Windows: «Más información» and «Ejecutar de todas formas»).
+5. With internet access, double-click `instalar.bat`. It checks Node and npm, downloads the pieces, installs, compiles and asks for the token and the key (they are not shown as you paste them). If you see "Windows protected your PC", stop there: do not click "Run anyway". Check the folder came from the official repository (github.com/nicogarrr/asistenta); if in doubt, do not use that copy and, if you need a fresh one, clone the official repository into another folder (the old one stays as it is). Only consider the `.exe` installer if the same official release publishes both the `.exe` and its `Asistenta-Instalador.sha256`, the hash matches and Windows does not warn or block again; if any is missing or Windows blocks it, do not install.
 6. When asked, send "hola" to your bot and confirm on the PC that it is you. That way only you can talk to it.
 7. Double-click `levantar.bat`. If something is missing, you will see a green/red list with the fix for each failure.
 8. Write to your bot. Done.
@@ -132,9 +132,9 @@ In this guide `pa` means `node dist\cli.js`, run from the Asistenta folder.
 
 If something goes wrong, `node dist\cli.js iniciar --solo-comprobar` tells you what is missing without starting anything.
 
-### .exe installer (recommended)
+### .exe installer (recommended when the release publishes it)
 
-With the `Asistenta-Instalador-<version>.exe` installer you need neither Node nor consoles: next, next, done. It installs without administrator rights, appears in "Add or remove programs", can start with the PC and leaves a tray icon (open panel, pause, restart, see status). How to build and use it: [docs/app-windows.md](docs/app-windows.md). The `instalar.bat` steps remain equally valid.
+When the official release publishes the installer and its hash (there may be none published yet), the `Asistenta-Instalador-<version>.exe` installer needs neither Node nor consoles: next, next, done. It installs without administrator rights, appears in "Add or remove programs", can start with the PC and leaves a tray icon (open panel, pause, restart, see status). How to build and use it: [docs/app-windows.md](docs/app-windows.md). The `instalar.bat` steps remain equally valid.
 
 To uninstall an .exe install: Settings -> Apps -> Asistenta -> Uninstall. Your data and keys stay unless you tick the box to delete them.
 
@@ -320,7 +320,7 @@ Every option, commented, is in [`.env.example`](.env.example). More in [Configur
 
 ## FAQ and troubleshooting
 
-**Installing shows "Windows protected your PC".** Click "More info" and then "Run anyway". It happens with new programs Windows does not know yet.
+**Installing shows "Windows protected your PC".** Stop there: do not click "Run anyway". Check you downloaded Asistenta from the official repository (github.com/nicogarrr/asistenta); if the warning persists, do not install that way. The `.exe` installer is only an option when the official release publishes both file and hash, the hash matches and Windows does not warn again.
 
 **The install fails with locked files.** It is almost always OneDrive or the antivirus. Move the folder outside OneDrive (for example `C:\Asistenta`) and run `instalar.bat` again.
 
