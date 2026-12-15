@@ -5,7 +5,7 @@ import { beginInbound } from '../src/daemon/inbound.js';
 import { createRunTurn, type RunTurnDeps } from '../src/daemon/run-turn.js';
 import type { Thread } from '../src/daemon/thread-tools.js';
 import { pcmToWavPcm16 } from '../src/voice/audio.js';
-import { SttError, transcribeVoiceNote } from '../src/voice/stt.js';
+import { SttError, SttSilence, transcribeVoiceNote } from '../src/voice/stt.js';
 
 vi.mock('../src/voice/stt.js', async (original) => ({
   ...(await original<typeof import('../src/voice/stt.js')>()),
@@ -187,6 +187,39 @@ describe('turnos de voz sin palabras', () => {
       expect(f.thread.userRequests).toBeUndefined();
     },
   );
+  it('distingue silencio detectado de errores reales dentro del álbum', async () => {
+    const f = fixture();
+    stt
+      .mockRejectedValueOnce(new SttSilence())
+      .mockRejectedValueOnce(new SttSilence())
+      .mockRejectedValueOnce(new SttError('audio ilegible'));
+    await f.recibir({
+      ...f.nota,
+      albumAudios: [
+        { fileId: 'silencio', messageId: '102' },
+        { fileId: 'error', messageId: '103' },
+      ],
+    });
+    expect(stt).toHaveBeenCalledTimes(3);
+    expect(f.visible).toEqual([
+      '🎙️ No he entendido ninguna palabra. ¿Me lo repites o me lo escribes?\nDel álbum: 1 clip no se pudo transcribir.',
+    ]);
+    expect(f.agentRun).not.toHaveBeenCalled();
+    expect(f.deps.tvFastPath).not.toHaveBeenCalled();
+    expect(f.deps.recall.setTranscript).not.toHaveBeenCalled();
+    expect(f.deps.docMemory.indexTranscript).not.toHaveBeenCalled();
+  });
+
+  it('mantiene el aviso de silencio para una nota suelta', async () => {
+    const f = fixture();
+    stt.mockRejectedValueOnce(new SttSilence());
+    await f.recibir();
+    expect(f.visible).toEqual([
+      'No he entendido la nota de voz: la nota de voz está vacía o en silencio',
+    ]);
+    expect(f.agentRun).not.toHaveBeenCalled();
+  });
+
   it('un álbum silencioso cierra el turno con el aviso de que no se oyó ninguna palabra', async () => {
     const f = fixture();
     f.telegram.downloadFile.mockResolvedValue(pcmToWavPcm16(new Float32Array(1600), 16000));
