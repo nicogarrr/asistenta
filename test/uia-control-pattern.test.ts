@@ -112,6 +112,10 @@ describe('UIA Control Patterns · script y parseo', () => {
     expect(setValue).toContain('ValuePattern');
     expect(setValue).toContain("$pat.SetValue('O''Brien')");
     expect(setValue).toContain('IsReadOnly');
+    expect(setValue).toContain('$mayHaveRun = $true\n  $pat.SetValue');
+    expect(setValue).toContain(
+      "if ($mayHaveRun) { Write-Output 'UIPAT UNKNOWN' } else { Write-Output 'UIPAT GONE' }",
+    );
   });
 
   it('parseUiaPatternResult entiende OK, UNSUPPORTED, GONE y NOMAP', () => {
@@ -129,7 +133,7 @@ describe('UIA Control Patterns · script y parseo', () => {
       reason: 'pattern-not-supported',
     });
     expect(parseUiaPatternResult('UIPAT GONE\n', 'select')).toEqual({ state: 'gone' });
-    expect(parseUiaPatternResult('basura\n', 'select')).toEqual({ state: 'nomap' });
+    expect(parseUiaPatternResult('UIPAT NOMAP\n', 'select')).toEqual({ state: 'nomap' });
   });
 });
 
@@ -201,5 +205,139 @@ describe('computer · patrón UIA cableado a la acción element', () => {
       tool.execute('2', { action: 'click', element: 8, pattern: 'invoke' } as never),
     ).rejects.toThrow(/ya no está en pantalla/);
     expect(calls.some((c) => c.startsWith('click:'))).toBe(false);
+  });
+});
+
+describe('recuperación de patrones UIA sin repetir efectos', () => {
+  it.each([
+    'UIPAT UNKNOWN',
+    'UIPAT UNSUPPORTED invoke provider-error-after-dispatch',
+    'UIPAT OK toggle On',
+    'UIPAT OK invoke\nUIPAT UNSUPPORTED invoke pattern-not-supported',
+    'salida truncada',
+  ])('un resultado ambiguo no repite una acción ya aplicada (%s)', async (stdout) => {
+    let applied = 0;
+    const { backend, calls } = fake({
+      lookup: () => ({ state: 'ok', x: 1455, y: 936 }),
+      pattern: async () => {
+        applied++;
+        return parseUiaPatternResult(stdout, 'invoke');
+      },
+    });
+    backend.click = async () => {
+      applied++;
+    };
+    const tool = createComputerTool(cfg(), backend);
+    await tool.execute('obs', { action: 'screenshot', map: true });
+    await expect(
+      tool.execute('accion', { action: 'click', element: 8, pattern: 'invoke' }),
+    ).rejects.toThrow(/puede haberse ejecutado.*comprueba.*antes de repetir/);
+    expect(applied).toBe(1);
+    expect(calls.filter((c) => c.startsWith('lookup:'))).toEqual([]);
+  });
+
+  it('la pérdida de respuesta al escribir no vuelve a enfocar ni teclear', async () => {
+    let value = '';
+    const { backend, calls } = fake({
+      lookup: () => ({ state: 'ok', x: 1455, y: 936 }),
+      pattern: async (_id, _n, action) => {
+        if (action.pattern === 'setValue') value = action.value;
+        throw new Error('conexión perdida');
+      },
+    });
+    backend.type = async (text) => {
+      value += text;
+    };
+    const tool = createComputerTool(cfg(), backend);
+    await tool.execute('obs', { action: 'screenshot', map: true });
+    await expect(
+      tool.execute('accion', {
+        action: 'type',
+        element: 6,
+        text: 'notas.txt',
+        pattern: 'setValue',
+      }),
+    ).rejects.toThrow(/puede haberse ejecutado.*comprueba.*antes de repetir/);
+    expect(value).toBe('notas.txt');
+    expect(calls.filter((c) => c.startsWith('lookup:'))).toEqual([]);
+  });
+
+  it.each([
+    { stdout: 'UIPAT UNSUPPORTED invoke disabled', error: /deshabilitado/ },
+    { stdout: 'UIPAT NOMAP', error: /captura/ },
+  ])('no pulsa el elemento tras $stdout', async ({ stdout, error }) => {
+    const { backend, calls } = fake({
+      lookup: () => ({ state: 'ok', x: 1455, y: 936 }),
+      pattern: async () => parseUiaPatternResult(stdout, 'invoke'),
+    });
+    const tool = createComputerTool(cfg(), backend);
+    await tool.execute('obs', { action: 'screenshot', map: true });
+    await expect(
+      tool.execute('accion', { action: 'click', element: 8, pattern: 'invoke' }),
+    ).rejects.toThrow(error);
+    expect(calls.filter((c) => c.startsWith('lookup:') || c.startsWith('click:'))).toEqual([]);
+  });
+
+  it('solo cae al teclado cuando se sabe que no se intentó el patrón', async () => {
+    const { backend, calls } = fake({
+      lookup: () => ({ state: 'ok', x: 1455, y: 936 }),
+      pattern: async () =>
+        parseUiaPatternResult('UIPAT UNSUPPORTED setValue pattern-not-supported', 'setValue'),
+    });
+    const tool = createComputerTool(cfg(), backend);
+    await tool.execute('obs', { action: 'screenshot', map: true });
+    const out = await tool.execute('accion', {
+      action: 'type',
+      element: 6,
+      text: 'notas.txt',
+      pattern: 'setValue',
+    });
+    expect(calls.filter((c) => /^(pattern:|lookup:|type:)/.test(c))).toEqual([
+      'pattern:6:setValue',
+      'lookup:6:focus',
+      'type:notas.txt',
+    ]);
+    expect(out.details).toMatchObject({ fallback: true });
+  });
+
+  it('en un lote conserva el paso anterior y no repite ni ejecuta el siguiente', async () => {
+    let applied = 0;
+    const { backend, calls } = fake({
+      lookup: () => ({ state: 'ok', x: 1455, y: 936 }),
+      pattern: async () => {
+        applied++;
+        return parseUiaPatternResult('UIPAT UNKNOWN', 'invoke');
+      },
+    });
+    const tool = createComputerTool(cfg({ verifyActions: true }), backend, () => ({
+      verdict: 'allow',
+      reason: '',
+    }));
+    await tool.execute('obs', { action: 'screenshot', map: true });
+    const out = await tool.execute('lote', {
+      action: 'batch',
+      actions: [
+        { action: 'key', key: 'tab' },
+        { action: 'click', element: 8, pattern: 'invoke' },
+        { action: 'key', key: 'enter' },
+      ],
+    });
+    expect(applied).toBe(1);
+    expect(calls.filter((c) => /^(key:|lookup:|click:)/.test(c))).toEqual(['key:tab']);
+    expect(text(out)).toContain('1 ok, 1 sin ejecutar, 1 con resultado incierto');
+    expect(text(out)).not.toContain('VERIFICACION:');
+    expect(out.details).toMatchObject({
+      verified: null,
+      results: [
+        { index: 0, ok: true },
+        {
+          index: 1,
+          ok: false,
+          outcome: 'unknown',
+          error: expect.stringMatching(/puede haberse ejecutado/),
+        },
+        { index: 2, ok: false, error: expect.stringMatching(/omitida/) },
+      ],
+    });
   });
 });

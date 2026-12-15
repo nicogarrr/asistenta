@@ -39,6 +39,9 @@ function errorText(err: unknown): string {
   return err instanceof Error ? err.message : String(err);
 }
 
+/** There is no acknowledgement, but the control may already have acted. */
+class UiaOutcomeUnknown extends Error {}
+
 /** `verified` in details: true/false only when a comparison really ran. */
 function verifiedOf(check: FrameDiff | null): boolean | null {
   return check && !check.failed ? check.changed : null;
@@ -123,6 +126,7 @@ export interface BatchItemResult {
   error?: string;
   /** La acción empezó y quedó a medias (parada o toma de control): nunca «sin ejecutar». */
   partial?: true;
+  outcome?: 'unknown';
 }
 
 /** /stop llegó a mitad de una acción compuesta, antes del siguiente despacho. */
@@ -763,28 +767,49 @@ export function createComputerTool(
     return { n, mapId: lastMap.id, el };
   };
 
-  /**
-   * Runs a UIA Control Pattern directly against the cached element when supported;
-   * throws if the element disappeared and returns null to fall back to mouse/keyboard.
-   */
+  /** Only a confirmed unsupported pattern can fall back to physical input. */
   const tryControlPattern = async (
     ref: { n: number; mapId: string; el: UiElement },
     uiaAction: UiaControlPatternAction,
   ): Promise<Extract<UiaPatternResult, { state: 'ok' }> | null> => {
     if (!backend.controlPattern) return null;
-    const res = await backend.controlPattern(ref.mapId, ref.n, uiaAction);
-    if (res.state === 'ok') return res;
+    const uncertain = (cause?: unknown): Error =>
+      new UiaOutcomeUnknown(
+        `El patrón ${uiaAction.pattern} del elemento ${ref.n} puede haberse ejecutado. ` +
+          'Haz otra captura con map: true y comprueba el resultado esperado antes de repetir. ' +
+          'Si no puedes determinar si ocurrió, no lo repitas.',
+        { cause },
+      );
+    let res: UiaPatternResult;
+    try {
+      res = await backend.controlPattern(ref.mapId, ref.n, uiaAction);
+    } catch (err) {
+      throw uncertain(err);
+    }
+    if (res.state === 'ok' && res.pattern === uiaAction.pattern) return res;
     if (res.state === 'gone') {
       throw new Error(
         `el elemento ${ref.n} (${describeElement(ref.el)}) ya no está en pantalla: haz otra captura con map: true`,
       );
     }
-    log.debug('uia controlPattern fallback', {
-      n: ref.n,
-      pattern: uiaAction.pattern,
-      state: res.state,
-    });
-    return null;
+    if (res.state === 'nomap') {
+      throw new Error(
+        `el mapa del elemento ${ref.n} ya no está disponible: haz otra captura con map: true`,
+      );
+    }
+    if (res.state === 'blocked') {
+      const reason = res.reason === 'disabled' ? 'deshabilitado' : 'es de solo lectura';
+      throw new Error(`el elemento ${ref.n} está bloqueado (${reason}): no se ejecutó el patrón`);
+    }
+    if (
+      res.state === 'unsupported' &&
+      res.pattern === uiaAction.pattern &&
+      res.reason === 'pattern-not-supported'
+    ) {
+      log.debug('uia controlPattern fallback', { n: ref.n, pattern: uiaAction.pattern });
+      return null;
+    }
+    throw uncertain();
   };
 
   /**
@@ -1834,7 +1859,8 @@ export function createComputerTool(
           index: i,
           action: name,
           ok: false,
-          error: err instanceof Error ? err.message : String(err),
+          error: errorText(err),
+          ...(err instanceof UiaOutcomeUnknown ? { outcome: 'unknown' as const } : {}),
           ...(aMedias ? { partial: true as const } : {}),
         });
         log.warn('batch action failed', { index: i, action: name, err });
@@ -1891,8 +1917,13 @@ export function createComputerTool(
     let verdict: BatchVerdict | null = null;
     /** Set when the diff could not run although the actions did: never a silent gap. */
     let uncompared: string | null = null;
+    const unknownCount = results.filter((r) => r.outcome === 'unknown').length;
     const beforeShot = before;
-    if (config.verifyActions && targets.length > 0 && !beforeShot && baselineError) {
+    if (unknownCount) {
+      // The last action may have changed this frame, so a final diff cannot
+      // attribute the change to an earlier step with a confirmed dispatch.
+      baseline.clear();
+    } else if (config.verifyActions && targets.length > 0 && !beforeShot && baselineError) {
       uncompared = `la captura previa ha fallado (${baselineError})`;
     } else if (config.verifyActions && beforeShot && targets.length > 0) {
       // Repintado adaptativo, igual que la verificación de acción suelta (ver
@@ -1943,11 +1974,15 @@ export function createComputerTool(
     const okCount = results.filter((r) => r.ok).length;
     const partialCount = results.filter((r) => r.partial).length;
     const text = [
-      `Lote de ${list.length} acciones: ${okCount} ok, ${results.length - okCount - partialCount} sin ejecutar` +
-        (partialCount ? `, ${partialCount} a medias.` : '.'),
+      `Lote de ${list.length} acciones: ${okCount} ok, ` +
+        `${results.length - okCount - unknownCount - partialCount} sin ejecutar` +
+        (unknownCount ? `, ${unknownCount} con resultado incierto` : '') +
+        (partialCount ? `, ${partialCount} a medias` : '') +
+        '.',
       ...results.map((r) => {
         const head = `[${r.index}] ${r.action}`;
         if (r.ok) return `${head}: ok`;
+        if (r.outcome === 'unknown') return `${head}: RESULTADO INCIERTO. ${r.error}`;
         if (r.error?.startsWith('omitida')) return `${head}: ${r.error}`;
         if (r.partial) return `${head}: A MEDIAS — ${r.error ?? 'interrumpida'}`;
         return `${head}: FALLÓ — ${r.error ?? 'error desconocido'}`;
