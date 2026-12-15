@@ -22,7 +22,7 @@ import { type BudgetBrakeRun, shouldDegradeTurn } from './budget-brake.js';
 import { circuitModelKey, classifyCircuitError, sharedCircuitBreaker } from './circuit-breaker.js';
 import { EquipoJournal } from './equipo-journal.js';
 import { FileWriteTracker } from './filewrites.js';
-import { stepWarning } from './hecho.js';
+import { dragOutcomeWarning, stepWarning } from './hecho.js';
 import type { ContextComposition } from './history.js';
 import {
   compactHistory,
@@ -2349,14 +2349,17 @@ export class PersonalAgent {
         }
         const startArgs = shared.startArgs.get(event.toolCallId);
         shared.startArgs.delete(event.toolCallId);
+        const warn = event.isError
+          ? ''
+          : dragOutcomeWarning(event.toolName, action, event.result) ||
+            stepWarning(resultTextOf(event.result));
         if (startArgs && shared.trail.length < MAX_TRACKED_STEPS) {
-          const trailWarn = event.isError ? '' : stepWarning(resultTextOf(event.result));
           const trailRefs = event.toolName === 'browser' ? refsOf(resultTextOf(event.result)) : {};
           shared.trail.push({
             tool: event.toolName,
             args: startArgs,
             ok: !event.isError && !gateBlocked,
-            ...(trailWarn ? { warn: trailWarn } : {}),
+            ...(warn ? { warn } : {}),
             ...(Object.keys(trailRefs).length ? { refs: trailRefs } : {}),
           });
         }
@@ -2376,7 +2379,6 @@ export class PersonalAgent {
           }
         }
         if (!gateBlocked && shared.steps.length < MAX_TRACKED_STEPS) {
-          const warn = event.isError ? '' : stepWarning(resultTextOf(event.result));
           shared.steps.push({
             tool: event.toolName,
             action,

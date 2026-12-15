@@ -1041,11 +1041,11 @@ export function createBrowserTool(
               {
                 type: 'text',
                 text: result.ok
-                  ? `dragged ${result.how} onto ${dest}${visibleNote(result.visible)}`
+                  ? `Gesto de arrastre enviado a «${dest}». No he comprobado que la página guardara el cambio. Haz snapshot y comprueba el resultado antes de seguir o repetir.${visibleNote(result.visible)}`
                   : `${result.error ?? `No he podido arrastrar "${target}".`}${dialogsNote(service, scope)}${visibleNote(result.visible)}`,
               },
             ],
-            details: { ...result, target, dest },
+            details: { ...result, target, dest, outcomeVerified: false },
             isError: !result.ok,
           };
         }
