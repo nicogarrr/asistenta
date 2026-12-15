@@ -524,6 +524,107 @@ export function clickChangeCheckOn(env: NodeJS.ProcessEnv = process.env): boolea
 /** Cuánto se espera, como mucho, a que un clic cambie la página antes de decir que no. */
 const CLICK_CHANGE_WAIT_MS = 900;
 
+/** Frames incluidos en la huella de cambio de un clic (tope de lecturas por sondeo). */
+const MAX_PRINT_FRAMES = 2;
+
+/**
+ * Huella de la página para detectar cambios tras una acción: la del frame principal
+ * y, acotado, la de hasta 2 frames hijos con su propio timeout corto (un clic dentro
+ * de un iframe no cambiaba la huella principal y quemaba toda la espera de cambio).
+ * Un frame que deja de ser legible NO es un cambio confirmado: toda la huella pasa
+ * a ilegible (null). null = ilegible, nunca «cambió».
+ */
+export async function pagePrint(
+  page: Page,
+  budget?: { deadline: number; now?: () => number },
+): Promise<string | null> {
+  const now = budget?.now ?? Date.now;
+  // UN ÚNICO plazo absoluto compartido por todas las etapas: cada una recibe lo
+  // que queda en ese momento (no el presupuesto inicial), y si el plazo vence a
+  // mitad, lo ya leído se descarta.
+  const left = (): number =>
+    budget === undefined ? Number.POSITIVE_INFINITY : budget.deadline - now();
+  const cap = (ms: number): number =>
+    budget === undefined ? ms : Math.max(1, Math.min(ms, left()));
+  try {
+    if (left() <= 0) return null;
+    const main = await withTimeout(
+      page.evaluate(PAGE_PRINT_JS) as Promise<string>,
+      cap(1_500),
+      'page print timed out',
+    );
+    if (left() <= 0) return null;
+    const frames = childFrames(page).slice(0, MAX_PRINT_FRAMES);
+    if (!frames.length) return main;
+    const inner = await Promise.all(
+      frames.map((f) =>
+        withTimeout(f.evaluate(PAGE_PRINT_JS) as Promise<string>, cap(400), 'frame print').catch(
+          () => null,
+        ),
+      ),
+    );
+    if (left() < 0) return null;
+    if (inner.some((print) => print === null)) return null;
+    return `${main}§${inner.join('§')}`;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * ¿Cambió algo tras el clic? Se mira varias veces durante un momento corto, porque
+ * muchas páginas reaccionan tarde. true = cambió, false = no cambió, null = NO SE
+ * PUDO MEDIR: una lectura fallida (huella ilegible) no es confirmación de cambio,
+ * se reintenta hasta el plazo y solo si ninguna lectura sirvió se responde null.
+ */
+/** Número de pestañas, o null si no se puede contar: 0 no es una lectura válida. */
+function countPages(page: Page): number | null {
+  try {
+    return page.context().pages().length;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * ¿Cambió algo tras el clic? Se mira varias veces durante un momento corto, porque
+ * muchas páginas reaccionan tarde. true = cambió, false = no cambió, null = NO SE
+ * PUDO MEDIR: una lectura fallida (huella ilegible, o no poder contar pestañas) no
+ * es confirmación de cambio; sin otra evidencia queda desconocido. Toda la medición
+ * queda acotada al presupuesto: se comprueba el tiempo restante antes de esperar o
+ * de iniciar cada lectura, incluso con un presupuesto menor que el intervalo.
+ */
+export async function measureChange(
+  page: Page,
+  before: string,
+  pagesBefore: number | null,
+  waitMs: number = CLICK_CHANGE_WAIT_MS,
+  now: () => number = Date.now,
+): Promise<boolean | null> {
+  const until = now() + waitMs;
+  let readable = false;
+  for (;;) {
+    const left = until - now();
+    if (left <= 0) return readable ? false : null;
+    if (pagesBefore !== null) {
+      const pages = countPages(page);
+      if (pages !== null && pages !== pagesBefore) return true;
+    }
+    // La lectura en curso comparte el mismo plazo absoluto; un resultado que llega
+    // tarde se DESCARTA (ni su contenido ni su legibilidad cuentan): no vale aceptar
+    // un cambio medido fuera del presupuesto.
+    const print = await pagePrint(page, { deadline: until, now });
+    if (until - now() < 0) return readable ? false : null;
+    if (print !== null) {
+      readable = true;
+      if (print !== before) return true;
+    }
+    const leftAfter = until - now();
+    if (leftAfter <= 0) return readable ? false : null;
+    await new Promise((r) => setTimeout(r, Math.min(150, leftAfter)));
+  }
+}
+
 /** One resolution of a target: the locator plus the two ways of naming it again. */
 interface Resolved {
   locator: Locator;
@@ -2528,17 +2629,21 @@ export class BrowserService {
     const found = await this.#resolveLocator(session, target, resolveBudget(opts?.timeoutMs));
     if (!found) return this.#missingTarget(session, target, started, 'hacer clic en');
     const measure = clickChangeCheckOn();
-    const pagesBefore = measure ? this.#pageCount(session) : 0;
-    const before = measure ? await this.#pagePrint(session) : null;
+    // null = no se pudieron contar: la medición sigue por huella y, sin otra
+    // evidencia de pestañas nuevas, esa vía queda simplemente desconocida.
+    const pagesBefore = measure ? countPages(session.page) : null;
+    const before = measure ? await pagePrint(session.page) : null;
     const clicked = await found.locator
       .click({ timeout: CLICK_MS })
       .then(() => true)
       .catch(() => false);
     if (!clicked) return this.#missingTarget(session, target, started, 'hacer clic en');
-    const pageChanged =
+    const measured =
       measure && before !== null
-        ? await this.#changedSince(session, before, pagesBefore)
+        ? await measureChange(session.page, before, pagesBefore)
         : undefined;
+    // null = no se pudo medir: se reporta como undefined («no se sabe»), nunca como cambio.
+    const pageChanged = measured === null ? undefined : measured;
     return {
       ok: true,
       target,
@@ -2590,7 +2695,9 @@ export class BrowserService {
    * sliders that do not react to keyboard). Real mouse moves, not a synthetic
    * dragstart: the sortable widgets that broke real tasks listen to pointer or
    * mouse events, and several intermediate moves are what make them re-sort.
-   * Falls back to HTML5 drag events when the mouse pass changes nothing.
+   * Native HTML5 drags do start (dragstart/dragover fire) but Chromium never
+   * delivers `drop` to the page: a widget that only COMMITS on drop shows the
+   * reordered list without confirming it. Known limitation, no fake events.
    */
   async dragTarget(
     scope: string,
@@ -2829,49 +2936,8 @@ export class BrowserService {
     return { ok: true, candidates: [] };
   }
 
-  /** Pestañas abiertas en el contexto de la sesión (un clic puede abrir una nueva). */
-  #pageCount(session: { page: Page }): number {
-    try {
-      return session.page.context().pages().length;
-    } catch {
-      return 0;
-    }
-  }
-
   /** La huella de la página, o null si no se puede leer (navegando, cerrada…). */
-  async #pagePrint(session: { page: Page }): Promise<string | null> {
-    try {
-      return await withTimeout(
-        session.page.evaluate(PAGE_PRINT_JS) as Promise<string>,
-        1_500,
-        'page print timed out',
-      );
-    } catch {
-      return null;
-    }
-  }
-
-  /**
-   * ¿Cambió algo tras el clic? Se mira varias veces durante un momento corto, porque
-   * muchas páginas reaccionan tarde. Una huella ilegible después del clic cuenta como
-   * cambio: casi siempre es que la página está navegando.
-   */
-  async #changedSince(
-    session: { page: Page },
-    before: string,
-    pagesBefore: number,
-  ): Promise<boolean> {
-    const until = Date.now() + CLICK_CHANGE_WAIT_MS;
-    for (;;) {
-      if (this.#pageCount(session) !== pagesBefore) return true;
-      const now = await this.#pagePrint(session);
-      if (now === null || now !== before) return true;
-      if (Date.now() >= until) return false;
-      await new Promise((r) => setTimeout(r, 150));
-    }
-  }
-
-  /** The failure text: what was asked for, and what does exist. */
+  /** The failure text: what was asked for, and what does exist. */ /** The failure text: what was asked for, and what does exist. */
   async #missingTarget(
     session: Session,
     target: string,
