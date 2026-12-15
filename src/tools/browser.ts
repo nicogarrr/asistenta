@@ -311,7 +311,9 @@ let got = null;
 for (let i = 0; i < 6; i++) {
   got = await loc.inputValue().catch(() => null);
   if (got !== null && matches(got)) break;
-  await page.waitForTimeout(50);
+  // Con la última lectura nula ya no hay otro sondeo: devuelve INCIERTO sin pausa.
+  // Si leímos un valor distinto, conserva la ventana anterior de estabilización.
+  if (i < 5 || got !== null) await page.waitForTimeout(50);
 }
 if (got === null) {
   // Sin lectura real no hay verificación, y reescribir a ciegas puede REPETIR el
@@ -335,7 +337,8 @@ await page.waitForTimeout(200);
       estable = true;
     } else {
       got = next;
-      await page.waitForTimeout(150);
+      // La última divergencia ya no va seguida de otra lectura.
+      if (i < 3) await page.waitForTimeout(150);
     }
   }
   if (!estable) {
