@@ -162,7 +162,9 @@ describe('agent cancellation and guard timer lifetime', () => {
       scripted(() => fauxAssistantMessage('must not run')),
     ]);
     const agent = await makeAgent(tool, makeGate({ allow: ['lookup'] }), {
-      retry: { attempts: 3, baseDelayMs: 20_000, maxDelayMs: 20_000 },
+      // El backoff (1 s con random=0.5) cabe en el plazo de la corrida (5 s):
+      // la espera existe y es abortable, que es lo que este test ejercita.
+      retry: { attempts: 3, baseDelayMs: 2_000, maxDelayMs: 2_000 },
     });
     let settled = false;
     const run = agent.run('consulta').then((result) => {
@@ -179,6 +181,36 @@ describe('agent cancellation and guard timer lifetime', () => {
     await run;
     expect(contexts).toHaveLength(1);
     expect(settledOnStop).toBe(true);
+  });
+
+  it('a backoff that cannot fit the run budget fails fast instead of waiting for the deadline', async () => {
+    vi.useFakeTimers();
+    vi.spyOn(Math, 'random').mockReturnValue(0.5);
+    const { tool } = fakeTool();
+    faux.setResponses([
+      scripted(() =>
+        fauxAssistantMessage('', { stopReason: 'error', errorMessage: '503 overloaded' }),
+      ),
+      scripted(() => fauxAssistantMessage('must not run')),
+    ]);
+    const agent = await makeAgent(tool, makeGate({ allow: ['lookup'] }), {
+      // Backoff de 10 s contra un plazo de 5 s: el reintento no puede caber, así
+      // que no se entra en la espera (fail-fast de #2720) y el fallo llega ya.
+      retry: { attempts: 3, baseDelayMs: 20_000, maxDelayMs: 20_000 },
+    });
+    const t0 = Date.now();
+    let settledAt: number | null = null;
+    const run = agent.run('consulta').then((result) => {
+      settledAt = Date.now() - t0;
+      return result;
+    });
+    await vi.advanceTimersByTimeAsync(10);
+    await run;
+    // Se resolvió de inmediato (no a los 5 s del plazo ni a los 10 s del backoff)
+    // y sin gastar una segunda llamada al proveedor.
+    expect(settledAt).not.toBeNull();
+    expect(settledAt as number).toBeLessThanOrEqual(10);
+    expect(contexts).toHaveLength(1);
   });
 
   it('a quick guard report does not leave a timeout that aborts a later turn', async () => {
