@@ -237,13 +237,17 @@ export function buildFillScriptFor(locatorJs: string, label: string, value: stri
   return fillScriptFor(locatorJs, label, value);
 }
 
-/** Body shared by both builders: fill, read back, and retry once by retyping. */
+/** Body shared by both builders: fill once, read back, verify, never rewrite. */
 function fillScriptFor(locatorJs: string, label: string, value: string): string {
   const val = JSON.stringify(value);
   const named = JSON.stringify(label);
   return `let loc = ${locatorJs};
 const want = ${val};
 const norm = (t) => String(t ?? '').trim().toLowerCase();
+// Verificación LITERAL y estable: «100» no es «10.0» y «Abc42» no es «abc42».
+// Si la página reformatea, se informa del valor final observado SIN atribuir
+// equivalencia alguna, y nunca se reescribe.
+const matches = (got) => String(got) === want;
 let tag = '';
 try { tag = await loc.evaluate((el) => el.tagName); } catch { tag = ''; }
 // The model names what it sees, and what it sees is often the label: redirect to
@@ -299,23 +303,51 @@ if (tag === 'SELECT') {
   return 'filled ' + ${named} + ' (opción "' + hit.t + '")';
 }
 await loc.fill(want);
-await page.waitForTimeout(300);
-let got = await loc.inputValue().catch(() => want);
-let retried = false;
-if (norm(got) !== norm(want)) {
-  retried = true;
-  await loc.fill('');
-  await loc.click();
-  await loc.press('Control+A');
-  await loc.press('Delete');
-  await loc.pressSequentially(want, { delay: 60 });
-  await page.waitForTimeout(500);
-  got = await loc.inputValue().catch(() => want);
+// Read-back con sondeo corto en vez de espera fija: la mayoría de campos quedan
+// escritos al instante y la espera fija era el coste principal de cada fill.
+// Una LECTURA FALLIDA no vale como verificación: got=null es «no lo sé», y
+// «no lo sé» nunca se reporta como acierto.
+let got = null;
+for (let i = 0; i < 6; i++) {
+  got = await loc.inputValue().catch(() => null);
+  if (got !== null && matches(got)) break;
+  await page.waitForTimeout(50);
 }
-if (norm(got) !== norm(want)) {
-  return 'ATENCIÓN: el campo ' + ${named} + ' quedó con "' + got + '" en lugar de "' + want + '". Revisa el autocompletado antes de continuar.';
+if (got === null) {
+  // Sin lectura real no hay verificación, y reescribir a ciegas puede REPETIR el
+  // efecto (la escritura pudo aplicarse y lo que falla es la lectura). No se
+  // reescribe: se informa resultado incierto.
+  return 'ATENCIÓN: escribí en el campo ' + ${named} + ' pero no he podido leerlo de vuelta; resultado INCIERTO y no he repetido la escritura. Mira la página (snapshot) antes de seguir.';
 }
-return 'filled ' + ${named} + (retried ? ' (reintentado tras limpiar el campo)' : '');`;
+// Una primera lectura buena no basta si la página corrige asíncrona (formateadores
+// con debounce): verifica que el valor se mantiene estable antes de darlo por bueno.
+await page.waitForTimeout(200);
+{
+  // El valor tiene que repetirse igual en dos lecturas para contar como estable;
+  // si la página no para de corregirlo, el resultado es INCIERTO, no el último valor.
+  let estable = false;
+  for (let i = 0; i < 4 && !estable; i++) {
+    const next = await loc.inputValue().catch(() => null);
+    if (next === null) {
+      return 'ATENCIÓN: el campo ' + ${named} + ' dejó de poder leerse tras escribir; resultado INCIERTO y no he repetido la escritura.';
+    }
+    if (next === got) {
+      estable = true;
+    } else {
+      got = next;
+      await page.waitForTimeout(150);
+    }
+  }
+  if (!estable) {
+    return 'ATENCIÓN: el valor del campo ' + ${named} + ' no se estabiliza tras escribir (la página sigue corrigiéndolo); resultado INCIERTO. Último valor leído: "' + got + '".';
+  }
+}
+// La página pudo reformatear (máscara de fecha, agrupación de IBAN): se informa
+// del valor FINAL observado sin atribuir equivalencia, y nunca se reescribe.
+if (!matches(got)) {
+  return 'El campo ' + ${named} + ' muestra "' + got + '" tras escribir "' + want + '" (la página le dio formato o lo corrigió). NO lo confirmo como equivalente; compruébalo antes de seguir.';
+}
+return 'filled ' + ${named};`;
 }
 
 /**
