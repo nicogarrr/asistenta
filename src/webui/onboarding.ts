@@ -448,9 +448,17 @@ export function renderOnboardingScript(): string {
   }
   pintarInstalar();
 
-  // Primer uso: solo con token guardado, para no tapar ese paso.
-  var hayToken = false;
-  try { hayToken = !!(localStorage.getItem('asistenta.webui.token') || '').trim(); } catch (e) {}
-  if (hayToken && !estado.completado) abrir();
+  // Primer uso: solo con token guardado, para no tapar ese paso. El token de
+  // la URL lo guarda otro script que corre DESPUÉS de este durante la carga;
+  // si el chequeo se hace aquí a secas, la primera visita con ?token= nunca
+  // abre la guía (solo se abría a partir de la segunda visita). Esperar al
+  // load deja que el token ya esté guardado.
+  function autoAbrirPrimerUso() {
+    var hayToken = false;
+    try { hayToken = !!(localStorage.getItem('asistenta.webui.token') || '').trim(); } catch (e) {}
+    if (hayToken && !estado.completado) abrir();
+  }
+  if (document.readyState === 'complete') autoAbrirPrimerUso();
+  else window.addEventListener('load', autoAbrirPrimerUso);
 })();`;
 }
