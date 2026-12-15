@@ -18,10 +18,12 @@ import {
   appendFileSync,
   closeSync,
   existsSync,
+  fstatSync,
   fsyncSync,
   mkdirSync,
   openSync,
   readFileSync,
+  readSync,
   renameSync,
   statSync,
   writeFileSync,
@@ -128,9 +130,16 @@ export class RecoveryJournal {
     };
     mkdirSync(dirname(this.#file), { recursive: true });
     this.#compactIfHuge();
-    const fd = openSync(this.#file, 'a');
+    const fd = openSync(this.#file, 'a+');
     try {
-      appendFileSync(fd, `${JSON.stringify(full)}\n`, 'utf8');
+      // El último registro puede haberse cortado antes del salto de línea. Dale
+      // su propio límite: la lectura descartará la línea rota sin perder este
+      // registro (que puede ser el fin que evita reanudar un trabajo terminado).
+      const { size } = fstatSync(fd);
+      const byte = Buffer.alloc(1);
+      const needsSeparator =
+        size > 0 && readSync(fd, byte, 0, 1, size - 1) === 1 && byte[0] !== 0x0a;
+      appendFileSync(fd, `${needsSeparator ? '\n' : ''}${JSON.stringify(full)}\n`, 'utf8');
       fsyncSync(fd);
     } finally {
       closeSync(fd);
