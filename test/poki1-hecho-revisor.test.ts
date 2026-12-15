@@ -238,6 +238,61 @@ describe('revisor del «hecho»: el bucle real', () => {
     },
   );
 
+  it.each([
+    ['El fichero quedó guardado.', false],
+    ['El fichero quedó guardado.', true],
+    ['El fichero no se envió.', false],
+    ['El fichero no se envió.', true],
+  ] as const)('avisa ante «%s», con snapshot de solo nombre: %s', async (claim, preview) => {
+    faux.setResponses([
+      scripted(() => browserCall('u1', 'upload')),
+      ...(preview ? [scripted(() => browserCall('u2', 'snapshot'))] : []),
+      scripted(() => fauxAssistantMessage(claim)),
+    ]);
+    const agent = await makeAgent(
+      fakeBrowser(
+        { upload: 'Nombre seleccionado: factura.pdf', snapshot: 'Nombre del fichero: factura.pdf' },
+        { upload: { ok: true, delivery: 'unverified' } },
+      ),
+      makeGate({ allow: ['browser'] }),
+    );
+    const result = await agent.run('adjunta la factura');
+    expect(result.error).toBeNull();
+    expect(result.steps.map((step) => step.action)).toEqual(
+      preview ? ['upload', 'snapshot'] : ['upload'],
+    );
+    expect(result.steps[0]).toMatchObject({ tool: 'browser', action: 'upload', ok: true });
+    expect(result.steps[0]?.warn).toContain('no se comprobó');
+    expect(doneCheckLine(result, {})).toContain(
+      'El envío o guardado del fichero no está comprobado',
+    );
+  });
+
+  it('el aviso de upload no invalida otra mutación posterior ni nace del texto del sitio', async () => {
+    faux.setResponses([
+      scripted(() => browserCall('u1', 'upload')),
+      scripted(() => browserCall('u2', 'click')),
+      scripted(() => fauxAssistantMessage('Hecho.')),
+    ]);
+    const agent = await makeAgent(
+      fakeBrowser(
+        { upload: 'factura.pdf', click: 'Envío confirmado' },
+        { upload: { ok: true, delivery: 'unverified' } },
+      ),
+      makeGate({ allow: ['browser'] }),
+    );
+    const result = await agent.run('adjunta y envía la factura');
+    expect(result.steps[0]?.warn).toContain('no se comprobó');
+    expect(result.steps[1]).toMatchObject({ action: 'click', ok: true });
+    expect(doneCheckLine(result, {})).toBeNull();
+    expect(
+      unverifiedDone('El fichero no se envió.', [
+        { tool: 'browser', action: 'upload', ok: true },
+        { tool: 'browser', action: 'snapshot', ok: true },
+      ]),
+    ).toBeNull();
+  });
+
   it('un clic limpio y «hecho»: sin aviso', async () => {
     faux.setResponses([
       scripted(() => browserCall('c1', 'click')),

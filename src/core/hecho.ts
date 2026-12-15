@@ -80,6 +80,15 @@ export function dragOutcomeWarning(tool: string, action: string, result: unknown
   return details?.outcomeVerified === false ? DRAG_UNVERIFIED : '';
 }
 
+const UPLOAD_UNVERIFIED = 'no se comprobó si la página envió o guardó el fichero';
+
+/** The file selection is not an error or proof that the page sent or saved it. */
+export function uploadOutcomeWarning(tool: string, action: string, result: unknown): string {
+  if (tool !== 'browser' || action !== 'upload') return '';
+  const details = (result as { details?: { delivery?: unknown } } | null)?.details;
+  return details?.delivery === 'unverified' ? UPLOAD_UNVERIFIED : '';
+}
+
 const CLAIM =
   /(?<![\p{L}\p{N}])(?:hecho(?! de)|listo|ya est[aá]|terminad[oa]|completad[oa]|he (?:a[ñn]adido|enviado|mandado|comprado|pedido|reservado|creado|guardado|puesto|cambiado|borrado|apuntado|rellenado|pagado|hecho|completado|activado|desactivado|programado|subido|publicado|cancelado|quitado|metido|seleccionado|elegido|marcado)|a[ñn]adid[oa]s? al carrito|enviad[oa] correctamente)(?![\p{L}\p{N}])/iu;
 
@@ -121,6 +130,11 @@ export function unverifiedDone(text: string, steps: readonly RunStep[]): string 
     // A caveat about something else in the reply cannot clear this warning.
     return text.trim() ? DRAG_UNVERIFIED : null;
   }
+  if (step.tool === 'browser' && step.action === 'upload' && step.warn === UPLOAD_UNVERIFIED) {
+    // A snapshot can show only the filename. It cannot clear the uncertainty in
+    // either direction. Like drag, this rule is limited to the last mutation.
+    return text.trim() ? UPLOAD_UNVERIFIED : null;
+  }
   if (!claimsDone(text)) return null;
   const problem = !step.ok
     ? `la última acción (${step.tool}${step.action ? ` · ${step.action}` : ''}) dio error`
@@ -134,6 +148,9 @@ export function unverifiedDone(text: string, steps: readonly RunStep[]): string 
 
 /** La línea honesta que se añade a la respuesta cuando el «hecho» no está comprobado. */
 export function unverifiedDoneLine(reason: string): string {
+  if (reason === UPLOAD_UNVERIFIED) {
+    return '⚠️ El envío o guardado del fichero no está comprobado. Seleccionarlo no confirma que la página lo enviara o guardara, ni que no lo hiciera. Comprueba el estado antes de pulsar Enviar o repetir.';
+  }
   return `⚠️ Ojo, no lo he podido comprobar: ${reason}. Míralo antes de darlo por hecho, o pídeme que lo revise.`;
 }
 

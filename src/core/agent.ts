@@ -22,7 +22,7 @@ import { type BudgetBrakeRun, shouldDegradeTurn } from './budget-brake.js';
 import { circuitModelKey, classifyCircuitError, sharedCircuitBreaker } from './circuit-breaker.js';
 import { EquipoJournal } from './equipo-journal.js';
 import { FileWriteTracker } from './filewrites.js';
-import { dragOutcomeWarning, stepWarning } from './hecho.js';
+import { dragOutcomeWarning, stepWarning, uploadOutcomeWarning } from './hecho.js';
 import type { ContextComposition } from './history.js';
 import {
   compactHistory,
@@ -2352,6 +2352,7 @@ export class PersonalAgent {
         const warn = event.isError
           ? ''
           : dragOutcomeWarning(event.toolName, action, event.result) ||
+            uploadOutcomeWarning(event.toolName, action, event.result) ||
             stepWarning(resultTextOf(event.result));
         if (startArgs && shared.trail.length < MAX_TRACKED_STEPS) {
           const trailRefs = event.toolName === 'browser' ? refsOf(resultTextOf(event.result)) : {};
