@@ -586,6 +586,47 @@ function countPages(page: Page): number | null {
   }
 }
 
+/** El evento solo adelanta la comprobación de un cambio de conteo. */
+function waitForTabChange(
+  page: Page,
+  pagesBefore: number | null,
+  until: number,
+  now: () => number,
+): Promise<boolean> {
+  const left = until - now();
+  if (left <= 0) return Promise.resolve(false);
+  const pause = Math.min(150, left);
+  let context: BrowserContext | undefined;
+  if (pagesBefore !== null) {
+    try {
+      context = page.context();
+    } catch {
+      // Sin contexto legible, conserva el sondeo de huella normal.
+    }
+  }
+  if (!context || typeof context.on !== 'function' || typeof context.off !== 'function') {
+    return new Promise((resolve) => setTimeout(() => resolve(false), pause));
+  }
+  const emitter = context;
+  return new Promise((resolve) => {
+    function finish(changed: boolean): void {
+      clearTimeout(timer);
+      emitter.off('page', onPage);
+      resolve(changed);
+    }
+    function onPage(): void {
+      if (until - now() <= 0) {
+        finish(false);
+        return;
+      }
+      const pages = countPages(page);
+      if (pages !== null && pages !== pagesBefore && until - now() > 0) finish(true);
+    }
+    const timer = setTimeout(() => finish(false), pause);
+    emitter.on('page', onPage);
+  });
+}
+
 /**
  * ¿Cambió algo tras el clic? Se mira varias veces durante un momento corto, porque
  * muchas páginas reaccionan tarde. true = cambió, false = no cambió, null = NO SE
@@ -621,7 +662,7 @@ export async function measureChange(
     }
     const leftAfter = until - now();
     if (leftAfter <= 0) return readable ? false : null;
-    await new Promise((r) => setTimeout(r, Math.min(150, leftAfter)));
+    if (await waitForTabChange(page, pagesBefore, until, now)) return true;
   }
 }
 
