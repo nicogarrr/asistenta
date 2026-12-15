@@ -30,7 +30,7 @@ import { tooBigForBotDownload } from '../channels/telegram-shared.js';
 import { VIDEO_HEARD_MARK } from '../channels/telegram-video.js';
 import { chatKey, type Inbound, type Outbound } from '../channels/types.js';
 import type { Config } from '../config.js';
-import type { AgentRunResult } from '../core/agent.js';
+import type { AgentRunResult, RunHooks } from '../core/agent.js';
 import type { BackgroundReceipt } from '../core/background-delegate.js';
 import { budgetWarningText, cheapModelFor } from '../core/budget-brake.js';
 import {
@@ -41,6 +41,7 @@ import {
   modelErrorMark,
 } from '../core/friendly-error.js';
 import { doneCheckLine } from '../core/hecho.js';
+import { measureQaTurn } from '../core/qa-timing.js';
 import { type RouteStore, routeAfterTurn, routesOn } from '../core/rutas.js';
 import { dailyBudgetExceeded, recordUsage, usageToday } from '../core/usage.js';
 import { localDay } from '../datecontext.js';
@@ -985,7 +986,7 @@ export function createRunTurn(deps: RunTurnDeps) {
           ? text
           : '';
       const routeMatch = routeAsked ? learnedRoutes.match(routeAsked) : null;
-      result = await thread.agent.run(prompt, images, {
+      const runHooks: RunHooks = {
         ...(routeMatch ? { route: routeMatch } : {}),
         // /voz: el texto según llega, para empezar a hablar con la primera
         // frase. En Telegram, el mismo delta alimenta el borrador en flujo.
@@ -1019,7 +1020,14 @@ export function createRunTurn(deps: RunTurnDeps) {
             else specialistsDenied.push(info.specialistDenied);
           }
         },
-      });
+      };
+      result = await measureQaTurn(
+        opts.panel || opts.out || opts.external || opts.autoRetry !== undefined
+          ? undefined
+          : inbound,
+        () => thread.agent.run(prompt, images, runHooks),
+        (numeric) => log.info('qa timing', numeric),
+      );
 
       if (thread.generation !== generation) {
         await discardDraft();

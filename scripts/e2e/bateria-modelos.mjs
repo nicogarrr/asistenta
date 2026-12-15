@@ -40,6 +40,7 @@ if (realRequested && (!baseUrl || !modelId)) {
   );
 }
 const REAL = realRequested;
+const timing = process.env.E2E_QA_TIMING === '1';
 const modelEnv = REAL ? { PA_BASE_URL: baseUrl, PA_MODEL: modelId } : {};
 // Selección solicitada, no identidad observada en cada llamada (puede haber fallback).
 export const measurement = REAL ? { mode: 'real', modelId } : { mode: 'scripted' };
@@ -85,6 +86,7 @@ async function conDaemonModelo(script, fn, opts = {}) {
     ...opts,
     modeloReal: REAL,
     offlineValidation: !REAL,
+    timing,
     env,
   });
   try {
@@ -410,6 +412,7 @@ export const cases = [
             ],
         modeloReal: REAL,
         offlineValidation: !REAL,
+        timing,
         env: modelEnv,
       });
       const dir = qa1.workDir;
@@ -428,6 +431,7 @@ export const cases = [
               ],
           modeloReal: REAL,
           offlineValidation: !REAL,
+          timing,
           workDir: dir,
           env: modelEnv,
         });

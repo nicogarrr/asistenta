@@ -79,3 +79,26 @@ node scripts/e2e/run.mjs --battery scripts/e2e/bateria-modelos.mjs --repeats 5 -
   mide decisiones ni latencia de DeepSeek. Hasta que haya una corrida real autorizada,
   cualquier prueba de este protocolo sin cuota es una validación del mecanismo, no
   evidencia de calidad o tiempo del modelo.
+
+### Diagnóstico opcional de fases en QA
+
+`E2E_QA_TIMING=1` añade `results[].timing` al JSON de N2, con una fila numérica
+por turno que procede del buzón local QA. Ni el texto ni sus identificadores marcan
+un turno como QA; un lote solo se mide si todas sus entradas vienen de ese buzón.
+`results[].ms` es la pared del caso (arranque, cola de QA,
+turno(s), oráculo y limpieza). `agentMs` es la pared dentro de `agent.run`;
+`modelOnlyMs`, `toolOnlyMs`, `overlapMs` y `otherMs` son segmentos disjuntos
+que suman `agentMs`. Dos herramientas simultáneas no cuentan dos veces. No sumes
+el tiempo del agente al del caso: ya está incluido.
+
+- Modelo: desde que el bucle llama al proveedor hasta que resuelve su stream,
+  incluidos intentos fallidos observados. No es TTFT ni tiempo puro de inferencia;
+  incluye latencia de transporte y no cubre servicios auxiliares fuera de ese bucle.
+  Una receta local que evita la llamada no cuenta como modelo.
+- Herramienta: desde el inicio al fin que emite el bucle; incluye preparación,
+  permisos, ejecución y verificación interna. No separa esos tramos ni mide por sí
+  solo navegador o GUI.
+- `openModelStreams`/`openToolCalls` distintos de cero indican intervalos
+  sin cierre visto, recortados al fin del turno. Si no llega una fila, no asumas
+  tiempo cero. Las filas no contienen texto, argumentos, capturas ni credenciales;
+  no identifican el modelo que efectivamente respondió.

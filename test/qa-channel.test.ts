@@ -1,4 +1,4 @@
-import { appendFileSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { appendFileSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { Socket } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -43,6 +43,8 @@ import {
   qaApproves,
 } from '../src/channels/qa.js';
 import type { Inbound } from '../src/channels/types.js';
+import { currentQaClock, measureQaTurn } from '../src/core/qa-timing.js';
+import { mergeBatchedInbounds } from '../src/daemon/inbound.js';
 import { isWindows } from './helpers/platform.js';
 
 describe('canal de QA', () => {
@@ -87,6 +89,57 @@ describe('canal de QA', () => {
     expect(looksLikeMoney(null, '¿Permito shell?\nPagar el billete con la tarjeta')).toBe(true);
     expect(looksLikeMoney({ tool: 'purchase' }, 'x')).toBe(true);
     expect(looksLikeMoney(null, '¿Permito download?\nDescargar un PDF')).toBe(false);
+  });
+
+  it.skipIf(isWindows)('solo emite tiempos del inbox QA con ambos flags activos', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'qa-timing-origin-'));
+    writeFileSync(join(dir, 'SANDBOX'), '');
+    const ch = new QaChannel({ token: '1:x', allowedUserIds: [42], dir, pollMs: 20 });
+    const inputs: Inbound[] = [];
+    const started = ch.start({
+      onMessage: (i: Inbound) => {
+        inputs.push(i);
+      },
+      log: () => {},
+    });
+    try {
+      appendFileSync(join(dir, 'inbox.jsonl'), '{"case":"T","text":"fixture de QA"}\n');
+      await vi.waitFor(() => expect(inputs).toHaveLength(1));
+      const qa = inputs[0] as Inbound;
+      const ordinary = { ...qa }; // Same channel, chat, message IDs and text; no QA origin.
+      const panel = { ...qa, channel: 'panel' };
+      const mail = { ...qa, channel: 'email' };
+      const batchOpts = { linked: () => false, time: () => '' };
+      const mixed = mergeBatchedInbounds([ordinary, qa], batchOpts);
+      const onlyQa = mergeBatchedInbounds([qa, qa], batchOpts);
+      const env = { PA_QA_CHANNEL: '1', PA_QA_TIMING: '1' };
+      const rows: unknown[] = [];
+      const emit = (row: unknown) => rows.push(row);
+      for (const input of [ordinary, panel, mail, mixed]) {
+        await measureQaTurn(
+          input,
+          async () => {
+            expect(currentQaClock()).toBeUndefined();
+          },
+          emit,
+          env,
+        );
+      }
+      expect(rows).toHaveLength(0);
+      await measureQaTurn(
+        onlyQa,
+        async () => {
+          expect(currentQaClock()).toBeDefined();
+        },
+        emit,
+        env,
+      );
+      expect(rows).toHaveLength(1);
+    } finally {
+      await ch.stop();
+      await started.catch(() => {});
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 
   it.skipIf(isWindows)(

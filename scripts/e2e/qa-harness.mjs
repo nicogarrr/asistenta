@@ -34,6 +34,7 @@ import { join, resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { argsFuentesTs } from './node-ts.mjs';
+import { collectQaTiming } from './timing-results.mjs';
 
 export const REPO = resolve(fileURLToPath(new URL('../..', import.meta.url)));
 const FAKELLM = join(REPO, 'scripts', 'qa-daemon', 'fakellm.mjs');
@@ -222,6 +223,8 @@ export async function startQaDaemon(opts = {}) {
     port,
   });
 
+  daemonEnv.PA_QA_TIMING = opts.timing === true ? '1' : '0';
+
   let fakellm = null;
   if (!real) {
     const fakellmLog = openSync(join(workDir, 'fakellm.log'), 'a');
@@ -387,6 +390,7 @@ export async function startQaDaemon(opts = {}) {
       }
       mataDaemon('SIGKILL');
       if (fakellm && fakellm.exitCode === null) fakellm.kill('SIGKILL');
+      if (opts.timing === true) collectQaTiming(leeJsonl(daemonLogPath, logBase));
       if (remove) rmSync(workDir, { recursive: true, force: true });
     },
   };
