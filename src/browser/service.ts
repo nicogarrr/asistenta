@@ -415,6 +415,9 @@ export interface ScrollResult {
   scrollY: number;
   maxScrollY: number;
   visible: boolean;
+  /** Set only for directional scroll on a named panel; the metrics are that panel's. */
+  targetScroll?: 'moved' | 'unchanged' | 'opposite' | 'not_scrollable';
+  maxScrollX?: number;
 }
 
 /** Maximum number of open tabs kept alive per headless session. */
@@ -3837,44 +3840,80 @@ export class BrowserService {
     amount: number,
   ): Promise<ScrollResult> {
     const target = expandRef(rawSelector);
-    const found = await this.#resolveLocator(session, target, resolveBudget(undefined));
-    if (!found) {
-      throw new Error(`No se encontró el elemento "${rawSelector}" para hacer scroll.`);
-    }
     if (direction !== undefined) {
-      const containerResult = await found.locator
+      // Check exact CSS cardinality and act in the same document task. A separate
+      // count followed by a locator could select another panel after a rerender.
+      const containerResult = await session.page
         .evaluate(
-          (el, { dir, px }) => {
+          ({ css, dir, px }) => {
+            let matches: NodeListOf<Element>;
+            try {
+              matches = document.querySelectorAll(css);
+            } catch {
+              return 'invalid' as const;
+            }
+            if (matches.length === 0) return 'missing' as const;
+            if (matches.length !== 1) return 'ambiguous' as const;
+            const el = matches.item(0);
+            if (
+              el === document.documentElement ||
+              el === document.body ||
+              el === document.scrollingElement
+            ) {
+              return 'viewport' as const;
+            }
             const style = getComputedStyle(el);
-            const isHoriz = dir === 'left' || dir === 'right';
-            const overflow = isHoriz ? style.overflowX : style.overflowY;
-            const canScroll =
-              /(auto|scroll|overlay)/.test(overflow) &&
-              (isHoriz ? el.scrollWidth > el.clientWidth : el.scrollHeight > el.clientHeight);
-            if (!canScroll) return null;
+            const horizontal = dir === 'left' || dir === 'right';
+            const overflow = horizontal ? style.overflowX : style.overflowY;
+            const maxX = () => Math.max(0, el.scrollWidth - el.clientWidth);
+            const maxY = () => Math.max(0, el.scrollHeight - el.clientHeight);
+            const metrics = (targetScroll: ScrollResult['targetScroll']) => ({
+              targetScroll,
+              scrollX: Math.round(el.scrollLeft),
+              scrollY: Math.round(el.scrollTop),
+              maxScrollX: Math.round(maxX()),
+              maxScrollY: Math.round(maxY()),
+            });
+            if (
+              !el.getClientRects().length ||
+              style.visibility === 'hidden' ||
+              style.visibility === 'collapse' ||
+              !/^(auto|scroll|overlay)$/.test(overflow) ||
+              (horizontal ? maxX() : maxY()) <= 0
+            ) {
+              return metrics('not_scrollable');
+            }
+            const before = horizontal ? el.scrollLeft : el.scrollTop;
             if (dir === 'down') el.scrollBy({ top: px, behavior: 'instant' });
             else if (dir === 'up') el.scrollBy({ top: -px, behavior: 'instant' });
             else if (dir === 'right') el.scrollBy({ left: px, behavior: 'instant' });
             else if (dir === 'left') el.scrollBy({ left: -px, behavior: 'instant' });
             else if (dir === 'top') el.scrollTo({ top: 0, behavior: 'instant' });
-            else if (dir === 'bottom') {
-              el.scrollTo({
-                top: Math.max(0, el.scrollHeight - el.clientHeight),
-                behavior: 'instant',
-              });
-            }
-            return {
-              scrollX: Math.round(el.scrollLeft),
-              scrollY: Math.round(el.scrollTop),
-              maxScrollY: Math.max(0, Math.round(el.scrollHeight - el.clientHeight)),
-            };
+            else if (dir === 'bottom') el.scrollTo({ top: maxY(), behavior: 'instant' });
+            const delta = (horizontal ? el.scrollLeft : el.scrollTop) - before;
+            const sign = dir === 'left' || dir === 'up' || dir === 'top' ? -1 : 1;
+            return metrics(delta === 0 ? 'unchanged' : delta * sign > 0 ? 'moved' : 'opposite');
           },
-          { dir: direction, px: amount },
+          { css: target, dir: direction, px: amount },
         )
-        .catch(() => null);
-      if (containerResult) {
-        return { ...containerResult, visible: session.visible };
+        .catch(() => {
+          throw new Error(`No se pudo comprobar el desplazamiento de «${rawSelector}».`);
+        });
+      if (typeof containerResult === 'string') {
+        const reasons = {
+          invalid: 'no es CSS válido',
+          missing: 'no coincide literalmente con ningún elemento del documento principal',
+          ambiguous: 'coincide con varios elementos del documento principal',
+          viewport: 'es la página, no un panel; quita selector para desplazar la página',
+        };
+        throw new Error(`No se desplazó nada: «${rawSelector}» ${reasons[containerResult]}.`);
       }
+      return { ...containerResult, visible: session.visible };
+    }
+    // Bringing a target into view is a separate gesture, requested without a direction.
+    const found = await this.#resolveLocator(session, target, resolveBudget(undefined));
+    if (!found) {
+      throw new Error(`No se encontró el elemento "${rawSelector}" para hacer scroll.`);
     }
     await found.locator.scrollIntoViewIfNeeded();
     const metrics = await session.page.evaluate(() => {

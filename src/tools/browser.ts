@@ -135,10 +135,15 @@ const BrowserParams = lazySchema(() =>
           Type.Literal('top'),
           Type.Literal('bottom'),
         ],
-        { description: 'scroll: down|up|left|right|top|bottom.' },
+        {
+          description:
+            'scroll: down|up|left|right|top|bottom. Without selector or with, scrolls the page (default down). With a target, direction moves only the named panel; omit direction to bring the target into view.',
+        },
       ),
     ),
-    amount: Type.Optional(Type.Number({ description: 'scroll px (default 600).' })),
+    amount: Type.Optional(
+      Type.Number({ description: 'scroll: pixels for down/up/left/right (default 600).' }),
+    ),
     what: Type.Optional(
       Type.String({
         description: 'media: state|skip_ad|play|pause|mute|unmute|seek (ads auto-skip).',
@@ -158,7 +163,7 @@ const BrowserParams = lazySchema(() =>
     selector: Type.Optional(
       Type.String({
         description:
-          'CSS or visible text for click/fill/press/wait/scroll (snapshot ref or "#id"/"Buscar").',
+          'click/fill/press/wait: CSS, snapshot ref or visible text. scroll: with direction, use unique CSS or a snapshot ref for the panel in the main document; without direction, CSS/ref/text can bring an element into view.',
       }),
     ),
     text: Type.Optional(Type.String({ description: 'fill/choose: text to type.' })),
@@ -173,7 +178,10 @@ const BrowserParams = lazySchema(() =>
     ),
     key: Type.Optional(Type.String({ description: 'press: e.g. "Enter".' })),
     with: Type.Optional(
-      Type.String({ description: 'wait/wait_for: selector/text. pick: option label.' }),
+      Type.String({
+        description:
+          'wait/wait_for: selector/text. pick: option label. scroll: target alias for selector, with the same rules.',
+      }),
     ),
     frame: Type.Optional(
       Type.String({
@@ -635,8 +643,9 @@ export function createBrowserTool(
       'Control a real browser (prefer over computer: uses DOM).',
       'Flow: 1) action=open at site root (never guess deep URLs); visible: true if user wants to watch/hear (headless: no audio, nothing shown).',
       '2) action=snapshot to read page text and elements (ref/selector); full: true lists off-screen elements.',
-      '3) action=click/fill/press/choose/pick/scroll/back/tabs/close via snapshot refs or visible text. download (selector) saves to Asistenta downloads (no executables); upload (selector, file in Documents/Desktop/Downloads) attaches. Both ask owner every time.',
+      '3) action=click/fill/press/choose/pick via snapshot refs or visible text; action=back/tabs/close for navigation and tab management. download (selector) saves to Asistenta downloads (no executables); upload (selector, file in Documents/Desktop/Downloads) attaches. Both ask owner every time.',
       'Menus that only open on mouseover: action=hover on the trigger first, then click the item. Sortable lists/cards: action=drag (selector, dest).',
+      'Scroll: omit the target to scroll the page; use direction plus unique CSS or a snapshot ref for a panel in the main document to move that panel; omit direction and give CSS, ref or visible text to bring an element into view.',
       '4) action=screenshot only for canvas/video/rendered UI (send=true to show user).',
       'BEFORE SAYING NOT THERE: scroll, click "Ver más"/"Siguiente", snapshot again until nothing new loads.',
       'Autocomplete/dropdowns: use action=choose (selector, text, option if ambiguous) or action=pick (from, with) instead of fill+click.',
@@ -1575,11 +1584,30 @@ async function executeScroll(
         : undefined;
   const result = await service.scroll(scope, { direction, amount, selector: rawSel });
   const label = direction ?? (rawSel ? 'into view' : 'down');
+  const panelMetrics = `scrollX=${result.scrollX}, rango horizontal=${result.maxScrollX}px, scrollY=${result.scrollY}/${result.maxScrollY}`;
+  let message =
+    rawSel && direction
+      ? `No se pudo comprobar el desplazamiento de «${rawSel}».`
+      : `Scrolled (${label}): scrollX=${result.scrollX}, scrollY=${result.scrollY}/${result.maxScrollY}`;
+  switch (result.targetScroll) {
+    case 'moved':
+      message = `Panel «${rawSel}» desplazado (${direction}): ${panelMetrics}`;
+      break;
+    case 'unchanged':
+      message = `Panel «${rawSel}» sin movimiento (${direction}): ${panelMetrics}`;
+      break;
+    case 'opposite':
+      message = `No se confirmó el sentido solicitado (${direction}) en «${rawSel}»: ${panelMetrics}`;
+      break;
+    case 'not_scrollable':
+      message = `«${rawSel}» no es desplazable en el eje solicitado (${direction}): ${panelMetrics}`;
+      break;
+  }
   return {
     content: [
       {
         type: 'text' as const,
-        text: `Scrolled (${label}): scrollX=${result.scrollX}, scrollY=${result.scrollY}/${result.maxScrollY}${dialogsNote(service, scope)}${visibleNote(result.visible)}`,
+        text: `${message}${dialogsNote(service, scope)}${visibleNote(result.visible)}`,
       },
     ],
     details: {
