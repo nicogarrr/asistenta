@@ -25,7 +25,7 @@ function fakePage(
     },
     inputValue: async () => f.value,
   };
-  return { f, page: { locator: () => loc, waitForTimeout: async () => {} } };
+  return { f, page: { locator: () => loc, waitForTimeout: async (_ms: number) => {} } };
 }
 
 async function run(script: string, page: unknown): Promise<string> {
@@ -34,6 +34,52 @@ async function run(script: string, page: unknown): Promise<string> {
 }
 
 describe('buildFillScript', () => {
+  it('sin lectura tras seis intentos informa incierto sin esperar otra vez ni reescribir', async () => {
+    const sleeps: number[] = [];
+    const reads: number[] = [];
+    const { f, page } = fakePage(
+      () => {},
+      () => {},
+    );
+    const locator = page.locator();
+    locator.inputValue = async () => {
+      reads.push(sleeps.reduce((a, b) => a + b, 0));
+      throw new Error('lectura no disponible');
+    };
+    page.waitForTimeout = async (ms: number) => {
+      sleeps.push(ms);
+    };
+    const out = await run(buildFillScript('#origen', 'Madrid'), page);
+    expect(reads).toEqual([0, 50, 100, 150, 200, 250]);
+    expect(sleeps).toEqual([50, 50, 50, 50, 50]);
+    expect(f.calls).toEqual(['fill:Madrid']);
+    expect(out).toContain('resultado INCIERTO');
+  });
+
+  it('sin estabilización conserva todas las lecturas y evita la última pausa sin lectura', async () => {
+    const reads: number[] = [];
+    const sleeps: number[] = [];
+    const values = ['Madrid', 'MADRID', 'madrid', 'Madrid', 'MADRID'];
+    const { f, page } = fakePage(
+      () => {},
+      () => {},
+    );
+    const locator = page.locator();
+    locator.inputValue = async () => {
+      reads.push(sleeps.reduce((a, b) => a + b, 0));
+      return values.shift() ?? '';
+    };
+    page.waitForTimeout = async (ms: number) => {
+      sleeps.push(ms);
+    };
+    const out = await run(buildFillScript('#origen', 'Madrid'), page);
+    expect(reads).toEqual([0, 200, 350, 500, 650]);
+    expect(sleeps).toEqual([200, 150, 150, 150]);
+    expect(f.calls).toEqual(['fill:Madrid']);
+    expect(out).toContain('resultado INCIERTO');
+    expect(out).toContain('Último valor leído: "MADRID"');
+  });
+
   it('relleno correcto: no reintenta', async () => {
     const { page, f } = fakePage(
       (x, t) => {
