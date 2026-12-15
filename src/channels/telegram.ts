@@ -38,7 +38,7 @@ import {
   QUICK_REPLY_PREFIX,
   quickReplyText,
 } from './telegram-respuestas.js';
-import { SendLanes, type SendPriority } from './telegram-send-lanes.js';
+import { SendLanes, type SendPriority, TelegramQueueDeadlineError } from './telegram-send-lanes.js';
 import {
   bindMoreButtons,
   COMMAND_CALLBACK_PREFIX,
@@ -200,7 +200,7 @@ function describeError(err: unknown): string {
 export function backoffFor(err: unknown, attempt: number): number | null {
   // Un envío que quizá ya llegó no se repite: Telegram no tiene forma de evitar el
   // duplicado, y un mismo mensaje dos veces confunde más que un aviso en el log.
-  if (sendMayHaveArrived(err)) return null;
+  if (err instanceof TelegramQueueDeadlineError || sendMayHaveArrived(err)) return null;
   if (err instanceof GrammyError) {
     if (err.error_code === 429) {
       const retryAfter = (err as { parameters?: { retry_after?: number } }).parameters?.retry_after;
@@ -256,7 +256,7 @@ export function sendMayHaveArrived(err: unknown): boolean {
 
 /** Solo un rechazo explícito o un fallo anterior al envío descartan la entrega. */
 export function sendDefinitelyFailed(err: unknown): boolean {
-  if (err instanceof GrammyError) return true;
+  if (err instanceof GrammyError || err instanceof TelegramQueueDeadlineError) return true;
   if (!err || typeof err !== 'object') return false;
   const holder = err as { error?: unknown; cause?: unknown };
   const cause = (holder.error ?? holder.cause ?? err) as

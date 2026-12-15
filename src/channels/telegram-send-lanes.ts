@@ -24,6 +24,14 @@
  * temporizadores falsos de vitest, que controlan ambos.
  */
 
+/** Venció en la cola, antes de llamar a la API. La entrega no es ambigua. */
+export class TelegramQueueDeadlineError extends Error {
+  constructor() {
+    super('Telegram delivery expired before the API call started');
+    this.name = 'TelegramQueueDeadlineError';
+  }
+}
+
 export type SendPriority = 'alta' | 'normal' | 'media';
 
 const PRIORITY_RANK: Record<SendPriority, number> = { alta: 0, normal: 1, media: 2 };
@@ -88,7 +96,8 @@ export class SendLanes {
   /**
    * Encola `call` y la arranca en cuanto su carril y el espaciado lo
    * permitan. La promesa se resuelve con el resultado de la llamada, que
-   * puede terminar mucho después de que otros carriles hayan arrancado.
+   * puede terminar mucho después de que otros carriles hayan arrancado. El
+   * deadline limita la espera en cola, no cancela una llamada ya iniciada.
    */
   run<T>(
     chatKey: string,
@@ -119,10 +128,11 @@ export class SendLanes {
     return Math.max(chatReady, globalReady, this.#cooldownUntil);
   }
 
-  #canStart(job: QueuedJob, now: number): boolean {
-    if (this.#inFlight >= this.#maxInFlight) return false;
-    if (job.priority === 'media' && this.#mediaInFlight >= this.#maxMediaInFlight) return false;
-    return this.#readyAt(job) <= now;
+  #hasCapacity(job: QueuedJob): boolean {
+    return (
+      this.#inFlight < this.#maxInFlight &&
+      (job.priority !== 'media' || this.#mediaInFlight < this.#maxMediaInFlight)
+    );
   }
 
   #pump(): void {
@@ -139,31 +149,50 @@ export class SendLanes {
         for (const job of doomed) job.reject(this.#cooldownError);
       }
     }
+    // También vence por espera de un cupo o de espaciado, aunque no haya 429.
+    this.#queue = this.#queue.filter((job) => {
+      if (job.deadline > now) return true;
+      job.reject(new TelegramQueueDeadlineError());
+      return false;
+    });
     for (;;) {
       const ordered = [...this.#queue].sort(
         (a, b) => PRIORITY_RANK[a.priority] - PRIORITY_RANK[b.priority] || a.seq - b.seq,
       );
-      const next = ordered.find((job) => this.#canStart(job, Date.now()));
+      const next = ordered.find(
+        (job) => this.#hasCapacity(job) && this.#readyAt(job) <= Date.now(),
+      );
       if (!next) break;
       this.#queue = this.#queue.filter((job) => job !== next);
       this.#start(next);
     }
     if (this.#queue.length === 0) return;
-    // Despertar cuando el trabajo más temprano pueda arrancar. Si lo que
-    // bloquea es la concurrencia, el fin de una llamada vuelve a bombear.
-    const earliest = Math.min(...this.#queue.map((job) => this.#readyAt(job)));
-    const wait = earliest - Date.now();
-    if (wait > 0) {
-      this.#timer = setTimeout(() => {
-        this.#timer = null;
-        this.#pump();
-      }, wait);
+    // Despertar al llegar el próximo hueco o plazo. Si el único bloqueo es
+    // concurrencia y no hay plazo, el fin de una llamada vuelve a bombear.
+    const current = Date.now();
+    let wakeAt = Number.POSITIVE_INFINITY;
+    for (const job of this.#queue) {
+      wakeAt = Math.min(wakeAt, job.deadline);
+      if (this.#hasCapacity(job)) wakeAt = Math.min(wakeAt, this.#readyAt(job));
+    }
+    if (Number.isFinite(wakeAt)) {
+      this.#timer = setTimeout(
+        () => {
+          this.#timer = null;
+          this.#pump();
+        },
+        Math.max(1, wakeAt - current),
+      );
       this.#timer.unref?.();
     }
   }
 
   #start(job: QueuedJob): void {
     const now = Date.now();
+    if (now >= job.deadline) {
+      job.reject(new TelegramQueueDeadlineError());
+      return;
+    }
     this.#lastStartByChat.set(job.chatKey, now);
     this.#lastGlobalStart = now;
     // El mapa de chats no crece sin fin: los arranques viejos ya no espacian.
