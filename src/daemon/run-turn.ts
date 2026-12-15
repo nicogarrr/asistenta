@@ -92,6 +92,7 @@ import { sliceSafe } from '../text.js';
 import { isOwnerDm } from '../vigilante.js';
 import { transcribeVoiceNote } from '../voice/stt.js';
 import {
+  type AlbumAudioHeard,
   albumAudioFailureNotice,
   albumHeard,
   albumVideosNote,
@@ -703,8 +704,10 @@ export function createRunTurn(deps: RunTurnDeps) {
       /** Lo que dijo el dueño (texto o lo oído en la nota de voz), para buscar en sus apuntes. */
       let apuntesQuery = text;
       if (inbound.audioFileId) {
-        const bytes = await telegram.downloadFile(inbound.audioFileId);
-        if (!bytes) {
+        const restoAlbum = inbound.albumAudios?.length ? inbound.albumAudios : undefined;
+        const download = telegram.downloadFile(inbound.audioFileId);
+        const bytes = restoAlbum ? await download.catch(() => null) : await download;
+        if (!bytes && !restoAlbum) {
           if (receipt.id) progressIds.add(receipt.id);
           const tooBig = tooBigForBotDownload(inbound.audioSizeBytes);
           // Un vídeo que se oye va por este camino: el aviso dice «vídeo», no «audio».
@@ -718,16 +721,25 @@ export function createRunTurn(deps: RunTurnDeps) {
           );
           return;
         }
-        recall.retain(chatKey(inbound), inbound.messageId, bytes);
+        if (bytes) recall.retain(chatKey(inbound), inbound.messageId, bytes);
         try {
-          let heard = await transcribeVoiceNote(bytes, { mimeType: inbound.audioMimeType });
+          let firstFailed: AlbumAudioHeard['failed'] = bytes ? undefined : 'download';
+          const first = bytes
+            ? await transcribeVoiceNote(bytes, { mimeType: inbound.audioMimeType }).catch((err) => {
+                if (!restoAlbum) throw err;
+                firstFailed = 'transcribe';
+                return undefined;
+              })
+            : undefined;
+          let heard: { text: string; truncated?: boolean; count?: number } = first ?? { text: '' };
           const firstHeard = heard.text;
           let albumFailureNotice = '';
-          // Varios audios enviados de una vez: todos en este turno, numerados. Antes cada
-          // uno era su propio turno y «¿de qué hablan?» se contestaba oyendo solo uno.
-          if (inbound.albumAudios?.length) {
+          let allAlbumClipsFailed = false;
+          // Un fallo de la primera pieza del álbum no borra las demás. Conserva su
+          // puesto e ID; no desplaza al segundo clip ni reintenta la descarga o el STT.
+          if (restoAlbum) {
             const rest = await transcribeAlbumAudios(
-              inbound.albumAudios,
+              restoAlbum,
               (id) => telegram.downloadFile(id),
               (b, mimeType) => transcribeVoiceNote(b, { mimeType }),
             );
@@ -742,9 +754,11 @@ export function createRunTurn(deps: RunTurnDeps) {
                 ),
               warn: (err) => log.warn('transcript index failed', { err }),
             });
-            const album = albumHeard(heard, rest, inbound.audioIsVideo);
+            const album = albumHeard(heard, rest, inbound.audioIsVideo, firstFailed);
             heard = album;
             albumFailureNotice = albumAudioFailureNotice(album.failures);
+            allAlbumClipsFailed =
+              album.failures.download + album.failures.transcribe === album.count;
           }
           // Nunca repetir lo oído. Si solo llegó ruido, dar una salida útil en vez de
           // pasar «[Nota de voz transcrita]» sin palabras a los atajos y al modelo.
@@ -752,11 +766,15 @@ export function createRunTurn(deps: RunTurnDeps) {
             const sinPie =
               !text.trim() || (inbound.audioIsVideo && text.trim() === VIDEO_HEARD_MARK);
             const soloAudio = sinPie && !documentNote && !images?.length;
-            const aviso = voiceHeardText('', inbound.audioIsVideo);
+            const aviso = firstFailed
+              ? allAlbumClipsFailed
+                ? 'No he podido procesar ningún clip del álbum.'
+                : 'No he oído palabras en los clips del álbum que pude procesar.'
+              : voiceHeardText('', inbound.audioIsVideo);
             const respuesta = soloAudio ? `${aviso} ¿Me lo repites o me lo escribes?` : aviso;
             await tell(
               inbound,
-              [respuesta, albumFailureNotice, heard.notice].filter(Boolean).join('\n'),
+              [respuesta, albumFailureNotice, first?.notice].filter(Boolean).join('\n'),
               {
                 quote: true,
               },
@@ -766,10 +784,12 @@ export function createRunTurn(deps: RunTurnDeps) {
             prompt = voiceNotePrompt(heard, inbound.forwardedFrom, text);
             apuntesQuery = heard.text;
             // Una sola vez: el modelo grande se está bajando y esta nota fue con el pequeño.
-            if (heard.notice) await tell(inbound, heard.notice);
+            if (firstFailed && albumFailureNotice)
+              await tell(inbound, albumFailureNotice, { quote: true });
+            if (first?.notice) await tell(inbound, first.notice);
           }
           log.info('voice transcribed', {
-            seconds: heard.durationSeconds,
+            seconds: first?.durationSeconds,
             chars: heard.text.length,
           });
           if (firstHeard.trim()) {

@@ -192,15 +192,21 @@ export function albumAudioFailureNotice(failures: AlbumAudioFailures): string {
   return notes.length ? `Del álbum: ${notes.join(' y ')}.` : '';
 }
 
+function albumClipFailure(failed: AlbumAudioHeard['failed']): string {
+  return failed === 'download' ? '[no se pudo descargar]' : '[no se pudo transcribir]';
+}
+
 /** Junta lo oído del primer audio y del resto del álbum, numerado («(2/3) …»). */
 export function albumHeard<T extends { text: string; truncated?: boolean }>(
   first: T,
   rest: readonly AlbumAudioHeard[],
   firstIsVideo?: boolean,
+  firstFailed?: AlbumAudioHeard['failed'],
 ): T & { count: number; failures: AlbumAudioFailures } {
   const n = rest.length + 1;
   const truncated = first.truncated || rest.some((r) => r.heard?.truncated) || undefined;
   const failures = { download: 0, transcribe: 0 };
+  if (firstFailed) failures[firstFailed]++;
   for (const r of rest) if (r.failed) failures[r.failed]++;
   // La numeración y los motivos de fallo son anotaciones, no palabras reconocidas.
   if (!first.text.trim() && !rest.some((r) => r.heard?.text.trim())) {
@@ -208,15 +214,18 @@ export function albumHeard<T extends { text: string; truncated?: boolean }>(
   }
   // El sonido de un vídeo lo dice en su línea: el modelo no lo toma por una nota de voz.
   const tag = (i: number, video?: boolean) => `(${i}/${n}${video ? ', sonido de un vídeo' : ''})`;
-  const lines = [`${tag(1, firstIsVideo)} ${first.text.trim() ? first.text : '[sin palabras]'}`];
+  const firstLine = firstFailed
+    ? albumClipFailure(firstFailed)
+    : first.text.trim()
+      ? first.text
+      : '[sin palabras]';
+  const lines = [`${tag(1, firstIsVideo)} ${firstLine}`];
   for (const [i, r] of rest.entries()) {
     const said = r.heard
       ? r.heard.text.trim()
         ? r.heard.text
         : '[sin palabras]'
-      : r.failed === 'download'
-        ? '[no se pudo descargar]'
-        : '[no se pudo transcribir]';
+      : albumClipFailure(r.failed);
     lines.push(`${tag(i + 2, r.audio.video)} ${said}`);
   }
   return { ...first, text: lines.join('\n'), truncated, count: n, failures };
