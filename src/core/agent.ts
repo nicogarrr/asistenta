@@ -37,6 +37,7 @@ import {
 } from './history.js';
 import { buildSystemPrompt } from './prompt.js';
 import { createProviderHandle } from './provider.js';
+import { currentQaClock, observeQaModel } from './qa-timing.js';
 import {
   isContextOverflow,
   isQuotaError,
@@ -1220,7 +1221,7 @@ export class PersonalAgent {
       // y no del proveedor (core/rutas-replay.ts).
       streamFn: (m, context, options) =>
         scriptedStep(replayOf(), m, options?.signal, context.messages) ??
-        streamFn(m, context, options),
+        observeQaModel(() => streamFn(m, context, options)),
       sessionId: `pa-${sessionId}`,
       // Screenshots older than the latest few are stale by definition. Truncating
       // them per request (and, since fiable2, in the stored transcript at the start of
@@ -2283,7 +2284,18 @@ export class PersonalAgent {
       guardStep(tool, args);
       return guardReason;
     };
+    const qaClock = currentQaClock();
+    const qaTools = qaClock ? new Map<string, () => void>() : undefined;
     const off = this.#agent.subscribe((event) => {
+      if (qaClock && qaTools) {
+        if (event.type === 'tool_execution_start') {
+          // IDs stay in memory for pairing only. No args, names or results are recorded.
+          qaTools.set(event.toolCallId, qaClock.start('tool'));
+        } else if (event.type === 'tool_execution_end') {
+          qaTools.get(event.toolCallId)?.();
+          qaTools.delete(event.toolCallId);
+        }
+      }
       touch();
       if (event.type === 'message_update' && event.assistantMessageEvent.type === 'text_delta') {
         const delta = event.assistantMessageEvent.delta;

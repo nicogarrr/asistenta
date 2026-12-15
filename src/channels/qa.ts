@@ -8,6 +8,7 @@ import {
 } from 'node:fs';
 import { join } from 'node:path';
 import { stripMarks } from './formatters.js';
+import { markQaInbox } from './qa-origin.js';
 import { type ApprovalChoice, TelegramChannel, type TelegramOptions } from './telegram.js';
 import type { ChannelHandlers, Inbound, Outbound } from './types.js';
 
@@ -266,6 +267,7 @@ export class QaChannel extends TelegramChannel {
         messageId: String(1_000 + ++this.#fileSeq),
         receivedAt: new Date().toISOString(),
       };
+      markQaInbox(inbound);
       this.#out(chatId, { kind: 'in', text: msg.text });
       void Promise.resolve(this.#handlers?.onMessage(inbound)).catch((err: unknown) => {
         this.#out(chatId, {

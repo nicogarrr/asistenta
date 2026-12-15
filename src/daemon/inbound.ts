@@ -4,6 +4,7 @@
  * cli.ts las usa y el arnés e2e (test/helpers/e2e-core.ts) importa las mismas.
  */
 
+import { preserveQaBatch } from '../channels/qa-origin.js';
 import type { Inbound } from '../channels/types.js';
 import { sliceSafe } from '../text.js';
 import type { UpdateJournal } from './update-journal.js';
@@ -224,7 +225,7 @@ export function mergeBatchedInbounds(
   });
   // Las citas ya van en su pieza; la marca de reenviado, en el texto de la suya.
   const { replyQuote: _quote, replyQuotePart: _part, forwardedFrom: _forwarded, ...rest } = last;
-  return { ...rest, text: [BATCH_HEADER, ...pieces].join('\n\n') };
+  return preserveQaBatch(items, { ...rest, text: [BATCH_HEADER, ...pieces].join('\n\n') });
 }
 
 export interface InboundLog {
