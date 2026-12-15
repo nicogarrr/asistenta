@@ -78,6 +78,14 @@ export interface Config {
    * screenshots included, is refused before touching the desktop. On by default.
    */
   computerUse?: boolean;
+  /**
+   * Toma de control durante un lote (opt-in, `PA_COMPUTER_TAKEOVER=1`; apagada
+   * por defecto hasta medir latencia y comportamiento en un PC real): si el
+   * ratón se mueve sin que el lote lo haya movido, el lote se para justo antes
+   * de despachar el siguiente paso y deja el control a la persona. Solo actúa
+   * si el backend sabe leer la posición del cursor.
+   */
+  computerTakeover?: boolean;
   /** Con map: true, dibuja el número de cada elemento sobre la captura (Set-of-Mark). */
   computerMarks?: boolean;
   /**
@@ -318,6 +326,7 @@ export function loadConfig(): Config {
     // "off" instead of "invalid".
     verifyActions: flag('PA_VERIFY_ACTIONS', true),
     computerUse: flag('PA_COMPUTER_USE', true),
+    computerTakeover: flag('PA_COMPUTER_TAKEOVER', false),
     computerMarks: flag('PA_COMPUTER_MARKS', true),
     verifySettleMs: num('PA_VERIFY_SETTLE_MS', 300),
     cron,

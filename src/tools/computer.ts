@@ -39,6 +39,9 @@ function errorText(err: unknown): string {
   return err instanceof Error ? err.message : String(err);
 }
 
+/** There is no acknowledgement, but the control may already have acted. */
+class UiaOutcomeUnknown extends Error {}
+
 /** `verified` in details: true/false only when a comparison really ran. */
 function verifiedOf(check: FrameDiff | null): boolean | null {
   return check && !check.failed ? check.changed : null;
@@ -121,6 +124,40 @@ export interface BatchItemResult {
   ok: boolean;
   result?: unknown;
   error?: string;
+  /** La acción empezó y quedó a medias (parada o toma de control): nunca «sin ejecutar». */
+  partial?: true;
+  outcome?: 'unknown';
+}
+
+/** /stop llegó a mitad de una acción compuesta, antes del siguiente despacho. */
+class CancelledMidAction extends Error {}
+
+/** La persona cogió el ratón a mitad del lote, antes del siguiente despacho. */
+class TakeoverStop extends Error {}
+
+/**
+ * Un type se paró por /stop entre trozos: `done` caracteres ya escritos de `total`.
+ * El lote lo cuenta como «a medias», no como «sin ejecutar».
+ */
+export class TypePartialCancel extends Error {
+  constructor(
+    message: string,
+    readonly done: number,
+    readonly total: number,
+  ) {
+    super(message);
+    this.name = 'TypePartialCancel';
+  }
+}
+
+/**
+ * Cortafuegos del despacho real: `before` corre justo antes de tocar ratón o
+ * teclado (después de TODAS las lecturas del paso) y `after` registra el
+ * despacho y dónde quedó el cursor (null si no lo movió).
+ */
+interface DispatchGuard {
+  before(): Promise<void>;
+  after(cursorEnd: { x: number; y: number } | null): void;
 }
 
 export interface ScreenShot {
@@ -142,10 +179,20 @@ export interface ScreenBackend {
   click(x: number, y: number, opts?: { button?: string; clicks?: number }): Promise<void>;
   move(x: number, y: number): Promise<void>;
   drag(x: number, y: number, toX: number, toY: number): Promise<void>;
-  type(text: string): Promise<void>;
+  /**
+   * `signal` se mira ENTRE trozos de texto, nunca a mitad de un SendKeys: la
+   * parada no deja teclas a medias y el error lleva el recuento parcial.
+   */
+  type(text: string, opts?: { signal?: AbortSignal }): Promise<void>;
   key(key: string): Promise<void>;
   /** Rueda del ratón en un punto real: positivo baja, negativo sube (muescas). */
   scroll?(x: number, y: number, notches: number): Promise<void>;
+  /**
+   * Dónde está el cursor físico ahora (píxeles físicos del escritorio virtual, el
+   * mismo espacio que SetCursorPos). Lo usa la toma de control del lote; null si
+   * no se puede leer. Opcional: sin él el lote no vigila la toma de control.
+   */
+  cursorPos?(): Promise<{ x: number; y: number } | null>;
   screenSize(): Promise<{ width: number; height: number; originX?: number; originY?: number }>;
   /** Mapa numerado de la ventana activa (solo Windows). */
   uiMap?(mapId: string, limit: number): Promise<UiMap>;
@@ -165,6 +212,13 @@ export interface ScreenBackend {
  * haría clicar donde ya no hay nada.
  */
 export const MAP_STALE_MS = 60_000;
+
+/**
+ * Cuánto puede desviarse el cursor de donde el lote lo dejó antes de contar como
+ * toma de control (píxeles físicos). Un ratón quieto no se mueve; el margen cubre
+ * el redondeo de SetCursorPos/GetCursorPos en escritorios con varios monitores.
+ */
+export const TAKEOVER_TOLERANCE_PX = 8;
 
 /**
  * A coordinate as a number, or NaN when the value is not one. `Number()` alone
@@ -617,6 +671,12 @@ interface ActionOutcome {
    * standalone click verifies with).
    */
   at: { x: number; y: number } | null;
+  /**
+   * Dónde ha quedado el cursor físico tras la acción, en píxeles físicos (el
+   * espacio de `cursorPos`), o null/ausente si la acción no lo mueve (type, key,
+   * patrón UIA). Alimenta la toma de control del lote.
+   */
+  cursorAt?: { x: number; y: number } | null;
 }
 
 /**
@@ -707,28 +767,49 @@ export function createComputerTool(
     return { n, mapId: lastMap.id, el };
   };
 
-  /**
-   * Runs a UIA Control Pattern directly against the cached element when supported;
-   * throws if the element disappeared and returns null to fall back to mouse/keyboard.
-   */
+  /** Only a confirmed unsupported pattern can fall back to physical input. */
   const tryControlPattern = async (
     ref: { n: number; mapId: string; el: UiElement },
     uiaAction: UiaControlPatternAction,
   ): Promise<Extract<UiaPatternResult, { state: 'ok' }> | null> => {
     if (!backend.controlPattern) return null;
-    const res = await backend.controlPattern(ref.mapId, ref.n, uiaAction);
-    if (res.state === 'ok') return res;
+    const uncertain = (cause?: unknown): Error =>
+      new UiaOutcomeUnknown(
+        `El patrón ${uiaAction.pattern} del elemento ${ref.n} puede haberse ejecutado. ` +
+          'Haz otra captura con map: true y comprueba el resultado esperado antes de repetir. ' +
+          'Si no puedes determinar si ocurrió, no lo repitas.',
+        { cause },
+      );
+    let res: UiaPatternResult;
+    try {
+      res = await backend.controlPattern(ref.mapId, ref.n, uiaAction);
+    } catch (err) {
+      throw uncertain(err);
+    }
+    if (res.state === 'ok' && res.pattern === uiaAction.pattern) return res;
     if (res.state === 'gone') {
       throw new Error(
         `el elemento ${ref.n} (${describeElement(ref.el)}) ya no está en pantalla: haz otra captura con map: true`,
       );
     }
-    log.debug('uia controlPattern fallback', {
-      n: ref.n,
-      pattern: uiaAction.pattern,
-      state: res.state,
-    });
-    return null;
+    if (res.state === 'nomap') {
+      throw new Error(
+        `el mapa del elemento ${ref.n} ya no está disponible: haz otra captura con map: true`,
+      );
+    }
+    if (res.state === 'blocked') {
+      const reason = res.reason === 'disabled' ? 'deshabilitado' : 'es de solo lectura';
+      throw new Error(`el elemento ${ref.n} está bloqueado (${reason}): no se ejecutó el patrón`);
+    }
+    if (
+      res.state === 'unsupported' &&
+      res.pattern === uiaAction.pattern &&
+      res.reason === 'pattern-not-supported'
+    ) {
+      log.debug('uia controlPattern fallback', { n: ref.n, pattern: uiaAction.pattern });
+      return null;
+    }
+    throw uncertain();
   };
 
   /**
@@ -992,8 +1073,27 @@ export function createComputerTool(
    */
   const runAction = async (
     record: Record<string, unknown>,
-    opts: { verifyResult: boolean },
+    opts: {
+      verifyResult: boolean;
+      signal?: AbortSignal;
+      dispatchGuard?: DispatchGuard;
+    },
   ): Promise<ActionOutcome> => {
+    /**
+     * Último paso antes de tocar ratón o teclado: cede a /stop y a la toma de
+     * control DESPUÉS de todas las lecturas del paso (tamaño de pantalla,
+     * resolución del elemento, captura previa de verificación). Ninguna
+     * comprobación hecha antes de esas lecturas sustituye a esta.
+     */
+    const dispatch = async <T>(
+      fn: () => Promise<T>,
+      cursorEnd: { x: number; y: number } | null = null,
+    ): Promise<T> => {
+      await opts.dispatchGuard?.before();
+      const out = await fn();
+      opts.dispatchGuard?.after(cursorEnd);
+      return out;
+    };
     /**
      * Run one input action, wrapped in verification only when this action owns
      * the verdict. The action ALWAYS runs: a batch item defers the diff to the
@@ -1154,7 +1254,8 @@ export function createComputerTool(
             let fallbackTarget: { el: UiElement; x: number; y: number } | null = null;
             const check = await act(
               async () => {
-                const patOk = await tryControlPattern(ref, uiaAction);
+                // El patrón UIA ES un despacho (invoke/toggle/setValue), aunque no mueva el cursor.
+                const patOk = await dispatch(() => tryControlPattern(ref, uiaAction));
                 if (patOk) {
                   usedPattern = patOk;
                   return;
@@ -1166,9 +1267,13 @@ export function createComputerTool(
                   );
                 }
                 fallbackTarget = target;
-                await backend.click(target.x, target.y, { button, clicks });
+                await dispatch(() => backend.click(target.x, target.y, { button, clicks }), {
+                  x: target.x,
+                  y: target.y,
+                });
                 if (pattern === 'setValue' && uiaText) {
-                  await backend.type(uiaText);
+                  // El clic ya cayó: escribir el valor es un despacho aparte.
+                  await dispatch(() => backend.type(uiaText, { signal: opts.signal }));
                 }
               },
               at,
@@ -1229,6 +1334,7 @@ export function createComputerTool(
                 localRatio: check?.localRatio ?? null,
               },
               at: viewPointFor({ x: fb.x, y: fb.y }, native),
+              cursorAt: { x: fb.x, y: fb.y },
             };
           }
           const target = await resolveElement(record, 'point');
@@ -1239,7 +1345,11 @@ export function createComputerTool(
           }
           const at = viewPointFor({ x: target.x, y: target.y }, native);
           const check = await act(
-            () => backend.click(target.x, target.y, { button, clicks }),
+            () =>
+              dispatch(() => backend.click(target.x, target.y, { button, clicks }), {
+                x: target.x,
+                y: target.y,
+              }),
             at,
             native,
           );
@@ -1266,6 +1376,7 @@ export function createComputerTool(
               localRatio: check?.localRatio ?? null,
             },
             at,
+            cursorAt: { x: target.x, y: target.y },
           };
         }
         if (roi) {
@@ -1274,7 +1385,11 @@ export function createComputerTool(
           // standalone path below: the comparison frames are captured at that
           // geometry.
           const at = { x: p.viewX, y: p.viewY };
-          const check = await act(() => backend.click(p.x, p.y, { button, clicks }), at, native);
+          const check = await act(
+            () => dispatch(() => backend.click(p.x, p.y, { button, clicks }), { x: p.x, y: p.y }),
+            at,
+            native,
+          );
           log.info('click roi', { ...p, changed: check?.changed ?? null });
           return {
             content: [
@@ -1295,6 +1410,7 @@ export function createComputerTool(
               localRatio: check?.localRatio ?? null,
             },
             at,
+            cursorAt: { x: p.x, y: p.y },
           };
         }
         const p = coords(record, view ?? native, native);
@@ -1303,10 +1419,14 @@ export function createComputerTool(
         const at = viewPointFor(p, native);
         const check = await act(
           () =>
-            backend.click(p.x, p.y, {
-              button,
-              clicks,
-            }),
+            dispatch(
+              () =>
+                backend.click(p.x, p.y, {
+                  button,
+                  clicks,
+                }),
+              { x: p.x, y: p.y },
+            ),
           at,
           native,
         );
@@ -1321,6 +1441,7 @@ export function createComputerTool(
             localRatio: check?.localRatio ?? null,
           },
           at,
+          cursorAt: { x: p.x, y: p.y },
         };
       }
 
@@ -1333,11 +1454,12 @@ export function createComputerTool(
         // A move is an observation, not an action. Verifying it would cost two
         // screenshots to learn that a hover sometimes does nothing, which is both
         // true and useless.
-        await backend.move(p.x, p.y);
+        await dispatch(() => backend.move(p.x, p.y), { x: p.x, y: p.y });
         return {
           content: [{ type: 'text', text: `Ratón movido a ${p.x},${p.y}` }],
           details: p,
           at: null,
+          cursorAt: { x: p.x, y: p.y },
         };
       }
 
@@ -1366,7 +1488,11 @@ export function createComputerTool(
         }
         const at = viewPointFor(p, native);
         const wheel = backend.scroll.bind(backend);
-        const check = await act(() => wheel(p.x, p.y, amount), at, native);
+        const check = await act(
+          () => dispatch(() => wheel(p.x, p.y, amount), { x: p.x, y: p.y }),
+          at,
+          native,
+        );
         return {
           content: [
             {
@@ -1378,6 +1504,7 @@ export function createComputerTool(
           ],
           details: { ...p, amount, verified: verifiedOf(check) },
           at,
+          cursorAt: { x: p.x, y: p.y },
         };
       }
 
@@ -1387,7 +1514,11 @@ export function createComputerTool(
         assertSameDesktop(native);
         const from = coords(record, view ?? native, native);
         const to = coords({ x: record.toX, y: record.toY }, view ?? native, native);
-        const check = await act(() => backend.drag(from.x, from.y, to.x, to.y), undefined, native);
+        const check = await act(
+          () => dispatch(() => backend.drag(from.x, from.y, to.x, to.y), { x: to.x, y: to.y }),
+          undefined,
+          native,
+        );
         return {
           content: [
             {
@@ -1399,6 +1530,7 @@ export function createComputerTool(
           ],
           details: { from, to, verified: verifiedOf(check) },
           at: null,
+          cursorAt: { x: to.x, y: to.y },
         };
       }
 
@@ -1421,13 +1553,14 @@ export function createComputerTool(
           const uiaAction = buildUiaPatternAction(pattern, text);
           let usedPattern: Extract<UiaPatternResult, { state: 'ok' }> | null = null;
           const check = await act(async () => {
-            const patOk = await tryControlPattern(ref, uiaAction);
+            const patOk = await dispatch(() => tryControlPattern(ref, uiaAction));
             if (patOk) {
               usedPattern = patOk;
               return;
             }
             await resolveElement(record, 'focus');
-            await backend.type(text);
+            // El foco ya cambió: escribir es un despacho aparte y cede a /stop y a la toma de control.
+            await dispatch(() => backend.type(text, { signal: opts.signal }));
           });
           const okPat = usedPattern as Extract<UiaPatternResult, { state: 'ok' }> | null;
           if (okPat) {
@@ -1478,7 +1611,7 @@ export function createComputerTool(
         }
         // Con element, el foco del teclado va antes a ese campo (sin clicar nada).
         const into = record.element !== undefined ? await resolveElement(record, 'focus') : null;
-        const check = await act(() => backend.type(text));
+        const check = await act(() => dispatch(() => backend.type(text, { signal: opts.signal })));
         log.info('typed', { chars, changed: check?.changed ?? null });
         return {
           content: [
@@ -1495,7 +1628,7 @@ export function createComputerTool(
       case 'key': {
         const key = textArg(record.key);
         if (!key) throw new Error('la acción key necesita el nombre de una tecla');
-        const check = await act(() => backend.key(key));
+        const check = await act(() => dispatch(() => backend.key(key)));
         return {
           content: [
             { type: 'text', text: `Pulsada la tecla ${key}${check ? `\n${check.verdict}` : ''}` },
@@ -1538,8 +1671,7 @@ export function createComputerTool(
     const list = asActionList(record.actions);
     if (!list || list.length === 0) {
       throw new Error('la acción batch necesita una lista actions no vacía');
-    }
-    // An unwired gate is a wiring bug, not a permission decision, so the batch is
+    } // An unwired gate is a wiring bug, not a permission decision, so the batch is
     // refused before the first action rather than while running it: "blocked on
     // item 0" hides what is actually wrong, and this report must be actionable.
     if (!gate) {
@@ -1567,7 +1699,37 @@ export function createComputerTool(
     let baselineError: string | null = null;
     let cutAt = -1;
 
+    // Toma de control (estilo Skydive), OPT-IN con PA_COMPUTER_TAKEOVER=1 hasta
+    // medir latencia y comportamiento en un PC real: si el cursor aparece donde
+    // el lote no lo dejó, la persona ha cogido el ratón y el lote se para justo
+    // antes de despachar el siguiente paso, igual que con /stop. Solo vigila si
+    // el backend sabe leer el cursor; una lectura fallida nunca para a ciegas.
+    const watchTakeover =
+      config.computerTakeover === true && typeof backend.cursorPos === 'function';
+    let expectedCursor: { x: number; y: number } | null = null;
+    let takeoverAt = -1;
+    const checkTakeover = async (): Promise<boolean> => {
+      if (!watchTakeover || !backend.cursorPos) return false;
+      const pos = await backend.cursorPos().catch(() => null);
+      if (!pos) return false;
+      if (
+        expectedCursor &&
+        Math.hypot(pos.x - expectedCursor.x, pos.y - expectedCursor.y) > TAKEOVER_TOLERANCE_PX
+      ) {
+        return true;
+      }
+      // Primera lectura: fija la referencia sin poder aún detectar nada.
+      expectedCursor ??= pos;
+      return false;
+    };
+
     let cancelledAt = -1;
+    // Referencia inicial ANTES del primer paso: sin ella, un movimiento durante
+    // la captura previa del primer paso era invisible (la primera lectura solo
+    // fijaba la referencia y el clic se despachaba igualmente).
+    if (watchTakeover && backend.cursorPos) {
+      expectedCursor = await backend.cursorPos().catch(() => null);
+    }
     for (let i = 0; i < list.length; i++) {
       const item = list[i] ?? {};
       const name = typeof item.action === 'string' ? item.action : 'unknown';
@@ -1636,22 +1798,80 @@ export function createComputerTool(
         cancelledAt = i;
         break;
       }
+      // El guardia de despacho del paso: /stop y toma de control se miran justo
+      // antes de CADA despacho real (después de todas las lecturas del paso:
+      // tamaño, elemento, captura previa). Cada despacho registra dónde quedó
+      // el cursor para la siguiente comparación.
+      let dispatchedCount = 0;
+      const dispatchGuard: DispatchGuard = {
+        before: async () => {
+          if (signal?.aborted) {
+            throw new CancelledMidAction(
+              'cancelada: la ejecución se paró durante esta acción (parada solicitada)',
+            );
+          }
+          const tookOver = await checkTakeover();
+          // /stop llegado durante la lectura manda y nunca se informa como toma de control.
+          if (signal?.aborted) {
+            throw new CancelledMidAction(
+              'cancelada: la ejecución se paró durante esta acción (parada solicitada)',
+            );
+          }
+          if (tookOver) throw new TakeoverStop('toma de control');
+        },
+        after: (cursorEnd) => {
+          dispatchedCount += 1;
+          if (cursorEnd) expectedCursor = cursorEnd;
+        },
+      };
       try {
-        const out = await runAction(item, { verifyResult: false });
+        const out = await runAction(item, { verifyResult: false, signal, dispatchGuard });
         results.push({ index: i, action: name, ok: true, result: out.details });
         for (const block of out.content) {
           if (block.type === 'image') images.push(block);
         }
         if (isMutatingAction(name)) targets.push({ at: out.at });
+        // El cursor queda donde la acción lo dejó: es la referencia de la toma de control.
+        if (out.cursorAt) expectedCursor = out.cursorAt;
       } catch (err) {
+        if (err instanceof TakeoverStop) {
+          // Con despachos ya hechos (p. ej. el clic de un setValue) el paso quedó
+          // A MEDIAS: contarlo como «sin ejecutar» sería mentira.
+          const aMedias = dispatchedCount > 0;
+          results.push({
+            index: i,
+            action: name,
+            ok: false,
+            error: aMedias
+              ? 'interrumpida: el usuario movió el ratón y tomó el control con la acción a medias'
+              : 'omitida: el usuario movió el ratón y tomó el control',
+            ...(aMedias ? { partial: true as const } : {}),
+          });
+          takeoverAt = i + 1;
+          break;
+        }
+        // Un type cortado con caracteres ya escritos, o un paso compuesto parado
+        // tras despachar algo, quedó A MEDIAS: distinto de «sin ejecutar».
+        const aMedias =
+          (err instanceof TypePartialCancel && err.done > 0) ||
+          (err instanceof CancelledMidAction && dispatchedCount > 0);
         results.push({
           index: i,
           action: name,
           ok: false,
-          error: err instanceof Error ? err.message : String(err),
+          error: errorText(err),
+          ...(err instanceof UiaOutcomeUnknown ? { outcome: 'unknown' as const } : {}),
+          ...(aMedias ? { partial: true as const } : {}),
         });
         log.warn('batch action failed', { index: i, action: name, err });
-        cutAt = i;
+        // Si la acción se cortó por /stop (p. ej. un type largo a la mitad), las
+        // que quedan son canceladas, no «falló la anterior»: la distinción cambia
+        // lo que el modelo hace después (reintentar vs esperar al usuario).
+        if (signal?.aborted) {
+          cancelledAt = i + 1;
+        } else {
+          cutAt = i;
+        }
         break;
       }
     }
@@ -1665,6 +1885,19 @@ export function createComputerTool(
           action: typeof item.action === 'string' ? item.action : 'unknown',
           ok: false,
           error: 'omitida: ejecución cancelada (parada solicitada)',
+        });
+      }
+    }
+
+    if (takeoverAt >= 0) {
+      log.info('batch stopped: user took over the mouse', { at: takeoverAt, of: list.length });
+      for (let j = takeoverAt; j < list.length; j++) {
+        const item = list[j] ?? {};
+        results.push({
+          index: j,
+          action: typeof item.action === 'string' ? item.action : 'unknown',
+          ok: false,
+          error: 'omitida: el usuario movió el ratón y tomó el control',
         });
       }
     }
@@ -1684,8 +1917,13 @@ export function createComputerTool(
     let verdict: BatchVerdict | null = null;
     /** Set when the diff could not run although the actions did: never a silent gap. */
     let uncompared: string | null = null;
+    const unknownCount = results.filter((r) => r.outcome === 'unknown').length;
     const beforeShot = before;
-    if (config.verifyActions && targets.length > 0 && !beforeShot && baselineError) {
+    if (unknownCount) {
+      // The last action may have changed this frame, so a final diff cannot
+      // attribute the change to an earlier step with a confirmed dispatch.
+      baseline.clear();
+    } else if (config.verifyActions && targets.length > 0 && !beforeShot && baselineError) {
       uncompared = `la captura previa ha fallado (${baselineError})`;
     } else if (config.verifyActions && beforeShot && targets.length > 0) {
       // Repintado adaptativo, igual que la verificación de acción suelta (ver
@@ -1734,15 +1972,25 @@ export function createComputerTool(
     }
 
     const okCount = results.filter((r) => r.ok).length;
+    const partialCount = results.filter((r) => r.partial).length;
     const text = [
-      `Lote de ${list.length} acciones: ${okCount} ok, ${results.length - okCount} sin ejecutar.`,
+      `Lote de ${list.length} acciones: ${okCount} ok, ` +
+        `${results.length - okCount - unknownCount - partialCount} sin ejecutar` +
+        (unknownCount ? `, ${unknownCount} con resultado incierto` : '') +
+        (partialCount ? `, ${partialCount} a medias` : '') +
+        '.',
       ...results.map((r) => {
         const head = `[${r.index}] ${r.action}`;
         if (r.ok) return `${head}: ok`;
+        if (r.outcome === 'unknown') return `${head}: RESULTADO INCIERTO. ${r.error}`;
         if (r.error?.startsWith('omitida')) return `${head}: ${r.error}`;
+        if (r.partial) return `${head}: A MEDIAS — ${r.error ?? 'interrumpida'}`;
         return `${head}: FALLÓ — ${r.error ?? 'error desconocido'}`;
       }),
       verdict ? verdict.reason : '',
+      takeoverAt >= 0
+        ? 'Toma de control: he visto moverse el ratón y he parado el lote; el usuario tiene el control. No sigas con clics ni teclado hasta que lo pida.'
+        : '',
       uncompared
         ? `VERIFICACION: no he podido comparar el lote: ${uncompared}. Las acciones marcadas ok SI ` +
           'se han ejecutado: no repitas el lote; captura y comprueba el estado actual.'
@@ -1773,6 +2021,7 @@ export function createComputerTool(
       'On Windows, screenshot with map: true numbers active UI controls so click/type/scroll can target element: N (exact center even if window moved; prefer over x/y) or fill/click multiple controls in one batch.',
       'Add look: true to an action or batch to get the post-action screenshot (and fresh map if map: true) in the same call.',
       'Every mutating action or batch returns a VERIFICACION line; if unchanged, take a fresh screenshot and relocate the target instead of repeating blind coordinates.',
+      'A batch also stops on its own when the user grabs the mouse (toma de control, only when enabled with PA_COMPUTER_TAKEOVER=1): if a batch reports one, stop clicking and let the user drive until they ask you to continue.',
     ].join(' '),
     parameters: ComputerParams(),
     // Sequential on purpose: two input actions in one batch can interleave and fight
@@ -1808,7 +2057,21 @@ export function createComputerTool(
               'cancelada: la ejecución se paró antes de esta acción (parada solicitada)',
             );
           }
-          const out = await runAction(record, { verifyResult: true });
+          const out = await runAction(record, {
+            verifyResult: true,
+            signal,
+            dispatchGuard: {
+              // Acción suelta: sin lote no hay referencia de cursor, solo /stop.
+              before: async () => {
+                if (signal?.aborted) {
+                  throw new CancelledMidAction(
+                    'cancelada: la ejecución se paró durante esta acción (parada solicitada)',
+                  );
+                }
+              },
+              after: () => {},
+            },
+          });
           if (!wantsLook) return { content: out.content, details: out.details };
           return {
             content: [...out.content, ...(await lookAfter(record.map === true))],

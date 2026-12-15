@@ -11,6 +11,7 @@ public static class PaDesktop {
   [DllImport("user32.dll", CharSet=CharSet.Auto)] public static extern bool GetMonitorInfo(IntPtr monitor, ref MONITORINFO info);
   [DllImport("user32.dll")] public static extern int GetSystemMetrics(int index);
   [DllImport("user32.dll", SetLastError=true)] public static extern bool SetCursorPos(int x, int y);
+  [DllImport("user32.dll", SetLastError=true)] public static extern bool GetCursorPos(out POINT p);
   [StructLayout(LayoutKind.Sequential)] public struct POINT { public int X; public int Y; }
   [StructLayout(LayoutKind.Sequential)] public struct RECT { public int Left, Top, Right, Bottom; }
   [StructLayout(LayoutKind.Sequential)] public struct MONITORINFO { public int Size; public RECT Monitor; public RECT Work; public uint Flags; }
@@ -30,6 +31,12 @@ public static class PaDesktop {
     int height = GetSystemMetrics(79);
     if (width <= 0 || height <= 0) return PrimaryBounds();
     return new int[] { left, top, width, height };
+  }
+  // Posición actual del cursor en píxeles físicos (mismo contexto DPI que SetCursorPos).
+  public static int[] CursorPos() {
+    POINT p;
+    if (!GetCursorPos(out p)) throw new InvalidOperationException("GetCursorPos failed");
+    return new int[] { p.X, p.Y };
   }
 }
 '@

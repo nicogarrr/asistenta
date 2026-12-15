@@ -7,6 +7,7 @@ import { childEnv } from '../child-env.js';
 import { log } from '../log.js';
 import { sliceSafe } from '../text.js';
 import type { ScreenBackend } from '../tools/computer.js';
+import { TypePartialCancel } from '../tools/computer.js';
 import {
   escapeForSendKeys,
   highFunctionKeyVirtualKeys,
@@ -345,6 +346,20 @@ if (-not [PaDesktop]::SetCursorPos(${x}, ${y})) { throw 'No se pudo mover el cur
 `);
   }
 
+  /**
+   * Dónde está el cursor físico ahora, en el mismo contexto DPI físico que las
+   * capturas y los clics: la toma de control del lote compara peras con peras.
+   * Null (no error) si la lectura no se puede interpretar.
+   */
+  async cursorPos(): Promise<{ x: number; y: number } | null> {
+    const { stdout } = await this.#physicalPs(
+      `$p=[PaDesktop]::CursorPos(); Write-Output "PA_CURSOR $($p[0]),$($p[1])"`,
+    );
+    const match = /^PA_CURSOR (-?\d+),(-?\d+)\s*$/m.exec(stdout);
+    if (!match) return null;
+    return { x: Number(match[1]), y: Number(match[2]) };
+  }
+
   async drag(x: number, y: number, toX: number, toY: number): Promise<void> {
     const settle = dragSettleMs();
     const stepMs = dragStepMs();
@@ -393,7 +408,7 @@ try {
    * first and put back afterwards, and only once the target app has gone idle
    * after Ctrl+V — never over something the app or Nico put there meanwhile.
    */
-  async type(text: string): Promise<void> {
+  async type(text: string, opts: { signal?: AbortSignal } = {}): Promise<void> {
     const total = Array.from(text).length;
     let done = 0;
     for (const segment of splitAsciiSegments(text)) {
@@ -403,6 +418,18 @@ try {
       const pieces =
         segment.kind === 'ascii' ? chunkText(segment.text, SENDKEYS_CHUNK) : [segment.text];
       for (const piece of pieces) {
+        // /stop a mitad de un texto largo: se corta ENTRE trozos, nunca a mitad de
+        // un SendKeys (no deja teclas a medias), y el recuento parcial dice al
+        // modelo por dónde seguir en vez de reescribir el texto entero.
+        if (opts.signal?.aborted) {
+          throw new TypePartialCancel(
+            `cancelada: la ejecución se paró mientras se escribía (parada solicitada)\n` +
+              `Parcial: se habían escrito ${done} de ${total} caracteres antes de la parada; ` +
+              'no vuelvas a escribir el texto entero: haz una captura y sigue desde donde se paró.',
+            done,
+            total,
+          );
+        }
         try {
           if (segment.kind === 'ascii') {
             const escaped = escapeForSendKeys(piece);

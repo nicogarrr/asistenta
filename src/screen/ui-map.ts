@@ -113,7 +113,7 @@ export type UiaControlPatternAction =
   | { pattern: 'select' }
   | { pattern: 'setValue'; value: string };
 
-/** Resultado de ejecutar un Control Pattern de UIA; `unsupported` señala fallback al ratón/teclado. */
+/** Solo `unsupported` con causa comprobada permite recurrir al ratón/teclado. */
 export type UiaPatternResult =
   | { state: 'ok'; pattern: UiaControlPatternAction['pattern']; detail?: string }
   | {
@@ -122,6 +122,8 @@ export type UiaPatternResult =
       fallback: true;
       reason: string;
     }
+  | { state: 'blocked'; reason: 'disabled' | 'readonly' }
+  | { state: 'unknown' }
   | { state: 'gone' }
   | { state: 'nomap' };
 
@@ -359,6 +361,7 @@ export function uiaControlPatternScript(
   if (-not $el.TryGetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern, [ref]$pat)) {
     Write-Output 'UIPAT UNSUPPORTED invoke pattern-not-supported'; return
   }
+  $mayHaveRun = $true
   $pat.Invoke()
   Write-Output 'UIPAT OK invoke'`;
       break;
@@ -368,6 +371,7 @@ export function uiaControlPatternScript(
   if (-not $el.TryGetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern, [ref]$pat)) {
     Write-Output 'UIPAT UNSUPPORTED toggle pattern-not-supported'; return
   }
+  $mayHaveRun = $true
   $pat.Toggle()
   $st = ''
   try { $st = [string]$pat.Current.ToggleState } catch {}
@@ -379,6 +383,7 @@ export function uiaControlPatternScript(
   if (-not $el.TryGetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern, [ref]$pat)) {
     Write-Output 'UIPAT UNSUPPORTED select pattern-not-supported'; return
   }
+  $mayHaveRun = $true
   $pat.Select()
   Write-Output 'UIPAT OK select'`;
       break;
@@ -392,6 +397,7 @@ export function uiaControlPatternScript(
   if ($pat.Current.IsReadOnly) {
     Write-Output 'UIPAT UNSUPPORTED setValue readonly'; return
   }
+  $mayHaveRun = $true
   $pat.SetValue('${safeVal}')
   Write-Output 'UIPAT OK setValue'`;
       break;
@@ -402,14 +408,15 @@ Add-Type -AssemblyName UIAutomationClient
 Add-Type -AssemblyName UIAutomationTypes
 $els = $global:paMapEls
 if ($global:paMapId -ne '${psQuote(mapId)}' -or $null -eq $els -or ${index} -lt 0 -or ${index} -ge $els.Count) { Write-Output 'UIPAT NOMAP'; return }
+$mayHaveRun = $false
 try {
   $el = $els[${index}]
   if (-not $el.Current.IsEnabled) { Write-Output 'UIPAT UNSUPPORTED ${action.pattern} disabled'; return }
   ${body}
 } catch [System.Windows.Automation.ElementNotAvailableException] {
-  Write-Output 'UIPAT GONE'
+  if ($mayHaveRun) { Write-Output 'UIPAT UNKNOWN' } else { Write-Output 'UIPAT GONE' }
 } catch {
-  Write-Output ('UIPAT UNSUPPORTED ${action.pattern} ' + ($_.Exception.Message -replace '[\\r\\n]+', ' '))
+  Write-Output 'UIPAT UNKNOWN'
 }
 `;
 }
@@ -419,29 +426,30 @@ export function parseUiaPatternResult(
   stdout: string,
   pattern: UiaControlPatternAction['pattern'],
 ): UiaPatternResult {
-  const line = stdout
+  const lines = stdout
     .split(/\r?\n/)
     .map((l) => l.trim())
-    .find((l) => l.startsWith('UIPAT '));
-  if (!line) return { state: 'nomap' };
+    .filter((l) => l.startsWith('UIPAT '));
+  const line = lines[0];
+  // A missing, truncated or contradictory reply does not prove no input was sent.
+  if (lines.length !== 1 || !line) return { state: 'unknown' };
+  if (line === 'UIPAT GONE') return { state: 'gone' };
+  if (line === 'UIPAT NOMAP') return { state: 'nomap' };
   const okMatch = /^UIPAT OK (invoke|toggle|select|setValue)(?:\s+(.*))?$/.exec(line);
-  if (okMatch) {
-    const pat = okMatch[1] as UiaControlPatternAction['pattern'];
+  if (okMatch?.[1] === pattern) {
     const detail = okMatch[2]?.trim();
-    return detail ? { state: 'ok', pattern: pat, detail } : { state: 'ok', pattern: pat };
+    return detail ? { state: 'ok', pattern, detail } : { state: 'ok', pattern };
   }
-  const unsupMatch = /^UIPAT UNSUPPORTED (invoke|toggle|select|setValue)\s+(.+)$/.exec(line);
-  if (unsupMatch) {
-    return {
-      state: 'unsupported',
-      pattern: unsupMatch[1] as UiaControlPatternAction['pattern'],
-      fallback: true,
-      reason: unsupMatch[2]?.trim() || 'pattern-not-supported',
-    };
+  if (line === `UIPAT UNSUPPORTED ${pattern} pattern-not-supported`) {
+    return { state: 'unsupported', pattern, fallback: true, reason: 'pattern-not-supported' };
   }
-  if (line.startsWith('UIPAT GONE')) return { state: 'gone' };
-  if (line.startsWith('UIPAT NOMAP')) return { state: 'nomap' };
-  return { state: 'unsupported', pattern, fallback: true, reason: 'unexpected-output' };
+  if (line === `UIPAT UNSUPPORTED ${pattern} disabled`) {
+    return { state: 'blocked', reason: 'disabled' };
+  }
+  if (line === 'UIPAT UNSUPPORTED setValue readonly' && pattern === 'setValue') {
+    return { state: 'blocked', reason: 'readonly' };
+  }
+  return { state: 'unknown' };
 }
 
 interface RawRow {
