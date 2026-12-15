@@ -2302,6 +2302,7 @@ export class PersonalAgent {
         // Algun proveedor manda el evento sin texto: no hay nada que acumular ni
         // que anunciar. El delta se emite tal cual, sin agrupar ni esperar.
         if (typeof delta === 'string' && delta.length > 0) {
+          if (qaClock && /\S/u.test(delta)) qaClock.noteAssistantText();
           text += delta;
           if (this.#stream) process.stdout.write(delta);
           if (hooks?.onTextDelta) {

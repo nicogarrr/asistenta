@@ -98,6 +98,13 @@ el tiempo del agente al del caso: ya está incluido.
 - Herramienta: desde el inicio al fin que emite el bucle; incluye preparación,
   permisos, ejecución y verificación interna. No separa esos tramos ni mide por sí
   solo navegador o GUI.
+- `firstAssistantTextMs`: tiempo hasta el primer fragmento de texto con algún carácter distinto de espacio del
+  asistente observado por el bucle. No incluye razonamiento interno ni mide el
+  primer token del proveedor o la entrega al usuario.
+- `firstToolStartMs`: tiempo hasta el primer evento de inicio de herramienta.
+  No es el despacho de un gesto, reacción de la app ni prueba de éxito. Ambos
+  hitos parten del inicio de `agent.run`, van aparte de los segmentos disjuntos y
+  son `null` si no se observaron o si el registro es anterior a estos campos.
 - `openModelStreams`/`openToolCalls` distintos de cero indican intervalos
   sin cierre visto, recortados al fin del turno. Si no llega una fila, no asumas
   tiempo cero. Las filas no contienen texto, argumentos, capturas ni credenciales;

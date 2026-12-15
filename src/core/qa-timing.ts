@@ -11,12 +11,15 @@ export class QaTurnClock {
   readonly #counts = { model: 0, tool: 0 };
   readonly #buckets = [0, 0, 0, 0];
   readonly #now: () => number;
+  readonly #started: number;
   #last: number;
+  #firstAssistantTextMs: number | null = null;
+  #firstToolStartMs: number | null = null;
   #sealed = false;
 
   constructor(now = () => performance.now()) {
     this.#now = now;
-    this.#last = now();
+    this.#started = this.#last = now();
   }
 
   #sample(): void {
@@ -29,6 +32,9 @@ export class QaTurnClock {
   start(kind: Kind): () => void {
     if (this.#sealed) return () => {};
     this.#sample();
+    if (kind === 'tool' && this.#firstToolStartMs === null) {
+      this.#firstToolStartMs = Math.max(0, this.#last - this.#started);
+    }
     this.#active[kind]++;
     this.#counts[kind]++;
     let done = false;
@@ -38,6 +44,12 @@ export class QaTurnClock {
       this.#sample();
       this.#active[kind]--;
     };
+  }
+
+  // The caller has identified a non-blank assistant text delta. Store only time.
+  noteAssistantText(): void {
+    if (this.#sealed || this.#firstAssistantTextMs !== null) return;
+    this.#firstAssistantTextMs = Math.max(0, this.#now() - this.#started);
   }
 
   finish() {
@@ -54,6 +66,8 @@ export class QaTurnClock {
       toolCalls: this.#counts.tool,
       openModelStreams: this.#active.model,
       openToolCalls: this.#active.tool,
+      firstAssistantTextMs: this.#firstAssistantTextMs,
+      firstToolStartMs: this.#firstToolStartMs,
     };
   }
 }
