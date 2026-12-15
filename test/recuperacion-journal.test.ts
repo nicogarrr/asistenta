@@ -41,6 +41,41 @@ describe('diario de recuperación', () => {
     expect(readFileSync(file, 'utf8')).not.toContain('no-debe-salir');
   });
 
+  it.each(['rasgado', 'JSON completo sin separador'])(
+    'conserva el cierre tras un último registro %s',
+    async (tail) => {
+      const file = journalFile();
+      const before = new RecoveryJournal(file, { now: () => 1000 });
+      before.record({ id: 'tarea', kind: 'inicio' });
+      appendFileSync(
+        file,
+        tail === 'rasgado'
+          ? '{"v":1,"id":"nota incompleta'
+          : JSON.stringify({ v: 1, id: 'nota', kind: 'nota', at: 1001 }),
+      );
+      const after = new RecoveryJournal(file, { now: () => 1002 });
+      after.record({ id: 'tarea', kind: 'fin' });
+      after.record({ id: 'siguiente', kind: 'nota' });
+      expect(
+        after
+          .entries()
+          .filter((entry) => entry.id === 'tarea')
+          .map((entry) => entry.kind),
+      ).toEqual(['inicio', 'fin']);
+      expect(after.entries().some((entry) => entry.id === 'nota')).toBe(tail !== 'rasgado');
+      expect(after.entries().some((entry) => entry.id === 'siguiente')).toBe(true);
+      const ran: string[] = [];
+      await resumeOnBoot({
+        journal: after,
+        now: 1002,
+        run: async ({ id }) => {
+          ran.push(id);
+        },
+      });
+      expect(ran).toEqual([]);
+    },
+  );
+
   it('planResume: abierto reciente se reanuda, viejo caduca, fallado 3 veces se agota', () => {
     const now = 100 * HOUR;
     const journal = new RecoveryJournal(journalFile());
