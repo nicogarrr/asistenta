@@ -615,9 +615,13 @@ export function createBrowserTool(
       expandRefArgs(args);
       const action = String(args.action ?? '');
       const selector = typeof args.selector === 'string' ? args.selector : '';
+      // hover también describe su objetivo: sin esto la aprobación no mostraba el
+      // elemento y el matcher de efectos se quedaba sin evidencia (_target vacío).
       if (
         !selector ||
-        !['click', 'fill', 'press', 'choose', 'download', 'upload', 'drag'].includes(action)
+        !['click', 'fill', 'press', 'choose', 'download', 'upload', 'drag', 'hover'].includes(
+          action,
+        )
       )
         return '';
       const base = await service.describeTarget(scopeOf(), selector);
