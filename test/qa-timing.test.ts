@@ -38,7 +38,39 @@ describe('tiempos de QA', () => {
       toolCalls: 2,
       openModelStreams: 0,
       openToolCalls: 0,
+      firstAssistantTextMs: null,
+      firstToolStartMs: 30,
     });
+  });
+
+  it('separa el primer texto del primer inicio y conserva sus marcas al cerrar', () => {
+    let now = 100;
+    const clock = new QaTurnClock(() => now);
+    now = 105;
+    clock.start('model');
+    now = 112;
+    const endTool = clock.start('tool');
+    now = 119;
+    clock.noteAssistantText();
+    now = 129;
+    endTool();
+    clock.noteAssistantText();
+    clock.start('tool');
+    now = 145;
+    const result = clock.finish();
+    expect(result).toMatchObject({ agentMs: 45, firstToolStartMs: 12, firstAssistantTextMs: 19 });
+    now = 200;
+    clock.noteAssistantText();
+    expect(clock.finish()).toEqual(result);
+  });
+
+  it('deja los hitos ausentes como null y distingue un inicio medido en cero', () => {
+    const silent = new QaTurnClock(() => 0);
+    expect(silent.finish()).toMatchObject({ firstAssistantTextMs: null, firstToolStartMs: null });
+    const immediate = new QaTurnClock(() => 0);
+    immediate.noteAssistantText();
+    immediate.start('tool')();
+    expect(immediate.finish()).toMatchObject({ firstAssistantTextMs: 0, firstToolStartMs: 0 });
   });
 
   it('recorta intervalos sin cierre, y una resolución tardía no retoca lo medido', () => {
@@ -100,5 +132,39 @@ describe('tiempos de QA', () => {
     ]);
     expect(takeQaTiming()).toEqual([metrics]);
     expect(takeQaTiming()).toEqual([]);
+  });
+  it('acepta informes antiguos y no publica un hito fuera de la pared u otro texto', () => {
+    const {
+      firstAssistantTextMs: _a,
+      firstToolStartMs: _b,
+      ...old
+    } = new QaTurnClock(() => 0).finish();
+    collectQaTiming([
+      { ...old, msg: 'qa timing' },
+      {
+        ...old,
+        msg: 'qa timing',
+        agentMs: 10,
+        firstAssistantTextMs: 11,
+        firstToolStartMs: 'dato privado',
+      },
+      { ...old, msg: 'qa timing', agentMs: 10, firstAssistantTextMs: 9, firstToolStartMs: 0 },
+      {
+        ...old,
+        msg: 'qa timing',
+        agentMs: 10,
+        firstAssistantTextMs: 9,
+        firstToolStartMs: 0,
+        toolCalls: 1,
+      },
+    ]);
+    const results = takeQaTiming();
+    expect(results).toMatchObject([
+      { firstAssistantTextMs: null, firstToolStartMs: null },
+      { firstAssistantTextMs: null, firstToolStartMs: null },
+      { firstAssistantTextMs: 9, firstToolStartMs: null },
+      { firstAssistantTextMs: 9, firstToolStartMs: 0 },
+    ]);
+    expect(JSON.stringify(results)).not.toContain('dato privado');
   });
 });
