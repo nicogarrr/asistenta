@@ -122,7 +122,7 @@ En esta guía `pa` es lo mismo que `node dist\cli.js`, dentro de la carpeta de A
 2. Descarga Asistenta. Mejor con git, así se actualiza sola: `git clone https://github.com/nicogarrr/asistenta` (si Windows dice que «git» no se reconoce, instálalo gratis desde https://git-scm.com y abre otra ventana). También vale «Code → Download ZIP» (descomprímelo antes de abrir nada), pero entonces no se actualiza sola: para una versión nueva vuelve a bajar el ZIP. Ponla fuera de OneDrive (por ejemplo en `C:\Asistenta`): OneDrive bloquea archivos y la instalación falla.
 3. En Telegram habla con @BotFather, crea tu bot con `/newbot` y copia el token que te da.
 4. Saca la clave del modelo en la web de tu proveedor (por defecto OpenCode). Es lo único de pago.
-5. Con internet, haz doble clic en `instalar.bat`. Comprueba Node y npm, descarga las piezas, instala, compila y te pide el token y la clave (no se ven al pegarlos). Si sale «Windows protegió su PC», pulsa «Más información» y luego «Ejecutar de todas formas».
+5. Con internet, haz doble clic en `instalar.bat`. Comprueba Node y npm, descarga las piezas, instala, compila y te pide el token y la clave (no se ven al pegarlos). Si sale «Windows protegió su PC», para ahí: no pulses «Ejecutar de todas formas». Confirma que la carpeta viene del repositorio oficial (github.com/nicogarrr/asistenta); si lo dudas, no uses esa copia y, si necesitas una nueva, clona el repositorio oficial en otra carpeta (la vieja se queda como está). Solo plantéate el instalador `.exe` si la misma versión oficial publica a la vez el `.exe` y su `Asistenta-Instalador.sha256`, la huella coincide y Windows ya no avisa ni bloquea; si falta alguno o Windows bloquea, no instales.
 6. Cuando te lo pida, mándale «hola» a tu bot y confirma en el PC que eres tú. Así solo tú podrás hablarle.
 7. Haz doble clic en `levantar.bat`. Si falta algo, verás una lista en verde y rojo con el arreglo de cada fallo.
 8. Escríbele a tu bot. Ya está.
@@ -130,9 +130,9 @@ En esta guía `pa` es lo mismo que `node dist\cli.js`, dentro de la carpeta de A
 
 Si algo se tuerce, `node dist\cli.js iniciar --solo-comprobar` dice qué falta sin arrancar nada.
 
-### Instalador .exe (recomendado)
+### Instalador .exe (recomendado, si la versión lo publica)
 
-Con el instalador `Asistenta-Instalador-<versión>.exe` no hace falta Node ni consolas: siguiente, siguiente, listo. Instala sin administrador, sale en «Agregar o quitar programas», puede arrancar sola con el PC y deja un icono junto al reloj (abrir panel, pausar, reiniciar, ver estado). Cómo crearlo y usarlo: [docs/app-windows.md](docs/app-windows.md). Los pasos con `instalar.bat` siguen valiendo igual.
+Cuando la versión oficial publica el instalador y su huella (puede no haber ninguna publicada), el `.exe` `Asistenta-Instalador-<versión>.exe` no hace falta Node ni consolas: siguiente, siguiente, listo. Instala sin administrador, sale en «Agregar o quitar programas», puede arrancar sola con el PC y deja un icono junto al reloj (abrir panel, pausar, reiniciar, ver estado). Cómo crearlo y usarlo: [docs/app-windows.md](docs/app-windows.md). Los pasos con `instalar.bat` siguen valiendo igual.
 
 Para quitarla si la instalaste así: Configuración → Aplicaciones → Asistenta → Desinstalar. Tus datos y claves se quedan salvo que marques la casilla de borrarlos.
 
@@ -320,7 +320,7 @@ Todas las opciones, comentadas, están en [`.env.example`](.env.example). Más d
 
 ## Preguntas frecuentes y problemas
 
-**Al instalar sale «Windows protegió su PC».** Pulsa «Más información» y luego «Ejecutar de todas formas». Pasa con programas nuevos que Windows aún no conoce.
+**Al instalar sale «Windows protegió su PC».** Para ahí: no pulses «Ejecutar de todas formas». Confirma que la carpeta viene del repositorio oficial (github.com/nicogarrr/asistenta); si el aviso sigue, no instales por esa vía. El instalador `.exe` solo es opción si la versión oficial publica `.exe` y huella, la huella coincide y Windows no vuelve a avisar.
 
 **La instalación falla con archivos bloqueados.** Casi siempre es OneDrive o el antivirus. Pon la carpeta fuera de OneDrive (por ejemplo en `C:\Asistenta`) y vuelve a ejecutar `instalar.bat`.
 

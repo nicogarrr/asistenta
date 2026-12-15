@@ -59,8 +59,11 @@ describe('Configurar Asistenta', () => {
     expect(doc).toContain('no elijas «Ejecutar de todas formas»');
     expect(doc).not.toContain('Pulsa «Más información»');
     // La guía en castellano vive en README.es.md (README.md es la versión en inglés).
-    expect(readFileSync('README.es.md', 'utf8')).toContain('### Instalador .exe (recomendado)');
-    expect(readFileSync('README.es.md', 'utf8')).toContain('### Instalador .exe (recomendado)');
-    expect(readFileSync('README.md', 'utf8')).toContain('### .exe installer (recommended)');
+    expect(readFileSync('README.es.md', 'utf8')).toContain(
+      '### Instalador .exe (recomendado, si la versión lo publica)',
+    );
+    expect(readFileSync('README.md', 'utf8')).toContain(
+      '### .exe installer (recommended when the release publishes it)',
+    );
   });
 });
