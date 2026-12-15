@@ -1,4 +1,5 @@
-import { describe, expect, it } from 'vitest';
+import { EventEmitter } from 'node:events';
+import { describe, expect, it, vi } from 'vitest';
 import { measureChange, pagePrint } from '../src/browser/service.js';
 
 /**
@@ -189,5 +190,83 @@ describe('huella de cambio tri-estado', () => {
     const page = fakePage({ prints: ['m', 'm'], framePrints: ['f2'], frameRealDelayMs: 10 });
     const out = await measureChange(page as never, 'm§f1', 1, 900);
     expect(out).toBe(true);
+  });
+});
+
+describe('despertar del sondeo de pestañas', () => {
+  function tabPage(print: string | Error = 'a') {
+    const emitter = new EventEmitter();
+    let count = 1;
+    const reads = vi.fn(async () => {
+      if (print instanceof Error) throw print;
+      return print;
+    });
+    const context = Object.assign(emitter, { pages: () => new Array(count) });
+    const page = { ...fakePage({ prints: ['a'] }), evaluate: reads, context: () => context };
+    return {
+      page,
+      emitter,
+      reads,
+      setCount: (newCount: number) => {
+        count = newCount;
+      },
+    };
+  }
+
+  it('confirma el conteo antes del siguiente sondeo y retira el listener', async () => {
+    vi.useFakeTimers();
+    try {
+      const { page, emitter, reads, setCount } = tabPage();
+      const observed = measureChange(page as never, 'a', 1, 300);
+      await vi.advanceTimersByTimeAsync(30);
+      expect(emitter.listenerCount('page')).toBe(1);
+      setCount(2);
+      emitter.emit('page');
+      await expect(observed).resolves.toBe(true);
+      expect(reads).toHaveBeenCalledTimes(1);
+      expect(emitter.listenerCount('page')).toBe(0);
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('el evento sin cambio de conteo no confirma ni causa otra lectura', async () => {
+    vi.useFakeTimers();
+    try {
+      const { page, emitter, reads } = tabPage(new Error('ilegible'));
+      const observed = measureChange(page as never, 'a', 1, 100);
+      await vi.advanceTimersByTimeAsync(20);
+      expect(emitter.listenerCount('page')).toBe(1);
+      emitter.emit('page');
+      expect(reads).toHaveBeenCalledTimes(1);
+      await vi.advanceTimersByTimeAsync(80);
+      await expect(observed).resolves.toBeNull();
+      expect(reads).toHaveBeenCalledTimes(1);
+      expect(emitter.listenerCount('page')).toBe(0);
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('ignora un evento que llega con el plazo agotado sin iniciar otra lectura', async () => {
+    vi.useFakeTimers();
+    try {
+      const { page, emitter, reads, setCount } = tabPage();
+      let now = 0;
+      const observed = measureChange(page as never, 'a', 1, 100, () => now);
+      await vi.advanceTimersByTimeAsync(10);
+      expect(emitter.listenerCount('page')).toBe(1);
+      now = 100;
+      setCount(2);
+      emitter.emit('page');
+      await expect(observed).resolves.toBe(false);
+      expect(reads).toHaveBeenCalledTimes(1);
+      expect(emitter.listenerCount('page')).toBe(0);
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
