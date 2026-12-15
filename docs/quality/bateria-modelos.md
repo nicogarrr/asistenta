@@ -109,3 +109,13 @@ el tiempo del agente al del caso: ya está incluido.
   sin cierre visto, recortados al fin del turno. Si no llega una fila, no asumas
   tiempo cero. Las filas no contienen texto, argumentos, capturas ni credenciales;
   no identifican el modelo que efectivamente respondió.
+
+Cuando hay filas, el informe (`latest.md` y los parciales) las agrega por caso en
+«Tiempos del agente (QA)»: mediana y p95 de `agentMs` y de cada segmento, y para
+cada hito la mediana sobre los turnos donde se observó con su recuento
+`(observados/turnos)`. Un hito sin observación válida figura como «sin dato»,
+nunca como cero. La muestra incluye turnos con fila válida, aunque el caso
+haya fallado. El recuento de descartes solo cubre las filas que llegaron al
+resumen, no las ya filtradas por el runner. Sin filas no hay sección. Los
+percentiles de los segmentos no se suman. Es tiempo dentro de `agent.run`: no
+lo sumes al `ms` del caso ni lo leas como TTFT del proveedor.
