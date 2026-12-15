@@ -141,8 +141,113 @@ el.addEventListener('input',()=>{
 </script>`,
 );
 
+/** 9. Filtro de precio con deslizador (range); la lista reacciona al evento input. */
+export const SLIDER = page(
+  'Filtro de precio',
+  `<h1>Tienda</h1><label for="precio">Precio máximo</label>
+<input id="precio" type="range" min="0" max="500" step="10" value="500">
+<p id="valor">500 €</p><ul id="lista"></ul>
+<script>
+const DATOS=[['Ratón',25],['Teclado',60],['Monitor',180],['Portátil',450]];
+const r=document.getElementById('precio');
+function pinta(){document.getElementById('valor').textContent=r.value+' €';
+  document.getElementById('lista').innerHTML=DATOS.filter(d=>d[1]<=Number(r.value)).map(d=>'<li>'+d[0]+' '+d[1]+' €</li>').join('');}
+r.addEventListener('input',pinta);pinta();
+</script>`,
+);
+
+/** 10. Lista ordenable arrastrando (pointer events, estilo SortableJS). */
+export const DRAG_SORT = page(
+  'Ordenar lista',
+  `<h1>Prioridades</h1><ul id="lista" style="width:280px;padding:0;list-style:none">
+<li data-id="a" style="padding:8px;border:1px solid #888;margin:4px;cursor:grab">Pagar facturas</li>
+<li data-id="b" style="padding:8px;border:1px solid #888;margin:4px;cursor:grab">Sacar al perro</li>
+<li data-id="c" style="padding:8px;border:1px solid #888;margin:4px;cursor:grab">Enviar el CV</li></ul>
+<p id="orden"></p>
+<script>
+const lista=document.getElementById('lista');
+function orden(){document.getElementById('orden').textContent='Orden: '+[...lista.children].map(li=>li.dataset.id).join(',');}
+lista.addEventListener('pointerdown',e=>{const li=e.target.closest('li');if(!li)return;
+  const move=ev=>{const t=document.elementFromPoint(ev.clientX,ev.clientY);const over=t?t.closest('li'):null;
+    if(over&&over!==li){const r=over.getBoundingClientRect();
+      lista.insertBefore(li,ev.clientY<r.top+r.height/2?over:over.nextSibling);}};
+  const up=()=>{document.removeEventListener('pointermove',move);document.removeEventListener('pointerup',up);orden();};
+  document.addEventListener('pointermove',move);document.addEventListener('pointerup',up);});
+orden();
+</script>`,
+);
+
+/** 11. Menú que solo se abre al pasar el ratón (mouseover), no al hacer clic. */
+export const HOVER_MENU = page(
+  'Menú',
+  `<nav><div id="menu" style="width:220px"><button id="prod" type="button">Productos</button>
+<ul id="sub" hidden style="border:1px solid #888;margin:0;padding:4px;list-style:none">
+<li><a href="#" id="ofertas">Ofertas</a></li><li><a href="#" id="nuevo">Novedades</a></li></ul></div></nav>
+<h1 id="titulo">Inicio</h1>
+<script>
+const menu=document.getElementById('menu'),sub=document.getElementById('sub');
+menu.addEventListener('mouseover',()=>{sub.hidden=false;});
+menu.addEventListener('mouseleave',()=>{sub.hidden=true;});
+document.getElementById('ofertas').addEventListener('click',e=>{e.preventDefault();document.getElementById('titulo').textContent='Ofertas de temporada';});
+document.getElementById('nuevo').addEventListener('click',e=>{e.preventDefault();document.getElementById('titulo').textContent='Novedades';});
+</script>`,
+);
+
+/** 12. Lista con scroll infinito dentro de un contenedor (no de la página). */
+export const INFINITE = page(
+  'Lista infinita',
+  `<h1>Resultados</h1><div id="caja" style="height:300px;overflow:auto;border:1px solid #888"><ul id="lista"></ul><p id="cargando" hidden>Cargando…</p></div>
+<script>
+let n=0,cargas=0;const lista=document.getElementById('lista'),caja=document.getElementById('caja');
+function mas(){if(cargas>=4)return;cargas++;const p=document.getElementById('cargando');p.hidden=false;
+  setTimeout(()=>{for(let i=0;i<10;i++){n++;const li=document.createElement('li');li.style.padding='10px';li.textContent='Vuelo '+n+' — '+(20+n)+' €';lista.appendChild(li);}p.hidden=true;},400);}
+caja.addEventListener('scroll',()=>{if(caja.scrollTop+caja.clientHeight>=caja.scrollHeight-20)mas();});
+mas();
+</script>`,
+);
+
+/** 13. Input de fichero oculto detrás de una etiqueta con estilo de botón. */
+export const UPLOAD_HIDDEN = page(
+  'Subir factura',
+  `<h1>Facturas</h1><label for="fich" id="boton" style="padding:8px;border:1px solid #888;cursor:pointer">Subir factura</label>
+<input id="fich" type="file" accept=".pdf" style="display:none">
+<p id="subido" hidden></p>
+<script>
+document.getElementById('fich').addEventListener('change',e=>{const p=document.getElementById('subido');p.hidden=false;p.textContent='Recibida: '+(e.target.files[0]&&e.target.files[0].name||'');});
+</script>`,
+);
+
+/** 14. Formulario dentro de shadow DOM (componente). */
+export const SHADOW_FORM = page(
+  'Sombra',
+  `<h1>Registro</h1><mi-form></mi-form>
+<script>
+customElements.define('mi-form',class extends HTMLElement{connectedCallback(){const s=this.attachShadow({mode:'open'});
+s.innerHTML='<label>Alias <input id="alias"></label> <button id="guardar" type="button">Guardar alias</button><p id="ok" hidden></p>';
+s.getElementById('guardar').addEventListener('click',()=>{const p=s.getElementById('ok');p.hidden=false;p.textContent='Alias guardado: '+s.getElementById('alias').value;});}});
+</script>`,
+);
+
+/** 15. Enlace que abre una pestaña nueva. */
+export const NEW_TAB = page(
+  'Con enlace',
+  `<h1>Panel</h1><a id="doc" href="/documento" target="_blank">Abrir documento</a>`,
+);
+export const DOC_DEST = page(
+  'Documento',
+  '<h1>Documento de prueba</h1><p id="sec">Sección 3: condiciones</p>',
+);
+
 export const ROUTES: Record<string, string> = {
   '/calendario': DATE_PICKER,
+  '/deslizador': SLIDER,
+  '/ordenar': DRAG_SORT,
+  '/menu-hover': HOVER_MENU,
+  '/infinito': INFINITE,
+  '/subida': UPLOAD_HIDDEN,
+  '/sombra': SHADOW_FORM,
+  '/pestana': NEW_TAB,
+  '/documento': DOC_DEST,
   '/fecha-nativa': DATE_NATIVE,
   '/cookies': COOKIES_FORM,
   '/login': LOGIN,

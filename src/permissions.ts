@@ -1410,11 +1410,14 @@ export class Gate {
    * The ask-browser-effect rule's match, as a method so the gestor's
    * classifyEffect reuses exactly the same evidence the rule fires on: a
    * click or Enter on an element that sends, publishes, deletes or books.
+   * drag acts on the page exactly like a click (it can drop a card on
+   * «confirm»), and a hover can be the trigger a site arms actions with:
+   * both get the same look before anyone calls them ordinary browsing.
    */
   #isBrowserEffect(c: ToolCall): boolean {
     if (c.tool !== 'browser') return false;
     const action = argString(c.args, 'action');
-    if (!['click', 'press'].includes(action)) return false;
+    if (!['click', 'press', 'drag', 'hover'].includes(action)) return false;
     const target = argString(c.args, '_target');
     const { element, places } = splitTarget(target);
     // On a page that talks about money, any button or Enter asks.

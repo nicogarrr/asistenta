@@ -111,6 +111,8 @@ const BrowserParams = lazySchema(() =>
       Type.Literal('media'),
       Type.Literal('tabs'),
       Type.Literal('scroll'),
+      Type.Literal('hover'),
+      Type.Literal('drag'),
       Type.Literal('back'),
       Type.Literal('close'),
       Type.Literal('download'),
@@ -143,6 +145,9 @@ const BrowserParams = lazySchema(() =>
       }),
     ),
     to: Type.Optional(Type.Number({ description: 'media seek: seconds.' })),
+    dest: Type.Optional(
+      Type.String({ description: 'drag: elemento sobre el que soltar (selector o texto).' }),
+    ),
     expect: Type.Optional(
       Type.String({
         description:
@@ -236,11 +241,43 @@ export function buildFillScriptFor(locatorJs: string, label: string, value: stri
 function fillScriptFor(locatorJs: string, label: string, value: string): string {
   const val = JSON.stringify(value);
   const named = JSON.stringify(label);
-  return `const loc = ${locatorJs};
+  return `let loc = ${locatorJs};
 const want = ${val};
 const norm = (t) => String(t ?? '').trim().toLowerCase();
 let tag = '';
 try { tag = await loc.evaluate((el) => el.tagName); } catch { tag = ''; }
+// The model names what it sees, and what it sees is often the label: redirect to
+// the labelled control instead of failing on an element that takes no text.
+if (tag === 'LABEL') {
+  try {
+    const ctl = await loc.evaluateHandle((el) => el.control || el.querySelector('input, textarea, select'));
+    if (ctl && ctl.asElement()) {
+      loc = ctl.asElement();
+      tag = await loc.evaluate((el) => el.tagName).catch(() => '');
+    }
+  } catch { /* keep the label and let the normal read-back report it */ }
+}
+// Resolution can also land on a control that only CONTAINS the field's name (a
+// button called "Guardar alias" for a field labelled "Alias"): prefer the field
+// the page itself labels with that name, but only when that field is UNIQUE - an
+// ambiguous partial label retargets nothing and the read-back reports the miss.
+if (tag !== 'INPUT' && tag !== 'TEXTAREA' && tag !== 'SELECT') {
+  try {
+    const exact = page.getByLabel(${named}, { exact: true });
+    let cand = (await exact.count()) === 1 ? exact.first() : null;
+    if (!cand) {
+      const partial = page.getByLabel(${named}, { exact: false });
+      cand = (await partial.count()) === 1 ? partial.first() : null;
+    }
+    if (cand) {
+      const ctag = await cand.evaluate((el) => el.tagName).catch(() => '');
+      if (ctag === 'INPUT' || ctag === 'TEXTAREA' || ctag === 'SELECT') {
+        loc = cand;
+        tag = ctag;
+      }
+    }
+  } catch { /* no unique labelled field: keep the original target */ }
+}
 if (tag === 'SELECT') {
   const opts = await loc.evaluate((el) => Array.from(el.options).map((o) => ({ t: o.text.trim(), v: o.value, d: o.disabled || (!!o.parentElement && o.parentElement.tagName === 'OPTGROUP' && o.parentElement.disabled) })));
   const w = norm(want);
@@ -503,7 +540,10 @@ export function createBrowserTool(
   ): Promise<string | null> => {
     const action = String(record.action ?? '');
     const selector = typeof record.selector === 'string' ? record.selector : '';
-    if (!selector || !['click', 'fill', 'press', 'choose', 'download', 'upload'].includes(action))
+    if (
+      !selector ||
+      !['click', 'fill', 'press', 'choose', 'download', 'upload', 'drag'].includes(action)
+    )
       return null;
     const key = hintKey(scope, action, selector);
     const seen = hinted.get(key);
@@ -522,6 +562,30 @@ export function createBrowserTool(
       'aprobación otra vez si sigue siendo lo que hay que hacer.'
     );
   };
+  // drag tiene DOS extremos vinculados a la aprobación: lo arrastrado y donde se
+  // suelta. Cada uno guarda su foto en gateHint y se recontrasta aquí; si cualquiera
+  // de los dos cambió mientras esperaba el sí, no se arrastra nada.
+  const destDrift = async (
+    scope: string,
+    record: Record<string, unknown>,
+  ): Promise<string | null> => {
+    if (String(record.action ?? '') !== 'drag') return null;
+    const dest = typeof record.dest === 'string' ? record.dest.trim() : '';
+    if (!dest) return null;
+    const key = hintKey(scope, 'drag-dest', dest);
+    const seen = hinted.get(key);
+    hinted.delete(key);
+    if (!seen || Date.now() - seen.at < TARGET_RECHECK_AFTER_MS) return null;
+    if (seen.base === UNREADABLE_TARGET) return null;
+    const now = await service.describeTarget(scope, dest).catch(() => UNREADABLE_TARGET);
+    if (now === seen.base) return null;
+    const short = (s: string) => s.split('\n')[0]?.slice(0, 160) ?? '';
+    return (
+      'No he arrastrado: el destino aprobado ' +
+      `(«${short(seen.base)}») cambió mientras esperaba la aprobación; ahora «${dest}» ` +
+      `apunta a «${short(now)}». Vuelve a mirar la página (snapshot) y pide aprobación otra vez.`
+    );
+  };
   const tool: AgentTool<ReturnType<typeof BrowserParams>> & {
     gateHint: (args: Record<string, unknown>) => Promise<string>;
   } = {
@@ -532,6 +596,7 @@ export function createBrowserTool(
       'Flow: 1) action=open at site root (never guess deep URLs); visible: true if user wants to watch/hear (headless: no audio, nothing shown).',
       '2) action=snapshot to read page text and elements (ref/selector); full: true lists off-screen elements.',
       '3) action=click/fill/press/choose/pick/scroll/back/tabs/close via snapshot refs or visible text. download (selector) saves to Asistenta downloads (no executables); upload (selector, file in Documents/Desktop/Downloads) attaches. Both ask owner every time.',
+      'Menus that only open on mouseover: action=hover on the trigger first, then click the item. Sortable lists/cards: action=drag (selector, dest).',
       '4) action=screenshot only for canvas/video/rendered UI (send=true to show user).',
       'BEFORE SAYING NOT THERE: scroll, click "Ver más"/"Siguiente", snapshot again until nothing new loads.',
       'Autocomplete/dropdowns: use action=choose (selector, text, option if ambiguous) or action=pick (from, with) instead of fill+click.',
@@ -550,10 +615,22 @@ export function createBrowserTool(
       expandRefArgs(args);
       const action = String(args.action ?? '');
       const selector = typeof args.selector === 'string' ? args.selector : '';
-      if (!selector || !['click', 'fill', 'press', 'choose', 'download', 'upload'].includes(action))
+      if (
+        !selector ||
+        !['click', 'fill', 'press', 'choose', 'download', 'upload', 'drag'].includes(action)
+      )
         return '';
       const base = await service.describeTarget(scopeOf(), selector);
       hinted.set(hintKey(scopeOf(), action, selector), { base, at: Date.now() });
+      // drag: la aprobación cubre también el destino; se describe y se fotografía
+      // para recontrastarlo al ejecutar (destDrift).
+      let destHint = '';
+      if (action === 'drag' && typeof args.dest === 'string' && args.dest.trim()) {
+        const dest = args.dest.trim();
+        const destBase = await service.describeTarget(scopeOf(), dest);
+        hinted.set(hintKey(scopeOf(), 'drag-dest', dest), { base: destBase, at: Date.now() });
+        destHint = `\nSoltar sobre: ${destBase}`;
+      }
       // A selection (store, product, option) is judged by the card it belongs to, not by
       // the button's own label: show that card's text next to the element.
       let ctx =
@@ -571,7 +648,7 @@ export function createBrowserTool(
         // anti-cambio: si cambia tras el sí, no sube (files.ts).
         ctx = file ? uploadApprovalLine(file) : 'Sin fichero: no se subirá nada.';
       }
-      const target = ctx ? `${base}${CONTEXT_MARK}${ctx}` : base;
+      const target = ctx ? `${base}${destHint}${CONTEXT_MARK}${ctx}` : `${base}${destHint}`;
       // Only for targets that read like money: the confirmation shows what is being paid.
       if (!isPaymentText(target)) return target;
       const summary = await service.summarisePage(scopeOf()).catch(() => '');
@@ -591,9 +668,18 @@ export function createBrowserTool(
           details: { action: String(record.action ?? ''), targetChanged: true },
         };
       }
+      const driftDest = await destDrift(scope, record);
+      if (driftDest) {
+        return {
+          content: [{ type: 'text', text: driftDest }],
+          details: { action: String(record.action ?? ''), destChanged: true },
+        };
+      }
       if (
         selectionLocked.has(scope) &&
-        ['click', 'choose', 'fill', 'press', 'download', 'upload'].includes(String(args.action))
+        ['click', 'choose', 'fill', 'press', 'download', 'upload', 'drag'].includes(
+          String(args.action),
+        )
       ) {
         throw new Error(
           'SELECCION_NO_CORROBORADA: la última selección no mostró el texto esperado. ' +
@@ -878,6 +964,50 @@ export function createBrowserTool(
               },
             ],
             details: { ...result, target, key, ...(note ? { captcha: note.kind } : {}) },
+          };
+        }
+
+        case 'hover': {
+          const target = requireTarget(record);
+          const result = await service.hoverTarget(scope, target, {
+            timeoutMs: readTimeout(record),
+          });
+          return {
+            content: [
+              {
+                type: 'text',
+                text: result.ok
+                  ? `hover over ${result.how}${visibleNote(result.visible)}`
+                  : `${result.error ?? `No he podido encontrar el elemento "${target}".`}${dialogsNote(service, scope)}${visibleNote(result.visible)}`,
+              },
+            ],
+            details: { ...result, target },
+            isError: !result.ok,
+          };
+        }
+
+        case 'drag': {
+          const target = requireTarget(record);
+          const dest = String(record.dest ?? '').trim();
+          if (!dest) {
+            throw new Error(
+              'la acción drag necesita dest= (el elemento sobre el que soltar: selector o texto)',
+            );
+          }
+          const result = await service.dragTarget(scope, target, dest, {
+            timeoutMs: readTimeout(record),
+          });
+          return {
+            content: [
+              {
+                type: 'text',
+                text: result.ok
+                  ? `dragged ${result.how} onto ${dest}${visibleNote(result.visible)}`
+                  : `${result.error ?? `No he podido arrastrar "${target}".`}${dialogsNote(service, scope)}${visibleNote(result.visible)}`,
+              },
+            ],
+            details: { ...result, target, dest },
+            isError: !result.ok,
           };
         }
 

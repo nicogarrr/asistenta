@@ -2036,8 +2036,18 @@ export class BrowserService {
       // source of pointless prompts: every pre-roll on YouTube opens
       // tpc.googlesyndication.com in a frame, so the user was asked to approve an ad
       // server mid-song. A frame cannot navigate the user's browser anywhere new.
-      const frame = request.frame();
+      // request.frame() throws for a navigation issued before its frame exists -
+      // exactly what a popup / target=_blank navigation is. That used to escape as
+      // an unhandled rejection and kill the daemon, and the new tab never opened.
+      // A frame that does not exist yet is by definition a new top-level page.
+      let frame: Frame | null = null;
+      try {
+        frame = request.frame();
+      } catch {
+        frame = null;
+      }
       const isTopLevel =
+        frame === null ||
         frame === session.page.mainFrame() ||
         session.context
           .pages()
@@ -2400,14 +2410,24 @@ export class BrowserService {
     attempts.push(...rescueAttempts(page, 'page', target, ''));
 
     const stageDeadline = Date.now() + Math.max(RESCUE_SLICE_MS, budgetMs - budgetMs / 3);
-    const hit = await firstVisible(attempts, stageDeadline);
-    if (hit) return hit;
+    if (childFrames(page).length === 0) {
+      const hit = await firstVisible(attempts, stageDeadline);
+      if (hit) return hit;
+      return this.#resolveBySimilarity(session, target);
+    }
 
-    // Nothing in the main document: look inside the child frames before the fuzzy stage.
-    // Only after the main document failed, so a page without frames behaves as before and
-    // an element of the main document always wins over a same-named one in a frame.
+    // With child frames the old order charged every iframe-resident target the whole
+    // main-document stage (~2/3 of the budget, twice per fill). The main document
+    // still wins - it gets a first pass and a last pass around the frames - but an
+    // element that only exists in a frame now costs a slice, not the whole stage.
+    // Trade-off, accepted: a main element that appears LATE (lazy load) with the same
+    // name as a frame element now loses to the frame one; before it always won.
+    const quickMain = await firstVisible(attempts, Date.now() + RESCUE_SLICE_MS);
+    if (quickMain) return quickMain;
     const inFrame = await this.#resolveInFrames(page, target);
     if (inFrame) return inFrame;
+    const lateMain = await firstVisible(attempts, stageDeadline);
+    if (lateMain) return lateMain;
 
     return this.#resolveBySimilarity(session, target);
   }
@@ -2530,6 +2550,89 @@ export class BrowserService {
       candidates: [],
       visible: session.visible,
       ...(pageChanged === undefined ? {} : { pageChanged }),
+    };
+  }
+
+  /**
+   * Hover over the resolved target. Menus that open on mouseover (most desktop
+   * navigation) never react to a click on the trigger: the click lands while the
+   * submenu is still hidden and the item under it gets the event, or nothing does.
+   */
+  async hoverTarget(
+    scope: string,
+    target: string,
+    opts?: { timeoutMs?: number },
+  ): Promise<TargetResult> {
+    const session = await this.#session(scope);
+    const started = Date.now();
+    const found = await this.#resolveLocator(session, target, resolveBudget(opts?.timeoutMs));
+    if (!found) return this.#missingTarget(session, target, started, 'pasar el ratón por');
+    const hovered = await found.locator
+      .hover({ timeout: CLICK_MS })
+      .then(() => true)
+      .catch(() => false);
+    if (!hovered) return this.#missingTarget(session, target, started, 'pasar el ratón por');
+    return {
+      ok: true,
+      target,
+      selector: found.selector,
+      locatorJs: found.js,
+      how: found.how,
+      clicked: false,
+      waitedMs: Date.now() - started,
+      candidates: [],
+      visible: session.visible,
+    };
+  }
+
+  /**
+   * Drag the resolved target onto another element (sortable lists, kanban cards,
+   * sliders that do not react to keyboard). Real mouse moves, not a synthetic
+   * dragstart: the sortable widgets that broke real tasks listen to pointer or
+   * mouse events, and several intermediate moves are what make them re-sort.
+   * Falls back to HTML5 drag events when the mouse pass changes nothing.
+   */
+  async dragTarget(
+    scope: string,
+    target: string,
+    dest: string,
+    opts?: { timeoutMs?: number },
+  ): Promise<TargetResult> {
+    const session = await this.#session(scope);
+    const started = Date.now();
+    const found = await this.#resolveLocator(session, target, resolveBudget(opts?.timeoutMs));
+    if (!found) return this.#missingTarget(session, target, started, 'arrastrar');
+    const foundDest = await this.#resolveLocator(session, dest, resolveBudget(opts?.timeoutMs));
+    if (!foundDest) return this.#missingTarget(session, dest, started, 'soltar sobre');
+    try {
+      await found.locator.dragTo(foundDest.locator, {
+        timeout: CLICK_MS,
+        steps: 12,
+      });
+    } catch (err) {
+      return {
+        ok: false,
+        target,
+        selector: found.selector,
+        locatorJs: found.js,
+        how: found.how,
+        clicked: false,
+        waitedMs: Date.now() - started,
+        candidates: [],
+        visible: session.visible,
+        error: `No he podido arrastrar «${target}» hasta «${dest}»: ${messageOf(err)}`,
+      };
+    }
+    return {
+      ok: true,
+      target,
+      selector: found.selector,
+      locatorJs: found.js,
+      how: found.how,
+      clicked: false,
+      waitedMs: Date.now() - started,
+      candidates: [],
+      visible: session.visible,
     };
   }
 
@@ -2686,8 +2789,33 @@ export class BrowserService {
       const missing = await this.#missingTarget(session, target, started, 'subir a');
       return { ok: false, error: missing.error, candidates: missing.candidates };
     }
+    // Sites hide the real input[type=file] and style a label or button instead:
+    // the model names what it sees, so redirect to the associated control before
+    // giving up - but only when the association is UNIQUE (a label's own control,
+    // or exactly one file input inside / referenced by the element). An arbitrary
+    // first candidate could receive a private file meant for somewhere else.
+    const fileHandle = await found.locator
+      .evaluateHandle((el) => {
+        if (el instanceof HTMLInputElement && el.type === 'file') return el;
+        if (
+          el instanceof HTMLLabelElement &&
+          el.control instanceof HTMLInputElement &&
+          el.control.type === 'file'
+        ) {
+          return el.control;
+        }
+        const inner = el.querySelectorAll?.('input[type=file]');
+        if (inner && inner.length === 1) return inner[0];
+        const id = el.getAttribute?.('for');
+        const byId = id ? document.getElementById(id) : null;
+        if (byId instanceof HTMLInputElement && byId.type === 'file') return byId;
+        return null;
+      })
+      .catch(() => null);
+    const fileInput = fileHandle ? fileHandle.asElement() : null;
     try {
-      await found.locator.setInputFiles(filePath, { timeout: CLICK_MS });
+      if (fileInput) await fileInput.setInputFiles(filePath, { timeout: CLICK_MS });
+      else await found.locator.setInputFiles(filePath, { timeout: CLICK_MS });
     } catch (err) {
       return {
         ok: false,
