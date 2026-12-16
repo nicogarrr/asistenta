@@ -7,6 +7,7 @@
  * saturado, clave mala) y el texto crudo se queda solo en el log.
  */
 
+import { cleanChatText } from './chat-clean.js';
 import { isModelNotFoundError } from './retry.js';
 
 /** Sin internet o el nombre del servicio no se resuelve (DNS). */
@@ -135,7 +136,10 @@ export const MODEL_ERROR_QUESTION = {
 
 /** Texto final de un turno de chat: la respuesta, o el fallo dicho en claro. */
 export function chatReplyText(result: { text: string; error: string | null }): string {
-  return result.text.trim() || (result.error ? friendlyModelError(result.error) : 'Sin respuesta.');
+  return (
+    cleanChatText(result.text) ||
+    (result.error ? friendlyModelError(result.error) : 'Sin respuesta.')
+  );
 }
 
 /**

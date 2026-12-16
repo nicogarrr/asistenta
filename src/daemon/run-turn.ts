@@ -33,6 +33,7 @@ import type { Config } from '../config.js';
 import type { AgentRunResult, RunHooks } from '../core/agent.js';
 import type { BackgroundReceipt } from '../core/background-delegate.js';
 import { budgetWarningText, cheapModelFor } from '../core/budget-brake.js';
+import { chatStreamFilter } from '../core/chat-clean.js';
 import {
   chatReplyText,
   isOutageError,
@@ -1014,13 +1015,16 @@ export function createRunTurn(deps: RunTurnDeps) {
           ? text
           : '';
       const routeMatch = routeAsked ? learnedRoutes.match(routeAsked) : null;
+      const filterDelta = chatStreamFilter();
       const runHooks: RunHooks = {
         ...(routeMatch ? { route: routeMatch } : {}),
         // /voz: el texto según llega, para empezar a hablar con la primera
         // frase. En Telegram, el mismo delta alimenta el borrador en flujo.
         ...(out?.delta || draftStream
           ? {
-              onTextDelta: (delta: string) => {
+              onTextDelta: (raw: string) => {
+                const delta = filterDelta(raw);
+                if (!delta) return;
                 out?.delta?.(delta);
                 draftStream?.delta(delta);
               },
