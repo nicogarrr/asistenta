@@ -121,6 +121,8 @@ import { createGoalTool } from '../tools/goal.js';
 import { createGoogleTool } from '../tools/google.js';
 import { createIphoneOrdenTool } from '../tools/iphone-orden.js';
 import { createIphonePantallaTool } from '../tools/iphone-pantalla.js';
+import { PuenteMovil, puenteActivo } from '../movil/puente.js';
+import { createMovilControlTool } from '../tools/movil-control.js';
 import { createLuzTool } from '../tools/luz.js';
 import { createMailTool } from '../tools/mail.js';
 import { createMailRulesTool } from '../tools/mail-rules.js';
@@ -1098,6 +1100,11 @@ export function createThreadTools(deps: ThreadToolsDeps): (thread: Thread) => Ag
     // iPhone por WebDriverAgent (experimental, PA_IPHONE_WDA=1): solo el dueño; cada toque pregunta.
     if (wdaActivo() && isOwnerDm(inboundFor(thread), vigilanteOwnerId)) {
       all.push(createIphonePantallaTool(() => iphoneWda()));
+    }
+    // Móvil por el puente Stardive-Windows (iPhone iCTRL / Android ADB, doble
+    // llave PA_MOVIL_PUENTE=1 + token): solo el dueño; cada toque pregunta.
+    if (puenteActivo() && isOwnerDm(inboundFor(thread), vigilanteOwnerId)) {
+      all.push(createMovilControlTool(() => PuenteMovil.desdeEnv()));
     }
     // Órdenes al iPhone por correo: solo en el chat privado del dueño, y cada una pregunta.
     if (isOwnerDm(inboundFor(thread), vigilanteOwnerId)) {
