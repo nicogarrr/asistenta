@@ -192,7 +192,16 @@ export interface FastRoute {
  */
 const SENSITIVE: ReadonlyArray<readonly [RegExp, string]> = [
   [
-    /\b(?:paga|compra|reserva|transfiere|ingresa|vende|contrata|suscribe|domicilia|pagar|reservar|transferir|contratar|suscribir|pay|buy|purchase|transfer|subscribe|book (?:me |us )?(?:a |an |the )?(?:flight|train|hotel|ticket|room))\b/i,
+    /\b(?:paga|compra|reserva|transfiere|ingresa|abona|vende|contrata|suscribe|domicilia|pagar|reservar|transferir|abonar|contratar|suscribir|pay|buy|purchase|transfer|subscribe|book (?:me |us )?(?:a |an |the )?(?:flight|train|hotel|ticket|room))\b/i,
+    'dinero o compromiso',
+  ],
+  [
+    // El movimiento de dinero también se pide como sustantivo («haz una
+    // transferencia», «realiza el pago», «quiero un bizum»): sin esta clase
+    // solo casaba el verbo y la orden quedaba degradable. Se exige verbo de
+    // acción o intención pegado al sustantivo; preguntar por un pago no mueve
+    // dinero («¿cuándo llega la transferencia?» no casa).
+    /\b(?:(?:haz|realiza|efectua|ordena|autoriza|programa)(?:me)?|hacer|realizar|efectuar|make|place)\s+(?:una?|la|el|los|las|a|an|the)?\s*(?:transferencia|pago|ingreso|bizum|cargo|domiciliacion|transfer|payment|deposit)\b|\b(?:quiero|necesito|i want|i need)\s+(?:hacer\s+|realizar\s+|make\s+)?(?:una?|la|el|a|an|the)?\s*(?:transferencia|pago|ingreso|bizum|transfer|payment)\b/i,
     'dinero o compromiso',
   ],
   [
@@ -209,6 +218,15 @@ const SENSITIVE: ReadonlyArray<readonly [RegExp, string]> = [
   ],
   [
     /\b(env[ií]a|enviar|manda|mandar|escribe|escribir|llama|llamar|responde|responder|reenv[ií]a)\b[^.?!]{0,60}\b(a|al|para)\b/i,
+    'mensaje a un tercero',
+  ],
+  [
+    // Pasar/compartir algo a un tercero es el mismo mensaje con otro verbo
+    // («pásale el presupuesto a Carla», «comparte el informe con Marta»,
+    // «share the report with Marta»): faltaba la clase entera. «Pasa» a secas
+    // no basta (pasa la página, pasa el documento a PDF): exige pronombre de
+    // tercero, destinatario o canal. Compartir sí implica salida al exterior.
+    /\b(?:pasa(?:le|les|sel[oa]s?)|comparte(?:le|les|sel[oa]s?|l[oa]s?)?|share\s+(?:the|my|this|that|it|a|an|your\s+screen|screen))\b|\b(?:pasa|pasar|comparte|compartir)\b[^.?!]{0,60}\b(?:a|al|para)\s+(?!(?:pdf|word|excel|powerpoint|limpio|formato)\b)|\b(?:comparte|compartir|share)\b[^.?!]{0,60}\b(?:con|with|to)\b|\b(?:pasa|pasar|comparte|compartir|share)\b[^.?!]{0,60}\b(?:por|via|v[ií]a|through|on)\s+(?:whatsapp|telegram|correo|email|slack|signal|imessage)\b/i,
     'mensaje a un tercero',
   ],
   [
@@ -239,7 +257,7 @@ export function sensitiveRouteReason(prompt: string): string | null {
     .normalize('NFD')
     .replace(/\p{M}/gu, '')
     .replace(
-      /\b(paga|compra|reserva|transfiere|ingresa|vende|contrata|suscribe|domicilia|borra|elimina|formatea|desinstala|instala|ejecuta|cancela|anula)(?:me|te|les?|nos|se)?(?:l[oa]s?)?\b/gi,
+      /\b(paga|compra|reserva|transfiere|ingresa|abona|vende|contrata|suscribe|domicilia|borra|elimina|formatea|desinstala|instala|ejecuta|cancela|anula)(?:me|te|les?|nos|se)?(?:l[oa]s?)?\b/gi,
       '$1',
     );
   for (const [re, why] of SENSITIVE) {
