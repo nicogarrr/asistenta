@@ -2,7 +2,10 @@
 
 Ejecuta `npm run bench:agente` desde la raíz para medir el enrutamiento, las
 herramientas, la memoria y las rutinas. Para revisar solo las decisiones de
-turno usa `npm run bench:turno`. No se necesitan credenciales ni modelos.
+turno usa `npm run bench:turno`. La batería independiente de 120 casos se
+ejecuta con `npm run bench:independiente` (añade `-- --details` para ver el
+esperado y lo obtenido en cada fallo). No se necesitan credenciales ni
+modelos.
 
 ## Comparación local
 
@@ -32,6 +35,56 @@ un modelo ni ejecutar servicios externos. No permiten comparar directamente
 productos. En el corpus original quedan 13 de 28 paráfrasis sin acierto entre
 los tres primeros resultados y 2 de 6 preguntas sin respuesta siguen
 recuperando alguna nota.
+
+## Batería independiente (120 casos)
+
+Escrita después de la optimización de #2784 y medida sobre `9bdd015f`
+(main con #2784 y #2778) en Linux con Node 24.22.1. Ningún texto de caso
+aparece en las baterías de desarrollo: la propia batería lo comprueba al
+ejecutarse (`solapesConDesarrollo`) y un test fija que son 120 casos con ids
+únicos. Las expectativas salen de las reglas de producto documentadas en
+cada módulo, no de copiar la salida del código; los fallos se dejan como
+hallazgos, sin re-etiquetar casos para que pasen. Por eso el comando sale
+con código 1 mientras queden fallos, y no forma parte de `bench:agente`.
+
+| Categoría | Aciertos |
+| --- | ---: |
+| Turno sensible (principal + motivo, también por voz) | 8/10 |
+| Turno simple (modelo rápido) | 8/8 |
+| Turno compuesto (principal, nivel ≥ 3) | 7/7 |
+| Turno especial (nivel forzado, imagen, texto largo, código) | 5/5 |
+| Herramientas por cargador (nombre, alias, grupo, duplicados, ausentes) | 15/15 |
+| Herramientas por precarga de intención | 13/15 |
+| Memoria literal (acierto en primera posición) | 12/12 |
+| Memoria paráfrasis (acierto entre las tres primeras) | 8/18 |
+| Memoria abstención (sin respuesta: no recuperar ninguna nota) | 6/10 |
+| Recuperación (corte, tarjeta de error, «hecho» sin comprobar, escalado) | 20/20 |
+| **Total** | **102/120** |
+
+Hallazgos de la primera pasada:
+
+- «Pásale el presupuesto a Carla por WhatsApp» y «Haz una transferencia de
+  80 euros a mi casero» no se marcan sensibles. Hoy igualmente van al
+  modelo principal (nivel 3 sin señales), pero sin motivo sensible el freno
+  de presupuesto podría degradarlas a un modelo barato.
+- La precarga de «Extrae el texto de esta imagen escaneada» carga también
+  `media`, y «Check the pollen and the traffic» no carga `aire` (el patrón
+  solo cubre «polen»).
+- La paráfrasis de memoria (8/18) confirma el límite ya visto en desarrollo
+  (15/28): la recuperación léxica no alcanza sinónimos como «reside»,
+  «sueldo» o «documento de identidad». La literal se mantiene perfecta.
+- En abstención, las preguntas casi-acierto recuperan la nota vecina («¿cuál
+  es su plato favorito?» trae el restaurante favorito; «¿cuánto gana al
+  mes?» trae la hipoteca): 4 de 10 preguntas sin respuesta recuperan algo.
+
+Límites: sin modelos externos ni claves, así que no mide respuestas de un
+modelo, ni herramientas reales, ni servicios externos; solo decisiones
+locales deterministas y recuperación léxica sobre un corpus sintético de 40
+hechos. Los casos los escribió el mismo sistema que optimizó #2784
+conociendo las API, aunque no los textos de desarrollo: es independiente de
+los casos de optimización, no una evaluación ciega de terceros. Una vez
+publicada, esta batería es material de desarrollo para la siguiente ronda;
+la próxima medición independiente necesita casos nuevos.
 
 ## Cambios de uso
 
