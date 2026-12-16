@@ -89,3 +89,15 @@ describe('loader and the permission gate', () => {
     expect(l.loadFor('busca en google el precio del vuelo')).toEqual(['browser']);
   });
 });
+
+it('carga solo el controlador pedido sin perder PC explícito ni alternativas', () => {
+  const make = () =>
+    new ToolLoadout(['computer', 'iphone', 'iphone_pantalla', 'movil_control', 'tv'].map(tool));
+  expect(make().loadFor('captura de mi Android')).toEqual(['movil_control']);
+  expect(make().loadFor('pantalla del iPhone')).toEqual(['movil_control']);
+  expect(make().loadFor('captura de la tele')).toEqual(['tv']);
+  expect(make().loadFor('pantalla del PC y del iPhone')).toContain('computer');
+  expect(make().loadFor('mira el iPhone por WDA')).toContain('iphone_pantalla');
+  expect(make().loadFor('gracias por los cambios')).toEqual([]);
+  expect(new ToolLoadout([tool('iphone')]).loadFor('mira mi iPhone')).toEqual(['iphone']);
+});

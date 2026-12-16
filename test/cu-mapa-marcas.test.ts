@@ -197,3 +197,28 @@ describe('computer: look + map', () => {
     expect(text(out)).toContain('Mapa de «Guardar como»');
   });
 });
+
+it('mapOnly lee controles sin píxeles y el clic usa la posición viva', async () => {
+  const f = fake();
+  const tool = createComputerTool(cfg(), f.backend);
+  const out = await tool.execute('m', { action: 'screenshot', mapOnly: true });
+  expect(f.calls).toEqual(['map']);
+  expect(out.content.map((c) => c.type)).toEqual(['text']);
+  expect(text(out)).toContain('[3]');
+  expect(text(out)).not.toMatch(/ en \d+,\d+/);
+  await tool.execute('c', { action: 'click', element: 3 });
+  expect(f.calls).toContain('click:300,60');
+});
+it('si falla el mapa de texto no captura píxeles ni conserva referencias antiguas', async () => {
+  const f = fake();
+  const tool = createComputerTool(cfg(), f.backend);
+  await tool.execute('m', { action: 'screenshot', mapOnly: true });
+  f.backend.uiMap = async () => {
+    throw new Error('ventana cerrada');
+  };
+  await expect(tool.execute('n', { action: 'screenshot', mapOnly: true })).rejects.toThrow(
+    /ventana cerrada/,
+  );
+  await expect(tool.execute('c', { action: 'click', element: 3 })).rejects.toThrow(/no hay mapa/);
+  expect(f.calls).toEqual(['map']);
+});

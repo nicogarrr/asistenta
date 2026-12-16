@@ -1,11 +1,6 @@
 import type { AgentTool } from '@earendil-works/pi-agent-core';
 import { lazySchema, Type } from '../core/lazy-schema.js';
-import type {
-  AccionMovil,
-  PlataformaMovil,
-  PuenteMovil,
-  RespuestaMovil,
-} from '../movil/puente.js';
+import type { AccionMovil, PlataformaMovil, PuenteMovil, RespuestaMovil } from '../movil/puente.js';
 import {
   clasificarAccionMovil,
   type DescripcionAccionMovil,
@@ -146,15 +141,15 @@ const text = (t: string) => ({ type: 'text' as const, text: t });
 function esperaCancelable(ms: number, signal?: AbortSignal): Promise<boolean> {
   return new Promise((resolve) => {
     if (signal?.aborted) return resolve(false);
-    const t = setTimeout(() => resolve(true), ms);
-    signal?.addEventListener(
-      'abort',
-      () => {
-        clearTimeout(t);
-        resolve(false);
-      },
-      { once: true },
-    );
+    const parar = () => {
+      clearTimeout(t);
+      resolve(false);
+    };
+    const t = setTimeout(() => {
+      signal?.removeEventListener('abort', parar);
+      resolve(true);
+    }, ms);
+    signal?.addEventListener('abort', parar, { once: true });
   });
 }
 
@@ -169,7 +164,7 @@ function lineaEstadoRun(guardia: GuardiaRunMovil, plataforma: PlataformaMovil): 
   }
   for (const run of estado.needs) {
     partes.push(
-      `needs: el run ${run.runId} («${run.objetivo}») espera verificación; siguiente paso: leer la pantalla y, si cambió, repetir leer con verificacion=cambio. No repitas la acción final.`,
+      `needs: el run ${run.runId} («${run.objetivo}») espera verificación; siguiente paso: leer la pantalla y, si cambió, repetir leer con run_id=${run.runId} y verificacion=cambio. No repitas la acción final.`,
     );
   }
   return partes.length ? `\n${partes.join('\n')}` : '';
@@ -241,8 +236,9 @@ async function ejecutarMovimiento(
       : respuestaDuplicada(duplicada);
   }
   if (clase === 'final') {
+    const epoca = guardia.estado(plataforma).epoca;
     const sigue = await esperaCancelable(cuentaAtrasMs, signal);
-    if (!sigue) {
+    if (!sigue || guardia.estado(plataforma).epoca !== epoca) {
       return {
         content: [text('Cancelado en la cuenta atrás de riesgo: no se ha tocado nada.')],
         details: { entrega: 'no-enviado' },
@@ -250,6 +246,16 @@ async function ejecutarMovimiento(
     }
   }
   const intento = guardia.intentar(desc);
+  if (intento.tipo === 'otro-dispositivo') {
+    return {
+      content: [
+        text(
+          'Ese run_id pertenece a otro dispositivo. Usa un identificador nuevo. No se ha tocado nada.',
+        ),
+      ],
+      details: { entrega: 'no-enviado' },
+    };
+  }
   if (intento.tipo === 'busy') return respuestaBusy(plataforma, intento.titular);
   if (intento.tipo === 'duplicada') return respuestaDuplicada(intento.registro);
   if (intento.tipo === 'revocado') {
@@ -307,9 +313,7 @@ async function ejecutarMovimiento(
     estado_run: run?.estado,
     hito: run?.hito,
     run_id: intento.run.runId,
-    ...(intento.run.claveIdempotencia
-      ? { clave_idempotencia: intento.run.claveIdempotencia }
-      : {}),
+    ...(intento.run.claveIdempotencia ? { clave_idempotencia: intento.run.claveIdempotencia } : {}),
   };
   if (!r.ok) {
     const sufijo =
@@ -406,7 +410,12 @@ export function createMovilControlTool(
       // la corrección revoca el run anterior; la verificación cierra o
       // mantiene el needs de la acción final ya hecha.
       if (args.correccion) guardia.revocarPorCorreccion(plataforma);
-      if (args.verificacion) guardia.registrarVerificacion(plataforma, args.verificacion);
+      const pendientes = args.verificacion ? guardia.estado(plataforma).needs : [];
+      const verificar = args.run_id
+        ? pendientes.find((r) => r.runId === args.run_id)
+        : pendientes.length === 1
+          ? pendientes[0]
+          : undefined;
       const clase = clasificarAccionMovil(desc);
 
       if (clase !== 'mirar') {
@@ -447,6 +456,16 @@ export function createMovilControlTool(
           ],
           details: { entrega: r.entrega },
         };
+      }
+      // Una lectura fallida o un estado de conexión no verifican un gesto.
+      // Solo vale la operación que ya estaba pendiente al empezar la lectura.
+      if (
+        verificar &&
+        args.verificacion &&
+        !signal?.aborted &&
+        (accion === 'leer' || (accion === 'pantalla' && r.imagenPngBase64))
+      ) {
+        guardia.registrarVerificacion(plataforma, args.verificacion, verificar.runId);
       }
       const estadoLinea = lineaEstadoRun(guardia, plataforma);
       if (accion === 'pantalla' && r.imagenPngBase64) {

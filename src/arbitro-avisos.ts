@@ -27,7 +27,7 @@
  *   (mínima/solo-urgente/sin-resúmenes/silencio declarado) estrecha lo
  *   anterior para el dueño; nunca lo afloja ni silencia lo crítico.
  * - DEDUP entre carriles: la misma clave no sale dos veces en 7 días, la
- *   mande quien la mande. La clave se guarda hasheada; nunca se guarda el
+ *   salvedad es una escalada a crítica. La clave se guarda hasheada; nunca se guarda el
  *   texto del aviso.
  *
  * Uso: `intentar()` reserva sitio ANTES de enviar; el carril confirma tras la
@@ -160,13 +160,18 @@ export class ArbitroAvisos {
     db.prepare('DELETE FROM arbitro_avisos WHERE at < ?').run(now - DEDUP_MS);
   }
 
-  private esDuplicado(claveHash: string, persona: string, now: number): boolean {
+  private esDuplicado(
+    claveHash: string,
+    persona: string,
+    now: number,
+    prioridad: IntentoAviso['prioridad'],
+  ): boolean {
     const row = this.deps.db
       .prepare(
         `SELECT id FROM arbitro_avisos WHERE clave=? AND COALESCE(persona,'${PERSONA_DEFECTO}')=?
-         AND at>=? AND (estado='confirmado' OR expira>=?) LIMIT 1`,
+         AND at>=? AND (estado='confirmado' OR expira>=?) AND (? <> 'critica' OR prioridad='critica') LIMIT 1`,
       )
-      .get(claveHash, persona, now - DEDUP_MS, now);
+      .get(claveHash, persona, now - DEDUP_MS, now, prioridad);
     return row !== undefined;
   }
 
@@ -196,7 +201,7 @@ export class ArbitroAvisos {
     this.limpiar(now);
     const persona = intento.persona?.trim() || PERSONA_DEFECTO;
     const claveHash = intento.clave ? hashClave(intento.clave) : null;
-    if (claveHash && this.esDuplicado(claveHash, persona, now)) {
+    if (claveHash && this.esDuplicado(claveHash, persona, now, intento.prioridad)) {
       return { permitido: false, motivo: 'duplicado' };
     }
     if (intento.prioridad !== 'critica') {
@@ -299,7 +304,7 @@ export class ArbitroAvisos {
     this.limpiar(now);
     const persona = intento.persona?.trim() || PERSONA_DEFECTO;
     const claveHash = intento.clave ? hashClave(intento.clave) : null;
-    if (claveHash && this.esDuplicado(claveHash, persona, now)) return false;
+    if (claveHash && this.esDuplicado(claveHash, persona, now, intento.prioridad)) return false;
     this.deps.db
       .prepare(
         "INSERT INTO arbitro_avisos(clave,carril,prioridad,estado,at,expira,persona) VALUES (?,?,?,'confirmado',?,?,?)",
@@ -319,13 +324,15 @@ export class ArbitroAvisos {
     this.limpiar(now);
     const rows = this.deps.db
       .prepare(
-        "SELECT carril, count(*) AS n FROM arbitro_avisos WHERE at>=? AND estado='confirmado' GROUP BY carril",
+        "SELECT carril, count(*) AS n FROM arbitro_avisos WHERE at>=? AND estado='confirmado' AND COALESCE(persona,?)=? GROUP BY carril",
       )
-      .all(now - DAY) as Array<{ carril: string; n: number }>;
+      .all(now - DAY, PERSONA_DEFECTO, persona) as Array<{ carril: string; n: number }>;
     const pace = this.deps.pace();
+    const base = this.personal.presupuesto(persona, PRESUPUESTO_AVISOS[pace], now);
+    const max = persona === PERSONA_DEFECTO ? this.deps.politica?.()?.presupuestoMax : null;
     return {
       pace,
-      presupuesto: this.personal.presupuesto(persona, PRESUPUESTO_AVISOS[pace], now),
+      presupuesto: Math.min(base, max ?? base),
       usados: this.cuentaPresupuesto(now, persona),
       porCarril: Object.fromEntries(rows.map((r) => [r.carril, r.n])),
     };
