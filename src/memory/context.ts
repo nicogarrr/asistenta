@@ -23,7 +23,12 @@
  * maximum, never a promise: the cap wins.
  */
 import { localDay } from '../datecontext.js';
-import { isMemoryTerm, type MemoryEntry, memoriaCaducada } from '../memory.js';
+import {
+  compileRecallEvidence,
+  type MemoryEntry,
+  memoriaCaducada,
+  passesRecallGate,
+} from '../memory.js';
 import { sliceSafe } from '../text.js';
 import { plainInline } from '../utils.js';
 import { LEARNED_TAG } from './learned-rules.js';
@@ -199,19 +204,19 @@ export function renderMemoryContext(
   let relevantBody = '';
   let relevantShown = 0;
   if (selective && opts.query) {
-    const tokens = memoryWords(opts.query).filter(isMemoryTerm);
-    const score = relevanceFor(tokens);
+    // Misma evidencia y misma abstención que el recall de la herramienta,
+    // con la etiqueta exacta pesando doble: una sola palabra compartida de
+    // una petición con varios temas no mete la nota entera en el turno.
+    const evidence = compileRecallEvidence(opts.query, 2);
     const ranked: { entry: MemoryEntry; score: number }[] = [];
-    if (tokens.length) {
-      for (let i = rows.length - 1; i >= 0; i--) {
-        const row = rows[i];
-        if (!row || (row.full && !row.hidden)) continue;
-        const { entry } = row;
-        const value = score(entry);
-        if (value) ranked.push({ entry, score: value });
-      }
-      ranked.sort((a, b) => b.score - a.score);
+    for (let i = rows.length - 1; i >= 0; i--) {
+      const row = rows[i];
+      if (!row || (row.full && !row.hidden)) continue;
+      const { entry } = row;
+      const hit = evidence(entry);
+      if (passesRecallGate(hit)) ranked.push({ entry, score: hit.score });
     }
+    ranked.sort((a, b) => b.score - a.score);
     const lines: string[] = [];
     let used = 0;
     for (const { entry } of ranked) {
