@@ -120,6 +120,9 @@ Ver [«Solapes conocidos»](#solapes-conocidos) más abajo.
 - [Webhook local (`PA_WEBHOOK_PORT`)](webhook.md)
 - [Sandbox opcional para la herramienta shell (F12)](shell-sandbox.md)
 - [Ver y tocar el iPhone desde Asistenta (WebDriverAgent, experimental)](iphone-wda.md)
+- [iPhone: control total activado (gratis)](iphone-control-total.md)
+- [Skydive en el iPhone, probado en asistenta](iphone-skydive.md)
+- [Control de Android y iPhone desde Asistenta](iphone-stardive.md)
 - [Mensajería multicanal](mensajeria.md)
 - [Navegador: descargas, subidas y dominios aprobados](navegador-ficheros.md)
 
@@ -155,6 +158,7 @@ Ver [«Solapes conocidos»](#solapes-conocidos) más abajo.
 - [Benchmark enrutador web — 2026-10-17 (real, no simulado)](web-router-bench.md)
 - [Equipo de build (EXPLORER → PLANNER → IMPLEMENTER)](equipo-build.md)
 - [Ciclo semanal de calidad](calidad-semanal.md)
+- [Repos evaluados — diciembre de 2026](REPOS_EVALUADOS_2026-12.md)
 
 ## Notas de verificación (QA)
 
