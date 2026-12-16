@@ -58,6 +58,41 @@ describe('routing por dificultad: lo fácil baja, lo sensible nunca', () => {
   it('preguntar por dinero no es moverlo', () => {
     expect(fastRouteFor('¿cuánto me queda de presupuesto este mes?').fast).toBe(true);
     expect(sensitiveRouteReason('¿cuánto debo del alquiler?')).toBeNull();
+    expect(sensitiveRouteReason('¿cuándo llega la transferencia de mi nómina?')).toBeNull();
+    expect(sensitiveRouteReason('¿puedes revisar si llegó el pago?')).toBeNull();
+  });
+
+  it('mover dinero como sustantivo también es sensible, no solo el verbo', () => {
+    for (const t of [
+      'haz una transferencia de 80 euros a mi casero',
+      VOZ('realiza el pago del alquiler'),
+      'efectúa un ingreso de 200 euros en mi cuenta',
+      'quiero un bizum de 20 euros para Ana',
+      'make a payment to the plumber',
+      'abónale el importe a la gestoría',
+    ]) {
+      expect(sensitiveRouteReason(t), t).not.toBeNull();
+      expect(fastRouteFor(t).fast, t).toBe(false);
+    }
+  });
+
+  it('pasar o compartir algo a un tercero es mensaje sensible', () => {
+    for (const t of [
+      'pásale el presupuesto a Carla por WhatsApp',
+      VOZ('pásaselo a Ana cuando puedas'),
+      'pasa el informe a Marta',
+      'comparte el documento con el equipo',
+      'compártele la factura al cliente',
+      'share the report with Marta',
+      'pasa la foto por Telegram',
+    ]) {
+      expect(sensitiveRouteReason(t), t).not.toBeNull();
+      expect(fastRouteFor(t).fast, t).toBe(false);
+    }
+    // Sin tercero no hay mensaje: pasar a mí, pasar página o a PDF no baja.
+    for (const t of ['pásame el enlace', 'pasa la página', 'pasa este documento a PDF']) {
+      expect(sensitiveRouteReason(t), t).toBeNull();
+    }
   });
 
   it('complejo no baja aunque el verbo sea fácil', () => {
