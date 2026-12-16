@@ -200,8 +200,14 @@ describe('herramienta iphone_orden', () => {
     for (const tool of ['iphone_orden', 'iphone', 'iphone_pantalla']) {
       expect(ACTION_SCOPED_TOOLS.has(tool)).toBe(true);
     }
-    const a = approvalScopeKey({ tool: 'iphone_orden', args: { action: 'abrir_app', app: 'Mail' } });
-    const b = approvalScopeKey({ tool: 'iphone_orden', args: { action: 'abrir_app', app: 'Maps' } });
+    const a = approvalScopeKey({
+      tool: 'iphone_orden',
+      args: { action: 'abrir_app', app: 'Mail' },
+    });
+    const b = approvalScopeKey({
+      tool: 'iphone_orden',
+      args: { action: 'abrir_app', app: 'Maps' },
+    });
     const c = approvalScopeKey({
       tool: 'iphone_orden',
       args: { action: 'whatsapp', para: 'Mamá', texto: 'hola' },

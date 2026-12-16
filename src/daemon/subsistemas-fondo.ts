@@ -348,7 +348,10 @@ export function createSubsistemasFondo(deps: SubsistemasFondoDeps) {
       // Asistenta. Aviso acotado: total, muestra ≤5 nombres y códigos cortos.
       const staleNotice = staleStagingNotice(r);
       if (staleNotice) {
-        log.warn('backup staging leftovers o diagnóstico incompleto (no se borra nada)', staleNotice);
+        log.warn(
+          'backup staging leftovers o diagnóstico incompleto (no se borra nada)',
+          staleNotice,
+        );
       }
     } catch (err) {
       log.warn('backup failed', { err });

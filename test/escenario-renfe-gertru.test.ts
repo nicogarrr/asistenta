@@ -104,9 +104,7 @@ describe('escenario Renfe de Gertru en Asistenta', () => {
       'utf8',
     );
     expect(cli).toContain('looksLikeFollowUp(t) || sigueLaTareaEnCurso(t)');
-    expect(pantallaTemas).toContain(
-      'capturaDeLaPagina(inbound.text, service.isOpen(threadKey))',
-    );
+    expect(pantallaTemas).toContain('capturaDeLaPagina(inbound.text, service.isOpen(threadKey))');
     expect(pantallaTemas).toMatch(/if \(!desktop \|\| pagina\) \{/);
   });
 });

@@ -1,3 +1,4 @@
+import type { Dir, Dirent } from 'node:fs';
 import {
   existsSync,
   mkdirSync,
@@ -6,7 +7,6 @@ import {
   symlinkSync,
   writeFileSync,
 } from 'node:fs';
-import type { Dir, Dirent } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
@@ -192,9 +192,13 @@ describe('montajes a medias de copias interrumpidas: detección acotada, sin bor
     expect(mirrorOnly?.mirror?.truncated).toBe(true);
     // Restos reales en cualquiera de las dos raíces: avisa.
     expect(staleStagingNotice({ staleTmp: leftovers })?.local.count).toBe(2);
-    expect(staleStagingNotice({ staleTmp: clean, mirrorStaleTmp: leftovers })?.mirror?.count).toBe(2);
+    expect(staleStagingNotice({ staleTmp: clean, mirrorStaleTmp: leftovers })?.mirror?.count).toBe(
+      2,
+    );
     // El aviso nunca lleva rutas: solo nombres, totales y códigos cortos.
-    expect(JSON.stringify(staleStagingNotice({ staleTmp: failed, mirrorStaleTmp: leftovers }))).not.toContain('/');
+    expect(
+      JSON.stringify(staleStagingNotice({ staleTmp: failed, mirrorStaleTmp: leftovers })),
+    ).not.toContain('/');
   });
 });
 

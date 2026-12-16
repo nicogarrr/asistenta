@@ -59,8 +59,7 @@ const Params = lazySchema(() =>
     ),
     texto: Type.Optional(
       Type.String({
-        description:
-          'whatsapp/imessage: el mensaje; recordatorio/nota/portapapeles: el texto.',
+        description: 'whatsapp/imessage: el mensaje; recordatorio/nota/portapapeles: el texto.',
       }),
     ),
     titulo: Type.Optional(
