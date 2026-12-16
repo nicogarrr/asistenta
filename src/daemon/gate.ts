@@ -248,6 +248,12 @@ export function createDaemonGate(options: DaemonGateOptions): Gate {
  * nada y Nico creía haberlo dejado permitido. Ahí solo «Permitir» y «Denegar».
  */
 export function ofreceAlcance(call: { tool: string; args: Record<string, unknown> }): boolean {
+  // Tocar/escribir en el móvil por el puente no ofrece «Por ahora/Siempre»:
+  // solo Permitir/Denegar, porque ningún permiso reutilizable los cubre.
+  if (call.tool === 'movil_control') {
+    const action = typeof call.args.action === 'string' ? call.args.action : '';
+    if (['tocar', 'escribir', 'deslizar', 'inicio', 'atras'].includes(action)) return false;
+  }
   return approvalScopeKey(call) !== 'shell';
 }
 
