@@ -181,9 +181,7 @@ export class GuardiaRunMovil {
   readonly #ahora: () => number;
   readonly #nuevoId: () => string;
 
-  constructor(
-    opts: { ttlClaveMs?: number; ahora?: () => number; nuevoId?: () => string } = {},
-  ) {
+  constructor(opts: { ttlClaveMs?: number; ahora?: () => number; nuevoId?: () => string } = {}) {
     this.#ttlClaveMs = opts.ttlClaveMs ?? TTL_CLAVE_FINAL_MS;
     this.#ahora = opts.ahora ?? Date.now;
     this.#nuevoId = opts.nuevoId ?? (() => randomUUID().slice(0, 8));
@@ -221,7 +219,9 @@ export class GuardiaRunMovil {
       desc.y ?? null,
       desc.x2 ?? null,
       desc.y2 ?? null,
-      desc.runId ?? normalizar(desc.objetivo),
+      // El objetivo manda sobre el run_id: repetir el mismo toque final
+      // para el mismo objetivo con otro run sigue siendo doble envío.
+      normalizar(desc.objetivo) || desc.runId || '',
     ]);
     return createHash('sha256').update(huella).digest('hex').slice(0, 24);
   }
@@ -280,10 +280,7 @@ export class GuardiaRunMovil {
    * - `hecho` en acción final: `needs` hasta verificar la pantalla.
    * - `hecho` moviendo sin más: hecho, hito acción enviada.
    */
-  completar(
-    runId: string,
-    entrega: 'hecho' | 'no-enviado' | 'desconocido',
-  ): RunMovil | null {
+  completar(runId: string, entrega: 'hecho' | 'no-enviado' | 'desconocido'): RunMovil | null {
     const run = this.#runs.get(runId);
     if (!run) return null;
     if (this.#locks.get(run.recurso)?.runId === runId) this.#locks.delete(run.recurso);
@@ -309,10 +306,7 @@ export class GuardiaRunMovil {
    * doble toque final hasta el TTL); `sin-cambio` los deja en `needs`:
    * que no se vea cambio no autoriza a repetir la acción final.
    */
-  registrarVerificacion(
-    recurso: string,
-    resultado: 'cambio' | 'sin-cambio',
-  ): RunMovil[] {
+  registrarVerificacion(recurso: string, resultado: 'cambio' | 'sin-cambio'): RunMovil[] {
     const enNeeds = [...this.#runs.values()].filter(
       (r) => r.recurso === recurso && r.estado === 'needs',
     );
