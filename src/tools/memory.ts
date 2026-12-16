@@ -21,6 +21,7 @@ import { explicarOrigen, localizarHecho, superficieDeAmbito } from '../memory/su
 import { normalizarTema } from '../memory/temas.js';
 import { isValidISODate, renderTimeline, UNKNOWN_DAY } from '../memory/timeline.js';
 import {
+  isRecallHit,
   looksLikeCredential,
   type MemoryEntry,
   type MemoryStore,
@@ -468,6 +469,7 @@ export function createMemoryTool(
                   items: activeOnly(store.allIn(scopes)).filter((e) => !memoriaCaducada(e, today)),
                   text: (e) => `${e.text} ${e.tags.join(' ')}`,
                   lexical: scoreEntry,
+                  lexicalGate: isRecallHit,
                   embedder: semantic,
                   limit: 10,
                   cache: opts.embeddingCache,

@@ -19,7 +19,7 @@ import { localDay, localTimeZone } from './datecontext.js';
 import { writeFileReplacing } from './fs-tmp.js';
 import { log } from './log.js';
 import type { EntityGraphStore } from './memory/entity-graph.js';
-import { compileTerms, memoryWords } from './memory/lexical.js';
+import { compileTermMatcher, memoryWords } from './memory/lexical.js';
 import {
   ETIQUETA_ASISTENTA,
   esLineaRelacionadoAuto,
@@ -461,35 +461,139 @@ export interface RecallOptions {
   today?: string;
 }
 
-/** Muletillas de petición que por sí solas no identifican un recuerdo. */
+/**
+ * Muletillas de petición y palabras marco que por sí solas no identifican un
+ * recuerdo: el verbo genérico de la pregunta («¿a qué hora se levanta?»,
+ * «¿cuánto paga de alquiler?», «¿cómo va a la terminal?») no es el tema, y
+ * si puntúa arrastra notas que solo comparten ese verbo («va» en otra nota,
+ * «mal» en «duerme mal» ante «qué medicamentos le sientan mal»).
+ */
 const REQUEST_WORDS = new Set(
-  'cuanta ese esa eso has tener tengo quiero quieres quiere puedes puede puedo hacer dime sabes recuerdas tambien mas menos nada todo toda todos todas hola tal usa utiliza'.split(
-    ' ',
-  ),
+  (
+    'cuanta ese esa eso has tener tengo quiero quieres quiere puedes puede puedo hacer dime sabes ' +
+    'recuerdas tambien mas menos nada todo toda todos todas hola tal usa utiliza ' +
+    'hora horas dia dias mal bien hace hacen va voy vas van vamos ir queda quedan deberia debe deben ' +
+    'sienta sientan paga pagar pagas pagan sale salen salgo salir hoy ayer ahora mucho mucha muchos muchas poco poca favor gracias ' +
+    'please thanks today'
+  ).split(' '),
 );
 
 export function isMemoryTerm(t: string): boolean {
   return (t.length >= 2 || /^\d$/.test(t)) && !RECALL_STOPWORDS.has(t) && !REQUEST_WORDS.has(t);
 }
 
-function compileRecall(query: string) {
+/**
+ * Palabras marco de la pregunta: nombran la categoría o el encuadre, no el
+ * tema («qué idioma quiere estudiar», «qué entidad bancaria usa», «por qué
+ * canal quiere los avisos», «qué alimentos evita»). Siguen puntuando si la
+ * nota las trae, pero no cuentan como tema a la hora de abstenerse: basta
+ * que case el tema de verdad.
+ */
+const FRAME_WORDS = new Set(
+  'idioma lengua entidad canal medio grupo tipo clase categoria lugar sitio fecha nombre vez veces evita evitar documento presentar presenten presenta toma tomar toman lleva llevar'.split(
+    ' ',
+  ),
+);
+
+export interface RecallEvidence {
+  score: number;
+  /** Términos distintos de la consulta que casaron con la nota. */
+  matched: number;
+  /** Términos de tema de la consulta (sin vacías, muletillas ni marco). */
+  topicTerms: number;
+  /** Términos con contenido (sin vacías ni muletillas, marco incluido). */
+  contentTerms: number;
+  /** Palabras de la consulta tal cual, vacías incluidas. */
+  queryTerms: number;
+  /** La consulta entera aparece literal en la nota o en una etiqueta. */
+  literal: boolean;
+}
+
+/**
+ * Abstención: una nota solo responde si la evidencia cubre la pregunta.
+ * Casar una sola palabra de una pregunta con varios temas no basta
+ * («¿qué talla de pantalón usa?» no lo responde la talla de zapatos, ni
+ * «color favorito de su abuelo» el restaurante favorito): antes eso
+ * devolvía algo en 2 de 6 preguntas sin respuesta de la batería. Pasa si
+ * la frase es literal, si casan 2+ términos, o si casa todo el tema de la
+ * pregunta (una paráfrasis de un solo tema: «¿dónde queda su domicilio?»).
+ */
+export function passesRecallGate(evidence: RecallEvidence): boolean {
+  // Una frase de solo vacías («qué tal») no es un tema aunque aparezca
+  // literal; una sola palabra buscada sí («té», que al plegar acentos cae
+  // en la vacía «te» y solo se reconoce por la frase literal).
+  if (evidence.literal && (evidence.contentTerms > 0 || evidence.queryTerms === 1)) return true;
+  if (evidence.matched === 0) return false;
+  return evidence.matched >= 2 || evidence.matched >= evidence.topicTerms;
+}
+
+export function compileRecallEvidence(query: string, tagWeight = 1) {
   const terms = memoryWords(query);
-  if (!terms.length) return () => 0;
-  const score = compileTerms(terms.filter(isMemoryTerm));
+  const content = [...new Set(terms.filter(isMemoryTerm))];
+  const topicTerms = content.filter((t) => !FRAME_WORDS.has(t)).length;
+  const match = compileTermMatcher(content, tagWeight);
   // La consulta literal conserva su bonificación incluso si consta de palabras
   // vacías («por qué»), pero solo entre límites de palabra («IVA» ≠ «activa»).
-  const phrase = ` ${terms.join(' ')} `;
-  return (entry: MemoryEntry) => {
+  // Secuencia de palabras, sin construir la cadena de cada nota por búsqueda.
+  const includesPhrase = (words: readonly string[]): boolean => {
+    if (!terms.length || terms.length > words.length) return false;
+    outer: for (let i = 0; i + terms.length <= words.length; i++) {
+      for (let j = 0; j < terms.length; j++) {
+        if (words[i + j] !== terms[j]) continue outer;
+      }
+      return true;
+    }
+    return false;
+  };
+  return (entry: MemoryEntry): RecallEvidence => {
     const words = memoryWords(entry.text);
     const tags = memoryWords(entry.tags.join(' '));
+    const { score, matched } = match(words, tags);
+    // Sin ningún término casado la frase no puede estar, salvo consulta de
+    // solo vacías («por qué»), donde matched es 0 por construcción.
     const literal =
-      ` ${words.join(' ')} `.includes(phrase) || ` ${tags.join(' ')} `.includes(phrase);
-    return (literal ? 4 : 0) + score(words, tags);
+      (matched > 0 || content.length === 0) && (includesPhrase(words) || includesPhrase(tags));
+    return {
+      score: (literal ? 4 : 0) + score,
+      matched,
+      topicTerms,
+      contentTerms: content.length,
+      queryTerms: terms.length,
+      literal,
+    };
   };
+}
+
+function compileRecall(query: string) {
+  const evidence = compileRecallEvidence(query);
+  return (entry: MemoryEntry) => evidence(entry).score;
 }
 
 export function scoreEntry(entry: MemoryEntry, query: string): number {
   return compileRecall(query)(entry);
+}
+
+/** ¿Responde esta nota a la consulta, o hay que abstenerse? */
+export function isRecallHit(entry: MemoryEntry, query: string): boolean {
+  return passesRecallGate(compileRecallEvidence(query)(entry));
+}
+
+/**
+ * Ranking léxico con abstención, el mismo que usa `recallIn`: solo notas que
+ * pasan la puerta, mejor puntuación primero y empate al más reciente.
+ */
+export function rankRecall(
+  entries: readonly MemoryEntry[],
+  query: string,
+  limit = 10,
+): MemoryEntry[] {
+  const evidence = compileRecallEvidence(query);
+  return entries
+    .map((entry, index) => ({ entry, index, hit: evidence(entry) }))
+    .filter(({ hit }) => passesRecallGate(hit))
+    .sort((a, b) => b.hit.score - a.hit.score || b.index - a.index)
+    .slice(0, Math.max(0, limit))
+    .map(({ entry }) => entry);
 }
 
 const LOCK_STALE_MS = 30_000;
@@ -1502,7 +1606,7 @@ export class MemoryStore {
   ): MemoryEntry[] {
     const cap = Math.max(1, Math.min(MAX_RECALL, Math.floor(limit)));
     const day = opts.today ?? today();
-    const score = compileRecall(query);
+    const evidence = compileRecallEvidence(query);
     const hits: { entry: MemoryEntry; score: number }[] = [];
     // El orden estable resuelve empates: primero el ámbito propio y, dentro
     // de cada uno, las aclaraciones más recientes.
@@ -1511,8 +1615,9 @@ export class MemoryStore {
         const entry = entries[i];
         if (!entry || entry.supersededBy !== null) continue;
         if (!opts.includeExpired && memoriaCaducada(entry, day)) continue;
-        const value = score(entry);
-        if (value > 0) hits.push({ entry, score: value });
+        const hit = evidence(entry);
+        // Abstención: sin evidencia que cubra la pregunta, vacío.
+        if (passesRecallGate(hit)) hits.push({ entry, score: hit.score });
       }
     }
     hits.sort((a, b) => b.score - a.score);
@@ -1610,7 +1715,7 @@ export class MemoryStore {
     if (!query.trim() || !existsSync(dirArchivo)) return [];
     const legacy = new Map(scopes.map((s) => [scopeToFilename(s), s]));
     const allowed = new Set(scopes);
-    const rank = compileRecall(query);
+    const rank = compileRecallEvidence(query);
     const day = today();
     const hits: Array<{ e: MemoryEntry; score: number }> = [];
     const vistos = new Set<string>();
@@ -1629,10 +1734,10 @@ export class MemoryStore {
         )
           continue;
         if (vistos.has(hit.entry.id)) continue;
-        const score = rank(hit.entry);
-        if (score <= 0) continue;
+        const evidence = rank(hit.entry);
+        if (!passesRecallGate(evidence)) continue;
         vistos.add(hit.entry.id);
-        hits.push({ e: hit.entry, score });
+        hits.push({ e: hit.entry, score: evidence.score });
       }
     }
     return hits
