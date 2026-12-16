@@ -209,7 +209,7 @@ describe('agent cancellation and guard timer lifetime', () => {
     // Se resolvió de inmediato (no a los 5 s del plazo ni a los 10 s del backoff)
     // y sin gastar una segunda llamada al proveedor.
     expect(settledAt).not.toBeNull();
-    expect(settledAt as number).toBeLessThanOrEqual(10);
+    expect(settledAt).toBeLessThanOrEqual(10);
     expect(contexts).toHaveLength(1);
   });
 

@@ -140,8 +140,10 @@ class AndroidAdb:
     def abrir(self, app):
         if not re.fullmatch(r"[A-Za-z0-9_.]+", app or ""):
             raise Fallo("para abrir en Android hace falta el paquete, p. ej. com.whatsapp")
-        self._adb("shell", "monkey", "-p", app, "-c",
-                  "android.intent.category.LAUNCHER", "1", timeout=20)
+        result = self._adb("shell", "monkey", "-p", app, "-c",
+                           "android.intent.category.LAUNCHER", "1", timeout=20)
+        if b"Events injected: 1" not in result:
+            raise Fallo("ADB no confirmó la apertura. Comprueba el paquete y la pantalla.", "desconocido")
         return {"texto": f"Abierta {app}."}
 
     def inicio(self):
@@ -212,6 +214,20 @@ class IphoneIctrl:
             x, y, w, h = map(float, match.groups())
             if w > 0 and h > 0 and x+w/2 >= 0 and y+h/2 >= 0:
                 lines.append(f"{line[:match.start()].strip()[:160]} centro ({x+w/2:g}, {y+h/2:g})")
+        if "SecureTextField" not in source and not any("label:" in line or "value:" in line for line in lines):
+            # Algunas vistas web solo exponen contenedores. El OCR de iCTRL
+            # usa Vision en el propio teléfono y devuelve centros en puntos.
+            try:
+                items = self._call("screen_text").get("items", [])
+            except Fallo:
+                items = []
+            ocr = []
+            for item in items[:200]:
+                x, y = item.get("center_x"), item.get("center_y")
+                if isinstance(x, (int, float)) and isinstance(y, (int, float)) and item.get("label"):
+                    ocr.append(f"«{str(item['label'])[:100]}» centro ({x:g}, {y:g})")
+            if ocr:
+                lines = ["OCR local del iPhone. Comprueba la posición antes de tocar.", *ocr]
         return {"texto": "\n".join(lines)[:MAX_LEER] or "Sin elementos. Prueba pantalla."}
 
     def tocar(self, x, y, etiqueta=""):

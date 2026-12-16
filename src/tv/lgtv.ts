@@ -1,3 +1,4 @@
+import { checkTvStop, tvStop } from './stop.js';
 // Cliente SSAP de la tele LG (re-emparejado: ver register/onNewClientKey).
 /**
  * Cliente SSAP minimo para LG webOS TV: pairing PROMPT una vez (la tele
@@ -989,6 +990,7 @@ export class TvSessionPool {
         if (attempt === 0) continue;
         throw new Error('la tele cerro el socket de input antes de tiempo');
       }
+      checkTvStop();
       try {
         input.ws.send(`type:button\nname:${keyName}\n\n`);
       } catch {
@@ -1146,7 +1148,10 @@ export async function tvKey(
       ws.close();
       reject(err);
     };
+    const signal = tvStop.getStore();
     ws.on('open', () => {
+      if (settled) return;
+      if (signal?.aborted) return fail(new Error('Tecla cancelada.'));
       try {
         ws.send(`type:button\nname:${keyName}\n\n`);
       } catch {
@@ -1260,8 +1265,13 @@ export async function tvKeys(
       reject(err);
     };
     let i = 0;
+    const signal = tvStop.getStore();
     const sendNext = (): void => {
       if (settled) return;
+      if (signal?.aborted) {
+        fail(new Error('Ráfaga cancelada. Comprueba qué teclas llegaron.'));
+        return;
+      }
       try {
         ws.send(`type:button\nname:${keyNames[i]}\n\n`);
       } catch {

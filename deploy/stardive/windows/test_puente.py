@@ -48,6 +48,25 @@ class BridgeTest(unittest.TestCase):
         self.assertIn("(10, 21)", android.leer()["texto"])
         self.assertIn("rm", run.call_args.args[0])
 
+    @patch("puente._run")
+    def test_ocr(self, run):
+        run.side_effect = [ok(b'{"result":{"source":""}}'),
+                           ok(b'{"result":{"items":[{"label":"Mapa","center_x":7,"center_y":9}]}}')]
+        self.assertIn("Mapa» centro (7, 9)", self.phone.leer()["texto"])
+        self.assertEqual(run.call_args.args[0][-1], "screen_text")
+
+    @patch("puente._run")
+    def test_no_ocr_with_secure_field(self, run):
+        run.return_value = ok(b'{"result":{"source":"SecureTextField, value: secret, {{0, 0}, {20, 20}}"}}')
+        self.assertNotIn("secret", self.phone.leer()["texto"])
+        self.assertEqual(run.call_count, 1)
+
+    @patch("puente._run")
+    def test_launch_unconfirmed(self, run):
+        run.return_value = ok(b"No activities found")
+        with self.assertRaises(Fallo):
+            AndroidAdb(serial="a").abrir("com.example.absent")
+
     def test_invalid(self):
         for x in [-1, float("nan"), True, "4"]:
             with self.assertRaises(Fallo):

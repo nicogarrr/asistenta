@@ -81,12 +81,22 @@ function esRechazo(err: unknown): boolean {
 }
 
 export class PuenteMovil {
+  private readonly url: string;
+  private readonly token: string;
+  private readonly fetchFn: PuenteFetch;
+  private readonly timeoutMs: number;
+
   constructor(
-    private readonly url: string,
-    private readonly token: string,
-    private readonly fetchFn: PuenteFetch = fetch as PuenteFetch,
-    private readonly timeoutMs = 45_000,
-  ) {}
+    url: string,
+    token: string,
+    fetchFn: PuenteFetch = fetch as PuenteFetch,
+    timeoutMs = 45_000,
+  ) {
+    this.url = url;
+    this.token = token;
+    this.fetchFn = fetchFn;
+    this.timeoutMs = timeoutMs;
+  }
 
   static desdeEnv(env: NodeJS.ProcessEnv = process.env): PuenteMovil {
     return new PuenteMovil(puenteUrl(env), (env.PA_MOVIL_PUENTE_TOKEN ?? '').trim());

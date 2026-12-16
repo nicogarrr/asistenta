@@ -22,8 +22,8 @@ const storeFalso = (
   metas: Record<string, string>,
   items: Record<number, BandejaItem> = {},
 ): Pick<import('../src/bandeja/store.js').BandejaStore, 'get' | 'getMeta'> => ({
-  get: (id: number) => items[id],
-  getMeta: (k: string) => metas[k],
+  get: (id: number) => items[id] ?? null,
+  getMeta: (k: string) => metas[k] ?? null,
 });
 
 describe('mismaCita', () => {

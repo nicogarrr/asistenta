@@ -1033,6 +1033,7 @@ export function createComputerTool(
     action: () => Promise<void>,
     at?: { x: number; y: number },
     nativeSize?: Screen,
+    signal?: AbortSignal,
   ): Promise<FrameDiff | null> => {
     if (!config.verifyActions) {
       // The diff is what is optional, not the action: `PA_VERIFY_ACTIONS=0` buys
@@ -1086,6 +1087,10 @@ export function createComputerTool(
     for (;;) {
       const remaining = budgetMs - (Date.now() - startedAt);
       if (remaining > 0) await sleep(Math.min(pollMs, remaining));
+      if (signal?.aborted) {
+        baseline.clear();
+        return notCompared('parada solicitada después de la acción');
+      }
       try {
         shot = await backend.screenshot();
       } catch (err) {
@@ -1177,7 +1182,7 @@ export function createComputerTool(
         await action();
         return null;
       }
-      return verify(action, at, nativeSize);
+      return verify(action, at, nativeSize, opts.signal);
     };
 
     switch (record.action) {
@@ -2046,6 +2051,12 @@ export function createComputerTool(
       for (;;) {
         const remaining = budgetMs - (Date.now() - startedAt);
         if (remaining > 0) await sleep(Math.min(pollMs, remaining));
+        if (signal?.aborted) {
+          baseline.clear();
+          verdict = null;
+          uncompared = 'parada solicitada después de las acciones';
+          break;
+        }
         let after: Screenshot | null = null;
         try {
           after = await backend.screenshot();
@@ -2153,7 +2164,7 @@ export function createComputerTool(
           const wantsLook = record.look === true && args.action !== 'screenshot';
           if (args.action === 'batch') {
             const out = await runBatch(record, signal);
-            if (!wantsLook) return out;
+            if (!wantsLook || signal?.aborted) return out;
             return { ...out, content: [...out.content, ...(await lookAfter(record.map === true))] };
           }
           if (signal?.aborted && args.action !== 'screenshot') {
@@ -2177,7 +2188,7 @@ export function createComputerTool(
               after: () => {},
             },
           });
-          if (!wantsLook) return { content: out.content, details: out.details };
+          if (!wantsLook || signal?.aborted) return { content: out.content, details: out.details };
           return {
             content: [...out.content, ...(await lookAfter(record.map === true))],
             details: out.details,
