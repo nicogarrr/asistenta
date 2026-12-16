@@ -32,9 +32,18 @@ El benchmark de memoria mide 21 repeticiones tras tres de calentamiento.
 El de rutinas toma 11 muestras. Los casos se usaron durante el desarrollo.
 Miden decisiones de código y recuperación local, sin generar respuestas de
 un modelo ni ejecutar servicios externos. No permiten comparar directamente
-productos. En el corpus original quedan 13 de 28 paráfrasis sin acierto entre
-los tres primeros resultados y 2 de 6 preguntas sin respuesta siguen
+productos. En el corpus original quedaban 13 de 28 paráfrasis sin acierto
+entre los tres primeros resultados y 2 de 6 preguntas sin respuesta seguían
 recuperando alguna nota.
+
+Re-medición de memoria tras la mejora de paráfrasis y abstención (raíz
+ligera, sinónimos y expansiones dirigidas, puerta de evidencia), en Linux
+con Node 24.22.1 sobre el corpus de desarrollo: literal 12/12 en primera
+posición, paráfrasis 28/28 en primera posición (antes 12/28; entre las tres
+primeras, 15/28) y sin respuesta 0 de 6 recuperando algo (antes 2 de 6),
+igual en el ranking léxico y en el contexto selectivo. La mediana del
+contexto selectivo de 512 notas se mantiene en el mismo orden (2,3–4,6 ms
+según la carga de la máquina compartida, frente a 3,13 ms antes).
 
 ## Batería independiente (120 casos)
 
@@ -76,6 +85,13 @@ Hallazgos de la primera pasada:
 - En abstención, las preguntas casi-acierto recuperan la nota vecina («¿cuál
   es su plato favorito?» trae el restaurante favorito; «¿cuánto gana al
   mes?» trae la hipoteca): 4 de 10 preguntas sin respuesta recuperan algo.
+
+Re-medición tras la mejora de memoria: **116/120**, con memoria 40/40
+(literal 12/12, paráfrasis 18/18 y abstención 10/10). Los 4 fallos
+restantes son los de turno sensible y precarga de herramientas de arriba,
+sin tocar en esta ronda. Como avisa el párrafo siguiente, una vez
+publicada la batería ya es material de desarrollo: estas cifras miden que
+los hallazgos se cerraron, no una evaluación ciega nueva.
 
 Límites: sin modelos externos ni claves, así que no mide respuestas de un
 modelo, ni herramientas reales, ni servicios externos; solo decisiones
