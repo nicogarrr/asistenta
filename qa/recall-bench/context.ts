@@ -30,7 +30,7 @@ function profile(run: () => unknown) {
 }
 
 async function benchmark() {
-  const { MemoryStore, serializeEntry, scoreEntry } = await import('../../src/memory.js');
+  const { MemoryStore, rankRecall, serializeEntry } = await import('../../src/memory.js');
   const { renderMemoryContext } = await import('../../src/memory/context.js');
   const { metricsByClass } = await import('../../src/memory/recall-metrics.js');
   const data = JSON.parse(readFileSync(new URL('./dataset.json', import.meta.url), 'utf8')) as {
@@ -45,12 +45,8 @@ async function benchmark() {
     const lexical: Ranking = {};
     const selective: Ranking = {};
     for (const { id, q } of queries) {
-      lexical[id] = facts
-        .map((e, i) => ({ id: e.id, score: scoreEntry(e, q), i }))
-        .filter((hit) => hit.score > 0)
-        .sort((a, b) => b.score - a.score || b.i - a.i)
-        .slice(0, 10)
-        .map((hit) => hit.id);
+      // El ranking léxico real, con abstención: lo que recallIn devolvería.
+      lexical[id] = rankRecall(facts, q, 10).map((hit) => hit.id);
       const body = renderMemoryContext([...facts, ...fillers], day, {
         selective: true,
         query: q,
