@@ -265,6 +265,10 @@ export const TOOL_ABILITIES: Readonly<
     area: 'pc',
     text: 'veo y toco la pantalla de tu iPhone si lo conectas (te pregunto cada toque)',
   },
+  movil_control: {
+    area: 'pc',
+    text: 'veo y toco la pantalla de tu iPhone o tu Android desde tu PC Windows (te pregunto cada toque)',
+  },
   iphone_orden: {
     area: 'pc',
     text: 'abro apps y direcciones, mando WhatsApps, llamo, creo alarmas, temporizadores, notas y recordatorios en tu iPhone (te pregunto antes)',

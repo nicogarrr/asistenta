@@ -42,6 +42,7 @@ export const SUBAGENT_DENIED_TOOLS: readonly string[] = Object.freeze([
   'iphone',
   'iphone_orden',
   'iphone_pantalla',
+  'movil_control',
   'media',
   'memory',
   'reminder',

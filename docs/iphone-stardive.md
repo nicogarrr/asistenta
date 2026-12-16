@@ -82,3 +82,31 @@ internet. Apagar el flag correspondiente devuelve asistenta a su estado normal.
   texto plano, ScreenTrust (confianza de pantalla tras cada acción),
   comandos locales en español (`para/cancela/inicio/baja/sube`) e inicio
   anticipado solo con Soniox tras su doble llave.
+
+
+## Vía Windows sin Mac: puente Stardive-Windows (iPhone + Android)
+
+Fork de Nicolás: [nicogarrr/stardive-windows](https://github.com/nicogarrr/stardive-windows),
+guía completa en su `docs/WINDOWS.md`. Reparto: oír gratis en el teléfono
+(Hex en iPhone, Gboard en Android, cuadro de texto de `/voz`), pensar
+DeepSeek aquí, tocar desde el PC Windows con `windows/puente.py`:
+
+- **iPhone:** solo el runner iCTRL (iOS 16+, sin la app Stardive ni iOS 27),
+  IPA sin firmar compilada en GitHub Actions (macOS) y firmada en el
+  teléfono con SideStore + Apple ID gratuito (7 días, 3 apps), DDI montado
+  en el propio iPhone con la app iCTRL. Emparejamiento aprobado en el
+  teléfono; clave de 30 días sin uso.
+- **Android:** ADB por USB o Wi-Fi (depuración inalámbrica), sin APK ni
+  root. Apps con `FLAG_SECURE` salen negras en captura.
+- **asistenta:** herramienta `movil_control` tras doble llave
+  (`PA_MOVIL_PUENTE=1` + `PA_MOVIL_PUENTE_TOKEN`, el mismo token que
+  `STARDIVE_BRIDGE_TOKEN` en el puente; URL por defecto
+  `http://127.0.0.1:8790`, solo este PC o Tailscale). `estado/pantalla/leer`
+  leen; tocar/escribir/deslizar/abrir/inicio/atras piden aprobación **cada
+  vez**: ningún «Siempre», sesión, memo ni control total cubre
+  tocar/escribir/deslizar/inicio/atras (abrir una app concreta sí admite un
+  «Siempre» exacto, como el resto de herramientas de iPhone). Enviar/pagar/borrar/comprar/confirmar además espera 3 segundos
+  cancelables tras la aprobación.
+- **Estado:** puente probado con mock y herramienta con puente simulado;
+  **sin probar en Windows/iPhone/Android reales**. La VM de trabajo es
+  Ubuntu, no Windows. No darlo por activado hasta la prueba en su PC.
