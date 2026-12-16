@@ -1189,7 +1189,10 @@ async function respondApi(
       case 'pushSuscribir': {
         const push = servicioPush(deps);
         if (!push.activo())
-          throw new HttpError(403, 'Los avisos push están apagados (PA_PUSH=0 en el .env del PC; quítalo para encenderlos).');
+          throw new HttpError(
+            403,
+            'Los avisos push están apagados (PA_PUSH=0 en el .env del PC; quítalo para encenderlos).',
+          );
         const etiqueta = typeof body.etiqueta === 'string' ? body.etiqueta : '';
         const r = push.suscribir(body.suscripcion, etiqueta);
         if (!r.ok) throw new HttpError(400, r.error ?? 'Suscripción no válida.');
@@ -1204,7 +1207,10 @@ async function respondApi(
       case 'pushPrueba': {
         const push = servicioPush(deps);
         if (!push.activo())
-          throw new HttpError(403, 'Los avisos push están apagados (PA_PUSH=0 en el .env del PC; quítalo para encenderlos).');
+          throw new HttpError(
+            403,
+            'Los avisos push están apagados (PA_PUSH=0 en el .env del PC; quítalo para encenderlos).',
+          );
         const r = await push.enviar({
           titulo: 'Asistenta',
           cuerpo: 'Aviso de prueba: los avisos push llegan a este dispositivo.',
