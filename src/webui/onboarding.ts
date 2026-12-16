@@ -323,7 +323,7 @@ export function renderOnboardingScript(): string {
     eventoInstalar = evento;
     pintarInstalar();
 
-  // Avisos push (PA_PUSH=1 en el PC): el botón solo aparece si el panel los
+  // Avisos push (encendidos salvo PA_PUSH=0 en el PC): el botón solo aparece si el panel los
   // tiene encendidos y el navegador los soporta. En iPhone hace falta la app
   // instalada en pantalla de inicio (iOS 16.4+); sin instalar no hay push.
   var botonPush = document.getElementById('guia-push');
@@ -426,7 +426,7 @@ export function renderOnboardingScript(): string {
     if (botonPushPrueba) {
       botonPushPrueba.addEventListener('click', function () {
         apiPush('/api/push/prueba', {}).then(function (r) {
-          decirPush(r.ok ? 'Aviso de prueba enviado.' : 'No salió el aviso: revisa que PA_PUSH=1 sigue en el PC.');
+          decirPush(r.ok ? 'Aviso de prueba enviado.' : 'No salió el aviso: revisa que PA_PUSH no está a 0 en el PC.');
         }).catch(function () { decirPush('No salió el aviso de prueba.'); });
       });
     }
