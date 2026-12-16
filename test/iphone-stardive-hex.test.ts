@@ -12,12 +12,13 @@ describe('/voz: dictado Hex gratuito sin claves', () => {
     expect(html).toContain('id="dictado-texto"');
     expect(html).toContain('Dicta con Hex o escribe aquí');
     expect(html).toContain('id="dictado-enviar"');
+    expect(html).toContain('iPhone, Hex o Gboard');
   });
 
   it('el dictado entra por /api/chat con el token, como un turno normal', () => {
     const html = renderVozPage();
     expect(html).toContain("fetch('/api/chat'");
-    expect(html).toContain("body: JSON.stringify({ text: texto })");
+    expect(html).toContain('body: JSON.stringify({ text: texto })');
     expect(html).toContain("Authorization: 'Bearer ' + token");
   });
 

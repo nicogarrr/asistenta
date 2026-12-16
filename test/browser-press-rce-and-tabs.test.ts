@@ -210,7 +210,8 @@ function runWithDom<T>(
   const queriedStyles = new WeakMap<object, { overflowX: string; overflowY: string }>();
   g.document = {
     querySelectorAll: (selector: string) => {
-      const matches = [];
+      const matches: Array<ReturnType<typeof fakeElement> & { getClientRects: () => number[] }> =
+        [];
       if (page.visibleSelectors.has(selector)) {
         const panel = page.scrollableContainers.get(selector) ?? null;
         const node = Object.assign(fakeElement(panel), { getClientRects: () => [1] });

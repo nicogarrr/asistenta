@@ -37,7 +37,9 @@ describe('captura: tele vs PC', () => {
 
   it('runTurnInner elige cmdScreenTv antes que sendScreenShot', () => {
     const cli = readFileSync(new URL('../src/daemon/run-turn.ts', import.meta.url), 'utf8');
-    expect(cli).toMatch(/if \(!out && wantsScreenshot\(inbound\.text\)\) \{/);
+    expect(cli).toMatch(
+      /if \(!out && !opts\.backgroundReceipt && wantsScreenshot\(inbound\.text\)\) \{/,
+    );
     expect(cli).toMatch(
       /if \(wantsTvScreenshot\(inbound\.text\)\) \{[\s\S]{0,500}?cmdScreenTv\(inbound\)/,
     );
@@ -45,4 +47,15 @@ describe('captura: tele vs PC', () => {
       /else \{[\s\S]{0,500}?sendScreenShot\(inbound, 'Así está el PC ahora mismo\.'/,
     );
   });
+});
+
+it.each([
+  'captura de mi iPhone',
+  'muéstrame la pantalla del móvil',
+  'ponme un vídeo en Android',
+  'captura del teléfono',
+  'captura del iPad',
+])('no envía el escritorio ni la TV al pedir %s', (phrase) => {
+  expect(wantsScreenshot(phrase)).toBe(false);
+  expect(wantsTvScreenshot(phrase)).toBe(false);
 });

@@ -11,6 +11,7 @@ import { measureChange, pagePrint } from '../src/browser/service.js';
 type FakePage = {
   evaluate: (js: string) => Promise<string>;
   frames: () => unknown[];
+  mainFrame: () => unknown;
   context: () => { pages: () => unknown[] };
 };
 

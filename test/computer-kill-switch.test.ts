@@ -140,3 +140,17 @@ describe('computer · interruptor PA_COMPUTER_USE', () => {
     }
   });
 });
+
+it('parar tras enviar una tecla conserva el resultado y evita capturas posteriores', async () => {
+  const ctl = new AbortController();
+  const { backend, calls } = fake();
+  backend.key = async () => {
+    calls.push('sent');
+    ctl.abort();
+  };
+  const tool = createComputerTool(makeConfig({ verifyActions: true }), backend, allowAll);
+  const out = await tool.execute('k', { action: 'key', key: 'enter', look: true }, ctl.signal);
+  expect(calls).toEqual(['screenshot', 'sent']);
+  expect(out.details).toMatchObject({ verified: null });
+  expect(out.content.some((c) => c.type === 'image')).toBe(false);
+});

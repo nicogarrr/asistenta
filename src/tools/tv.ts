@@ -11,6 +11,7 @@ import { appSearchRecipe, type TvSearchRecipe } from '../tv/search-recipes.js';
 import { formatTvSearchResults } from '../tv/search-results.js';
 import type { TvSetupResult } from '../tv/setup.js';
 import { describeTvStatus, type TvStatus } from '../tv/status.js';
+import { checkTvStop, tvStop } from '../tv/stop.js';
 
 /** Pantallas de inicio de webOS: «apagar todo» no las cierra (no son una app abierta). */
 const HOME_APPS = new Set(['com.webos.app.home', 'com.webos.app.launcher']);
@@ -252,6 +253,7 @@ export function tvLastOrderAt(): number | null {
 
 function enqueueTvMutation<T>(fn: () => Promise<T>): Promise<T> {
   const timed = async (): Promise<T> => {
+    checkTvStop();
     const out = await fn();
     lastTvOrderAt = Date.now();
     return out;
@@ -299,31 +301,34 @@ export function createTvTool(deps: TvToolDeps): AgentTool<ReturnType<typeof Para
     // Sequential: two captures in one batch can straddle a repaint and report a
     // screen state that no longer exists, same reason as the ocr tool.
     executionMode: 'sequential',
-    execute: async (_id, args) => {
-      const stale = TV_READ_ONLY.has(args.action) ? null : (deps.staleOrder?.() ?? null);
-      if (stale) {
-        log.info('tv: orden de un mensaje viejo, no se ejecuta', { action: args.action });
-        return { content: [{ type: 'text', text: stale }], details: { skipped: 'stale' } };
-      }
-      try {
-        return await runTvAction(deps, args);
-      } catch (err) {
-        // Sin ninguna tele configurada: antes fallaba con un mensaje técnico.
-        // Ahora se busca y empareja sola y se repite la orden UNA vez.
-        if (isNotPairedError(err)) {
-          const setup = await performTvSetup(deps);
-          if (setup?.status === 'connected') {
-            try {
-              return await runTvAction(deps, args);
-            } catch (again) {
-              throw explainTvError(again);
-            }
-          }
-          if (setup) throw explainTvError(new Error(setup.message));
+    execute: async (_id, args, signal) =>
+      tvStop.run(signal, async () => {
+        checkTvStop();
+        const stale = TV_READ_ONLY.has(args.action) ? null : (deps.staleOrder?.() ?? null);
+        if (stale) {
+          log.info('tv: orden de un mensaje viejo, no se ejecuta', { action: args.action });
+          return { content: [{ type: 'text', text: stale }], details: { skipped: 'stale' } };
         }
-        throw explainTvError(err);
-      }
-    },
+        try {
+          return await runTvAction(deps, args);
+        } catch (err) {
+          // Sin ninguna tele configurada: antes fallaba con un mensaje técnico.
+          // Ahora se busca y empareja sola y se repite la orden UNA vez.
+          checkTvStop();
+          if (isNotPairedError(err)) {
+            const setup = await performTvSetup(deps);
+            if (setup?.status === 'connected') {
+              try {
+                return await runTvAction(deps, args);
+              } catch (again) {
+                throw explainTvError(again);
+              }
+            }
+            if (setup) throw explainTvError(new Error(setup.message));
+          }
+          throw explainTvError(err);
+        }
+      }),
   };
 }
 
@@ -533,6 +538,7 @@ async function runTvAction(
   deps: TvToolDeps,
   args: TvArgs,
 ): Promise<AgentToolResult<Record<string, unknown>>> {
+  checkTvStop();
   switch (args.action) {
     case 'screenshot': {
       // La captura entera va por la MISMA cola que las mutaciones: dos
@@ -767,7 +773,10 @@ async function runTvAction(
       const key = steps > 0 ? 'VOLUMEUP' : 'VOLUMEDOWN';
       // Una sola entrada en la cola: nadie intercala teclas a mitad.
       await enqueueTvMutation(async () => {
-        for (let i = 0; i < Math.abs(steps); i += 1) await deps.key(key);
+        for (let i = 0; i < Math.abs(steps); i += 1) {
+          checkTvStop();
+          await deps.key(key);
+        }
       });
       const n = Math.abs(steps);
       return {
@@ -816,6 +825,7 @@ async function runTvAction(
         let from = current;
         if (deps.ghControl) {
           try {
+            checkTvStop();
             await deps.ghControl('volume', target);
             via = 'glasshouse';
           } catch {
@@ -830,7 +840,9 @@ async function runTvAction(
                 details: { from: current, to: again, via: 'glasshouse', verified: true },
               };
             }
-            if (again !== null) from = again;
+            if (again === null)
+              throw new Error('No sé si cambió el volumen. Comprueba la tele antes de repetir.');
+            from = again;
           }
         }
         if (via === 'glasshouse') {
@@ -846,7 +858,10 @@ async function runTvAction(
         }
         const want = from - target;
         const presses = Math.min(want, MAX_HALF_KEY_PRESSES);
-        for (let i = 0; i < presses; i += 1) await deps.key('VOLUMEDOWN');
+        for (let i = 0; i < presses; i += 1) {
+          checkTvStop();
+          await deps.key('VOLUMEDOWN');
+        }
         const to = from - presses;
         return {
           content: [
@@ -871,7 +886,10 @@ async function runTvAction(
       else
         throw new Error('action=channel necesita channel: up, down o un numero de canal (1-9999).');
       await enqueueTvMutation(async () => {
-        for (const k of keys) await deps.key(k);
+        for (const k of keys) {
+          checkTvStop();
+          await deps.key(k);
+        }
       });
       const what =
         keys[0] === 'CHANNELUP'
@@ -1052,6 +1070,7 @@ async function runTvAction(
           } else {
             // Sin ráfaga en el driver: la misma secuencia, tecla a tecla.
             for (const n of ssapNames) {
+              checkTvStop();
               await deps.key(n);
             }
           }

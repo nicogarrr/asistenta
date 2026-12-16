@@ -203,8 +203,9 @@ export function renderVozPage(cfg: AvatarConfig = avatarConfig()): string {
     <button id="boton" type="button">🎙️ Hablar</button>
   </div>
   <button id="reintentar" type="button" hidden>Reintentar</button>
+  <small id="ayuda-dictado">Toca el cuadro y usa el micrófono del teclado (iPhone, Hex o Gboard). Asistenta recibe solo el texto al enviar.</small>
   <form class="dictado" id="dictado">
-    <textarea id="dictado-texto" rows="2" placeholder="Dicta con Hex o escribe aquí…" aria-label="Dicta con Hex o escribe aquí"></textarea>
+    <textarea id="dictado-texto" aria-describedby="ayuda-dictado" rows="2" placeholder="Dicta con Hex o escribe aquí…" aria-label="Dicta con Hex o escribe aquí"></textarea>
     <button id="dictado-enviar" type="submit">Enviar</button>
   </form>
   <div class="opciones">
@@ -519,6 +520,7 @@ ${renderBargeInScript()}
   if (dictado && dictadoTexto && dictadoEnviar) {
     dictado.addEventListener('submit', function (ev) {
       ev.preventDefault();
+      if (dictadoEnviar.disabled) return;
       var texto = (dictadoTexto.value || '').trim();
       if (!texto) { dictadoTexto.focus(); return; }
       if (!token) { decir('Abre esto desde Telegram con /voz, o abre antes el panel con tu token en este navegador.'); return; }
@@ -540,7 +542,7 @@ ${renderBargeInScript()}
         if (gen !== generacion) return;
         var respuesta = d && typeof d.text === 'string' && d.text.trim() ? d.text : '(Sin respuesta de texto.)';
         linea('ella', respuesta);
-        fijarFase('reposo'); decir('Pulsa el botón y habla, o dicta con Hex.');
+        fijarFase('reposo'); decir('Habla o dicta desde el teclado.');
         encolar(respuesta, null);
       }).catch(function () {
         dictadoEnviar.disabled = false;

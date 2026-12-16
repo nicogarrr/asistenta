@@ -4,7 +4,7 @@
  * convierten la navegación tecla a tecla y la escritura en buscadores de
  * lentas (un turno por tecla) en una sola acción.
  */
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import {
   TV_MAX_KEY_BATCH,
   TV_TYPE_TEXT_MAX,
@@ -13,6 +13,7 @@ import {
   tvKeys,
   tvTypeText,
 } from '../src/tv/lgtv.js';
+import { tvStop } from '../src/tv/stop.js';
 import { FakeWebOsTv } from './helpers/fake-webos-tv.js';
 
 const HOST = '192.168.1.50';
@@ -132,4 +133,19 @@ describe('equivalencia tvKeys(1) vs tvKey', () => {
     expect(b.buttons).toEqual(a.buttons);
     expect(b.requests).toEqual(a.requests);
   });
+});
+
+it('la parada durante una ráfaga corta el socket sin enviar la siguiente tecla', async () => {
+  const tv = new FakeWebOsTv();
+  const ctl = new AbortController();
+  vi.spyOn(tv.buttons, 'push').mockImplementationOnce((...keys) => {
+    ctl.abort();
+    return Array.prototype.push.apply(tv.buttons, keys);
+  });
+  const run = tvStop.run(ctl.signal, () =>
+    tvKeys(HOST, 'KEY123', ['HOME', 'DOWN', 'ENTER'], deps(tv)),
+  );
+  await expect(run).rejects.toThrow(/cancelada/);
+  expect(tv.buttons).toEqual(['HOME']);
+  expect(tv.allClosed()).toBe(true);
 });

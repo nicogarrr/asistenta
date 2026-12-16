@@ -253,3 +253,20 @@ describe('tool tv: guide (qué echan en Movistar Plus+)', () => {
     );
   });
 });
+
+it('para la ráfaga antes del siguiente envío y deja libre la cola', async () => {
+  const ctl = new AbortController();
+  const keys: string[] = [];
+  const { d } = toolDeps({
+    key: async (k) => {
+      keys.push(k);
+      ctl.abort();
+    },
+  });
+  const tool = createTvTool(d);
+  await expect(
+    tool.execute('1', { action: 'key', names: ['down', 'enter'], look: false }, ctl.signal),
+  ).rejects.toThrow(/cancelada/);
+  await tool.execute('2', { action: 'key', name: 'back', look: false });
+  expect(keys).toEqual(['DOWN', 'BACK']);
+});

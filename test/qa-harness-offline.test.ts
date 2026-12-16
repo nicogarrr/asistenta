@@ -3,12 +3,10 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 // @ts-expect-error módulo .mjs sin declaración de tipos
-import {
-  assertOfflineCheckout,
-  buildQaDaemonEnv,
-  offlineHarnessEnv,
-} from '../scripts/e2e/qa-harness.mjs';
+import * as harness from '../scripts/e2e/qa-harness.mjs';
 import { createTtsConVozLocal } from '../src/voice/voz-local.js';
+
+const { assertOfflineCheckout, buildQaDaemonEnv, offlineHarnessEnv } = harness;
 
 describe('validación N2 guionizada: aislamiento del proveedor', () => {
   it('conserva el entorno mínimo, no rutas, claves ni variantes del proveedor', () => {
