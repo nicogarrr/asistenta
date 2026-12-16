@@ -1,4 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto';
+import { sliceSafe } from '../text.js';
 
 /**
  * Contrato de run para mover un dispositivo (hoy el móvil por el puente).
@@ -143,7 +144,7 @@ function normalizar(s: string | undefined): string {
 
 function objetivoDe(desc: DescripcionAccionMovil): string {
   const bruto = (desc.objetivo ?? desc.etiqueta ?? desc.accion).trim();
-  return bruto.length > 80 ? `${bruto.slice(0, 79)}…` : bruto;
+  return bruto.length > 80 ? `${sliceSafe(bruto, 79)}…` : bruto;
 }
 
 /** Clase estructurada de la acción: mirar, mover o final (irreversible). */
