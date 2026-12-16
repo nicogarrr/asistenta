@@ -417,6 +417,15 @@ export const CAPABILITIES: readonly Capability[] = [
     note: 'iPhone por WebDriverAgent (PA_IPHONE_WDA=1, experimental): mirar es lectura; tocar y escribir piden aprobación.',
   },
   {
+    name: 'movil_control',
+    deferred: {
+      group: 'dispositivos',
+      pattern: /pantalla del (iphone|android|m[óo]vil)|toca.*(iphone|android|m[óo]vil)|stardive|ictrl|adb\b/i,
+      purpose: 'ver/tocar iPhone (iCTRL) o Android (ADB) por el puente de Windows',
+    },
+    note: 'puente Stardive-Windows (PA_MOVIL_PUENTE=1 + token, experimental): mirar es lectura; tocar y escribir piden aprobación cada vez, sin «Siempre».',
+  },
+  {
     name: 'iphone_orden',
     deferred: {
       group: 'dispositivos',
