@@ -58,6 +58,19 @@ describe('precisión léxica de la memoria del turno', () => {
     expect(render(notes, 'What is this?')?.relevantBody).toBe('');
   });
 
+  it('sin respuesta no mete notas en el turno y la paráfrasis sí', () => {
+    const notes = [
+      fact('zapatos', 'La talla de zapatos es la 43'),
+      fact('bici', 'Guarda la bicicleta en el garaje'),
+      fact('favorito', 'Su restaurante favorito es un japonés'),
+    ];
+    expect(render(notes, '¿qué talla de pantalón usa?')?.relevantBody).toBe('');
+    expect(render(notes, '¿cuál es el color favorito de su abuelo?')?.relevantBody).toBe('');
+    expect(render(notes, '¿dónde está su vehículo de dos ruedas?')?.relevantBody).toContain(
+      '[bici]',
+    );
+  });
+
   it('una coincidencia vieja detrás de un índice largo sigue visible y vigente', () => {
     const old = [
       fact('ok', 'El autobús 945 pasa por el museo', { caduca: today }),
@@ -86,8 +99,8 @@ describe('presupuesto estricto de contexto', () => {
 
   it('un resultado que no cabe no impide mostrar otros enteros de menor rango', () => {
     const input = [
-      ...Array.from({ length: 6 }, (_, i) => fact(`c${i}`, `Gijón ${i}`)),
-      fact('grande', `Gijón ${'z'.repeat(1300)}`),
+      ...Array.from({ length: 6 }, (_, i) => fact(`c${i}`, `Garaje en Gijón ${i}`)),
+      fact('grande', `Garaje en Gijón ${'z'.repeat(1300)}`),
       fact('top', 'Gijón con garaje'),
     ];
     const result = render(input, 'Gijón garaje');
