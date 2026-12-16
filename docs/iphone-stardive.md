@@ -14,12 +14,22 @@ El puente se incluye en este repositorio. Usa el modelo que tengas configurado e
 2. Prueba primero `npm run movil -- --mock`. Desde el chat privado del dueño configurado o /voz asociado a él pide «Lee la pantalla de mi Android con movil_control». Debe aparecer Aceptar en (100, 200). Detén la simulación con Ctrl+C.
 3. **Android**. Instala [Platform Tools](https://developer.android.com/tools/releases/platform-tools), añade adb al PATH, activa depuración USB y autoriza el PC. Comprueba `adb devices`. Ejecuta `npm run movil -- --android`. Si hay varios, añade `--android-serial SERIAL`. Una vez elegido, el dispositivo queda fijado hasta reiniciar el puente. La escritura ADB admite ASCII imprimible sin %. Para acentos usa el teclado del teléfono. Algunas apps bloquean capturas.
 4. **iPhone**. Necesitas el runner iCTRL firmado, instalado, iniciado y con acceso remoto autorizado. Consulta la [guía del fork](https://github.com/nicogarrr/stardive-windows/blob/5db30f4/docs/WINDOWS.md) para firma y montaje de la imagen de desarrollo. La ruta sin Mac personal mediante SideStore sigue pendiente de validación física. Sustituye la IP de ejemplo y ejecuta `python -X utf8 deploy/stardive/vendor/iCTRL/Scripts/ictrl_rpc.py --host 192.168.1.20:8200 pair --name asistenta`. Compara la huella y aprueba en el teléfono. Protege ~/.ictrl/token.json. Luego `npm run movil -- --iphone 192.168.1.20:8200`. Si el árbol no ofrece etiquetas o valores, se intenta OCR local con Vision salvo si se detecta un campo seguro. Se puede añadir --android al mismo comando. Tras reiniciar el iPhone comprueba el runner y la firma. [WDA](iphone-wda.md) sigue disponible por separado.
-5. Con el teléfono desbloqueado prueba estado, leer, captura y Calculadora (12 × 12). Comprueba 144. Las acciones pasan por las autorizaciones de Asistenta. Revisa la app y el destino antes de aprobar. En caso de error vuelve a leer antes de repetir. La espera de tres segundos depende de la etiqueta, no detecta todos los riesgos.
+5. Con el teléfono desbloqueado prueba estado, leer, captura y Calculadora (12 × 12). Comprueba 144. Las acciones pasan por las autorizaciones de Asistenta. Revisa la app y el destino antes de aprobar. En caso de error vuelve a leer antes de repetir. La espera de tres segundos depende de la finalidad declarada y de la etiqueta, no detecta todos los riesgos.
 
 Mantén el puente en 127.0.0.1:8790. Quien tenga el token y acceso al puerto puede controlar el teléfono. No expongas el puente ni el runner a Internet. Para detenerlo usa Ctrl+C y desactiva PA_MOVIL_PUENTE en el daemon.
+
+## Seguridad del run
+
+Cada toque que mueve el teléfono pide aprobación en ese momento: ningún permiso «Siempre» lo cubre y, sin aprobador disponible, se deniega. Encima, el contrato de run (`src/movil/run-guard.ts`) pone cerrojos contra el doble toque y los runs cruzados:
+
+- **Un run por dispositivo.** Si otro run está moviendo el mismo teléfono, la respuesta es `busy` con su id y su objetivo, y no se toca nada. Mirar la pantalla nunca se bloquea.
+- **La acción final, una sola vez.** Enviar, pagar, comprar, borrar, publicar o confirmar se registra con una clave de idempotencia por objetivo: repetir el mismo toque final no lo vuelve a hacer, ni siquiera tras verificarlo. Hacerlo de verdad otra vez exige otro objetivo y otra aprobación.
+- **Estado `needs`.** Tras una acción final, o si no se sabe si se hizo, el run queda en `needs` hasta leer la pantalla y declarar si cambió. Que no se vea cambio no autoriza a repetir: queda en `needs` para que lo mires tú.
+- **Corrección que revoca.** Si corriges el rumbo, el run anterior queda revocado y no puede seguir moviendo el teléfono; lo ya enviado sigue registrado, para que corregir no abra la puerta a un doble envío.
+- **Códigos prohibidos.** Asistenta no escribe códigos de un solo uso ni contraseñas por el puente: los tecleas tú en el teléfono y luego sigue.
 
 ## Procedencia y pruebas
 
 Importación parcial de [Stardive-Windows 5db30f4](https://github.com/nicogarrr/stardive-windows/tree/5db30f4) en deploy/stardive, con licencias y avisos Apache-2.0. Incluye puente, emparejamiento y cliente iCTRL adaptados. El runner iOS se instala aparte. Sin servidor de depuración de la app (8201).
 
-Pruebas reproducibles sin hardware con `python -B deploy/stardive/windows/test_puente.py` y `npx vitest run test/movil-control.test.ts test/movil-puente-http.test.ts test/iphone-stardive-hex.test.ts test/soniox-skydive.test.ts`. Verifican contratos y HTTP local, no una sesión con un teléfono real.
+Pruebas reproducibles sin hardware con `python -B deploy/stardive/windows/test_puente.py` y `npx vitest run test/movil-control.test.ts test/movil-run-guard.test.ts test/movil-puente-http.test.ts test/iphone-stardive-hex.test.ts test/soniox-skydive.test.ts`. Verifican contratos y HTTP local, no una sesión con un teléfono real.
