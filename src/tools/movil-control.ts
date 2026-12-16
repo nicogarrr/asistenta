@@ -1,11 +1,16 @@
 import type { AgentTool } from '@earendil-works/pi-agent-core';
 import { lazySchema, Type } from '../core/lazy-schema.js';
-import type { PlataformaMovil, PuenteMovil, RespuestaMovil } from '../movil/puente.js';
+import type {
+  AccionMovil,
+  PlataformaMovil,
+  PuenteMovil,
+  RespuestaMovil,
+} from '../movil/puente.js';
 import {
   clasificarAccionMovil,
   type DescripcionAccionMovil,
   esCodigoProhibido,
-  GuardiaRunMovil,
+  type GuardiaRunMovil,
   guardiaMovilCompartida,
   RIESGO_FINAL_MOVIL,
   type RunMovil,
@@ -204,6 +209,131 @@ function respuestaDuplicada(registro: RunMovil) {
   };
 }
 
+interface ArgsMovil {
+  x?: number;
+  y?: number;
+  x2?: number;
+  y2?: number;
+  texto?: string;
+  app?: string;
+  etiqueta?: string;
+}
+
+/** Mover el teléfono bajo el contrato de run: reserva, toca, cierra el hito. */
+async function ejecutarMovimiento(
+  guardia: GuardiaRunMovil,
+  puente: () => PuenteMovil,
+  plataforma: PlataformaMovil,
+  accion: AccionMovil,
+  args: ArgsMovil,
+  desc: DescripcionAccionMovil,
+  clase: 'mover' | 'final',
+  cuentaAtrasMs: number,
+  signal?: AbortSignal,
+) {
+  // Idempotencia antes de la cuenta atrás: si ya consta, ni se espera
+  // ni se toca. La reserva atómica va tras la cuenta atrás, para que
+  // cancelar en ella no gaste la clave.
+  const duplicada = guardia.consultarDuplicada(desc);
+  if (duplicada) {
+    return duplicada.estado === 'en-curso'
+      ? respuestaBusy(plataforma, duplicada)
+      : respuestaDuplicada(duplicada);
+  }
+  if (clase === 'final') {
+    const sigue = await esperaCancelable(cuentaAtrasMs, signal);
+    if (!sigue) {
+      return {
+        content: [text('Cancelado en la cuenta atrás de riesgo: no se ha tocado nada.')],
+        details: { entrega: 'no-enviado' },
+      };
+    }
+  }
+  const intento = guardia.intentar(desc);
+  if (intento.tipo === 'busy') return respuestaBusy(plataforma, intento.titular);
+  if (intento.tipo === 'duplicada') return respuestaDuplicada(intento.registro);
+  if (intento.tipo === 'revocado') {
+    return {
+      content: [
+        text(
+          `El run ${intento.registro.runId} («${intento.registro.objetivo}») quedó revocado por la corrección de Nico y no puede seguir moviendo el ${plataforma}. No he tocado nada; empieza un run nuevo con otro objetivo y la aprobación volverá a preguntar.`,
+        ),
+      ],
+      details: {
+        entrega: 'no-enviado',
+        estado_run: 'revocado',
+        run_id: intento.registro.runId,
+        objetivo: intento.registro.objetivo,
+      },
+    };
+  }
+  let r: RespuestaMovil;
+  try {
+    r = await puente().llamar(
+      {
+        plataforma,
+        accion,
+        x: args.x,
+        y: args.y,
+        x2: args.x2,
+        y2: args.y2,
+        texto: args.texto,
+        app: args.app,
+        etiqueta: args.etiqueta,
+      },
+      signal,
+    );
+  } catch {
+    // El puente no debería lanzar, pero si lo hace el lock se suelta y
+    // el run queda en needs: sin saber si se tocó, no se reintenta.
+    const run = guardia.completar(intento.run.runId, 'desconocido');
+    return {
+      content: [
+        text(
+          `Sin saber si se ha hecho: el puente falló a mitad. Queda en needs (run ${intento.run.runId}): lee la pantalla antes de repetir nada.`,
+        ),
+      ],
+      details: {
+        entrega: 'desconocido',
+        estado_run: run?.estado ?? 'needs',
+        hito: run?.hito,
+        run_id: intento.run.runId,
+      },
+    };
+  }
+  const run = guardia.completar(intento.run.runId, r.entrega);
+  const details = {
+    entrega: r.entrega,
+    estado_run: run?.estado,
+    hito: run?.hito,
+    run_id: intento.run.runId,
+    ...(intento.run.claveIdempotencia
+      ? { clave_idempotencia: intento.run.claveIdempotencia }
+      : {}),
+  };
+  if (!r.ok) {
+    const sufijo =
+      r.entrega === 'desconocido'
+        ? ` Queda en needs (run ${intento.run.runId}): lee la pantalla para verificar; no repitas la acción.`
+        : '';
+    return {
+      content: [
+        text(
+          r.entrega === 'no-enviado'
+            ? `No se ha hecho: ${r.texto}`
+            : `Sin saber si se ha hecho: ${r.texto}${sufijo}`,
+        ),
+      ],
+      details,
+    };
+  }
+  const sufijoFinal =
+    clase === 'final'
+      ? `\nAcción final enviada una sola vez (run ${intento.run.runId}). Queda en needs de verificación: lee la pantalla y declara verificacion=cambio o sin-cambio; no la repitas aunque no veas cambio.`
+      : '';
+  return { content: [text(`${r.texto}${sufijoFinal}`)], details };
+}
+
 export function createMovilControlTool(
   puente: () => PuenteMovil,
   opts: { cuentaAtrasMs?: number; guardia?: GuardiaRunMovil } = {},
@@ -280,112 +410,18 @@ export function createMovilControlTool(
       const clase = clasificarAccionMovil(desc);
 
       if (clase !== 'mirar') {
-        // Idempotencia antes de la cuenta atrás: si ya consta, ni se espera
-        // ni se toca. La reserva atómica va tras la cuenta atrás, para que
-        // cancelar en ella no gaste la clave.
-        const duplicada = guardia.consultarDuplicada(desc);
-        if (duplicada) {
-          return duplicada.estado === 'en-curso'
-            ? respuestaBusy(plataforma, duplicada)
-            : respuestaDuplicada(duplicada);
-        }
-        if (clase === 'final') {
-          const sigue = await esperaCancelable(
-            opts.cuentaAtrasMs ?? CUENTA_ATRAS_RIESGO_MS,
-            signal,
-          );
-          if (!sigue) {
-            return {
-              content: [text('Cancelado en la cuenta atrás de riesgo: no se ha tocado nada.')],
-              details: { entrega: 'no-enviado' },
-            };
-          }
-        }
-        const intento = guardia.intentar(desc);
-        if (intento.tipo === 'busy') return respuestaBusy(plataforma, intento.titular);
-        if (intento.tipo === 'duplicada') return respuestaDuplicada(intento.registro);
-        if (intento.tipo === 'revocado') {
-          return {
-            content: [
-              text(
-                `El run ${intento.registro.runId} («${intento.registro.objetivo}») quedó revocado por la corrección de Nico y no puede seguir moviendo el ${plataforma}. No he tocado nada; empieza un run nuevo con otro objetivo y la aprobación volverá a preguntar.`,
-              ),
-            ],
-            details: {
-              entrega: 'no-enviado',
-              estado_run: 'revocado',
-              run_id: intento.registro.runId,
-              objetivo: intento.registro.objetivo,
-            },
-          };
-        }
-        let r: RespuestaMovil;
-        try {
-          r = await puente().llamar(
-            {
-              plataforma,
-              accion,
-              x: args.x,
-              y: args.y,
-              x2: args.x2,
-              y2: args.y2,
-              texto: args.texto,
-              app: args.app,
-              etiqueta: args.etiqueta,
-            },
-            signal,
-          );
-        } catch {
-          // El puente no debería lanzar, pero si lo hace el lock se suelta y
-          // el run queda en needs: sin saber si se tocó, no se reintenta.
-          const run = guardia.completar(intento.run.runId, 'desconocido');
-          return {
-            content: [
-              text(
-                `Sin saber si se ha hecho: el puente falló a mitad. Queda en needs (run ${intento.run.runId}): lee la pantalla antes de repetir nada.`,
-              ),
-            ],
-            details: {
-              entrega: 'desconocido',
-              estado_run: run?.estado ?? 'needs',
-              hito: run?.hito,
-              run_id: intento.run.runId,
-            },
-          };
-        }
-        const run = guardia.completar(intento.run.runId, r.entrega);
-        const details = {
-          entrega: r.entrega,
-          estado_run: run?.estado,
-          hito: run?.hito,
-          run_id: intento.run.runId,
-          ...(intento.run.claveIdempotencia
-            ? { clave_idempotencia: intento.run.claveIdempotencia }
-            : {}),
-        };
-        if (!r.ok) {
-          const sufijo =
-            r.entrega === 'desconocido'
-              ? ` Queda en needs (run ${intento.run.runId}): lee la pantalla para verificar; no repitas la acción.`
-              : '';
-          return {
-            content: [
-              text(
-                r.entrega === 'no-enviado'
-                  ? `No se ha hecho: ${r.texto}`
-                  : `Sin saber si se ha hecho: ${r.texto}${sufijo}`,
-              ),
-            ],
-            details,
-          };
-        }
-        const sufijoFinal =
-          clase === 'final'
-            ? `\nAcción final enviada una sola vez (run ${intento.run.runId}). Queda en needs de verificación: lee la pantalla y declara verificacion=cambio o sin-cambio; no la repitas aunque no veas cambio.`
-            : '';
-        return { content: [text(`${r.texto}${sufijoFinal}`)], details };
+        return ejecutarMovimiento(
+          guardia,
+          puente,
+          plataforma,
+          accion,
+          args,
+          desc,
+          clase,
+          opts.cuentaAtrasMs ?? CUENTA_ATRAS_RIESGO_MS,
+          signal,
+        );
       }
-
       const r = await puente().llamar(
         {
           plataforma,
