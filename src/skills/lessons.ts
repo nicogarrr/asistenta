@@ -33,6 +33,8 @@ export interface RunStep {
    * página»…), para el revisor del «hecho» (core/hecho.ts). Sin texto del resultado.
    */
   warn?: string;
+  /** Huella opaca de la operación. No contiene etiquetas ni texto del teléfono. */
+  movil?: { id: string; estado: 'pendiente' | 'verificado' | 'no-enviado' };
 }
 
 export interface Recovery {

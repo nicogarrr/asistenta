@@ -178,6 +178,7 @@ export class GuardiaRunMovil {
   readonly #runs = new Map<string, RunMovil>();
   readonly #epocas = new Map<string, number>();
   readonly #ttlClaveMs: number;
+  #ultimaLimpieza = Number.NEGATIVE_INFINITY;
   readonly #ahora: () => number;
   readonly #nuevoId: () => string;
 
@@ -194,20 +195,36 @@ export class GuardiaRunMovil {
   #purgarClaves(): void {
     const ahora = this.#ahora();
     for (const [clave, registro] of this.#claves) {
-      if (registro.expira <= ahora && registro.run.estado !== 'en-curso') {
+      if (registro.expira <= ahora && this.#locks.get(registro.run.recurso) !== registro.run) {
         this.#claves.delete(clave);
+      }
+    }
+    // Un daemon puede ejecutar miles de gestos. Conserva los pendientes,
+    // revocaciones y reservas vivas, pero no todo el historial de navegación.
+    if (ahora - this.#ultimaLimpieza < 60_000) return;
+    this.#ultimaLimpieza = ahora;
+    for (const [id, run] of this.#runs) {
+      if (run.desde + this.#ttlClaveMs > ahora || this.#locks.get(run.recurso) === run) continue;
+      if (run.estado === 'hecho' || run.estado === 'verificado' || run.estado === 'sin-enviar') {
+        this.#runs.delete(id);
       }
     }
   }
 
   /**
    * Clave de idempotencia de una acción final, o null si no es final.
-   * Huella de la acción exacta + objetivo/run: el mismo toque final para el
-   * mismo objetivo es la misma clave; otro objetivo es otra acción y la
-   * Gate vuelve a preguntar. El texto solo entra hasheado.
+   * Un toque final se identifica por dispositivo y objetivo explícito.
+   * Sin objetivo se usa la acción exacta. La clave no contiene texto legible.
    */
   claveIdempotencia(desc: DescripcionAccionMovil): string | null {
     if (clasificarAccionMovil(desc) !== 'final') return null;
+    // Tras un giro las coordenadas del mismo botón pueden cambiar.
+    if (desc.accion === 'tocar' && normalizar(desc.objetivo)) {
+      return createHash('sha256')
+        .update(JSON.stringify([desc.recurso, desc.accion, normalizar(desc.objetivo)]))
+        .digest('hex')
+        .slice(0, 24);
+    }
     const huella = JSON.stringify([
       desc.recurso,
       desc.accion,
@@ -286,8 +303,11 @@ export class GuardiaRunMovil {
    */
   completar(runId: string, entrega: 'hecho' | 'no-enviado' | 'desconocido'): RunMovil | null {
     const run = this.#runs.get(runId);
-    if (!run) return null;
-    if (this.#locks.get(run.recurso)?.runId === runId) this.#locks.delete(run.recurso);
+    if (!run || this.#locks.get(run.recurso) !== run) return null;
+    this.#locks.delete(run.recurso);
+    // El TTL cuenta desde la entrega, también si la lectura posterior fue lenta.
+    const registro = run.claveIdempotencia ? this.#claves.get(run.claveIdempotencia) : undefined;
+    if (registro?.run === run) registro.expira = this.#ahora() + this.#ttlClaveMs;
     if (entrega === 'no-enviado') {
       if (run.claveIdempotencia) this.#claves.delete(run.claveIdempotencia);
       run.estado = 'sin-enviar';

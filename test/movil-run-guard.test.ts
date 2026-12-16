@@ -343,3 +343,105 @@ describe('aislamiento de verificaciones y correcciones', () => {
     expect(g.estado('android').titular).toBeNull();
   });
 });
+
+it('el giro y el cambio de etiqueta no duplican un envío al mismo objetivo', async () => {
+  const f = puenteFalso();
+  const tool = createMovilControlTool(() => f.puente, {
+    guardia: new GuardiaRunMovil(),
+    cuentaAtrasMs: 0,
+  });
+  const args = {
+    plataforma: 'iphone',
+    action: 'tocar',
+    x: 3,
+    y: 9,
+    objetivo: 'Enviar a Ana',
+    finalidad: 'enviar',
+  } as const;
+  await tool.execute('a', args);
+  const second = await tool.execute('b', { ...args, x: 9, y: 3, etiqueta: 'Send' });
+  expect(detallesDe(second).duplicada).toBe(true);
+  expect(f.llamadas).toHaveLength(1);
+});
+it('buscar acota la lectura y la vista protege también los controles que no se muestran', async () => {
+  let content = 'Teléfono centro (2, 4)\nOtro';
+  const calls: string[] = [];
+  const fetcher: PuenteFetch = async (_url, init) => {
+    calls.push(JSON.parse(init?.body ?? '{}').accion);
+    return {
+      ok: true,
+      status: 200,
+      text: async () => JSON.stringify({ ok: true, texto: content }),
+    };
+  };
+  const bridge = new PuenteMovil('http://127.0.0.1', 'test', fetcher);
+  const tool = createMovilControlTool(() => bridge, { guardia: new GuardiaRunMovil() });
+  const res = await tool.execute('a', {
+    plataforma: 'android',
+    action: 'leer',
+    buscar: 'telefono',
+  });
+  expect(textoDe(res)).toContain('Teléfono');
+  expect(textoDe(res)).not.toContain('Otro');
+  content += ' diálogo';
+  const m = await tool.execute('b', {
+    plataforma: 'android',
+    action: 'tocar',
+    x: 2,
+    y: 4,
+    vista: String(detallesDe(res).vista),
+  });
+  expect(detallesDe(m).entrega).toBe('no-enviado');
+  expect(calls).toEqual(['leer', 'leer']);
+});
+it('una lectura posterior fallida no convierte el gesto en fallo ni reintenta', async () => {
+  const calls: string[] = [];
+  const fetcher: PuenteFetch = async (_url, init) => {
+    const action = JSON.parse(init?.body ?? '{}').accion;
+    calls.push(action);
+    return {
+      ok: true,
+      status: 200,
+      text: async () => JSON.stringify({ ok: action !== 'leer', texto: 'Resultado' }),
+    };
+  };
+  const bridge = new PuenteMovil('http://127.0.0.1', 'test', fetcher);
+  const tool = createMovilControlTool(() => bridge, { guardia: new GuardiaRunMovil() });
+  const r = await tool.execute('a', { plataforma: 'android', action: 'inicio', look: true });
+  expect(detallesDe(r)).toMatchObject({ entrega: 'hecho', lecturaFallida: true });
+  expect(calls).toEqual(['inicio', 'leer']);
+});
+
+it('una operación lenta conserva la clave tras la entrega e ignora cierres duplicados', () => {
+  let now = 0;
+  const g = new GuardiaRunMovil({ ahora: () => now, ttlClaveMs: 1000 });
+  const d = {
+    recurso: 'android',
+    accion: 'tocar',
+    etiqueta: 'Enviar',
+    objetivo: 'enviar nota',
+    runId: 'lenta',
+  };
+  expect(g.intentar(d).tipo).toBe('ok');
+  now = 5000;
+  expect(g.completar('lenta', 'hecho')?.estado).toBe('needs');
+  expect(g.completar('lenta', 'no-enviado')).toBeNull();
+  expect(g.consultarDuplicada(d)?.estado).toBe('needs');
+  now += 1001;
+  expect(g.consultarDuplicada(d)).toBeNull();
+});
+
+it.each([-1, Infinity, NaN, 65536])('rechaza destino inválido %s antes de reservar', async (x2) => {
+  const f = puenteFalso();
+  const tool = createMovilControlTool(() => f.puente);
+  const res = await tool.execute('m', {
+    plataforma: 'android',
+    action: 'deslizar',
+    x: 10,
+    y: 15,
+    x2,
+    y2: 100,
+  });
+  expect(detallesDe(res).entrega).toBe('no-enviado');
+  expect(f.llamadas).toHaveLength(0);
+});

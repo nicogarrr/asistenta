@@ -35,6 +35,20 @@ Cada toque que mueve el teléfono pide aprobación en ese momento: ningún permi
 - En el móvil, tras una acción final lee la pantalla. Si el resultado es visible, indica `verificacion=cambio` y el `run_id` en la siguiente lectura. Una consulta de conexión o una lectura fallida no confirma nada. Si hay varias operaciones pendientes es obligatorio distinguirlas por identificador. La protección contra duplicados reside en memoria y se pierde al reiniciar el proceso.
 - Una corrección durante la cuenta atrás cancela la acción pendiente. Si el envío ya salió del PC, parar no puede deshacerlo. Comprueba el resultado antes de continuar.
 
+## Lecturas compactas y control de cambios
+
+Con el puente simulado, pide primero una lectura de Android con filtro. Los campos siguientes son argumentos de la herramienta movil_control.
+
+    {"plataforma":"android","action":"leer","buscar":"aceptar"}
+
+La respuesta incluye la referencia vista calculada sobre el texto completo recibido del puente. Copia esa referencia en el siguiente gesto. La herramienta vuelve a leer tras la aprobación y frena el gesto si cambia el contenido, incluso fuera del filtro.
+
+    {"plataforma":"android","action":"tocar","x":100,"y":200,"etiqueta":"Aceptar","vista":"<referencia de leer>","look":true}
+
+La comprobación es opcional y no detecta cambios fuera del texto que devuelve el puente. Una animación todavía puede desplazar un control entre la comprobación y el toque. Si falla la lectura posterior, el gesto sigue constando como enviado. Una acción final sigue pendiente de verificación explícita.
+
+En PC, combina look y mapOnly para recibir los controles tras una acción sin adjuntar la imagen posterior. La verificación interna puede seguir comparando imágenes en el equipo. Si el mapa no está disponible, pide una captura por separado.
+
 ## Procedencia y pruebas
 
 Importación parcial de [Stardive-Windows 5db30f4](https://github.com/nicogarrr/stardive-windows/tree/5db30f4) en deploy/stardive, con licencias y avisos Apache-2.0. Incluye puente, emparejamiento y cliente iCTRL adaptados. El runner iOS se instala aparte. Sin servidor de depuración de la app (8201).

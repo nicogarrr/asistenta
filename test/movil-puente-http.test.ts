@@ -21,9 +21,26 @@ it('TypeScript y Python por HTTP local con ambos teléfonos simulados', async ()
     for (const plataforma of ['iphone', 'android'] as const) {
       const r = await tool.execute('1', { plataforma, action: 'leer' });
       expect(r.content[0]).toMatchObject({ text: expect.stringContaining('Aceptar') });
-      expect(
-        (await tool.execute('2', { plataforma, action: 'tocar', x: 100, y: 200 })).details,
-      ).toMatchObject({ entrega: 'hecho' });
+      const vista = (r.details as { vista: string }).vista;
+      expect(vista).toMatch(/^[a-f0-9]{20}$/);
+      const real = await tool.execute('2', {
+        plataforma,
+        action: 'tocar',
+        x: 100,
+        y: 200,
+        vista,
+        look: true,
+      });
+      expect(real.details).toMatchObject({ entrega: 'hecho', vista });
+      expect(real.content[0]).toMatchObject({ text: expect.stringContaining('Aceptar') });
+      const stale = await tool.execute('3', {
+        plataforma,
+        action: 'tocar',
+        x: 100,
+        y: 200,
+        vista: '0'.repeat(20),
+      });
+      expect(stale.details).toMatchObject({ entrega: 'no-enviado', vistaInvalida: true });
     }
     const req = { plataforma: 'iphone', accion: 'inicio' } as const;
     expect((await new PuenteMovil(url, 'bad').llamar(req)).ok).toBe(false);

@@ -222,3 +222,29 @@ it('si falla el mapa de texto no captura píxeles ni conserva referencias antigu
   await expect(tool.execute('c', { action: 'click', element: 3 })).rejects.toThrow(/no hay mapa/);
   expect(f.calls).toEqual(['map']);
 });
+
+it('look con mapOnly devuelve los controles nuevos sin adjuntar una imagen', async () => {
+  const f = fake();
+  const tool = createComputerTool(cfg(), f.backend);
+  const out = await tool.execute('m', { action: 'key', key: 'tab', look: true, mapOnly: true });
+  expect(f.calls).toEqual(['map']);
+  expect(text(out)).toContain('[3]');
+  expect(out.content.every((c) => c.type === 'text')).toBe(true);
+});
+it('si falla la lectura tras actuar mantiene el resultado y no vuelve a pulsar', async () => {
+  const f = fake();
+  f.backend.key = async () => {
+    f.calls.push('key');
+  };
+  f.backend.uiMap = async () => {
+    throw new Error('sin mapa');
+  };
+  const out = await createComputerTool(cfg(), f.backend).execute('k', {
+    action: 'key',
+    key: 'enter',
+    look: true,
+    mapOnly: true,
+  });
+  expect(f.calls).toEqual(['key']);
+  expect(text(out)).toContain('No repitas');
+});
