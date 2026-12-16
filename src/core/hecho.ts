@@ -137,6 +137,16 @@ function isRead(step: RunStep): boolean {
   return READ_TOOLS.has(step.tool) || READ_ACTIONS.has(step.action);
 }
 
+// Un «listo» también puede acompañar una traducción o un borrador. Sin pasos
+// exigimos una afirmación concreta de un efecto fuera del chat. No examinamos
+// el interior de citas, ejemplos ni fragmentos de código.
+const EXTERNAL_CLAIM =
+  /^(?:[\s*]|\u2705|\u2714\uFE0F?)*(?:(?:listo|hecho)[,.:!]\s+)?(?:ya\s+)?(?:(?:te\s+)?(?:l[oa]s?\s+)?he\s+(?:enviado|mandado|comprado|reservado|pagado|publicado|cancelado|transferido|borrado|eliminado|desinstalado|instalado|programado|agendado|desactivado|activado|subido|guardado (?:el |tu |un )?(?:archivo|documento|fichero|pdf)|creado (?:el |tu |un |una )?(?:recordatorio|alarma|evento|cita|archivo))|(?:mensaje|correo|email)\s+enviado correctamente)\b/iu;
+
+export function claimsExternalAction(text: string): boolean {
+  return EXTERNAL_CLAIM.test(text.trimStart()) && !ADMITS.test(text);
+}
+
 /**
  * Por qué el «hecho» de este turno no está comprobado, o null si está bien.
  *
@@ -145,6 +155,7 @@ function isRead(step: RunStep): boolean {
  * snapshot, una captura): el modelo vio el resultado y su «hecho» se basa en eso.
  */
 export function unverifiedDone(text: string, steps: readonly RunStep[]): string | null {
+  const external = claimsExternalAction(text);
   let last = -1;
   for (let i = steps.length - 1; i >= 0; i--) {
     const step = steps[i];
@@ -153,7 +164,9 @@ export function unverifiedDone(text: string, steps: readonly RunStep[]): string 
       break;
     }
   }
-  if (last < 0) return null;
+  if (last < 0) {
+    return external ? 'este turno no registra ninguna acción que lo confirme' : null;
+  }
   const step = steps[last] as RunStep;
   if (step.tool === 'browser' && step.action === 'drag' && step.warn === DRAG_UNVERIFIED) {
     // A snapshot can show the reordered preview even when drop was rejected.
@@ -166,7 +179,7 @@ export function unverifiedDone(text: string, steps: readonly RunStep[]): string 
     // either direction. Like drag, this rule is limited to the last mutation.
     return text.trim() ? UPLOAD_UNVERIFIED : null;
   }
-  if (!claimsDone(text)) return null;
+  if (!external && !claimsDone(text)) return null;
   if (step.tool === 'movil_control' && step.movil) {
     const { id, estado } = step.movil;
     if (estado === 'no-enviado') return 'el gesto no se envió al móvil';

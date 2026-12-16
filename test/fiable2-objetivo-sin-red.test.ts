@@ -15,7 +15,7 @@ afterEach(() => {
   for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
 });
 
-function fixture(results: Array<{ text: string; error: string | null }>) {
+function fixture(results: Array<{ text: string; error: string | null; toolCalls?: number }>) {
   const dir = mkdtempSync(join(tmpdir(), 'pa-goal-outage-'));
   dirs.push(dir);
   const db = new DatabaseSync(join(dir, 'g.db'));
@@ -68,6 +68,21 @@ const OUTAGE = { text: '', error: 'TypeError: fetch failed (getaddrinfo ENOTFOUN
 const OK = { text: '[progreso] mirando precios', error: null };
 
 describe('objetivos sin red', () => {
+  it('si una herramienta pudo actuar, cuenta el intento y espera verificación antes de repetir', async () => {
+    const f = fixture([{ ...OUTAGE, toolCalls: 1 }, OK]);
+    try {
+      await f.tick();
+      await f.tick();
+      expect(f.execute).toHaveBeenCalledTimes(1);
+      expect(f.read().ticksToday).toBe(1);
+      expect(f.read().status).toBe('blocked');
+      expect(f.sent).toHaveLength(1);
+      expect(f.sent[0]).toContain('Comprueba el resultado');
+    } finally {
+      f.db.close();
+    }
+  });
+
   it('un corte suelto no avisa ni gasta el cupo del día', async () => {
     const f = fixture([OUTAGE, OK]);
     await f.tick();

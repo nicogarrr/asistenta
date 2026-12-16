@@ -1,16 +1,16 @@
 /**
  * Request-level router (levels 1-4): local, deterministic, zero-cost.
  *
- * One classification per user request, before any model call. Today there is a
- * single free model, so the level drives the iteration budget (how much work
- * the task may spend) and is audit-logged; when more free models exist, the
- * same classification is the extension point for picking the model per level.
+ * The level drives the iteration budget, reasoning effort and model selection.
+ * Voice instructions are transport metadata, not part of the task.
  *
  * Design rules (team, 11-oct-2026, inside the zero-cost rule): no LLM for the
  * classification itself (deciding the level must not spend model quota),
  * deterministic, every classification logged, and the user can force a level
  * with a prefix ("n1: ..." .. "n4: ..." or "nivel 1: ...").
  */
+import { claimsExternalAction } from './hecho.js';
+
 export type RequestLevel = 1 | 2 | 3 | 4;
 
 export interface RequestClassification {
@@ -23,8 +23,7 @@ export interface RequestClassification {
 
 /** Multi-step build/change verbs and phrases (Spanish + English), level 4. */
 const LEVEL4 = [
-  /\bimplementa\b/i,
-  /\bimplementar\b/i,
+  /\bimplement(?:a(?:r)?)?\b/i,
   /\brefactor/i,
   /\bmigra\b/i,
   /\bmigrar\b/i,
@@ -33,7 +32,7 @@ const LEVEL4 = [
   /\bdeploy\b/i,
   /\bcrea(?:r)? una (?:app|web|herramienta|skill)\b/i,
   /\bconstru/i,
-  /\barquitectura\b/i,
+  /\b(?:arquitectura|architecture)\b/i,
   /\bdise[ñn]a(?:r)? (?:el|la|un|una) (?:sistema|m[oó]dulo)/i,
   /\bbuild\b/i,
   /\bfull[\s-]?stack/i,
@@ -42,9 +41,11 @@ const LEVEL4 = [
 ];
 /** Research/compare work, level 3-4 depending on breadth. */
 const LEVEL3 = [
-  /\binvestiga\b/i,
-  /\banaliza\b/i,
-  /\bcompara\b/i,
+  /\b(?:investig(?:a(?:r)?|ues)|research|investigate)\b/i,
+  /\b(?:analiz(?:a|ar)|analices|analy[sz]e)\b/i,
+  /\b(?:compar(?:a|ar|es|e)|contrast)\b/i,
+  /\b(?:planifica(?:r)?|organiza(?:r)?|organi[sz]e)\b/i,
+  /^(?:please\s+)?plan\s+(?:my|our|a|an|the)\b/i,
   /\baudita\b/i,
   /\brevisa\b/i,
   /\bdiagnostica\b/i,
@@ -59,12 +60,13 @@ const LEVEL3 = [
 ];
 /** Single simple actions, level 2. */
 const LEVEL2 = [
-  /\bbusca\b/i,
+  /\b(?:busca(?:r)?|find|search)\b/i,
   /\benv[ií]a\b/i,
   /\bmanda\b/i,
-  /\blee\b/i,
-  /\bresume\b/i,
-  /\btraduce\b/i,
+  /\b(?:lee|leer|read)\b/i,
+  /\b(?:resume|resumir|res[uú]meme|summari[sz]e)\b/i,
+  /\b(?:traduce|traducir|trad[uú]ceme|translate)\b/i,
+  /\b(?:recu[eé]rdame|av[ií]same|despi[eé]rtame|remind me)\b/i,
   /\brecordatorio\b/i,
   /\brecuerda\b/i,
   /\babre\b/i,
@@ -78,7 +80,8 @@ const LEVEL2 = [
 ];
 /** Direct-answer questions and chatter, level 1. */
 const LEVEL1 = [
-  /^\s*(hola|buenas|hey|gracias|ok|vale|si|no)\b/i,
+  /^[¡!¿]?\s*(?:hola|buenas|buenos d[ií]as|hey|gracias|ok|vale|s[ií]|no|hello|hi|thanks)(?![\p{L}\p{N}_])/iu,
+  /^(?:what|when|where|who|how|which)\b/i,
   // «¿» de apertura opcional: en español casi toda pregunta escrita bien lo lleva, y
   // sin él «¿qué hora es?» nunca era nivel 1.
   // Fin de palabra a mano: con \b, «qué» no casaba (la «é» no cuenta como letra para \b).
@@ -100,15 +103,19 @@ const OVERRIDE = /^\s*(?:n([1-4])|nivel\s+([1-4]))\s*[:.-]\s*/i;
  */
 export function classifyRequest(text: string): RequestClassification {
   const reasons: string[] = [];
-  const override = OVERRIDE.exec(text);
+  const body = text.replace(VOZ_MARCA, ' ').trim().normalize('NFC');
+  const override = OVERRIDE.exec(body);
   if (override) {
     const level = Number(override[1] ?? override[2]) as RequestLevel;
     return { level, reasons: [`prefijo explicito del usuario (nivel ${level})`], override: true };
   }
-  const body = text.trim();
-  const hits4 = LEVEL4.filter((re) => re.test(body)).map((re) => re.source);
-  if (hits4.length) {
-    reasons.push(`senal de construccion multi-paso: ${hits4[0]}`);
+  // Consultar una definición no implica construir aquello que se nombra.
+  if (/^¿?qu[eé] significa (?:la palabra |el t[eé]rmino )?[\p{L}-]+[?.!]?$/iu.test(body)) {
+    return { level: 1, reasons: ['definición breve'], override: false };
+  }
+  const hit4 = LEVEL4.find((re) => re.test(body));
+  if (hit4) {
+    reasons.push(`senal de construccion multi-paso: ${hit4.source}`);
     return { level: 4, reasons, override: false };
   }
   const hits3 = LEVEL3.filter((re) => re.test(body)).map((re) => re.source);
@@ -125,7 +132,10 @@ export function classifyRequest(text: string): RequestClassification {
   }
   if (hits2.length) {
     reasons.push(`accion simple: ${hits2[0]}`);
-    if (actions >= 2 && sentences >= 2) {
+    if (
+      actions >= 2 &&
+      (sentences >= 2 || /[,;]|\b(?:y|luego|despu[eé]s|and|then)\b/i.test(body))
+    ) {
       reasons.push('varias acciones encadenadas: sube a 3');
       return { level: 3, reasons, override: false };
     }
@@ -182,20 +192,31 @@ export interface FastRoute {
  */
 const SENSITIVE: ReadonlyArray<readonly [RegExp, string]> = [
   [
-    /\b(paga|compra|reserva|transfiere|ingresa|vende|contrata|suscr[ií]b|domicilia)\b/i,
+    /\b(?:paga|compra|reserva|transfiere|ingresa|vende|contrata|suscribe|domicilia|pagar|reservar|transferir|contratar|suscribir|pay|buy|purchase|transfer|subscribe|book (?:me |us )?(?:a |an |the )?(?:flight|train|hotel|ticket|room))\b/i,
     'dinero o compromiso',
   ],
-  [/\b(borra|borrar|elimina|eliminar|formatea|desinstala|vac[ií]a la papelera)\b/i, 'borrado'],
+  [
+    /\b(?:(?:puedes|podrias|quiero que intentes|necesito que intentes) comprar|comprar(?:me|nos|lo|la|los|las)|suscribete)\b/i,
+    'dinero o compromiso',
+  ],
+  [
+    /\b(?:borrar?|eliminar?|formatear?|desinstalar?|vacia la papelera|delete|erase|uninstall)\b/i,
+    'borrado',
+  ],
+  [
+    /\b(?:(?:re)?enviar?|mandar?|responder?|llamar?|escribe|escribir|di)(?:les?|(?:me|nos|se)?l[oa]s?)\b|\b(?:(?:re)?enviar?|mandar?|send|forward|reply to|call)\b/i,
+    'mensaje a un tercero',
+  ],
   [
     /\b(env[ií]a|enviar|manda|mandar|escribe|escribir|llama|llamar|responde|responder|reenv[ií]a)\b[^.?!]{0,60}\b(a|al|para)\b/i,
     'mensaje a un tercero',
   ],
   [
-    /\b(contrase[ñn]a|clave del banco|tarjeta|cvv|pin\b|credencial|token de acceso)/i,
+    /\b(contrasena|clave del banco|tarjeta|cvv|pin\b|credencial|token de acceso|password|credit card)/i,
     'credenciales',
   ],
   [
-    /\b(recuerda|guarda|apunta|no olvides|anota)\b[^.?!]{0,40}\b(que|mi|me|soy|tengo|vivo|prefiero)\b/i,
+    /\b(?:(?:recuerda|guarda|apunta|anota)(?:me)?|no olvides|remember|save)\b[^.?!]{0,40}\b(que|mi|me|soy|tengo|vivo|prefiero|that|my|i)\b/i,
     'memoria durable',
   ],
   [
@@ -204,14 +225,23 @@ const SENSITIVE: ReadonlyArray<readonly [RegExp, string]> = [
   ],
   [/(\/etc\/|system32|\.env\b|\.ssh\b|id_rsa|vault\b)/i, 'ruta o fichero sensible'],
   [
-    /\b(cancela|cancelar|anula|anular)\b[^.?!]{0,40}\b(reserva|vuelo|tren|hotel|suscripci|cita|pedido|cuenta)\b/i,
+    /\b(cancelar?|anular?|cancel)\b[^.?!]{0,40}\b(reserva|vuelo|tren|hotel|suscripcion|cita|pedido|cuenta|flight|reservation|order|appointment|subscription|booking)s?\b/i,
     'cancelación con compromiso',
   ],
 ];
 
 /** Motivo sensible si el turno no debe bajar de modelo; null si puede. Puro. */
 export function sensitiveRouteReason(prompt: string): string | null {
-  const body = VOZ_MARCA.test(prompt) ? prompt.replace(VOZ_MARCA, ' ') : prompt;
+  // Las tildes se desplazan con los pronombres («págaselo», «elimínalo»).
+  // Solo se retiran sufijos de imperativos conocidos, nunca de nombres libres.
+  const body = prompt
+    .replace(VOZ_MARCA, ' ')
+    .normalize('NFD')
+    .replace(/\p{M}/gu, '')
+    .replace(
+      /\b(paga|compra|reserva|transfiere|ingresa|vende|contrata|suscribe|domicilia|borra|elimina|formatea|desinstala|instala|ejecuta|cancela|anula)(?:me|te|les?|nos|se)?(?:l[oa]s?)?\b/gi,
+      '$1',
+    );
   for (const [re, why] of SENSITIVE) {
     if (re.test(body)) return `tarea sensible (${why}): no baja de modelo`;
   }
@@ -259,10 +289,13 @@ export function fastReplyEscalation(input: {
   if (input.toolCalls > 0) return null;
   const text = input.text.trim();
   if (!text) return 'respuesta vacía del modelo rápido';
+  if (input.actionTask && claimsExternalAction(text)) {
+    return 'acción anunciada sin herramientas';
+  }
   if (
     input.actionTask &&
     text.length <= 160 &&
-    /\b(no puedo|no s[eé] c[oó]mo|no tengo acceso|no me es posible|soy una ia|como modelo de lenguaje)\b/i.test(
+    /\b(no puedo|no s[eé] c[oó]mo|no tengo acceso|no me es posible|soy una ia|como modelo de lenguaje|i (?:cannot|can['’]t|don['’]t have access|am unable to))\b/i.test(
       text,
     )
   ) {

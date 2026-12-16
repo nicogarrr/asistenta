@@ -99,7 +99,13 @@ export function createGoalTickExecute<T extends TickThread>(
           result: result?.error ? 'error' : 'ok',
           detail: `${result?.toolCalls ?? 0} tools`,
         });
-        return { text: result?.text ?? '', error: result?.error ?? null };
+        return {
+          text: result?.text ?? '',
+          error: result?.error ?? null,
+          ...(result?.error && (result.possibleEffects ?? result.toolCalls) > 0
+            ? { toolCalls: result.toolCalls }
+            : {}),
+        };
       } catch (err) {
         return { text: '', error: err instanceof Error ? err.message : String(err) };
       } finally {

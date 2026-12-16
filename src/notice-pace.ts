@@ -8,11 +8,11 @@
  * No lee contenido de avisos ni de correo; solo cuenta descartes con su hora.
  */
 import type { DatabaseSync } from 'node:sqlite';
-import { PRESUPUESTO_AVISOS } from './arbitro-avisos.js';
+import { type Pace, PRESUPUESTO_AVISOS } from './arbitro-avisos.js';
 import { ATTENTION_LIMITS } from './ojo-events.js';
 import { foldAccents } from './text.js';
 
-export type Pace = 'normal' | 'menos' | 'minimo';
+export type { Pace };
 const ORDER: Pace[] = ['normal', 'menos', 'minimo'];
 const HOUR = 3_600_000;
 export const PACE_LIMITS: Record<Pace, { noticesPerDay: number; cooldownMs: number }> = {

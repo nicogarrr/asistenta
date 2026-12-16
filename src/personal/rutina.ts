@@ -29,7 +29,8 @@
  * nada, solo se decide cuándo y cuánto.
  */
 import type { DatabaseSync } from 'node:sqlite';
-import { wallClock } from '../datecontext.js';
+import { localTimeZone, wallClock, wallDateMinute } from '../datecontext.js';
+import { esSuperficieDueno } from '../owner-scope.js';
 import { foldAccents } from '../text.js';
 
 export type FranjaTipo = 'sueno' | 'trabajo' | 'foco' | 'libre';
@@ -95,7 +96,7 @@ function hhmm(min: number): string {
 
 /** «23:30», «7», «7.30», «7h30» → minutos; null si no es una hora. */
 export function parseHoraMin(raw: string): number | null {
-  const m = /^(\d{1,2})(?:[:.h](\d{2})?)?$/.exec(raw.trim());
+  const m = /^(\d{1,2})(?:[:.h](\d{2})|h)?$/i.exec(raw.trim());
   if (!m) return null;
   const h = Number(m[1]);
   const min = m[2] ? Number(m[2]) : 0;
@@ -172,7 +173,10 @@ export function inferirSueno(
   timestamps: readonly number[],
   timeZone: string,
 ): { inicioMin: number; finMin: number; confianza: number } | null {
-  const { diasObservados, tasa } = actividadPorHora(timestamps, timeZone);
+  return suenoPorHora(actividadPorHora(timestamps, timeZone));
+}
+
+function suenoPorHora({ diasObservados, tasa }: ActividadPorHora) {
   if (diasObservados < MIN_DIAS_APRENDIZAJE) return null;
   const quieta = tasa.map((t) => t <= 0.1);
   let mejor: { inicio: number; largo: number } | null = null;
@@ -180,11 +184,12 @@ export function inferirSueno(
     if (!quieta[inicio] || quieta[(inicio + 23) % 24]) continue; // solo inicios de racha
     let largo = 0;
     while (largo < 24 && quieta[(inicio + largo) % 24]) largo++;
+    // Excluir pausas diurnas ANTES de elegir: una más larga no anula la noche.
+    if (inicio > 5 && inicio + largo <= 24) continue;
     if (largo >= 5 && largo <= 12 && (!mejor || largo > mejor.largo)) mejor = { inicio, largo };
   }
   if (!mejor) return null;
   const horas = Array.from({ length: mejor.largo }, (_, i) => (mejor.inicio + i) % 24);
-  if (!horas.some((h) => h <= 5)) return null; // una siesta larga no es el sueño
   const media = horas.reduce((s, h) => s + (tasa[h] ?? 0), 0) / horas.length;
   return {
     inicioMin: mejor.inicio * 60,
@@ -202,7 +207,10 @@ export function proponerTrabajo(
   timestamps: readonly number[],
   timeZone: string,
 ): { inicioMin: number; finMin: number; confianza: number } | null {
-  const { diasLaborables, tasaLaborable } = actividadPorHora(timestamps, timeZone);
+  return trabajoPorHora(actividadPorHora(timestamps, timeZone));
+}
+
+function trabajoPorHora({ diasLaborables, tasaLaborable }: ActividadPorHora) {
   if (diasLaborables < MIN_DIAS_APRENDIZAJE) return null;
   let mejor: { inicio: number; largo: number } | null = null;
   for (let inicio = 6; inicio < 20; inicio++) {
@@ -242,11 +250,20 @@ export interface MomentoPersonal {
 export class RutinaPersonal {
   readonly #db: DatabaseSync;
   readonly #timeZone: () => string;
+  readonly #ownerId?: () => number | null | undefined;
 
-  constructor(db: DatabaseSync, opts: { timeZone?: () => string } = {}) {
+  constructor(
+    db: DatabaseSync,
+    opts: { timeZone?: () => string; ownerId?: () => number | null | undefined } = {},
+  ) {
     this.#db = db;
-    this.#timeZone = opts.timeZone ?? (() => Intl.DateTimeFormat().resolvedOptions().timeZone);
+    this.#timeZone = opts.timeZone ?? localTimeZone;
+    this.#ownerId = opts.ownerId;
     this.#db.exec(SCHEMA);
+  }
+
+  get timeZone(): string {
+    return this.#timeZone();
   }
 
   /** Declara (o re-declara) una franja. Re-declarar el mismo tipo+días sustituye. */
@@ -340,14 +357,24 @@ export class RutinaPersonal {
   #actividad(persona: string, now: number): number[] {
     const desde = now - VENTANA_APRENDIZAJE_DIAS * DIA;
     const propias = this.#db
-      .prepare('SELECT at FROM rutina_actividad WHERE persona=? AND at>=?')
-      .all(persona, desde) as Array<{ at: number }>;
+      .prepare('SELECT at FROM rutina_actividad WHERE persona=? AND at BETWEEN ? AND ?')
+      .all(persona, desde, now) as Array<{ at: number }>;
     const out = propias.map((r) => Number(r.at));
+    // Las sesiones solo se atribuyen al dueño y en sus superficies privadas.
+    if (persona !== PERSONA_DEFECTO) return out;
+    const ownerId = this.#ownerId?.();
     try {
-      const turnos = this.#db
-        .prepare("SELECT at FROM session_turns WHERE role='user' AND at>=?")
-        .all(desde) as Array<{ at: number }>;
-      for (const r of turnos) out.push(Number(r.at));
+      const ambitos = this.#db.prepare(
+        'SELECT DISTINCT scope FROM sessions WHERE scope IS NOT NULL',
+      );
+      const turnos = this.#db.prepare(
+        `SELECT t.at FROM sessions s JOIN session_turns t ON t.session_id=s.id
+         WHERE s.scope=? AND t.role='user' AND t.at BETWEEN ? AND ?`,
+      );
+      for (const s of ambitos.iterate()) {
+        if (typeof s.scope !== 'string' || !esSuperficieDueno(s.scope, ownerId)) continue;
+        for (const r of turnos.iterate(s.scope, desde, now)) out.push(Number(r.at));
+      }
     } catch {
       // Base sin sesiones (tests, otra superficie): el aprendizaje usa lo registrado.
     }
@@ -359,10 +386,9 @@ export class RutinaPersonal {
     persona: string,
     now: number = Date.now(),
   ): { sueno: Franja | null; trabajoPropuesto: Franja | null } {
-    const actividad = this.#actividad(persona, now);
-    const tz = this.#timeZone();
-    const sueno = inferirSueno(actividad, tz);
-    const trabajo = proponerTrabajo(actividad, tz);
+    const actividad = actividadPorHora(this.#actividad(persona, now), this.#timeZone());
+    const sueno = suenoPorHora(actividad);
+    const trabajo = trabajoPorHora(actividad);
     const mk = (
       tipo: FranjaTipo,
       dias: number[],
@@ -419,20 +445,26 @@ export class RutinaPersonal {
     return null;
   }
 
-  /** Próximo instante (resolución 5 min, hasta 72 h) en que la rutina deja pasar la prioridad. */
+  /** Próximo instante (resolución de un minuto, hasta 72 h) en que se puede avisar. */
   proximaVentana(persona: string, prioridad: PrioridadPersonal, desde: number): number {
     if (prioridad === 'critica') return desde;
-    const franjas = this.efectivas(persona, desde);
-    const paso = 5 * 60_000;
-    for (let at = desde; at <= desde + 72 * 3_600_000; at += paso) {
-      const w = wallClock(new Date(at), this.#timeZone());
+    const franjas = this.efectivas(persona, desde).filter(
+      (f) =>
+        f.tipo === 'sueno' ||
+        (f.tipo === 'foco' && prioridad !== 'alta') ||
+        (f.tipo === 'trabajo' && prioridad === 'baja'),
+    );
+    if (!franjas.length) return desde;
+    const zona = this.#timeZone();
+    // Avanzar por instantes reales, también en la hora repetida de otoño.
+    for (
+      let at = desde;
+      at <= desde + 72 * 3_600_000;
+      at = (Math.floor(at / 60_000) + 1) * 60_000
+    ) {
+      const w = wallClock(new Date(at), zona);
       const min = w.hour * 60 + w.minute;
-      const activas = franjas.filter((f) => franjaActiva(f, w.weekday, min));
-      const bloquea =
-        activas.some((f) => f.tipo === 'sueno') ||
-        (prioridad !== 'alta' && activas.some((f) => f.tipo === 'foco')) ||
-        (prioridad === 'baja' && activas.some((f) => f.tipo === 'trabajo'));
-      if (!bloquea) return at;
+      if (!franjas.some((f) => franjaActiva(f, w.weekday, min))) return at;
     }
     return desde + 72 * 3_600_000;
   }
@@ -486,9 +518,9 @@ export class RutinaPersonal {
     const rows = this.#db
       .prepare(
         `SELECT clase, count(*) AS n FROM avisos_personal
-         WHERE persona=? AND at>=? ${carril ? 'AND carril=?' : ''} GROUP BY clase`,
+         WHERE persona=? AND at BETWEEN ? AND ? ${carril ? 'AND carril=?' : ''} GROUP BY clase`,
       )
-      .all(...(carril ? [persona, now - ventanaMs, carril] : [persona, now - ventanaMs])) as Array<{
+      .all(persona, now - ventanaMs, now, ...(carril ? [carril] : [])) as Array<{
       clase: string;
       n: number;
     }>;
@@ -514,19 +546,35 @@ export class RutinaPersonal {
    * lo despausa (la señal más reciente manda).
    */
   carrilPausado(persona: string, carril: string, now: number = Date.now()): boolean {
-    if (this.descartesNetos(persona, now, 48 * 3_600_000, carril) < DESCARTES_PAUSA) return false;
-    const ultimo = this.#db
+    // Las 48 h terminan en el descarte que activó la pausa, no en «ahora».
+    // Reconstruir en una pasada también tras reiniciar. Un descarte aislado
+    // posterior no debe alargarla. A igualdad de hora prevalece el aceptado.
+    const ventana = 2 * DIA;
+    const inicio = now - PAUSA_CARRIL_MS;
+    const eventos = this.#db
       .prepare(
-        "SELECT max(at) AS at FROM avisos_personal WHERE persona=? AND carril=? AND clase='descarte'",
+        `SELECT at, clase FROM avisos_personal WHERE persona=? AND carril=?
+         AND at BETWEEN ? AND ? ORDER BY at, clase DESC`,
       )
-      .get(persona, carril) as { at: number | null };
-    if (ultimo.at === null || now - ultimo.at > PAUSA_CARRIL_MS) return false;
-    const aceptado = this.#db
-      .prepare(
-        "SELECT max(at) AS at FROM avisos_personal WHERE persona=? AND carril=? AND clase='aceptado'",
-      )
-      .get(persona, carril) as { at: number | null };
-    return aceptado.at === null || aceptado.at < ultimo.at;
+      .all(persona, carril, inicio - ventana, now) as Array<{ at: number; clase: string }>;
+    let primero = 0;
+    let saldo = 0;
+    let pausado = false;
+    for (const evento of eventos) {
+      let anterior = eventos[primero];
+      while (anterior && anterior.at < evento.at - ventana) {
+        saldo -= anterior.clase === 'descarte' ? 1 : -1;
+        anterior = eventos[++primero];
+      }
+      if (evento.clase === 'aceptado') {
+        saldo--;
+        pausado = false;
+      } else {
+        saldo++;
+        if (evento.at > inicio && saldo >= DESCARTES_PAUSA) pausado = true;
+      }
+    }
+    return pausado;
   }
 
   /** Resumen en llano de la rutina y el gobierno de avisos de la persona. */
@@ -557,16 +605,20 @@ export class RutinaPersonal {
         `- trabajo probable: ${hhmm(trabajoPropuesto.inicioMin)}–${hhmm(trabajoPropuesto.finMin)} lun–vie (propuesta de tu actividad, no aplicada; confírmala declarándola)`,
       );
     }
-    const m = this.momento(persona, now);
+    const w = wallClock(new Date(now), this.#timeZone());
+    const efectivas =
+      sueno && !declaradas.some((f) => f.tipo === 'sueno') ? [...declaradas, sueno] : declaradas;
+    const activas = efectivas.filter((f) => franjaActiva(f, w.weekday, w.hour * 60 + w.minute));
     lineas.push(
-      m.activas.length
-        ? `Ahora estás en: ${m.activas.map((f) => f.tipo).join(', ')}.`
+      activas.length
+        ? `Ahora estás en: ${activas.map((f) => f.tipo).join(', ')}.`
         : 'Ahora no estás en ninguna franja.',
     );
     const fijado = this.presupuestoFijado(persona);
+    const descartes = this.descartesNetos(persona, now);
     lineas.push(
       `Presupuesto personal: ${fijado === null ? 'el del ritmo de /avisos' : `${fijado} avisos/día`}` +
-        `${this.descartesNetos(persona, now) > 0 ? `, estrechado por ${this.descartesNetos(persona, now)} descartes netos esta semana` : ''}.`,
+        `${descartes > 0 ? `, estrechado por ${descartes} descartes netos esta semana` : ''}.`,
     );
     lineas.push(
       'Cambios: «/briefings rutina sueno 23:30-07:30», «/briefings rutina foco 09:00-11:00 lun-vie», «/briefings rutina borrar foco», «/briefings rutina presupuesto 5».',
@@ -603,14 +655,15 @@ const DIA_POR_NOMBRE: Record<string, number> = {
 
 function parseDias(raw: string): number[] | null {
   const t = foldAccents(raw.trim());
-  if (['cada dia', 'todos', 'diario', 'siempre'].includes(t)) return [0, 1, 2, 3, 4, 5, 6];
+  if (['cada dia', 'todos', 'todos los dias', 'diario', 'siempre'].includes(t))
+    return [0, 1, 2, 3, 4, 5, 6];
   if (['lun-vie', 'entre semana', 'laborables'].includes(t)) return [1, 2, 3, 4, 5];
   if (['finde', 'fin de semana', 'sab-dom'].includes(t)) return [0, 6];
-  const rango = /^([a-z]+)-([a-z]+)$/.exec(t);
+  const rango = /^(?:de )?([a-z]+)(?:\s*[-–—]\s*| a )([a-z]+)$/.exec(t);
   if (rango) {
     const a = DIA_POR_NOMBRE[rango[1] ?? ''];
     const b = DIA_POR_NOMBRE[rango[2] ?? ''];
-    if (a === undefined || b === undefined) return null;
+    if (typeof a !== 'number' || typeof b !== 'number') return null;
     const dias: number[] = [];
     for (let d = a; ; d = (d + 1) % 7) {
       dias.push(d);
@@ -619,10 +672,11 @@ function parseDias(raw: string): number[] | null {
     return dias;
   }
   const dias = t
+    .replace(/\s+y\s+/g, ' ')
     .split(/[\s,]+/)
     .filter(Boolean)
     .map((p) => DIA_POR_NOMBRE[p]);
-  return dias.length && dias.every((d) => d !== undefined) ? (dias as number[]) : null;
+  return dias.length && dias.every((d) => typeof d === 'number') ? dias : null;
 }
 
 /** «rutina [sueno|trabajo|foco|libre HH:MM-HH:MM [días]|borrar [tipo]|presupuesto N|off]» */
@@ -632,6 +686,8 @@ export function parseRutinaCommand(args: string): RutinaCommand {
   const partes = raw.split(/\s+/);
   const [primera, ...resto] = partes as [string, ...string[]];
   if (primera === 'borrar' || primera === 'quitar') {
+    if (resto.length > 1)
+      return { kind: 'error', error: 'Para borrar una franja, indica solo su tipo.' };
     const tipo = resto[0] as FranjaTipo | undefined;
     if (tipo !== undefined && !TIPOS.includes(tipo)) {
       return { kind: 'error', error: `«${tipo}» no es una franja: sueno, trabajo, foco o libre.` };
@@ -643,7 +699,7 @@ export function parseRutinaCommand(args: string): RutinaCommand {
     if (v === 'off' || v === 'normal' || v === undefined)
       return { kind: 'presupuesto', valor: null };
     const n = Number(v);
-    if (!Number.isInteger(n) || n < 1 || n > 50) {
+    if (!/^\d{1,2}$/.test(v) || !Number.isInteger(n) || n < 1 || n > 50 || resto.length > 1) {
       return {
         kind: 'error',
         error: 'El presupuesto personal va de 1 a 50 avisos al día (u «off»).',
@@ -651,7 +707,7 @@ export function parseRutinaCommand(args: string): RutinaCommand {
     }
     return { kind: 'presupuesto', valor: n };
   }
-  const tipo = (primera === 'sueno' || primera === 'dormir' ? 'sueno' : primera) as FranjaTipo;
+  const tipo = (primera === 'duermo' || primera === 'dormir' ? 'sueno' : primera) as FranjaTipo;
   if (!TIPOS.includes(tipo)) {
     return {
       kind: 'error',
@@ -659,13 +715,16 @@ export function parseRutinaCommand(args: string): RutinaCommand {
         'Prueba «/briefings rutina sueno 23:30-07:30», «/briefings rutina foco 09:00-11:00 lun-vie» o «/briefings rutina» para verla.',
     };
   }
-  const rango = /^(\d{1,2}(?::\d{2})?)-(\d{1,2}(?::\d{2})?)$/.exec(resto[0] ?? '');
+  const rango =
+    /^(?:de )?(?:las? )?([\d:.h]+)(?:\s*[-–—]\s*| a (?:las? )?)([\d:.h]+)(?: (.+))?$/.exec(
+      resto.join(' '),
+    );
   const inicioMin = rango ? parseHoraMin(rango[1] ?? '') : null;
   const finMin = rango ? parseHoraMin(rango[2] ?? '') : null;
   if (inicioMin === null || finMin === null) {
     return { kind: 'error', error: `Dime la franja como «${tipo} 23:30-07:30» (inicio-fin).` };
   }
-  const diasRaw = resto.slice(1).join(' ');
+  const diasRaw = rango?.[3] ?? '';
   const dias = diasRaw ? parseDias(diasRaw) : [0, 1, 2, 3, 4, 5, 6];
   if (!dias)
     return {
@@ -759,17 +818,38 @@ export function revisionPersonal(input: {
       `Objetivo bloqueado «${o.titulo}»${o.bloqueo ? `: ${o.bloqueo}` : ' — necesita tu decisión'}.`,
     );
   }
-  const compromisos = [...input.compromisos].sort((a, b) =>
-    (a.venceAt ?? '9999').localeCompare(b.venceAt ?? '9999'),
-  );
-  for (const c of compromisos) {
-    const vence = c.venceAt ? Date.parse(c.venceAt) : Number.NaN;
-    if (!Number.isNaN(vence) && vence < now) {
+  const zona = input.rutina?.timeZone ?? localTimeZone();
+  const persona = input.persona ?? PERSONA_DEFECTO;
+  const revisarAt = input.rutina?.proximaVentana(persona, 'normal', now) ?? now;
+  const sinVentana =
+    revisarAt >= now + 72 * 3_600_000 &&
+    Boolean(input.rutina?.bloqueo(persona, 'normal', revisarAt));
+  const plazos = input.compromisos
+    .map((c) => ({ c, vence: c.venceAt ? Date.parse(c.venceAt) : Number.NaN }))
+    .filter(({ vence }) => Number.isFinite(vence))
+    .sort((a, b) => a.vence - b.vence);
+  for (const { c, vence } of plazos) {
+    if (vence < now) {
+      const retraso = now - vence;
+      const plazo =
+        retraso < 60_000
+          ? 'menos de un minuto'
+          : retraso < 3_600_000
+            ? `${Math.floor(retraso / 60_000)} min`
+            : retraso < DIA
+              ? `${Math.floor(retraso / 3_600_000)} h`
+              : `${Math.floor(retraso / DIA)} d`;
       piden.push(
-        `Compromiso vencido «${c.titulo}» (venció hace ${Math.max(0, Math.floor((now - vence) / DIA))} d): ciérralo con evidencia o reprograma.`,
+        `Compromiso vencido «${c.titulo}» (hace ${plazo}). Confirma si se completó o elige otra fecha.`,
       );
-    } else if (!Number.isNaN(vence) && vence - now <= 48 * 3_600_000) {
-      piden.push(`Compromiso a punto de vencer «${c.titulo}» (${c.venceAt?.slice(0, 10)}).`);
+    } else if (vence <= revisarAt && revisarAt > now) {
+      piden.push(
+        `«${c.titulo}» vence el ${wallDateMinute(new Date(vence), zona)}. Si esperas a tu próxima ventana de revisión, se agotará el plazo.`,
+      );
+    } else if (vence - now <= 48 * 3_600_000) {
+      piden.push(
+        `Compromiso a punto de vencer «${c.titulo}» (${wallDateMinute(new Date(vence), zona)}).`,
+      );
     }
   }
   for (const o of input.objetivos.filter((g) => g.estado === 'proposed')) {
@@ -783,7 +863,7 @@ export function revisionPersonal(input: {
       );
     }
   }
-  for (const c of compromisos) {
+  for (const c of input.compromisos) {
     if (c.venceAt) continue;
     const d = dias(c.actualizadoAt);
     if (d !== null && d >= DIAS_ESTANCADO) {
@@ -791,9 +871,6 @@ export function revisionPersonal(input: {
     }
   }
 
-  const revisarAt = input.rutina
-    ? input.rutina.proximaVentana(input.persona ?? PERSONA_DEFECTO, 'normal', now)
-    : now;
   const activos = input.objetivos.filter((g) => g.estado === 'active').length;
   const lineas = [
     `Revisión personal: ${activos} objetivo(s) activo(s), ${input.compromisos.length} compromiso(s) abierto(s).`,
@@ -803,11 +880,13 @@ export function revisionPersonal(input: {
   } else {
     lineas.push('Pide tu ojo, en este orden:', ...piden.map((p) => `- ${p}`));
   }
-  if (revisarAt > now) {
-    const w = wallClock(new Date(revisarAt), Intl.DateTimeFormat().resolvedOptions().timeZone);
-    lineas.push(
-      `Buen momento para revisarlo según tu rutina: ${String(w.hour).padStart(2, '0')}:${String(w.minute).padStart(2, '0')} (fuera de sueño y foco).`,
-    );
+  if (sinVentana) {
+    lineas.push('Tu rutina no deja tiempo libre para revisar en las próximas 72 horas.');
+  } else if (revisarAt > now) {
+    const fecha = wallDateMinute(new Date(revisarAt), zona);
+    const hoy = wallDateMinute(new Date(now), zona).slice(0, 10);
+    const inicio = fecha.startsWith(hoy) ? `hoy a las ${fecha.slice(11)}` : `el ${fecha}`;
+    lineas.push(`Tu próxima ventana fuera de sueño y foco empieza ${inicio}.`);
   }
   return { texto: lineas.join('\n'), pidenDecision: piden, revisarAt };
 }

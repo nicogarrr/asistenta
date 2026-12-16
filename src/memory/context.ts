@@ -23,10 +23,11 @@
  * maximum, never a promise: the cap wins.
  */
 import { localDay } from '../datecontext.js';
-import { type MemoryEntry, memoriaCaducada } from '../memory.js';
-import { foldAccents, sliceSafe } from '../text.js';
+import { isMemoryTerm, type MemoryEntry, memoriaCaducada } from '../memory.js';
+import { sliceSafe } from '../text.js';
 import { plainInline } from '../utils.js';
 import { LEARNED_TAG } from './learned-rules.js';
+import { compileTerms, memoryWords } from './lexical.js';
 
 /** Hard ceiling for the rendered memory section, header and tail included. */
 export const MEMORY_CONTEXT_CAP = 2400;
@@ -70,7 +71,7 @@ export interface MemoryContextRender {
   fullShown: number;
   /** Bloque volátil con los relevantes de este turno completos ('' si ninguno). */
   relevantBody: string;
-  /** Recuerdos completos en relevantBody. */
+  /** Recuerdos en relevantBody, incluido el primero si hubo que acortarlo. */
   relevantShown: number;
 }
 
@@ -96,39 +97,23 @@ function indexLine(entry: MemoryEntry): string {
 interface Row {
   entry: MemoryEntry;
   full: boolean;
+  line: string;
+  hidden: boolean;
 }
 
 /** Lo temporal lleva su fecha límite a la vista: el modelo sabe que no es para siempre. */
 const hasta = (entry: MemoryEntry) => (entry.caduca ? ` (vale hasta ${entry.caduca})` : '');
 
-const rowLine = (r: Row) =>
-  r.full
-    ? `- ${plainInline(r.entry.text)}${hasta(r.entry)}`
-    : `${indexLine(r.entry)}${hasta(r.entry)}`;
+const compactLine = (entry: MemoryEntry) => indexLine(entry) + hasta(entry);
 
-const STOPWORDS = new Set(
-  'que los las una uno unos unas del con por para como cuando donde cuanto cuanta cual cuales quien este esta esto ese esa eso hay son era fue han has tener tiene tengo quiero quieres puedes puede hacer dime sabes recuerdas sobre entre hasta desde tambien muy mas menos algo nada todo toda todos todas'.split(
-    ' ',
-  ),
-);
-
-function queryTokens(query: string): string[] {
-  return [...new Set(foldAccents(query).split(/[^\p{L}\p{N}]+/u))].filter(
-    (t) => t.length >= 4 && !STOPWORDS.has(t),
-  );
+function relevanceFor(tokens: readonly string[]) {
+  const score = compileTerms(tokens, 2);
+  return (entry: MemoryEntry) => score(memoryWords(entry.text), memoryWords(entry.tags.join(' ')));
 }
 
 /** Relevancia léxica determinista: palabra en el texto = 1, en etiquetas = 2. */
 export function memoryRelevance(entry: MemoryEntry, tokens: readonly string[]): number {
-  if (tokens.length === 0) return 0;
-  const text = foldAccents(entry.text);
-  const tags = entry.tags.map((t) => foldAccents(t));
-  let score = 0;
-  for (const token of tokens) {
-    if (tags.some((t) => t === token || t.includes(token))) score += 2;
-    else if (text.includes(token)) score += 1;
-  }
-  return score;
+  return relevanceFor(tokens)(entry);
 }
 
 /**
@@ -160,51 +145,86 @@ export function renderMemoryContext(
   const selective = opts.selective === true;
   const fullRecent = selective ? 2 : MEMORY_CONTEXT_FULL_RECENT;
   const cap = selective ? MEMORY_CONTEXT_SELECTIVE_CAP : MEMORY_CONTEXT_CAP;
-  const rows: Row[] = active.map((entry, i) => ({
-    entry,
-    full: i >= active.length - fullRecent || pinned(entry),
-  }));
+  // Contabiliza cada línea una vez. Reconstruir el texto en cada descarte
+  // convertía el recorte de historiales largos en un bucle cuadrático.
+  let length = header.length;
+  let fullShown = 0;
+  const rows: Row[] = active.map((entry, i) => {
+    // Si ni siquiera cabe sola, pasa a índice antes de sacrificar otras
+    // notas. Así conserva el id para get y el vencimiento.
+    const full =
+      (i >= active.length - fullRecent || pinned(entry)) &&
+      header.length + 3 + entry.text.length + hasta(entry).length <= cap;
+    const line = full ? `- ${plainInline(entry.text)}${hasta(entry)}` : compactLine(entry);
+    length += line.length + 1;
+    if (full) fullShown++;
+    return { entry, line, full, hidden: false };
+  });
   const tail = (k: number) => `- … y ${k} más (usa memory action=list)`;
-  const build = (rs: Row[], hidden: number) =>
-    [header, ...rs.map(rowLine), ...(hidden > 0 ? [tail(hidden)] : [])].join('\n');
-  // Phase 1: compact the oldest full entries to index rows (never the newest).
-  let fullShown = rows.filter((r) => r.full).length;
-  while (fullShown > 1 && build(rows, 0).length > cap) {
-    const oldestFull = rows.find((r) => r.full && !pinned(r.entry)) ?? rows.find((r) => r.full);
-    if (!oldestFull) break;
-    oldestFull.full = false;
+  // En las dos fases las reglas aprendidas son las últimas en ceder.
+  const order = [...rows.filter((r) => !pinned(r.entry)), ...rows.filter((r) => pinned(r.entry))];
+  for (const row of order) {
+    if (length <= cap || fullShown <= 1) break;
+    if (!row.full) continue;
+    const line = compactLine(row.entry);
+    length += line.length - row.line.length;
+    row.line = line;
+    row.full = false;
     fullShown--;
   }
-  // Phase 2: only then drop the oldest rows entirely, counted in the tail.
   let hidden = 0;
-  while (rows.length > 1 && build(rows, hidden).length > cap) {
-    const drop = rows.findIndex((r) => !pinned(r.entry));
-    rows.splice(drop >= 0 ? drop : 0, 1);
+  for (const row of order) {
+    if (rows.length - hidden <= 1 || length + (hidden ? tail(hidden).length + 1 : 0) <= cap) break;
+    length -= row.line.length + 1;
+    if (row.full) fullShown--;
+    row.hidden = true;
     hidden++;
   }
-  let body = build(rows, hidden);
-  // One pathological entry could exceed the cap on its own; the cap still holds.
-  if (body.length > cap) body = `${sliceSafe(body, cap - 1)}…`;
+  const visible = rows.filter((r) => !r.hidden);
+  const suffix = hidden ? `\n${tail(hidden)}` : '';
+  let body = [header, ...visible.map((r) => r.line)].join('\n');
+  if (body.length + suffix.length > cap) {
+    // La última fila puede caber sola pero no junto al recuento de ocultas.
+    const last = visible[0];
+    if (last?.full) {
+      body = `${header}\n${compactLine(last.entry)}`;
+      last.full = false;
+      fullShown--;
+    }
+    if (body.length + suffix.length > cap) body = `${sliceSafe(body, cap - suffix.length - 1)}…`;
+  }
+  body += suffix;
   // Relevantes del turno: completos en bloque volátil, sin repetir los que ya
   // van completos en el núcleo estable (reglas aprendidas y recientes).
   let relevantBody = '';
   let relevantShown = 0;
   if (selective && opts.query) {
-    const tokens = queryTokens(opts.query);
-    const alreadyFull = new Set(rows.filter((r) => r.full).map((r) => r.entry.id));
-    const ranked = active
-      .map((entry, i) => ({ entry, i, score: memoryRelevance(entry, tokens) }))
-      .filter((r) => r.score > 0 && !alreadyFull.has(r.entry.id))
-      .sort((a, b) => b.score - a.score || b.i - a.i)
-      .slice(0, MEMORY_RELEVANT_MAX);
+    const tokens = memoryWords(opts.query).filter(isMemoryTerm);
+    const score = relevanceFor(tokens);
+    const ranked: { entry: MemoryEntry; score: number }[] = [];
+    if (tokens.length) {
+      for (let i = rows.length - 1; i >= 0; i--) {
+        const row = rows[i];
+        if (!row || (row.full && !row.hidden)) continue;
+        const { entry } = row;
+        const value = score(entry);
+        if (value) ranked.push({ entry, score: value });
+      }
+      ranked.sort((a, b) => b.score - a.score);
+    }
     const lines: string[] = [];
     let used = 0;
     for (const { entry } of ranked) {
-      const line = `- [${entry.id}] (${entry.date}) ${plainInline(entry.text)}${hasta(entry)}`;
-      if (used + line.length + 1 > MEMORY_RELEVANT_CAP && lines.length > 0) break;
+      const prefix = `- [${entry.id}] (${entry.date}) `;
+      const end = hasta(entry);
+      const room = MEMORY_RELEVANT_CAP - used - prefix.length - end.length;
+      if (room <= 0 || (lines.length > 0 && entry.text.length > room)) continue;
+      const text = plainInline(entry.text);
+      const line = prefix + (text.length > room ? `${sliceSafe(text, room - 1)}…` : text) + end;
       lines.push(line);
       used += line.length + 1;
       relevantShown++;
+      if (relevantShown === MEMORY_RELEVANT_MAX || used >= MEMORY_RELEVANT_CAP) break;
     }
     relevantBody = lines.join('\n');
   }

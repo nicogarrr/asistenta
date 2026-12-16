@@ -19,6 +19,7 @@ import { localDay, localTimeZone } from './datecontext.js';
 import { writeFileReplacing } from './fs-tmp.js';
 import { log } from './log.js';
 import type { EntityGraphStore } from './memory/entity-graph.js';
+import { compileTerms, memoryWords } from './memory/lexical.js';
 import {
   ETIQUETA_ASISTENTA,
   esLineaRelacionadoAuto,
@@ -436,7 +437,7 @@ function normalizeTags(tags: string[] | undefined): string[] {
  * similarity that is hard to argue with when it picks the wrong memory.
  */
 /**
- * Palabras vacías es/en: no dicen de qué va la consulta. Como el casamiento es por
+ * Palabras vacías es/en: no dicen de qué va la consulta. Con el antiguo casamiento por
  * subcadena, «de», «el» o «la» aparecían dentro de casi cualquier nota y una
  * pregunta SIN respuesta («¿cuántos hijos tiene?») devolvía ~9 de 10 notas
  * (medido en qa/recall-bench). Se comparan en minúsculas y sin tildes.
@@ -460,18 +461,35 @@ export interface RecallOptions {
   today?: string;
 }
 
+/** Muletillas de petición que por sí solas no identifican un recuerdo. */
+const REQUEST_WORDS = new Set(
+  'cuanta ese esa eso has tener tengo quiero quieres quiere puedes puede puedo hacer dime sabes recuerdas tambien mas menos nada todo toda todos todas hola tal usa utiliza'.split(
+    ' ',
+  ),
+);
+
+export function isMemoryTerm(t: string): boolean {
+  return (t.length >= 2 || /^\d$/.test(t)) && !RECALL_STOPWORDS.has(t) && !REQUEST_WORDS.has(t);
+}
+
+function compileRecall(query: string) {
+  const terms = memoryWords(query);
+  if (!terms.length) return () => 0;
+  const score = compileTerms(terms.filter(isMemoryTerm));
+  // La consulta literal conserva su bonificación incluso si consta de palabras
+  // vacías («por qué»), pero solo entre límites de palabra («IVA» ≠ «activa»).
+  const phrase = ` ${terms.join(' ')} `;
+  return (entry: MemoryEntry) => {
+    const words = memoryWords(entry.text);
+    const tags = memoryWords(entry.tags.join(' '));
+    const literal =
+      ` ${words.join(' ')} `.includes(phrase) || ` ${tags.join(' ')} `.includes(phrase);
+    return (literal ? 4 : 0) + score(words, tags);
+  };
+}
+
 export function scoreEntry(entry: MemoryEntry, query: string): number {
-  const needle = foldAccents(query.trim());
-  const haystack = foldAccents(`${entry.text} ${entry.tags.join(' ')}`);
-  if (!needle) return 0;
-  const words = new Set(haystack.split(/[^\p{L}\p{N}]+/u).filter(Boolean));
-  let score = haystack.includes(needle) ? 4 : 0;
-  for (const token of needle.split(/[^\p{L}\p{N}]+/u).filter((t) => t.length > 1)) {
-    if (RECALL_STOPWORDS.has(token)) continue;
-    if (words.has(token)) score += 1;
-    else if (haystack.includes(token)) score += 0.5;
-  }
-  return score;
+  return compileRecall(query)(entry);
 }
 
 const LOCK_STALE_MS = 30_000;
@@ -867,23 +885,26 @@ export class MemoryStore {
     return separarFrontmatter(text.split(/\r?\n/)).cuerpo;
   }
 
-  /** Los hechos de un chat que están en ficheros de tema, leídos ahora mismo del disco. */
-  #hechosEnTemas(scope: string): MemoryEntry[] {
-    const entries: MemoryEntry[] = [];
+  /** Una pasada por los temas de disco para todos los ámbitos autorizados.
+   * Sin caché entre turnos: se ven también las ediciones manuales. */
+  #agruparTemas(scopes: readonly string[]): Map<string, MemoryEntry[]> {
+    const groups = new Map<string, MemoryEntry[]>(scopes.map((s) => [s, []]));
+    if (!groups.size) return groups;
     for (const tema of this.#temaFiles()) {
       for (const line of this.#lineasTema(tema)) {
         const hit = parseTemaLine(line);
         if (!hit) continue;
-        if ((hit.chat ?? this.#sinChat) !== scope) continue;
-        entries.push({ ...hit.entry, tema });
+        groups.get(hit.chat ?? this.#sinChat)?.push({ ...hit.entry, tema });
       }
     }
-    return entries;
+    return groups;
   }
 
-  #loadTemas(scope: string): MemoryDoc {
-    const entries = this.#hechosEnTemas(scope);
-    const leido = new Map(entries.map((e) => [e.id, firmaHecho(e)]));
+  #hechosEnTemas(scope: string): MemoryEntry[] {
+    return this.#agruparTemas([scope]).get(scope) ?? [];
+  }
+
+  #completarTemas(scope: string, entries: MemoryEntry[]): MemoryEntry[] {
     // Lo que siga en un fichero por chat (migración pendiente o fallida) también cuenta.
     const legacy = this.fileFor(scope);
     if (existsSync(legacy) && this.#esFicheroPorChat(legacy)) {
@@ -892,9 +913,13 @@ export class MemoryStore {
       for (const e of doc.entries) if (!ids.has(e.id)) entries.push(e);
     }
     // Orden por fecha (estable): el más antiguo primero, como en un fichero por chat.
-    const order = entries.map((e, i) => ({ e, i }));
-    order.sort((a, b) => a.e.date.localeCompare(b.e.date) || a.i - b.i);
-    const doc: MemoryDoc = { scope, entries: order.map((x) => x.e), notes: [] };
+    return entries.sort((a, b) => a.date.localeCompare(b.date));
+  }
+
+  #loadTemas(scope: string): MemoryDoc {
+    const entries = this.#hechosEnTemas(scope);
+    const leido = new Map(entries.map((e) => [e.id, firmaHecho(e)]));
+    const doc: MemoryDoc = { scope, entries: this.#completarTemas(scope, entries), notes: [] };
     this.#leido.set(doc, leido);
     this.#trasLeer?.(scope);
     return doc;
@@ -1435,24 +1460,24 @@ export class MemoryStore {
     limit: number = DEFAULT_RECALL,
     opts: RecallOptions = {},
   ): MemoryEntry[] {
-    const cap = Math.max(1, Math.min(MAX_RECALL, Math.floor(limit)));
-    const day = opts.today ?? today();
-    const includeExpired = opts.includeExpired === true;
-    const scored = this.#load(scope)
-      .entries.filter(
-        (e) => e.supersededBy === null && (includeExpired || !memoriaCaducada(e, day)),
-      )
-      .map((entry, index) => ({ entry, index, score: scoreEntry(entry, query) }))
-      .filter((hit) => hit.score > 0);
-    // Newer first on a tie, so a recent clarification wins over the noise it
-    // shares vocabulary with.
-    scored.sort((a, b) => b.score - a.score || b.index - a.index);
-    return scored.slice(0, cap).map((hit) => hit.entry);
+    return this.recallIn([scope], query, limit, opts);
+  }
+
+  /** Mantiene el ámbito de cada nota para la deduplicación y la telemetría.
+   * Al ser solo lectura no se calculan las firmas de la fusión de escrituras. */
+  allByScope(scopes: readonly string[]): Map<string, MemoryEntry[]> {
+    if (!this.porTema) return new Map([...new Set(scopes)].map((s) => [s, this.all(s)]));
+    const groups = this.#agruparTemas(scopes);
+    for (const [scope, entries] of groups) {
+      this.#completarTemas(scope, entries);
+      this.#trasLeer?.(scope);
+    }
+    return groups;
   }
 
   /** Every entry across several scopes (see memoryScopesFor), file order kept per scope. */
   allIn(scopes: readonly string[]): MemoryEntry[] {
-    return [...new Set(scopes)].flatMap((scope) => this.all(scope));
+    return [...this.allByScope(scopes).values()].flat();
   }
 
   getIn(scopes: readonly string[], id: string): MemoryEntry | null {
@@ -1476,17 +1501,21 @@ export class MemoryStore {
     opts: RecallOptions = {},
   ): MemoryEntry[] {
     const cap = Math.max(1, Math.min(MAX_RECALL, Math.floor(limit)));
-    const unique = [...new Set(scopes)];
-    if (unique.length === 1) return this.recall(unique[0] as string, query, cap, opts);
-    const hits = unique.flatMap((scope, rank) =>
-      this.recall(scope, query, MAX_RECALL, opts).map((entry, index) => ({
-        entry,
-        rank,
-        index,
-        score: scoreEntry(entry, query),
-      })),
-    );
-    hits.sort((a, b) => b.score - a.score || a.rank - b.rank || a.index - b.index);
+    const day = opts.today ?? today();
+    const score = compileRecall(query);
+    const hits: { entry: MemoryEntry; score: number }[] = [];
+    // El orden estable resuelve empates: primero el ámbito propio y, dentro
+    // de cada uno, las aclaraciones más recientes.
+    for (const entries of this.allByScope(scopes).values()) {
+      for (let i = entries.length - 1; i >= 0; i--) {
+        const entry = entries[i];
+        if (!entry || entry.supersededBy !== null) continue;
+        if (!opts.includeExpired && memoriaCaducada(entry, day)) continue;
+        const value = score(entry);
+        if (value > 0) hits.push({ entry, score: value });
+      }
+    }
+    hits.sort((a, b) => b.score - a.score);
     return hits.slice(0, cap).map((hit) => hit.entry);
   }
 
@@ -1495,7 +1524,7 @@ export class MemoryStore {
     if (this.porTema) {
       const set = new Set<string>();
       for (const tema of this.#temaFiles()) {
-        for (const line of readFileSync(this.#temaPath(tema), 'utf8').split(/\r?\n/)) {
+        for (const line of this.#lineasTema(tema)) {
           const hit = parseTemaLine(line);
           if (hit) set.add(hit.chat ?? this.#sinChat);
         }
@@ -1579,7 +1608,10 @@ export class MemoryStore {
   buscarArchivo(scopes: readonly string[], query: string, limit = 5): MemoryEntry[] {
     const dirArchivo = join(this.dir, CARPETA_ARCHIVO);
     if (!query.trim() || !existsSync(dirArchivo)) return [];
-    const legacy = new Set(scopes.map((s) => scopeToFilename(s)));
+    const legacy = new Map(scopes.map((s) => [scopeToFilename(s), s]));
+    const allowed = new Set(scopes);
+    const rank = compileRecall(query);
+    const day = today();
     const hits: Array<{ e: MemoryEntry; score: number }> = [];
     const vistos = new Set<string>();
     for (const name of readdirSync(dirArchivo).sort()) {
@@ -1588,10 +1620,16 @@ export class MemoryStore {
       for (const line of text.split(/\r?\n/)) {
         const hit = parseTemaLine(line);
         if (!hit) continue;
-        const chat = hit.chat ?? (legacy.has(name) ? scopes[0] : this.#sinChat);
-        if (!chat || !scopes.includes(chat) || hit.entry.supersededBy !== null) continue;
+        const chat = hit.chat ?? legacy.get(name) ?? this.#sinChat;
+        if (
+          !chat ||
+          !allowed.has(chat) ||
+          hit.entry.supersededBy !== null ||
+          memoriaCaducada(hit.entry, day)
+        )
+          continue;
         if (vistos.has(hit.entry.id)) continue;
-        const score = scoreEntry(hit.entry, query);
+        const score = rank(hit.entry);
         if (score <= 0) continue;
         vistos.add(hit.entry.id);
         hits.push({ e: hit.entry, score });

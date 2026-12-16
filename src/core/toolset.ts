@@ -61,18 +61,13 @@ export { LOADER_TOOL_NAME };
  * (append-only): cargar un grupo de 12 o ir acumulando dominios convertía el hilo
  * en el modo full que el diferido quería evitar. Con tope, cargar por encima
  * desaloja la cargada hace más tiempo (LRU por carga/uso pedido); la desalojada
- * se puede recargar con el cargador, que sigue listándola. Un lote (grupo) nunca
- * se desaloja a sí mismo: el desalojo solo toca lo cargado antes del lote.
+ * se puede recargar con el cargador, que sigue listándola. Si una petición
+ * desborda el tope, los nombres explícitos tienen prioridad sobre los grupos
+ * y el cargador señala lo pendiente para pedirlo después por nombre.
  */
 export const MAX_LOADED_TOOLS = 10;
 
-/**
- * Caducidad por inactividad, en llamadas a `active()` (≈ turnos: el agente la
- * llama al empezar cada run y cuando la versión cambia dentro de un run). Una
- * herramienta no vuelta a pedir en 30 turnos deja de viajar; si hace falta otra
- * vez, el modelo la recarga en un paso. Sin esto, `browser` (~1.180 tokens
- * medidos) cargado para un tren seguía pagándose en cada «gracias» posterior.
- */
+/** Turnos sin uso antes de dejar de enviar el esquema de una herramienta. */
 export const LOADED_TOOL_IDLE_TURNS = 30;
 
 /**
@@ -83,19 +78,30 @@ export const LOADED_TOOL_IDLE_TURNS = 30;
  */
 export const THREAD_ALLOW_TOOLS: string[] = threadAllowToolNames();
 
+/** Solo para buscar en el catálogo: la llamada a la herramienta conserva su nombre exacto. */
+function catalogKey(name: string): string {
+  return name
+    .trim()
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/\p{M}/gu, '')
+    .replace(/[\s-]+/g, '_');
+}
+
 export class ToolLoadout {
   readonly #base: AgentTool[];
   readonly #deferred = new Map<string, { tool: AgentTool; spec: DeferredSpec }>();
   readonly #groups = new Map<string, string[]>();
   /** Preserva el orden de inserción (append-only) para no invalidar el prefijo en caché. */
   readonly #loaded: string[] = [];
-  readonly #loadedSet = new Set<string>();
+  /** null marca una clave ambigua: solo sirve el nombre exacto. */
+  readonly #byKey = new Map<string, string | null>();
   readonly #extras = new Map<string, AgentTool>();
   readonly #staticLoaderDesc: string;
   #version = 0;
-  /** Reloj de turnos: sube en cada `active()`. */
+  /** El reloj no avanza al refrescar las herramientas dentro de un turno. */
   #clock = 0;
-  /** Último turno en que cada cargada se cargó o se volvió a pedir. */
+  /** Mapa en orden LRU, independiente del orden de envío estable de #loaded. */
   readonly #touched = new Map<string, number>();
 
   constructor(
@@ -104,10 +110,16 @@ export class ToolLoadout {
   ) {
     this.#base = [];
     for (const t of tools) {
-      const spec = specs[t.name] ?? autoMcpDeferredSpec(t.name);
+      const spec =
+        (Object.hasOwn(specs, t.name) ? specs[t.name] : undefined) ?? autoMcpDeferredSpec(t.name);
       if (spec) {
         this.#deferred.set(t.name, { tool: t, spec });
-        const g = spec.group?.trim().toLowerCase();
+        for (const name of [t.name, ...(spec.aliases ?? [])]) {
+          const key = catalogKey(name);
+          const prev = this.#byKey.get(key);
+          this.#byKey.set(key, prev === undefined || prev === t.name ? t.name : null);
+        }
+        const g = spec.group && catalogKey(spec.group);
         if (g) {
           const list = this.#groups.get(g) ?? [];
           list.push(t.name);
@@ -129,22 +141,11 @@ export class ToolLoadout {
     }
     // Catálogo agrupado ultra-compacto (~550 chars para ~60 herramientas) y estático:
     // no cambia al cargar herramientas, manteniendo el prefijo de caché intacto.
-    const byGroup = new Map<string, string[]>();
-    const ungrouped: string[] = [];
-    for (const [name, { spec }] of this.#deferred) {
-      const g = spec.group?.trim().toLowerCase();
-      if (g) {
-        const list = byGroup.get(g) ?? [];
-        list.push(name);
-        byGroup.set(g, list);
-      } else {
-        ungrouped.push(name);
-      }
-    }
     const segments: string[] = [];
-    for (const [g, list] of byGroup) segments.push(`${g}: ${list.join(', ')}`);
+    for (const [g, list] of this.#groups) segments.push(`${g}: ${list.join(', ')}`);
+    const ungrouped = [...this.#deferred].filter(([, d]) => !d.spec.group?.trim()).map(([n]) => n);
     if (ungrouped.length) segments.push(`otras: ${ungrouped.join(', ')}`);
-    return `Carga solo las tools que necesites, por nombre o lista (grupo solo si necesitas varias): ${segments.join(' | ')}.`;
+    return `Carga por nombre, lista separada por comas o grupo:nombre (máx. ${MAX_LOADED_TOOLS} diferidas): ${segments.join(' | ')}.`;
   }
 
   /** Changes whenever the active set changes, so callers can tell cheaply. */
@@ -178,73 +179,56 @@ export class ToolLoadout {
 
   load(name: string): boolean {
     if (!this.#deferred.has(name)) return false;
-    this.#touch(name);
-    if (!this.#loadedSet.has(name)) {
-      this.#loadedSet.add(name);
-      this.#loaded.push(name);
-      this.#version++;
-      this.#evict(new Set([name]));
-    }
+    this.#activate([name]);
     return true;
   }
 
-  /** Marca uso pedido: refresca caducidad y posición LRU sin cambiar el orden enviado. */
-  #touch(name: string): void {
-    this.#touched.set(name, this.#clock);
+  /** Usarla cuenta aunque el modelo no haya tenido que volver a pedirla al cargador. */
+  markUsed(name: string): void {
+    if (this.#touched.delete(name)) this.#touched.set(name, this.#clock);
   }
 
   /**
-   * Desaloja las cargadas menos recientemente pedidas hasta caber en el tope,
-   * sin tocar el lote que acaba de cargarse (`keep`). El orden de envío de las
-   * que quedan no cambia; solo sale la desalojada.
+   * Un único lote para nombres, grupos y precarga. Primero se decide qué cabe.
+   * Al tocar los seleccionados al final del mapa, el desalojo solo afecta a los
+   * anteriores que nadie pidió. Una herramienta no figura dos veces en el recibo.
    */
-  #evict(keep: ReadonlySet<string>): void {
-    while (this.#loadedSet.size > MAX_LOADED_TOOLS) {
-      let victim: string | undefined;
-      let victimAt = Number.POSITIVE_INFINITY;
-      for (const name of this.#loaded) {
-        if (keep.has(name)) continue;
-        const at = this.#touched.get(name) ?? 0;
-        if (at < victimAt) {
-          victimAt = at;
-          victim = name;
-        }
-      }
-      if (victim === undefined) return;
-      this.#drop(victim);
-    }
-  }
-
-  #drop(name: string): void {
-    this.#loadedSet.delete(name);
-    this.#touched.delete(name);
-    const i = this.#loaded.indexOf(name);
-    if (i >= 0) this.#loaded.splice(i, 1);
-    this.#version++;
-  }
-
-  /** Carga un grupo entero (p. ej. "escritorio") y devuelve las herramientas activadas. */
-  loadGroup(group: string): string[] {
-    const members = this.#groups.get(group.trim().toLowerCase());
-    if (!members) return [];
+  #activate(names: Iterable<string>) {
+    const requested = [...new Set(names)];
     const added: string[] = [];
-    for (const name of members) {
-      this.#touch(name);
-      if (!this.#loadedSet.has(name)) {
-        this.#loadedSet.add(name);
+    const already: string[] = [];
+    for (const name of requested.slice(0, MAX_LOADED_TOOLS)) {
+      if (this.#touched.has(name)) {
+        this.markUsed(name);
+        already.push(name);
+      } else {
+        this.#touched.set(name, this.#clock);
         this.#loaded.push(name);
         this.#version++;
         added.push(name);
       }
     }
-    // El grupo entero es el lote: el tope desaloja lo anterior, nunca al grupo.
-    if (added.length) this.#evict(new Set(members));
-    return added;
+    for (const victim of this.#touched.keys()) {
+      if (this.#touched.size <= MAX_LOADED_TOOLS) break;
+      this.#drop(victim);
+    }
+    return { added, already, deferred: requested.slice(MAX_LOADED_TOOLS) };
   }
 
-  /** Load every deferred tool whose pattern matches the text. Returns what was added. */
+  #drop(name: string): void {
+    this.#touched.delete(name);
+    this.#loaded.splice(this.#loaded.indexOf(name), 1);
+    this.#version++;
+  }
+
+  /** Carga los miembros del grupo que caben y devuelve las nuevas activaciones. */
+  loadGroup(group: string): string[] {
+    return this.#activate(this.#groups.get(catalogKey(group)) ?? []).added;
+  }
+
+  /** Precarga por patrón en el orden del catálogo, con el mismo límite que el cargador. */
   loadFor(text: string): string[] {
-    const added: string[] = [];
+    const matches: string[] = [];
     // Una captura del teléfono no necesita los esquemas del PC y de tres
     // controladores de iPhone. Conserva los destinos explícitos y el cargador.
     const mobile =
@@ -255,20 +239,13 @@ export class ToolLoadout {
       /\b(?:pc|windows|ordenador|port[áa]til|escritorio|monitor|rat[óo]n|teclado)\b/i.test(text);
     const alternate = /\b(?:wda|webdriveragent|ble|bluetooth|esp32|airplay|hidagent)\b/i.test(text);
     for (const [name, { spec }] of this.#deferred) {
+      if (spec.pattern.global || spec.pattern.sticky) spec.pattern.lastIndex = 0;
       if (!spec.pattern.test(text)) continue;
       if (remoteScreen && !desktop && name === 'computer') continue;
       if (mobile && !alternate && (name === 'iphone' || name === 'iphone_pantalla')) continue;
-      // El patrón en el mensaje es señal de relevancia: refresca aunque ya esté.
-      this.#touch(name);
-      if (!this.#loadedSet.has(name)) {
-        this.#loadedSet.add(name);
-        this.#loaded.push(name);
-        this.#version++;
-        added.push(name);
-      }
+      matches.push(name);
     }
-    if (added.length) this.#evict(new Set(added));
-    return added;
+    return this.#activate(matches).added;
   }
 
   #loader(): AgentTool<ReturnType<typeof LoaderParams>> {
@@ -279,86 +256,61 @@ export class ToolLoadout {
       parameters: LoaderParams(),
       executionMode: 'sequential',
       execute: async (_id, args) => {
-        const tokens = args.nombre
-          .split(/[,;\n]+/)
-          .map((s) => s.trim().toLowerCase())
-          .filter(Boolean);
-        const baseByLower = new Map(this.#base.map((t) => [t.name.toLowerCase(), t.name]));
-        const extraByLower = new Map([...this.#extras.keys()].map((n) => [n.toLowerCase(), n]));
-        const loadedNow: string[] = [];
-        const alreadyActive: string[] = [];
-        const unknown: string[] = [];
-        for (const token of tokens) {
-          const baseName = baseByLower.get(token);
-          const extraName = extraByLower.get(token);
-          if (baseName) {
-            alreadyActive.push(baseName);
-          } else if (extraName) {
-            alreadyActive.push(extraName);
-          } else if (this.#loadedSet.has(token)) {
-            // Volver a pedirla es señal de uso: refresca su caducidad.
-            this.#touch(token);
-            alreadyActive.push(token);
-          } else if (this.#deferred.has(token)) {
-            this.load(token);
-            loadedNow.push(token);
-          } else if (this.#groups.has(token)) {
-            const members = this.#groups.get(token) ?? [];
-            for (const m of members) {
-              if (this.#loadedSet.has(m)) alreadyActive.push(m);
-            }
-            loadedNow.push(...this.loadGroup(token));
-          } else {
-            unknown.push(token);
-          }
+        const eager = new Map(
+          [...this.#base.map((t) => t.name), ...this.#extras.keys()].map((n) => [catalogKey(n), n]),
+        );
+        const explicit = new Set<string>();
+        const groups = new Set<string>();
+        const available = new Set<string>();
+        const unknown = new Set<string>();
+        for (const part of args.nombre.split(/[,;\n]+|\s+(?:y|and)\s+/i)) {
+          const token = part.trim();
+          if (!token) continue;
+          // «correo» es una herramienta y también un grupo. El nombre gana
+          // salvo que se pida el grupo explícitamente («grupo:correo»).
+          const group = /^(?:grupo|group)\s*:\s*/i.exec(token);
+          const key = catalogKey(token.slice(group?.[0].length ?? 0));
+          const active = eager.get(key);
+          const name = this.#deferred.has(token) ? token : this.#byKey.get(key);
+          if (!group && active) available.add(active);
+          else if (!group && name) explicit.add(name);
+          else if (this.#groups.has(key)) groups.add(key);
+          else unknown.add(token);
         }
-        const uniqueLoaded = [...new Set(loadedNow)];
-        const uniqueAlready = [...new Set(alreadyActive)];
-        if (uniqueLoaded.length > 0 && unknown.length === 0) {
-          const baseText =
-            uniqueLoaded.length === 1
-              ? `Herramienta "${uniqueLoaded[0]}" cargada. Ya puedes usarla en el siguiente paso.`
-              : `Herramientas cargadas: ${uniqueLoaded.join(', ')}. Ya puedes usarlas en el siguiente paso.`;
-          const alreadyNote =
-            uniqueAlready.length > 0
-              ? ` Ya ${uniqueAlready.length === 1 ? 'estaba disponible' : 'estaban disponibles'}: ${uniqueAlready.join(', ')}.`
-              : '';
-          return {
-            content: [{ type: 'text', text: `${baseText}${alreadyNote}` }],
-            details: {
-              loaded: true,
-              names: uniqueLoaded,
-              name: uniqueLoaded[0],
-              ...(uniqueAlready.length > 0 ? { alreadyActive: uniqueAlready } : {}),
-            },
-          };
+        const { added, already, deferred } = this.#activate([
+          ...explicit,
+          ...[...groups].flatMap((key) => this.#groups.get(key) ?? []),
+        ]);
+        const alreadyActive = [...available, ...already];
+        const notes: string[] = [];
+        if (added.length) {
+          notes.push(
+            added.length === 1
+              ? `Herramienta "${added[0]}" cargada. Ya puedes usarla en el siguiente paso.`
+              : `Herramientas cargadas: ${added.join(', ')}. Ya puedes usarlas en el siguiente paso.`,
+          );
         }
-        if (uniqueLoaded.length === 0 && uniqueAlready.length > 0 && unknown.length === 0) {
-          const text =
-            uniqueAlready.length === 1
-              ? `Ya tienes "${uniqueAlready[0]}" disponible; úsala directamente sin cargarla.`
-              : `Ya tienes disponibles: ${uniqueAlready.join(', ')}; úsalas directamente sin cargarlas.`;
-          return {
-            content: [{ type: 'text', text }],
-            details: { loaded: false, names: [], alreadyActive: uniqueAlready },
-          };
+        if (alreadyActive.length) notes.push(`Ya disponibles: ${alreadyActive.join(', ')}.`);
+        if (deferred.length) {
+          notes.push(
+            `Límite de ${MAX_LOADED_TOOLS} diferidas. Pide después por nombre: ${deferred.join(', ')}.`,
+          );
         }
-        const pending = [...this.#deferred]
-          .filter(([n]) => !this.#loadedSet.has(n))
-          .map(([n]) => n);
-        const groups = [...this.#groups.keys()];
-        const partial = uniqueLoaded.length ? `Cargadas: ${uniqueLoaded.join(', ')}. ` : '';
-        const alreadyPrefix = uniqueAlready.length
-          ? `Ya disponibles: ${uniqueAlready.join(', ')}. `
-          : '';
-        const text = `${partial}${alreadyPrefix}No existe la herramienta "${unknown.join(', ') || args.nombre.trim()}" para cargar. Disponibles: ${pending.join(', ') || 'ninguna'}${groups.length ? ` (grupos: ${groups.join(', ')})` : ''}.`;
+        if (unknown.size || !notes.length) {
+          const pending = [...this.#deferred.keys()].filter((name) => !this.#touched.has(name));
+          notes.push(
+            `No existe la herramienta "${[...unknown].join(', ') || args.nombre.trim()}" para cargar. Disponibles: ${pending.join(', ') || 'ninguna'}.`,
+          );
+        }
         return {
-          content: [{ type: 'text', text }],
+          content: [{ type: 'text', text: notes.join(' ') }],
           details: {
-            loaded: uniqueLoaded.length > 0,
-            names: uniqueLoaded,
-            ...(uniqueAlready.length > 0 ? { alreadyActive: uniqueAlready } : {}),
-            unknown,
+            loaded: added.length > 0,
+            names: added,
+            ...(added.length ? { name: added[0] } : {}),
+            ...(alreadyActive.length ? { alreadyActive } : {}),
+            ...(deferred.length ? { deferred } : {}),
+            ...(unknown.size ? { unknown: [...unknown] } : {}),
           },
         };
       },
@@ -370,8 +322,8 @@ export class ToolLoadout {
    * Keeping the loader right after base with a static description ensures `[...base, loader]`
    * stays byte-identical across tool loads for prompt caching.
    */
-  active(): AgentTool[] {
-    this.#clock++;
+  active(advanceTurn = true): AgentTool[] {
+    if (advanceTurn) this.#clock++;
     // Caducidad: lo no vuelto a pedir en LOADED_TOOL_IDLE_TURNS turnos deja de
     // viajar. Recargable con el cargador (el catálogo no cambia).
     for (const name of [...this.#loaded]) {
@@ -382,7 +334,7 @@ export class ToolLoadout {
     const loaded = this.#loaded
       .map((n) => this.#deferred.get(n)?.tool)
       .filter((t): t is AgentTool => t !== undefined);
-    const stillPending = this.#deferred.size > this.#loadedSet.size;
+    const stillPending = this.#deferred.size > this.#touched.size;
     return [
       ...this.#base,
       ...(stillPending ? [this.#loader() as AgentTool] : []),

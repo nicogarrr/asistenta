@@ -103,6 +103,7 @@ describe('coste por modelo: PA_PRICE_* solo para PA_MODEL', () => {
     );
     expect(block).not.toContain('model: config.model,');
     expect(runTurnSrc).toContain('const usedModel = result.usedModel ?? thread.agent.modelId;');
-    expect(block).toContain('priceOverrides: usedModel === config.model');
+    expect(runTurnSrc).toContain('result.usageByModel');
+    expect(block).toContain('priceOverrides: row.model === config.model');
   });
 });

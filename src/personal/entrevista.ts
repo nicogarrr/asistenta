@@ -120,7 +120,12 @@ export function segundosEstimadosEntrevista(): number {
 const clonar = (estado: EstadoPersonal): EstadoPersonal => structuredClone(estado);
 
 function respondidas(estado: EstadoPersonal): Set<string> {
-  return new Set(estado.entrevista.respuestas.map((r) => r.preguntaId));
+  const hechas = new Set(estado.entrevista.respuestas.map((r) => r.preguntaId));
+  // Un «no» borra las respuestas, pero no vuelve a preguntar por lo denegado.
+  for (const p of PREGUNTAS_ENTREVISTA) {
+    if (estado.consentimientos[p.categoria] === false) hechas.add(p.id);
+  }
+  return hechas;
 }
 
 /** Siguiente pregunta sin responder ni saltar, o null si ya no quedan. */
@@ -214,12 +219,13 @@ export function consentir(
     );
     if (categoria === 'aprendizaje') {
       next.feedback = next.feedback.map((f) =>
-        f.estadoAprendizaje === 'pendiente-puerta'
+        f.estadoAprendizaje === 'pendiente-puerta' || f.estadoAprendizaje === 'rechazada-puerta'
           ? { ...f, correccion: undefined, estadoAprendizaje: 'sin-correccion' as const }
           : f,
       );
     }
   }
+  next.entrevista.completada = siguientePregunta(next) === null;
   return next;
 }
 

@@ -116,6 +116,29 @@ export function isOutageError(raw: string | null | undefined): boolean {
   );
 }
 
+/** Repetir un turno entero pierde la traza que protege los reintentos internos.
+ * Incluso una herramienta que no llegó a devolver resultado pudo tener efecto. */
+export function outageRecovery(result: {
+  text: string;
+  error: string | null;
+  toolCalls: number;
+  possibleEffects?: number;
+}): 'retry' | 'verify' | null {
+  if (!isOutageError(result.error)) return null;
+  if ((result.possibleEffects ?? result.toolCalls) > 0) return 'verify';
+  return result.text.trim() ? null : 'retry';
+}
+
+export const PARTIAL_OUTAGE =
+  'Se cortó la conexión después de iniciar una acción. No he repetido la petición. Comprueba el resultado antes de volver a intentarlo.';
+
+export function interruptedReply(text: string): string {
+  const partial = cleanChatText(text).trim();
+  return partial
+    ? `⚠️ ${PARTIAL_OUTAGE}\n\nRespuesta parcial sin verificar\n${partial}`
+    : `⚠️ ${PARTIAL_OUTAGE}`;
+}
+
 /**
  * Qué arregla un «sí» después del fallo: resumir la conversación si se ha hecho
  * demasiado larga, o repetir el mensaje si falló por dentro. Null si esperar o
