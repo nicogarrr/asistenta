@@ -1725,7 +1725,10 @@ export class Gate {
    * «Siempre» exacto (ACTION_SCOPED_TOOLS) y mirar es lectura.
    */
   #isMovilMutante(c: ToolCall): boolean {
-    return c.tool === 'movil_control' && MOVIL_CONTROL_NUNCA_REUTILIZABLE.has(argString(c.args, 'action'));
+    return (
+      c.tool === 'movil_control' &&
+      MOVIL_CONTROL_NUNCA_REUTILIZABLE.has(argString(c.args, 'action'))
+    );
   }
 
   #isGoalActivate(c: ToolCall): boolean {
@@ -1910,9 +1913,7 @@ export class Gate {
         // y no se deshace: opaca, pregunta. Solo estado/configurar leen, y ping
         // no hace nada en el teléfono salvo confirmar que el atajo contesta.
         const action = argString(c.args, 'action');
-        return action === 'estado' || action === 'configurar' || action === 'ping'
-          ? 'lee'
-          : null;
+        return action === 'estado' || action === 'configurar' || action === 'ping' ? 'lee' : null;
       }
       case 'iphone': {
         // run/home/stop mueven un telefono real: opacos, siempre preguntan.
