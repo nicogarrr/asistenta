@@ -160,6 +160,15 @@ export function renderVozPage(cfg: AvatarConfig = avatarConfig()): string {
   }
   #estado { min-height: 1.4em; font-size: 15px; color: var(--muted); text-align: center; }
   .opciones { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px 16px; }
+  /* Dictado con teclado (Hex): texto ya transcrito en el iPhone, gratis y en
+     local; entra por /api/chat. Hex solo dicta: no toca la pantalla. */
+  .dictado { display: flex; gap: 8px; width: 100%; max-width: 560px; }
+  .dictado textarea { flex: 1; min-height: 48px; max-height: 120px; resize: vertical;
+    border-radius: 12px; border: 1px solid var(--border); background: var(--surface);
+    color: var(--text); font: inherit; padding: 10px 12px; }
+  .dictado button { padding: 10px 16px; border-radius: 12px; border: 1px solid var(--border);
+    background: var(--surface-2); color: var(--text); font: inherit; cursor: pointer; }
+  .dictado button:disabled { opacity: .55; cursor: progress; }
   label { font-size: 15px; display: inline-flex; align-items: center; gap: 6px; }
   #tiempos { min-height: 1em; font-size: 13px; color: var(--muted); font-variant-numeric: tabular-nums; }
   @keyframes pulso-pensar {
@@ -194,6 +203,10 @@ export function renderVozPage(cfg: AvatarConfig = avatarConfig()): string {
     <button id="boton" type="button">🎙️ Hablar</button>
   </div>
   <button id="reintentar" type="button" hidden>Reintentar</button>
+  <form class="dictado" id="dictado">
+    <textarea id="dictado-texto" rows="2" placeholder="Dicta con Hex o escribe aquí…" aria-label="Dicta con Hex o escribe aquí"></textarea>
+    <button id="dictado-enviar" type="submit">Enviar</button>
+  </form>
   <div class="opciones">
     <label><input id="manos" type="checkbox"> Manos libres</label>
     <label title="Con manos libres, si hablas encima mientras respondo me callo y te escucho"><input id="barge" type="checkbox" checked> Interrumpir hablando</label>
@@ -498,6 +511,45 @@ ${renderBargeInScript()}
   manos.addEventListener('change', function () {
     try { localStorage.setItem('asistenta.voz.manos', manos.checked ? '1' : '0'); } catch (e) {}
   });
+  // Dictado Hex/teclado: texto transcrito en el teléfono -> /api/chat -> respuesta
+  // pintada y leída si «Leer respuestas» está activo. No controla la pantalla.
+  var dictado = document.getElementById('dictado');
+  var dictadoTexto = document.getElementById('dictado-texto');
+  var dictadoEnviar = document.getElementById('dictado-enviar');
+  if (dictado && dictadoTexto && dictadoEnviar) {
+    dictado.addEventListener('submit', function (ev) {
+      ev.preventDefault();
+      var texto = (dictadoTexto.value || '').trim();
+      if (!texto) { dictadoTexto.focus(); return; }
+      if (!token) { decir('Abre esto desde Telegram con /voz, o abre antes el panel con tu token en este navegador.'); return; }
+      dictadoTexto.value = '';
+      dictadoEnviar.disabled = true;
+      linea('yo', texto);
+      fijarFase('pensando'); decir('Pensando…');
+      var gen = generacion;
+      fetch('/api/chat', { method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token },
+        body: JSON.stringify({ text: texto })
+      }).then(function (r) {
+        return r.json().catch(function () { return null; }).then(function (d) {
+          if (!r.ok) throw new Error('chat');
+          return d;
+        });
+      }).then(function (d) {
+        dictadoEnviar.disabled = false;
+        if (gen !== generacion) return;
+        var respuesta = d && typeof d.text === 'string' && d.text.trim() ? d.text : '(Sin respuesta de texto.)';
+        linea('ella', respuesta);
+        fijarFase('reposo'); decir('Pulsa el botón y habla, o dicta con Hex.');
+        encolar(respuesta, null);
+      }).catch(function () {
+        dictadoEnviar.disabled = false;
+        if (gen !== generacion) return;
+        fijarFase('reposo'); decir(sinRed());
+      });
+    });
+  }
+
   leer.addEventListener('change', function () {
     try { localStorage.setItem('asistenta.voz.leer', leer.checked ? '1' : '0'); } catch (e) {}
   });
