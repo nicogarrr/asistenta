@@ -41,7 +41,6 @@
 import { createHash } from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
 import { wallClock } from './datecontext.js';
-import type { Pace } from './notice-pace.js';
 import { inQuietHours, type QuietHours } from './ojo.js';
 import {
   enSilencioPolitica,
@@ -50,6 +49,7 @@ import {
 } from './personal/proactividad.js';
 import { PERSONA_DEFECTO, RutinaPersonal } from './personal/rutina.js';
 
+export type Pace = 'normal' | 'menos' | 'minimo';
 export type PrioridadAviso = 'critica' | 'alta' | 'normal' | 'baja';
 export type MotivoRechazoAviso =
   | 'duplicado'
@@ -93,6 +93,8 @@ export interface ArbitroAvisosDeps {
   pace: () => Pace;
   quiet: () => QuietHours;
   timeZone: () => string;
+  /** Solo las sesiones privadas de este dueño aportan actividad a su rutina. */
+  ownerId?: () => number | null | undefined;
   /**
    * Política de proactividad de la entrevista consentida del dueño
    * (personal/proactividad.ts). Solo estrecha: techo de presupuesto,
@@ -127,7 +129,7 @@ export class ArbitroAvisos {
 
   constructor(deps: ArbitroAvisosDeps) {
     this.deps = deps;
-    this.personal = new RutinaPersonal(deps.db, { timeZone: deps.timeZone });
+    this.personal = new RutinaPersonal(deps.db, { timeZone: deps.timeZone, ownerId: deps.ownerId });
     deps.db.exec(`CREATE TABLE IF NOT EXISTS arbitro_avisos (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       clave TEXT,
@@ -156,8 +158,8 @@ export class ArbitroAvisos {
   /** Limpia reservas caducadas y filas fuera de la ventana de dedup. */
   private limpiar(now: number): void {
     const { db } = this.deps;
-    db.prepare("DELETE FROM arbitro_avisos WHERE estado='reservado' AND expira < ?").run(now);
-    db.prepare('DELETE FROM arbitro_avisos WHERE at < ?').run(now - DEDUP_MS);
+    db.prepare("DELETE FROM arbitro_avisos WHERE estado='reservado' AND expira <= ?").run(now);
+    db.prepare('DELETE FROM arbitro_avisos WHERE at <= ?').run(now - DEDUP_MS);
   }
 
   private esDuplicado(
@@ -169,7 +171,7 @@ export class ArbitroAvisos {
     const row = this.deps.db
       .prepare(
         `SELECT id FROM arbitro_avisos WHERE clave=? AND COALESCE(persona,'${PERSONA_DEFECTO}')=?
-         AND at>=? AND (estado='confirmado' OR expira>=?) AND (? <> 'critica' OR prioridad='critica') LIMIT 1`,
+         AND at>? AND (estado='confirmado' OR expira>?) AND (? <> 'critica' OR prioridad='critica') LIMIT 1`,
       )
       .get(claveHash, persona, now - DEDUP_MS, now, prioridad);
     return row !== undefined;
@@ -179,8 +181,8 @@ export class ArbitroAvisos {
   private cuentaPresupuesto(now: number, persona: string = PERSONA_DEFECTO): number {
     const row = this.deps.db
       .prepare(
-        `SELECT count(*) AS n FROM arbitro_avisos WHERE at>=? AND prioridad<>'critica'
-         AND COALESCE(persona,'${PERSONA_DEFECTO}')=? AND (estado='confirmado' OR expira>=?)`,
+        `SELECT count(*) AS n FROM arbitro_avisos WHERE at>? AND prioridad<>'critica'
+         AND COALESCE(persona,'${PERSONA_DEFECTO}')=? AND (estado='confirmado' OR expira>?)`,
       )
       .get(now - DAY, persona, now) as { n: number };
     return row.n;
@@ -190,7 +192,7 @@ export class ArbitroAvisos {
     const row = this.deps.db
       .prepare(
         `SELECT max(at) AS at FROM arbitro_avisos WHERE prioridad<>'critica'
-         AND COALESCE(persona,'${PERSONA_DEFECTO}')=? AND (estado='confirmado' OR expira>=?)`,
+         AND COALESCE(persona,'${PERSONA_DEFECTO}')=? AND (estado='confirmado' OR expira>?)`,
       )
       .get(persona, now) as { at: number | null };
     return row.at;
@@ -314,7 +316,7 @@ export class ArbitroAvisos {
   }
 
   /** Foto de las últimas 24 h para estado/diagnóstico, sin contenido de avisos. */
-  resumen24h(persona: string = PERSONA_DEFECTO): {
+  resumen24h(destinatario: string = PERSONA_DEFECTO): {
     pace: Pace;
     presupuesto: number;
     usados: number;
@@ -322,9 +324,10 @@ export class ArbitroAvisos {
   } {
     const now = this.now();
     this.limpiar(now);
+    const persona = destinatario.trim() || PERSONA_DEFECTO;
     const rows = this.deps.db
       .prepare(
-        "SELECT carril, count(*) AS n FROM arbitro_avisos WHERE at>=? AND estado='confirmado' AND COALESCE(persona,?)=? GROUP BY carril",
+        "SELECT carril, count(*) AS n FROM arbitro_avisos WHERE at>? AND estado='confirmado' AND COALESCE(persona,?)=? GROUP BY carril",
       )
       .all(now - DAY, PERSONA_DEFECTO, persona) as Array<{ carril: string; n: number }>;
     const pace = this.deps.pace();

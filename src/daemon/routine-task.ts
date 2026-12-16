@@ -1,10 +1,10 @@
-import { isOutageError } from '../core/friendly-error.js';
+import { outageRecovery } from '../core/friendly-error.js';
 import { log } from '../log.js';
 import { conDiarioRecuperacion, type RecoveryJournal } from '../recuperacion/journal.js';
 import type { RoutineRunContext } from '../routines.js';
 import { sliceSafe } from '../text.js';
 import { type ThreadTickDeps, type TickThread, threadLabel } from './goal-tick.js';
-import { RoutineOutageError } from './routine-fire.js';
+import { RoutineOutageError, RoutinePartialError } from './routine-fire.js';
 import { RoutineStoppedError, type RoutineStops } from './rutina-parar.js';
 
 export interface RoutineTaskStopOpts<T extends TickThread> {
@@ -66,7 +66,9 @@ export function createRoutineTask<T extends TickThread>(
           log.warn('routine run error', { routine: ctx.routine.name, error: result.error });
         safeRemember(() => sessions.addTurn(sessionId, 'assistant', sliceSafe(text, 500)));
         // Sin red o con el modelo caído: el disparo la reintenta más tarde (routine-fire).
-        if (!text.trim() && result.error && isOutageError(result.error)) {
+        const recovery = outageRecovery(result);
+        if (recovery === 'verify') throw new RoutinePartialError();
+        if (recovery === 'retry' && result.error) {
           throw new RoutineOutageError(result.error);
         }
       } finally {

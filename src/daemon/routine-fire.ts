@@ -1,6 +1,6 @@
 import type { ActionRecord } from '../audit/log.js';
 import { isCommandRoutine } from '../command-routine.js';
-import { isOutageError } from '../core/friendly-error.js';
+import { isOutageError, PARTIAL_OUTAGE } from '../core/friendly-error.js';
 import type { Store } from '../db.js';
 import { wakeOutcomeOfDelivery } from '../despertares.js';
 import { isGoalRoutine } from '../goals/runner.js';
@@ -40,6 +40,14 @@ export class RoutineOutageError extends Error {
     super(raw);
     this.raw = raw;
     this.name = 'RoutineOutageError';
+  }
+}
+
+/** Ya se actuó. Una repetición sin la traza podría duplicar el efecto. */
+export class RoutinePartialError extends Error {
+  constructor() {
+    super(PARTIAL_OUTAGE);
+    this.name = 'RoutinePartialError';
   }
 }
 
@@ -329,6 +337,7 @@ export function createRoutineFire(deps: RoutineFireDeps): RoutineFire {
           }
           failed = true;
           log.warn('routine execution failed', { routine: ctx.routine.name, err });
+          if (err instanceof RoutinePartialError) body = PARTIAL_OUTAGE;
           // Sin red o con el modelo caído: se reintenta más tarde y llega con retraso,
           // en vez de un «No devolvió respuesta» que hace perder el informe.
           const raw = err instanceof RoutineOutageError ? err.raw : '';

@@ -91,6 +91,10 @@ export interface AgentRunResult {
   outputTokens: number;
   /** Entrada servida desde cache del proveedor (medida, 0 si no la reporta). */
   cacheReadTokens: number;
+  cacheWriteTokens?: number;
+  usageByModel?: ModelUsage[];
+  /** Se cuenta al empezar, incluso si la herramienta no llegó a contestar. */
+  possibleEffects?: number;
   /** Structured trail of the run (no tool output text), for learning from failures. */
   steps: RunStep[];
   /**
@@ -932,6 +936,7 @@ export async function completeInBackground(
       });
     }
   }
+  options?.signal?.throwIfAborted();
   return complete(main, context, options);
 }
 
@@ -1244,7 +1249,11 @@ export class PersonalAgent {
         ? (ctx) => {
             if (loadout.version === seenVersion) return undefined;
             seenVersion = loadout.version;
-            return { context: { ...ctx.context, tools: loadout.active() } };
+            // pi conserva el contexto de este paso, pero al reintentar prompt()
+            // reconstruye el catálogo desde state. Ambos deben ver el mismo lote.
+            const active = loadout.active(false);
+            personal.#agent.state.tools = active;
+            return { context: { ...ctx.context, tools: active } };
           }
         : undefined,
       // This provider is intermittently flaky: the identical request returns
@@ -1278,6 +1287,7 @@ export class PersonalAgent {
         }
         const decision = await gate.check(personal.sessionId, call);
         if (decision.verdict === 'allow') {
+          loadout?.markUsed(toolCall.name);
           calls.set(toolCall.id, call);
           callAudit.set(toolCall.id, { at: Date.now(), argsHash: hashArgs(call.args) });
         }
@@ -1400,6 +1410,7 @@ export class PersonalAgent {
           inputTokens: reply.usage.input ?? 0,
           outputTokens: reply.usage.output ?? 0,
           cacheReadTokens: reply.usage.cacheRead ?? 0,
+          cacheWriteTokens: reply.usage.cacheWrite ?? 0,
           kind: 'summary',
         });
       }
@@ -1454,6 +1465,7 @@ export class PersonalAgent {
             inputTokens: reply.usage.input ?? 0,
             outputTokens: reply.usage.output ?? 0,
             cacheReadTokens: reply.usage.cacheRead ?? 0,
+            cacheWriteTokens: reply.usage.cacheWrite ?? 0,
             kind: 'extraction',
           });
         }
@@ -1735,12 +1747,12 @@ export class PersonalAgent {
   ): Promise<AgentRunResult> {
     // Mientras dura el turno, la autoactualización no reinicia el daemon.
     const endBusy = busyBegin('turnos', prompt.replace(/\s+/g, ' ').trim(), this.busyOwner);
-    const replay = hooks?.route && routesOn() ? startReplay(hooks.route) : null;
-    if (replay) await loadReplay();
-    this.#replay = replay;
-    if (replay)
-      log.info('learned route replay', { route: replay.routeId, steps: replay.steps.length });
     try {
+      const replay = hooks?.route && routesOn() ? startReplay(hooks.route) : null;
+      if (replay) await loadReplay();
+      this.#replay = replay;
+      if (replay)
+        log.info('learned route replay', { route: replay.routeId, steps: replay.steps.length });
       const result = await this.#runTurn(prompt, images, hooks);
       if (!replay) return result;
       return {
@@ -1762,11 +1774,13 @@ export class PersonalAgent {
     prompt: string,
     hasImages: boolean,
     primaryModel: Model<string>,
+    requested: ReturnType<typeof classifyRequest>,
   ): { onFast: boolean; restorePrimary: boolean } {
     let onFast = false;
     let onBrake = false;
     let restorePrimary = false;
-    const brake = this.#budgetBrake?.() ?? null;
+    const brake =
+      requested.override && requested.level > 1 ? null : (this.#budgetBrake?.() ?? null);
     if (brake) {
       const degrade = shouldDegradeTurn({
         brakeActive: true,
@@ -1804,7 +1818,13 @@ export class PersonalAgent {
       });
     }
     const fastId = this.#config.fastModel?.trim() ?? '';
-    if (!onBrake && fastId && fastId !== this.#config.model && this.#modelChoice === undefined) {
+    if (
+      !onBrake &&
+      !this.awaitingApproval &&
+      fastId &&
+      fastId !== this.#config.model &&
+      this.#modelChoice === undefined
+    ) {
       const route = fastRouteFor(prompt, { hasImages });
       const candidate = route.fast ? this.#modelById?.(fastId, `pa-${this.#sessionId}`) : undefined;
       // Nunca enviar imágenes a un modelo rápido sin soporte de visión.
@@ -1915,12 +1935,16 @@ export class PersonalAgent {
       iterationBudget: this.#runToolCallCeiling,
     });
     const shared: AttemptState = {
+      attempts: 0,
       toolCalls: 0,
       blocked: 0,
       toolErrors: 0,
       inputTokens: 0,
       outputTokens: 0,
       cacheReadTokens: 0,
+      cacheWriteTokens: 0,
+      usageByModel: new Map(),
+      possibleEffects: 0,
       steps: [],
       startActions: new Map(),
       startArgs: new Map(),
@@ -1979,7 +2003,7 @@ export class PersonalAgent {
       const slim = forgetUnsentImages(this.#agent.state.messages);
       if (slim) this.#agent.state.messages = slim;
       await this.#compact();
-      const routed = this.#applyRouteForTurn(prompt, hasImages, primaryModel);
+      const routed = this.#applyRouteForTurn(prompt, hasImages, primaryModel, routing);
       onFast = routed.onFast;
       restorePrimary = routed.restorePrimary;
       if (!onFast) {
@@ -2006,7 +2030,13 @@ export class PersonalAgent {
       const runStart = this.#agent.state.messages.length;
       let attemptStart = runStart;
       syncThinkingLevel();
-      let result = await this.#attempt(prompt, images, hooks, shared);
+      let result = await this.#attempt(
+        prompt,
+        images,
+        hooks,
+        shared,
+        onFast && routing.level === 2,
+      );
       let outcomeRecorded = false;
       if (!result.error) {
         this.#recordCircuitOutcome(this.#agent.state.model, null);
@@ -2043,6 +2073,16 @@ export class PersonalAgent {
         !this.#runAbort.signal.aborted &&
         Date.now() < shared.deadline;
       if (escalateFast) {
+        // Una negativa o un «hecho» sin herramientas no es evidencia para el
+        // principal. Conserva cualquier mensaje nuevo de usuario o herramienta.
+        const messages = this.#agent.state.messages;
+        if (
+          !result.toolCalls &&
+          messages.length > attemptStart &&
+          messages.at(-1)?.role === 'assistant'
+        ) {
+          this.#agent.state.messages = messages.slice(0, -1);
+        }
         if (result.error) this.#recordCircuitOutcome(this.#agent.state.model, result.error);
         onFast = false;
         this.#agent.state.model = primaryModel;
@@ -2180,7 +2220,7 @@ export class PersonalAgent {
           // and the retry does not add a second copy of the prompt.
           const next = retryInput();
           const compacted = await this.#compact({ force: true });
-          if (!compacted) break;
+          if (!compacted || this.#runAbort.signal.aborted || Date.now() >= shared.deadline) break;
           attemptStart = this.#agent.state.messages.length;
           outcomeRecorded = false;
           result = await this.#attempt(next.text, next.images, hooks, shared);
@@ -2197,7 +2237,7 @@ export class PersonalAgent {
         this.#recordCircuitOutcome(this.#agent.state.model, result.error);
       }
 
-      return { ...result, attempts: attempt + 1, usedModel: this.#agent.state.model?.id };
+      return { ...result, usedModel: this.#agent.state.model?.id };
     } finally {
       if (thinkingAdjusted) this.#agent.state.thinkingLevel = prevThinkingLevel;
       if (fellBack || restorePrimary) this.#agent.state.model = primaryModel;
@@ -2211,7 +2251,18 @@ export class PersonalAgent {
     images: Array<{ type: 'image'; mimeType: string; data: string }> | undefined,
     hooks: RunHooks | undefined,
     shared: AttemptState,
+    provisional = false,
   ): Promise<AgentRunResult> {
+    shared.attempts++;
+    const publish = (delta: string) => {
+      if (!delta) return;
+      if (this.#stream) process.stdout.write(delta);
+      try {
+        hooks?.onTextDelta?.(delta);
+      } catch (err) {
+        log.warn('text delta hook failed', { err: String(err) });
+      }
+    };
     let text = '';
     let stopReason = 'stop';
     let error: string | null = null;
@@ -2305,19 +2356,19 @@ export class PersonalAgent {
         if (typeof delta === 'string' && delta.length > 0) {
           if (qaClock && /\S/u.test(delta)) qaClock.noteAssistantText();
           text += delta;
-          if (this.#stream) process.stdout.write(delta);
-          if (hooks?.onTextDelta) {
-            try {
-              hooks.onTextDelta(delta);
-            } catch (err) {
-              log.warn('text delta hook failed', { err: String(err) });
-            }
-          }
+          if (!provisional) publish(delta);
         }
       }
       if (event.type === 'tool_execution_start') {
+        // Ya no es una respuesta sin herramientas. La voz y el borrador
+        // pueden continuar en directo incluso si la tarea tarda varios pasos.
+        if (provisional) {
+          provisional = false;
+          publish(text);
+        }
         shared.fileWrites.start(event.toolCallId, event.toolName, event.args);
         shared.toolCalls++;
+        if (!pureLookup(event.toolName, event.args)) shared.possibleEffects++;
         activeTools++;
         shared.startActions.set(event.toolCallId, actionLabel(event.args));
         if (
@@ -2426,9 +2477,7 @@ export class PersonalAgent {
       if (event.type === 'message_end' && event.message.role === 'assistant') {
         stopReason = event.message.stopReason;
         error = event.message.errorMessage ?? null;
-        shared.inputTokens += event.message.usage?.input ?? 0;
-        shared.outputTokens += event.message.usage?.output ?? 0;
-        shared.cacheReadTokens += event.message.usage?.cacheRead ?? 0;
+        addUsage(shared, this.#agent.state.model.id, event.message.usage);
         // A failed turn that only lives in the transcript is invisible in the logs,
         // which is how a stuck run looks identical to a working one. Log it.
         if (error) {
@@ -2466,7 +2515,12 @@ export class PersonalAgent {
     timer.unref();
 
     try {
-      await this.#agent.prompt(prompt, images?.length ? images : undefined);
+      if (this.#runAbort.signal.aborted || Date.now() >= shared.deadline) {
+        stopReason = 'aborted';
+        error = this.#runAbort.signal.aborted ? 'aborted' : 'timeout';
+      } else {
+        await this.#agent.prompt(prompt, images?.length ? images : undefined);
+      }
     } catch (err) {
       error = err instanceof Error ? err.message : String(err);
       // The prompt itself is never logged: it can contain card numbers, addresses
@@ -2482,11 +2536,23 @@ export class PersonalAgent {
       error = 'idle_stall: model stopped streaming (timeout)';
     }
 
+    // Evita que Telegram, voz o el panel publiquen una acción ficticia antes
+    // de que el modelo principal reciba el turno.
+    const accepted =
+      !provisional ||
+      !fastReplyEscalation({
+        error,
+        text,
+        toolCalls: shared.toolCalls,
+        actionTask: true,
+      });
+    if (provisional && accepted && !guardReason && stopReason !== 'aborted') publish(text);
     // Cierre del flujo normal. Solo se anuncia un intento que termino bien: en
     // un error o aborto ya puede haber deltas sueltos, pero darlo por completo
     // seria mentir al canal. El informe del guard corre por su propia
     // suscripcion y no pasa por estos hooks.
     if (
+      accepted &&
       hooks?.onTextEnd &&
       text.length > 0 &&
       !error &&
@@ -2517,7 +2583,7 @@ export class PersonalAgent {
         error = guardReason;
       }
     }
-    if (this.#stream && finalText) process.stdout.write('\n');
+    if (accepted && this.#stream && finalText) process.stdout.write('\n');
     return {
       text: finalText,
       toolCalls: shared.toolCalls,
@@ -2527,15 +2593,20 @@ export class PersonalAgent {
       trail: shared.trail,
       stopReason,
       error,
-      attempts: 1,
+      attempts: shared.attempts,
       inputTokens: shared.inputTokens,
       outputTokens: shared.outputTokens,
       cacheReadTokens: shared.cacheReadTokens,
+      cacheWriteTokens: shared.cacheWriteTokens,
+      usageByModel: [...shared.usageByModel.values()],
+      possibleEffects: shared.possibleEffects,
       filesWritten: shared.fileWrites.count,
     };
   }
 
   async #reportAfterGuard(reason: string, shared: AttemptState): Promise<string> {
+    const remaining = shared.deadline - Date.now();
+    if (remaining <= 0 || this.#runAbort.signal.aborted) return '';
     const agent = this.#agent;
     const previousTools = agent.state.tools;
     let summary = '';
@@ -2551,9 +2622,7 @@ export class PersonalAgent {
           summary += event.assistantMessageEvent.delta;
         }
         if (event.type === 'message_end' && event.message.role === 'assistant') {
-          shared.inputTokens += event.message.usage?.input ?? 0;
-          shared.outputTokens += event.message.usage?.output ?? 0;
-          shared.cacheReadTokens += event.message.usage?.cacheRead ?? 0;
+          addUsage(shared, this.#agent.state.model.id, event.message.usage);
         }
       });
       let reportTimer: ReturnType<typeof setTimeout> | undefined;
@@ -2568,11 +2637,14 @@ export class PersonalAgent {
             // una promesa rechazada sin manejar.
             .catch(() => undefined),
           new Promise<void>((resolve) => {
-            reportTimer = setTimeout(() => {
-              timedOut = true;
-              agent.abort();
-              resolve();
-            }, 60_000);
+            reportTimer = setTimeout(
+              () => {
+                timedOut = true;
+                agent.abort();
+                resolve();
+              },
+              Math.min(60_000, remaining),
+            );
             reportTimer.unref();
           }),
         ]);
@@ -2623,7 +2695,60 @@ export class PersonalAgent {
 }
 
 /** Counters shared across the retry attempts of one run. */
+interface ModelUsage {
+  model: string;
+  inputTokens: number;
+  outputTokens: number;
+  cacheReadTokens: number;
+  cacheWriteTokens: number;
+}
+
+// Cada respuesta se factura al modelo que la produjo, incluidos los intentos
+// fallidos y el informe final del guardia.
+function addUsage(shared: AttemptState, model: string, usage: AssistantMessage['usage']) {
+  if (!usage) return;
+  const row = shared.usageByModel.get(model) ?? {
+    model,
+    inputTokens: 0,
+    outputTokens: 0,
+    cacheReadTokens: 0,
+    cacheWriteTokens: 0,
+  };
+  for (const target of [row, shared]) {
+    target.inputTokens += usage.input ?? 0;
+    target.outputTokens += usage.output ?? 0;
+    target.cacheReadTokens += usage.cacheRead ?? 0;
+    target.cacheWriteTokens += usage.cacheWrite ?? 0;
+  }
+  shared.usageByModel.set(model, row);
+}
+
+// Lista cerrada. Una herramienta nueva, mixta o delegada requiere comprobar
+// el resultado antes de repetir el turno completo tras un corte de red.
+const LOOKUPS = new Set([
+  'cargar_herramienta',
+  'festivos',
+  'divisas',
+  'weather',
+  'web',
+  'boe',
+  'aire',
+  'luz',
+  'gasolineras',
+  'trafico',
+]);
+function pureLookup(tool: string, args: unknown): boolean {
+  if (LOOKUPS.has(tool)) return true;
+  if (tool !== 'memory' || !args || typeof args !== 'object') return false;
+  const action = (args as { action?: unknown }).action;
+  return action === 'recall' || action === 'get' || action === 'list' || action === 'profile';
+}
+
 interface AttemptState {
+  possibleEffects: number;
+  cacheWriteTokens: number;
+  usageByModel: Map<string, ModelUsage>;
+  attempts: number;
   toolCalls: number;
   blocked: number;
   toolErrors: number;

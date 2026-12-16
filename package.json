@@ -27,6 +27,8 @@
     "test:e2e": "vitest run test/e2e-scenarios.test.ts test/e2e-agent-loop.test.ts test/e2e-memory-scopes.test.ts",
     "eval:memoria": "vitest run test/memoria-bucle-evals.test.ts",
     "eval:personal": "vitest run test/personal-onboarding-feedback-evals.test.ts",
+    "bench:agente": "npm run bench:turno && node --import tsx qa/bench-toolset.ts && node --import tsx qa/recall-bench/context.ts && node --import tsx qa/bench-personal.mjs",
+    "bench:turno": "node --import tsx qa/bench-agente.ts",
     "start": "node dist/pa.js",
     "dev": "tsx src/cli.ts",
     "puerta": "node scripts/puerta-local.mjs"

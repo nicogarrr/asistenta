@@ -61,6 +61,7 @@ export interface UsageRecord {
   inputTokens: number;
   outputTokens: number;
   cacheReadTokens: number;
+  cacheWriteTokens?: number;
   kind: UsageKind;
   /** Coste visible, redondeado a centimos. */
   costEur: number;
@@ -74,6 +75,7 @@ export interface UsageTotals {
   inputTokens: number;
   outputTokens: number;
   cacheReadTokens: number;
+  cacheWriteTokens?: number;
   totalTokens: number;
   costEur: number;
   /** Numero de registro/llamadas sumadas. */
@@ -194,6 +196,7 @@ export function recordUsage(input: UsageInput): UsageRecord {
     inputTokens,
     outputTokens,
     cacheReadTokens,
+    ...(cacheWriteTokens ? { cacheWriteTokens } : {}),
     kind,
     costEur: roundCents(rawEur),
     costMicros: Math.round(rawEur * 1_000_000),
@@ -230,6 +233,7 @@ function parseRecord(value: unknown): UsageRecord | null {
   const inputTokens = nonNegativeInt(raw.inputTokens);
   const outputTokens = nonNegativeInt(raw.outputTokens);
   const cacheReadTokens = nonNegativeInt(raw.cacheReadTokens);
+  const cacheWriteTokens = nonNegativeInt(raw.cacheWriteTokens);
   const kind: UsageKind = raw.kind === 'summary' || raw.kind === 'extraction' ? raw.kind : 'turn';
   const storedMicros = finiteNumber(raw.costMicros);
   const storedCost = finiteNumber(raw.costEur);
@@ -243,8 +247,10 @@ function parseRecord(value: unknown): UsageRecord | null {
     // Linea sin coste: se recalcula con el catalogo/precios actuales.
     try {
       costMicros = Math.round(
-        rawCost({ inputTokens, outputTokens, cacheReadTokens }, resolveModelCaps({ model })) *
-          1_000_000,
+        rawCost(
+          { inputTokens, outputTokens, cacheReadTokens, cacheWriteTokens },
+          resolveModelCaps({ model }),
+        ) * 1_000_000,
       );
     } catch {
       costMicros = 0;
@@ -258,6 +264,7 @@ function parseRecord(value: unknown): UsageRecord | null {
     inputTokens,
     outputTokens,
     cacheReadTokens,
+    ...(cacheWriteTokens ? { cacheWriteTokens } : {}),
     kind,
     costEur: roundCents(costMicros / 1_000_000),
     costMicros,
@@ -290,18 +297,21 @@ function aggregate(records: UsageRecord[]): UsageTotals {
   let inputTokens = 0;
   let outputTokens = 0;
   let cacheReadTokens = 0;
+  let cacheWriteTokens = 0;
   let costMicros = 0;
   for (const record of records) {
     inputTokens += record.inputTokens;
     outputTokens += record.outputTokens;
     cacheReadTokens += record.cacheReadTokens;
+    cacheWriteTokens += record.cacheWriteTokens ?? 0;
     costMicros += record.costMicros;
   }
   return {
     inputTokens,
     outputTokens,
     cacheReadTokens,
-    totalTokens: inputTokens + outputTokens + cacheReadTokens,
+    ...(cacheWriteTokens ? { cacheWriteTokens } : {}),
+    totalTokens: inputTokens + outputTokens + cacheReadTokens + cacheWriteTokens,
     costEur: roundCents(costMicros / 1_000_000),
     calls: records.length,
   };

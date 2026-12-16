@@ -74,6 +74,33 @@ describe('ownerReadScopes: unión solo hacia dentro', () => {
 });
 
 describe('buildContextNote: una memoria en todas las superficies del dueño', () => {
+  it('una regla caducada o sustituida no oculta su copia vigente en otra superficie', () => {
+    const rule = 'Los títulos se escriben siempre en minúsculas';
+    const previous = 'Responde siempre con un ejemplo concreto';
+    memory.remember(TELEGRAM, rule, { tags: [LEARNED_TAG], caduca: '2000-01-01' });
+    const old = memory.remember(TELEGRAM, previous, { tags: [LEARNED_TAG] });
+    memory.supersede(TELEGRAM, old.id, 'Retirado');
+    memory.remember(PANEL, rule, { tags: [LEARNED_TAG] });
+    memory.remember(PANEL, previous, { tags: [LEARNED_TAG] });
+    const note = buildContextNote(
+      { key: TELEGRAM, name: 'main' },
+      store,
+      memory,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      'hola',
+      true,
+      undefined,
+      { ownerId: OWNER },
+    );
+    expect(note).toContain(rule);
+    expect(note).toContain(previous);
+    expect(note).not.toContain('vale hasta 2000');
+  });
+
   it('una regla aprendida en el panel y un hecho de consola entran en Telegram', () => {
     memory.remember(PANEL, 'Responde siempre en frases cortas', { tags: [LEARNED_TAG] });
     memory.remember('local', 'El taller de la bici cierra los lunes');

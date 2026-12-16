@@ -7,7 +7,12 @@ import type {
   FauxResponseFactory,
   TranscriptContext,
 } from '@earendil-works/pi-ai';
-import { createFauxCore, fauxAssistantMessage, fauxToolCall } from '@earendil-works/pi-ai';
+import {
+  createFauxCore,
+  fauxAssistantMessage,
+  fauxToolCall,
+  getCurrentTools,
+} from '@earendil-works/pi-ai';
 import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Config } from '../src/config.js';
 
@@ -146,6 +151,42 @@ beforeEach(() => {
 });
 
 describe('agent loop end to end', () => {
+  it('keeps a deferred tool visible and executable when the next provider request fails', async () => {
+    const { tool, ran } = fakeTool();
+    const gate = makeGate({ allow: ['cargar_herramienta', 'tiempo'] });
+    const agent = await PersonalAgent.create(
+      { ...CONFIG, retry: { ...CONFIG.retry, attempts: 2 } },
+      [{ ...tool, name: 'tiempo' }],
+      gate,
+      'test',
+      { sessionId: 'e2e-lean', desktop: false, deferTools: true, autoLoadTools: false },
+    );
+    faux.setResponses([
+      scripted(() =>
+        fauxAssistantMessage([fauxToolCall('cargar_herramienta', { nombre: 'tiempo' })], {
+          stopReason: 'toolUse',
+        }),
+      ),
+      scripted(() =>
+        fauxAssistantMessage('', { stopReason: 'error', errorMessage: '503 overloaded' }),
+      ),
+      scripted(() =>
+        fauxAssistantMessage([fauxToolCall('tiempo', { query: 'León' })], {
+          stopReason: 'toolUse',
+        }),
+      ),
+      scripted(() => fauxAssistantMessage('Hecho.')),
+    ]);
+
+    const result = await agent.run('Busca el tiempo en León');
+    const visible = contexts.map((ctx) => getCurrentTools(ctx.messages).map((t) => t.name));
+    expect(visible[0]).not.toContain('tiempo');
+    expect(visible[1]).toContain('tiempo');
+    expect(visible[2]).toContain('tiempo');
+    expect(ran).toEqual([{ query: 'León' }]);
+    expect(result).toMatchObject({ error: null, attempts: 2, toolCalls: 2, toolErrors: 0 });
+  });
+
   it('runs a tool only after an allow verdict and feeds its result back to the model', async () => {
     const { tool, ran } = fakeTool();
     const gate = makeGate({ allow: ['lookup'] });

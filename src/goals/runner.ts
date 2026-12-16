@@ -17,7 +17,7 @@
  *
  * This class never throws: a goal tick cannot be what takes the scheduler down.
  */
-import { isOutageError } from '../core/friendly-error.js';
+import { isOutageError, PARTIAL_OUTAGE } from '../core/friendly-error.js';
 import { localDay } from '../datecontext.js';
 import type { Routine, Store } from '../db.js';
 import { log } from '../log.js';
@@ -106,6 +106,7 @@ export function buildTickPrompt(goal: Goal): string {
 export interface GoalTickResult {
   text: string;
   error: string | null;
+  toolCalls?: number;
 }
 
 export interface GoalRunnerDeps {
@@ -225,6 +226,14 @@ export class GoalRunner {
       // corte suelto no avisa: el aviso «falló en su último intento» salía al volver la
       // red, cuando ya iba bien. Si el siguiente intento también falla, avisa como antes.
       if (isOutageError(result.error)) {
+        if (result.toolCalls) {
+          this.#deps.goals.noteTick(goal.id, 'bloqueo', day);
+          this.#deps.goals.block(goal.id, PARTIAL_OUTAGE);
+          if (this.#deps.workstreams)
+            projectGoal(this.#deps.goals.read(goal.id) ?? goal, this.#deps.workstreams);
+          await this.#deps.notifier.report(goal, 'bloqueo', PARTIAL_OUTAGE);
+          return;
+        }
         const again = current.lastOutcome === GOAL_OUTCOME_OUTAGE;
         this.#deps.goals.noteTick(goal.id, GOAL_OUTCOME_OUTAGE, day, { count: false });
         if (!again) {

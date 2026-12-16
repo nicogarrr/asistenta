@@ -52,8 +52,8 @@ function motivoPuerta(estado: EstadoPersonal, entrada: EntradaFeedback): string 
   if (!correccion) return null; // sin corrección no hay nada que aprender
   if (entrada.veredicto === 'util') return 'util-con-correccion';
   if (!consentido(estado, 'aprendizaje')) return 'sin-consentimiento-aprendizaje';
-  if (entrada.confirmada !== true) return 'sin-confirmar';
   if (entrada.contaminado === true) return 'contaminado';
+  if (entrada.confirmada !== true) return 'sin-confirmar';
   if (correccion.length > MAX_RULE_CHARS) return 'correccion-demasiado-larga';
   if (unsafeLearnedRule(correccion)) return 'regla-insegura';
   return null;
@@ -70,13 +70,25 @@ export function registrarFeedback(
   aplicarRegla?: AplicarRegla,
 ): ResultadoFeedback {
   const correccion = entrada.correccion?.replace(/\s+/g, ' ').trim() || undefined;
-  const existente = estado.feedback.find(
+  const posicion = estado.feedback.findIndex(
     (f) =>
       f.accionId === entrada.accionId &&
       f.veredicto === entrada.veredicto &&
       (f.correccion ?? undefined) === correccion,
   );
-  if (existente) return { estado, feedback: existente, duplicado: true };
+  const existente = estado.feedback[posicion];
+  if (existente) {
+    // Completar la confirmación no es otro voto. Conserva la identidad y la
+    // procedencia, y vuelve a comprobar toda la puerta antes de aprender.
+    const completar =
+      entrada.confirmada === true &&
+      entrada.tipo === existente.tipo &&
+      (existente.motivoPuerta === 'sin-confirmar' ||
+        (aplicarRegla &&
+          (existente.estadoAprendizaje === 'pendiente-puerta' ||
+            existente.motivoPuerta === 'no-se-pudo-guardar')));
+    if (!completar) return { estado, feedback: existente, duplicado: true };
+  }
 
   const motivo = motivoPuerta(estado, { ...entrada, correccion });
   let estadoAprendizaje: FeedbackAccion['estadoAprendizaje'] = 'sin-correccion';
@@ -97,17 +109,18 @@ export function registrarFeedback(
   }
 
   const feedback: FeedbackAccion = {
-    id: `fb-${estado.feedback.length + 1}-${entrada.accionId}`,
+    id: existente?.id ?? `fb-${estado.feedback.length + 1}-${entrada.accionId}`,
     accionId: entrada.accionId,
     tipo: entrada.tipo,
     veredicto: entrada.veredicto,
     ...(correccion ? { correccion } : {}),
     estadoAprendizaje,
     ...(motivoFinal ? { motivoPuerta: motivoFinal } : {}),
-    ts: entrada.ahora ?? new Date().toISOString(),
+    ts: existente?.ts ?? entrada.ahora ?? new Date().toISOString(),
   };
   const next = structuredClone(estado);
-  next.feedback.push(feedback);
+  if (existente) next.feedback[posicion] = feedback;
+  else next.feedback.push(feedback);
   return { estado: next, feedback, duplicado: false };
 }
 
@@ -150,7 +163,8 @@ export function lineaFeedback(feedback: FeedbackAccion, duplicado: boolean): str
     const motivos: Record<string, string> = {
       'sin-consentimiento-aprendizaje':
         'no lo aprendo porque la categoría «aprendizaje» no tiene tu consentimiento',
-      'sin-confirmar': 'no lo aprendo hasta que me confirmes «aprende esto»',
+      'sin-confirmar':
+        'para aprenderlo, repite la corrección con «aprende esto» al final (en consola, --confirmada)',
       contaminado: 'no lo aprendo: ese turno leyó contenido de fuera',
       'regla-insegura': 'no lo aprendo: toca permisos o seguridad',
       'correccion-demasiado-larga': 'no lo aprendo: la corrección es demasiado larga',

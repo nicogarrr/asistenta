@@ -287,6 +287,7 @@ describe('el fallo dicho en claro', () => {
     const cli = readFileSync(new URL('../src/cli.ts', import.meta.url), 'utf8');
     const runTurnSrc = readFileSync(new URL('../src/daemon/run-turn.ts', import.meta.url), 'utf8');
     expect(cli).not.toContain(['`Fallo: ', '$', '{result.error}`'].join(''));
+    expect(runTurnSrc).not.toContain(['`Fallo: ', '$', '{result.error}`'].join(''));
     expect(runTurnSrc).toContain('chatReplyText(result)');
   });
 });

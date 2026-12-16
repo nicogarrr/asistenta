@@ -156,6 +156,32 @@ it('registrar no bloquea al carril pedido por el dueño pero cuenta para los dem
   expect(arbitro.resumen24h().porCarril).toEqual({ latido: 3 });
 });
 
+it('el resumen cuenta solo los carriles de la persona, también en filas antiguas', () => {
+  const { arbitro, db } = mk();
+  arbitro.registrar({ carril: 'latido', prioridad: 'alta' });
+  db.exec("UPDATE arbitro_avisos SET persona=NULL WHERE carril='latido'");
+  arbitro.registrar({ carril: 'ojo', prioridad: 'normal', persona: 'Ana' });
+  arbitro.registrar({ carril: 'agenda', prioridad: 'critica', persona: 'Ana' });
+  expect(arbitro.resumen24h()).toMatchObject({ usados: 1, porCarril: { latido: 1 } });
+  expect(arbitro.resumen24h().porCarril).toEqual({ latido: 1 });
+  expect(arbitro.resumen24h(' Ana ').porCarril).toEqual({ ojo: 1, agenda: 1 });
+  expect(arbitro.resumen24h('Ana').usados).toBe(1);
+  expect(arbitro.resumen24h('Luis').porCarril).toEqual({});
+});
+
+it('los límites de reserva, presupuesto y deduplicación se liberan al cumplirse el plazo', () => {
+  const { arbitro, avanzar, fijar } = mk();
+  const intento = { carril: 'ojo', prioridad: 'alta', clave: 'evento' } as const;
+  expect(arbitro.intentar(intento).permitido).toBe(true);
+  avanzar(10 * 60_000);
+  expect(arbitro.registrar(intento)).toBe(true);
+  avanzar(24 * HOUR);
+  expect(arbitro.resumen24h().usados).toBe(0);
+  expect(arbitro.resumen24h().porCarril).toEqual({});
+  fijar(T0 + 10 * 60_000 + 7 * 24 * HOUR);
+  expect(arbitro.registrar(intento)).toBe(true);
+});
+
 it('el ritmo minimo aprieta presupuesto y cooldown globales', () => {
   const { arbitro, avanzar } = mk('minimo');
   expect(enviar(arbitro, 'vigilante', 'normal').permitido).toBe(true);

@@ -36,10 +36,11 @@ import { budgetWarningText, cheapModelFor } from '../core/budget-brake.js';
 import { chatStreamFilter } from '../core/chat-clean.js';
 import {
   chatReplyText,
-  isOutageError,
+  interruptedReply,
   type ModelErrorAction,
   modelErrorCard,
   modelErrorMark,
+  outageRecovery,
 } from '../core/friendly-error.js';
 import { doneCheckLine } from '../core/hecho.js';
 import { measureQaTurn } from '../core/qa-timing.js';
@@ -1179,16 +1180,26 @@ export function createRunTurn(deps: RunTurnDeps) {
       // El modelo real de esta conversación (/modelo) y sus precios: PA_PRICE_*
       // solo valen para PA_MODEL.
       const usedModel = result.usedModel ?? thread.agent.modelId;
-      recordUsage({
-        sessionId: thread.key,
-        model: usedModel,
-        priceOverrides: usedModel === config.model,
-        inputTokens: result.inputTokens ?? 0,
-        outputTokens: result.outputTokens ?? 0,
-        cacheReadTokens: result.cacheReadTokens ?? 0,
-        kind: 'turn',
-        context: thread.agent.contextEstimate(),
-      });
+      const rows = result.usageByModel?.length
+        ? result.usageByModel
+        : [
+            {
+              model: usedModel,
+              inputTokens: result.inputTokens ?? 0,
+              outputTokens: result.outputTokens ?? 0,
+              cacheReadTokens: result.cacheReadTokens ?? 0,
+              cacheWriteTokens: result.cacheWriteTokens ?? 0,
+            },
+          ];
+      for (const [index, row] of rows.entries()) {
+        recordUsage({
+          ...row,
+          sessionId: thread.key,
+          priceOverrides: row.model === config.model,
+          kind: 'turn',
+          ...(index === rows.length - 1 ? { context: thread.agent.contextEstimate() } : {}),
+        });
+      }
       if (config.dailyBudgetEur > 0 && dailyBudgetExceeded(config.dailyBudgetEur)) {
         const budgetDay = localDay();
         if (budgetWarnedDay !== budgetDay) {
@@ -1226,8 +1237,11 @@ export function createRunTurn(deps: RunTurnDeps) {
 
       // El error crudo («fetch failed») se queda en el log; el chat lo oye en claro.
       // Tarjeta de error (Hermes): «⛔» si esperar no lo arregla, «⚠️» si es pasajero.
+      const recovery = outageRecovery(result);
       let text2 =
-        modelErrorMark(result) + chatReplyText(result) + modelErrorAsk(inbound, result, !out);
+        recovery === 'verify'
+          ? interruptedReply(result.text)
+          : modelErrorMark(result) + chatReplyText(result) + modelErrorAsk(inbound, result, !out);
       // Sin red o con el servicio del modelo caído: se reintenta solo, sin que el dueño
       // vuelva a escribirlo. Los reintentos que fallan otra vez no escriben nada.
       const retrying = opts.autoRetry !== undefined;
@@ -1237,8 +1251,7 @@ export function createRunTurn(deps: RunTurnDeps) {
         !out &&
         !opts.external &&
         inbound.channel === 'telegram' &&
-        !result.text.trim() &&
-        isOutageError(result.error) &&
+        recovery === 'retry' &&
         lastTurns.get(thread.key)
       ) {
         const attempt = retrying ? (opts.autoRetry ?? 0) + 1 : 0;
@@ -1252,10 +1265,11 @@ export function createRunTurn(deps: RunTurnDeps) {
       }
       // El panel no tiene la cola de reintentos de Telegram: se le dice que fue la red
       // y la página lo reintenta sola (src/webui/page.ts, programarReintento).
-      if (out && autoRetryOn && !result.text.trim() && isOutageError(result.error)) out.outage?.();
+      if (out && autoRetryOn && recovery === 'retry') out.outage?.();
       // Falló y no se reintenta solo: un toque lo repite (antes había que escribir
       // /reintentar o copiar el mensaje otra vez).
-      if (!out && result.error !== null && !autoRetryLater && !opts.external)
+      if (recovery === 'verify') retryOffered.delete(inbound.messageId);
+      else if (!out && result.error !== null && !autoRetryLater && !opts.external)
         retryOffered.add(inbound.messageId);
       // Tarjeta de error (Hermes): la UNA acción que lo arregla, no siempre «Reintentar».
       if (!opts.backgroundReceipt) {

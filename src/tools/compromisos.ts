@@ -77,11 +77,17 @@ export function createCompromisosTool(deps: {
   db: DatabaseSync;
   /** Base del árbitro/memoria: ahí vive la rutina personal que manda. */
   rutinaDb?: DatabaseSync;
+  ownerSurface?: () => boolean;
+  ownerId?: () => number | null | undefined;
   scopeOf: () => string;
   /** Vista unificada cron/objetivos/disparadores del ámbito (lectura). */
   programados?: (scope: string) => Programado[];
 }): AgentTool<ReturnType<typeof Params>> {
   const store = new CompromisoStore({ db: deps.db });
+  const rutinaDelDueno = () =>
+    deps.rutinaDb && (deps.ownerSurface?.() ?? true)
+      ? new RutinaPersonal(deps.rutinaDb, { ownerId: deps.ownerId })
+      : undefined;
   const mine = (id: string | undefined): Compromiso | AgentToolResult => {
     if (!id) return reply('Falta el id del compromiso (lo ves con action=listar).', true);
     // Id corto de listar (8 caracteres) o completo; ambiguo = ninguno.
@@ -144,7 +150,7 @@ export function createCompromisosTool(deps: {
             return reply(textoProgramados(deps.programados(scope)));
           }
           case 'revision': {
-            const rutina = deps.rutinaDb ? new RutinaPersonal(deps.rutinaDb) : undefined;
+            const rutina = rutinaDelDueno();
             const revision = revisionPersonal({
               objetivos: new GoalStore({ db: deps.db }).list(scope).map((g) => ({
                 titulo: g.title,
@@ -162,14 +168,10 @@ export function createCompromisosTool(deps: {
             return reply(revision.texto);
           }
           case 'rutina': {
-            if (!deps.rutinaDb)
-              return reply('La rutina personal no está cableada en este chat.', true);
+            const rutina = rutinaDelDueno();
+            if (!rutina) return reply('La rutina personal no está cableada en este chat.', true);
             return reply(
-              aplicarRutinaCommand(
-                new RutinaPersonal(deps.rutinaDb),
-                PERSONA_DEFECTO,
-                parseRutinaCommand(args.nota ?? ''),
-              ),
+              aplicarRutinaCommand(rutina, PERSONA_DEFECTO, parseRutinaCommand(args.nota ?? '')),
             );
           }
           case 'avisos': {

@@ -128,7 +128,7 @@ export function personalCommand(
     }
     case 'consentir': {
       const si = esSi(args[1]);
-      if (!esCategoria(args[0]) || si === null) {
+      if (args.length !== 2 || !esCategoria(args[0]) || si === null) {
         print(PERSONAL_USAGE);
         return 2;
       }
@@ -142,7 +142,7 @@ export function personalCommand(
       return 0;
     }
     case 'revocar': {
-      if (!esCategoria(args[0])) {
+      if (args.length !== 1 || !esCategoria(args[0])) {
         print(PERSONAL_USAGE);
         return 2;
       }

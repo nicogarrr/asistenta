@@ -1,5 +1,7 @@
 # Índice de la documentación
 
+[Rendimiento y fiabilidad del agente personal](benchmark-agente.md)
+
 Guías de Asistenta en `docs/`, agrupadas por tema. Los títulos son los de cada
 fichero. Las guías de usuario están en español; las notas `-qa` son notas de
 verificación (qué se comprobó, cómo y con qué límites), no guías de uso.
