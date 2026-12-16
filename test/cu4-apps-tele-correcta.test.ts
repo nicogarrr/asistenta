@@ -44,7 +44,7 @@ describe('action=apps con varias teles', () => {
     );
     const tool = createTvTool(fakeDeps({ routeOrder, apps: lgApps }));
     const res = await tool.execute('t', { action: 'apps', text: 'la del dormitorio' });
-    expect(routeOrder).toHaveBeenCalledWith('la del dormitorio');
+    expect(routeOrder).toHaveBeenCalledWith('la del dormitorio', { readOnly: true });
     expect(samsungApps).toHaveBeenCalledTimes(1);
     expect(lgApps).not.toHaveBeenCalled();
     expect(text(res)).toContain('RTVE Play');
@@ -64,7 +64,7 @@ describe('action=apps con varias teles', () => {
     );
     const tool = createTvTool(fakeDeps({ routeOrder }));
     const res = await tool.execute('t', { action: 'apps' });
-    expect(routeOrder).toHaveBeenCalledWith('');
+    expect(routeOrder).toHaveBeenCalledWith('', { readOnly: true });
     expect(text(res)).toContain('837\tYouTube');
   });
 
