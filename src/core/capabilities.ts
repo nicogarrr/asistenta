@@ -353,8 +353,13 @@ export const CAPABILITIES: readonly Capability[] = [
     desktopOnly: true,
     deferred: {
       group: 'media',
+      // Captura/reproducción (cámara, micrófono, grabar, reproducir) siempre;
+      // «foto/imagen» a secas solo fuera de un contexto OCR: extraer el texto
+      // de una imagen escaneada es trabajo de ocr_local, y cargar también
+      // media quemaba esquema sin usarlo. «Haz una foto y extrae el texto»
+      // sigue cargando media por el verbo de captura.
       pattern:
-        /audio|voz|foto|imagen|v[íi]deo|c[áa]mara|micr[óo]fono|graba|sonido|m[úu]sica|nota de voz|en vivo|live|reproduce|^(?!.*\b(?:tele|tv|televisi[óo]n)\b).*sube el volumen/i,
+        /audio|voz|v[íi]deo|c[áa]mara|micr[óo]fono|graba|sonido|m[úu]sica|nota de voz|en vivo|\blive\b|reproduce|(?:haz|saca|toma|take|shoot)\s+(?:una?\s+|a\s+|the\s+)?(?:foto|photo|imagen|image)|^(?![\s\S]*(?:\bocr\b|escanead[ao]s?|\bscanned\b|extrae(?:r)?\s+(?:el\s+)?texto|extract\s+(?:the\s+)?text|texto\s+de\s+(?:esta|la|una)\s+(?:imagen|foto)|text\s+from\s+(?:this|the|an?)\s+(?:image|photo|scan)))[\s\S]*(?:foto|imagen|photo|image)|^(?!.*\b(?:tele|tv|televisi[óo]n)\b).*sube el volumen/i,
       purpose: 'audio, voz, fotos, vídeo, cámara y micrófono',
     },
   },
@@ -487,7 +492,8 @@ export const CAPABILITIES: readonly Capability[] = [
     name: 'ocr_local',
     deferred: {
       group: 'documentos',
-      pattern: /\bocr\b|escanead[ao]|extrae(?:r)? texto|lee(?:r)? (?:la )?imagen|pdf escaneado/i,
+      pattern:
+        /\bocr\b|escanead[ao]s?|\bscanned\b|extrae(?:r)?\s+(?:el\s+)?texto|extract\s+(?:the\s+)?text|lee(?:r)?\s+(?:el\s+texto\s+de\s+)?(?:la\s+|esta\s+|una\s+)?imagen|read\s+(?:the\s+text\s+(?:from|in)\s+)?(?:the\s+|this\s+|an?\s+)?(?:image|photo|scan)|texto\s+de\s+(?:esta|la|una)\s+(?:imagen|foto)|text\s+from\s+(?:this|the|an?)\s+(?:image|photo|scan)/i,
       purpose: 'OCR local de imágenes y PDFs escaneados',
     },
     note: 'OCR local opcional (PA_OCR_LOCAL=1): lee una imagen/PDF de las carpetas permitidas; la Gate decide.',
@@ -514,7 +520,10 @@ export const CAPABILITIES: readonly Capability[] = [
     name: 'aire',
     deferred: {
       group: 'espana',
-      pattern: /calidad del aire|\bpolen\b|contaminaci[óo]n|alergia|aqi\b/i,
+      // La misma familia en inglés que ya tienen tiempo (weather) y tráfico
+      // (traffic): «pollen» no cargaba aire y el turno se quedaba sin datos.
+      pattern:
+        /calidad del aire|air quality|\bpolen\b|\bpollen\b|contaminaci[óo]n|\bpollution\b|alergia|\ballerg(?:y|ies|ic)\b|aqi\b/i,
       purpose: 'calidad del aire y nivel de polen',
     },
     note: 'calidad del aire y polen (Open-Meteo/Copernicus, sin clave): solo lectura por red; la Gate decide.',
