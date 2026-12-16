@@ -944,6 +944,7 @@ export function describeElement(el: UiElement): string {
 export function formatMap(
   map: UiMap,
   toView?: (x: number, y: number) => { x: number; y: number },
+  coordinates = true,
 ): string {
   const head = `Mapa de «${map.window || 'ventana sin título'}»${map.process ? ` (${map.process})` : ''}:`;
   const opaque =
@@ -976,7 +977,8 @@ export function formatMap(
     ]
       .filter(Boolean)
       .join(' ');
-    rows.push(`[${el.n}] ${describeElement(el)} en ${p.x},${p.y}${extra ? ` ${extra}` : ''}`);
+    const position = coordinates ? ` en ${p.x},${p.y}` : '';
+    rows.push(`[${el.n}] ${describeElement(el)}${position}${extra ? ` ${extra}` : ''}`);
   }
   const windowNote = sections.has('ventana') ? '' : `\n(La ventana activa ${opaque})`;
   const more =

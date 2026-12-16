@@ -49,9 +49,7 @@ describe('clasificación estructurada y OTP', () => {
     expect(clasificarAccionMovil({ ...base, etiqueta: 'Aceptar', finalidad: 'pagar' })).toBe(
       'final',
     );
-    expect(clasificarAccionMovil({ ...base, etiqueta: 'Enviar', finalidad: 'otra' })).toBe(
-      'final',
-    );
+    expect(clasificarAccionMovil({ ...base, etiqueta: 'Enviar', finalidad: 'otra' })).toBe('final');
     expect(clasificarAccionMovil({ ...base, etiqueta: 'Aceptar' })).toBe('mover');
   });
 
@@ -301,5 +299,47 @@ describe('corrección del usuario revoca el run', () => {
     expect(guardia.consultarDuplicada(desc)).not.toBeNull();
     ahora += 61_000;
     expect(guardia.consultarDuplicada(desc)).toBeNull();
+  });
+});
+
+describe('aislamiento de verificaciones y correcciones', () => {
+  const final = {
+    plataforma: 'iphone',
+    action: 'tocar',
+    x: 5,
+    y: 5,
+    etiqueta: 'Enviar',
+    finalidad: 'enviar',
+  } as const;
+  it('una lectura ambigua, un estado o una captura fallida no cierran verificaciones', async () => {
+    const f = puenteFalso();
+    const guardia = new GuardiaRunMovil();
+    const tool = createMovilControlTool(() => f.puente, { guardia, cuentaAtrasMs: 0 });
+    for (const id of ['a', 'b']) await tool.execute(id, { ...final, objetivo: id, run_id: id });
+    const leer = { plataforma: 'iphone', action: 'leer', verificacion: 'cambio' } as const;
+    await tool.execute('1', leer);
+    await tool.execute('2', { ...leer, action: 'estado', run_id: 'a' });
+    f.setEntrega('desconocido');
+    await tool.execute('3', { ...leer, action: 'pantalla', run_id: 'a' });
+    expect(guardia.estado('iphone').needs).toHaveLength(2);
+    await tool.execute('4', { ...leer, run_id: 'a' });
+    expect(guardia.estado('iphone').needs.map((r) => r.runId)).toEqual(['b']);
+  });
+  it('una corrección durante la cuenta atrás impide el toque incluso sin run_id', async () => {
+    const f = puenteFalso();
+    const guardia = new GuardiaRunMovil();
+    const tool = createMovilControlTool(() => f.puente, { guardia, cuentaAtrasMs: 15 });
+    const pending = tool.execute('1', final);
+    guardia.revocarPorCorreccion('iphone');
+    expect(detallesDe(await pending).entrega).toBe('no-enviado');
+    expect(f.llamadas).toHaveLength(0);
+  });
+  it('un id compartido por dos dispositivos no sobrescribe el bloqueo original', () => {
+    const g = new GuardiaRunMovil();
+    const d = { recurso: 'android', accion: 'inicio', runId: 'igual' };
+    expect(g.intentar(d).tipo).toBe('ok');
+    expect(g.intentar({ ...d, recurso: 'iphone' }).tipo).not.toBe('ok');
+    g.completar('igual', 'hecho');
+    expect(g.estado('android').titular).toBeNull();
   });
 });

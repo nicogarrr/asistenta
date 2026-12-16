@@ -402,7 +402,7 @@ export const CAPABILITIES: readonly Capability[] = [
     desktopOnly: true,
     deferred: {
       group: 'dispositivos',
-      pattern: /\biphone\b|m[óo]vil|tel[ée]fono|ios\b/i,
+      pattern: /\biphone\b|m[óo]vil|tel[ée]fono|\bios\b/i,
       purpose: 'controlar el iPhone por puente/BLE',
     },
     note: 'puente ESP32 del iPhone en la LAN, o el Bluetooth del propio PC con Windows (PA_IPHONE_BLE=1): solo lo alcanza el PC de escritorio. texto/screenshot leen; los pasos sueltos (solos si hay puente configurado, o siempre con PA_IPHONE_BLE=1; PA_IPHONE_GESTOS=0 los apaga) piden permiso.',
@@ -420,7 +420,7 @@ export const CAPABILITIES: readonly Capability[] = [
     name: 'movil_control',
     deferred: {
       group: 'dispositivos',
-      pattern: /pantalla del (iphone|android|m[óo]vil)|toca.*(iphone|android|m[óo]vil)|stardive|ictrl|adb\b/i,
+      pattern: /\b(?:iphone|android|m[óo]vil|tel[ée]fono|stardive|ictrl|adb)\b/i,
       purpose: 'ver/tocar iPhone (iCTRL) o Android (ADB) por el puente de Windows',
     },
     note: 'puente Stardive-Windows (PA_MOVIL_PUENTE=1 + token, experimental): mirar es lectura; tocar y escribir piden aprobación cada vez, sin «Siempre».',

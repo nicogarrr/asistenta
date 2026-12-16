@@ -363,6 +363,12 @@ const ComputerParams = lazySchema(() =>
         description: 'scroll notches at x/y or element (+ down, - up; default 3, max 25).',
       }),
     ),
+    mapOnly: Type.Optional(
+      Type.Boolean({
+        description:
+          'screenshot: read Windows controls as text only, without pixels. Use element IDs, not x/y.',
+      }),
+    ),
     map: Type.Optional(
       Type.Boolean({
         description: 'screenshot: include numbered Windows UI map (also with look: true).',
@@ -1189,6 +1195,33 @@ export function createComputerTool(
       case 'screenshot': {
         baseline.clear();
         const roi = parseRegionField(record.roi, 'roi');
+        if (record.mapOnly === true) {
+          if (roi || record.send === true) throw new Error('mapOnly no admite roi ni send.');
+          lastMap = null;
+          shareMap(null);
+          if (!backend.uiMap)
+            throw new Error(
+              'Este equipo no ofrece mapa de controles. No se ha tomado ninguna imagen.',
+            );
+          opts.signal?.throwIfAborted();
+          const map = await backend.uiMap(
+            `m${Date.now().toString(36)}-${++mapSeq}`,
+            DEFAULT_MAP_LIMIT,
+          );
+          opts.signal?.throwIfAborted();
+          lastMap = map;
+          shareMap(map);
+          return {
+            content: [{ type: 'text', text: formatMap(map, undefined, false) }],
+            details: {
+              mapOnly: true,
+              mapElements: map.elements.length,
+              mapTotal: map.total,
+              mapPartial: map.partial,
+            },
+            at: null,
+          };
+        }
         const wantsMap = record.map === true;
         if (roi && wantsMap) {
           throw new Error('map solo vale con la captura completa, sin roi');
@@ -2134,7 +2167,7 @@ export function createComputerTool(
     description: [
       'Control the desktop. Actions: screenshot, click (x,y), move (x,y), drag (x,y,toX,toY), type (text), key (chord: "enter", "ctrl+s", "alt+F4", "shift+tab"), scroll (x,y or element, amount), batch (actions: [...], runs in order and stops on first error).',
       'Always screenshot first; never guess coordinates. Coordinates are screenshot pixels (top-left origin); with roi {x,y,width,height}, keep passing the same roi to clicks (x/y become roi-relative).',
-      'On Windows, screenshot with map: true numbers active UI controls so click/type/scroll can target element: N (exact center even if window moved; prefer over x/y) or fill/click multiple controls in one batch.',
+      'On Windows prefer screenshot with mapOnly: true for text controls (no image). For visual layout, map: true numbers active UI controls so click/type/scroll can target element: N (exact center even if window moved; prefer over x/y) or fill/click multiple controls in one batch.',
       'Add look: true to an action or batch to get the post-action screenshot (and fresh map if map: true) in the same call.',
       'Every mutating action or batch returns a VERIFICACION line; if unchanged, take a fresh screenshot and relocate the target instead of repeating blind coordinates.',
       'A batch also stops on its own when the user grabs the mouse (toma de control, only when enabled with PA_COMPUTER_TAKEOVER=1): if a batch reports one, stop clicking and let the user drive until they ask you to continue.',

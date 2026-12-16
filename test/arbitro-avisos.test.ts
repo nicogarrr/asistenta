@@ -255,3 +255,37 @@ it('ojo cableado: si el árbitro no permite, no se gasta modelo y el evento qued
   const row = db.prepare('SELECT state FROM attention_events').get() as { state: string };
   expect(row.state).toBe('pending');
 });
+
+it('un aviso previo no oculta una escalada crítica, pero dos críticas sí se deduplican', () => {
+  const { arbitro } = mk();
+  expect(enviar(arbitro, 'agenda', 'normal', 'plazo').permitido).toBe(true);
+  expect(enviar(arbitro, 'ojo', 'critica', 'plazo').permitido).toBe(true);
+  expect(arbitro.registrar({ carril: 'watch', prioridad: 'critica', clave: 'plazo' })).toBe(false);
+});
+it('el resumen por carril solo cuenta avisos de su destinatario', () => {
+  const { arbitro } = mk();
+  arbitro.registrar({ carril: 'watch', prioridad: 'normal', persona: 'otra' });
+  expect(arbitro.resumen24h().porCarril).toEqual({});
+  expect(arbitro.resumen24h('otra').porCarril).toEqual({ watch: 1 });
+});
+
+it('el presupuesto mostrado respeta el máximo personal sin aplicarlo a otras personas', () => {
+  const { db } = mk();
+  const arbitro = new ArbitroAvisos({
+    db,
+    now: () => T0,
+    pace: () => 'normal',
+    quiet: () => ({ startHour: 22, endHour: 8 }),
+    timeZone: () => 'Europe/Madrid',
+    politica: () => ({
+      nivel: null,
+      soloUrgente: false,
+      sinResumenes: false,
+      silencio: null,
+      presupuestoMax: 2,
+      cooldownMinMs: null,
+    }),
+  });
+  expect(arbitro.resumen24h().presupuesto).toBe(2);
+  expect(arbitro.resumen24h('otra').presupuesto).toBe(PRESUPUESTO_AVISOS.normal);
+});

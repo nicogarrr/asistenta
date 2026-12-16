@@ -28,6 +28,13 @@ Cada toque que mueve el teléfono pide aprobación en ese momento: ningún permi
 - **Corrección que revoca.** Si corriges el rumbo, el run anterior queda revocado y no puede seguir moviendo el teléfono; lo ya enviado sigue registrado, para que corregir no abra la puerta a un doble envío.
 - **Códigos prohibidos.** Asistenta no escribe códigos de un solo uso ni contraseñas por el puente: los tecleas tú en el teléfono y luego sigue.
 
+## Control desde el PC y verificación
+
+- Windows puede leer la ventana activa con `computer` y `{"action":"screenshot","mapOnly":true}`. Devuelve texto y números de control sin capturar píxeles. La siguiente acción por `element` vuelve a localizar el control. Para una interfaz visual usa una captura normal. El texto de los controles puede contener datos privados.
+- Las peticiones que mencionan un móvil se dejan al agente para evitar enviar automáticamente una foto del escritorio. Al pedir una pantalla remota se evita cargar de entrada el controlador del PC salvo que también se indique el escritorio.
+- En el móvil, tras una acción final lee la pantalla. Si el resultado es visible, indica `verificacion=cambio` y el `run_id` en la siguiente lectura. Una consulta de conexión o una lectura fallida no confirma nada. Si hay varias operaciones pendientes es obligatorio distinguirlas por identificador. La protección contra duplicados reside en memoria y se pierde al reiniciar el proceso.
+- Una corrección durante la cuenta atrás cancela la acción pendiente. Si el envío ya salió del PC, parar no puede deshacerlo. Comprueba el resultado antes de continuar.
+
 ## Procedencia y pruebas
 
 Importación parcial de [Stardive-Windows 5db30f4](https://github.com/nicogarrr/stardive-windows/tree/5db30f4) en deploy/stardive, con licencias y avisos Apache-2.0. Incluye puente, emparejamiento y cliente iCTRL adaptados. El runner iOS se instala aparte. Sin servidor de depuración de la app (8201).

@@ -102,6 +102,7 @@ export type ResultadoIntentoMovil =
   | { tipo: 'ok'; run: RunMovil }
   | { tipo: 'busy'; titular: RunMovil }
   | { tipo: 'duplicada'; registro: RunMovil }
+  | { tipo: 'otro-dispositivo' }
   | { tipo: 'revocado'; registro: RunMovil };
 
 export interface EstadoRecursoMovil {
@@ -149,8 +150,7 @@ function objetivoDe(desc: DescripcionAccionMovil): string {
 export function clasificarAccionMovil(desc: DescripcionAccionMovil): ClaseAccionMovil {
   if (ACCIONES_MIRAR.has(desc.accion)) return 'mirar';
   if (desc.finalidad && FINALIDADES_FINALES.has(desc.finalidad)) return 'final';
-  const textoRiesgo =
-    `${desc.etiqueta ?? ''} ${desc.accion === 'escribir' ? (desc.texto ?? '') : ''}`;
+  const textoRiesgo = `${desc.etiqueta ?? ''} ${desc.accion === 'escribir' ? (desc.texto ?? '') : ''}`;
   return RIESGO_FINAL_MOVIL.test(textoRiesgo) ? 'final' : 'mover';
 }
 
@@ -245,6 +245,10 @@ export class GuardiaRunMovil {
     const epoca = this.#epoca(desc.recurso);
     if (desc.runId) {
       const previo = this.#runs.get(desc.runId);
+      if (previo && previo.recurso !== desc.recurso) return { tipo: 'otro-dispositivo' };
+      if (previo?.estado === 'needs') {
+        return { tipo: 'duplicada', registro: { ...previo } };
+      }
       if (previo && (previo.estado === 'revocado' || previo.epoca < epoca)) {
         return { tipo: 'revocado', registro: { ...previo } };
       }
@@ -301,15 +305,20 @@ export class GuardiaRunMovil {
   }
 
   /**
-   * Verificación estructurada tras mirar la pantalla. `cambio` cierra los
-   * `needs` del recurso como verificados (su clave sigue bloqueando el
+   * Verificación estructurada tras mirar la pantalla. `cambio` cierra el único
+   * `needs` identificado como verificado (su clave sigue bloqueando el
    * doble toque final hasta el TTL); `sin-cambio` los deja en `needs`:
    * que no se vea cambio no autoriza a repetir la acción final.
    */
-  registrarVerificacion(recurso: string, resultado: 'cambio' | 'sin-cambio'): RunMovil[] {
+  registrarVerificacion(
+    recurso: string,
+    resultado: 'cambio' | 'sin-cambio',
+    runId?: string,
+  ): RunMovil[] {
     const enNeeds = [...this.#runs.values()].filter(
-      (r) => r.recurso === recurso && r.estado === 'needs',
+      (r) => r.recurso === recurso && r.estado === 'needs' && (!runId || r.runId === runId),
     );
+    if (enNeeds.length !== 1) return [];
     if (resultado === 'cambio') {
       for (const run of enNeeds) {
         run.estado = 'verificado';
