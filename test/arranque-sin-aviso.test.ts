@@ -19,7 +19,7 @@ function statePath(): string {
   return join(d, 'boot-notice.json');
 }
 const ok = { model: 'modelo-x', tv: true, computerUse: true, mail: false, threads: 2 };
-const sinClave = { ...ok, problems: ['modelo' as const] };
+const sinClave = { ...ok, problems: ['modelo-clave' as const] };
 
 describe('arranque sin aviso', () => {
   it('un arranque normal no manda ningún mensaje por Telegram', async () => {
@@ -64,7 +64,10 @@ describe('arranque sin aviso', () => {
     const cli = readFileSync(new URL('../src/cli.ts', import.meta.url), 'utf8');
     const fail = cli.indexOf('if (!providerOk');
     expect(fail).toBeGreaterThan(0);
-    expect(cli.indexOf("problems: ['modelo']", fail)).toBeGreaterThan(fail);
+    // «Falta la clave» solo si el error lo dice; si no, problema genérico.
+    expect(
+      cli.indexOf("faltaClaveModelo(error) ? 'modelo-clave' : 'modelo'", fail),
+    ).toBeGreaterThan(fail);
     expect(cli.indexOf('telegramBotSend(token)', fail)).toBeGreaterThan(fail);
   });
 });
