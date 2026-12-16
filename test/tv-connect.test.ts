@@ -319,7 +319,7 @@ function baseDeps(over: Partial<TvToolDeps> = {}): { deps: TvToolDeps; calls: st
 const run = (deps: TvToolDeps, args: Record<string, unknown>) =>
   createTvTool(deps).execute('id', args as never) as unknown as Promise<ToolResult>;
 
-describe('la tool tv se conecta sola cuando no hay nada configurado', () => {
+describe('la tool tv solo intenta el setup cuando se le pide conectar', () => {
   it('un «conéctate a la TV» ejecuta el setup y responde con el resultado', async () => {
     let setups = 0;
     const { deps } = baseDeps({
@@ -352,31 +352,34 @@ describe('la tool tv se conecta sola cuando no hay nada configurado', () => {
     expect(textOf(r.content)).toContain('No veo ninguna tele LG');
   });
 
-  it('una orden normal sin tele configurada descubre, empareja y repite la orden', async () => {
-    let configured = false;
-    const calls: string[] = [];
-    const { deps } = baseDeps({
-      power: async (on) => {
-        if (!configured) {
-          throw new Error(
-            'La tele no esta emparejada. Emparejala una vez con: pa tv setup <ip-de-la-television>',
-          );
-        }
-        calls.push(`power:${on}`);
-      },
-      setupTv: async () => {
-        configured = true;
-        return {
-          status: 'connected',
-          found: [tv('192.168.1.40', 'lg')],
-          message: 'Ya está conectada.',
-        };
-      },
-    });
-    const r = await run(deps, { action: 'command', text: 'enciende la tele' });
-    expect(calls).toEqual(['power:true']);
-    expect(textOf(r.content)).toMatch(/^Entendido: encender la tele/);
-  });
+  it.each(['screenshot', 'status', 'apps', 'power'])(
+    '%s sin configuración no descubre, no empareja y no guarda nada',
+    async (action) => {
+      const effects: string[] = [];
+      const noPair = async () => {
+        throw new Error('La tele no esta emparejada. Usa pa tv setup <ip>.');
+      };
+      const { deps } = baseDeps({
+        shot: noPair,
+        status: noPair,
+        apps: noPair,
+        power: noPair,
+        setupTv: async () => {
+          effects.push('setup');
+          return { status: 'connected', found: [], message: 'conectada' };
+        },
+        saveFrame: () => {
+          effects.push('captura');
+          return 'fixture.jpg';
+        },
+        setState: () => {
+          effects.push('estado');
+        },
+      });
+      await expect(run(deps, { action, on: true })).rejects.toThrow(/pa tv setup/);
+      expect(effects).toEqual([]);
+    },
+  );
 
   it('un fallo que no es «sin emparejar» no dispara el setup', async () => {
     let setups = 0;

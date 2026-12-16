@@ -61,7 +61,7 @@ const exec = (d: TvToolDeps, args: Record<string, unknown>) =>
   createTvTool(d).execute('id', args as never);
 
 describe('createTvTool', () => {
-  it('screenshot devuelve la imagen al modelo y recuerda el estado', async () => {
+  it('screenshot devuelve la imagen al modelo sin escribir archivo ni estado', async () => {
     const { deps: d, calls, state } = deps();
     const out = await run(d, { action: 'screenshot' });
 
@@ -71,9 +71,9 @@ describe('createTvTool', () => {
     expect((img as { data: string }).data).toBe(JPEG.toString('base64'));
 
     expect(textOf(out.content)).toContain('netflix');
-    // La foto se guarda y el estado queda disponible para action=state
-    expect(calls).toContain('save:203');
-    expect(state.v?.appId).toBe('netflix');
+    expect(calls).toEqual(['shot', 'foreground']);
+    expect(state.v).toBeNull();
+    expect(out.details).not.toHaveProperty('framePath');
   });
 
   it('avisa de frame casi vacio sin decir que la tele este apagada', async () => {

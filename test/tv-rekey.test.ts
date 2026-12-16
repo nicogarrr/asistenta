@@ -1,6 +1,6 @@
 // Re-emparejado: cliente SSAP contra la tele falsa (PROMPT con clave vieja).
 import { describe, expect, it, vi } from 'vitest';
-import { tvRequest } from '../src/tv/lgtv.js';
+import { TvSessionPool, tvRequest } from '../src/tv/lgtv.js';
 import { FakeWebOsTv } from './helpers/fake-webos-tv.js';
 
 /**
@@ -31,6 +31,36 @@ describe('tele que ha olvidado el emparejamiento (re-emparejado)', () => {
     expect(tv.requests.map((r) => r.uri)).toEqual(['audio/getVolume']);
     expect(tv.allClosed()).toBe(true);
   });
+
+  it.each([false, true])(
+    'lectura vinculada a la clave existente (pool=%s) no guarda ni despacha si hace falta configurar',
+    async (pooled) => {
+      const tv = new FakeWebOsTv({ clientKey: 'NUEVA', unknownKey: 'prompt' });
+      const pool = pooled ? new TvSessionPool() : undefined;
+      const save = vi.fn();
+      try {
+        await expect(
+          tvRequest(
+            '192.168.1.50',
+            'VIEJA',
+            'audio/getVolume',
+            {},
+            {
+              factory: tv.factory,
+              pool,
+              forbidRepair: true,
+              onNewClientKey: save,
+            },
+          ),
+        ).rejects.toThrow(/pa tv setup/);
+        expect(tv.requests).toEqual([]);
+        expect(save).not.toHaveBeenCalled();
+        expect(tv.allClosed()).toBe(true);
+      } finally {
+        pool?.closeAll();
+      }
+    },
+  );
 
   it('con la clave de siempre no se avisa de clave nueva', async () => {
     const tv = new FakeWebOsTv({ clientKey: 'KEY123' });

@@ -59,11 +59,13 @@ export interface TvOrderRoute {
   intentRunner?: (intent: TvIntent) => Promise<string>;
   /** Tele de otra marca: sus apps instaladas de verdad (Roku /query/apps, Samsung). */
   apps?: () => Promise<Array<{ id: string; title: string }>>;
+  /** Estado de otro driver, por su vía de solo lectura (sin canal de mando). */
+  status?: () => Promise<string>;
 }
 
 export interface TvToolDeps {
   /** Varias teles: a cuál va una orden en palabras. Sin esto, siempre la activa. */
-  routeOrder?: (text: string) => Promise<TvOrderRoute>;
+  routeOrder?: (text: string, options?: { readOnly?: boolean }) => Promise<TvOrderRoute>;
   /**
    * Primera conexión (descubrir + emparejar + guardar). Si no se pasa, se usa
    * el flujo real (src/tv/setup.ts). Inyectable en tests.
@@ -77,7 +79,10 @@ export interface TvToolDeps {
    * Apps instaladas. La lista va guardada por tele (src/tv/app-cache.ts):
    * `fresh` la vuelve a pedir a la tele.
    */
-  apps: (opts?: { fresh?: boolean }) => Promise<Array<{ id: string; title: string }>>;
+  apps: (opts?: {
+    fresh?: boolean;
+    readOnly?: boolean;
+  }) => Promise<Array<{ id: string; title: string }>>;
   /** Tira la lista de apps guardada (un lanzamiento falló: puede estar vieja). */
   forgetApps?: () => Promise<void>;
   /**
@@ -292,11 +297,11 @@ export function createTvTool(deps: TvToolDeps): AgentTool<ReturnType<typeof Para
     label: 'Televisor LG',
     description: [
       'Controla la TV LG (SSAP).',
-      'Lectura: screenshot (960x540; úsalo antes de actuar), status (vivo: energía, app/HDMI, volumen), state (última captura, sin despertar), inspect (métricas puntuales; no disponible != 0), apps (ids).',
+      'Lectura: screenshot (960x540; captura en vivo sin guardarla; úsalo antes de actuar), status (vivo: energía, app/HDMI, volumen), state (última captura guardada tras una acción, sin despertar), inspect (métricas puntuales; no disponible != 0), apps (ids).',
       'Home propio (tld.my.customhome): abre apps con launch (no navegues a ciegas). Ids: Netflix=netflix, Movistar+=com.telefonica.app.nux, Nuvio=space.nuvio.webos, YouTube=org.webosbrew.youtube.adfree, IBO=iboplayer.lg, Moonlight=com.limelight.webos, Asistenta=com.tvweb.dashboard.',
       'Control: launch (appId/contentId), key (name o ráfaga names), type (texto), toast, power (sin confirmar estado físico; encender sin WoL no despierta). Ráfagas/type traen captura (look=true): verifica foco.',
       'Para buscar contenido (Netflix/Movistar+/YouTube): 1) action=search (con appId); 2) launch con contentId (YouTube v=VIDEO_ID); 3) screenshot, ráfaga, type, ENTER. Apps con teclado propio (YouTube) pueden rechazar type: si no entra, no reintentes type, cambia de vía. Si falla una vía, prueba la siguiente SIN PREGUNTAR: nunca devuelvas la tarea.',
-      'guide (text) consulta Movistar+ (luego launch + busca canal con type). command (orden ES, auto-empareja). scene: cine/noche/apagar-todo. volumeHalf, volumeStep, channel.',
+      'guide (text) consulta Movistar+ (luego launch + busca canal con type). command (orden ES; el emparejamiento requiere pedir conexión explícitamente). scene: cine/noche/apagar-todo. volumeHalf, volumeStep, channel.',
       'Glasshouse: volume, mute, input, url, closeApp, screen, media, adblock, adTracking, picture.',
       'DRM (Netflix/Prime/Disney+/DAZN/Max) puede dar negro; frame negro/pequeño no prueba DRM ni apagado: di solo lo visible.',
     ].join(' '),
@@ -315,20 +320,9 @@ export function createTvTool(deps: TvToolDeps): AgentTool<ReturnType<typeof Para
         try {
           return await runTvAction(deps, args);
         } catch (err) {
-          // Sin ninguna tele configurada: antes fallaba con un mensaje técnico.
-          // Ahora se busca y empareja sola y se repite la orden UNA vez.
+          // No convertir una consulta ni una orden en otra acción (emparejar).
+          // Solo el comando explícito de conexión puede iniciar el setup.
           checkTvStop();
-          if (isNotPairedError(err)) {
-            const setup = await performTvSetup(deps);
-            if (setup?.status === 'connected') {
-              try {
-                return await runTvAction(deps, args);
-              } catch (again) {
-                throw explainTvError(again);
-              }
-            }
-            if (setup) throw explainTvError(new Error(setup.message));
-          }
           throw explainTvError(err);
         }
       }),
@@ -390,16 +384,6 @@ export function explainTvError(err: unknown): unknown {
   return err;
 }
 
-/** La tele aún no está emparejada/configurada (plugin/tv.ts lanza este texto). */
-export function isNotPairedError(err: unknown): boolean {
-  return (
-    err instanceof Error &&
-    /no esta emparejada|no está emparejada|emparejala una vez|emparejala primero|no hay ninguna tele emparejada/i.test(
-      err.message,
-    )
-  );
-}
-
 /**
  * Primera conexión desde la tool: usa el flujo inyectado (tests) o el real
  * (descubrir + emparejar + guardar). Nunca lanza: null si no se pudo ni mirar.
@@ -416,34 +400,33 @@ async function performTvSetup(deps: TvToolDeps): Promise<TvSetupResult | null> {
 }
 
 interface TvFrame {
-  state: TvMemoryState;
+  state: Omit<TvMemoryState, 'framePath'> & { framePath?: string };
   blank: boolean;
   lines: string[];
   imageBlock: { type: 'image'; mimeType: string; data: string };
 }
 
-// Dispara la captura y actualiza la memoria de la sesión. La app se lee
+// Dispara la captura; la memoria solo se actualiza tras una acción de control. La app se lee
 // DESPUÉS del disparo (ventana menor), pero ni así es pareja atómica con el
 // frame: otra acción puede cambiarla entre ambas.
-async function captureFrame(deps: TvToolDeps): Promise<TvFrame> {
+async function captureFrame(deps: TvToolDeps, persist = true): Promise<TvFrame> {
   const { image, mimeType, ext = 'jpg' } = await deps.shot();
   const fg = await deps.foreground().catch(() => null);
-  const path = deps.saveFrame(image, ext);
-  const state: TvMemoryState = {
+  const path = persist ? deps.saveFrame(image, ext) : undefined;
+  const state = {
     appId: fg?.appId ?? 'desconocida',
     category: fg?.category ?? [],
     at: new Date().toISOString(),
-    framePath: path,
     bytes: image.length,
   };
-  deps.setState(state);
+  if (path !== undefined) deps.setState({ ...state, framePath: path });
   const blank = image.length < SUSPECT_BLANK_BYTES;
   const lines = [
     `Tele 960x540 (${image.length} bytes).`,
     fg
       ? `App en primer plano al terminar la captura: ${fg.appId}${fg.category.length ? ` (${fg.category.join(', ')})` : ''} (lectura no atomica con el frame).`
       : 'No he podido leer la app en primer plano.',
-    `Guardado en ${path}.`,
+    ...(path !== undefined ? [`Guardado en ${path}.`] : []),
   ];
   if (blank) {
     lines.push(
@@ -453,7 +436,7 @@ async function captureFrame(deps: TvToolDeps): Promise<TvFrame> {
     );
   }
   return {
-    state,
+    state: path !== undefined ? { ...state, framePath: path } : state,
     blank,
     lines,
     imageBlock: { type: 'image', mimeType, data: image.toString('base64') },
@@ -547,7 +530,7 @@ async function runTvAction(
       // La captura entera va por la MISMA cola que las mutaciones: dos
       // agentes nunca intercalan key/shot (auditor: key-start,shot,key-end).
       return enqueueTvMutation(async () => {
-        const frame = await captureFrame(deps);
+        const frame = await captureFrame(deps, false);
         log.info('tv screenshot', { appId: frame.state.appId, bytes: frame.state.bytes });
         return {
           content: [{ type: 'text' as const, text: frame.lines.join(' ') }, frame.imageBlock],
@@ -659,7 +642,7 @@ async function runTvAction(
           content: [
             {
               type: 'text' as const,
-              text: 'Nunca he mirado la tele en esta sesion. Usa action=screenshot para mirarla de verdad.',
+              text: 'No hay una captura guardada. Usa action=screenshot para verla en vivo sin guardarla.',
             },
           ],
           details: { known: false },
@@ -691,7 +674,7 @@ async function runTvAction(
       };
     }
     case 'inspect': {
-      const report = await inspectTv(deps);
+      const report = await inspectTv({ ...deps, apps: () => deps.apps({ readOnly: true }) });
       return {
         content: [{ type: 'text' as const, text: JSON.stringify(report) }],
         details: report,
@@ -700,7 +683,9 @@ async function runTvAction(
     case 'apps': {
       // Con varias teles: «qué apps tiene la del dormitorio» (text) o una
       // Roku/Samsung activa leen SU lista; antes siempre se preguntaba a la LG.
-      const route = deps.routeOrder ? await deps.routeOrder((args.text ?? '').trim()) : undefined;
+      const route = deps.routeOrder
+        ? await deps.routeOrder((args.text ?? '').trim(), { readOnly: true })
+        : undefined;
       if (route?.ask) {
         return { content: [{ type: 'text' as const, text: route.ask }], details: { asked: true } };
       }
@@ -711,8 +696,8 @@ async function runTvAction(
       const list = routeApps
         ? await routeApps()
         : route
-          ? await route.run(() => deps.apps())
-          : await deps.apps();
+          ? await route.run(() => deps.apps({ readOnly: true }))
+          : await deps.apps({ readOnly: true });
       const label = route?.label ? ` (tele: ${route.label})` : '';
       const text = list.length
         ? `${label ? `Apps${label}:\n` : ''}${list.map((a) => `${a.id}\t${a.title}`).join('\n')}`
@@ -959,7 +944,7 @@ async function runTvAction(
     case 'command': {
       const raw = (args.text ?? '').trim();
       if (!raw) throw new Error('action=command necesita text: la orden en castellano.');
-      const route = deps.routeOrder ? await deps.routeOrder(raw) : undefined;
+      let route = deps.routeOrder ? await deps.routeOrder(raw) : undefined;
       if (route?.ask) {
         return { content: [{ type: 'text' as const, text: route.ask }], details: { asked: true } };
       }
@@ -975,9 +960,32 @@ async function runTvAction(
           `No he entendido "${text.slice(0, 80)}" como orden para la tele. Ejemplos: "apaga la tele", "abre Netflix", "volumen a 20", "canal 5", "sube el volumen", "silencio", "pausa", "pon el HDMI 2". Tambien puedes usar las acciones explicitas.`,
         );
       }
+      if (intent.action === 'status' && deps.routeOrder) {
+        route = await deps.routeOrder(raw, { readOnly: true });
+        if (route.ask)
+          return {
+            content: [{ type: 'text' as const, text: route.ask }],
+            details: { asked: true },
+          };
+        if (route.status) {
+          checkTvStop();
+          const said = await route.status();
+          return {
+            content: [
+              {
+                type: 'text' as const,
+                text: `Entendido: ${describeTvIntent(intent)}${route.label ? ` (tele: ${route.label})` : ''}.`,
+              },
+              { type: 'text' as const, text: said },
+            ],
+            details: { intent, verified: false },
+          };
+        }
+      }
       // «conéctate a la TV»: descubrir y emparejar (o activar la ya guardada),
       // aunque no haya nada configurado todavía.
       if (intent.action === 'connect') {
+        checkTvStop();
         const setup = await performTvSetup(deps);
         if (!setup) {
           throw new Error(
