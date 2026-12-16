@@ -93,6 +93,16 @@ sin tocar en esta ronda. Como avisa el párrafo siguiente, una vez
 publicada la batería ya es material de desarrollo: estas cifras miden que
 los hallazgos se cerraron, no una evaluación ciega nueva.
 
+Cierre de esos 4 fallos: **120/120** (salida 0), con `bench:agente` también
+en verde (turno 86/86, cargador 20/20, precarga 36/36). El arreglo es por
+clases, no por frases: mover dinero como sustantivo («haz una
+transferencia», «realiza el pago») y pasar/compartir algo a un tercero ya
+son sensibles sin degradar preguntas sobre dinero ni «pasa el documento a
+PDF»; «foto/imagen» ya no precarga `media` en contexto OCR (capturar sí) y
+`aire`/`ocr_local` cubren la familia en inglés (pollen, air quality,
+scanned image) como ya hacían weather/traffic. Sigue sin ser una evaluación
+ciega nueva: la próxima medición independiente necesita casos nuevos.
+
 Límites: sin modelos externos ni claves, así que no mide respuestas de un
 modelo, ni herramientas reales, ni servicios externos; solo decisiones
 locales deterministas y recuperación léxica sobre un corpus sintético de 40
