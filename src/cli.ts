@@ -2599,6 +2599,10 @@ async function serveCommand(control?: ControlStartup): Promise<number> {
             if (r.telegram) await avisarDueno(r.telegram).catch(() => {});
             return { status: r.status, texto: r.respuesta };
           },
+          // Polling de respaldo (GET /api/atajo/ordenes): si el correo tarda o
+          // falla, la automatización periódica del iPhone recoge las órdenes
+          // pendientes; cada una se entrega por ahí una sola vez.
+          atajoOrdenes: () => iphoneOrdenes.recogerPendientes(),
           // Automatizaciones del iPhone (/api/atajo/lugar): al llegar o salir de casa saltan
           // los avisos de llegada sin compartir la ubicación; también van a Telegram.
           atajoLugar: async (evento, sitio) => {
