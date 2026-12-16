@@ -87,7 +87,7 @@ Léelo con honestidad: **+0,010 sobre Muse es una ventaja estrecha, no una victo
 
 - [Lo que la hace distinta](#lo-que-la-hace-distinta) · [Dónde está](#dónde-está-13-dic-2026)
 - [Qué es y cómo funciona](#qué-es-y-cómo-funciona)
-- [Empieza aquí (Windows)](#empieza-aquí-windows-10-minutos) · [Instalador .exe](#instalador-exe-recomendado)
+- [Empieza aquí (Windows)](#empieza-aquí-windows-10-minutos) · [Instalador .exe](#instalador-exe-recomendado-si-la-versión-lo-publica)
 - [Qué puedes hacer](#qué-puedes-hacer)
 - [Memoria y aprendizaje](#memoria-y-aprendizaje) · [Ahorro](#ahorro) · [Conexiones](#conexiones-calendario-github-y-gerarai) · [Presupuesto diario](#presupuesto-diario)
 - [Qué es gratis](#qué-es-gratis)

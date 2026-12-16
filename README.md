@@ -89,7 +89,7 @@ Read that honestly: **+0.010 over Muse is a narrow lead, not a solid win.** It i
 
 - [What makes it different](#what-makes-it-different) · [Where it stands](#where-it-stands-13-dec-2026)
 - [What it is and how it works](#what-it-is-and-how-it-works)
-- [Start here (Windows)](#start-here-windows-10-minutes) · [.exe installer](#exe-installer-recommended)
+- [Start here (Windows)](#start-here-windows-10-minutes) · [.exe installer](#exe-installer-recommended-when-the-release-publishes-it)
 - [What you can do](#what-you-can-do)
 - [Memory and learning](#memory-and-learning) · [Savings (ahorro)](#savings-ahorro) · [Connections](#connections-calendar-github-and-gerarai) · [Daily budget](#daily-budget)
 - [What is free](#what-is-free)

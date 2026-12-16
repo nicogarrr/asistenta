@@ -137,61 +137,51 @@ const BrowserParams = lazySchema(() =>
         ],
         {
           description:
-            'scroll: down|up|left|right|top|bottom. Without selector or with, scrolls the page (default down). With a target, direction moves only the named panel; omit direction to bring the target into view.',
+            'scroll: down|up|left|right|top|bottom (default down). With a target, moves only that panel; omit to bring it into view.',
         },
       ),
     ),
-    amount: Type.Optional(
-      Type.Number({ description: 'scroll: pixels for down/up/left/right (default 600).' }),
-    ),
+    amount: Type.Optional(Type.Number({ description: 'scroll pixels (default 600).' })),
     what: Type.Optional(
       Type.String({
-        description: 'media: state|skip_ad|play|pause|mute|unmute|seek (ads auto-skip).',
+        description: 'media: state|skip_ad|play|pause|mute|unmute|seek.',
       }),
     ),
     to: Type.Optional(Type.Number({ description: 'media seek: seconds.' })),
-    dest: Type.Optional(
-      Type.String({ description: 'drag: elemento sobre el que soltar (selector o texto).' }),
-    ),
+    dest: Type.Optional(Type.String({ description: 'drag: drop target (selector/text).' })),
     expect: Type.Optional(
       Type.String({
         description:
-          'click selection check: text page MUST show after; missing locks click/choose/fill/press until open/back.',
+          'click check: text page MUST show after; missing locks click/choose/fill/press until open/back.',
       }),
     ),
     url: Type.Optional(Type.String({ description: 'open/tabs new: http(s) url.' })),
     selector: Type.Optional(
       Type.String({
         description:
-          'click/fill/press/wait: CSS, snapshot ref or visible text. scroll: with direction, use unique CSS or a snapshot ref for the panel in the main document; without direction, CSS/ref/text can bring an element into view.',
+          'CSS, snapshot ref or visible text. Scroll panel: unique CSS/ref in main document.',
       }),
     ),
     text: Type.Optional(Type.String({ description: 'fill/choose: text to type.' })),
     secret_key: Type.Optional(
       Type.String({
-        description:
-          'fill: vault key site:<domain>:<field>, typed masked end-to-end (mutually exclusive with text).',
+        description: 'fill: vault key site:<domain>:<field>, masked; excludes text.',
       }),
     ),
-    option: Type.Optional(
-      Type.String({ description: 'choose: suggestion to pick when ambiguous.' }),
-    ),
+    option: Type.Optional(Type.String({ description: 'choose: suggestion if ambiguous.' })),
     key: Type.Optional(Type.String({ description: 'press: e.g. "Enter".' })),
     with: Type.Optional(
       Type.String({
-        description:
-          'wait/wait_for: selector/text. pick: option label. scroll: target alias for selector, with the same rules.',
+        description: 'wait: selector/text. pick: option label. scroll: selector alias.',
       }),
     ),
     frame: Type.Optional(
       Type.String({
-        description: 'wait/wait_for: CSS of one visible, direct same-origin iframe (optional).',
+        description: 'wait: CSS of one visible direct same-origin iframe.',
       }),
     ),
     from: Type.Optional(Type.String({ description: 'pick: field selector/label (required).' })),
-    timeoutMs: Type.Optional(
-      Type.Number({ description: 'wait/pick/click/fill ms (3000..30000).' }),
-    ),
+    timeoutMs: Type.Optional(Type.Number({ description: 'wait/pick/click/fill ms 3000..30000.' })),
     fullPage: Type.Optional(Type.Boolean({ description: 'screenshot full page.' })),
     full: Type.Optional(Type.Boolean({ description: 'snapshot: list off-screen elements.' })),
     mobile: Type.Optional(Type.Boolean({ description: 'screenshot at 390x844.' })),
@@ -199,13 +189,12 @@ const BrowserParams = lazySchema(() =>
     file: Type.Optional(
       Type.String({
         description:
-          'upload: file to attach (name in Documents/Desktop/Downloads or created by Asistenta, or its path there). Owner approves each upload showing name+size.',
+          'upload: name/path in Documents/Desktop/Downloads or Asistenta-created; owner approves name+size.',
       }),
     ),
     visible: Type.Optional(
       Type.Boolean({
-        description:
-          'open: visible window (default headless). Required when user wants to watch or hear media.',
+        description: 'open visible (default headless); required to watch/hear.',
       }),
     ),
   }),
@@ -640,19 +629,13 @@ export function createBrowserTool(
     name: 'browser',
     label: 'Browser',
     description: [
-      'Control a real browser (prefer over computer: uses DOM).',
-      'Flow: 1) action=open at site root (never guess deep URLs); visible: true if user wants to watch/hear (headless: no audio, nothing shown).',
-      '2) action=snapshot to read page text and elements (ref/selector); full: true lists off-screen elements.',
-      '3) action=click/fill/press/choose/pick via snapshot refs or visible text; action=back/tabs/close for navigation and tab management. download (selector) saves to Asistenta downloads (no executables); upload (selector, file in Documents/Desktop/Downloads) selects a file; the page may send it automatically. Both ask owner every time.',
-      'Menus that only open on mouseover: action=hover on the trigger first, then click the item. Sortable lists/cards: action=drag (selector, dest).',
-      'Scroll: omit the target to scroll the page; use direction plus unique CSS or a snapshot ref for a panel in the main document to move that panel; omit direction and give CSS, ref or visible text to bring an element into view.',
-      '4) action=screenshot only for canvas/video/rendered UI (send=true to show user).',
+      'Real browser (prefer over computer). Open site root (never guess deep URLs; visible:true to watch/hear, headless has no audio/display), snapshot (full:true off-screen), click/fill/press/choose/pick by ref/text; back/tabs/close navigate.',
+      'download saves (no executables); upload may auto-send; both ask owner every time. Hover menus: hover, then click. Sortable: drag selector to dest.',
+      'Scroll: no target=page; direction+unique CSS/ref=panel only; no direction+target=bring into view. screenshot only canvas/video/rendered UI (send:true shows user).',
       'BEFORE SAYING NOT THERE: scroll, click "Ver más"/"Siguiente", snapshot again until nothing new loads.',
-      'Autocomplete/dropdowns: use action=choose (selector, text, option if ambiguous) or action=pick (from, with) instead of fill+click.',
-      'Waiting: action=wait (or wait_for) with selector/text instead of blind delays. For one known iframe on the same origin, pass its exact CSS in frame; this only reads it.',
-      'Logins/payments: never ask/type passwords or cards; fill secret_key (site:<domain>:<field>) for vault logins. Verify selections (snapshot/expect=) before continuing.',
-      'Captchas: result "captcha_detectado" = stop, tell user (screenshot+visible window handed over); never bypass.',
-      'Media: ads auto-skip; never click "Patrocinado"/"Ad". Never claim success on ok:false/unverified.',
+      'Autocomplete: choose (selector,text,option if ambiguous) or pick (from,with), not fill+click. Wait via wait/wait_for, not blind delays; frame=CSS of one visible direct same-origin iframe (read-only).',
+      'Never ask/type passwords/cards; secret_key for vault logins. Verify selections (snapshot/expect) first.',
+      'captcha_detectado: stop, tell user, hand over window; never bypass. Ads auto-skip; never click "Patrocinado"/"Ad". Never claim success on ok:false/unverified.',
     ].join('\n'),
     parameters: BrowserParams(),
     // Sequential: the page is one shared object, and two actions in flight at once

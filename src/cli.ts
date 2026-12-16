@@ -444,6 +444,7 @@ import { repitchText, wantsRepitch } from './skills/wait-what.js';
 import { openSqlite } from './sqlite.js';
 import {
   checkTelegramToken,
+  faltaClaveModelo,
   SERVE_TELEGRAM_RETRY_DELAYS_MS,
   startupFailureMessage,
   withInboundFailureReply,
@@ -1693,7 +1694,14 @@ async function serveCommand(control?: ControlStartup): Promise<number> {
           allowed,
           Number.isSafeInteger(ownerSet) && ownerSet > 0 ? ownerSet : null,
         ),
-        facts: { tv: false, computerUse: false, mail: false, problems: ['modelo'] },
+        facts: {
+          tv: false,
+          computerUse: false,
+          mail: false,
+          // Solo se dice «falta la clave» cuando el error lo dice; un fallo
+          // genérico del proveedor no se atribuye a la clave.
+          problems: [faltaClaveModelo(error) ? 'modelo-clave' : 'modelo'],
+        },
         send: telegramBotSend(token),
       }).catch(() => undefined);
     }

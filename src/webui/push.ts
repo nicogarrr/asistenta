@@ -5,9 +5,10 @@
  * Encendido por defecto (Nico, «activa todo»): solo `PA_PUSH=0` lo apaga.
  * Encendido no basta para avisar a nadie: cada dispositivo sigue necesitando
  * su suscripción con el permiso de notificaciones aceptado en el propio
- * iPhone/móvil (sin suscripción no se manda nada). Apagado no se genera
- * clave, no se guarda ninguna suscripción y las rutas del panel responden
- * que está apagado sin tocar disco.
+ * iPhone/móvil (sin suscripción no se manda nada, ni se crea el fichero:
+ * la clave VAPID solo nace cuando un dispositivo la pide para suscribirse).
+ * Apagado no se genera clave, no se guarda ninguna suscripción y las rutas
+ * del panel responden que está apagado sin tocar disco.
  *
  * Privacidad: el aviso viaja cifrado extremo a extremo hasta el móvil (el
  * servicio push solo ve el endpoint y el tamaño); aun así el texto que se
@@ -303,6 +304,18 @@ export class ServicioPush {
     return this.#estado;
   }
 
+  /**
+   * Estado solo si ya existe en disco (o en memoria): leer, listar, dar de
+   * baja o intentar enviar sin ninguna suscripción no genera clave VAPID ni
+   * crea `push.json`. La clave solo nace cuando un dispositivo la pide para
+   * suscribirse (`clavePublica`/`suscribir`, vía `#cargar`).
+   */
+  #cargarSiExiste(): EstadoPush | null {
+    if (this.#estado) return this.#estado;
+    if (!existsSync(this.#fichero)) return null;
+    return this.#cargar();
+  }
+
   #guardar(): void {
     if (!this.#estado) return;
     mkdirSync(dirname(this.#fichero), { recursive: true });
@@ -320,7 +333,7 @@ export class ServicioPush {
   /** Suscripciones sin endpoint ni claves: solo etiqueta y fecha. */
   listar(): Array<{ id: string; etiqueta: string; creadaEn: number }> {
     if (!this.activo()) return [];
-    return this.#cargar().suscripciones.map((s) => ({
+    return (this.#cargarSiExiste()?.suscripciones ?? []).map((s) => ({
       id: idSuscripcion(s.endpoint),
       etiqueta: s.etiqueta,
       creadaEn: s.creadaEn,
@@ -328,7 +341,11 @@ export class ServicioPush {
   }
 
   suscribir(raw: unknown, etiqueta = ''): { ok: boolean; id?: string; error?: string } {
-    if (!this.activo()) return { ok: false, error: 'Los avisos push están apagados (PA_PUSH=0 en el .env; quítalo para encenderlos).' };
+    if (!this.activo())
+      return {
+        ok: false,
+        error: 'Los avisos push están apagados (PA_PUSH=0 en el .env; quítalo para encenderlos).',
+      };
     const valida = suscripcionValida(raw);
     if (!valida) return { ok: false, error: 'Suscripción no válida.' };
     const estado = this.#cargar();
@@ -353,7 +370,8 @@ export class ServicioPush {
 
   baja(endpoint: unknown): boolean {
     if (!this.activo() || typeof endpoint !== 'string') return false;
-    const estado = this.#cargar();
+    const estado = this.#cargarSiExiste();
+    if (!estado) return false;
     const antes = estado.suscripciones.length;
     estado.suscripciones = estado.suscripciones.filter((s) => s.endpoint !== endpoint);
     if (estado.suscripciones.length !== antes) this.#guardar();
@@ -368,8 +386,8 @@ export class ServicioPush {
   async enviar(aviso: AvisoPush): Promise<ResultadoPush> {
     const resultado: ResultadoPush = { enviadas: 0, caducadas: 0, fallos: 0 };
     if (!this.activo()) return resultado;
-    const estado = this.#cargar();
-    if (estado.suscripciones.length === 0) return resultado;
+    const estado = this.#cargarSiExiste();
+    if (!estado || estado.suscripciones.length === 0) return resultado;
     const texto = cuerpoAviso(aviso);
     const ttl = Math.max(0, Math.min(7 * 24 * 3600, Math.floor(aviso.ttlSegundos ?? 3600)));
     const vivas: SuscripcionPush[] = [];

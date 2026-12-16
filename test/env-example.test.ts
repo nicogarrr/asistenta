@@ -10,6 +10,7 @@ import { describe, expect, it } from 'vitest';
  */
 const INTERNAL = new Set([
   'PA_CAPTURE', // screen/windows.ts → script de captura
+  'PA_CURSOR', // screen/windows.ts: marcador de salida del script de cursor, no una variable
   'PA_SIZE',
   'PA_CONTROL_LEAF', // windows-control-native.ts → proceso hijo
   'PA_CONTROL_MODE',
