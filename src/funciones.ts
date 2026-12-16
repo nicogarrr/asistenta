@@ -267,7 +267,7 @@ export const TOOL_ABILITIES: Readonly<
   },
   iphone_orden: {
     area: 'pc',
-    text: 'abro apps, mando WhatsApps o creo recordatorios en tu iPhone (te pregunto antes)',
+    text: 'abro apps y direcciones, mando WhatsApps, llamo, creo alarmas, temporizadores, notas y recordatorios en tu iPhone (te pregunto antes)',
   },
   ocr_local: {
     area: 'pc',
