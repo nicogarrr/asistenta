@@ -255,6 +255,14 @@ export interface HybridRankOptions<T> {
   entryId?: (item: T, index: number) => string;
   /** Optional hard cap on candidates scored; omitted scores all items so paraphrases with lexicalScore=0 are never dropped. */
   maxCandidates?: number;
+  /**
+   * Abstención léxica del llamador (memoria): si la evidencia léxica no cubre
+   * la pregunta, un coseno alimentado por la palabra compartida («talla» en
+   * «talla de pantalón» frente a la talla de zapatos) no la resucita. El
+   * rescate semántico puro (léxico 0, paráfrasis sin solape) sigue pasando
+   * por SEMANTIC_MIN_COSINE.
+   */
+  lexicalGate?: (item: T, query: string) => boolean;
 }
 
 export interface HybridHit<T> {
@@ -321,14 +329,20 @@ export async function hybridRankDetailed<T>(opts: HybridRankOptions<T>): Promise
       score: entry.lexicalScore + SEMANTIC_WEIGHT * semanticScore,
     };
   });
+  const gate = opts.lexicalGate;
   return scored
-    .filter(
-      (hit) =>
-        hit.score > 0 &&
-        // Un lexico positivo (aunque sea parcial) es una senal fuerte y se
-        // conserva; el umbral solo poda lo que depende por completo del coseno.
-        (hit.lexicalScore > 0 || hit.semanticScore >= SEMANTIC_MIN_COSINE),
-    )
+    .filter((hit) => {
+      if (hit.score <= 0) return false;
+      if (gate) {
+        return (
+          gate(hit.item, query) ||
+          (hit.lexicalScore === 0 && hit.semanticScore >= SEMANTIC_MIN_COSINE)
+        );
+      }
+      // Un lexico positivo (aunque sea parcial) es una senal fuerte y se
+      // conserva; el umbral solo poda lo que depende por completo del coseno.
+      return hit.lexicalScore > 0 || hit.semanticScore >= SEMANTIC_MIN_COSINE;
+    })
     .sort((a, b) => b.score - a.score || b.index - a.index)
     .slice(0, limit)
     .map(({ item, score, lexicalScore, semanticScore }) => ({
