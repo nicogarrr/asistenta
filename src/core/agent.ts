@@ -189,6 +189,7 @@ const TOOL_PHRASES: Readonly<Record<string, string>> = {
   iphone: 'hablando con tu iPhone',
   iphone_pantalla: 'mirando la pantalla de tu iPhone',
   iphone_orden: 'preparando una orden para tu iPhone',
+  movil_control: 'mirando la pantalla de tu móvil',
   ocr_local: 'leyendo el texto de una imagen',
   media: 'trabajando con audio o cámara',
   download: 'descargando un enlace',
