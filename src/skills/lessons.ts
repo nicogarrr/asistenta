@@ -88,7 +88,7 @@ const TOOL_FAMILIES: ReadonlyArray<ReadonlySet<string>> = [
   new Set(['calendar', 'agenda', 'ics', 'gcal', 'google']),
   new Set(['documents', 'documentos', 'ocr', 'entregable']),
   new Set(['renfe', 'renfe_cli', 'trafico', 'prepara_viaje']),
-  new Set(['tv', 'iphone', 'iphone_orden', 'iphone_pantalla', 'aire', 'luz']),
+  new Set(['tv', 'iphone', 'iphone_orden', 'iphone_pantalla', 'movil_control', 'aire', 'luz']),
   new Set(['gestion', 'cuentas', 'gastos', 'ahorro', 'divisas', 'gerarai', 'datos_es', 'boe']),
   new Set(['tiempo', 'weather', 'gasolineras', 'festivos']),
   new Set([
