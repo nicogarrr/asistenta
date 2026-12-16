@@ -325,28 +325,47 @@ export class GuardiaRunMovil {
     return { ...run };
   }
 
+  #pendiente(recurso: string, runId?: string): RunMovil | undefined {
+    if (runId !== undefined) {
+      const run = this.#runs.get(runId);
+      return run?.recurso === recurso && run.estado === 'needs' ? run : undefined;
+    }
+    let unico: RunMovil | undefined;
+    for (const run of this.#runs.values()) {
+      if (run.recurso !== recurso || run.estado !== 'needs') continue;
+      if (unico) return undefined;
+      unico = run;
+    }
+    return unico;
+  }
+
   /**
-   * Verificación estructurada tras mirar la pantalla. `cambio` cierra el único
-   * `needs` identificado como verificado (su clave sigue bloqueando el
-   * doble toque final hasta el TTL); `sin-cambio` los deja en `needs`:
-   * que no se vea cambio no autoriza a repetir la acción final.
+   * Fija la operación antes de la lectura y revalídala al recibirla. Un run_id
+   * puede encadenar varios gestos, incluso en el mismo milisegundo. Solo la
+   * misma reserva (identidad de objeto) sigue valiendo. Sin id, el pendiente
+   * debe ser único tanto al pedir la lectura como al recibirla.
    */
+  prepararVerificacion(recurso: string, runId?: string) {
+    const run = this.#pendiente(recurso, runId);
+    if (!run) return undefined;
+    return (resultado: 'cambio' | 'sin-cambio') => {
+      if (this.#pendiente(recurso, runId) !== run) return undefined;
+      if (resultado === 'cambio') {
+        run.estado = 'verificado';
+        run.hito = 'verificado';
+      }
+      return { ...run };
+    };
+  }
+
+  /** Verificación síncrona. Si hay una lectura asíncrona, usar prepararVerificacion antes. */
   registrarVerificacion(
     recurso: string,
     resultado: 'cambio' | 'sin-cambio',
     runId?: string,
   ): RunMovil[] {
-    const enNeeds = [...this.#runs.values()].filter(
-      (r) => r.recurso === recurso && r.estado === 'needs' && (!runId || r.runId === runId),
-    );
-    if (enNeeds.length !== 1) return [];
-    if (resultado === 'cambio') {
-      for (const run of enNeeds) {
-        run.estado = 'verificado';
-        run.hito = 'verificado';
-      }
-    }
-    return enNeeds.map((r) => ({ ...r }));
+    const run = this.prepararVerificacion(recurso, runId)?.(resultado);
+    return run ? [run] : [];
   }
 
   /**

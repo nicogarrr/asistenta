@@ -537,11 +537,9 @@ export function createMovilControlTool(
       // la corrección revoca el run anterior; la verificación cierra o
       // mantiene el needs de la acción final ya hecha.
       if (args.correccion) guardia.revocarPorCorreccion(plataforma);
-      const pendientes = args.verificacion ? guardia.estado(plataforma).needs : [];
-      const verificar = args.run_id
-        ? pendientes.find((r) => r.runId === args.run_id)
-        : pendientes.length === 1
-          ? pendientes[0]
+      const verificar =
+        args.verificacion && (accion === 'leer' || accion === 'pantalla')
+          ? guardia.prepararVerificacion(plataforma, args.run_id)
           : undefined;
       const clase = clasificarAccionMovil(desc);
 
@@ -593,7 +591,7 @@ export function createMovilControlTool(
         !signal?.aborted &&
         (accion === 'leer' || (accion === 'pantalla' && r.imagenPngBase64))
       ) {
-        const [run] = guardia.registrarVerificacion(plataforma, args.verificacion, verificar.runId);
+        const run = verificar(args.verificacion);
         if (run?.estado === 'verificado') verificado = run.runId;
       }
       const lectura = { entrega: r.entrega, ...(verificado ? { verificado } : {}) };
