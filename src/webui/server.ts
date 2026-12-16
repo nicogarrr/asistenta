@@ -163,6 +163,13 @@ export interface WebUiDeps {
    * (src/iphone/ordenes.ts). Devuelve el status y la frase que recibe el atajo.
    */
   atajoResultado?(body: Record<string, unknown>): Promise<{ status: number; texto: string }>;
+  /**
+   * `GET /api/atajo/ordenes`: polling de respaldo del iPhone (mismo token del
+   * panel que el resto de /api/atajo). Devuelve las órdenes pendientes sin
+   * recoger y las marca recogidas: no se entregan dos veces por esta vía
+   * (src/iphone/ordenes.ts, `recogerPendientes`).
+   */
+  atajoOrdenes?(): Promise<unknown[]> | unknown[];
   /** Tope (ms) antes de pasar la respuesta de un atajo a Telegram. Solo para tests. */
   atajoTopeMs?: number;
   /**
@@ -224,8 +231,9 @@ export interface WebUiDeps {
   prewarm?(): void;
   /**
    * Avisos push a la PWA (push.ts). Sin inyectar, el servidor crea el suyo
-   * desde el entorno: apagado salvo `PA_PUSH=1` exacto, y entonces las rutas
-   * /api/push/* responden que está apagado sin tocar disco.
+   * desde el entorno: encendido por defecto (solo `PA_PUSH=0` lo apaga, y
+   * entonces las rutas /api/push/* responden que está apagado sin tocar
+   * disco). Cada dispositivo necesita su suscripción con permiso.
    */
   push?: ServicioPush;
   /**
@@ -393,6 +401,7 @@ type ApiRoute =
   | { method: 'POST'; kind: 'chat' }
   | { method: 'POST'; kind: 'atajo' }
   | { method: 'POST'; kind: 'atajoResultado' }
+  | { method: 'GET'; kind: 'atajoOrdenes' }
   | { method: 'POST'; kind: 'atajoLugar' }
   | { method: 'POST'; kind: 'atajoResumen' }
   | { method: 'POST'; kind: 'atajoDatos' }
@@ -602,6 +611,8 @@ function matchApiRoute(pathname: string): ApiRoute | null {
       return { method: 'POST', kind: 'atajo' };
     case '/api/atajo/resultado':
       return { method: 'POST', kind: 'atajoResultado' };
+    case '/api/atajo/ordenes':
+      return { method: 'GET', kind: 'atajoOrdenes' };
     case '/api/atajo/lugar':
       return { method: 'POST', kind: 'atajoLugar' };
     case '/api/atajo/resumen':
@@ -1178,7 +1189,7 @@ async function respondApi(
       case 'pushSuscribir': {
         const push = servicioPush(deps);
         if (!push.activo())
-          throw new HttpError(403, 'Los avisos push están apagados (PA_PUSH=1 en el .env del PC).');
+          throw new HttpError(403, 'Los avisos push están apagados (PA_PUSH=0 en el .env del PC; quítalo para encenderlos).');
         const etiqueta = typeof body.etiqueta === 'string' ? body.etiqueta : '';
         const r = push.suscribir(body.suscripcion, etiqueta);
         if (!r.ok) throw new HttpError(400, r.error ?? 'Suscripción no válida.');
@@ -1193,7 +1204,7 @@ async function respondApi(
       case 'pushPrueba': {
         const push = servicioPush(deps);
         if (!push.activo())
-          throw new HttpError(403, 'Los avisos push están apagados (PA_PUSH=1 en el .env del PC).');
+          throw new HttpError(403, 'Los avisos push están apagados (PA_PUSH=0 en el .env del PC; quítalo para encenderlos).');
         const r = await push.enviar({
           titulo: 'Asistenta',
           cuerpo: 'Aviso de prueba: los avisos push llegan a este dispositivo.',
@@ -1421,6 +1432,7 @@ function esRutaAtajo(kind: ApiRoute['kind']): boolean {
   return (
     kind === 'atajo' ||
     kind === 'atajoResultado' ||
+    kind === 'atajoOrdenes' ||
     kind === 'atajoLugar' ||
     kind === 'atajoResumen' ||
     kind === 'atajoDatos'
@@ -1527,6 +1539,22 @@ async function handleRequest(
     }
     if (route.kind === 'atajoResultado') {
       await respondAtajoResultado(req, res, deps);
+      return;
+    }
+    if (route.kind === 'atajoOrdenes') {
+      // Polling de respaldo: JSON {ordenes:[…]} para que el atajo lo recorra.
+      // La autorización (token del panel) ya se comprobó arriba, como en el
+      // resto de rutas /api/atajo.
+      if (!deps.atajoOrdenes) {
+        send(res, 503, 'Las órdenes al iPhone aún no están listas.', 'text/plain; charset=utf-8');
+        return;
+      }
+      try {
+        sendJson(res, 200, { ordenes: await deps.atajoOrdenes() });
+      } catch (error) {
+        log.warn('atajo ordenes: falló', { error: describeError(error) });
+        send(res, 500, 'No he podido darte las órdenes pendientes.', 'text/plain; charset=utf-8');
+      }
       return;
     }
     if (
