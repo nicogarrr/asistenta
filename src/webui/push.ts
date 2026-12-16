@@ -2,9 +2,12 @@
  * Avisos push a la PWA instalada (Web Push, RFC 8030/8291/8292) sin
  * dependencias: VAPID ES256, ECDH P-256 y AES-128-GCM con node:crypto.
  *
- * Nace apagado: solo `PA_PUSH=1` exacto lo enciende (como el resto de flags
- * de seguridad). Apagado no se genera clave, no se guarda ninguna suscripción
- * y las rutas del panel responden que está apagado sin tocar disco.
+ * Encendido por defecto (Nico, «activa todo»): solo `PA_PUSH=0` lo apaga.
+ * Encendido no basta para avisar a nadie: cada dispositivo sigue necesitando
+ * su suscripción con el permiso de notificaciones aceptado en el propio
+ * iPhone/móvil (sin suscripción no se manda nada). Apagado no se genera
+ * clave, no se guarda ninguna suscripción y las rutas del panel responden
+ * que está apagado sin tocar disco.
  *
  * Privacidad: el aviso viaja cifrado extremo a extremo hasta el móvil (el
  * servicio push solo ve el endpoint y el tamaño); aun así el texto que se
@@ -33,7 +36,7 @@ export const PUSH_MAX_SUSCRIPCIONES = 8;
 export const PUSH_MAX_BYTES = 3000;
 
 export function pushActivo(env: Record<string, string | undefined> = process.env): boolean {
-  return env[FLAG_PUSH] === '1';
+  return (env[FLAG_PUSH] ?? '').trim() !== '0';
 }
 
 export interface SuscripcionPush {
@@ -325,7 +328,7 @@ export class ServicioPush {
   }
 
   suscribir(raw: unknown, etiqueta = ''): { ok: boolean; id?: string; error?: string } {
-    if (!this.activo()) return { ok: false, error: 'Los avisos push están apagados (PA_PUSH=1).' };
+    if (!this.activo()) return { ok: false, error: 'Los avisos push están apagados (PA_PUSH=0 en el .env; quítalo para encenderlos).' };
     const valida = suscripcionValida(raw);
     if (!valida) return { ok: false, error: 'Suscripción no válida.' };
     const estado = this.#cargar();
