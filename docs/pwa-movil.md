@@ -43,16 +43,12 @@ libres» y «Leer respuestas en voz alta» se recuerdan entre visitas.
 
 ## Avisos push (app cerrada)
 
-Apagados por defecto. Para encenderlos, en el `.env` del PC:
-
-```ini
-PA_PUSH=1
-```
-
-y reinicia Asistenta. Después, en el móvil con la app instalada, abre la
+Encendidos por defecto en el PC (solo `PA_PUSH=0` en el `.env` los apaga).
+En el móvil con la app instalada, abre la
 guía («Guía» en la cabecera) → paso «Llévame en el móvil» → **«Activar
-avisos en este dispositivo»** y acepta el permiso de notificaciones. El
-botón solo aparece si el PC tiene `PA_PUSH=1` y el navegador soporta push;
+avisos en este dispositivo»** y acepta el permiso de notificaciones: esa
+suscripción por dispositivo sigue siendo necesaria, sin ella no se manda
+nada. El botón solo aparece si el PC no tiene `PA_PUSH=0` y el navegador soporta push;
 en iPhone hace falta la app instalada en pantalla de inicio (iOS 16.4+).
 Con **«Mandar aviso de prueba»** compruebas que llega con la app cerrada.
 
@@ -62,8 +58,8 @@ cifrado extremo a extremo hasta el móvil — el servicio push (FCM/Mozilla/
 Apple) solo ve el destino y el tamaño — y el texto es corto: título, una
 frase y la ruta del panel que abre el toque. La clave privada y las
 suscripciones viven en `push.json` (0600) en la carpeta de estado; una
-suscripción que el servicio da por muerta (404/410) se borra sola. Apagar
-`PA_PUSH` (o ponerlo a 0) corta todo: no se envía nada y las rutas
+suscripción que el servicio da por muerta (404/410) se borra sola. Poner
+`PA_PUSH=0` corta todo: no se envía nada y las rutas
 `/api/push/*` responden que está apagado sin tocar disco. Opcional:
 `PA_PUSH_CONTACTO=mailto:tu@correo` como contacto VAPID.
 
@@ -73,7 +69,7 @@ VAPID y el panel la re-registra en el PC en su siguiente apertura; si
 desaparece pero el permiso de notificaciones sigue concedido, el panel la
 recrea y registra sin volver a preguntar. Sin permiso concedido no se crea
 ninguna suscripción por la puerta de atrás: eso sigue siendo del botón.
-Nada de esto enciende `PA_PUSH` ni activa cuentas.
+Nada de esto activa cuentas; el push ya va encendido salvo `PA_PUSH=0`.
 
 Ya avisa de las **aprobaciones pendientes**: al registrarse una, llega un
 push corto («Asistenta te pregunta por …», sin el texto de la pregunta) que
