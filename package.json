@@ -29,6 +29,7 @@
     "eval:personal": "vitest run test/personal-onboarding-feedback-evals.test.ts",
     "bench:agente": "npm run bench:turno && node --import tsx qa/bench-toolset.ts && node --import tsx qa/recall-bench/context.ts && node --import tsx qa/bench-personal.mjs",
     "bench:turno": "node --import tsx qa/bench-agente.ts",
+    "bench:independiente": "node --import tsx qa/bench-independiente.ts",
     "start": "node dist/pa.js",
     "dev": "tsx src/cli.ts",
     "puerta": "node scripts/puerta-local.mjs"
