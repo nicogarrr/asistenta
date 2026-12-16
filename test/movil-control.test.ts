@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { PuenteMovil, puenteActivo, type PuenteFetch } from '../src/movil/puente.js';
+import { type PuenteFetch, PuenteMovil, puenteActivo } from '../src/movil/puente.js';
 import { Gate } from '../src/permissions.js';
 import { createMovilControlTool } from '../src/tools/movil-control.js';
 
@@ -45,22 +45,27 @@ describe('herramienta movil_control', () => {
     expect(llamadas[0]?.headers['X-Stardive-Confirmado']).toBeUndefined();
     const p = await tool.execute('t', { plataforma: 'iphone', action: 'pantalla' } as never);
     expect(p.content[1]).toMatchObject({ type: 'image', mimeType: 'image/png' });
-    await tool.execute(
-      't',
-      { plataforma: 'iphone', action: 'tocar', x: 100, y: 200, etiqueta: 'Aceptar' } as never,
-    );
+    await tool.execute('t', {
+      plataforma: 'iphone',
+      action: 'tocar',
+      x: 100,
+      y: 200,
+      etiqueta: 'Aceptar',
+    } as never);
     expect(llamadas.at(-1)?.headers['X-Stardive-Confirmado']).toBe('1');
     expect(llamadas.at(-1)?.headers.Authorization).toBe('Bearer token-prueba');
   });
 
   it('puente caído: no-enviado y dice cómo arrancarlo', async () => {
     const tool = createMovilControlTool(() => puenteFalso({ rechaza: true }).puente);
-    const r = await tool.execute(
-      't',
-      { plataforma: 'android', action: 'tocar', x: 1, y: 2 } as never,
-    );
+    const r = await tool.execute('t', {
+      plataforma: 'android',
+      action: 'tocar',
+      x: 1,
+      y: 2,
+    } as never);
     expect((r.content[0] as { text: string }).text).toMatch(/^No se ha hecho/);
-    expect((r.content[0] as { text: string }).text).toContain('arrancar-puente');
+    expect((r.content[0] as { text: string }).text).toContain('npm run movil');
   });
 
   it('valida antes de llamar; atras no existe en iPhone', async () => {
@@ -86,10 +91,13 @@ describe('herramienta movil_control', () => {
     expect((r.content[0] as { text: string }).text).toContain('Cancelado');
     expect(llamadas).toEqual([]);
     // Sin cancelar, pasado el plazo sí toca.
-    await tool.execute(
-      't',
-      { plataforma: 'android', action: 'tocar', x: 1, y: 2, etiqueta: 'Pay now' } as never,
-    );
+    await tool.execute('t', {
+      plataforma: 'android',
+      action: 'tocar',
+      x: 1,
+      y: 2,
+      etiqueta: 'Pay now',
+    } as never);
     expect(llamadas).toHaveLength(1);
   });
 });

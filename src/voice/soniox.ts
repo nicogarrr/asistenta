@@ -59,6 +59,8 @@ export interface SonioxResponse {
  * seguridad/egreso del repo) y clave presente. Cualquier otra cosa = Whisper.
  */
 export function sonioxHabilitado(env: NodeJS.ProcessEnv = process.env): boolean {
+  // El control móvil integrado usa Whisper local incluso con claves antiguas.
+  if (env.PA_MOVIL_PUENTE === '1') return false;
   return env.PA_IPHONE_SKYDIVE === '1' && Boolean((env.SONIOX_API_KEY ?? '').trim());
 }
 

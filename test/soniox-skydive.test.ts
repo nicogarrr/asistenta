@@ -13,13 +13,16 @@ import {
   createSonioxStt,
   SONIOX_RT_MODEL,
   SONIOX_RT_URL,
-  sonioxHabilitado,
   type SonioxSocket,
+  sonioxHabilitado,
 } from '../src/voice/soniox.js';
 
 describe('sonioxHabilitado: doble llave, apagado por defecto', () => {
   it('sin flag o sin clave, Whisper de siempre', () => {
     expect(sonioxHabilitado({})).toBe(false);
+    expect(
+      sonioxHabilitado({ PA_MOVIL_PUENTE: '1', PA_IPHONE_SKYDIVE: '1', SONIOX_API_KEY: 'k' }),
+    ).toBe(false);
     expect(sonioxHabilitado({ PA_IPHONE_SKYDIVE: '1' })).toBe(false);
     expect(sonioxHabilitado({ SONIOX_API_KEY: 'k' })).toBe(false);
     expect(sonioxHabilitado({ PA_IPHONE_SKYDIVE: 'true', SONIOX_API_KEY: 'k' })).toBe(false);

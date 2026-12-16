@@ -129,7 +129,9 @@ export function createMovilControlTool(
       // Cuenta atrás de riesgo tras la aprobación de la Gate: cancelable.
       const arriesgado =
         ACCIONES_MOVIL_MUTANTES.has(accion) &&
-        RIESGO_MOVIL.test(`${args.etiqueta ?? ''} ${accion === 'escribir' ? (args.texto ?? '') : ''}`);
+        RIESGO_MOVIL.test(
+          `${args.etiqueta ?? ''} ${accion === 'escribir' ? (args.texto ?? '') : ''}`,
+        );
       if (arriesgado) {
         const sigue = await esperaCancelable(opts.cuentaAtrasMs ?? CUENTA_ATRAS_RIESGO_MS, signal);
         if (!sigue) {
@@ -139,22 +141,27 @@ export function createMovilControlTool(
           };
         }
       }
-      const r = await puente().llamar({
-        plataforma,
-        accion,
-        x: args.x,
-        y: args.y,
-        x2: args.x2,
-        y2: args.y2,
-        texto: args.texto,
-        app: args.app,
-        etiqueta: args.etiqueta,
-      });
+      const r = await puente().llamar(
+        {
+          plataforma,
+          accion,
+          x: args.x,
+          y: args.y,
+          x2: args.x2,
+          y2: args.y2,
+          texto: args.texto,
+          app: args.app,
+          etiqueta: args.etiqueta,
+        },
+        signal,
+      );
       if (!r.ok) {
         return {
           content: [
             text(
-              r.entrega === 'no-enviado' ? `No se ha hecho: ${r.texto}` : `Sin saber si se ha hecho: ${r.texto}`,
+              r.entrega === 'no-enviado'
+                ? `No se ha hecho: ${r.texto}`
+                : `Sin saber si se ha hecho: ${r.texto}`,
             ),
           ],
           details: { entrega: r.entrega },
@@ -170,7 +177,9 @@ export function createMovilControlTool(
         };
       }
       const corto =
-        r.texto.length > MOVIL_MAX_LEER ? `${sliceSafe(r.texto, MOVIL_MAX_LEER)}\n[…recortado]` : r.texto;
+        r.texto.length > MOVIL_MAX_LEER
+          ? `${sliceSafe(r.texto, MOVIL_MAX_LEER)}\n[…recortado]`
+          : r.texto;
       return { content: [text(corto)], details: { entrega: r.entrega } };
     },
   };

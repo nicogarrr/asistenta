@@ -92,7 +92,9 @@ export class PuenteMovil {
     return new PuenteMovil(puenteUrl(env), (env.PA_MOVIL_PUENTE_TOKEN ?? '').trim());
   }
 
-  async llamar(peticion: PeticionMovil): Promise<RespuestaMovil> {
+  async llamar(peticion: PeticionMovil, signal?: AbortSignal): Promise<RespuestaMovil> {
+    if (signal?.aborted)
+      return { ok: false, entrega: 'no-enviado', texto: 'Cancelado antes de enviar.' };
     const mutante = ACCIONES_MOVIL_MUTANTES.has(peticion.accion);
     let respuesta: { ok: boolean; status: number; text: () => Promise<string> };
     try {
@@ -106,7 +108,9 @@ export class PuenteMovil {
           ...(mutante ? { 'X-Stardive-Confirmado': '1' } : {}),
         },
         body: JSON.stringify(peticion),
-        signal: AbortSignal.timeout(this.timeoutMs),
+        signal: signal
+          ? AbortSignal.any([signal, AbortSignal.timeout(this.timeoutMs)])
+          : AbortSignal.timeout(this.timeoutMs),
       });
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
@@ -114,13 +118,14 @@ export class PuenteMovil {
         ok: false,
         entrega: esRechazo(err) ? 'no-enviado' : 'desconocido',
         texto: esRechazo(err)
-          ? `El puente Stardive no responde en ${this.url} (arráncalo en Windows: windows\\arrancar-puente.ps1).`
+          ? `El puente Stardive no responde en ${this.url} (arráncalo en Windows: npm run movil -- --android o --iphone IP:8200).`
           : `Sin respuesta del puente Stardive: ${msg}. Mira la pantalla antes de repetir.`,
       };
     }
     let datos: Record<string, unknown> = {};
     try {
-      datos = JSON.parse(await respuesta.text()) as Record<string, unknown>;
+      const body = JSON.parse(await respuesta.text());
+      if (body && typeof body === 'object') datos = body;
     } catch {
       /* cuerpo no JSON: se trata abajo como desconocido */
     }
