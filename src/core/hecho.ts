@@ -8,6 +8,7 @@
  * Es gratis: no llama a ningún modelo ni abre nada, solo lee lo que ya pasó. Se apaga
  * con PA_VERIFICAR_HECHO=0.
  */
+import { createHash } from 'node:crypto';
 import type { RunStep } from '../skills/lessons.js';
 
 /** Acciones que solo miran: no cambian nada, y sirven para comprobar lo anterior. */
@@ -31,6 +32,7 @@ const READ_ACTIONS = new Set([
   'find',
   'capture',
   'captura',
+  'pantalla',
   'ocr',
 ]);
 
@@ -69,6 +71,35 @@ export function stepWarning(resultText: string): string {
   if (!resultText) return '';
   for (const [pattern, reason] of WARNINGS) if (pattern.test(resultText)) return reason;
   return '';
+}
+
+// Solo detalles estructurados de la herramienta, nunca texto leído de una app.
+export function pasoMovil(action: string, result: unknown): RunStep['movil'] {
+  const d = (result as { details?: Record<string, unknown> } | null)?.details;
+  if (!d) return undefined;
+  const lectura = action === 'leer' || action === 'pantalla';
+  const id = lectura ? d.verificado : d.run_id;
+  if (lectura && (typeof id !== 'string' || !id || d.entrega !== 'hecho')) return undefined;
+  if (
+    !lectura &&
+    (action === 'estado' ||
+      (d.estado_run !== 'needs' &&
+        d.entrega !== 'desconocido' &&
+        d.entrega !== 'no-enviado' &&
+        !d.lecturaFallida))
+  )
+    return undefined;
+  return {
+    id:
+      typeof id === 'string' && id
+        ? createHash('sha256').update(id).digest('hex').slice(0, 24)
+        : '',
+    estado: lectura
+      ? 'verificado'
+      : d.entrega === 'no-enviado' && !d.duplicada
+        ? 'no-enviado'
+        : 'pendiente',
+  };
 }
 
 const DRAG_UNVERIFIED = 'el gesto de arrastre se envió, pero no se comprobó que se guardara';
@@ -136,6 +167,24 @@ export function unverifiedDone(text: string, steps: readonly RunStep[]): string 
     return text.trim() ? UPLOAD_UNVERIFIED : null;
   }
   if (!claimsDone(text)) return null;
+  if (step.tool === 'movil_control' && step.movil) {
+    const { id, estado } = step.movil;
+    if (estado === 'no-enviado') return 'el gesto no se envió al móvil';
+    const confirmado =
+      id &&
+      steps
+        .slice(last + 1)
+        .some(
+          (s) =>
+            s.ok &&
+            s.tool === 'movil_control' &&
+            s.movil?.estado === 'verificado' &&
+            s.movil.id === id,
+        );
+    return confirmado
+      ? null
+      : 'el resultado en el móvil sigue pendiente de verificar. No repitas la acción';
+  }
   const problem = !step.ok
     ? `la última acción (${step.tool}${step.action ? ` · ${step.action}` : ''}) dio error`
     : step.warn

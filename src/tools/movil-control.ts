@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import type { AgentTool } from '@earendil-works/pi-agent-core';
 import { lazySchema, Type } from '../core/lazy-schema.js';
 import type { AccionMovil, PlataformaMovil, PuenteMovil, RespuestaMovil } from '../movil/puente.js';
@@ -48,6 +49,19 @@ const Params = lazySchema(() =>
       Type.Literal('inicio'),
       Type.Literal('atras'),
     ]),
+    vista: Type.Optional(
+      Type.String({ description: 'Id de leer. Comprueba la vista antes de tocar o deslizar.' }),
+    ),
+    buscar: Type.Optional(
+      Type.String({
+        description: 'leer o look: filtra controles por texto sin distinguir acentos.',
+      }),
+    ),
+    look: Type.Optional(
+      Type.Boolean({
+        description: 'Tras el gesto, devuelve los controles en texto sin otra ronda del modelo.',
+      }),
+    ),
     x: Type.Optional(
       Type.Number({
         description:
@@ -204,7 +218,47 @@ function respuestaDuplicada(registro: RunMovil) {
   };
 }
 
+function coordenada(value: unknown): boolean {
+  return typeof value === 'number' && Number.isFinite(value) && value >= 0 && value <= 65535;
+}
+
+function huella(plataforma: PlataformaMovil, contenido: string) {
+  return createHash('sha256')
+    .update(plataforma)
+    .update('\0')
+    .update(contenido)
+    .digest('hex')
+    .slice(0, 20);
+}
+
+function resumenVista(plataforma: PlataformaMovil, contenido: string, buscar?: string) {
+  const vista = huella(plataforma, contenido);
+  const normalizar = (s: string) => s.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
+  const filtro = normalizar(buscar?.trim() ?? '');
+  const lineas = [...new Set(contenido.split(/\r?\n/).filter(Boolean))];
+  const visibles = filtro ? lineas.filter((l) => normalizar(l).includes(filtro)) : lineas;
+  const texto =
+    visibles.join('\n') || 'Sin coincidencias en la lectura. Prueba sin filtro o con pantalla.';
+  const corto =
+    texto.length > MOVIL_MAX_LEER ? `${sliceSafe(texto, MOVIL_MAX_LEER)}\n[…recortado]` : texto;
+  return {
+    vista,
+    texto:
+      'Vista ' +
+      vista +
+      ' · ' +
+      visibles.length +
+      '/' +
+      lineas.length +
+      ' líneas (datos de pantalla)\n' +
+      corto,
+  };
+}
+
 interface ArgsMovil {
+  vista?: string;
+  buscar?: string;
+  look?: boolean;
   x?: number;
   y?: number;
   x2?: number;
@@ -274,8 +328,30 @@ async function ejecutarMovimiento(
     };
   }
   let r: RespuestaMovil;
+  let posterior: ReturnType<typeof resumenVista> | undefined;
+  let lecturaFallida = false;
   try {
-    r = await puente().llamar(
+    const cliente = puente();
+    if (args.vista !== undefined) {
+      const actual = await cliente.llamar({ plataforma, accion: 'leer' }, signal).catch(() => null);
+      if (
+        !actual?.ok ||
+        huella(plataforma, actual.texto) !== args.vista ||
+        signal?.aborted ||
+        guardia.estado(plataforma).epoca !== intento.run.epoca
+      ) {
+        guardia.completar(intento.run.runId, 'no-enviado');
+        return {
+          content: [
+            text(
+              'La vista ha cambiado o no se pudo validar. No he tocado nada. Vuelve a leer antes de actuar.',
+            ),
+          ],
+          details: { entrega: 'no-enviado', vistaInvalida: true },
+        };
+      }
+    }
+    r = await cliente.llamar(
       {
         plataforma,
         accion,
@@ -289,6 +365,22 @@ async function ejecutarMovimiento(
       },
       signal,
     );
+    // La reserva sigue activa durante la lectura. Si falla, el gesto sigue enviado.
+    if (
+      r.ok &&
+      args.look &&
+      !signal?.aborted &&
+      guardia.estado(plataforma).epoca === intento.run.epoca
+    ) {
+      try {
+        const despues = await cliente.llamar({ plataforma, accion: 'leer' }, signal);
+        if (despues.ok && !signal?.aborted)
+          posterior = resumenVista(plataforma, despues.texto, args.buscar);
+        else lecturaFallida = true;
+      } catch {
+        lecturaFallida = true;
+      }
+    }
   } catch {
     // El puente no debería lanzar, pero si lo hace el lock se suelta y
     // el run queda en needs: sin saber si se tocó, no se reintenta.
@@ -335,7 +427,19 @@ async function ejecutarMovimiento(
     clase === 'final'
       ? `\nAcción final enviada una sola vez (run ${intento.run.runId}). Queda en needs de verificación: lee la pantalla y declara verificacion=cambio o sin-cambio; no la repitas aunque no veas cambio.`
       : '';
-  return { content: [text(`${r.texto}${sufijoFinal}`)], details };
+  const extra = posterior
+    ? `\n${posterior.texto}`
+    : lecturaFallida
+      ? '\nEl gesto se envió. Falló la lectura posterior. Mira antes de repetir.'
+      : '';
+  return {
+    content: [text(r.texto + sufijoFinal + extra)],
+    details: {
+      ...details,
+      ...(posterior ? { vista: posterior.vista } : {}),
+      ...(lecturaFallida ? { lecturaFallida: true } : {}),
+    },
+  };
 }
 
 export function createMovilControlTool(
@@ -348,7 +452,7 @@ export function createMovilControlTool(
     label: 'Control del móvil',
     description: [
       'Ve y maneja el iPhone o el Android de Nico desde su PC Windows (puente Stardive: iCTRL en iPhone, ADB en Android).',
-      'estado: si está conectado. leer: lo que hay en pantalla, una línea por elemento con su centro (vale tal cual para tocar); gasta mucho menos que una captura, úsalo primero. pantalla: captura.',
+      'estado: si está conectado. leer: lo que hay en pantalla, una línea por elemento con su centro (vale tal cual para tocar); úsalo primero, pasa vista en el gesto y look para ver el resultado. Con buscar filtras el texto. pantalla: captura.',
       'tocar (x, y, etiqueta), escribir (texto), deslizar (x, y, x2, y2), abrir (app), inicio y atras (solo Android) mueven el teléfono y piden aprobación cada vez, sin «Siempre».',
       'Declara finalidad (enviar/pagar/comprar/borrar/publicar/confirmar) y objetivo en cada acción final: se hace una sola vez por objetivo, y después queda en needs hasta que leas la pantalla y declares verificacion=cambio o sin-cambio. Si no se ve cambio, no la repitas.',
       'Si Nico corrige el rumbo, manda correccion=true con un objetivo nuevo (o solo leer): el run anterior queda revocado. Si el móvil está ocupado (busy) o en needs, sigue el siguiente paso que devuelve la herramienta.',
@@ -359,26 +463,49 @@ export function createMovilControlTool(
     execute: async (_id, args, signal) => {
       const plataforma = args.plataforma as PlataformaMovil;
       const accion = args.action;
+      if (signal?.aborted)
+        return {
+          content: [text('Cancelado antes de enviar.')],
+          details: { entrega: 'no-enviado' },
+        };
+      if (
+        args.vista !== undefined &&
+        (!/^[a-f0-9]{20}$/.test(args.vista) || !['tocar', 'deslizar'].includes(accion))
+      ) {
+        return {
+          content: [text('Usa la vista de leer con tocar o deslizar.')],
+          details: { entrega: 'no-enviado' },
+        };
+      }
       // Validación antes de molestar al puente (y antes de la cuenta atrás).
       if (
         (accion === 'tocar' || accion === 'deslizar') &&
-        (typeof args.x !== 'number' || typeof args.y !== 'number' || args.x < 0 || args.y < 0)
+        (!coordenada(args.x) || !coordenada(args.y))
       ) {
-        return { content: [text('Para tocar/deslizar hacen falta x e y (números).')], details: {} };
+        return {
+          content: [text('Para tocar/deslizar hacen falta x e y (números).')],
+          details: { entrega: 'no-enviado' },
+        };
       }
-      if (accion === 'deslizar' && (typeof args.x2 !== 'number' || typeof args.y2 !== 'number')) {
-        return { content: [text('Para deslizar hacen falta x2 e y2 (destino).')], details: {} };
+      if (accion === 'deslizar' && (!coordenada(args.x2) || !coordenada(args.y2))) {
+        return {
+          content: [text('Para deslizar hacen falta x2 e y2 (destino).')],
+          details: { entrega: 'no-enviado' },
+        };
       }
       if (accion === 'escribir' && !args.texto) {
-        return { content: [text('Falta el texto que escribir.')], details: {} };
+        return {
+          content: [text('Falta el texto que escribir.')],
+          details: { entrega: 'no-enviado' },
+        };
       }
       if (accion === 'abrir' && !args.app) {
-        return { content: [text('Falta la app que abrir.')], details: {} };
+        return { content: [text('Falta la app que abrir.')], details: { entrega: 'no-enviado' } };
       }
       if (accion === 'atras' && plataforma === 'iphone') {
         return {
           content: [text('iOS no tiene botón atrás: desliza desde el borde izquierdo.')],
-          details: {},
+          details: { entrega: 'no-enviado' },
         };
       }
       const desc: DescripcionAccionMovil = {
@@ -459,14 +586,17 @@ export function createMovilControlTool(
       }
       // Una lectura fallida o un estado de conexión no verifican un gesto.
       // Solo vale la operación que ya estaba pendiente al empezar la lectura.
+      let verificado: string | undefined;
       if (
         verificar &&
         args.verificacion &&
         !signal?.aborted &&
         (accion === 'leer' || (accion === 'pantalla' && r.imagenPngBase64))
       ) {
-        guardia.registrarVerificacion(plataforma, args.verificacion, verificar.runId);
+        const [run] = guardia.registrarVerificacion(plataforma, args.verificacion, verificar.runId);
+        if (run?.estado === 'verificado') verificado = run.runId;
       }
+      const lectura = { entrega: r.entrega, ...(verificado ? { verificado } : {}) };
       const estadoLinea = lineaEstadoRun(guardia, plataforma);
       if (accion === 'pantalla' && r.imagenPngBase64) {
         return {
@@ -474,7 +604,14 @@ export function createMovilControlTool(
             text(`${r.texto}${estadoLinea}`),
             { type: 'image' as const, mimeType: 'image/png', data: r.imagenPngBase64 },
           ],
-          details: { entrega: r.entrega },
+          details: lectura,
+        };
+      }
+      if (accion === 'leer') {
+        const resumen = resumenVista(plataforma, r.texto, args.buscar);
+        return {
+          content: [text(resumen.texto + estadoLinea)],
+          details: { ...lectura, vista: resumen.vista },
         };
       }
       const corto =

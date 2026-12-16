@@ -366,7 +366,7 @@ const ComputerParams = lazySchema(() =>
     mapOnly: Type.Optional(
       Type.Boolean({
         description:
-          'screenshot: read Windows controls as text only, without pixels. Use element IDs, not x/y.',
+          'screenshot or look: return Windows controls as text instead of an image. Use element IDs.',
       }),
     ),
     map: Type.Optional(
@@ -894,6 +894,33 @@ export function createComputerTool(
     );
   };
 
+  const readControls = async (signal?: AbortSignal): Promise<UiMap> => {
+    lastMap = null;
+    shareMap(null);
+    if (!backend.uiMap)
+      throw new Error('Este equipo no ofrece mapa de controles. No se ha tomado ninguna imagen.');
+    signal?.throwIfAborted();
+    const map = await backend.uiMap(`m${Date.now().toString(36)}-${++mapSeq}`, DEFAULT_MAP_LIMIT);
+    signal?.throwIfAborted();
+    lastMap = map;
+    shareMap(map);
+    return map;
+  };
+
+  const controlsAfter = async (signal?: AbortSignal): Promise<ContentBlock[]> => {
+    try {
+      const map = await readControls(signal);
+      return [{ type: 'text', text: formatMap(map, undefined, false) }];
+    } catch {
+      return [
+        {
+          type: 'text',
+          text: 'No se pudo leer el mapa posterior. No repitas lo ya ejecutado. Vuelve a mirar.',
+        },
+      ];
+    }
+  };
+
   /**
    * Captura + mapa de la ventana activa. El mapa se lee primero para poder dibujar sus
    * números sobre la captura (Set-of-Mark, `PA_COMPUTER_MARKS`); si el mapa falla, la
@@ -1197,20 +1224,7 @@ export function createComputerTool(
         const roi = parseRegionField(record.roi, 'roi');
         if (record.mapOnly === true) {
           if (roi || record.send === true) throw new Error('mapOnly no admite roi ni send.');
-          lastMap = null;
-          shareMap(null);
-          if (!backend.uiMap)
-            throw new Error(
-              'Este equipo no ofrece mapa de controles. No se ha tomado ninguna imagen.',
-            );
-          opts.signal?.throwIfAborted();
-          const map = await backend.uiMap(
-            `m${Date.now().toString(36)}-${++mapSeq}`,
-            DEFAULT_MAP_LIMIT,
-          );
-          opts.signal?.throwIfAborted();
-          lastMap = map;
-          shareMap(map);
+          const map = await readControls(opts.signal);
           return {
             content: [{ type: 'text', text: formatMap(map, undefined, false) }],
             details: {
@@ -2195,10 +2209,12 @@ export function createComputerTool(
           const signupBlock = await desktopSignupBlock(record);
           if (signupBlock) throw new Error(signupBlock);
           const wantsLook = record.look === true && args.action !== 'screenshot';
+          const despues = () =>
+            record.mapOnly === true ? controlsAfter(signal) : lookAfter(record.map === true);
           if (args.action === 'batch') {
             const out = await runBatch(record, signal);
             if (!wantsLook || signal?.aborted) return out;
-            return { ...out, content: [...out.content, ...(await lookAfter(record.map === true))] };
+            return { ...out, content: [...out.content, ...(await despues())] };
           }
           if (signal?.aborted && args.action !== 'screenshot') {
             // A queued call that arrives after /stop must not touch mouse or keyboard.
@@ -2223,7 +2239,7 @@ export function createComputerTool(
           });
           if (!wantsLook || signal?.aborted) return { content: out.content, details: out.details };
           return {
-            content: [...out.content, ...(await lookAfter(record.map === true))],
+            content: [...out.content, ...(await despues())],
             details: out.details,
           };
         })();

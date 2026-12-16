@@ -251,11 +251,14 @@ export function tvLastOrderAt(): number | null {
   return lastTvOrderAt;
 }
 
-function enqueueTvMutation<T>(fn: () => Promise<T>): Promise<T> {
+function enqueueTvMutation<T>(
+  fn: () => Promise<T>,
+  mode: 'orden' | 'lectura' = 'orden',
+): Promise<T> {
   const timed = async (): Promise<T> => {
     checkTvStop();
     const out = await fn();
-    lastTvOrderAt = Date.now();
+    if (mode === 'orden') lastTvOrderAt = Date.now();
     return out;
   };
   const run = tvMutationQueue.then(timed, timed);
@@ -550,7 +553,7 @@ async function runTvAction(
           content: [{ type: 'text' as const, text: frame.lines.join(' ') }, frame.imageBlock],
           details: { ...frame.state, blank: frame.blank },
         };
-      });
+      }, 'lectura');
     }
     case 'search': {
       // Búsqueda universal de webOS: solo lectura, nada cambia en la tele.
