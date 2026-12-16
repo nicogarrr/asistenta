@@ -74,19 +74,28 @@ function descifrar(privadaUa: Buffer, authB64: string, cuerpo: Buffer): string {
 }
 
 describe('push a la PWA (PA_PUSH)', () => {
-  it('apagado por defecto: ni clave, ni fichero, ni envío; solo el 1 exacto enciende', async () => {
+  it('encendido por defecto; solo PA_PUSH=0 apaga (ni clave, ni fichero, ni envío)', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'push-'));
-    for (const env of [{}, { PA_PUSH: 'true' }, { PA_PUSH: '0' }]) {
+    for (const env of [{}, { PA_PUSH: '1' }, { PA_PUSH: 'true' }]) {
       const push = new ServicioPush({ stateDir: dir, env });
-      expect(push.activo()).toBe(false);
-      expect(push.clavePublica()).toBeNull();
-      expect(push.suscribir(suscripcionNavegador().json).ok).toBe(false);
+      expect(push.activo()).toBe(true);
+      // Sin suscripción de ningún dispositivo no se manda nada: el permiso
+      // sigue siendo del iPhone/móvil, no del flag.
       expect(await push.enviar({ titulo: 'x', cuerpo: 'y' })).toEqual({
         enviadas: 0,
         caducadas: 0,
         fallos: 0,
       });
     }
+    const apagado = new ServicioPush({ stateDir: dir, env: { PA_PUSH: '0' } });
+    expect(apagado.activo()).toBe(false);
+    expect(apagado.clavePublica()).toBeNull();
+    expect(apagado.suscribir(suscripcionNavegador().json).ok).toBe(false);
+    expect(await apagado.enviar({ titulo: 'x', cuerpo: 'y' })).toEqual({
+      enviadas: 0,
+      caducadas: 0,
+      fallos: 0,
+    });
     expect(existsSync(join(dir, 'push.json'))).toBe(false);
   });
 

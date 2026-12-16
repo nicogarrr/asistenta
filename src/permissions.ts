@@ -422,7 +422,21 @@ export function scopeKey(tool: string, action: string, args: Record<string, unkn
  * «Enviar» en el navegador autorizaba cualquier envío, borrado o reserva posterior,
  * en cualquier chat; con `servicio` y `windows` pasaba lo mismo.
  */
-export const ACTION_SCOPED_TOOLS: ReadonlySet<string> = new Set(['browser', 'servicio', 'windows']);
+export const ACTION_SCOPED_TOOLS: ReadonlySet<string> = new Set([
+  'browser',
+  'servicio',
+  'windows',
+  // iPhone: un «Siempre» a abrir una app concreta (o a un toque concreto) no
+  // autoriza cualquier orden/toque posterior en el teléfono; vale solo para
+  // esa acción con esos mismos argumentos. Mensajería y llamada ni eso:
+  // preguntan cada vez (ver #isScopeBlockedForCall).
+  'iphone_orden',
+  'iphone',
+  'iphone_pantalla',
+]);
+
+/** Órdenes al iPhone que salen hacia otra persona: jamás permiso reutilizable. */
+const IPHONE_ORDEN_NUNCA_REUTILIZABLE = new Set(['whatsapp', 'imessage', 'llamada']);
 
 /**
  * Clave del «Siempre» de las órdenes de shell no arriesgadas (ni borrar, ni instalar,
@@ -1532,6 +1546,10 @@ export class Gate {
     const action = argString(c.args, 'action');
     if (c.tool === 'shell') return true;
     if (this.#isMailSend(c)) return true;
+    // Un WhatsApp/iMessage/llamada desde el iPhone llega a otra persona y no
+    // se deshace: como el correo saliente, pregunta cada vez aunque el humano
+    // pulse «Siempre» (ese «Siempre» solo cubre órdenes exactas inocuas).
+    if (c.tool === 'iphone_orden' && IPHONE_ORDEN_NUNCA_REUTILIZABLE.has(action)) return true;
     if (c.tool === 'browser' && (action === 'exec_js' || isBrowserPerAction(c))) return true;
     if (
       c.tool === 'computer' &&
@@ -1564,6 +1582,7 @@ export class Gate {
     if (tool === 'shell') return true;
     if (action === null) return false;
     if (tool === 'correo' && MAIL_SEND_ACTIONS.has(action)) return true;
+    if (tool === 'iphone_orden' && IPHONE_ORDEN_NUNCA_REUTILIZABLE.has(action)) return true;
     if (tool === 'browser' && ['exec_js', 'download', 'upload'].includes(action)) return true;
     // Un lote no se puede inspeccionar desde la clave: se trata como peligroso.
     if (tool === 'computer' && (COMPUTER_NEVER_SCOPED.has(action) || action === 'batch')) {
@@ -1855,9 +1874,12 @@ export class Gate {
       }
       case 'iphone_orden': {
         // Mandar una orden al iPhone (abrir una app, un WhatsApp a alguien…) sale del PC
-        // y no se deshace: opaca, siempre pregunta. Solo estado/configurar leen.
+        // y no se deshace: opaca, pregunta. Solo estado/configurar leen, y ping
+        // no hace nada en el teléfono salvo confirmar que el atajo contesta.
         const action = argString(c.args, 'action');
-        return action === 'estado' || action === 'configurar' ? 'lee' : null;
+        return action === 'estado' || action === 'configurar' || action === 'ping'
+          ? 'lee'
+          : null;
       }
       case 'iphone': {
         // run/home/stop mueven un telefono real: opacos, siempre preguntan.

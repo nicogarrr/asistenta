@@ -405,7 +405,7 @@ export const CAPABILITIES: readonly Capability[] = [
       pattern: /\biphone\b|m[óo]vil|tel[ée]fono|ios\b/i,
       purpose: 'controlar el iPhone por puente/BLE',
     },
-    note: 'puente ESP32 del iPhone en la LAN, o el Bluetooth del propio PC con Windows (PA_IPHONE_BLE=1): solo lo alcanza el PC de escritorio. texto/screenshot leen; los pasos sueltos (PA_IPHONE_GESTOS=1, o siempre con PA_IPHONE_BLE=1) piden permiso.',
+    note: 'puente ESP32 del iPhone en la LAN, o el Bluetooth del propio PC con Windows (PA_IPHONE_BLE=1): solo lo alcanza el PC de escritorio. texto/screenshot leen; los pasos sueltos (solos si hay puente configurado, o siempre con PA_IPHONE_BLE=1; PA_IPHONE_GESTOS=0 los apaga) piden permiso.',
   },
   {
     name: 'iphone_pantalla',
@@ -420,10 +420,13 @@ export const CAPABILITIES: readonly Capability[] = [
     name: 'iphone_orden',
     deferred: {
       group: 'dispositivos',
-      pattern: /atajo.*iphone|orden.*iphone|manda.*al iphone|en mi iphone/i,
+      // Anclado a verbos de orden o a «en el iPhone/móvil»: charlar DE whatsapp,
+      // alarmas o linternas no precarga la herramienta; pedir que se haga, sí.
+      pattern:
+        /atajo.*iphone|orden.*iphone|en (?:el|mi) (?:iphone|m[óo]vil)|(?:manda|env[íi]a|escribe)[^.!?]{0,40}\b(?:whatsapp|imessage|mensaje)\b|\bwhatsapp a\b|\bllama(?:r)? a\b|haz una llamada|abre (?:la app|el enlace|la url)\b|(?:pon|ponme|crea|a[ñn]ade|activa)[^.!?]{0,40}\b(?:recordatorio|alarma|temporizador|evento en el iphone)\b|(?:enciende|apaga|activa|desactiva)[^.!?]{0,30}\b(?:linterna|foco|no molestar)\b|(?:sube|baja|ajusta|pon)[^.!?]{0,30}\bbrillo\b|copia[^.!?]{0,60}portapapeles|(?:crea|apunta)[^.!?]{0,30}\bnota\b[^.!?]{0,30}(?:iphone|m[óo]vil)/i,
       purpose: 'enviar una orden al iPhone vía Atajos',
     },
-    note: 'órdenes al iPhone por correo (atajo «Orden de Asistenta»); cada una pide aprobación.',
+    note: 'órdenes al iPhone por correo+polling (atajo «Orden de Asistenta»): abrir app/URL, WhatsApp, iMessage, llamada, recordatorio, evento, música, alarma, temporizador, nota, linterna, foco, brillo, portapapeles y ping; cada una pide aprobación salvo ping/estado. Un recordatorio sin mencionar el iPhone es de la herramienta reminder, no de esta.',
   },
   {
     name: 'gerarai',

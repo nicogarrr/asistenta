@@ -701,6 +701,7 @@ export function createComandosVarios(deps: ComandosVariosDeps) {
             remitente: correos.remitente,
             clave: iphoneOrdenes.clave(),
             urlResultado: `${url}api/atajo/resultado`,
+            urlOrdenes: `${url}api/atajo/ordenes`,
           })
         : '📨 Para que yo haga cosas en tu iPhone (abrir apps, mandar un WhatsApp…) antes tengo que tener tu correo configurado. Escribe /correo.',
       { quote: false },

@@ -181,13 +181,15 @@ function tool(over: Partial<IphoneToolDeps> = {}, pantallas: LineaPantalla[][] =
   return { run, calls, t };
 }
 
-describe('tool iphone: pasos sueltos (PA_IPHONE_GESTOS=1)', () => {
-  it('apagados por defecto: lo dicen y no tocan nada', async () => {
+describe('tool iphone: pasos sueltos (por defecto con puente; PA_IPHONE_GESTOS=0 apaga)', () => {
+  it('apagados sin puente: lo dicen y no tocan nada; con puente van solos', async () => {
     const { run, calls, t } = tool({ gestos: false });
     await expect(run({ action: 'tocar', x: 0.5, y: 0.5 })).rejects.toThrow(/PA_IPHONE_GESTOS=1/);
     expect(calls).toEqual([]);
     expect(t.description).not.toMatch(/tocar_texto/);
     expect(gestosActivados({})).toBe(false);
+    expect(gestosActivados({}, true)).toBe(true);
+    expect(gestosActivados({ PA_IPHONE_GESTOS: '0' }, true)).toBe(false);
     expect(gestosActivados({ PA_IPHONE_GESTOS: '1' })).toBe(true);
   });
 
