@@ -16,6 +16,7 @@ import { paths } from '../paths.js';
 import { withTimeout } from '../utils.js';
 import { looksSilent } from './audio.js';
 import { decodeForWhisper } from './decode.js';
+import { createSonioxStt, sonioxHabilitado } from './soniox.js';
 
 export interface SttResult {
   text: string;
@@ -767,6 +768,32 @@ async function transcribeVoiceNoteNow(
 ): Promise<SttResult> {
   if (input.length === 0) throw new SttError('la nota de voz llegó vacía');
 
+  // Prueba «Skydive iPhone» (docs/iphone-skydive.md): con PA_IPHONE_SKYDIVE=1
+  // y SONIOX_API_KEY, el oído es Soniox en streaming y el cerebro sigue siendo
+  // el de siempre (DeepSeek por OpenCode Go) con sus tools de iPhone. Apagado
+  // por defecto: sin la doble llave ni se intenta, y si Soniox falla se cae a
+  // Whisper local avisando, nunca a un silencio fingido.
+  const env = deps.env ?? process.env;
+  if (sonioxHabilitado(env)) {
+    try {
+      return await createSonioxStt({ apiKey: env.SONIOX_API_KEY }).transcribe(input, opts);
+    } catch (err) {
+      log.warn('soniox stt failed; whisper local de respaldo', { error: String(err) });
+      const result = await transcribeVoiceNoteWhisper(input, opts, deps);
+      return {
+        ...result,
+        notice: result.notice ?? 'Soniox no contestó; esta nota la transcribió Whisper en tu PC.',
+      };
+    }
+  }
+  return transcribeVoiceNoteWhisper(input, opts, deps);
+}
+
+async function transcribeVoiceNoteWhisper(
+  input: Buffer,
+  opts: { mimeType?: string },
+  deps: SttDeps,
+): Promise<SttResult> {
   let { model, notice } = pickModel(deps);
   try {
     if (model !== SMALL_STT_MODEL) {
