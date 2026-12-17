@@ -242,7 +242,7 @@ ${renderBargeInScript()}
   var manos = document.getElementById('manos');
   var leer = document.getElementById('leer');
   var otraVez = document.getElementById('reintentar');
-  // Tope de /api/voz: pasado esto, error claro y «Reintentar» (antes esperaba sin fin).
+  // Tope de /api/voz: al superarlo no se puede certificar qué hizo el turno.
   var TOPE_VOZ_MS = 60000;
   var grabador = null, trozos = [], flujo = null, vigia = null, ctxNivel = null;
   var apertura = null, captura = null;
@@ -816,7 +816,8 @@ ${renderBargeInScript()}
     descartarReintento();
     var corte = typeof AbortController === 'function' ? new AbortController() : null;
     peticionActiva = corte;
-    var reloj = null, acabado = false, porTiempo = false;
+    var reloj = null, acabado = false, porTiempo = false, entendido = false;
+    var SIN_CONFIRMAR = 'No he podido confirmar el resultado. Comprueba qué pasó antes de repetir la orden.';
     // El tope cuenta desde la última noticia del PC: mientras va diciendo frases, no corta.
     function vigilar() {
       if (!corte) return;
@@ -838,29 +839,42 @@ ${renderBargeInScript()}
         decir('Reintentando…'); fijarFase('pensando'); mandar(audio, mime);
       };
     }
-    function finConFallo() {
-      reintentable();
-      cuandoCalle(function () { fijarFase('reposo'); decir('Pulsa el botón y habla.'); });
+    function finConFallo(fin) {
+      // Un fallo de reconocimiento anterior al agente sí permite reenviar la nota.
+      // «pensar» no basta: puede haber habido una herramienta antes del error.
+      var seguro = fin.fallo === 'oir' && !fin.oido && !entendido;
+      if (seguro) reintentable();
+      cuandoCalle(function () {
+        fijarFase('reposo');
+        decir(seguro ? 'Pulsa el botón y habla.' : SIN_CONFIRMAR);
+      });
     }
     // Nunca callada: el motivo se ve y se oye (con la voz del móvil: el PC no ha contestado).
-    function fallo(texto, hablado) {
+    function fallo(texto, hablado, noEnviado) {
       acabado = true;
       if (reloj) clearTimeout(reloj);
       if (peticionActiva === corte) peticionActiva = null;
       cortarIntento();
       decir(texto);
       linea('ella', texto);
-      reintentable();
+      if (noEnviado) reintentable();
       if (leer.checked) vozSistema(hablado || texto, function () { fijarFase('reposo'); });
+    }
+    function sinConfirmacion(causa) {
+      fallo(causa ? causa + ' ' + SIN_CONFIRMAR : SIN_CONFIRMAR, SIN_CONFIRMAR);
     }
     function alEvento(e) {
       if (gen !== generacion || acabado) return;
       vigilar();
       if (e.tipo === 'estado') {
-        if (e.estado === 'pensando' && !sonando) decir('Pensando…');
-        else if (e.estado === 'oyendo') decir('Oyendo lo que has dicho…');
-      } else if (e.tipo === 'oido') linea('yo', e.oido);
-      else if (e.tipo === 'frase') encolar(e.texto, e.audio);
+        if (e.estado === 'pensando') {
+          entendido = true;
+          if (!sonando) decir('Pensando…');
+        } else if (e.estado === 'oyendo') decir('Oyendo lo que has dicho…');
+      } else if (e.tipo === 'oido') {
+        entendido = true;
+        linea('yo', e.oido);
+      } else if (e.tipo === 'frase') encolar(e.texto, e.audio);
       else if (e.tipo === 'fin') {
         acabado = true;
         if (reloj) clearTimeout(reloj);
@@ -870,24 +884,28 @@ ${renderBargeInScript()}
         linea('ella', e.text || '');
         pintarTiempos(e.tiempos);
         if (e.pendiente) { esperarPendiente(e.pendiente); return; }
-        if (e.fallo) { finConFallo(); return; }
+        if (e.fallo) { finConFallo(e); return; }
         cuandoCalle(siguiente);
       }
     }
-    if (navigator.onLine === false) { fallo(SIN_CONEXION, 'Sin conexión en el móvil.'); return; }
+    if (navigator.onLine === false) { fallo(SIN_CONEXION, 'Sin conexión en el móvil.', true); return; }
     fetch('/api/voz', { method: 'POST', headers: { 'Content-Type': mime, Accept: 'application/x-ndjson', Authorization: 'Bearer ' + token }, body: audio, signal: corte ? corte.signal : undefined })
       .then(function (r) {
         var tipo = r.headers.get('content-type') || '';
         if (r.ok && tipo.indexOf('ndjson') >= 0 && r.body && r.body.getReader && window.TextDecoder) {
           return leerFlujo(r, alEvento).then(function () {
-            if (gen === generacion && !acabado) fallo('Se ha cortado la respuesta a medias. Pulsa «Reintentar».', 'Perdona, se ha cortado.');
+            if (gen === generacion && !acabado) sinConfirmacion('Se ha cortado la respuesta.');
           });
         }
         return r.json().then(function (d) { return { ok: r.ok, d: d }; }).then(function (x) {
           if (gen !== generacion || acabado) return;
           if (reloj) clearTimeout(reloj);
           if (peticionActiva === corte) peticionActiva = null;
-          if (!x.ok) { fallo((x.d && x.d.error) || 'No ha salido bien.'); return; }
+          if (!x.ok) { sinConfirmacion(x.d && x.d.error); return; }
+          if (!x.d || (typeof x.d.text !== 'string' && !x.d.pendiente && x.d.detenido !== true)) {
+            sinConfirmacion('La respuesta del PC no ha llegado completa.');
+            return;
+          }
           acabado = true;
           if (detenido(x.d)) return;
           fijarFase('reposo');
@@ -895,7 +913,7 @@ ${renderBargeInScript()}
           linea('ella', x.d.text || '');
           pintarTiempos(x.d.tiempos);
           if (x.d.pendiente) { esperarPendiente(x.d.pendiente); return; }
-          if (x.d.fallo) { encolar(x.d.text, x.d.audio); finConFallo(); return; }
+          if (x.d.fallo) { encolar(x.d.text, x.d.audio); finConFallo(x.d); return; }
           hablar(x.d.text || '', x.d.audio, pedirResto(x.d.audioResto));
         });
       })
@@ -905,9 +923,9 @@ ${renderBargeInScript()}
         if (gen !== generacion || acabado) return;
         // Si fue interrumpido por el usuario, ya estamos escuchando de nuevo.
         if (corte && corte.signal.aborted && !porTiempo) return;
-        if (porTiempo) fallo('Asistenta lleva más de ' + Math.round(TOPE_VOZ_MS / 1000) + ' s sin contestar: puede que siga pensando o que se haya colgado. Pulsa «Reintentar».', 'Perdona, estoy tardando demasiado. Pulsa reintentar.');
-        else if (navigator.onLine === false) fallo(SIN_CONEXION, 'Sin conexión en el móvil.');
-        else fallo(sinRed(), 'No llego al ordenador.');
+        if (porTiempo) sinConfirmacion('La respuesta se ha demorado más de ' + Math.round(TOPE_VOZ_MS / 1000) + ' s.');
+        else if (navigator.onLine === false) sinConfirmacion('Se perdió la conexión durante el turno.');
+        else sinConfirmacion('No ha llegado la respuesta del PC.');
       });
   }
 
