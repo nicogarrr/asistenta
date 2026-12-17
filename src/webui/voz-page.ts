@@ -253,6 +253,8 @@ ${renderBargeInScript()}
   var generacion = 0;
 
   function fijarFase(fase) {
+    // El GET de /resto puede terminar antes de que acabe la frase en curso.
+    if (fase === 'reposo' && sonando) return;
     if (fase === 'hablando') vigilarBarge();
     else if (fase === 'grabando' || fase === 'reposo') pararBarge();
     if (orbeCaja) orbeCaja.setAttribute('data-fase', fase);
@@ -492,7 +494,7 @@ ${renderBargeInScript()}
   }
   // La respuesta que el PC sigue pensando tras su tope: se pide y se dice al llegar.
   function esperarPendiente(id) {
-    fijarFase('pensando');
+    if (!sonando) fijarFase('pensando');
     cuandoCalle(function () { decir('Sigo pensando…'); });
     var gen = generacion;
     var corte = typeof AbortController === 'function' ? new AbortController() : null;
@@ -501,7 +503,17 @@ ${renderBargeInScript()}
       if (gen !== generacion) return; // interrumpido mientras esperaba
       if (peticionActiva === corte) peticionActiva = null;
       fijarFase('reposo');
-      if (!d || !d.text) { decir('Se me ha perdido la respuesta. Pregúntamelo otra vez.'); vozSistema('Perdona, se me ha perdido la respuesta.', function () { fijarFase('reposo'); }); return; }
+      if (!d || typeof d.text !== 'string' || !d.text.trim()) {
+        // El GET es de un solo uso. Perder la respuesta no implica que la orden
+        // no se ejecutase: no repetirla ni hablar por encima de la frase anterior.
+        var aviso = 'No recibí el resultado. Comprueba qué pasó antes de repetir la orden.';
+        linea('ella', aviso);
+        cuandoCalle(function () {
+          encolar(aviso, null); // respetar «Leer» incluso si cambió durante la frase
+          cuandoCalle(function () { decir(aviso); });
+        });
+        return;
+      }
       linea('ella', d.text);
       encolar(d.decir || d.text, d.audio);
       cuandoCalle(siguiente);
