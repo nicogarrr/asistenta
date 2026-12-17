@@ -393,21 +393,30 @@ export async function resumirTemas(
  * Las líneas de «Tus temas» del resumen: un tema resumido va en una línea con sus fuentes;
  * uno sin resumen, un titular por línea (como antes).
  */
-export function temasLineas(tarjetas: readonly Tarjeta[]): string[] {
-  const out: string[] = [];
+export function temasFilas(tarjetas: readonly Tarjeta[]): Array<{
+  texto: string;
+  tarjetas: Tarjeta[];
+}> {
+  const out: Array<{ texto: string; tarjetas: Tarjeta[] }> = [];
   const done = new Set<string>();
   for (const t of tarjetas) {
     const first = tarjetas.find((x) => x.tema === t.tema);
     if (first?.resumen) {
       if (done.has(t.tema)) continue;
       done.add(t.tema);
-      const fuentes = [
-        ...new Set(tarjetas.filter((x) => x.tema === t.tema).flatMap((x) => x.fuente ?? [])),
-      ];
-      out.push(`${t.tema}: ${first.resumen}${fuentes.length ? ` (${fuentes.join(', ')})` : ''}`);
-    } else out.push(tarjetaLine(t));
+      const grupo = tarjetas.filter((x) => x.tema === t.tema);
+      const fuentes = [...new Set(grupo.flatMap((x) => x.fuente ?? []))];
+      out.push({
+        texto: `${t.tema}: ${first.resumen}${fuentes.length ? ` (${fuentes.join(', ')})` : ''}`,
+        tarjetas: grupo,
+      });
+    } else out.push({ texto: tarjetaLine(t), tarjetas: [t] });
   }
   return out;
+}
+
+export function temasLineas(tarjetas: readonly Tarjeta[]): string[] {
+  return temasFilas(tarjetas).map((fila) => fila.texto);
 }
 
 /** Acción de un botón que abre un enlace (el canal de Telegram la pinta como botón-URL). */

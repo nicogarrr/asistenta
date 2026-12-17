@@ -10,11 +10,11 @@
  *   hoy se da por saltado: un «buenos días» a las 19:00 es ruido, no ayuda.
  * - Un día sin nada (sin agenda, correo, pendientes ni tiempo) no se manda nada.
  * - Una fuente lenta o rota no bloquea el resto: se omite y el briefing sale igual.
- * - Solo se marca como enviado si el envío funcionó; si falla, se reintenta en el
- *   siguiente tick hasta `latestHour`.
+ * - Un fallo confirmado permite reintentar hasta `latestHour`. Con acuse incierto
+ *   se cierra la franja sin volver a enviar ni consumir titulares a ciegas.
  */
 
-import { type BriefingInput, briefingDue, buildBriefing, watchHit } from './briefing.js';
+import { type BriefingInput, briefingDue, renderBriefing, watchHit } from './briefing.js';
 import { localDay, wallClock, zonedTime } from './datecontext.js';
 import { skipsHolidays } from './festivos-rutinas.js';
 import { looksLikePhishing, phishingSignals } from './mail/triage.js';
@@ -38,12 +38,12 @@ export interface DailyBriefingDeps {
   markSent: (at: number) => void;
   /** Chat del DM del dueño verificado, o null (fail-closed: sin dueño no sale nada). */
   owner: () => string | null;
-  /** `buttons`: botones-enlace de «Tus temas» (acción «url:…»), si hay. */
+  /** true: acuse; false: no salió; null: incompleto o incierto, no reintentar. */
   send: (
     chatId: string,
     text: string,
     buttons?: Array<{ label: string; action: string }>,
-  ) => Promise<boolean>;
+  ) => Promise<boolean | null>;
   agenda?: () => Promise<BriefingInput['agenda']>;
   /**
    * Festivo o puente de los próximos 7 días («Festivo el martes 8…»). Solo se mira si hay
@@ -72,6 +72,7 @@ export interface DailyBriefingDeps {
   dates?: () => BriefingInput['dates'] | Promise<BriefingInput['dates']>;
   /** Titulares de la noche sobre sus temas (noticias-temas.ts); no bastan para mandar el resumen. */
   temas?: () => BriefingInput['temas'] | Promise<BriefingInput['temas']>;
+  markTemasSeen?: (urls: readonly string[]) => void;
   /**
    * [F4 cierre mensual] El cierre del mes (src/cierre-mensual.ts) decide solo si
    * toca (día 1, una vez al mes) y nunca lanza. F2 (presupuesto) y F5 (puente
@@ -103,7 +104,8 @@ export type DailyBriefingStatus =
   | 'skipped-late'
   | 'skipped-empty'
   | 'sent'
-  | 'send-failed';
+  | 'send-failed'
+  | 'send-unconfirmed';
 
 export interface DailyBriefingResult {
   status: DailyBriefingStatus;
@@ -147,10 +149,15 @@ async function within<T>(
   }
 }
 
-/** Junta las fuentes (cada una con su tope) y compone el texto. Sin efectos. */
-export async function composeDailyBriefing(
-  deps: DailyBriefingDeps,
-): Promise<{ text: string; empty: boolean; buttons?: Array<{ label: string; action: string }> }> {
+interface ComposedBriefing {
+  text: string;
+  empty: boolean;
+  buttons?: Array<{ label: string; action: string }>;
+  onDelivered?: () => void;
+}
+
+/** Junta las fuentes y compone el texto; no consume noticias al prepararlo. */
+export async function composeDailyBriefing(deps: DailyBriefingDeps): Promise<ComposedBriefing> {
   const now = deps.now();
   const ms = deps.sourceTimeoutMs ?? DEFAULT_SOURCE_TIMEOUT_MS;
   const [
@@ -225,13 +232,31 @@ export async function composeDailyBriefing(
     // GerarAI solo devuelve tesis CON novedad o alertas: si trae algo, sí justifica.
     (input.gerarai ?? []).length === 0;
   // Primero los 👍/👎 (de dos en dos, una fila por tema) y luego los enlaces.
-  const buttons = [...temasFeedbackBotones(input.temas ?? []), ...temasBotones(input.temas ?? [])];
+  const { text: body, temasVisibles } = renderBriefing(input);
+  const buttons = [...temasFeedbackBotones(temasVisibles), ...temasBotones(temasVisibles)];
+  const urls = [...new Set(temasVisibles.map((tarjeta) => tarjeta.url))];
+  const markTemasSeen = deps.markTemasSeen;
   // [F2 presupuesto-freno] Una sola llamada: la línea del freno en el resumen
   // de la mañana. Si es lo único que hay, el resumen sale igualmente: el dueño
   // tiene que saber que ayer se aplazó fondo.
   const brakeLine = deps.budgetBrakeLine?.(now) ?? null;
-  const text = brakeLine ? `${buildBriefing(input)}\n\n${brakeLine}` : buildBriefing(input);
-  return { text, empty: empty && !brakeLine, ...(buttons.length ? { buttons } : {}) };
+  const text = brakeLine ? `${body}\n\n${brakeLine}` : body;
+  return {
+    text,
+    empty: empty && !brakeLine,
+    ...(buttons.length ? { buttons } : {}),
+    ...(urls.length && markTemasSeen
+      ? {
+          onDelivered: () => {
+            try {
+              markTemasSeen(urls);
+            } catch {
+              deps.warn?.('briefing: no se pudieron guardar los titulares vistos');
+            }
+          },
+        }
+      : {}),
+  };
 }
 
 let inFlight = false;
@@ -306,11 +331,17 @@ export function briefingSpeaker<A>(opts: {
 export async function answerBriefingOnDemand(
   deps: DailyBriefingDeps,
   chatId: string,
-  reply: (text: string) => Promise<unknown>,
+  reply: (
+    text: string,
+    buttons?: ComposedBriefing['buttons'],
+  ) => Promise<string | null> | Promise<void>,
 ): Promise<string> {
-  const { text } = await composeDailyBriefing(deps);
-  await reply(text);
-  speakAfterText(deps, chatId, text);
+  const { text, buttons, onDelivered } = await composeDailyBriefing(deps);
+  const id = await reply(text, buttons);
+  if (id) onDelivered?.();
+  // Los canales que devuelven null no confirman; los adaptadores sin id (void)
+  // conservan la salida de voz previa sin consumir los titulares.
+  if (id || id === undefined) speakAfterText(deps, chatId, text);
   return text;
 }
 
@@ -341,8 +372,10 @@ export async function runDailyBriefingIfDue(deps: DailyBriefingDeps): Promise<Da
       deps.warn?.('briefing: envío falló', { err: String(err) });
       return false;
     });
-    if (!ok) return { status: 'send-failed', text };
+    if (ok === false) return { status: 'send-failed', text };
     deps.markSent(now.getTime());
+    if (ok !== true) return { status: 'send-unconfirmed', text };
+    composed.onDelivered?.();
     speakAfterText(deps, chatId, text);
     return { status: 'sent', text };
   } finally {
