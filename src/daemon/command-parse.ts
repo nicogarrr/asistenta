@@ -4,6 +4,7 @@
  * para no cambiar ningún import.
  */
 
+import { telegramLinkArgs } from '../channels/telegram-shared.js';
 import { foldAccents, sliceSafe } from '../text.js';
 import { wantsTvScreenshot as naturalWantsTvScreenshot } from '../tv/natural.js';
 
@@ -62,6 +63,9 @@ export function looksLikeFollowUp(text: string): boolean {
 export function parseCommand(text: string): ParsedCommand | null {
   const trimmed = text.trim();
   if (!trimmed.startsWith('/')) return null;
+  // El enlace usa el mismo handler, permisos y firma que /link, no el saludo de /start.
+  const linkArgs = telegramLinkArgs(trimmed);
+  if (linkArgs !== null) return { name: 'link', args: linkArgs };
   // Telegram appends @botname to commands in groups; the name is not part of the
   // command, so it is stripped before anything else looks at the text.
   const withoutSuffix = trimmed.replace(/^(\/\w+)@\w+/, '$1');

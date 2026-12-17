@@ -105,7 +105,7 @@ function montar(respuestas: Respuesta[], movil: boolean) {
   };
   const fns = new Function(
     ...Object.keys(deps),
-    `${html.slice(a, b)}\n${html.slice(c, d)}\nreturn { enviarChat, repetirUltimo };`,
+    `${html.slice(a, b)}\n${html.slice(c, d)}\nreturn { enviarChat, repetirUltimo: () => repetirUltimo(undefined, 'a'.repeat(32)) };`,
   )(...Object.values(deps)) as {
     enviarChat: (e: unknown, t?: string) => Promise<void>;
     repetirUltimo: () => Promise<void>;

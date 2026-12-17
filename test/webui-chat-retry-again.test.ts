@@ -68,9 +68,10 @@ function montar(respuestas: Respuesta[]) {
     avisoConexion: (...a: unknown[]) => avisos.push(a),
     document: { activeElement: null, body: {} },
   };
-  const fn = new Function(...Object.keys(deps), `${html.slice(i, j)}; return repetirUltimo;`)(
-    ...Object.values(deps),
-  ) as () => Promise<void>;
+  const fn = new Function(
+    ...Object.keys(deps),
+    `${html.slice(i, j)}; return () => repetirUltimo(undefined, 'a'.repeat(32));`,
+  )(...Object.values(deps)) as () => Promise<void>;
   return { fn, turnos, avisos, llamadas: () => llamadas };
 }
 const falla =

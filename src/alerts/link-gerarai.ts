@@ -204,7 +204,8 @@ export async function handleLinkCommand(input: LinkCommandInput): Promise<LinkCo
       deleteOriginal: true,
     };
   }
-  if (status === 404 || status === 410 || status === 422) {
+  // El relé de GerarAI devuelve 409 si la prueba ya se usó o caducó.
+  if (status === 404 || status === 409 || status === 410 || status === 422) {
     return {
       reply:
         'GerarAI no reconoce ese código: caducó, ya se usó o se generó otro después. Genera uno nuevo en Ajustes > Telegram.',
