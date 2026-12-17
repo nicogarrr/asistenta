@@ -251,7 +251,28 @@ const SENSITIVE: ReadonlyArray<readonly [RegExp, string]> = [
     /\b(cancelar?|anular?|cancel)\b[^.?!]{0,40}\b(reserva|vuelo|tren|hotel|suscripcion|cita|pedido|cuenta|flight|reservation|order|appointment|subscription|booking)s?\b/i,
     'cancelación con compromiso',
   ],
+  [messageOrderPattern(), 'mensaje a un tercero'],
 ];
+
+/** Los verbos ambiguos cuentan como orden al inicio de una petición o de un paso encadenado. */
+function messageOrderPattern(): RegExp {
+  const start =
+    /(?:^|[.?!¿¡;:,\n]|\b(?:por favor|porfa|puedes|podrias|quiero que|necesito que|luego|despues|y|please|then|and|can you|could you|would you|will you)\b)[ \t]*(?:les?\s+)?/;
+  const actions = [
+    // «Avísale» no es «avísame». Las horas no son destinatarios.
+    /(?:avisa|notifica|comunica|contesta|responde)r?(?:les?|sel[oa]s?)\b/,
+    /(?:avisa[rs]?|avises|notifica[rs]?|notifiques|comunica[rs]?|comuniques|contesta[rs]?|contestes|responde[rs]?|respondas)\s+(?:a|al)\s+(?!(?:las (?:\d+|dos|tres|cuatro|cinco|seis|siete|ocho|nueve|diez|once|doce)|la una|primera hora|tiempo|llegar|salir)\b)\S/,
+    // «Ponle [a alguien] un WhatsApp», «pon un mensaje a alguien» o «WhatsApp a…».
+    /(?:pon|poner)les?\s+(?:a\s[^.?!\n]{1,40}\s)?(?:un|el|otro)\s+(?:mensaje|whatsapp|telegram|sms|imessage|correo)\b/,
+    /(?:(?:pon|poner)\s+)?(?:(?:un|el|otro)\s+)?(?:mensaje|whatsapp|telegram|sms|imessage|correo)\s+(?:a|al|para)\s+\S/,
+    /(?:responde[rs]?|respondas|contesta[rs]?|contestes|publica[rs]?|publiques)\s+(?:en|por|via)\s+(?:(?:el|un|mi)\s+)?(?:grupo|canal|chat|whatsapp|telegram|signal|slack|sms|imessage|correo)\b/,
+    // Text/message/email también son sustantivos («read my last text message»).
+    /(?:text|message|e-?mail|dm)\s+(?!(?:size|history|settings?|is|was|has|format(?:ting)?|messaging|notifications?|in|for|and|or)\b)\S/,
+    /(?:reply|post|tell|notify)\s+(?!me\b)[^.?!\n]{0,80}\b(?:channel|chat|whatsapp|telegram|signal|slack|sms|imessage|e-?mail|discord|twitter|(?:on|to) x)\b/,
+  ];
+  // Solo se combinan literales de aquí, una vez al importar el módulo.
+  return new RegExp(`${start.source}(?:${actions.map((re) => re.source).join('|')})`, 'i');
+}
 
 /** Motivo sensible si el turno no debe bajar de modelo; null si puede. Puro. */
 export function sensitiveRouteReason(prompt: string): string | null {
