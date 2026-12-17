@@ -297,6 +297,8 @@ export function createRunTurn(deps: RunTurnDeps) {
       panel?: boolean;
       /** Texto de la transcripción del panel, solo si lo recibió /voz. */
       panelTranscript?: string;
+      /** Nonce efímero de la pestaña del chat, nunca texto para el agente. */
+      pestana?: string;
       /**
        * El texto NO es del dueño (p. ej. el resultado de un `delegate` en segundo plano):
        * el turno va marcado como contenido de fuera y no enseña reglas.
@@ -1103,6 +1105,7 @@ export function createRunTurn(deps: RunTurnDeps) {
               parDeTareas(thread.key),
               opts.panelTranscript ?? text,
               () => thread.active && thread.generation === generation && !out?.signal?.aborted,
+              opts.panel && !opts.panelTranscript ? opts.pestana : undefined,
             );
             return thread.agent.run(prompt, images, runHooks);
           }),

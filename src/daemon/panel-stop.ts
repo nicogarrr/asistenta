@@ -13,6 +13,7 @@ export class PanelStop {
   readonly #turnos = new Set<AbortController>();
   #generacion = 0;
   readonly reintentos = new ReintentosPanel();
+  alRevocar?: () => void;
 
   constructor(owner: number | null) {
     this.#owner = owner;
@@ -59,6 +60,7 @@ export class PanelStop {
     // Copia antes de notificar: abort() puede arrancar trabajo nuevo en el acto.
     const anteriores = [...this.#turnos];
     for (const corte of anteriores) corte.abort();
+    this.alRevocar?.();
     return anteriores.length;
   }
 }

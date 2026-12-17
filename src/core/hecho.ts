@@ -76,6 +76,16 @@ export function stepWarning(resultText: string): string {
   return '';
 }
 
+// La marca siempre incluye la plataforma y el dominio (recibo o run).
+// Una referencia de otro paso no puede sustituir el acuse de ese gesto.
+export function idPasoMovil(plataforma: unknown, recibo: boolean, id: unknown): string {
+  if (typeof id !== 'string' || !id) return '';
+  return createHash('sha256')
+    .update(JSON.stringify([typeof plataforma === 'string' ? plataforma : '', recibo, id]))
+    .digest('hex')
+    .slice(0, 24);
+}
+
 // Solo detalles estructurados de la herramienta, nunca texto leído de una app.
 export function pasoMovil(action: string, result: unknown, plataforma?: unknown): RunStep['movil'] {
   const d = (result as { details?: Record<string, unknown> } | null)?.details;
@@ -95,19 +105,7 @@ export function pasoMovil(action: string, result: unknown, plataforma?: unknown)
   )
     return undefined;
   return {
-    id:
-      typeof id === 'string' && id
-        ? createHash('sha256')
-            .update(
-              JSON.stringify([
-                typeof plataforma === 'string' ? plataforma : '',
-                typeof d.recibo_final === 'string' && !!d.recibo_final,
-                id,
-              ]),
-            )
-            .digest('hex')
-            .slice(0, 24)
-        : '',
+    id: idPasoMovil(plataforma, typeof d.recibo_final === 'string' && !!d.recibo_final, id),
     estado: lectura
       ? 'verificado'
       : d.entrega === 'no-enviado' && !d.duplicada

@@ -181,6 +181,41 @@ export class RecibosFinalesMovil {
     });
   }
 
+  // Referencia de otro dominio: no es un run_id, no se puede presentar
+  // a prepararLectura ni permite cambiar el recibo. No se guarda su id en kv.
+  vincularPasoIphone(id: string, paso: string): string | undefined {
+    if (!esIdReciboMovil(id) || !/^[a-f0-9]{64}$/.test(paso)) return;
+    return this.#hmac(`panel:iphone:v1:${paso}:${id}`);
+  }
+
+  /** Solo SELECT en la base existente. No enumera ids al panel, ni certifica una entrega. */
+  consultarPasoIphone(vinculo: string, paso: string): ReciboFinalMovil['estado'] | undefined {
+    if (!/^[a-f0-9]{64}$/.test(vinculo) || !/^[a-f0-9]{64}$/.test(paso)) return;
+    return this.#leer((db) => {
+      const ahora = this.#ahora();
+      if (this.#hayGeneracionDistinta(db, ahora)) return;
+      // Buscar por HMAC, sin recuperar en claro la referencia en el otro almacén.
+      // Si no se puede establecer una correspondencia única, no dar ninguna.
+      const filas = db
+        .prepare(
+          "SELECT id, estado, vence FROM recibos WHERE plataforma = 'iphone' AND vence > ? LIMIT 65",
+        )
+        .all(ahora);
+      if (filas.length > 64) return;
+      const coincidencias = filas.filter(
+        (r) => typeof r.id === 'string' && this.vincularPasoIphone(r.id, paso) === vinculo,
+      );
+      const fila = coincidencias[0];
+      if (
+        coincidencias.length !== 1 ||
+        typeof fila?.vence !== 'number' ||
+        fila.vence <= this.#ahora()
+      )
+        return;
+      if (fila.estado === 'verificado' || fila.estado === 'pendiente') return fila.estado;
+    });
+  }
+
   pendientes(plataforma: PlataformaMovil): ReciboFinalMovil[] {
     return (
       this.#leer(

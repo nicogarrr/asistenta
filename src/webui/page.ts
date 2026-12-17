@@ -859,6 +859,15 @@ ${renderMiniAppScript()}
 
       // El de la URL vale ya en esta visita aunque el navegador no deje guardarlo
       // (modo privado estricto, almacenamiento bloqueado).
+      // Solo memoria de esta pestaña. Tras reiniciar el daemon sigue abierta;
+      // tras recargar o cambiar de clave no recupera capacidades antiguas.
+      function nuevaVista() {
+        try {
+          var bytes = window.crypto.getRandomValues(new Uint8Array(16));
+          return Array.from(bytes, function (n) { return n.toString(16).padStart(2, '0'); }).join('');
+        } catch (e) { return ''; }
+      }
+      var vistaEncargo = nuevaVista();
       var token = tokenDeUrl;
       if (!token) {
         try {
@@ -1009,6 +1018,8 @@ ${renderMiniAppScript()}
           return sinRed;
         }
         var cabeceras = { Authorization: 'Bearer ' + token };
+        if (typeof vistaEncargo === 'string' && vistaEncargo && (ruta === '/api/chat' || ruta === '/api/tareas' || ruta === '/api/encargos/recibo'))
+          cabeceras['X-Asistenta-Vista'] = vistaEncargo;
         if (opciones.cuerpo !== undefined) cabeceras['Content-Type'] = 'application/json';
         // Las lecturas tienen tope de 30 s; una orden (POST) solo si trae el suyo (el chat,
         // 90 s): «hola» se quedó 2 min en «Pensando…» en el iPhone (6 nov).
@@ -1033,6 +1044,7 @@ ${renderMiniAppScript()}
         try {
           respuesta = await fetch(ruta, {
             method: opciones.metodo,
+            redirect: cabeceras['X-Asistenta-Vista'] ? 'error' : 'follow',
             headers: cabeceras,
             body: opciones.cuerpo === undefined ? undefined : JSON.stringify(opciones.cuerpo),
             cache: 'no-store',
@@ -2834,7 +2846,34 @@ ${renderMiniAppScript()}
               var hora = new Date(orden.inicio).toLocaleString('es-ES', { dateStyle: 'short', timeStyle: 'short' });
               detalle.appendChild(nodo('summary', 'texto', 'Encargo del ' + hora));
               var historial = nodo('ol', 'tareas');
-              orden.pasos.forEach(function (paso) { historial.appendChild(nodo('li', 'texto', paso)); });
+              orden.pasos.forEach(function (paso, j) {
+                var fila = nodo('li', 'texto', paso);
+                historial.appendChild(fila);
+                var local = orden.local;
+                if (!local || local.paso !== j + 1 || typeof local.ref !== 'string' || !/^[a-f0-9]{32}$/.test(local.ref)) return;
+                var nota = nodo('p', 'muted', 'Solo consulta el registro de este PC. No verifica la entrega en Mensajes o WhatsApp ni vuelve a tocar el iPhone.');
+                nota.id = 'alcance-recibo-' + i;
+                fila.appendChild(nota);
+                var boton = nodo('button', 'mini', 'Comprobar el recibo local');
+                boton.type = 'button';
+                boton.setAttribute('aria-describedby', nota.id);
+                fila.appendChild(boton);
+                var estado = nodo('p', 'muted', '');
+                estado.setAttribute('role', 'status');
+                fila.appendChild(estado);
+                boton.addEventListener('click', async function () {
+                  if (boton.disabled) return;
+                  boton.disabled = true;
+                  estado.textContent = 'Consultando el registro local…';
+                  try {
+                    var r = await enviar('/api/encargos/recibo', { tipo: 'recibo-iphone-local', ref: local.ref, confirmado: true }, 10000);
+                    if (!r || (r.estado !== 'verificado' && r.estado !== 'pendiente')) throw new Error();
+                    estado.textContent = r.estado === 'verificado' ? 'El recibo figura como verificado en el registro local.' : 'El recibo sigue pendiente en el registro local.';
+                  } catch (e) {
+                    estado.textContent = 'No se ha podido comprobar el recibo. No se ha repetido la acción.';
+                  }
+                });
+              });
               detalle.appendChild(historial);
               if (orden.parcial) detalle.appendChild(nodo('p', 'muted', 'Historial parcial: se muestran los primeros pasos.'));
               contenedor.appendChild(detalle);
@@ -3338,6 +3377,7 @@ ${renderMiniAppScript()}
         var campo = document.getElementById('campo-token');
         var valor = campo.value.trim();
         if (!valor) return;
+        vistaEncargo = nuevaVista();
         token = valor;
         try {
           window.localStorage.setItem(CLAVE_TOKEN, valor);

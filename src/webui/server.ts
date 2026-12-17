@@ -16,6 +16,11 @@ import {
   resumenInventarioParaVoz,
   resumenSalidasParaVoz,
 } from '../privacidad/voz.js';
+import {
+  type EstadoLocal,
+  esSolicitudLocal,
+  type SolicitudLocal,
+} from '../recuperacion/encargos.js';
 import { ATAJO_FALLO, ATAJO_MAX_TEXTO, atajoModo, responderAtajo } from './atajo.js';
 import { avatarPng } from './avatar.js';
 import { type AvatarEstado, avatarEstado } from './avatar-estado.js';
@@ -90,7 +95,8 @@ export interface WebUiDeps {
   /** Tarjeta «Programado»: recordatorios, vigilancias, disparadores y ojo del dueño (solo lectura). Si falta o devuelve null, 503. */
   programado?(): unknown | Promise<unknown>;
   /** Tablero de tareas de la semana del dueño (solo lectura). Si falta o devuelve null, 503. */
-  tareas?(): unknown | Promise<unknown>;
+  tareas?(pestana?: string): unknown | Promise<unknown>;
+  reciboLocal?(pestana: string, solicitud: SolicitudLocal, signal: AbortSignal): EstadoLocal | null;
   /**
    * Edición desde el panel (F1): `PA_PANEL_EDIT=1` la enciende; apagada, las
    * rutas de edición responden 403 sin tocar nada.
@@ -166,6 +172,7 @@ export interface WebUiDeps {
     /** Desde /voz: respuesta corta para decirla y el texto según se escribe (`onDelta`). */
     opts?: {
       voz?: boolean;
+      pestana?: string;
       onDelta?: (delta: string) => void;
       onOcupado?: () => void;
       signal?: AbortSignal;
@@ -408,6 +415,7 @@ type ApiRoute =
   | { method: 'GET'; kind: 'routines' }
   | { method: 'GET'; kind: 'programado' }
   | { method: 'GET'; kind: 'tareas' }
+  | { method: 'POST'; kind: 'reciboLocal' }
   | { method: 'GET'; kind: 'actividad' }
   | { method: 'GET'; kind: 'repartos' }
   | { method: 'GET'; kind: 'paginas' }
@@ -603,6 +611,8 @@ function matchApiRoute(pathname: string): ApiRoute | null {
       return { method: 'GET', kind: 'programado' };
     case '/api/actividad':
       return { method: 'GET', kind: 'actividad' };
+    case '/api/encargos/recibo':
+      return { method: 'POST', kind: 'reciboLocal' };
     case '/api/tareas':
       return { method: 'GET', kind: 'tareas' };
     case '/api/repartos':
@@ -802,12 +812,15 @@ async function respondApi(
 ): Promise<void> {
   // Antes de leer el cuerpo: /stop puede llegar en plena subida de la nota.
   const corte =
-    route.kind === 'voz'
+    route.kind === 'voz' || route.kind === 'reciboLocal'
       ? corteDeVoz(res)
       : deps.registrarTurno && (route.kind === 'chat' || route.kind === 'chatRetry')
         ? new AbortController()
         : undefined;
   const liberar = corte && deps.registrarTurno?.(corte);
+  // Solo los tres recursos del panel que componen este intercambio.
+  const valor = req.headers['x-asistenta-vista'];
+  const pestana = typeof valor === 'string' && /^[a-f0-9]{32}$/.test(valor) ? valor : undefined;
   let restoId: string | undefined;
   let payload: unknown;
   try {
@@ -854,11 +867,20 @@ async function respondApi(
         break;
       }
       case 'tareas':
-        payload = deps.tareas ? await deps.tareas() : null;
+        payload = deps.tareas ? await deps.tareas(url.search ? undefined : pestana) : null;
         if (queryParam(url, 'vista') === 'resumen') payload = resumenTareasPanel(payload);
         if (payload === null || payload === undefined)
           throw new HttpError(503, 'Tareas aún no disponibles');
         break;
+      case 'reciboLocal': {
+        if (!corte || !deps.registrarTurno || !pestana || url.search || !esSolicitudLocal(body))
+          throw new HttpError(409, 'No se puede comprobar este recibo local.');
+        const r = deps.reciboLocal?.(pestana, body, corte.signal);
+        if (!r || (r.estado !== 'pendiente' && r.estado !== 'verificado'))
+          throw new HttpError(409, 'No se puede comprobar este recibo local.');
+        payload = { estado: r.estado };
+        break;
+      }
       case 'repartos':
         payload = deps.repartos ? await deps.repartos() : null;
         if (payload === null || payload === undefined)
@@ -948,7 +970,10 @@ async function respondApi(
         let answer: Awaited<ReturnType<NonNullable<WebUiDeps['chat']>>>;
         try {
           answer = corte
-            ? await hastaCorte(deps.chat(text, { signal: corte.signal }), corte.signal)
+            ? await hastaCorte(
+                deps.chat(text, { signal: corte.signal, ...(pestana ? { pestana } : {}) }),
+                corte.signal,
+              )
             : await deps.chat(text);
         } catch (error) {
           log.warn('panel chat: falló', { ms: Date.now() - tChat });
