@@ -86,7 +86,8 @@ export type EventoVoz =
     };
 
 export const PERDONA_OIR = 'Perdona, no te he oído bien.';
-export const PERDONA_PENSAR = 'Perdona, algo ha fallado al pensar la respuesta. Prueba otra vez.';
+export const PERDONA_PENSAR =
+  'No he podido confirmar el resultado. Comprueba qué pasó antes de repetir la orden.';
 export const OCUPADA = 'Un momento, estoy terminando otra cosa y enseguida te contesto.';
 export const SIGO_PENSANDO = 'Sigo pensándolo; te lo digo en cuanto lo tenga.';
 /** Por voz no se lee un informe: pasado esto, el resto se queda escrito. */
@@ -385,15 +386,13 @@ export async function turnoVoz(
     tiempos.pensarMs = ahora() - tPensar;
     log.warn('voz movil: el agente falló', { err: motivoDe(err) });
     decir(PERDONA_PENSAR);
-    await terminar(oido, `${PERDONA_PENSAR} Pulsa «Reintentar».`, { fallo: 'pensar' });
+    await terminar(oido, PERDONA_PENSAR, { fallo: 'pensar' });
     return;
   }
   tiempos.pensarMs = ahora() - tPensar;
 
   // 3) Lo que falta por decir.
-  const text = answer.text.trim()
-    ? answer.text
-    : 'Perdona, no me ha salido ninguna respuesta. Prueba otra vez.';
+  const text = answer.text.trim() ? answer.text : PERDONA_PENSAR;
   const falta = restoPorDecir(text, dichas);
   if (modo === 'flujo') {
     for (const frase of trocear(falta)) decir(frase);

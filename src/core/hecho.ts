@@ -76,6 +76,16 @@ export function stepWarning(resultText: string): string {
   return '';
 }
 
+// La marca siempre incluye la plataforma y el dominio (recibo o run).
+// Una referencia de otro paso no puede sustituir el acuse de ese gesto.
+export function idPasoMovil(plataforma: unknown, recibo: boolean, id: unknown): string {
+  if (typeof id !== 'string' || !id) return '';
+  return createHash('sha256')
+    .update(JSON.stringify([typeof plataforma === 'string' ? plataforma : '', recibo, id]))
+    .digest('hex')
+    .slice(0, 24);
+}
+
 // Solo detalles estructurados de la herramienta, nunca texto leído de una app.
 export function pasoMovil(action: string, result: unknown, plataforma?: unknown): RunStep['movil'] {
   const d = (result as { details?: Record<string, unknown> } | null)?.details;
@@ -95,19 +105,7 @@ export function pasoMovil(action: string, result: unknown, plataforma?: unknown)
   )
     return undefined;
   return {
-    id:
-      typeof id === 'string' && id
-        ? createHash('sha256')
-            .update(
-              JSON.stringify([
-                typeof plataforma === 'string' ? plataforma : '',
-                typeof d.recibo_final === 'string' && !!d.recibo_final,
-                id,
-              ]),
-            )
-            .digest('hex')
-            .slice(0, 24)
-        : '',
+    id: idPasoMovil(plataforma, typeof d.recibo_final === 'string' && !!d.recibo_final, id),
     estado: lectura
       ? 'verificado'
       : d.entrega === 'no-enviado' && !d.duplicada
@@ -212,6 +210,13 @@ const CIERRE =
   /^(?:[✅✔]\uFE0F?\s*)?(?:(?:todo\s+)?(?:listo|hecho|ya est[áa])|(?:ya\s+)?(?:lo he\s+)?enviado)[.!;]?$/iu;
 const ENVIO_AFIRMADO_EN =
   /^(?:[✅✔]\uFE0F?\s*)?(?:done[,.:]?\s+)?(?:(?:i(?:['’]ve| have)?\s+)?(?:already\s+)?sent\s+(?:(?:the|your|an?)\s+)?(?:imessage|whatsapp(?: message)?|message)|(?:(?:your|the)\s+)?(?:imessage|whatsapp(?: message)?|message):?\s+(?:(?:has been|was|is)\s+)?sent)(?:\s+(?:successfully|to [\p{L}\d'-]+(?: [\p{L}\d'-]+){0,3}))?[.!;]?$/iu;
+// «Llegó»/«went through» también afirman un efecto. Limitar a canales
+// móviles identificados: una entrega ajena no es evidencia ni debe ocultarse.
+const ENTREGA_AFIRMADA_ES =
+  /^(?:[✅✔]\uFE0F?\s*)?(?:ya\s+)?(?:(?:les?\s+)?(?:ha\s+llegado|llegó)\s+(?:(?:el|tu)\s+)?(?:imessage|whatsapp)|(?:(?:el|tu)\s+)?(?:imessage|whatsapp)(?:\s+ya)?\s+(?:ha\s+llegado|llegó|se\s+ha\s+entregado|fue\s+entregado|está\s+entregado))(?:\s+(?:correctamente|a [\p{L}\d'-]+(?: [\p{L}\d'-]+){0,3}))?[.!;]?$/iu;
+const ENTREGA_AFIRMADA_EN =
+  /^(?:[✅✔]\uFE0F?\s*)?(?:(?:your|the)\s+)?(?:imessage|whatsapp(?: message)?)\s+(?:(?:has\s+gone|went)\s+through|(?:has been|was|is)\s+delivered)(?:\s+(?:successfully|to [\p{L}\d'-]+(?: [\p{L}\d'-]+){0,3}))?[.!;]?$/iu;
+
 const CIERRE_EN = /^(?:[✅✔]\uFE0F?\s*)?(?:all\s+)?(?:done|sent)[.!;]?$/iu;
 
 // El formato del canal no es prueba de entrega; no convierte la cita de un
@@ -250,6 +255,8 @@ const afirmaEnvio = (f: string) => {
     !afirmacionOtraVia(frase) &&
     (ENVIO_AFIRMADO.test(frase) ||
       ENVIO_AFIRMADO_EN.test(frase) ||
+      ENTREGA_AFIRMADA_ES.test(frase) ||
+      ENTREGA_AFIRMADA_EN.test(frase) ||
       CIERRE.test(frase) ||
       CIERRE_EN.test(frase))
   );

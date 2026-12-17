@@ -16,6 +16,7 @@ import {
   conectoresEncendidos,
   descriptor,
   exigirEncendidos,
+  exigirSoloLectura,
   leerCalendarioOAuth,
   leerDriveOAuth,
   scopesConsentimiento,
@@ -32,7 +33,7 @@ export const USO_CONEXIONES =
   '     pa conexiones conectar gmail tu@gmail.com   conectar Gmail (solo lectura, solo bajo petición; contraseña de aplicación)\n' +
   '     pa conexiones conectar mensajeria           conectar un bot de Telegram dedicado (solo canal/chat/fecha; tras PA_CONECTORES_REALES=1)\n' +
   '     pa conexiones oauth                         estado de los conectores OAuth readonly (tras PA_CONECTORES_OAUTH=1, apagado por defecto)\n' +
-  '     pa conexiones oauth conectar gmail|calendario|drive   consentimiento incremental de ese conector, solo su scope readonly\n' +
+  '     pa conexiones oauth conectar gmail|calendario|drive   solo lectura; para conservar varias, nómbralas juntas\n' +
   '     pa conexiones oauth gmail [texto]           buscar en Gmail por API (remitente/asunto/extracto; nunca el cuerpo)\n' +
   '     pa conexiones oauth calendario [texto]      próximos eventos de Google Calendar (solo lectura)\n' +
   '     pa conexiones oauth drive <texto>           buscar archivos en Google Drive (solo lectura)\n' +
@@ -60,7 +61,7 @@ export interface ComandoDeps {
 const IDS_OAUTH: readonly string[] = CATALOGO_OAUTH.map((c) => c.id);
 
 /**
- * `pa conexiones oauth …`: estado sin secretos, consentimiento incremental por
+ * `pa conexiones oauth …`: estado sin secretos, consentimiento explícito por
  * conector y lecturas Gmail/Calendar/Drive por API. Todo tras
  * PA_CONECTORES_OAUTH=1: con el flag apagado, `conectar` y las lecturas se
  * niegan sin tocar red ni bóveda; `oauth` a secas
@@ -71,12 +72,7 @@ async function comandoOauth(args: readonly string[], d: ComandoDeps): Promise<nu
   const vault =
     d.vault ??
     (conectoresEncendidos(env)
-      ? await (async (): Promise<GoogleVault> => {
-          const { ensureDirs } = await import('../paths.js');
-          const { vaultDelete, vaultGet, vaultSet } = await import('../vault.js');
-          ensureDirs();
-          return { get: vaultGet, set: vaultSet, delete: vaultDelete };
-        })()
+      ? await (await import('../google/oauth.js')).googleLocalVault()
       : // Apagado: ni se abre la bóveda real; el estado no necesita valores.
         { get: async () => undefined, set: async () => {}, delete: async () => false });
   const deps = { vault, fetch: d.fetch, env };
@@ -85,10 +81,17 @@ async function comandoOauth(args: readonly string[], d: ComandoDeps): Promise<nu
       d.out(`${await textoEstadoConectores(deps)}\n`);
       return 0;
     }
-    if (args[0] === 'conectar' && args.length === 2 && IDS_OAUTH.includes(args[1] ?? '')) {
-      const id = args[1] as ConectorId;
+    const ids = args.slice(1);
+    if (
+      args[0] === 'conectar' &&
+      ids.length &&
+      ids.every((id): id is ConectorId => IDS_OAUTH.includes(id)) &&
+      ids.length === new Set(ids).size &&
+      (ids.length === 1 || !ids.includes('mensajeria'))
+    ) {
       exigirEncendidos(env);
-      if (id === 'mensajeria') {
+      if (ids[0] === 'mensajeria') {
+        const id = ids[0];
         d.out(`${descriptor(id).lee}\n`);
         for (const paso of descriptor(id).autorizacion) d.out(`- ${paso}\n`);
         d.out(
@@ -96,36 +99,50 @@ async function comandoOauth(args: readonly string[], d: ComandoDeps): Promise<nu
         );
         return 0;
       }
-      const scopes = scopesConsentimiento(id);
+      const scopes = ids.flatMap(scopesConsentimiento);
+      exigirSoloLectura({ metodo: 'GET', scopes });
       const flujo = d.flujoOAuth
         ? await d.flujoOAuth(scopes)
-        : await (await import('../google/oauth.js')).startLoopbackFlow(deps, { scopes });
+        : await (await import('../google/oauth.js')).startLoopbackFlow(deps, {
+            scopes,
+            marco: true,
+          });
+      const nombres = ids.map((id) => descriptor(id).nombre).join(', ');
+      const casillas = ids.length === 1 ? 'la casilla' : 'las casillas';
       d.out(
-        `Abre este enlace en el navegador de este mismo PC y acepta SOLO la casilla de ${descriptor(id).nombre} (scope ${scopes.join(' ')}):\n`,
+        `Abre este enlace en el navegador de este mismo PC y acepta SOLO ${casillas} de ${nombres} (scope ${scopes.join(' ')}):\n`,
       );
       d.out(`${flujo.url}\n`);
-      await flujo.done;
+      const { scopes: concedidos } = await flujo.done;
+      // Una respuesta válida de Google puede incluir solo permisos anteriores.
+      // No confirmar la ficha pedida si no se ha concedido su permiso de lectura.
+      if (!scopes.every((s) => concedidos.includes(s))) {
+        d.err(
+          `Google no concedió el permiso de lectura solicitado. Repite «pa conexiones oauth conectar ${ids.join(' ')}» y acepta solo lo que has elegido.\n`,
+        );
+        return 1;
+      }
       // Ficha vinculada: el diagnóstico y la búsqueda unificada ven la cuenta
       // sin duplicar el token (el refresh vive solo en la bóveda Google).
-      const previa = d.registro
-        .listar()
-        .find(
-          (f) => f.conector === id && f.vinculada === 'google_oauth' && f.estado !== 'revocada',
-        );
-      if (previa?.estado === 'pendiente' || previa?.estado === 'caducada') {
-        if (previa.estado === 'caducada') {
+      for (const id of ids) {
+        const previa = d.registro
+          .listar()
+          .find(
+            (f) => f.conector === id && f.vinculada === 'google_oauth' && f.estado !== 'revocada',
+          );
+        if (previa?.estado === 'pendiente' || previa?.estado === 'caducada') {
+          if (previa.estado === 'caducada') {
+            const nueva = d.registro.crear(id, 'Google (OAuth solo lectura)');
+            d.registro.confirmarVinculada(nueva.id);
+          } else {
+            d.registro.confirmarVinculada(previa.id);
+          }
+        } else if (!previa) {
           const nueva = d.registro.crear(id, 'Google (OAuth solo lectura)');
           d.registro.confirmarVinculada(nueva.id);
-        } else {
-          d.registro.confirmarVinculada(previa.id);
         }
-      } else if (!previa) {
-        const nueva = d.registro.crear(id, 'Google (OAuth solo lectura)');
-        d.registro.confirmarVinculada(nueva.id);
       }
-      d.out(
-        `Listo: ${descriptor(id).nombre} conectado en solo lectura. Compruébalo con «pa conexiones diagnostico».\n`,
-      );
+      d.out(`Permiso de lectura registrado: ${nombres}. Compruébalo con «pa conexiones oauth».\n`);
       return 0;
     }
     if (args[0] === 'gmail') {
@@ -162,7 +179,7 @@ async function comandoOauth(args: readonly string[], d: ComandoDeps): Promise<nu
 
 export async function comandoConexiones(args: readonly string[], d: ComandoDeps): Promise<number> {
   if (args.length === 0 || (args.length === 1 && args[0] === 'listar')) {
-    d.out(`${vistaConexiones(d.registro).text}\n`);
+    d.out(`${vistaConexiones(d.registro, undefined, d.env).text}\n`);
     return 0;
   }
   if (args.length === 1 && args[0] === 'historial') {
@@ -185,7 +202,9 @@ export async function comandoConexiones(args: readonly string[], d: ComandoDeps)
       );
       return 2;
     }
-    const texto = `Desconectar ${ficha.conector} (${ficha.cuenta || ficha.id}): se revoca la ficha y se borra su token local. ¿Seguro?`;
+    const texto = ficha.vinculada
+      ? `Se revocará la ficha local de ${ficha.conector}, no el permiso en Google. ¿Seguro?`
+      : `Desconectar ${ficha.conector} (${ficha.cuenta || ficha.id}): se revoca la ficha y se borra su token local. ¿Seguro?`;
     let confirmado = false;
     if (si) {
       d.out(`${texto} (confirmado con --si)\n`);
@@ -200,13 +219,15 @@ export async function comandoConexiones(args: readonly string[], d: ComandoDeps)
       return 1;
     }
     const r = await d.registro.revocar(id);
-    d.out(
-      `Desconectada: ficha revocada, token local ${r.tokenBorrado ? 'borrado' : 'SIN borrar (reintenta el mismo comando)'}, ` +
-        `proveedor: ${r.proveedor}.\n`,
-    );
-    if (ficha.vinculada === 'google_oauth') {
+    if (ficha.vinculada) {
       d.out(
-        'Era una ficha vinculada a Google OAuth: para revocar también el consentimiento en Google, «pa google desconectar».\n',
+        'Ficha local revocada. Para retirar el permiso compartido de Google: «pa google desconectar».\n',
+      );
+      if (!r.tokenBorrado) d.out('Borrado local sin confirmar. Reintenta el mismo comando.\n');
+    } else {
+      d.out(
+        `Desconectada: ficha revocada, token local ${r.tokenBorrado ? 'borrado' : 'SIN borrar (reintenta el mismo comando)'}, ` +
+          `proveedor: ${r.proveedor}.\n`,
       );
     }
     return r.tokenBorrado ? 0 : 1;

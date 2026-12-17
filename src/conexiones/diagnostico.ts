@@ -9,8 +9,9 @@
  * Conectar sigue exigiendo el flujo manual con confirmación de Nico; esto
  * solo dice cuál es ese flujo, en orden.
  */
-import { CONECTORES, type Conector, type RegistroConexiones } from './ficha.js';
+import { CONECTORES, type Conector, type Ficha, type RegistroConexiones } from './ficha.js';
 import { conectoresRealesActivos } from './flag.js';
+import { conectoresEncendidos } from './oauth-marco.js';
 
 export type Semaforo = 'conectado' | 'listo' | 'falta_flag' | 'falta_cuenta' | 'revisar';
 
@@ -85,6 +86,22 @@ function flagActivo(nombre: string, env: Record<string, string | undefined>): bo
 }
 
 /**
+ * La ficha local no es el consentimiento vigente. En particular, Gmail por API
+ * usa la bóveda de Google, no la ficha IMAP ni la búsqueda unificada. La vista
+ * pasiva no abre la bóveda, no reautoriza ni prueba la cuenta en segundo plano.
+ */
+export function estadoFichaLocal(
+  f: Ficha,
+  env: Record<string, string | undefined> = process.env,
+): Ficha['estado'] | 'apagado' | 'sin_verificar' {
+  if (f.estado !== 'conectada') return f.estado;
+  if (f.vinculada && !conectoresEncendidos(env)) return 'apagado';
+  if ((f.conector === 'drive' || f.conector === 'mensajeria') && !conectoresRealesActivos(env))
+    return 'apagado';
+  return f.vinculada && f.conector === 'gmail' ? 'sin_verificar' : f.estado;
+}
+
+/**
  * Un diagnóstico por conector del catálogo, en el orden del catálogo.
  * La mejor ficha manda: conectada > pendiente > caducada > revocada.
  * `fuenteMensajeria` solo es true si el daemon inyectó la fuente de metadatos;
@@ -104,8 +121,25 @@ export function diagnosticarConexiones(
     const base = { conector, nombre: guia.nombre, lee: guia.lee };
     const faltan = guia.flags.filter((f) => !flagActivo(f, env));
     const pasoFlags = faltan.map((f) => `${f}=1`).join(' y ');
-    const conectada = propias.find((f) => f.estado === 'conectada');
+    // Como buscarUnificado, preferir una ficha IMAP activa si coexiste con OAuth.
+    const conectada =
+      propias.find((f) => f.estado === 'conectada' && !f.vinculada) ??
+      propias.find((f) => f.estado === 'conectada');
     if (conectada) {
+      if (conector === 'gmail' && conectada.vinculada) {
+        const apagada = estadoFichaLocal(conectada, env) === 'apagado';
+        return {
+          ...base,
+          lee: 'remitente, asunto, fecha y extracto, solo si lo pides por la API de Gmail',
+          semaforo: apagada ? 'falta_flag' : 'revisar',
+          estado: apagada
+            ? 'ficha guardada, pero la lectura por OAuth está apagada.'
+            : 'ficha guardada, permiso de Google sin verificar.',
+          paso: apagada
+            ? 'Para usarla, pon PA_CONECTORES_OAUTH=1 en el .env del PC y reinicia Asistenta.'
+            : 'Comprueba el permiso guardado en el PC con «pa conexiones oauth».',
+        };
+      }
       const donde = conectada.cuenta ? ` (${conectada.cuenta})` : '';
       const recursos =
         conectada.recursos.length > 0 ? `, solo: ${conectada.recursos.join(', ')}` : '';
@@ -144,6 +178,18 @@ export function diagnosticarConexiones(
     const pendiente = propias.find((f) => f.estado === 'pendiente');
     const caducada = propias.find((f) => f.estado === 'caducada');
     const revocada = propias.find((f) => f.estado === 'revocada');
+    if (conector === 'gmail' && !pendiente && (caducada ?? revocada)?.vinculada) {
+      return {
+        ...base,
+        semaforo: 'revisar',
+        estado: caducada
+          ? 'la ficha de Gmail por OAuth ha caducado.'
+          : 'ficha local revocada. El permiso de Google se gestiona por separado.',
+        paso: caducada
+          ? 'Reconéctala en el PC con PA_CONECTORES_OAUTH=1 y «pa conexiones oauth conectar gmail».'
+          : 'Para comprobar el permiso guardado: «pa conexiones oauth».',
+      };
+    }
     const previo = pendiente
       ? {
           estado: 'hay una conexión a medias, pendiente de tu autorización: no se lee nada.',

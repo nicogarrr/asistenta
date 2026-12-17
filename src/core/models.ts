@@ -433,6 +433,17 @@ function findModelEntry(model: string): ModelCaps | undefined {
   return undefined;
 }
 
+/** Precio explícito del catálogo de ese endpoint, no el comodín de un modelo desconocido. */
+export function hasCatalogPricing(baseUrl: string, model: string): boolean {
+  const preset = providerProfileForUrl(baseUrl)?.id;
+  return (
+    preset !== undefined &&
+    Object.hasOwn(MODEL_CATALOG, preset) &&
+    model !== '*' &&
+    Object.hasOwn(MODEL_CATALOG[preset as ModelPreset], model)
+  );
+}
+
 /**
  * Resuelve contexto, salida, precios y capacidades para un modelo.
  *

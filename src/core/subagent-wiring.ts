@@ -18,6 +18,7 @@ import { createDelegateTool } from '../tools/delegate.js';
 import type { AgentRunResult } from './agent.js';
 import { PersonalAgent } from './agent.js';
 import type { BackgroundJob } from './background-delegate.js';
+import type { BudgetBrakeRun } from './budget-brake.js';
 import { SPECIALIST_READ_TOOLS, type SpecialistSpec, specialistAllowsCall } from './specialists.js';
 import { SubagentPool, type SubagentPoolOptions } from './subagent.js';
 import {
@@ -28,6 +29,7 @@ import {
   SUBAGENT_SAFE_TOOLS,
 } from './subagent-runner.js';
 import { THREAD_ALLOW_TOOLS } from './toolset.js';
+import { recordUsage } from './usage.js';
 
 /** Herramientas con efectos que el hijo nunca puede usar, ni con aprobacion. */
 export const SUBAGENT_DENIED_TOOLS: readonly string[] = Object.freeze([
@@ -182,15 +184,74 @@ export type CreateChildAgent = (
   tools: AgentTool[],
   gate: Gate,
   actor: string,
-  opts: { sessionId: string; desktop: boolean; iterationBudget: { max: number } },
+  opts: {
+    sessionId: string;
+    desktop: boolean;
+    iterationBudget: { max: number };
+    budgetBrake?: () => BudgetBrakeRun | null;
+  },
 ) => Promise<ChildAgent>;
 
 export interface ChildFactoryOptions extends ChildGateOptions {
   config: Config;
   createAgent?: CreateChildAgent;
+  budgetBrake?: () => BudgetBrakeRun | null;
 }
 
 let childSeq = 0;
+
+/** Los hijos no pasan por daemon/run-turn. Anotamos aquí sus cifras una vez,
+ * incluso si el padre ya recibió un timeout; el resultado tardío no se entrega.
+ * La cobertura es del dato registrado, no una garantía de factura o de cuota.
+ */
+function recordChildUsage(
+  sessionId: string,
+  config: Config,
+  result: AgentRunResult | undefined,
+  aborted: boolean,
+): void {
+  const rows = result?.usageByModel ?? [];
+  const fields = ['inputTokens', 'outputTokens', 'cacheReadTokens', 'cacheWriteTokens'] as const;
+  const measured = rows.filter(
+    (row) =>
+      row.model.trim() &&
+      fields.every((field) => Number.isSafeInteger(row[field]) && row[field] >= 0) &&
+      fields.some((field) => row[field] > 0),
+  );
+  if (measured.length === 0) {
+    // Pi puede fabricar una fila con ceros al abortar. No es una medición de coste 0.
+    recordUsage({
+      sessionId,
+      model: '',
+      inputTokens: 0,
+      outputTokens: 0,
+      kind: 'subagent',
+      subagentCoverage: 'unknown',
+    });
+    return;
+  }
+  const partial =
+    aborted ||
+    !!result?.error ||
+    measured.length < rows.length ||
+    fields.some(
+      (field) => measured.reduce((total, row) => total + row[field], 0) !== (result?.[field] ?? 0),
+    );
+  for (const [index, row] of measured.entries()) {
+    recordUsage({
+      sessionId,
+      model: row.model,
+      inputTokens: row.inputTokens,
+      outputTokens: row.outputTokens,
+      cacheReadTokens: row.cacheReadTokens,
+      cacheWriteTokens: row.cacheWriteTokens,
+      kind: 'subagent',
+      priceOverrides: row.model === config.model,
+      // Solo una marca por delegación, aunque haya varios modelos.
+      ...(index === 0 && partial ? { subagentCoverage: 'partial' } : {}),
+    });
+  }
+}
 
 /** `makeChild` real: historial nuevo, Gate propia y toolset ya aislado por spec. */
 export function createChildFactory(
@@ -213,20 +274,41 @@ export function createChildFactory(
       ...options.config,
       maxToolCalls: Math.max(0, Math.min(spec.maxToolCalls, options.config.maxToolCalls)),
     };
+    const workText = spec.specialist ? undefined : spec.budgetWorkText;
+    const brake = options.budgetBrake;
     const needsDesktop =
       spec.specialist?.name === 'pc' ||
       spec.specialist?.name === 'tv' ||
       spec.toolset.some((t) => t.name === 'computer' || t.name === 'windows');
+    const sessionId = `subagent-${Date.now()}-${childSeq++}`;
     const agent = await create(config, spec.toolset, gate, 'subagent', {
-      sessionId: `subagent-${Date.now()}-${childSeq++}`,
+      sessionId,
       desktop: needsDesktop,
       iterationBudget: { max: config.maxToolCalls },
+      ...(brake && workText
+        ? {
+            budgetBrake: () => {
+              const decision = brake();
+              return decision ? { ...decision, workText } : null;
+            },
+          }
+        : {}),
     });
     // Sus turnos y permisos son del chat que delegó: /stop en otro chat no los suelta.
     if (spec.owner) agent.busyOwner = spec.owner;
+    const usageSession = spec.owner ?? sessionId;
     return {
       run: async (prompt) => {
-        const r = await agent.run(prompt);
+        let r: AgentRunResult;
+        try {
+          r = await agent.run(prompt);
+        } catch (error) {
+          if (!spec.specialist?.effectful)
+            recordChildUsage(usageSession, config, undefined, spec.signal.aborted);
+          throw error;
+        }
+        if (!spec.specialist?.effectful)
+          recordChildUsage(usageSession, config, r, spec.signal.aborted);
         return {
           text: r.text,
           toolCalls: r.toolCalls,

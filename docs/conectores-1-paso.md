@@ -1,13 +1,27 @@
-# Conectores vivos en 1 paso: Google y Telegram (lista exacta para ti)
+# Conectar una app desde Telegram y el PC
 
-Una sola página para encender lo que ya está en main tras flag. Todo es **0 €**,
-con tus propias cuentas, y ningún secreto va por el chat: los tokens se pegan
-solo en el PC (bóveda) o en el navegador de ese PC (consentimiento Google).
-Detalle completo en [conectores-oauth.md](conectores-oauth.md),
-[conectores-reales.md](conectores-reales.md) y [google.md](google.md). En el
-panel, `/conexiones` ya muestra el diagnóstico en 1 paso (semáforo y único
-paso siguiente por cuenta, sin red ni secretos): úsalo para saber en qué punto
-estás antes y después de esta guía.
+En el chat privado del dueño: **/conexiones → Conectar una app → GitHub,
+Gmail, Calendario, Drive o Telegram (bot)**. Elegir una app no accede a tus
+cuentas. La autorización se completa en el PC. No pegues claves en el chat.
+
+1. Sigue la guía de la app en el PC. Para GitHub, por ejemplo, usa
+   `pa conexiones conectar github dueño/repo` con un token de solo lectura.
+2. Pulsa **Ya lo he hecho** para actualizar las fichas locales. No abre la
+   bóveda, no autoriza nada y no comprueba el acceso en el proveedor.
+3. **Probar lectura** consulta solo la ficha elegida. GitHub pide hasta una
+   PR abierta del primer repositorio; Gmail por IMAP, hasta una cabecera;
+   las API de Google, un contador o el tipo de lista. El bot de Telegram
+   solo se identifica con `getMe`: no comprueba la recepción de mensajes.
+   No se publican correos, títulos ni contenido en el chat. La prueba puede
+   renovar un token de acceso existente, pero no pide permisos nuevos.
+   El botón es de un solo uso y caduca a los dos minutos. Si se actualizan
+   las credenciales, vuelve a abrir la ficha para obtener un botón nuevo.
+4. Si necesitas acceder de nuevo, sigue **Cómo reconectar**. **Desconectar…**
+   pide confirmación para quitar la ficha local. No equivale necesariamente
+   a retirar el permiso en el proveedor.
+
+Para el detalle, consulta [conectores-oauth.md](conectores-oauth.md),
+[conectores-reales.md](conectores-reales.md) y [google.md](google.md).
 
 ## Los dos flags (no son lo mismo)
 
@@ -24,38 +38,40 @@ ninguna cuenta**: cada consentimiento sigue siendo un paso tuyo.
 
 1. En [Google Cloud Console](https://console.cloud.google.com), tu proyecto
    «Asistenta» (créalo si no existe): «APIs y servicios» → «Biblioteca» →
-   habilita **Gmail API**, **Google Calendar API** y **Google Drive API**
-   (y **People API** si quieres contactos).
-2. «Pantalla de consentimiento de OAuth» → **Publicar app** (en producción).
-   Si queda «en prueba», Google corta el permiso cada 7 días.
+   habilita solo las API que vayas a usar: **Gmail API**, **Google Calendar API**
+   o **Google Drive API**.
+2. Configura la pantalla de consentimiento. Para probar con tu cuenta no
+   tienes que publicar la app: añádete como usuario de prueba. En proyectos
+   externos en pruebas, el permiso de estas API
+   [caduca a los siete días](https://developers.google.com/identity/protocols/oauth2#expiration).
 3. «Credenciales» → «ID de cliente de OAuth» tipo **App de escritorio** →
    descarga el JSON. Si ya conectaste Google antes, este cliente ya existe y
    te saltas el paso.
-4. En el PC: `pa google conectar C:\ruta\al\client_secret.json` y acepta en el
-   navegador de ese PC. El cliente queda en la bóveda.
-5. Pon `PA_CONECTORES_OAUTH=1` en el `.env`, reinicia, y consiente **uno a
-   uno** (solo la casilla de ese conector, scope de solo lectura):
+4. Si no está guardado, usa `pa google importar "C:\ruta\al\client_secret.json"`
+   en el PC. Solo guarda el cliente, sin navegador ni permisos.
+5. Pon `PA_CONECTORES_OAUTH=1` en el `.env`, reinicia y elige qué leer.
+   Si quieres varias funciones, nómbralas juntas, por ejemplo
+   `pa conexiones oauth conectar gmail drive`. Para una sola:
    - `pa conexiones oauth conectar gmail` → `gmail.readonly`
    - `pa conexiones oauth conectar calendario` → `calendar.readonly`
    - `pa conexiones oauth conectar drive` → `drive.readonly`
-   Google puede avisar de app no verificada: es tu propio cliente.
-6. Pon también `PA_CONECTORES_REALES=1` y reinicia, para catálogo y búsqueda
-   unificada de metadatos (nunca cuerpos ni contenido de archivos).
-7. Comprueba sin secretos a la vista: `pa conexiones oauth` (estado de cada
-   conector y siguiente paso), `pa google estado` y una lectura de prueba
-   `pa conexiones oauth gmail factura`. Cada consentimiento crea además su
-   ficha vinculada (sin duplicar el token: el permiso vive solo en la bóveda
-   Google), así que `pa conexiones diagnostico` da el semáforo real de las
-   cinco cuentas y la búsqueda unificada lee calendario/Drive por esa ficha.
-   Drive necesita los dos flags a la vez; si falta uno, el diagnóstico dice
-   cuál, sin fingir verde.
 
-Revocar: `pa conexiones desconectar <id>` revoca una ficha y borra su token
-local (los id salen en `pa conexiones`); para el consentimiento Google en sí,
-`pa google desconectar` (o
-[myaccount.google.com/permissions](https://myaccount.google.com/permissions))
-y quitar los flags del `.env`. Apagar el flag corta la lectura al instante
-aunque el permiso siga existiendo en Google.
+   Comprueba que sea tu cliente y tu cuenta. Si ya tenías otro permiso,
+   [indica también las funciones que quieres conservar](google.md#si-ya-tenías-otro-permiso).
+6. Para la prueba de Drive en el panel o la búsqueda unificada de metadatos,
+   añade `PA_CONECTORES_REALES=1` y reinicia. No hace falta para probar Gmail
+   o Calendario desde el panel.
+7. Comprueba el consentimiento guardado con `pa conexiones oauth`. Tanto el
+   diagnóstico como la ficha son locales: para comprobar el acceso actual,
+   pulsa **Probar lectura** en el panel. Gmail OAuth no entra en la búsqueda
+   unificada de cabeceras IMAP. Drive necesita los dos flags.
+
+Revocar: usa **Desconectar…** en la ficha o `pa conexiones desconectar <id>`
+en el PC. Las fichas vinculadas a Google no guardan un token propio. Para
+retirar el permiso compartido de todas las apps de Google, usa
+`pa google desconectar` y revisa los
+[permisos de Google](https://myaccount.google.com/permissions). Si cambias
+los flags en el archivo de configuración, reinicia Asistenta.
 
 ## Telegram — bot principal y bot de mensajería
 
@@ -94,11 +110,13 @@ verificada y cobra por conversación (canal tras `PA_WHATSAPP_CANAL=1`, ver
 
 ## Lista exacta de lo que solo puedes hacer tú
 
-- [ ] Google Cloud: proyecto, habilitar las 3–4 APIs, publicar la pantalla de
-  consentimiento y descargar el JSON de cliente de escritorio (0 €).
-- [ ] En el PC: `pa google conectar <json>` + los tres
-  `pa conexiones oauth conectar …` aceptando solo cada casilla (0 €).
-- [ ] `.env`: `PA_CONECTORES_OAUTH=1` y `PA_CONECTORES_REALES=1` + reinicio.
+- [ ] Google (solo si lo usas): habilita las API elegidas. Si aún no tienes
+  el cliente guardado, descarga el JSON de escritorio e impórtalo en el PC:
+  `pa google importar "C:\ruta\al\client_secret.json"`. Aún no has dado acceso.
+- [ ] Activa `PA_CONECTORES_OAUTH=1` para Google en el panel. Para Drive,
+  añade `PA_CONECTORES_REALES=1`. Reinicia Asistenta si has hecho cambios.
+- [ ] Ejecuta solo el comando de las funciones elegidas en el paso 5,
+  revisa el permiso en el navegador y pulsa **Probar lectura** en la ficha.
 - [ ] Telegram (solo si el bot principal no existe): `/newbot` en BotFather y
   token + tu ID a la bóveda con `pa vault set-stdin` (0 €).
 - [ ] Mensajería metadatos (opcional): segundo `/newbot` dedicado +

@@ -104,7 +104,7 @@ describe('marco de conectores OAuth readonly', () => {
     expect(gmail?.siguientePaso).toContain('solo la casilla de Gmail');
 
     const sinConsentimiento = await estadoConectores({
-      vault: fakeVault({ [GOOGLE_KEYS.clientId]: 'cid' }),
+      vault: fakeVault({ [GOOGLE_KEYS.clientId]: 'cid', [GOOGLE_KEYS.clientSecret]: 'csec' }),
       env,
     });
     expect(sinConsentimiento.find((e) => e.id === 'drive')?.estado).toBe('sin_consentimiento');

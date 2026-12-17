@@ -475,39 +475,49 @@ export async function runOrchestration(
       return outcome !== undefined && outcome.status !== 'done' && !byId.get(dep)?.optional;
     });
 
+  const skip = (
+    task: OrchestratedTask,
+    status: Exclude<TaskOutcomeStatus, 'done' | 'failed'>,
+    error: string,
+  ): void => {
+    record({
+      id: task.id,
+      title: task.title,
+      status,
+      text: '',
+      error,
+      allocatedToolCalls: 0,
+      spentToolCalls: 0,
+      attempts: 0,
+    });
+  };
+
   await new Promise<void>((resolveAll) => {
     const pump = (): void => {
-      // Saltos que no necesitan ejecutor: cancelación y dependencias fallidas.
-      for (const id of [...pending]) {
-        const task = byId.get(id);
-        if (!task || !depsSettled(task)) continue;
-        if (options.signal?.aborted) {
-          record({
-            id,
-            title: task.title,
-            status: 'skipped-aborted',
-            text: '',
-            error: 'Cancelada antes de empezar.',
-            allocatedToolCalls: 0,
-            spentToolCalls: 0,
-            attempts: 0,
-          });
-        } else {
+      // Un salto puede desbloquear OTRO salto anterior en el plan. Propágalos
+      // antes de lanzar hijos: un informe no puede suplir una lectura fallida.
+      // Cada pasada que se repite quita al menos una tarea (máximo 32).
+      let before: number;
+      do {
+        before = pending.size;
+        for (const id of pending) {
+          const task = byId.get(id);
+          if (!task) continue;
+          if (options.signal?.aborted) {
+            skip(task, 'skipped-aborted', 'Cancelada antes de empezar.');
+            continue;
+          }
+          if (!depsSettled(task)) continue;
           const blockedBy = depsBlocked(task);
           if (blockedBy) {
-            record({
-              id,
-              title: task.title,
-              status: 'skipped-dependency',
-              text: '',
-              error: `Depende de «${blockedBy}», que no terminó bien.`,
-              allocatedToolCalls: 0,
-              spentToolCalls: 0,
-              attempts: 0,
-            });
+            skip(task, 'skipped-dependency', `Depende de «${blockedBy}», que no terminó bien.`);
+          } else if (active === 0 && spent === budgetTotal && (task.budgetToolCalls ?? 1) > 0) {
+            // Mientras haya hijos activos, parte de «spent» puede ser una
+            // reserva: espera la liquidación antes de dar el fondo por agotado.
+            skip(task, 'skipped-budget', `Sin presupuesto: quedan 0 de ${budgetTotal} llamadas.`);
           }
         }
-      }
+      } while (pending.size < before);
 
       // Reparto equitativo sin presupuesto propio: lo que queda entre las
       // subtareas sin terminar (esta incluida). Con presupuesto propio manda
@@ -522,24 +532,13 @@ export async function runOrchestration(
         return Math.min(remaining, Math.ceil(remaining / Math.max(1, sinAsignar)));
       };
 
-      for (const id of [...pending]) {
-        if (active >= maxConcurrent) break;
+      for (const id of pending) {
+        if (active >= maxConcurrent || options.signal?.aborted) break;
         const task = byId.get(id);
         if (!task || !depsSettled(task)) continue;
         const allocated = allocate(task, pending.size);
-        if (allocated <= 0 && (task.budgetToolCalls ?? 1) > 0) {
-          record({
-            id,
-            title: task.title,
-            status: 'skipped-budget',
-            text: '',
-            error: `Sin presupuesto: quedan ${budgetTotal - spent} de ${budgetTotal} llamadas.`,
-            allocatedToolCalls: 0,
-            spentToolCalls: 0,
-            attempts: 0,
-          });
-          continue;
-        }
+        // Puede quedar una tarea sin coste, incluso si toda la reserva está ocupada.
+        if (allocated <= 0 && (task.budgetToolCalls ?? 1) > 0) continue;
         pending.delete(id);
         active++;
         const context: Record<string, string> = {};
@@ -606,16 +605,20 @@ export async function runOrchestration(
             spent += charged - attemptAllocated;
             spentTotal += charged;
             attemptSteps.push(...sanitizeSteps(result.steps));
-            const empty = !result.error?.trim() && result.text.trim() === '';
+            // /stop puede llegar entre el final del hijo y la aceptación del
+            // resultado: cuenta el gasto, no el texto, el contrato ni la traza.
+            const aborted = options.signal?.aborted === true;
+            const failure = aborted ? 'Cancelada durante la ejecución.' : result.error?.trim();
+            const empty = !failure && result.text.trim() === '';
             // Contrato: texto que no trae lo pactado no es «hecha», aunque el
             // hijo no reporte error. El veredicto dice qué falta para que el
             // reintento lo corrija en vez de repetir a ciegas.
             const verdict =
-              !result.error?.trim() && !empty && task.contract
+              !failure && !empty && task.contract
                 ? verifyOutputContract(result.text, task.contract)
                 : undefined;
-            const error = result.error?.trim()
-              ? result.error.trim()
+            const error = failure
+              ? failure
               : empty
                 ? 'Terminó sin devolver ninguna respuesta; no se da por hecha.'
                 : verdict && !verdict.ok
@@ -636,7 +639,6 @@ export async function runOrchestration(
               };
               break;
             }
-            const aborted = options.signal?.aborted === true;
             // Incumplir el contrato sí se reintenta: el hijo recibe qué falta
             // y puede corregirlo. (El fallo de contrato que no se reintenta es
             // el de permisos/presupuesto, que marca retryable=false el pool.)

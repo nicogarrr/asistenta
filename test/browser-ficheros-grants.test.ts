@@ -10,6 +10,7 @@ import {
 } from '../src/browser/files.js';
 import {
   DOMAIN_GRANT_TTL_MS,
+  DOMAIN_GRANTS_FILE,
   makeGrant,
   parseGrants,
   pruneGrants,
@@ -32,11 +33,18 @@ afterEach(() => {
 });
 
 describe('grants de dominio con caducidad', () => {
-  it('migra el formato viejo y le pone caducidad', () => {
+  it('no interpreta un sí antiguo sin modalidad como «Siempre»', () => {
     const now = 1_000_000;
-    const grants = parseGrants(['Ejemplo.es', 'www.renfe.com', 'basura', 42], now);
-    expect(grants.map((g) => g.host)).toEqual(['ejemplo.es', 'renfe.com']);
-    expect(grants[0]?.expiresAt).toBe(now + DOMAIN_GRANT_TTL_MS);
+    const row = {
+      host: 'ejemplo.es',
+      origin: 'https://ejemplo.es',
+      grantedAt: now,
+      expiresAt: now + DOMAIN_GRANT_TTL_MS,
+    };
+    expect(
+      parseGrants(['Ejemplo.es', 'www.renfe.com', 42, row, { ...row, scope: 'once' }], now),
+    ).toEqual([]);
+    expect(parseGrants([{ ...row, scope: 'always' }], now)).toEqual([{ ...row, scope: 'always' }]);
   });
 
   it('descarta caducadas y caducidades absurdas', () => {
@@ -44,9 +52,27 @@ describe('grants de dominio con caducidad', () => {
     expect(
       parseGrants(
         [
-          { host: 'viejo.es', grantedAt: 0, expiresAt: DOMAIN_GRANT_TTL_MS },
-          { host: 'eterno.es', grantedAt: now, expiresAt: now + 100 * DOMAIN_GRANT_TTL_MS },
-          { host: 'vivo.es', grantedAt: now, expiresAt: now + DOMAIN_GRANT_TTL_MS },
+          {
+            scope: 'always',
+            origin: 'https://viejo.es',
+            host: 'viejo.es',
+            grantedAt: 0,
+            expiresAt: DOMAIN_GRANT_TTL_MS,
+          },
+          {
+            scope: 'always',
+            host: 'eterno.es',
+            origin: 'https://eterno.es',
+            grantedAt: now,
+            expiresAt: now + 100 * DOMAIN_GRANT_TTL_MS,
+          },
+          {
+            scope: 'always',
+            host: 'vivo.es',
+            origin: 'https://vivo.es',
+            grantedAt: now,
+            expiresAt: now + DOMAIN_GRANT_TTL_MS,
+          },
         ],
         now,
       ).map((g) => g.host),
@@ -75,13 +101,10 @@ describe('grants de dominio con caducidad', () => {
     const profilesDir = tmp();
     const now = Date.now();
     writeFileSync(
-      join(profilesDir, 'grants.json'),
+      join(profilesDir, DOMAIN_GRANTS_FILE),
       JSON.stringify({
-        chat1: [
-          { host: 'ejemplo.es', grantedAt: now, expiresAt: now + DOMAIN_GRANT_TTL_MS },
-          { host: 'cuenta.ejemplo.es', grantedAt: now, expiresAt: now + DOMAIN_GRANT_TTL_MS },
-        ],
-        chat2: ['renfe.com'],
+        chat1: [makeGrant('ejemplo.es', now), makeGrant('cuenta.ejemplo.es', now)],
+        chat2: [makeGrant('renfe.com', now)],
       }),
     );
     const service = new BrowserService({
@@ -94,11 +117,11 @@ describe('grants de dominio con caducidad', () => {
       'ejemplo.es',
     ]);
     expect(service.grantedDomains('chat1')).toEqual([]);
-    // El otro ámbito no se toca y su formato viejo queda migrado al guardar.
-    const saved = JSON.parse(readFileSync(join(profilesDir, 'grants.json'), 'utf8'));
+    // El otro ámbito no se toca, ni se renueva su caducidad.
+    const saved = JSON.parse(readFileSync(join(profilesDir, DOMAIN_GRANTS_FILE), 'utf8'));
     expect(saved.chat1).toEqual([]);
     expect(saved.chat2[0].host).toBe('renfe.com');
-    expect(saved.chat2[0].expiresAt).toBeGreaterThan(now);
+    expect(saved.chat2[0].expiresAt).toBe(now + DOMAIN_GRANT_TTL_MS);
   });
 });
 

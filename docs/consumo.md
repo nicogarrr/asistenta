@@ -13,6 +13,15 @@ marca «superado» con la misma regla que el aviso diario. El coste es una estim
 tabla de precios del catálogo o de `PA_PRICE_*` (que solo valen para `PA_MODEL`; un turno con otro modelo elegido con `/modelo` se cobra con la ficha de ese modelo en el catálogo): 0 € no garantiza que el proveedor sea
 gratis. Un gasto real menor de un céntimo se muestra como «<0,01 €».
 
+Las delegaciones de solo lectura se incluyen tanto en el total como en su propio
+desglose. Se suman los tokens observados por modelo (también los del respaldo), no
+el texto del encargo, de las herramientas ni de la respuesta. Si caduca o se
+cancela un hijo y el proveedor devuelve datos al terminar, se anotan sin enviar su
+resultado. Se señala si los datos son parciales o no llegaron: la parte desconocida
+no se suma como si no hubiera costado nada. El día es el del cierre efectivo, no el
+del lanzamiento. Este registro es posterior a la ejecución, no una reserva de
+presupuesto ni una verificación de cuota del proveedor.
+
 ## Freno de presupuesto diario (`PA_BUDGET_MODO`)
 
 El aviso llega tarde si solo avisa: mientras, el gasto de fondo (bandeja, filtro de
@@ -25,6 +34,12 @@ gastar más:
   `/modelo` manda sobre el freno, y un turno con una aprobación pendiente nunca se degrada.
   Si el modelo barato falla, ese turno se repite una vez con el principal, como en la
   ruta rápida: el freno nunca deja un turno sin respuesta.
+- **Consultas públicas delegadas**: un subagente nuevo aplica el mismo freno si su
+  encargo es una sola consulta explícitamente pública, sin contexto adjunto y con
+  una lista de herramientas expresamente vacía. Las demás conservan su enrutado
+  habitual, igual que si la alternativa es de otro proveedor o carece de precio
+  en el catálogo. No corta tareas iniciadas ni bloquea una consulta si falta
+  un modelo alternativo.
 - **Trabajo de fondo aplazado, no perdido**: el resumen de la noche de la bandeja, el
   filtro de relevancia del ojo (el correo no avanza su cursor: se reintenta luego), la
   consolidación nocturna de la memoria y la batería de evolve se aplazan hasta que el

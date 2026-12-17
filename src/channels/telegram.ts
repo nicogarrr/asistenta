@@ -322,7 +322,12 @@ export class TelegramChannel implements ChannelAdapter {
   /** Approval id -> resolver, so an inline button can answer it. */
   readonly #approvals = new Map<
     string,
-    { resolve: (choice: ApprovalChoice) => void; expires: number; chatId: string }
+    {
+      resolve: (choice: ApprovalChoice) => void;
+      expires: number;
+      chatId: string;
+      askScope: boolean;
+    }
   >();
   /**
    * `chatId:messageId` -> approval id, SOLO de las preguntas que admiten 👍 (thumbOk).
@@ -382,6 +387,11 @@ export class TelegramChannel implements ChannelAdapter {
     };
     this.#bot = new Bot(this.#options.token);
     this.#sentTexts = new SentTexts(300, options.sentTextsFile);
+  }
+
+  /** Nombre devuelto por Telegram tras inicializar el bot; nunca abre otra consulta. */
+  get publicUsername(): string | null {
+    return !this.#stopped && this.#bot.isInited() ? this.#bot.botInfo.username : null;
   }
 
   /** Texto de las respuestas recientes, para citar la que recibe una reacción (en disco). */
@@ -1367,7 +1377,7 @@ export class TelegramChannel implements ChannelAdapter {
 
     const parsed = parseApprovalCallback(data);
     const entry = parsed ? this.#approvals.get(parsed.id) : undefined;
-    if (!parsed || !entry || entry.expires < Date.now()) {
+    if (!parsed || !entry || entry.expires <= Date.now()) {
       await ctx.answerCallbackQuery({ text: NOT_PENDING }).catch(() => {});
       return;
     }
@@ -1390,6 +1400,14 @@ export class TelegramChannel implements ChannelAdapter {
       return;
     }
 
+    // Un botón antiguo o incoherente no puede cambiar la modalidad de la pregunta
+    // ni consumirla antes de que llegue la respuesta ofrecida al dueño.
+    if (!entry.askScope && parsed.scope !== 'once') {
+      await ctx
+        .answerCallbackQuery({ text: 'Solo puedes permitirlo esta vez o denegarlo.' })
+        .catch(() => {});
+      return;
+    }
     this.#approvals.delete(parsed.id);
     // `deny:<id>` carries no scope of its own; parseApprovalCallback reports it as
     // 'once', which is exactly the shape a refusal must have for the gate.
@@ -1586,6 +1604,11 @@ export class TelegramChannel implements ChannelAdapter {
     const chatId = ctx.callbackQuery?.message?.chat?.id;
     const messageId = ctx.callbackQuery?.message?.message_id;
     if (chatId === undefined || !onPress) return;
+    // Un callback de /conexiones puede contener el id de la ficha o el
+    // código de un solo uso. Ni uno ni otro deben aparecer en los logs.
+    const paraRegistro = data.startsWith(CONEXIONES_CALLBACK_PREFIX)
+      ? CONEXIONES_CALLBACK_PREFIX
+      : data.slice(0, 64);
     const view = await onPress
       .call(handlers, {
         channel: 'telegram',
@@ -1595,7 +1618,7 @@ export class TelegramChannel implements ChannelAdapter {
       })
       .catch(() => null);
     if (!view) {
-      handlers.log('warn', 'funciones button failed', { data: data.slice(0, 64) });
+      handlers.log('warn', 'funciones button failed', { data: paraRegistro });
       return;
     }
     const text = clipTelegramText(view.text);
@@ -1622,7 +1645,7 @@ export class TelegramChannel implements ChannelAdapter {
         'sendMessage timed out',
       ),
     ).catch(() => {
-      handlers.log('warn', 'funciones button result not sent', { data: data.slice(0, 64) });
+      handlers.log('warn', 'funciones button result not sent', { data: paraRegistro });
     });
   }
 
@@ -1755,7 +1778,7 @@ export class TelegramChannel implements ChannelAdapter {
     const entry = this.#approvals.get(id);
     // Resuelta, caducada o de otro chat: el índice se limpia al resolver, así que
     // llegar aquí es solo el borde de una carrera; no se aprueba nada.
-    if (!entry || entry.chatId !== chatId || entry.expires < Date.now()) return false;
+    if (!entry || entry.chatId !== chatId || entry.expires <= Date.now()) return false;
     const choice: ApprovalChoice = { approved: true, scope: 'once' };
     // Solo identificadores: la pregunta puede citar un secreto (ver offerApproval).
     this.#handlers?.log('info', 'approval decided', {
@@ -1822,10 +1845,12 @@ export class TelegramChannel implements ChannelAdapter {
         resolve(choice);
       };
       signal?.addEventListener('abort', onAbort, { once: true });
+      const askScope = opts?.askScope === true;
       this.#approvals.set(id, {
         resolve: settle,
         expires: Date.now() + this.#options.approvalTtlMs,
         chatId,
+        askScope,
       });
       setTimeout(() => {
         if (settled) return;
@@ -1875,7 +1900,7 @@ export class TelegramChannel implements ChannelAdapter {
         chatId,
         threadId: opts?.threadId,
         text: question,
-        buttons: opts?.askScope
+        buttons: askScope
           ? [
               { label: '✅ Una vez', action: `approve:once:${id}` },
               { label: '🕒 Por ahora', action: `approve:session:${id}` },

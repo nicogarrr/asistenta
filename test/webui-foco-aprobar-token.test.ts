@@ -146,16 +146,27 @@ describe('panel: foco tras guardar el token', () => {
     const formulario = el('form');
     const contenido = el('main');
     contenido.setAttribute('tabindex', '-1');
-    const fuente = `var token = ''; var CLAVE_TOKEN = 'k';\nreturn ${trozo("function (evento) {\n        evento.preventDefault();\n        var campo = document.getElementById('campo-token')", '\n      });')}};`;
-    const enviarToken = new Function('document', 'window', 'mostrarAviso', 'refrescarTodo', fuente)(
-      fakeDocument({ 'campo-token': campo, contenido }),
+    const fuente = `var vistaEncargo = ''; var nuevaVista = function () { return 'nueva'; }; var token = ''; var CLAVE_TOKEN = 'k';\nreturn ${trozo("function (evento) {\n        evento.preventDefault();\n        var campo = document.getElementById('campo-token')", '\n      });')}};`;
+    const seguimiento = el('div');
+    seguimiento.appendChild(el('p', '', 'Datos de la sesión anterior'));
+    const enviarToken = new Function(
+      'document',
+      'window',
+      'mostrarAviso',
+      'refrescarTodo',
+      'finCarga',
+      fuente,
+    )(
+      fakeDocument({ 'campo-token': campo, contenido, 'panel-seguimiento': seguimiento }),
       { localStorage: { setItem() {} } },
+      () => {},
       () => {},
       () => {},
     ) as (e: unknown) => void;
     campo.focus();
     enviarToken({ preventDefault() {}, currentTarget: formulario });
     expect(formulario.hidden).toBe(true);
+    expect(seguimiento.children).toEqual([]);
     expect(doc.activeElement).toBe(contenido);
   });
 });

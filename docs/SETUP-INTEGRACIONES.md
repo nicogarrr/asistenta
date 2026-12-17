@@ -55,23 +55,21 @@ Con esto le dices «apunta dentista el jueves a las 10» (sale en el calendario 
 
 **A. En Google Cloud (5 min, en el PC):**
 1. Entra en https://console.cloud.google.com con tu cuenta y elige tu proyecto «Asistenta» (si no tienes, créalo y sigue también el paso B).
-2. «APIs y servicios» → «Biblioteca». Busca y pulsa «Habilitar» en las tres: **Google Calendar API**, **People API** y **Google Drive API**.
+2. «APIs y servicios» → «Biblioteca». Habilita solo lo que necesites: **Google Calendar API** (agenda), **People API** (contactos) o **Google Drive API** (archivos).
 3. «APIs y servicios» → «Pantalla de consentimiento de OAuth»: comprueba que está «En producción» (botón «Publicar app»). Si está «En prueba», Google corta el permiso cada 7 días.
 
 **B. Solo si nunca conectaste Google (si ya lo hiciste, salta a C):**
 1. «APIs y servicios» → «Credenciales» → «Crear credenciales» → «ID de cliente de OAuth» → tipo «App de escritorio» → «Crear» → «Descargar JSON».
-2. En el PC, en una terminal: `pa google conectar C:\Users\<tú>\Downloads\client_secret_….json` (acepta el permiso que se abre; con eso ya queda guardado el cliente).
+2. En el PC, en una terminal: `pa google importar "C:\Users\<tú>\Downloads\client_secret_….json"`. Solo guarda el cliente, sin solicitar permisos.
 
-**C. Dar el permiso nuevo (un clic, en el PC):**
-1. Escribe `/google conectar` en Telegram **estando delante del PC**: se abre el navegador del PC con Google.
-2. Elige tu cuenta. Si sale «Google no ha verificado esta aplicación»: «Configuración avanzada» → «Ir a Asistenta (no seguro)» (es tu propia app).
-3. **Marca todas las casillas** (calendario, contactos, Drive) y pulsa «Continuar». Te llegará «✅ Google conectado».
-4. Escribe `/google`: todo debe salir con ✅.
+**C. Dar permiso solo para lo que necesitas:**
+1. En la terminal elige `pa google conectar calendario` (consulta), `pa google conectar editar-calendario` (cambios con confirmación), `pa google conectar contactos` o `pa google conectar drive`.
+2. Abre el enlace en ese mismo PC, comprueba la cuenta y revisa los permisos antes de aceptar. Si necesitas varios a la vez, [nómbralos juntos](google.md#si-ya-tenías-otro-permiso).
+3. Revisa `pa google estado` y prueba la función en tu chat privado.
 
 Si algo falla:
 - «Falta activar la People API» (o Drive/Calendar): repite el paso A.2.
-- «necesito que vuelvas a darle permiso»: repite C y marca todas las casillas.
-- `pa google desconectar` (en el PC) retira el permiso.
+- Para cambiar los permisos, vuelve a C. `pa google desconectar` afecta a toda la conexión de Google.
 
 ## 4. GerarAI en el resumen de la mañana (conector opcional)
 

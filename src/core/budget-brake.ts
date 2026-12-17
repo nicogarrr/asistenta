@@ -210,6 +210,8 @@ export function budgetStatusLine(input: BudgetBrakeInput & { cheapModel?: string
 export interface BudgetBrakeRun {
   model: string;
   reason: string;
+  /** Trabajo explícito del delegado, sin la cabecera generada de su rol. Solo para el freno. */
+  workText?: string;
 }
 
 interface StoredBrakeState {

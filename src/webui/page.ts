@@ -633,6 +633,16 @@ export function renderPage(cfg: AvatarConfig = avatarConfig()): string {
         </div>
       </article>
 
+      <article id="tarjeta-seguimiento" class="tarjeta" aria-labelledby="titulo-seguimiento">
+        <header class="tarjeta-cabecera">
+          <h2 id="titulo-seguimiento">Seguimiento</h2>
+          <button class="mini" type="button" data-refrescar="seguimiento" aria-label="Refrescar Seguimiento">Refrescar</button>
+        </header>
+        <div id="panel-seguimiento" class="tarjeta-cuerpo">
+          <p class="muted">Cargando…</p>
+        </div>
+      </article>
+
       <article id="tarjeta-objetivos" class="tarjeta" aria-labelledby="titulo-objetivos">
         <header class="tarjeta-cabecera">
           <h2 id="titulo-objetivos">Objetivos</h2>
@@ -859,6 +869,15 @@ ${renderMiniAppScript()}
 
       // El de la URL vale ya en esta visita aunque el navegador no deje guardarlo
       // (modo privado estricto, almacenamiento bloqueado).
+      // Solo memoria de esta pestaña. Tras reiniciar el daemon sigue abierta;
+      // tras recargar o cambiar de clave no recupera capacidades antiguas.
+      function nuevaVista() {
+        try {
+          var bytes = window.crypto.getRandomValues(new Uint8Array(16));
+          return Array.from(bytes, function (n) { return n.toString(16).padStart(2, '0'); }).join('');
+        } catch (e) { return ''; }
+      }
+      var vistaEncargo = nuevaVista();
       var token = tokenDeUrl;
       if (!token) {
         try {
@@ -1009,6 +1028,8 @@ ${renderMiniAppScript()}
           return sinRed;
         }
         var cabeceras = { Authorization: 'Bearer ' + token };
+        if (typeof vistaEncargo === 'string' && vistaEncargo && (ruta === '/api/chat' || ruta === '/api/tareas' || ruta === '/api/encargos/recibo'))
+          cabeceras['X-Asistenta-Vista'] = vistaEncargo;
         if (opciones.cuerpo !== undefined) cabeceras['Content-Type'] = 'application/json';
         // Las lecturas tienen tope de 30 s; una orden (POST) solo si trae el suyo (el chat,
         // 90 s): «hola» se quedó 2 min en «Pensando…» en el iPhone (6 nov).
@@ -1033,6 +1054,7 @@ ${renderMiniAppScript()}
         try {
           respuesta = await fetch(ruta, {
             method: opciones.metodo,
+            redirect: cabeceras['X-Asistenta-Vista'] ? 'error' : 'follow',
             headers: cabeceras,
             body: opciones.cuerpo === undefined ? undefined : JSON.stringify(opciones.cuerpo),
             cache: 'no-store',
@@ -1923,6 +1945,10 @@ ${renderMiniAppScript()}
           var estados = { proposed: 'Propuesto', active: 'Activo', paused: 'Pausado', blocked: 'Bloqueado', done: 'Terminado', cancelled: 'Cancelado' };
           objetivos.forEach(function (objetivo) {
             var tarjeta = nodo('section', 'sesion');
+            if (typeof objetivo.id === 'string' && /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(objetivo.id)) {
+              tarjeta.id = 'seguimiento-objetivo-' + objetivo.id;
+              tarjeta.tabIndex = -1;
+            }
             // Un objetivo sin título o sin estado no debe dejar un encabezado vacío ni «undefined».
             var titulo = typeof objetivo.title === 'string' && objetivo.title.trim() ? objetivo.title : '(sin título)';
             tarjeta.appendChild(nodo('h3', null, titulo));
@@ -1931,8 +1957,12 @@ ${renderMiniAppScript()}
             var progreso = formato.progresoPlan(objetivo.plan);
             linea.appendChild(nodo('span', 'muted', (progreso ? ' ' + progreso + ' · ' : ' ') + 'Hilo: ' + (objetivo.thread || '—')));
             tarjeta.appendChild(linea);
-            if (objetivo.status === 'blocked' && objetivo.blockedReason) tarjeta.appendChild(nodo('p', 'error', 'Bloqueado: ' + objetivo.blockedReason));
-                        var detalles = document.createElement('details');
+            var bloqueada = objetivo.status === 'blocked';
+            if (bloqueada) {
+              var pregunta = typeof objetivo.blockedReason === 'string' ? objetivo.blockedReason.trim() : '';
+              tarjeta.appendChild(nodo('p', 'error', 'Necesito tu respuesta' + (pregunta ? ': ' + pregunta : '.')));
+            }
+            var detalles = document.createElement('details');
             detalles.appendChild(nodo('summary', null, 'Plan y contexto'));
             detalles.appendChild(nodo('p', 'muted', 'ID: ' + (objetivo.id || '—') + ' · Ámbito: ' + (objetivo.scope || '—')));
             var lista = document.createElement('ul');
@@ -1961,7 +1991,7 @@ ${renderMiniAppScript()}
             });
             if (lista.children.length) detalles.appendChild(lista);
             else detalles.appendChild(nodo('p', 'muted', 'Sin plan todavía.'));
-            if (objetivo.blockedReason) detalles.appendChild(nodo('p', 'texto', 'Bloqueo: ' + objetivo.blockedReason));
+            if (!bloqueada && objetivo.blockedReason) detalles.appendChild(nodo('p', 'texto', 'Bloqueo: ' + objetivo.blockedReason));
             if (objetivo.lastOutcome) detalles.appendChild(nodo('p', 'texto', 'Último resultado: ' + objetivo.lastOutcome));
             detalles.appendChild(nodo('p', 'muted', 'Actualizado: ' + (formato.formatearCampo('updatedAt', objetivo.updatedAt) || objetivo.updatedAt)));
             tarjeta.appendChild(detalles);
@@ -1979,9 +2009,6 @@ ${renderMiniAppScript()}
             if (objetivo.status === 'paused') {
               acciones.appendChild(botonPanel('▶️ Reanudar', rutaMeta + '/reanudar', {}, cargarObjetivos));
               acciones.appendChild(document.createTextNode(' '));
-            }
-            if (objetivo.status === 'blocked') {
-              acciones.appendChild(nodo('span', 'muted', 'Bloqueada: respóndeme en el chat para reanudarla. '));
             }
             if (objetivo.status === 'proposed') {
               acciones.appendChild(nodo('span', 'muted', 'Actívala en Telegram (/metas). '));
@@ -2016,7 +2043,8 @@ ${renderMiniAppScript()}
             }
             if (acciones.children.length) tarjeta.appendChild(acciones);
             if (objetivo.panelChatAvailable) {
-              var enlace = nodo('a', null, 'Ir al chat principal del panel');
+              var enlace = nodo('a', null, bloqueada ? 'Responder en el chat del panel' : 'Ir al chat principal del panel');
+              if (bloqueada) enlace.setAttribute('aria-label', 'Responder en el chat del panel a «' + titulo + '»');
               enlace.href = '#titulo-chat';
               // Lleva el foco al cuadro del chat, no solo la vista: así se escribe sin buscarlo.
               enlace.addEventListener('click', function (evento) {
@@ -2027,7 +2055,26 @@ ${renderMiniAppScript()}
                 campoChat.focus();
               });
               tarjeta.appendChild(enlace);
-              tarjeta.appendChild(nodo('p', 'muted', 'El chat no modifica este objetivo automáticamente.'));
+              tarjeta.appendChild(nodo('p', 'muted', bloqueada
+                ? 'Escribe tu decisión e indica el nombre de la meta. Abrir el chat no la reanuda.'
+                : 'El chat no modifica este objetivo automáticamente.'));
+            } else if (bloqueada) {
+              if (objetivo.telegramAnswer) {
+                var bot = objetivo.telegramAnswer.bot;
+                if (typeof bot === 'string' && /^[A-Za-z][A-Za-z0-9_]{4,31}$/.test(bot)) {
+                  var abrirTelegram = nodo('a', null, 'Abrir Telegram');
+                  abrirTelegram.href = 'https://t.me/' + bot;
+                  abrirTelegram.setAttribute('target', '_blank');
+                  abrirTelegram.setAttribute('rel', 'noopener noreferrer');
+                  abrirTelegram.setAttribute('aria-label', 'Abrir Telegram para responder a «' + titulo + '»');
+                  tarjeta.appendChild(abrirTelegram);
+                }
+                tarjeta.appendChild(nodo('p', 'muted',
+                  'En el chat privado de Asistenta en Telegram, usa «Responder» sobre el aviso de esta meta en su hilo original. Si has seleccionado otro tema con /topic, vuelve a ese hilo antes de responder.'));
+              } else {
+                tarjeta.appendChild(nodo('p', 'muted',
+                  'Este hilo no se puede abrir desde el panel. Busca el aviso en la conversación original; el chat principal del panel no sirve para responder a esta meta.'));
+              }
             } else tarjeta.appendChild(nodo('p', 'muted', 'Continúa en el hilo original de Telegram: ' + objetivo.thread + '. El chat del panel solo abre el principal.'));
             contenedor.appendChild(tarjeta);
           });
@@ -2779,10 +2826,97 @@ ${renderMiniAppScript()}
         return true;
       }
 
+      var consultaSeguimiento = 0;
+      function pintarSeguimiento(contenedor, datos) {
+        if (!datos || !datos.grupos || !Array.isArray(datos.incompletas))
+          throw new Error('Respuesta de Seguimiento inválida');
+        var secciones = [
+          ['decision', 'Necesita tu decisión'],
+          ['espera', 'Esperando'],
+          ['comprobado', 'Hecho con evidencia']
+        ];
+        var fuentes = { tareas: 'Tareas', objetivos: 'Objetivos', encargos: 'Entre dispositivos' };
+        var avisoRegistro = nodo('p', 'muted', '');
+        avisoRegistro.setAttribute('role', 'status');
+        var contenido = [];
+        var pendientes = datos.incompletas.filter(function (f) { return Object.hasOwn(fuentes, f); });
+        if (pendientes.length)
+          contenido.push(nodo('p', 'aviso', 'Vista incompleta. Sin acceso a: ' + pendientes.map(function (f) { return fuentes[f]; }).join(', ') + '.'));
+        var n = 0;
+        secciones.forEach(function (seccion) {
+          var bloque = datos.grupos[seccion[0]];
+          if (!bloque || !Array.isArray(bloque.filas) || !Number.isSafeInteger(bloque.total) || bloque.total < bloque.filas.length)
+            throw new Error('Respuesta de Seguimiento inválida');
+          n += bloque.total;
+          if (!bloque.filas.length) return;
+          contenido.push(nodo('h3', null, seccion[1]));
+          var lista = nodo('ul', 'tareas');
+          bloque.filas.forEach(function (fila) {
+            if (!fila || typeof fila.titulo !== 'string' || typeof fila.detalle !== 'string' || typeof fila.ancla !== 'string' ||
+                !/^seguimiento-(?:tarea-[1-9][0-9]{0,15}|objetivo-[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}|encargo-[a-f0-9]{24})$/.test(fila.ancla))
+              return;
+            var elemento = nodo('li', 'texto');
+            var enlace = nodo('a', null, fila.titulo);
+            enlace.setAttribute('href', '#' + fila.ancla);
+            enlace.addEventListener('click', function (evento) {
+              var registro = document.getElementById(fila.ancla);
+              if (!registro) {
+                evento.preventDefault();
+                avisoRegistro.textContent = 'El registro ya no está a la vista. Refresca su tarjeta y Seguimiento.';
+                return;
+              }
+              if (registro.tagName === 'DETAILS') registro.open = true;
+              avisoRegistro.textContent = '';
+              registro.focus();
+            });
+            elemento.appendChild(enlace);
+            elemento.appendChild(nodo('p', 'muted', fila.detalle));
+            if (typeof fila.fecha === 'number' && fila.fecha > 0) {
+              var cuando = new Date(fila.fecha);
+              if (Number.isFinite(cuando.getTime())) {
+                var hora = nodo('time', 'muted', cuando.toLocaleString('es-ES', { dateStyle: 'short', timeStyle: 'short' }));
+                hora.dateTime = cuando.toISOString();
+                elemento.appendChild(hora);
+              }
+            }
+            lista.appendChild(elemento);
+          });
+          contenido.push(lista);
+          if (bloque.total > lista.children.length)
+            contenido.push(nodo('p', 'muted', 'Mostrando ' + lista.children.length + ' de ' + bloque.total + '.'));
+        });
+        if (!n && !pendientes.length)
+          contenido.push(nodo('p', 'muted', 'No hay elementos en Seguimiento.'));
+        contenido.push(avisoRegistro);
+        contenedor.replaceChildren.apply(contenedor, contenido);
+      }
+
+      async function cargarSeguimiento() {
+        var contenedor = document.getElementById('panel-seguimiento');
+        var consulta = ++consultaSeguimiento;
+        var clave = token;
+        pintarCarga(contenedor);
+        try {
+          var datos = await pedir('/api/seguimiento');
+          if (consulta !== consultaSeguimiento || clave !== token) return true;
+          pintarSeguimiento(contenedor, datos);
+          finCarga(contenedor, true);
+          return datos.incompletas.length === 0;
+        } catch (error) {
+          if (consulta !== consultaSeguimiento || clave !== token) return true;
+          pintarError(contenedor, error, cargarSeguimiento);
+          return false;
+        }
+      }
+
       // silencio = true: recarga al volver a la pestaña, sin «Cargando…» y sin tapar lo que ya se ve si falla.
       function filaTarea(t) {
         var texto = t.dia + (t.hora ? ' ' + t.hora : '') + ' · ' + t.titulo + (t.repite ? ' (' + t.repite + ')' : '');
         var fila = nodo('li', 'texto', texto + ' ');
+        if (Number.isSafeInteger(t.id) && t.id > 0) {
+          fila.id = 'seguimiento-tarea-' + t.id;
+          fila.tabIndex = -1;
+        }
         fila.appendChild(insignia('', t.estado));
         if (t.agente) fila.appendChild(nodo('span', 'muted', ' · ' + t.agente));
         if (typeof t.id === 'number' && t.estado !== 'hecho') {
@@ -2804,8 +2938,55 @@ ${renderMiniAppScript()}
         try {
           var datos = await pedir('/api/tareas');
           if (!datos || !Array.isArray(datos.tareas) || !Array.isArray(datos.atrasadas)) throw new Error('Respuesta de tareas inválida');
-          contenedor.replaceChildren(nodo('p', 'muted', 'Hecho y Posponer se hacen aquí; para apuntar una tarea nueva o cambiar el día y la hora, pídelo en el chat.'));
-          if (!datos.tareas.length && !datos.atrasadas.length) contenedor.appendChild(nodo('p', 'muted', 'No tienes tareas esta semana.'));
+          contenedor.replaceChildren();
+          if (Array.isArray(datos.encargos) && datos.encargos.length) {
+            contenedor.appendChild(nodo('h3', null, 'Entre dispositivos'));
+            datos.encargos.forEach(function (orden, i) {
+              var detalle = nodo('details', 'sesion');
+              if (typeof orden.referencia === 'string' && /^[a-f0-9]{24}$/.test(orden.referencia)) {
+                detalle.id = 'seguimiento-encargo-' + orden.referencia;
+                detalle.tabIndex = -1;
+              }
+              detalle.open = i === 0;
+              var hora = new Date(orden.inicio).toLocaleString('es-ES', { dateStyle: 'short', timeStyle: 'short' });
+              detalle.appendChild(nodo('summary', 'texto', 'Encargo del ' + hora));
+              var historial = nodo('ol', 'tareas');
+              orden.pasos.forEach(function (paso, j) {
+                var fila = nodo('li', 'texto', paso);
+                historial.appendChild(fila);
+                var local = orden.local;
+                if (!local || local.paso !== j + 1 || typeof local.ref !== 'string' || !/^[a-f0-9]{32}$/.test(local.ref)) return;
+                var nota = nodo('p', 'muted', 'Solo consulta el registro de este PC. No verifica la entrega en Mensajes o WhatsApp ni vuelve a tocar el iPhone.');
+                nota.id = 'alcance-recibo-' + i;
+                fila.appendChild(nota);
+                var boton = nodo('button', 'mini', 'Comprobar el recibo local');
+                boton.type = 'button';
+                boton.setAttribute('aria-describedby', nota.id);
+                fila.appendChild(boton);
+                var estado = nodo('p', 'muted', '');
+                estado.setAttribute('role', 'status');
+                fila.appendChild(estado);
+                boton.addEventListener('click', async function () {
+                  if (boton.disabled) return;
+                  boton.disabled = true;
+                  estado.textContent = 'Consultando el registro local…';
+                  try {
+                    var r = await enviar('/api/encargos/recibo', { tipo: 'recibo-iphone-local', ref: local.ref, confirmado: true }, 10000);
+                    if (!r || (r.estado !== 'verificado' && r.estado !== 'pendiente')) throw new Error();
+                    estado.textContent = r.estado === 'verificado' ? 'El recibo figura como verificado en el registro local.' : 'El recibo sigue pendiente en el registro local.';
+                  } catch (e) {
+                    estado.textContent = 'No se ha podido comprobar el recibo. No se ha repetido la acción.';
+                  }
+                });
+              });
+              detalle.appendChild(historial);
+              if (orden.parcial) detalle.appendChild(nodo('p', 'muted', 'Historial parcial: se muestran los primeros pasos.'));
+              contenedor.appendChild(detalle);
+            });
+            contenedor.appendChild(nodo('p', 'muted', 'Si falta confirmación o registro, compruébalo antes de repetir. Por voz, di «Estado del último encargo».'));
+          }
+          if (datos.tareas.length || datos.atrasadas.length) contenedor.appendChild(nodo('p', 'muted', 'Para añadir una tarea o cambiarle la fecha, pídelo en el chat.'));
+          else contenedor.appendChild(nodo('p', 'muted', 'No tienes tareas esta semana.'));
           if (datos.atrasadas.length) {
             contenedor.appendChild(nodo('h3', null, 'Atrasadas'));
             var lista1 = nodo('ul', 'tareas');
@@ -3237,6 +3418,7 @@ ${renderMiniAppScript()}
       }
 
       var refrescos = {
+        seguimiento: cargarSeguimiento,
         objetivos: cargarObjetivos,
         rutinas: cargarRutinas,
         programado: cargarProgramado,
@@ -3262,6 +3444,7 @@ ${renderMiniAppScript()}
         marca.textContent = 'Actualizando…';
         document.body.setAttribute('aria-busy', 'true');
         Promise.all([
+          cargarSeguimiento(),
           cargarObjetivos(),
           cargarRutinas(),
           cargarFunciones(),
@@ -3301,7 +3484,11 @@ ${renderMiniAppScript()}
         var campo = document.getElementById('campo-token');
         var valor = campo.value.trim();
         if (!valor) return;
+        vistaEncargo = nuevaVista();
         token = valor;
+        var seguimiento = document.getElementById('panel-seguimiento');
+        seguimiento.replaceChildren();
+        finCarga(seguimiento, false);
         try {
           window.localStorage.setItem(CLAVE_TOKEN, valor);
         } catch (error) {}

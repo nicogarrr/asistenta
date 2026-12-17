@@ -23,6 +23,7 @@
  */
 import type { AgentTool } from '@earendil-works/pi-agent-core';
 import type { RunStep } from '../skills/lessons.js';
+import { foldAccents } from '../text.js';
 import {
   buildSpecialistPrompt,
   resolveSpecialist,
@@ -184,6 +185,8 @@ export interface ChildSpec {
    * /stop en otro chat no las libera.
    */
   owner?: string;
+  /** Si se identificó una lectura simple: contenido para las guardas del freno, no instrucciones. */
+  budgetWorkText?: string;
 }
 
 export interface ChildHandle {
@@ -264,6 +267,43 @@ export function buildChildPrompt(role: SubagentRole, task: string, contexto?: st
   ].join('\n');
 }
 
+// Solo un encargo explícito de lectura. Ante un encadenamiento, negación,
+// otro rol o una orden ambigua, conserva el enrutado que ya tenía el hijo.
+const READ_INTENT = /^(?:resume|resumir|enumera(?:r)?|describe|describir|explica(?:r)?)\s+\S/u;
+const MIXED_INTENT = /\b(?:y|e|o|ni|sin|no|nunca|jamas|pero|luego|despues|ademas)\b/u;
+const PUBLIC_SCOPE =
+  /\b(?:fuentes? publicas?|informacion publica|datos publicos|documentacion publica)\b/u;
+const PRIVATE_READING =
+  /\b(?:dni|nie|historial medico|informes? medicos?|historia clinica|extractos? (?:del banco|bancarios?)|nominas?|mis (?:correos?|chats?|mensajes?))\b/u;
+
+function budgetReadText(
+  role: SubagentRole,
+  task: string,
+  contexto?: string,
+  tools?: readonly string[],
+): string | undefined {
+  // El contexto delegado no acredita procedencia pública; la lista por defecto
+  // incluye leer ficheros locales. Solo el encargo sin herramientas ni contexto
+  // pasa a la comprobación conservadora de lectura pública.
+  if (role !== 'explorer' || contexto?.trim() || tools?.length !== 0) return undefined;
+  // El orquestador añade esta línea de control: el modelo la sigue recibiendo.
+  const trabajo = task
+    .trim()
+    .replace(/\nPresupuesto: máximo \d+ llamadas a herramientas\.$/u, '')
+    .trim();
+  const normalized = foldAccents(trabajo).toLowerCase();
+  if (
+    !READ_INTENT.test(normalized) ||
+    !PUBLIC_SCOPE.test(normalized) ||
+    MIXED_INTENT.test(normalized) ||
+    PRIVATE_READING.test(normalized) ||
+    normalized.split(/[.!?;:\n]+/).filter((part) => part.trim()).length !== 1
+  ) {
+    return undefined;
+  }
+  return trabajo;
+}
+
 /** `SubagentDeps` real: valida rol y herramientas, crea hijo nuevo y propaga el aborto. */
 export function createSubagentDeps(options: SubagentRunnerOptions): SubagentDeps {
   return {
@@ -324,6 +364,12 @@ export function createSubagentDeps(options: SubagentRunnerOptions): SubagentDeps
         const { allowed } = resolveChildToolNames(genericRole, request.tools);
         prompt = buildChildPrompt(genericRole, request.task, request.contexto);
         const toolset = isolateTools(parentTools(), allowed, budget.signal, budget.maxToolCalls);
+        const budgetWorkText = budgetReadText(
+          genericRole,
+          request.task,
+          request.contexto,
+          request.tools,
+        );
         child = await options.makeChild({
           prompt,
           role: genericRole,
@@ -332,6 +378,7 @@ export function createSubagentDeps(options: SubagentRunnerOptions): SubagentDeps
           maxToolCalls: budget.maxToolCalls,
           signal: budget.signal,
           ...(owner ? { owner } : {}),
+          ...(budgetWorkText ? { budgetWorkText } : {}),
         });
       }
       // La fabrica pudo tardar mas que el timeout: si ya se aborto, no se ejecuta.

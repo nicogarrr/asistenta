@@ -19,6 +19,7 @@ import type { SubagentInfo, SubagentPool } from '../core/subagent.js';
 import type { RunStep } from '../skills/lessons.js';
 
 export const DELEGATE_TOOL_NAME = 'delegate';
+const PLAN_MAX_CONCURRENT = 2;
 
 const DelegateParams = lazySchema(() =>
   Type.Object({
@@ -277,7 +278,8 @@ export function subagentListText(pool: SubagentPool, owner?: string): string {
     const cost = e.toolCalls !== undefined ? ` · ${e.toolCalls}/${e.maxToolCalls} llamadas` : '';
     const dur = e.durationMs !== undefined ? ` · ${fmtDur(e.durationMs)}` : '';
     const err = e.error ? ` · ${e.error}` : '';
-    return `- ${e.id} [${e.status}] ${e.label} (${who})${cost}${dur}${err}`;
+    const status = e.draining ? 'en cancelación; plaza ocupada' : e.status;
+    return `- ${e.id} [${status}] ${e.label} (${who})${cost}${dur}${err}`;
   });
   return [
     'Subagentes de esta conversación (en marcha y recientes):',
@@ -291,6 +293,7 @@ export interface ParteSubagente {
   id: string;
   etiqueta: string;
   estado: SubagentInfo['status'];
+  enCancelacion?: true;
   quien: string;
   /** Segundos desde que arrancó (o desde que entró en cola si aún no arrancó). */
   antiguedadSegundos: number;
@@ -305,8 +308,9 @@ export interface ParteSubagente {
 
 export function parteSubagente(info: SubagentInfo, ahoraMs: number = Date.now()): ParteSubagente {
   const desde = info.startedAt ?? info.queuedAt;
-  const siguiente =
-    info.status === 'en-cola'
+  const siguiente = info.draining
+    ? 'cierre solicitado, pero sigue ocupando plaza; no repitas la tarea'
+    : info.status === 'en-cola'
       ? 'esperando hueco en el pool; no hay que hacer nada'
       : info.status === 'en-marcha'
         ? 'en marcha; con enviar puedes instruirlo y con cerrar cortarlo, sin sondear'
@@ -319,6 +323,7 @@ export function parteSubagente(info: SubagentInfo, ahoraMs: number = Date.now())
     id: info.id,
     etiqueta: info.label,
     estado: info.status,
+    ...(info.draining ? { enCancelacion: true } : {}),
     quien: info.specialist ? `especialista ${info.specialist}` : (info.role ?? 'explorer'),
     antiguedadSegundos: Math.max(0, Math.round((ahoraMs - desde) / 1000)),
     presupuesto: {
@@ -368,7 +373,8 @@ export function parteText(
       : x.resultado
         ? ` · resultado: ${x.resultado}`
         : '';
-    return `- ${x.id} [${x.estado}] ${x.etiqueta} (${x.quien})${gasto}${dur}${extra}\n  Siguiente: ${x.siguiente}.`;
+    const status = x.enCancelacion ? 'en cancelación' : x.estado;
+    return `- ${x.id} [${status}] ${x.etiqueta} (${x.quien})${gasto}${dur}${extra}\n  Siguiente: ${x.siguiente}.`;
   });
   return {
     texto: [
@@ -409,7 +415,7 @@ export function createDelegateTool(
       'Usalo para trabajo paralelizable o de lectura larga (buscar, resumir, comparar fuentes) que ensuciaria este hilo.',
       'No lo uses para pagos, compras, mensajes a terceros, borrados, escrituras ni decisiones irreversibles: el hijo no hereda aprobaciones previas y esas acciones seguirian necesitando permiso.',
       'Pasa en tools solo herramientas sin efectos secundarios; el hijo no recibe el transcript del padre ni sus permisos, y devuelve un resumen en texto.',
-      'Con plan (2-8 subtareas con dependsOn y budgetToolCalls total) orquestas varios subagentes en paralelo con presupuesto y síntesis única, en vez de delegar de uno en uno. Declara contrato por subtarea (secciones, menciones, tamaño, exigeFuentes) cuando el resultado deba traer algo concreto: se verifica antes de darla por hecha y lo que falte se le dice al hijo al reintentar.',
+      `Con plan (2-8 subtareas, hasta ${Math.min(PLAN_MAX_CONCURRENT, pool.limits.maxConcurrent)} simultáneas) repartes el trabajo («swarm» o «enjambre»). El resto espera. Si te piden seis agentes, plantea hasta seis subtareas si hay seis útiles; no inventes pasos de relleno ni prometas simultaneidad. Declara dependencias, presupuesto total y un contrato por subtarea cuando necesites secciones, menciones, tamaño o fuentes concretas.`,
       specialistLine(),
     ].join(' '),
     parameters: DelegateParams(),
@@ -447,7 +453,7 @@ export function createDelegateTool(
                 content: [
                   {
                     type: 'text' as const,
-                    text: `Subagente ${args.id} cerrado; su resultado se descarta y los demás siguen.`,
+                    text: `Cierre solicitado para ${args.id}; su resultado se descarta y los demás siguen.`,
                   },
                 ],
                 details: { depth: depthOf(), id: args.id } as DelegateDetails,
@@ -534,7 +540,7 @@ export function createDelegateTool(
               ...(thread ? { parentTools: thread.parentTools } : {}),
             }),
             {
-              budget: { maxToolCalls: budgetToolCalls, maxConcurrent: 2 },
+              budget: { maxToolCalls: budgetToolCalls, maxConcurrent: PLAN_MAX_CONCURRENT },
               ...(signal ? { signal } : {}),
             },
           );

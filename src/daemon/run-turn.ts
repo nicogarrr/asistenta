@@ -96,11 +96,12 @@ import {
 } from '../personal/contexto.js';
 import type { ProactividadRunner } from '../proactividad.js';
 import type { ProjectContextStore } from '../project-context.js';
+import type { Encargos } from '../recuperacion/encargos.js';
 import type { LastTurns } from '../retry-turn.js';
 import { ocrAvailable, ocrImage } from '../screen/ocr.js';
 import type { RepeatTracker } from '../skills/repeats.js';
 import type { SkillStore } from '../skills/store.js';
-import { conVistaPrincipal } from '../tasks/vista-principal.js';
+import { conVistaPrincipal, parDeTareas } from '../tasks/vista-principal.js';
 import { sliceSafe } from '../text.js';
 import type { ReciboTv } from '../tv/recibo-turno.js';
 import { isOwnerDm } from '../vigilante.js';
@@ -144,6 +145,7 @@ import type { TurnWatchdog } from './turn-watchdog.js';
 import { pideVoz } from './voice-ask.js';
 
 export interface RunTurnDeps {
+  encargos?: Encargos;
   actions: ActionLog;
   answer: (
     thread: Thread,
@@ -295,6 +297,8 @@ export function createRunTurn(deps: RunTurnDeps) {
       panel?: boolean;
       /** Texto de la transcripción del panel, solo si lo recibió /voz. */
       panelTranscript?: string;
+      /** Nonce efímero de la pestaña del chat, nunca texto para el agente. */
+      pestana?: string;
       /**
        * El texto NO es del dueño (p. ej. el resultado de un `delegate` en segundo plano):
        * el turno va marcado como contenido de fuera y no enseña reglas.
@@ -1096,9 +1100,15 @@ export function createRunTurn(deps: RunTurnDeps) {
           ? undefined
           : inbound,
         () =>
-          conVistaPrincipal(thread, inbound, gateOwnerId, vigilanteOwnerId, opts, () =>
-            thread.agent.run(prompt, images, runHooks),
-          ),
+          conVistaPrincipal(thread, inbound, gateOwnerId, vigilanteOwnerId, opts, () => {
+            runHooks.encargo = deps.encargos?.iniciar(
+              parDeTareas(thread.key),
+              opts.panelTranscript ?? text,
+              () => thread.active && thread.generation === generation && !out?.signal?.aborted,
+              opts.panel && !opts.panelTranscript ? opts.pestana : undefined,
+            );
+            return thread.agent.run(prompt, images, runHooks);
+          }),
         (numeric) => log.info('qa timing', numeric),
       );
 
