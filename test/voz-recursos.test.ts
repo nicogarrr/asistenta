@@ -15,6 +15,8 @@ function abrir(
     esperaBarge?: Promise<void>;
     fallo?: 'decodificar' | 'nivel' | 'grabar' | 'barge' | 'corte';
     mantener?: Promise<{ release: () => void }>;
+    finalizar?: Promise<void>;
+    decodificar?: Promise<void>;
   } = {},
 ) {
   const { document, window: dom } = parseHTML(renderVozPage());
@@ -25,7 +27,13 @@ function abrir(
   let id = 0;
   const contextos = new Set<AudioContext>();
   const micros = new Set<number>();
-  const intervalos = new Set<number>();
+  const intervalos = new Map<number, { cb: () => void; cada: number; siguiente: number }>();
+  let ahora = 0;
+  let nivel = 128;
+  let visible = true;
+  Object.defineProperty(document, 'visibilityState', {
+    get: () => (visible ? 'visible' : 'hidden'),
+  });
   const medios = vi.fn(async () => {
     await opts.espera;
     if (medios.mock.calls.length > 1) await opts.esperaBarge;
@@ -34,7 +42,7 @@ function abrir(
     return { getTracks: () => [{ stop: () => micros.delete(n) }] };
   });
   const peticiones = vi.fn(
-    async () =>
+    async (_url: string) =>
       new Response('{"tipo":"frase","texto":"Una frase."}\n{"tipo":"fin","text":"Una frase."}\n', {
         headers: { 'content-type': 'application/x-ndjson' },
       }),
@@ -52,12 +60,18 @@ function abrir(
       return { connect() {} };
     }
     createAnalyser() {
-      return {};
+      return { getByteTimeDomainData: (datos: Uint8Array) => datos.fill(nivel) };
     }
     decodeAudioData(_buf: unknown, ok: (data: unknown) => void, ko: () => void) {
-      if (opts.fallo === 'decodificar') ko();
-      else
-        ok({ sampleRate: 16000, numberOfChannels: 1, getChannelData: () => new Float32Array(16) });
+      void Promise.resolve(opts.decodificar).then(() => {
+        if (opts.fallo === 'decodificar') ko();
+        else
+          ok({
+            sampleRate: 16000,
+            numberOfChannels: 1,
+            getChannelData: () => new Float32Array(16),
+          });
+      });
     }
   }
   class MediaRecorder {
@@ -76,7 +90,7 @@ function abrir(
     }
     stop() {
       this.state = 'inactive';
-      queueMicrotask(() => {
+      void Promise.resolve(opts.finalizar).then(() => {
         this.ondataavailable?.({ data: new Blob(['prueba']) });
         this.onstop?.();
       });
@@ -119,9 +133,14 @@ function abrir(
       mediaDevices: { getUserMedia: medios },
       wakeLock: opts.mantener ? { request: () => opts.mantener } : undefined,
     },
-    setInterval: () => {
+    Date: class extends Date {
+      static override now() {
+        return ahora;
+      }
+    },
+    setInterval: (cb: () => void, cada: number) => {
       const n = ++id;
-      intervalos.add(n);
+      intervalos.set(n, { cb, cada, siguiente: ahora + cada });
       return n;
     },
     clearInterval: (n: number) => intervalos.delete(n),
@@ -139,11 +158,33 @@ function abrir(
   };
   const iniciales = intervalos.size; // El latido /calentar existe antes de hablar.
   const recursos = () => [micros.size, contextos.size, intervalos.size - iniciales];
+  const pasar = (ms: number, muestra = 128) => {
+    nivel = muestra;
+    const hasta = ahora + ms;
+    while (true) {
+      const vence = Math.min(...[...intervalos.values()].map(({ siguiente }) => siguiente));
+      if (vence > hasta) break;
+      ahora = vence;
+      for (const t of [...intervalos.values()]) {
+        if (t.siguiente !== ahora) continue;
+        t.siguiente += t.cada;
+        t.cb();
+      }
+    }
+    ahora = hasta;
+  };
+  const visibilidad = (mostrar: boolean) => {
+    visible = mostrar;
+    document.dispatchEvent(new dom.Event('visibilitychange'));
+  };
   return {
     click,
     medios,
     peticiones,
     recursos,
+    pasar,
+    ocultar: () => visibilidad(false),
+    mostrar: () => visibilidad(true),
     apagarManos: () => manos(false),
     activarManos: () => manos(true),
     terminar: () => terminarFrase(),
@@ -236,6 +277,119 @@ describe('Duración del micro y de Web Audio en /voz', () => {
     const p = abrir({ manos: true, fallo: 'barge' });
     await p.click();
     await p.click();
+    expect(p.recursos()).toEqual([0, 0, 0]);
+    expect(p.peticiones).toHaveBeenCalledTimes(1);
+  });
+});
+
+const cortes = [200, 400, 1200, 2400].flatMap((voz) =>
+  [100, 700, 1100].map((pausa) => ({ voz, pausa })),
+);
+
+describe.each(['apagarManos', 'ocultar'] as const)('Interrumpir la captura: %s', (accion) => {
+  it.each(cortes)('no envía tras $voz ms de voz y $pausa ms de pausa', async ({ voz, pausa }) => {
+    const p = abrir({ manos: true });
+    await p.click();
+    p.pasar(voz, 153);
+    p.pasar(pausa);
+    expect(p.recursos()).toEqual([1, 1, 1]);
+    p[accion]();
+    await tick();
+    p.pasar(1400 - pausa);
+    await tick();
+    expect(p.recursos()).toEqual([0, 0, 0]);
+    expect(p.peticiones).not.toHaveBeenCalled();
+  });
+
+  it('cierra una apertura cuyo permiso llega después de cancelar', async () => {
+    const permiso = Promise.withResolvers<void>();
+    const p = abrir({ manos: true, espera: permiso.promise });
+    await p.click();
+    p[accion]();
+    permiso.resolve();
+    await tick();
+    expect(p.medios).toHaveBeenCalledTimes(1);
+    expect(p.recursos()).toEqual([0, 0, 0]);
+    expect(p.peticiones).not.toHaveBeenCalled();
+  });
+
+  it.each(['finalizar', 'decodificar'] as const)(
+    'un callback tardío (%s) no envía aunque vuelva a estar visible',
+    async (fase) => {
+      const tarde = Promise.withResolvers<void>();
+      const p = abrir({ manos: true, [fase]: tarde.promise });
+      await p.click();
+      p.pasar(400, 153);
+      p.pasar(1400); // ya ha parado, pero no ha mandado la nota
+      await tick();
+      expect(p.recursos()).toEqual([0, fase === 'decodificar' ? 1 : 0, 0]);
+      p[accion]();
+      expect(p.recursos()).toEqual([0, 0, 0]);
+      p.mostrar();
+      p.apagarManos();
+      await p.click();
+      tarde.resolve();
+      await tick();
+      expect(p.peticiones).not.toHaveBeenCalled();
+      expect(p.recursos()).toEqual([1, 1, 1]);
+      await p.click();
+      expect(p.peticiones).toHaveBeenCalledTimes(1);
+      expect(p.recursos()).toEqual([0, 0, 0]);
+    },
+  );
+});
+
+describe('Controles en /voz', () => {
+  it('descarta el bloque automático de 60 s si no hubo voz y conserva el envío manual', async () => {
+    const p = abrir({ manos: true });
+    await p.click();
+    p.pasar(60100);
+    await tick();
+    expect(p.recursos()).toEqual([0, 0, 0]);
+    expect(p.peticiones).not.toHaveBeenCalled();
+    p.apagarManos();
+    await p.click();
+    p.pasar(60100);
+    await tick();
+    // /calentar, si toca, no equivale a enviar la nota.
+    expect(p.peticiones.mock.calls.filter(([url]) => url === '/api/voz')).toHaveLength(0);
+    expect(p.recursos()).toEqual([1, 1, 1]);
+    await p.click();
+    expect(p.peticiones.mock.calls.filter(([url]) => url === '/api/voz')).toHaveLength(1);
+    expect(p.recursos()).toEqual([0, 0, 0]);
+  });
+
+  it('sigue enviando tras 1,4 s de silencio si se mantiene Manos libres', async () => {
+    const p = abrir({ manos: true });
+    await p.click();
+    p.pasar(400, 153);
+    p.pasar(1300);
+    expect(p.peticiones).not.toHaveBeenCalled();
+    p.pasar(100);
+    await tick();
+    expect(p.peticiones).toHaveBeenCalledTimes(1);
+  });
+
+  it('apagar Manos libres no cancela el toque explícito de Enviar mientras se convierte', async () => {
+    const tarde = Promise.withResolvers<void>();
+    const p = abrir({ manos: true, decodificar: tarde.promise });
+    await p.click();
+    await p.click();
+    p.apagarManos();
+    tarde.resolve();
+    await tick();
+    expect(p.peticiones).toHaveBeenCalledTimes(1);
+    expect(p.recursos()).toEqual([0, 0, 0]);
+  });
+
+  it('ocultar apaga la escucha de interrupciones y el fin de voz no reabre el micro', async () => {
+    const p = abrir({ manos: true });
+    await p.click();
+    await p.click();
+    expect(p.recursos()).toEqual([1, 1, 1]); // escucha mientras habla
+    p.ocultar();
+    p.terminar();
+    await tick();
     expect(p.recursos()).toEqual([0, 0, 0]);
     expect(p.peticiones).toHaveBeenCalledTimes(1);
   });
