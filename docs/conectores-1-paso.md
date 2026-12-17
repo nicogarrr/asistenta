@@ -40,8 +40,10 @@ ninguna cuenta**: cada consentimiento sigue siendo un paso tuyo.
    «Asistenta» (créalo si no existe): «APIs y servicios» → «Biblioteca» →
    habilita solo las API que vayas a usar: **Gmail API**, **Google Calendar API**
    o **Google Drive API**.
-2. «Pantalla de consentimiento de OAuth» → **Publicar app** (en producción).
-   Si queda «en prueba», Google corta el permiso cada 7 días.
+2. Configura la pantalla de consentimiento. Para probar con tu cuenta no
+   tienes que publicar la app: añádete como usuario de prueba. En proyectos
+   externos en pruebas, el permiso de estas API
+   [caduca a los siete días](https://developers.google.com/identity/protocols/oauth2#expiration).
 3. «Credenciales» → «ID de cliente de OAuth» tipo **App de escritorio** →
    descarga el JSON. Si ya conectaste Google antes, este cliente ya existe y
    te saltas el paso.
@@ -53,9 +55,12 @@ ninguna cuenta**: cada consentimiento sigue siendo un paso tuyo.
    - `pa conexiones oauth conectar gmail` → `gmail.readonly`
    - `pa conexiones oauth conectar calendario` → `calendar.readonly`
    - `pa conexiones oauth conectar drive` → `drive.readonly`
-   Google puede avisar de app no verificada: es tu propio cliente.
-6. Pon también `PA_CONECTORES_REALES=1` y reinicia, para catálogo y búsqueda
-   unificada de metadatos (nunca cuerpos ni contenido de archivos).
+
+   Comprueba que sea tu cliente y tu cuenta. Si ya tenías otro permiso,
+   [indica también las funciones que quieres conservar](google.md#si-ya-tenías-otro-permiso).
+6. Para la prueba de Drive en el panel o la búsqueda unificada de metadatos,
+   añade `PA_CONECTORES_REALES=1` y reinicia. No hace falta para probar Gmail
+   o Calendario desde el panel.
 7. Comprueba el consentimiento guardado con `pa conexiones oauth`. Tanto el
    diagnóstico como la ficha son locales: para comprobar el acceso actual,
    pulsa **Probar lectura** en el panel. Gmail OAuth no entra en la búsqueda
@@ -105,11 +110,13 @@ verificada y cobra por conversación (canal tras `PA_WHATSAPP_CANAL=1`, ver
 
 ## Lista exacta de lo que solo puedes hacer tú
 
-- [ ] Google Cloud: proyecto, habilitar las 3–4 APIs, publicar la pantalla de
-  consentimiento y descargar el JSON de cliente de escritorio (0 €).
-- [ ] En el PC: `pa google conectar <json>` + los tres
-  `pa conexiones oauth conectar …` aceptando solo cada casilla (0 €).
-- [ ] `.env`: `PA_CONECTORES_OAUTH=1` y `PA_CONECTORES_REALES=1` + reinicio.
+- [ ] Google (solo si lo usas): habilita las API elegidas. Si aún no tienes
+  el cliente guardado, descarga el JSON de escritorio e impórtalo en el PC:
+  `pa google importar "C:\ruta\al\client_secret.json"`. Aún no has dado acceso.
+- [ ] Activa `PA_CONECTORES_OAUTH=1` para Google en el panel. Para Drive,
+  añade `PA_CONECTORES_REALES=1`. Reinicia Asistenta si has hecho cambios.
+- [ ] Ejecuta solo el comando de las funciones elegidas en el paso 5,
+  revisa el permiso en el navegador y pulsa **Probar lectura** en la ficha.
 - [ ] Telegram (solo si el bot principal no existe): `/newbot` en BotFather y
   token + tu ID a la bóveda con `pa vault set-stdin` (0 €).
 - [ ] Mensajería metadatos (opcional): segundo `/newbot` dedicado +
