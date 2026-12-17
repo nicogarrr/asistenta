@@ -252,12 +252,13 @@ export async function turnoVoz(
   };
 
   /** En cola (de una en una: con 4 núcleos, dos síntesis a la vez tardan más que en fila). */
-  const decir = (texto: string): void => {
+  const decir = (texto: string, tipo: 'respuesta' | 'aviso' = 'respuesta'): void => {
     if (signal?.aborted || cerrado || !texto.trim() || hablado >= MAX_HABLADO) return;
     let t = texto.trim();
     hablado += t.length;
     if (hablado >= MAX_HABLADO) t = `${t} ${RESTO_ESCRITO}`;
-    dichas.push(texto.trim());
+    // Los avisos de espera no son un prefijo del texto final del agente.
+    if (tipo === 'respuesta') dichas.push(texto.trim());
     const i = n++;
     cola = cola.then(async () => {
       const a = await sintetizar(t);
@@ -339,7 +340,7 @@ export async function turnoVoz(
               // Hay otro turno en marcha (p. ej. una tarea por Telegram): se dice ya, en vez
               // de esperar callada en la cola.
               onOcupado: () => {
-                if (modo === 'flujo') decir(OCUPADA);
+                if (modo === 'flujo') decir(OCUPADA, 'aviso');
               },
             }),
       );
@@ -364,7 +365,7 @@ export async function turnoVoz(
         10 * 60_000,
         deps.corte,
       );
-      decir(SIGO_PENSANDO);
+      decir(SIGO_PENSANDO, 'aviso');
       await terminar(oido, SIGO_PENSANDO, { fallo: 'tarde', pendiente });
       return;
     }

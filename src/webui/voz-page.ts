@@ -503,7 +503,8 @@ ${renderBargeInScript()}
       fijarFase('reposo');
       if (!d || !d.text) { decir('Se me ha perdido la respuesta. Pregúntamelo otra vez.'); vozSistema('Perdona, se me ha perdido la respuesta.', function () { fijarFase('reposo'); }); return; }
       linea('ella', d.text);
-      encolar(d.decir || d.text, d.audio);
+      // Una cadena vacía indica que ya sonó todo. Si falta el campo es una respuesta anterior.
+      encolar(typeof d.decir === 'string' ? d.decir : d.text, d.audio);
       cuandoCalle(siguiente);
     });
   }
