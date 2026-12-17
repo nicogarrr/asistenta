@@ -618,6 +618,7 @@ Uso:
   pa selftest [--repeats N] [--only flujo] [--sin-red]  batería e2e + sondas de red real en este PC (informe en el estado)
   pa apuntar pc|tele [--puerto N]  el iPhone como mando de apuntado (Safari, sin app ni Mac)
   pa orbit [--puerto N]           interfaz espacial tipo Jarvis: webcam, voz, gestos y paneles (solo en este PC)
+  pa loop [--orden "texto"]       loop continuo tipo Skydive en Windows (PA_LOOP=1; Soniox si hay clave)
   pa autostart install|status|uninstall [--start] [--what-if] [--no-local-llm]  arrancar sola al encender el PC
   pa autoupdate status|now|off|on   se actualiza sola desde main (PA_AUTOUPDATE=0 la apaga)
   pa pausa [status]                 si el PC está en pausa (⏸️/▶️ desde Telegram, /pausa_pc)
@@ -865,6 +866,8 @@ export async function main(argv: string[]): Promise<number> {
       return (await import('./aim/cli.js')).apuntarCommand(rest);
     case 'orbit':
       return (await import('./orbit/cli.js')).orbitCommand(rest);
+    case 'loop':
+      return (await import('./screen/loop-cli.js')).loopCommand(rest);
     case 'autostart': {
       const { autostartCommand } = await import('./autostart.js');
       return autostartCommand(rest);
