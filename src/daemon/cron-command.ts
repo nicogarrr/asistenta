@@ -168,6 +168,8 @@ export interface CronCommandDeps {
   chatKey: string;
   /** Where each routine's output goes (F6); absent = `/cron entrega` unavailable. */
   delivery?: RoutineDeliveryStore;
+  /** Solo en un mensaje directo y autorizado: ensayo sin acceso a las rutinas. */
+  borrador?: (hilo: string, args: string) => string;
   /** F4: comandos propuestos/aprobados; absent = `/cron comando` unavailable. */
   commands?: CommandRoutineStore;
   /** F4: solo el dueño en su chat privado programa comandos. */
@@ -308,6 +310,15 @@ export function runCronCommand(deps: CronCommandDeps, args: string): string {
   const [subRaw, ...restParts] = args.trim().split(/\s+/).filter(Boolean);
   const sub = (subRaw ?? '').toLowerCase();
   const rest = restParts.join(' ');
+
+  // Antes de la lista por defecto: si no hay rutinas, la lista deja
+  // pendiente una pregunta cuya respuesta puede programar una de verdad.
+  const borrador = deps.isOwner && inChatScope(deps.threadKey, deps.chatKey) && deps.borrador;
+  if (sub === 'borrador') {
+    return borrador
+      ? borrador(deps.threadKey, rest)
+      : 'Solo el titular puede gestionar borradores en su chat privado.';
+  }
 
   // «/cron bandeja»: lo último que dejaron todas las rutinas del chat, junto.
   if (/^(?:bandeja|resultados|inbox)$/.test(sub)) {
@@ -707,9 +718,10 @@ export function runCronCommand(deps: CronCommandDeps, args: string): string {
   const list = deps.store
     .listRoutines()
     .filter((r) => inChatScope(r.scope, deps.chatKey) && r.kind === 'schedule' && r.schedule);
+  const pista = !sub && borrador ? 'Ensayo sin activar nada: «/cron borrador factura».' : '';
   if (!list.length) {
     askNewRoutine(deps);
-    return `No hay rutinas programadas. Dime qué hago y cuándo, por ejemplo ${EJEMPLO_RUTINA}, y la programo.`;
+    return `No hay rutinas programadas. Dime qué hago y cuándo, por ejemplo ${EJEMPLO_RUTINA}, y la programo.${pista ? `\n${pista}` : ''}`;
   }
   const live = deps.routineRunner.status();
   const commandsOn = deps.commandsEnabled ?? commandRoutinesEnabled();
@@ -731,6 +743,7 @@ export function runCronCommand(deps: CronCommandDeps, args: string): string {
             : 'EN PAUSA'
         }${r.lastRunAt ? `; última: ${r.lastRunAt}` : ''}${avisoUltima(r)}`,
     ),
+    ...(pista ? [pista] : []),
     ...(deps.history
       ? ['Historial de una: «/cron historial <rutina>». Lo último de todas: «/cron bandeja».']
       : []),
