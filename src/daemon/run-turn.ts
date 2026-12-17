@@ -94,6 +94,7 @@ import type { LastTurns } from '../retry-turn.js';
 import { ocrAvailable, ocrImage } from '../screen/ocr.js';
 import type { RepeatTracker } from '../skills/repeats.js';
 import type { SkillStore } from '../skills/store.js';
+import { conVistaPrincipal } from '../tasks/vista-principal.js';
 import { sliceSafe } from '../text.js';
 import { isOwnerDm } from '../vigilante.js';
 import { SttSilence, transcribeVoiceNote } from '../voice/stt.js';
@@ -1073,7 +1074,10 @@ export function createRunTurn(deps: RunTurnDeps) {
         opts.panel || opts.out || opts.external || opts.autoRetry !== undefined
           ? undefined
           : inbound,
-        () => thread.agent.run(prompt, images, runHooks),
+        () =>
+          conVistaPrincipal(thread, inbound, gateOwnerId, vigilanteOwnerId, opts, () =>
+            thread.agent.run(prompt, images, runHooks),
+          ),
         (numeric) => log.info('qa timing', numeric),
       );
 
