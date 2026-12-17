@@ -148,7 +148,8 @@ export type OrbitGesto =
 export class DetectorGestos {
   private pinzando = false;
   private historial: Array<{ x: number; t: number }> = [];
-  private ultimoBarrido = 0;
+  // La espera entre barridos solo empieza tras el primero.
+  private ultimoBarrido = Number.NEGATIVE_INFINITY;
 
   private readonly umbralPinza: number;
   private readonly ventanaBarridoMs: number;
@@ -176,14 +177,19 @@ export class DetectorGestos {
     const pinza = distancia < this.umbralPinza;
     if (pinza && !this.pinzando) gestos.push({ tipo: 'pinza', x, y });
     this.pinzando = pinza;
+    // La pinza no debe cerrar el panel que acaba de abrir ni iniciar un barrido.
+    if (pinza) {
+      this.historial = [];
+      return gestos;
+    }
 
     this.historial.push({ x, t: ahoraMs });
     this.historial = this.historial.filter((h) => ahoraMs - h.t <= this.ventanaBarridoMs);
-    const primero = this.historial[0];
+    // Si la mano empezó en el centro, comparar solo con el punto más antiguo
+    // ignoraría el tramo completo de izquierda a derecha (o viceversa).
     if (
-      primero &&
-      Math.abs(x - primero.x) >= this.distanciaBarrido &&
-      ahoraMs - this.ultimoBarrido > 1000
+      ahoraMs - this.ultimoBarrido > 1000 &&
+      this.historial.some((h) => Math.abs(x - h.x) >= this.distanciaBarrido)
     ) {
       this.ultimoBarrido = ahoraMs;
       this.historial = [];

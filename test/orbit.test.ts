@@ -5,12 +5,11 @@ import { startOrbitServer } from '../src/orbit/server.js';
 
 describe('Orbit plan', () => {
   it('descompone la orden compuesta del vídeo en orden de aparición', () => {
-    expect(planOrbit('Orbit, revisa mis tareas de hoy, mi correo, los resultados de anoche y pon música')).toEqual([
-      'tareas',
-      'correo',
-      'resultados',
-      'musica',
-    ]);
+    expect(
+      planOrbit(
+        'Orbit, revisa mis tareas de hoy, mi correo, los resultados de anoche y pon música',
+      ),
+    ).toEqual(['tareas', 'correo', 'resultados', 'musica']);
     expect(planOrbit('check my email and play some music')).toEqual(['correo', 'musica']);
   });
 
@@ -27,7 +26,12 @@ describe('Orbit ejecución en paralelo', () => {
     const r = await runOrbit('tareas y correo', [
       {
         intent: 'tareas',
-        run: async () => ({ id: 'tareas', intent: 'tareas', titulo: 'Tareas', lineas: ['2 pendientes'] }),
+        run: async () => ({
+          id: 'tareas',
+          intent: 'tareas',
+          titulo: 'Tareas',
+          lineas: ['2 pendientes'],
+        }),
       },
       {
         intent: 'correo',
@@ -78,6 +82,38 @@ describe('Orbit gestos', () => {
     lento.procesar(mano({ x: 0.1, y: 0.9 }, { x: 0.9, y: 0.5 }), 0);
     const despacio = lento.procesar(mano({ x: 0.1, y: 0.9 }, { x: 0.2, y: 0.5 }), 2000);
     expect(despacio.some((g) => g.tipo === 'barrido')).toBe(false);
+  });
+
+  const abierta = (x: number) => mano({ x: 0.5, y: 0.9 }, { x, y: 0.5 });
+  const cerrada = (x: number) => mano({ x, y: 0.5 }, { x, y: 0.5 });
+
+  it.each([0.1, 0.9])('cuenta el barrido desde x=%s aunque antes pasara por el centro', (x) => {
+    const d = new DetectorGestos();
+    d.procesar(abierta(0.5), 1500);
+    d.procesar(abierta(x), 1600);
+    expect(d.procesar(abierta(1 - x), 1700).map((g) => g.tipo)).toEqual(['cursor', 'barrido']);
+  });
+
+  it('una pinza en movimiento nunca emite clic y cierre a la vez', () => {
+    const d = new DetectorGestos();
+    d.procesar(abierta(0.1), 1500);
+    expect(d.procesar(cerrada(0.9), 1600).map((g) => g.tipo)).toEqual(['cursor', 'pinza']);
+    expect(d.procesar(cerrada(0.1), 1650).map((g) => g.tipo)).toEqual(['cursor']);
+    expect(d.procesar(abierta(0.9), 1700).map((g) => g.tipo)).toEqual(['cursor']);
+  });
+
+  it('el primer barrido no tiene espera; el siguiente sí, y perder la mano borra el recorrido', () => {
+    const d = new DetectorGestos();
+    const barre = (x: number, ms: number) =>
+      d.procesar(abierta(x), ms).some((g) => g.tipo === 'barrido');
+    expect(barre(0.1, 0)).toBe(false);
+    expect(barre(0.9, 200)).toBe(true);
+    expect(barre(0.1, 300)).toBe(false);
+    expect(barre(0.9, 450)).toBe(false);
+    expect(barre(0.1, 1300)).toBe(false);
+    d.procesar(undefined, 1350);
+    expect(barre(0.9, 1400)).toBe(false);
+    expect(barre(0.1, 1500)).toBe(true);
   });
 
   it('sin mano no hay gestos ni estado pegado', () => {
