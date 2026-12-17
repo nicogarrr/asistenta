@@ -43,6 +43,7 @@ import {
   parseExtractedFacts,
   type Summarize,
 } from './history.js';
+import { hasCatalogPricing } from './models.js';
 import { hayRespuesta, type PasosEncargo, reciboDelGesto } from './pasos-encargo.js';
 import { buildSystemPrompt } from './prompt.js';
 import { createProviderHandle } from './provider.js';
@@ -1813,19 +1814,38 @@ export class PersonalAgent {
     const brake =
       requested.override && requested.level > 1 ? null : (this.#budgetBrake?.() ?? null);
     if (brake) {
+      const workText = brake.workText ?? prompt;
+      // PA_MULTI/PA_EQUIPO pueden añadir herramientas aunque la lista pedida sea vacía.
+      const delegateHasTools =
+        brake.workText !== undefined &&
+        (this.#baseTools.length > 0 || this.#agent.state.tools.length > 0);
       const degrade = shouldDegradeTurn({
         brakeActive: true,
         cheapModel: brake.model,
         modelChoice: this.#modelChoice,
         awaitingApproval: this.awaitingApproval,
         // Ni con freno baja una tarea sensible/compleja (pagar, borrar, enviar…).
-        neverDegradeReason: sensitiveRouteReason(prompt) ?? complexRouteReason(prompt),
+        neverDegradeReason: delegateHasTools
+          ? 'delegación con herramientas habilitadas: se conserva el principal para esta consulta'
+          : (sensitiveRouteReason(workText) ?? complexRouteReason(workText)),
       });
       const candidate = degrade.degrade
         ? this.#modelById?.(degrade.model as string, `pa-${this.#sessionId}`)
         : undefined;
+      // Delegar una lectura no da permiso para enviarla a otro proveedor.
+      const newDestination =
+        brake.workText !== undefined &&
+        candidate !== undefined &&
+        (candidate.provider !== primaryModel.provider ||
+          candidate.baseUrl !== primaryModel.baseUrl);
+      const noCatalogPrice =
+        brake.workText !== undefined &&
+        candidate !== undefined &&
+        !hasCatalogPricing(candidate.baseUrl, candidate.id);
       const cheap =
         candidate &&
+        !newDestination &&
+        !noCatalogPrice &&
         candidate.id !== primaryModel.id &&
         (!hasImages || candidate.input?.includes('image')) &&
         !sharedCircuitBreaker.isOpen(circuitModelKey(candidate))
@@ -1843,9 +1863,13 @@ export class PersonalAgent {
         brake: true,
         reason: cheap
           ? brake.reason
-          : degrade.degrade
-            ? 'modelo barato no apto (mismo id, sin visión o circuito abierto)'
-            : degrade.reason,
+          : newDestination
+            ? 'modelo del freno en otro proveedor: se conserva el principal para esta lectura'
+            : noCatalogPrice
+              ? 'modelo del freno sin precio en catálogo: se conserva el principal para esta lectura'
+              : degrade.degrade
+                ? 'modelo barato no apto (mismo id, sin visión o circuito abierto)'
+                : degrade.reason,
       });
     }
     const fastId = this.#config.fastModel?.trim() ?? '';

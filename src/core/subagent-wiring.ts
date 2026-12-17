@@ -18,6 +18,7 @@ import { createDelegateTool } from '../tools/delegate.js';
 import type { AgentRunResult } from './agent.js';
 import { PersonalAgent } from './agent.js';
 import type { BackgroundJob } from './background-delegate.js';
+import type { BudgetBrakeRun } from './budget-brake.js';
 import { SPECIALIST_READ_TOOLS, type SpecialistSpec, specialistAllowsCall } from './specialists.js';
 import { SubagentPool, type SubagentPoolOptions } from './subagent.js';
 import {
@@ -182,12 +183,18 @@ export type CreateChildAgent = (
   tools: AgentTool[],
   gate: Gate,
   actor: string,
-  opts: { sessionId: string; desktop: boolean; iterationBudget: { max: number } },
+  opts: {
+    sessionId: string;
+    desktop: boolean;
+    iterationBudget: { max: number };
+    budgetBrake?: () => BudgetBrakeRun | null;
+  },
 ) => Promise<ChildAgent>;
 
 export interface ChildFactoryOptions extends ChildGateOptions {
   config: Config;
   createAgent?: CreateChildAgent;
+  budgetBrake?: () => BudgetBrakeRun | null;
 }
 
 let childSeq = 0;
@@ -213,6 +220,8 @@ export function createChildFactory(
       ...options.config,
       maxToolCalls: Math.max(0, Math.min(spec.maxToolCalls, options.config.maxToolCalls)),
     };
+    const workText = spec.specialist ? undefined : spec.budgetWorkText;
+    const brake = options.budgetBrake;
     const needsDesktop =
       spec.specialist?.name === 'pc' ||
       spec.specialist?.name === 'tv' ||
@@ -221,6 +230,14 @@ export function createChildFactory(
       sessionId: `subagent-${Date.now()}-${childSeq++}`,
       desktop: needsDesktop,
       iterationBudget: { max: config.maxToolCalls },
+      ...(brake && workText
+        ? {
+            budgetBrake: () => {
+              const decision = brake();
+              return decision ? { ...decision, workText } : null;
+            },
+          }
+        : {}),
     });
     // Sus turnos y permisos son del chat que delegó: /stop en otro chat no los suelta.
     if (spec.owner) agent.busyOwner = spec.owner;
