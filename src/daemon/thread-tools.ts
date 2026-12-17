@@ -70,6 +70,7 @@ import type { WorkstreamStore } from '../memory/workstreams.js';
 import { type MemoryStore, memoryScopesFor } from '../memory.js';
 import { createMercadonaTool } from '../mercadona/pedido.js';
 import { PuenteMovil, puenteActivo } from '../movil/puente.js';
+import { RecibosFinalesMovil } from '../movil/recibos.js';
 import { createTemasTool, type TemasStore, type tarjetasDeTemas } from '../noticias-temas.js';
 import { createPaginaVivaTool, type PaginasVivas } from '../paginas-vivas.js';
 import { paths } from '../paths.js';
@@ -1106,7 +1107,14 @@ export function createThreadTools(deps: ThreadToolsDeps): (thread: Thread) => Ag
     // Móvil por el puente Stardive-Windows (iPhone iCTRL / Android ADB, doble
     // llave PA_MOVIL_PUENTE=1 + token): solo el dueño; cada toque pregunta.
     if (puenteActivo() && isOwnerDm(inboundFor(thread), vigilanteOwnerId)) {
-      all.push(createMovilControlTool(() => PuenteMovil.desdeEnv()));
+      all.push(
+        createMovilControlTool(() => PuenteMovil.desdeEnv(), {
+          recibos: new RecibosFinalesMovil(
+            join(paths.state, 'movil', 'recibos.sqlite3'),
+            (process.env.PA_MOVIL_PUENTE_TOKEN ?? '').trim(),
+          ),
+        }),
+      );
     }
     // Órdenes al iPhone por correo: solo en el chat privado del dueño, y cada una pregunta.
     if (isOwnerDm(inboundFor(thread), vigilanteOwnerId)) {

@@ -78,8 +78,10 @@ export function pasoMovil(action: string, result: unknown): RunStep['movil'] {
   const d = (result as { details?: Record<string, unknown> } | null)?.details;
   if (!d) return undefined;
   const lectura = action === 'leer' || action === 'pantalla';
-  const id = lectura ? d.verificado : d.run_id;
-  if (lectura && (typeof id !== 'string' || !id || d.entrega !== 'hecho')) return undefined;
+  const run = lectura ? d.verificado : d.run_id;
+  if (lectura && (typeof run !== 'string' || !run || d.entrega !== 'hecho')) return undefined;
+  // El recibo correlaciona el gesto y la lectura incluso tras reiniciar el daemon.
+  const id = typeof d.recibo_final === 'string' && d.recibo_final ? d.recibo_final : run;
   if (
     !lectura &&
     (action === 'estado' ||
