@@ -7,6 +7,20 @@ import { sliceSafe } from '../text.js';
  * grammY (~35 módulos con node-fetch) en cada arranque de `pa`; telegram.ts lo reexporta.
  */
 
+/**
+ * /link manual o enlace de GerarAI (/start ga_ + 32 bytes en base64url sin relleno).
+ * null = otro comando (incluida la bienvenida); '' = vinculación incompleta: mostrar
+ * el uso de /link sin conservar el texto ni aceptar otra longitud de código.
+ */
+export function telegramLinkArgs(text: string): string | null {
+  const match = /^\/(link|start)(?:@\w+)?(?:\s+([\s\S]*))?$/i.exec(text.trim());
+  if (!match) return null;
+  const args = match[2] ?? '';
+  if (match[1]?.toLowerCase() === 'link') return args;
+  if (!args.startsWith('ga_')) return null;
+  return /^ga_[A-Za-z0-9_-]{43}$/.test(args) ? args.slice(3) : '';
+}
+
 /** Entrada de la caché de respuestas completas, con su instante de caducidad. */
 interface CachedReply {
   text: string;

@@ -17,6 +17,18 @@ Asistenta lee las tesis, la cartera y las alertas de GerarAI con la herramienta
 Asistenta): solo llamadas a su API. Para encenderlo y probarlo en vivo:
 [gerarai-prueba-en-vivo.md](gerarai-prueba-en-vivo.md).
 
+## Vincular el chat privado
+
+En **Ajustes > Telegram** de GerarAI, abre el enlace en Telegram y pulsa **Iniciar**
+si te lo pide. Si no aparece el enlace, envía el comando `/link` que muestra GerarAI
+en el chat privado del bot. En ambos casos vuelve a la web, revisa el chat candidato y
+confírmalo. **Abrir el enlace no confirma el chat ni activa alertas.**
+
+El [enlace de inicio de Telegram](https://core.telegram.org/bots/features#deep-linking)
+usa `start=ga_<código>` (43 caracteres base64url, sin relleno). Asistenta solo retira
+el prefijo `ga_` y tramita el código por la misma prueba firmada de `/link` en el DM
+del dueño. No reenvíes el enlace ni el código. Caduca en diez minutos.
+
 ## Configuración (bóveda)
 
 | Clave | Qué es |

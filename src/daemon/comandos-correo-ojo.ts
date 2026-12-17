@@ -7,7 +7,7 @@
 import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
-import { handleLinkCommand } from '../alerts/link-gerarai.js';
+import { handleLinkCommand, parseLinkCode } from '../alerts/link-gerarai.js';
 import type { TelegramChannel } from '../channels/telegram.js';
 import { type ChannelAudio, chatKey, type Inbound, type Outbound } from '../channels/types.js';
 import { log, redact } from '../log.js';
@@ -349,19 +349,25 @@ export function createComandosCorreoOjo(deps: ComandosCorreoOjoDeps): {
    * alertas salientes de GerarAI. El mensaje con el código se borra tras usarlo.
    */
   const cmdLink = async (inbound: Inbound, args: string): Promise<void> => {
+    if (!inbound.authorised || inbound.channel !== 'telegram' || inbound.forwardedFrom) return;
+    const owner = isOwnerDm(inbound, vigilanteOwnerId);
+    const canSign = owner && !inbound.isGroup && parseLinkCode(args) !== null;
     const res = await handleLinkCommand({
       args,
       chatId: inbound.chatId,
       userId: inbound.userId,
       isGroup: inbound.isGroup,
-      isOwnerDm: isOwnerDm(inbound, vigilanteOwnerId),
-      secret: await vaultGet('gerarai:link-secret'),
-      baseUrl: await vaultGet('gerarai:url'),
+      isOwnerDm: owner,
+      secret: canSign ? await vaultGet('gerarai:link-secret') : undefined,
+      baseUrl: canSign ? await vaultGet('gerarai:url') : undefined,
       fetch: (url, init) => fetch(url, init),
     });
-    await say(inbound, res.reply, { quote: false });
-    if (res.deleteOriginal) {
-      await telegram.deleteMessage(inbound.chatId, inbound.messageId).catch(() => {});
+    try {
+      await say(inbound, res.reply, { quote: false });
+    } finally {
+      if (res.deleteOriginal) {
+        await telegram.deleteMessage(inbound.chatId, inbound.messageId).catch(() => {});
+      }
     }
   };
   const cmdOjo = async (inbound: Inbound, args: string): Promise<void> => {
