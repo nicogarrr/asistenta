@@ -44,6 +44,7 @@ import { briefingWeatherLine } from '../tools/weather.js';
 import { buildTriggerPrompt, formatTriggerList, parseTriggerAdd } from '../triggers.js';
 import { vaultGet } from '../vault.js';
 import { isOwnerDm } from '../vigilante.js';
+import { crearBorradoresRutina } from './borrador-rutina.js';
 import type { SayFn } from './comandos-correo-ojo.js';
 import {
   BORRAR_SUB,
@@ -439,6 +440,7 @@ export function createComandosRutinas(deps: ComandosRutinasDeps) {
     );
   };
 
+  const borrador = crearBorradoresRutina();
   const cmdCron = async (thread: Thread, inbound: Inbound, args: string): Promise<void> => {
     // La lógica vive en runCronCommand (exportada) para que los canarios del
     // comando — colisiones, aislamiento por chat, sync en vivo — corran
@@ -453,6 +455,13 @@ export function createComandosRutinas(deps: ComandosRutinasDeps) {
           delivery: routineDelivery,
           commands: commandRoutines,
           isOwner: isOwnerDm(inbound, vigilanteOwnerId),
+          borrador:
+            inbound.authorised &&
+            !inbound.isGroup &&
+            inbound.forwardedFrom === undefined &&
+            thread.chatKey === chatKey(inbound)
+              ? borrador
+              : undefined,
           commandCwd: homedir(),
           goals: goalStore,
           ask: (opts) => preguntas.ask(chatKey(inbound), 'cron', opts),
