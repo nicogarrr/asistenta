@@ -1,4 +1,5 @@
 import type { AgentTool } from '@earendil-works/pi-agent-core';
+import { foldAccents } from '../text.js';
 import {
   type DeferredSpec,
   deferredSpecs,
@@ -105,6 +106,46 @@ function pidePartidoMovistar(text: string): boolean {
           orden,
         ),
     );
+}
+
+// Solo para la precarga de delegate. Una mención, cita o pregunta sobre el
+// tema no es un encargo. Los alias nuevos piden un verbo de acción; la
+// detección histórica sigue valiendo fuera de citas y negaciones.
+const TERMINOS_ENJAMBRE = /\b(?:swar[mn]|enjambre|agentes?)\b/i;
+// Las comillas simples son ambiguas con apóstrofos. El resto, aunque se
+// queden abiertas, interrumpen la detección hasta el final de la línea.
+const CITAS_DELEGACION =
+  /\x60{3}[\s\S]*?(?:\x60{3}|$)|\x60[^\x60\n]*(?:\x60|(?=\n|$))|«[^«»\n]*(?:»|(?=\n|$))|“[^“”\n]*(?:”|(?=\n|$))|‘[^‘’\n]*(?:’|(?=\n|$))|"[^"\n]*(?:"|(?=\n|$))|'[^'\n]*'/g;
+const CABECERA_NOTA =
+  /^\[(?:nota de voz transcrita|[aá]lbum de \d+ audios)(?: \(audio largo:[^\]]*\))?\]\s*/gim;
+const INTRO_DELEGACION = /^[¿¡\s]*(?:(?:oye|vale|ok|perfecto|venga|por favor)\b[\s,:]+)*/;
+const CONSULTA_DELEGACION =
+  /^(?:(?:explicame|dime|cuentame|puedes explicarme)\s+)?(?:que|como|por que|para que|cuantos?|hablame de|noticias?|titular(?:es)?|ejemplo|traduce)\b/;
+const NEGACION_DELEGACION = /\b(?:no(?!\s+solo\b)|nunca|jamas|sin|evita|en vez de|en lugar de)\b/;
+const ORDEN_ENJAMBRE =
+  /^(?:(?:puedes|podrias|vamos a)\s+)?(?:haz(?:me)?|hacer|monta(?:me|r)?|arma(?:me|r)?|crea(?:me|r)?|usa(?:me|r)?|activa(?:me|r)?|lanza(?:me|r)?)\s+(?:(?:un|el)\s+)?(?:modo\s+)?(?:swar[mn]|enjambre)(?!\s+de\s+(?!agentes\b))\b/;
+const ORDEN_AGENTES =
+  /^(?:(?:puedes|podrias|vamos a)\s+)?(?:lanza(?:me|r)?|usa(?:me|r)?|activa(?:me|r)?|arranca(?:me|r)?|pon(?:me|er)?)\s+(?:(?:a|los|otros)\s+)?(?:\d{1,2}|un[oa]?|dos|tres|cuatro|cinco|seis|siete|ocho|nueve|diez)\s+agentes?\b(?!\s+(?:de (?:policia|viajes|seguridad)|inmobiliarios|comerciales|secretos)\b)/;
+const PRECARGA_JUEGO = /\b(?:steam|xbox|playstation|partida|videojuego)\b/;
+
+function pideDelegacion(text: string, patron: RegExp): boolean {
+  if (!patron.test(text) && !TERMINOS_ENJAMBRE.test(text)) return false;
+  if (/^\s*\[mensaje reenviado\b/i.test(text)) return false;
+  const literal = text
+    .replace(/^[ \t]*>[^\n]*/gm, '')
+    .replace(CITAS_DELEGACION, ' ')
+    .replace(CABECERA_NOTA, '');
+  return foldAccents(literal)
+    .split(/[.!?;\n]+|\b(?:pero|en cambio)\s+/)
+    .some((part) => {
+      const clause = part.replace(INTRO_DELEGACION, '');
+      if (CONSULTA_DELEGACION.test(clause)) return false;
+      const at = clause.search(patron);
+      if (at >= 0 && !NEGACION_DELEGACION.test(clause.slice(0, at))) return true;
+      return (
+        ORDEN_AGENTES.test(clause) || (ORDEN_ENJAMBRE.test(clause) && !PRECARGA_JUEGO.test(clause))
+      );
+    });
 }
 
 export class ToolLoadout {
@@ -262,8 +303,12 @@ export class ToolLoadout {
     const alternate = /\b(?:wda|webdriveragent|ble|bluetooth|esp32|airplay|hidagent)\b/i.test(text);
     for (const [name, { spec }] of this.#deferred) {
       if (spec.pattern.global || spec.pattern.sticky) spec.pattern.lastIndex = 0;
+      const matchesIntent =
+        name === 'delegate' && spec === DEFERRED_DEFAULTS.delegate
+          ? pideDelegacion(text, spec.pattern)
+          : spec.pattern.test(text);
       if (
-        !spec.pattern.test(text) &&
+        !matchesIntent &&
         !(name === 'tv' && spec === DEFERRED_DEFAULTS.tv && pidePartidoMovistar(text))
       )
         continue;
