@@ -10,7 +10,7 @@
  * testable without a token or a network.
  */
 
-import { log, scrubLogText } from '../log.js';
+import { scrubLogText } from '../log.js';
 
 /** Appended when a reply is cut short, so the user knows more is available. */
 const DETAIL_HINT = 'Pulsa «📖 Ver todo» o dime «más».';
@@ -40,59 +40,73 @@ const DEFAULT_MAX_CHARS = 300;
  */
 const DEFAULT_HARD_MAX_CHARS = 3500;
 
-const EN_WORDS = new Set(
-  "the a an i i'll i've i'm it's is are was were be to of and or but not don't isn't doesn't can't let me my this that these those with for on in at by from as so if then now going need needs try trying tried stuck loop real actually think stop reset start starting checking check skill tool don't have has had will would should could here there what how why which about into out up down just directly first next again already still".split(
+// An announcement or translation can sound just like the model thinking. Only
+// recover the specific legacy failure where tool deliberation was glued directly
+// to a Spanish answer. Structured reasoning is filtered upstream (core/chat-clean).
+const GLUED_OUTCOME = /[.!?](?=[A-ZÁÉÍÓÚÑ¿¡])/;
+const SPLICE = /(?<=[.!?])(?=[ \t]*[A-ZÁÉÍÓÚÑ¿¡])|(?<=[a-záéíóúñ])(?=Getting bogged down\b)/g;
+const INTERNAL_MONOLOGUE =
+  /^(?:(?:i['’]ll|i will) start by checking what i know\b|the skill (?:says|requires)\b|getting bogged down\b|i['’]ve been stuck in a loop\b|(?:let me|i need to) (?:go directly|use|open|check|try|inspect|call)\b.*\b(?:browser|tool|skill)\b)/i;
+// Quotes, lists, headings, indented code, inline code, and links are content.
+const PROTECTED_LINE =
+  /^(?: {4}|\t|[ \t]*(?:[>"“«'‘#|*+-]|\[|\d+[.)][ \t]))|`|https?:\/\/|\bwww\.|@/i;
+
+const SPANISH_WORDS = new Set(
+  'el la los las un una unos unas de del que pero para hay ha ya está estoy este esta esto ese esa aquí ahora hoy mañana cómo qué puedes quiero tengo dime gracias hecho listo claro vale sí'.split(
     ' ',
   ),
 );
-const ES_WORDS = new Set(
-  'el la los las un una unos unas de del que y o pero no es son fue ser en con por para al se su sus lo le les mi tu me te nos como mas más ya hay he ha han has este esta estos estas ese esa pude puedo quiero tengo dime'.split(
+const ENGLISH_WORDS = new Set(
+  'the a an i you my is are has have for and or but to of at on in with this that it will please thanks thank after your update tomorrow report'.split(
     ' ',
   ),
 );
 
-/** True when a sentence is English reasoning rather than Spanish prose. */
-function isEnglishSentence(sentence: string): boolean {
-  if (/[áéíóúñ¿¡]/i.test(sentence)) return false;
-  const words = sentence.toLowerCase().match(/[a-z']+/g) ?? [];
-  if (words.length < 4) return false;
-  let en = 0;
-  let es = 0;
-  for (const w of words) {
-    if (EN_WORDS.has(w)) en++;
-    if (ES_WORDS.has(w)) es++;
+function isSpanishOutcome(text: string): boolean {
+  const words = text.toLowerCase().match(/[a-záéíóúñü]+/g) ?? [];
+  if (words.length === 1) return /^(?:gracias|hecho|listo|claro|vale|sí)$/.test(words[0] ?? '');
+  let spanish = 0;
+  let english = 0;
+  for (const word of words) {
+    if (SPANISH_WORDS.has(word)) spanish++;
+    else if (ENGLISH_WORDS.has(word)) english++;
   }
-  return en >= 2 && en > es * 2 && MONOLOGUE_MARKER.test(sentence);
+  return spanish >= 2 && spanish > english;
 }
 
-/**
- * Only first-person reasoning is dropped: plain English content (a product title, "out of
- * stock", a quoted web result) can be the real answer and must reach the user untouched.
- */
-const MONOLOGUE_MARKER =
-  /\b(?:I\x27ll|I\x27ve|I\x27m|I\x27d|I don\x27t|I do not|I need to|I should|I can\x27t|I will|I have been|let me|let\x27s|going to|stuck|loop|bogged|my approach|the skill)\b/i;
+function dropGluedLine(line: string): string {
+  if (!GLUED_OUTCOME.test(line) || PROTECTED_LINE.test(line)) return line;
+  const starts = [0, ...Array.from(line.matchAll(SPLICE), (m) => m.index), line.length];
+  for (let i = 1; i < starts.length - 1; i++) {
+    const start = starts[i] ?? 0;
+    if (!/[.!?]/.test(line.charAt(start - 1)) || /[ \t]/.test(line.charAt(start))) continue;
+    if (!isSpanishOutcome(line.slice(start, starts[i + 1]))) continue;
+    let first = i;
+    while (
+      first > 0 &&
+      INTERNAL_MONOLOGUE.test(line.slice(starts[first - 1], starts[first]).trim())
+    ) {
+      first--;
+    }
+    if (first === i) continue;
+    const from = starts[first] ?? 0;
+    // If preceding prose exists, only detach from the known mid-word splice, not
+    // from a normal sentence boundary: its English text may be the actual answer.
+    if (from > 0 && /[.!?]/.test(line.charAt(from - 1))) continue;
+    const prefix = line.slice(0, from);
+    return prefix ? `${prefix} ${line.slice(start)}` : line.slice(start);
+  }
+  return line;
+}
 
-/**
- * Drop English reasoning sentences that leaked into a Spanish reply ("I'll start by
- * checking...", "Let me go directly to..."). Leaked chunks arrive glued to the next
- * sentence without a space, even mid-word, so a lowercase-to-Capital splice followed
- * by an English-looking run also counts as a boundary. Never empties the reply: when
- * nothing Spanish would remain, or the text carries code, it is returned untouched.
- */
+/** Keep ambiguous prose as-is and never copy discarded reply fragments to logs. */
 export function dropEnglishMonologue(text: string): string {
-  if (text.includes('```')) return text;
-  const marked = text.replace(/([a-záéíóúñ])(?=[A-Z][a-z']+ [A-Za-z']+ [A-Za-z']+ )/g, '$1\uE000');
-  const parts = marked.split(/(?<=[.!?])\s*(?=[A-ZÁÉÍÓÚÑ¿¡])|\uE000/);
-  if (parts.length < 2) return text;
-  const dropped = parts.filter((part) => isEnglishSentence(part));
-  const kept = parts.filter((part) => !dropped.includes(part));
-  if (dropped.length === 0 || kept.length === 0) return text;
-  for (const part of dropped)
-    log.info('monologo en ingles descartado', { frase: part.trim().slice(0, 120) });
-  return kept
-    .map((part) => part.trim())
-    .join(' ')
-    .trim();
+  if (!GLUED_OUTCOME.test(text) || text.includes('```') || text.includes('~~~')) return text;
+  // Never reinterpret later paragraphs of a real response as leaked reasoning.
+  return text.replace(
+    /^((?:[ \t]*(?:\r\n?|\n))*)([^\r\n]+)/,
+    (_match, blankLines: string, line: string) => blankLines + dropGluedLine(line),
+  );
 }
 
 /** ``` or ~~~ fences, with an optional language tag. */
