@@ -1,6 +1,7 @@
 import type { AgentTool } from '@earendil-works/pi-agent-core';
 import type { ApprovalBroker } from '../approvals/broker.js';
 import { type CalendarioDeps, leerCalendario } from '../conexiones/calendario.js';
+import { estadoFichaLocal } from '../conexiones/diagnostico.js';
 import { ConexionDenegada, type RegistroConexiones } from '../conexiones/ficha.js';
 import { type GithubDeps, leerPrsAbiertas } from '../conexiones/github.js';
 import { type BuscarCorreo, leerCorreo } from '../conexiones/gmail.js';
@@ -159,13 +160,15 @@ export function createConexionesLeerTool(
   const calDeps: CalendarioDeps = { fetch: deps.fetchFn, now: deps.now, resolverVinculada };
   const ghDeps: GithubDeps = { fetch: deps.fetchFn };
 
+  const estadoVisible = (estado: string) =>
+    estado === 'sin_verificar' ? 'permiso de Google sin verificar (pa conexiones oauth)' : estado;
   const lista = (): string => {
     const fichas = deps.registro.listar();
     if (fichas.length === 0) return 'No hay cuentas conectadas. Se conectan con /conexiones.';
     const filas = fichas.map((f) => {
       const repos =
         f.recursos.length > 0 ? ` · repos: ${f.recursos.map(lineaLimpia).join(', ')}` : '';
-      return `• ${lineaLimpia(f.id)} · ${f.conector} · ${f.estado}${repos}`;
+      return `• ${lineaLimpia(f.id)} · ${f.conector} · ${estadoVisible(estadoFichaLocal(f, deps.env))}${repos}`;
     });
     return `Cuentas conectadas:\n${filas.join('\n')}`;
   };
@@ -177,7 +180,7 @@ export function createConexionesLeerTool(
   const catalogo = (): string => {
     const filas = estadoConexiones(deps.registro, deps.env ?? process.env).map(
       (e) =>
-        `• ${e.nombre} (${e.categoria}) · ${e.estado} · solo lectura · lee: ${lineaLimpia(e.lee)} · cuenta: ${lineaLimpia(e.cuenta)} · coste: ${lineaLimpia(e.coste)}`,
+        `• ${e.nombre} (${e.categoria}) · ${estadoVisible(e.estado)} · solo lectura · lee: ${lineaLimpia(e.lee)} · cuenta: ${lineaLimpia(e.cuenta)} · coste: ${lineaLimpia(e.coste)}`,
     );
     return `Catálogo de conectores (escritura: solo propuesta con aprobación única, sin ejecutor):\n${filas.join('\n')}`;
   };

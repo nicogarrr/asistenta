@@ -18,11 +18,11 @@
  */
 import type { ApprovalBroker } from '../approvals/broker.js';
 import { leerCalendario } from './calendario.js';
+import { estadoFichaLocal } from './diagnostico.js';
 import { leerDrive } from './drive.js';
 import {
   type Conector,
   ConexionDenegada,
-  type Estado,
   type RegistroConexiones,
   type ResolverVinculada,
 } from './ficha.js';
@@ -99,15 +99,15 @@ export const CATALOGO: readonly EntradaCatalogo[] = [
 export interface FichaEstado {
   id: string;
   cuenta: string;
-  estado: Estado;
-  /** Puede leerse ahora mismo: conectada, con alcance leer y (si toca) flag encendido. */
+  estado: ReturnType<typeof estadoFichaLocal>;
+  /** Lectura habilitada por esta ficha. Gmail OAuth tiene su propia vía por API. */
   puedeLeer: boolean;
 }
 
 export interface EstadoConector extends EntradaCatalogo {
   flagActivo: boolean;
   /** Resumen: apagado por flag, sin ficha, o el estado de su mejor ficha. */
-  estado: 'apagado' | 'sin_ficha' | Estado;
+  estado: 'sin_ficha' | FichaEstado['estado'];
   fichas: FichaEstado[];
   soloLectura: true;
   escritura: 'solo_propuesta_sin_ejecutor';
@@ -122,25 +122,31 @@ export function estadoConexiones(
   const fichas = registro.listar();
   return CATALOGO.map((entrada) => {
     const propias = fichas.filter((f) => f.conector === entrada.conector);
-    const detalle: FichaEstado[] = propias.map((f) => ({
-      id: f.id,
-      cuenta: f.cuenta,
-      estado: f.estado,
-      puedeLeer:
-        f.estado === 'conectada' &&
-        f.alcances.includes('leer') &&
-        (!entrada.requiereFlag || flagActivo),
-    }));
+    const detalle: FichaEstado[] = propias.map((f) => {
+      const estado = estadoFichaLocal(f, env);
+      return {
+        id: f.id,
+        cuenta: f.cuenta,
+        estado,
+        puedeLeer: estado === 'conectada' && f.alcances.includes('leer'),
+      };
+    });
     const estado: EstadoConector['estado'] =
       entrada.requiereFlag && !flagActivo
         ? 'apagado'
-        : propias.length === 0
-          ? 'sin_ficha'
-          : propias.some((f) => f.estado === 'conectada')
-            ? 'conectada'
-            : (propias[0] as (typeof propias)[number]).estado;
+        : (detalle.find((d) => d.estado === 'conectada')?.estado ??
+          detalle.find((d) => d.estado === 'sin_verificar')?.estado ??
+          detalle.find((d) => d.estado === 'apagado')?.estado ??
+          detalle[0]?.estado ??
+          'sin_ficha');
     return {
       ...entrada,
+      ...(entrada.conector === 'gmail' && estado !== 'conectada' && propias.some((f) => f.vinculada)
+        ? {
+            cuenta: 'Google OAuth (solo lectura por API)',
+            lee: 'remitente, asunto, fecha y extracto, solo bajo petición con correo_oauth',
+          }
+        : {}),
       flagActivo,
       estado,
       fichas: detalle,
