@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import type { AgentTool } from '@earendil-works/pi-agent-core';
 import { lazySchema, Type } from '../core/lazy-schema.js';
+import { impedimentoLectura, normalizarLectura } from '../movil/evidencia-lectura.js';
 import type { AccionMovil, PlataformaMovil, PuenteMovil, RespuestaMovil } from '../movil/puente.js';
 import {
   esIdReciboMovil,
@@ -183,7 +184,7 @@ function lineaEstadoRun(estado: ReturnType<GuardiaRunMovil['estado']>): string {
   }
   for (const run of estado.needs) {
     partes.push(
-      `needs: el run ${run.runId} («${run.objetivo}») espera verificación; siguiente paso: leer la pantalla y, si cambió, repetir leer con run_id=${run.runId} y verificacion=cambio. No repitas el gesto.`,
+      `needs: el run ${run.runId} («${run.objetivo}») espera verificación. Solo si ves el resultado solicitado, usa leer con run_id=${run.runId} y verificacion=cambio. No repitas el gesto.`,
     );
   }
   return partes.length ? `\n${partes.join('\n')}` : '';
@@ -271,10 +272,9 @@ function huella(plataforma: PlataformaMovil, contenido: string) {
 
 function resumenVista(plataforma: PlataformaMovil, contenido: string, buscar?: string) {
   const vista = huella(plataforma, contenido);
-  const normalizar = (s: string) => s.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
-  const filtro = normalizar(buscar?.trim() ?? '');
+  const filtro = normalizarLectura(buscar?.trim() ?? '');
   const lineas = [...new Set(contenido.split(/\r?\n/).filter(Boolean))];
-  const visibles = filtro ? lineas.filter((l) => normalizar(l).includes(filtro)) : lineas;
+  const visibles = filtro ? lineas.filter((l) => normalizarLectura(l).includes(filtro)) : lineas;
   const texto =
     visibles.join('\n') || 'Sin coincidencias en la lectura. Prueba sin filtro o con pantalla.';
   const corto =
@@ -726,6 +726,16 @@ export function createMovilControlTool(
       // recuperado: un cambio fuera de buscar no acredita lo que se pidió ver.
       const resumen =
         accion === 'leer' ? resumenVista(plataforma, r.texto, args.buscar) : undefined;
+      const problema =
+        deseaVerificar && resumen
+          ? resumen.coincidencias === 0
+            ? 'sin-coincidencias'
+            : impedimentoLectura(
+                r.texto,
+                args.buscar,
+                r.lecturaIncompleta === true || r.texto.length >= MOVIL_MAX_LEER,
+              )
+          : undefined;
       let verificado: string | undefined;
       let reciboVerificado: string | undefined;
       if (
@@ -733,7 +743,7 @@ export function createMovilControlTool(
         args.verificacion &&
         !signal?.aborted &&
         guardia.epocaActual(plataforma) === epocaLectura &&
-        ((resumen && resumen.coincidencias > 0) || (accion === 'pantalla' && r.imagenPngBase64))
+        ((resumen && !problema) || (accion === 'pantalla' && r.imagenPngBase64))
       ) {
         try {
           const run = verificar?.(args.verificacion);
@@ -780,14 +790,21 @@ export function createMovilControlTool(
         };
       }
       if (resumen) {
-        const sinEvidencia = deseaVerificar && resumen.coincidencias === 0;
-        const aviso = sinEvidencia ? '\nNo he verificado el gesto. No lo repitas.' : '';
+        const motivo =
+          problema &&
+          {
+            'sin-coincidencias': 'No aparece lo que buscabas.',
+            'lectura-incompleta': 'La lectura está incompleta.',
+            'vista-en-transicion': 'La pantalla sigue cambiando.',
+            'sin-evidencia': 'No veo el resultado en el texto de la aplicación.',
+          }[problema];
+        const aviso = motivo ? `\n${motivo} No he verificado el gesto. No lo repitas.` : '';
         return {
           content: [text(resumen.texto + aviso + estadoLinea)],
           details: {
             ...lectura,
             vista: resumen.vista,
-            ...(sinEvidencia ? { problema_lectura: 'sin-coincidencias' } : {}),
+            ...(problema ? { problema_lectura: problema } : {}),
           },
         };
       }

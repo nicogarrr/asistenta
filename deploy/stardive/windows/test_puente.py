@@ -171,6 +171,38 @@ class BridgeTest(unittest.TestCase):
         self.assertEqual(run.call_count, 2)
 
     @patch("puente._run")
+    def test_informa_de_lecturas_incompletas_sin_ocultar_el_texto(self, run):
+        cabecera = "Button, label: '144', {{2, 4}, {10, 20}}"
+        for datos in [
+                dict(source=cabecera, truncated=True),
+                dict(source=cabecera, loading=True),
+                dict(source=cabecera, viewport_warning="vista incompleta"),
+                dict(source=cabecera + "\nStaticText, label: '" + "z" * 170 + "'"),
+                dict(source=(cabecera + "\n") * 500)]:
+            with self.subTest(campos=list(datos)):
+                run.return_value = respuesta(datos)
+                lectura = self.phone.leer()
+                self.assertTrue(lectura["lectura_disponible"])
+                self.assertTrue(lectura["lectura_incompleta"])
+                self.assertIn("144", lectura["texto"])
+        self.assertEqual(run.call_count, 5)
+
+    @patch("puente._run")
+    def test_marca_recortes_en_ocr_y_adb(self, run):
+        item = {"label": "144" + "z" * 110, "center_x": 7, "center_y": 9}
+        run.side_effect = [respuesta({"source": ""}), respuesta({"items": [item]})]
+        ocr = self.phone.leer()
+        self.assertIn("144", ocr["texto"])
+        self.assertTrue(ocr["lectura_incompleta"])
+        for etiqueta, n in [("144", 201), ("144" + "x" * 100, 1)]:
+            nodo = f'<node text="{etiqueta}" bounds="[0,2][20,40]"/>'
+            run.side_effect = [ok(b""), ok(("<hierarchy>" + nodo * n + "</hierarchy>").encode()), ok(b"")]
+            lectura = AndroidAdb(serial="simulado").leer()
+            self.assertTrue(lectura["lectura_disponible"])
+            self.assertTrue(lectura["lectura_incompleta"])
+            self.assertIn("144", lectura["texto"])
+
+    @patch("puente._run")
     def test_launch_unconfirmed(self, run):
         run.return_value = ok(b"No activities found")
         with self.assertRaises(Fallo):

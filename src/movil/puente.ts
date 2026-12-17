@@ -56,6 +56,7 @@ export interface RespuestaMovil {
   texto: string;
   entrega: 'hecho' | 'no-enviado' | 'desconocido';
   imagenPngBase64?: string;
+  lecturaIncompleta?: boolean;
   problemaLectura?: 'sin-controles' | 'sin-captura' | 'captura-invalida';
 }
 
@@ -260,6 +261,15 @@ export class PuenteMovil {
         imagenPngBase64: dato,
       };
     }
-    return { ok: true, entrega: 'hecho', texto: texto || 'Hecho.' };
+    const parcial =
+      peticion.accion === 'leer' &&
+      datos.lectura_incompleta !== undefined &&
+      datos.lectura_incompleta !== false;
+    return {
+      ok: true,
+      entrega: 'hecho',
+      texto: texto || 'Hecho.',
+      ...(parcial ? { lecturaIncompleta: true } : {}),
+    };
   }
 }

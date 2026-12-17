@@ -24,7 +24,8 @@ Protocolo (POST /rpc, JSON):
    escribir|deslizar|abrir|inicio|atras", "x":..,"y":..,"x2":..,"y2":..,
    "texto":..,"app":..,"etiqueta":..}
 Respuesta: {"ok": true, "texto": "...", "imagen_png_base64": "..."?,
-            "entrega": "hecho|no-enviado|desconocido", "lectura_disponible": bool?}
+            "entrega": "hecho|no-enviado|desconocido", "lectura_disponible": bool?,
+            "lectura_incompleta": bool?}
 Coordenadas: iPhone en puntos (como iCTRL); Android en píxeles (como ADB).
 «leer» devuelve una línea por elemento con su centro, listo para tocar.
 """
@@ -106,6 +107,7 @@ class AndroidAdb:
             raiz = ET.fromstring(xml)
         except ET.ParseError:
             raise Fallo("el árbol de Android no se pudo leer", "desconocido")
+        incompleta = False
         for nodo in raiz.iter("node"):
             if nodo.get("password") == "true":
                 continue
@@ -113,13 +115,17 @@ class AndroidAdb:
             m = re.match(r"\[(\d+),(\d+)\]\[(\d+),(\d+)\]", nodo.get("bounds") or "")
             if not texto or not m:
                 continue
+            if len(lineas) >= 200:
+                incompleta = True
+                break
+            incompleta |= len(texto) > 80 or len(texto.splitlines()) > 1
             x1, y1, x2, y2 = map(int, m.groups())
             marca = " [pulsable]" if nodo.get("clickable") == "true" else ""
             lineas.append(f"«{texto[:80]}» centro ({(x1+x2)//2}, {(y1+y2)//2}){marca}")
-            if len(lineas) >= 200:
-                break
-        return {"texto": ("\n".join(lineas) or "Sin elementos con texto en pantalla.")[:MAX_LEER],
-                "lectura_disponible": bool(lineas)}
+        texto = "\n".join(lineas)
+        return {"texto": texto[:MAX_LEER] or "Sin elementos con texto en pantalla.",
+                "lectura_disponible": bool(lineas),
+                "lectura_incompleta": incompleta or len(texto) > MAX_LEER}
 
     def tocar(self, x, y, etiqueta=""):
         self._adb("shell", "input", "tap", str(int(x)), str(int(y)))
@@ -218,7 +224,10 @@ class IphoneIctrl:
         return {"texto": "Pantalla del iPhone (1 píxel por punto).", "imagen_png_base64": data}
 
     def leer(self):
-        source = self._call("page_source", {"visible_only": True}).get("source", "")
+        resultado = self._call("page_source", {"visible_only": True})
+        source = resultado.get("source", "")
+        incompleta = any(resultado.get(k) for k in ("truncated", "loading", "viewport_warning",
+                                                      "overlay_suspected", "system_alert", "blocked_by"))
         num = r"(-?\d+(?:\.\d+)?)"
         frame = re.compile(r"\{\{" + num + r",\s*" + num + r"\},\s*\{" + num + r",\s*" + num + r"\}\}$")
         lines = []
@@ -228,7 +237,8 @@ class IphoneIctrl:
             if "SecureTextField" in line:
                 continue
             match = frame.search(line)
-            descripcion = (line[:match.start()] if match else line).strip()[:160]
+            original = (line[:match.start()] if match else line).strip()
+            descripcion = original[:160]
             tipo = descripcion.partition(",")[0].strip()
             if match:
                 x, y, w, h = map(float, match.groups())
@@ -244,6 +254,7 @@ class IphoneIctrl:
                 salida = f"{descripcion} (sin coordenadas)"
             else:
                 continue
+            incompleta |= len(original) > len(descripcion)
             longitud += len(salida) + bool(lines)
             lines.append(salida)
             if longitud > MAX_LEER:
@@ -255,7 +266,11 @@ class IphoneIctrl:
                 # Vision es una lectura de respaldo, nunca una segunda
                 # acción. No se activa si el árbol contiene un campo seguro.
                 try:
-                    items = self._call("screen_text").get("items", [])
+                    resultado_ocr = self._call("screen_text")
+                    items = resultado_ocr.get("items", [])
+                    incompleta |= any(resultado_ocr.get(k) for k in ("truncated", "blocked_by", "system_alert"))
+                    if isinstance(items, list):
+                        incompleta |= len(items) > 200 or resultado_ocr.get("count", len(items)) != len(items)
                 except Fallo:
                     items = []
                 for item in items[:200] if isinstance(items, list) else ():
@@ -266,12 +281,15 @@ class IphoneIctrl:
                     if (type(x) in (int, float) and type(y) in (int, float) and
                             0 <= x <= 65535 and 0 <= y <= 65535 and
                             isinstance(label, str) and label.strip()):
+                        incompleta |= len(label.strip()) > 100 or len(label.strip().splitlines()) > 1
                         ocr.append(f"«{label.strip()[:100]}» centro ({x:g}, {y:g})")
             if ocr:
                 lines = ["OCR local del iPhone. Comprueba la posición antes de tocar.", *ocr]
                 disponible = True
-        return {"texto": "\n".join(lines)[:MAX_LEER] if disponible else "Sin elementos. Prueba pantalla.",
-                "lectura_disponible": disponible}
+        texto = "\n".join(lines)
+        return {"texto": texto[:MAX_LEER] if disponible else "Sin elementos. Prueba pantalla.",
+                "lectura_disponible": disponible,
+                "lectura_incompleta": incompleta or len(texto) > MAX_LEER}
 
     def tocar(self, x, y, etiqueta=""):
         self._call("tap", {"x": float(x), "y": float(y)})
