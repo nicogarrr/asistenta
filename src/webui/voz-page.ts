@@ -1,6 +1,7 @@
 import { type AvatarConfig, avatarConfig, escapeHtml, renderAvatarScript } from './avatar.js';
 import { renderBargeInScript } from './barge-in.js';
 import { renderMiniAppReadyScript } from './miniapp.js';
+import { VOZ_ENCARGO_JS } from './voz-encargo.js';
 import { VOZ_WAV_JS } from './voz-wav.js';
 /**
  * /voz: hablar con Asistenta desde el móvil (Mini App de Telegram con /voz, o el
@@ -70,6 +71,15 @@ export function renderVozPage(cfg: AvatarConfig = avatarConfig()): string {
   }
   .cabecera-voz .nombre { font-weight: 700; }
   .cabecera-voz a { margin-left: auto; color: var(--accent); font-size: 15px; }
+  .continuidad-voz { margin: 0 16px; }
+  .continuidad-voz button {
+    min-height: 44px; padding: 6px 12px; border-radius: 10px; border: 1px solid var(--border);
+    font: inherit; font-size: 15px; background: var(--surface); color: var(--accent);
+    cursor: pointer;
+  }
+  .continuidad-voz button:disabled { opacity: .65; cursor: progress; }
+  #estado-ultimo-encargo { color: var(--muted); font-size: 15px; overflow-wrap: anywhere; max-width: 62ch; }
+  #estado-ultimo-encargo:not(:empty) { margin-top: 6px; }
   main { flex: 1; padding: 16px; overflow-y: auto; display: flex; flex-direction: column; gap: 8px; }
   .yo, .ella { margin: 0; padding: 10px 14px; border-radius: 14px; max-width: 88%; white-space: pre-wrap; word-break: break-word; }
   .yo { background: #1c3a54; border: 1px solid #2a5579; margin-left: auto; }
@@ -191,6 +201,10 @@ export function renderVozPage(cfg: AvatarConfig = avatarConfig()): string {
   <a href="/">Panel</a>
   <a href="/#tarjeta-chat" style="margin-left:0">Chat</a>
 </header>
+<section class="continuidad-voz" aria-label="Continuidad entre dispositivos">
+  <button id="ver-ultimo-encargo" type="button" aria-controls="estado-ultimo-encargo">Ver último encargo</button>
+  <div id="estado-ultimo-encargo" role="status" aria-atomic="true"></div>
+</section>
 <main id="chat" aria-live="polite"></main>
 <footer>
   <div class="estado-fila">
@@ -313,6 +327,7 @@ ${renderBargeInScript()}
     decir('Abre esto desde Telegram con /voz, o abre antes el panel con tu token en este navegador.');
   }
 
+${VOZ_ENCARGO_JS}
   // iOS solo deja sonar audio que nace de un toque: el primer «Hablar» desbloquea este
   // reproductor con un instante de silencio y luego se reutiliza para la voz del PC.
   var reproductor = new Audio();
