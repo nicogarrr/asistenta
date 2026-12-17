@@ -27,7 +27,8 @@
  * para que «¿de dónde sabes eso?» tenga respuesta verificable, no una
  * invención del modelo.
  */
-import { type MemoryEntry, type MemoryStore, memoryScopesFor } from '../memory.js';
+import { localDay } from '../datecontext.js';
+import { type MemoryEntry, type MemoryStore, memoriaCaducada, memoryScopesFor } from '../memory.js';
 import {
   esSuperficieDueno,
   OWNER_UNIFIED_SCOPE,
@@ -197,6 +198,8 @@ export function explicarOrigen(
         ? `Ya no está vigente: lo sustituyó [${next.id}] (${next.date}): «${next.text}».`
         : `Ya no está vigente: lo sustituyó [${entry.supersededBy}].`,
     );
+  } else if (memoriaCaducada(entry, localDay())) {
+    lineas.push('Ya no está vigente: caducó.');
   } else {
     lineas.push('Sigue vigente.');
   }

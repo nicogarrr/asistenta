@@ -15,7 +15,7 @@
  */
 import { localDay } from '../datecontext.js';
 import { envSwitchOn } from '../env-flags.js';
-import type { MemoryEntry, MemoryStore } from '../memory.js';
+import { type MemoryEntry, type MemoryStore, memoriaCaducada } from '../memory.js';
 
 export const LEARNED_TAG = 'aprendido';
 /** Reglas aprendidas activas por chat; al pasar, se olvida la más vieja. */
@@ -380,13 +380,17 @@ export function learnedRules(memory: MemoryStore, scopes: readonly string[]): Me
   // ámbito salían primero aunque fueran viejas y el tope borraba las nuevas. Cada
   // ámbito de nuevo a viejo y luego por fecha y hora (las reglas viejas sin hora cuentan
   // como de primera hora); con la misma fecha y hora, gana el primer ámbito.
+  const today = localDay();
   const when = (e: MemoryEntry): string => `${e.date} ${e.time ?? ''}`;
   return (
     [...new Set(scopes)]
       .flatMap((scope) =>
         memory
           .all(scope)
-          .filter((e) => e.supersededBy === null && e.tags.includes(LEARNED_TAG))
+          .filter(
+            (e) =>
+              e.supersededBy === null && e.tags.includes(LEARNED_TAG) && !memoriaCaducada(e, today),
+          )
           .reverse(),
       )
       .sort((a, b) => (when(a) === when(b) ? 0 : when(a) < when(b) ? 1 : -1))
