@@ -244,7 +244,7 @@ ${renderBargeInScript()}
   var otraVez = document.getElementById('reintentar');
   // Tope de /api/voz: pasado esto, error claro y «Reintentar» (antes esperaba sin fin).
   var TOPE_VOZ_MS = 60000;
-  var grabador = null, trozos = [], flujo = null, vigia = null;
+  var grabador = null, trozos = [], flujo = null, vigia = null, ctxNivel = null, apertura = null;
   var hablandoDirecto = false;
   var urlAudioActiva = null;
   var peticionActiva = null, convirtiendo = false;
@@ -254,7 +254,7 @@ ${renderBargeInScript()}
 
   function fijarFase(fase) {
     if (fase === 'hablando') vigilarBarge();
-    else if (fase === 'grabando' || fase === 'reposo') pararBarge();
+    else if (fase === 'grabando' || fase === 'reposo' || (!sonando && !hablandoDirecto)) pararBarge();
     if (orbeCaja) orbeCaja.setAttribute('data-fase', fase);
     if (estadoPunto) estadoPunto.setAttribute('data-fase', fase);
     boton.classList.remove('grabando', 'pensando', 'hablando');
@@ -333,30 +333,45 @@ ${renderBargeInScript()}
   // Barge-in por voz: con manos libres, el micro sigue abierto mientras hablo
   // (cancelación de eco) y si hablas encima, me callo y te escucho. El detector
   // exige voz sostenida muy por encima del eco residual para no cortarme sola.
-  var bargeFlujo = null, bargeVigia = null, bargeDetector = null;
+  function cerrarContexto(ctx) {
+    if (!ctx) return;
+    try { var p = ctx.close(); if (p && p.catch) p.catch(function () {}); } catch (e) {}
+  }
+  function soltarMicro(micro) {
+    if (micro) micro.getTracks().forEach(function (t) { t.stop(); });
+  }
+  // En el navegador setInterval devuelve un número: no guarda el AudioContext.
+  var bargeFlujo = null, bargeVigia = null, bargeDetector = null, ctxBarge = null, vigilancia = null;
   function pararBarge() {
-    if (bargeVigia) { clearInterval(bargeVigia); try { bargeVigia.ctx.close(); } catch (e) {} bargeVigia = null; }
-    if (bargeFlujo) { bargeFlujo.getTracks().forEach(function (t) { t.stop(); }); bargeFlujo = null; }
+    vigilancia = null;
+    if (bargeVigia !== null) { clearInterval(bargeVigia); bargeVigia = null; }
+    cerrarContexto(ctxBarge); ctxBarge = null;
+    soltarMicro(bargeFlujo); bargeFlujo = null;
     bargeDetector = null;
   }
   function vigilarBarge() {
-    if (!manos.checked || !barge.checked || bargeVigia || !window.asistentaBargeIn) return;
+    if (!manos.checked || !barge.checked || vigilancia || !window.asistentaBargeIn) return;
     if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) return;
+    // «Hablando» puede llegar dos veces antes de resolver el permiso (voz del móvil).
+    var solicitud = {}; vigilancia = solicitud;
     navigator.mediaDevices.getUserMedia({
       audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true }
     }).then(function (flujoBarge) {
-      if (!estaHablando() || !manos.checked || !barge.checked) {
-        flujoBarge.getTracks().forEach(function (t) { t.stop(); });
+      if (vigilancia !== solicitud || !estaHablando() || !manos.checked || !barge.checked) {
+        if (vigilancia === solicitud) vigilancia = null;
+        soltarMicro(flujoBarge);
         return;
       }
       bargeFlujo = flujoBarge;
       bargeDetector = window.asistentaBargeIn.crearDetector();
       bargeDetector.reiniciar(Date.now());
       var ctx = new (window.AudioContext || window.webkitAudioContext)();
+      ctxBarge = ctx;
       var fuente = ctx.createMediaStreamSource(flujoBarge);
       var an = ctx.createAnalyser(); an.fftSize = 1024; fuente.connect(an);
       var buf = new Uint8Array(an.fftSize);
       bargeVigia = setInterval(function () {
+        if (vigilancia !== solicitud) return;
         an.getByteTimeDomainData(buf);
         var suma = 0;
         for (var i = 0; i < buf.length; i++) { var v = (buf[i] - 128) / 128; suma += v * v; }
@@ -366,21 +381,27 @@ ${renderBargeInScript()}
           interrumpir();
         }
       }, 50);
-      bargeVigia.ctx = ctx;
-    }).catch(function () { /* sin micro para vigilar: queda el toque para interrumpir */ });
+    }).catch(function () {
+      if (vigilancia === solicitud) pararBarge(); // queda el toque para interrumpir
+    });
   }
   // Manos libres sin que la pantalla se duerma a mitad de conversación.
   var bloqueoPantalla = null;
   function mantenerPantalla() {
     if (!manos.checked || bloqueoPantalla || !navigator.wakeLock) return;
     navigator.wakeLock.request('screen').then(function (b) {
+      if (!manos.checked || bloqueoPantalla) return b.release();
       bloqueoPantalla = b;
-      b.addEventListener('release', function () { bloqueoPantalla = null; });
+      b.addEventListener('release', function () { if (bloqueoPantalla === b) bloqueoPantalla = null; });
     }).catch(function () {});
   }
   manos.addEventListener('change', function () {
     if (manos.checked) mantenerPantalla();
-    else if (bloqueoPantalla) { try { bloqueoPantalla.release(); } catch (e) {} bloqueoPantalla = null; pararBarge(); }
+    else {
+      if (apertura && apertura.automatica) cancelarApertura();
+      pararBarge(); // También sin Wake Lock o si el navegador rechazó mantener la pantalla.
+      if (bloqueoPantalla) { try { bloqueoPantalla.release(); } catch (e) {} bloqueoPantalla = null; }
+    }
   });
   document.addEventListener('visibilitychange', function () {
     if (document.visibilityState === 'visible') mantenerPantalla();
@@ -590,12 +611,17 @@ ${renderBargeInScript()}
   function seg(ms) { return (Math.round((ms || 0) / 100) / 10).toString().replace('.', ',') + ' s'; }
   function siguiente() {
     fijarFase('reposo');
-    if (manos.checked) empezar(); else decir('Pulsa el botón y habla.');
+    if (manos.checked) empezar(true); else decir('Pulsa el botón y habla.');
   }
 
+  function pararNivel() {
+    if (vigia !== null) { clearInterval(vigia); vigia = null; }
+    cerrarContexto(ctxNivel); ctxNivel = null;
+  }
   function vigilarNivelYSilencio(autoParar) {
     try {
       var ctx = new (window.AudioContext || window.webkitAudioContext)();
+      ctxNivel = ctx;
       var fuente = ctx.createMediaStreamSource(flujo);
       var an = ctx.createAnalyser(); an.fftSize = 1024; fuente.connect(an);
       var buf = new Uint8Array(an.fftSize), habla = false, callado = 0, t0 = Date.now();
@@ -609,41 +635,67 @@ ${renderBargeInScript()}
           if ((habla && callado >= 1400) || Date.now() - t0 > 60000) parar();
         }
       }, 100);
-      vigia.ctx = ctx;
-    } catch (e) {}
+    } catch (e) { pararNivel(); } // si no hay medidor, aún se puede enviar a mano
   }
 
-  function empezar() {
-    if (!token) return;
-    if (!navigator.mediaDevices || !window.MediaRecorder) { decir('Este navegador no deja grabar. Prueba en Chrome o Safari.'); return; }
+  function liberarEntrada() {
+    pararNivel();
+    soltarMicro(flujo); flujo = null;
+    fijarNivel(0);
+  }
+  function falloGrabador() {
+    grabador = null; trozos = [];
+    liberarEntrada();
+    fijarFase('reposo');
+    decir('No se ha podido grabar. Prueba otra vez.');
+  }
+  function cancelarApertura() {
+    apertura = null; fijarFase('reposo'); decir('Grabación cancelada.');
+  }
+  function empezar(automatica) {
+    if (!token || apertura || grabador) return;
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia || !window.MediaRecorder) { decir('Este navegador no deja grabar. Prueba en Chrome o Safari.'); return; }
+    var solicitud = { automatica: !!automatica }; apertura = solicitud;
+    fijarFase('pensando'); boton.textContent = '✕ Cancelar'; decir('Abriendo el micrófono…');
     navigator.mediaDevices.getUserMedia({
       audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true }
     }).then(function (s) {
+      if (apertura !== solicitud) { soltarMicro(s); return; }
+      apertura = null;
       flujo = s; trozos = [];
-      grabador = new MediaRecorder(s);
-      grabador.ondataavailable = function (e) { if (e.data && e.data.size) trozos.push(e.data); };
-      grabador.onstop = enviar;
-      grabador.start();
+      try {
+        var actual = new MediaRecorder(s);
+        grabador = actual;
+        actual.ondataavailable = function (e) { if (grabador === actual && e.data && e.data.size) trozos.push(e.data); };
+        actual.onstop = function () { if (grabador === actual) enviar(); };
+        actual.onerror = function () { if (grabador === actual) falloGrabador(); };
+        actual.start();
+      } catch (e) { falloGrabador(); return; }
       fijarFase('grabando');
       decir(manos.checked ? 'Escuchando… (corto solo al callarte)' : 'Escuchando… pulsa para enviar.');
       vigilarNivelYSilencio(manos.checked);
-    }).catch(function () { decir('Sin permiso para el micrófono. Actívalo para Telegram o el navegador en los ajustes del móvil.'); });
+    }, function () {
+      if (apertura !== solicitud) return;
+      apertura = null; fijarFase('reposo');
+      decir('Sin permiso para el micrófono. Actívalo para Telegram o el navegador en los ajustes del móvil.');
+    });
   }
 
   ${VOZ_WAV_JS}
 
   function parar() {
-    if (vigia) { clearInterval(vigia); try { vigia.ctx.close(); } catch (e) {} vigia = null; }
-    if (grabador && grabador.state !== 'inactive') grabador.stop();
-    if (flujo) flujo.getTracks().forEach(function (t) { t.stop(); });
-    fijarNivel(0);
+    try { if (grabador && grabador.state !== 'inactive') grabador.stop(); }
+    catch (e) { falloGrabador(); return; }
+    liberarEntrada();
     fijarFase('reposo');
   }
 
   function enviar() {
+    liberarEntrada(); // onstop también puede llegar al terminar la pista por sí sola
     var tipo = (grabador && grabador.mimeType) || 'audio/webm';
     var audio = new Blob(trozos, { type: tipo });
-    if (!audio.size) { decir('No ha llegado audio.'); return; }
+    grabador = null; trozos = [];
+    if (!audio.size) { fijarFase('reposo'); decir('No ha llegado audio.'); return; }
     fijarFase('pensando'); decir('Pensando…');
     // El móvil decodifica su propio mp4/webm y manda WAV: el PC no necesita ffmpeg.
     var gen = generacion;
@@ -661,11 +713,10 @@ ${renderBargeInScript()}
     return blob.arrayBuffer().then(function (buf) {
       var ctx = new C();
       return new Promise(function (ok, ko) { ctx.decodeAudioData(buf, ok, ko); }).then(function (ab) {
-        try { ctx.close(); } catch (e) {}
         var canales = [];
         for (var i = 0; i < ab.numberOfChannels; i++) canales.push(ab.getChannelData(i));
         return new Blob([wavMono16k(canales, ab.sampleRate)], { type: 'audio/wav' });
-      });
+      }).finally(function () { cerrarContexto(ctx); });
     });
   }
 
@@ -788,6 +839,7 @@ ${renderBargeInScript()}
 
   boton.addEventListener('click', function () {
     desbloquear();
+    if (apertura) { cancelarApertura(); return; }
     if (grabador && grabador.state === 'recording') parar();
     else if (estaHablando() || peticionActiva || convirtiendo) interrumpir();
     else empezar();
