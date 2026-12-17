@@ -3,7 +3,7 @@ import json
 import subprocess
 import unittest
 from unittest.mock import patch
-from puente import AndroidAdb, IphoneIctrl, Fallo, despachar
+from puente import AndroidAdb, IphoneIctrl, Fallo, Mock, despachar
 
 
 def ok(data):
@@ -58,8 +58,18 @@ class BridgeTest(unittest.TestCase):
     @patch("puente._run")
     def test_no_ocr_with_secure_field(self, run):
         run.return_value = ok(b'{"result":{"source":"SecureTextField, value: secret, {{0, 0}, {20, 20}}"}}')
-        self.assertNotIn("secret", self.phone.leer()["texto"])
+        lectura = self.phone.leer()
+        self.assertNotIn("secret", lectura["texto"])
+        self.assertFalse(lectura["lectura_disponible"])
         self.assertEqual(run.call_count, 1)
+
+    @patch("puente._run")
+    def test_lectura_sin_controles_no_es_evidencia(self, run):
+        run.side_effect = [ok(b'{"result":{"source":""}}'), ok(b'{"result":{"items":[]}}')]
+        self.assertFalse(self.phone.leer()["lectura_disponible"])
+        run.side_effect = [ok(b""), ok(b"<hierarchy/>"), ok(b"")]
+        self.assertFalse(AndroidAdb(serial="a").leer()["lectura_disponible"])
+        self.assertTrue(despachar({"iphone": Mock()}, dict(plataforma="iphone", accion="leer"))["lectura_disponible"])
 
     @patch("puente._run")
     def test_launch_unconfirmed(self, run):

@@ -24,7 +24,7 @@ Protocolo (POST /rpc, JSON):
    escribir|deslizar|abrir|inicio|atras", "x":..,"y":..,"x2":..,"y2":..,
    "texto":..,"app":..,"etiqueta":..}
 Respuesta: {"ok": true, "texto": "...", "imagen_png_base64": "..."?,
-            "entrega": "hecho|no-enviado|desconocido"}
+            "entrega": "hecho|no-enviado|desconocido", "lectura_disponible": bool?}
 Coordenadas: iPhone en puntos (como iCTRL); Android en píxeles (como ADB).
 «leer» devuelve una línea por elemento con su centro, listo para tocar.
 """
@@ -118,7 +118,8 @@ class AndroidAdb:
             lineas.append(f"«{texto[:80]}» centro ({(x1+x2)//2}, {(y1+y2)//2}){marca}")
             if len(lineas) >= 200:
                 break
-        return {"texto": ("\n".join(lineas) or "Sin elementos con texto en pantalla.")[:MAX_LEER]}
+        return {"texto": ("\n".join(lineas) or "Sin elementos con texto en pantalla.")[:MAX_LEER],
+                "lectura_disponible": bool(lineas)}
 
     def tocar(self, x, y, etiqueta=""):
         self._adb("shell", "input", "tap", str(int(x)), str(int(y)))
@@ -228,7 +229,8 @@ class IphoneIctrl:
                     ocr.append(f"«{str(item['label'])[:100]}» centro ({x:g}, {y:g})")
             if ocr:
                 lines = ["OCR local del iPhone. Comprueba la posición antes de tocar.", *ocr]
-        return {"texto": "\n".join(lines)[:MAX_LEER] or "Sin elementos. Prueba pantalla."}
+        return {"texto": "\n".join(lines)[:MAX_LEER] or "Sin elementos. Prueba pantalla.",
+                "lectura_disponible": bool(lines)}
 
     def tocar(self, x, y, etiqueta=""):
         self._call("tap", {"x": float(x), "y": float(y)})
@@ -265,7 +267,7 @@ class Mock:
     """Para probar el puente y asistenta sin teléfono (--mock)."""
     def estado(self): return {"texto": "Mock conectado."}
     def pantalla(self): return {"texto": "Pantalla mock (sin imagen)."}
-    def leer(self): return {"texto": "«Aceptar» centro (100, 200) [pulsable]"}
+    def leer(self): return {"texto": "«Aceptar» centro (100, 200) [pulsable]", "lectura_disponible": True}
     def tocar(self, x, y, etiqueta=""): return {"texto": f"Tocado mock ({x}, {y})."}
     def escribir(self, texto): return {"texto": "Escrito mock."}
     def deslizar(self, *a): return {"texto": "Deslizado mock."}

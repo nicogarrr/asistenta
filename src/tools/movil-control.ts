@@ -178,7 +178,7 @@ function lineaEstadoRun(guardia: GuardiaRunMovil, plataforma: PlataformaMovil): 
   }
   for (const run of estado.needs) {
     partes.push(
-      `needs: el run ${run.runId} («${run.objetivo}») espera verificación; siguiente paso: leer la pantalla y, si cambió, repetir leer con run_id=${run.runId} y verificacion=cambio. No repitas la acción final.`,
+      `needs: el run ${run.runId} («${run.objetivo}») espera verificación; siguiente paso: leer la pantalla y, si cambió, repetir leer con run_id=${run.runId} y verificacion=cambio. No repitas el gesto.`,
     );
   }
   return partes.length ? `\n${partes.join('\n')}` : '';
@@ -204,7 +204,9 @@ function respuestaDuplicada(registro: RunMovil) {
   return {
     content: [
       text(
-        `No repito la acción final: ya consta una vez para «${registro.objetivo}» (run ${registro.runId}, estado ${registro.estado}). Queda en needs: lee la pantalla para verificar qué pasó; aunque no veas cambio, no la repitas. Si de verdad es otra acción distinta, cambia el objetivo y la aprobación volverá a preguntar.`,
+        registro.clase !== 'final'
+          ? `No repito el gesto: el run ${registro.runId} sigue en needs. Lee la pantalla y comprueba qué pasó antes de seguir.`
+          : `No repito la acción final: ya consta una vez para «${registro.objetivo}» (run ${registro.runId}, estado ${registro.estado}). Queda en needs: lee la pantalla para verificar qué pasó; aunque no veas cambio, no la repitas. Si de verdad es otra acción distinta, cambia el objetivo y la aprobación volverá a preguntar.`,
       ),
     ],
     details: {
@@ -290,9 +292,9 @@ async function ejecutarMovimiento(
       : respuestaDuplicada(duplicada);
   }
   if (clase === 'final') {
-    const epoca = guardia.estado(plataforma).epoca;
+    const epoca = guardia.epocaActual(plataforma);
     const sigue = await esperaCancelable(cuentaAtrasMs, signal);
-    if (!sigue || guardia.estado(plataforma).epoca !== epoca) {
+    if (!sigue || guardia.epocaActual(plataforma) !== epoca) {
       return {
         content: [text('Cancelado en la cuenta atrás de riesgo: no se ha tocado nada.')],
         details: { entrega: 'no-enviado' },
@@ -329,7 +331,6 @@ async function ejecutarMovimiento(
   }
   let r: RespuestaMovil;
   let posterior: ReturnType<typeof resumenVista> | undefined;
-  let lecturaFallida = false;
   try {
     const cliente = puente();
     if (args.vista !== undefined) {
@@ -338,7 +339,7 @@ async function ejecutarMovimiento(
         !actual?.ok ||
         huella(plataforma, actual.texto) !== args.vista ||
         signal?.aborted ||
-        guardia.estado(plataforma).epoca !== intento.run.epoca
+        guardia.epocaActual(plataforma) !== intento.run.epoca
       ) {
         guardia.completar(intento.run.runId, 'no-enviado');
         return {
@@ -370,15 +371,14 @@ async function ejecutarMovimiento(
       r.ok &&
       args.look &&
       !signal?.aborted &&
-      guardia.estado(plataforma).epoca === intento.run.epoca
+      guardia.epocaActual(plataforma) === intento.run.epoca
     ) {
       try {
         const despues = await cliente.llamar({ plataforma, accion: 'leer' }, signal);
-        if (despues.ok && !signal?.aborted)
+        if (despues.ok && !signal?.aborted && guardia.epocaActual(plataforma) === intento.run.epoca)
           posterior = resumenVista(plataforma, despues.texto, args.buscar);
-        else lecturaFallida = true;
       } catch {
-        lecturaFallida = true;
+        // Sin lectura válida, el gesto ya enviado queda pendiente de comprobar.
       }
     }
   } catch {
@@ -399,7 +399,8 @@ async function ejecutarMovimiento(
       },
     };
   }
-  const run = guardia.completar(intento.run.runId, r.entrega);
+  const lecturaFallida = r.ok && args.look === true && !posterior;
+  const run = guardia.completar(intento.run.runId, r.entrega, lecturaFallida);
   const details = {
     entrega: r.entrega,
     estado_run: run?.estado,
@@ -430,7 +431,7 @@ async function ejecutarMovimiento(
   const extra = posterior
     ? `\n${posterior.texto}`
     : lecturaFallida
-      ? '\nEl gesto se envió. Falló la lectura posterior. Mira antes de repetir.'
+      ? `\nEl gesto se envió. Falló la lectura posterior. Comprueba el run ${intento.run.runId} con leer o pantalla; no repitas el gesto.`
       : '';
   return {
     content: [text(r.texto + sufijoFinal + extra)],
@@ -576,9 +577,11 @@ export function createMovilControlTool(
         return {
           content: [
             text(
-              r.entrega === 'no-enviado'
-                ? `No se ha hecho: ${r.texto}`
-                : `Sin saber si se ha hecho: ${r.texto}`,
+              accion === 'leer'
+                ? `No se pudo leer la pantalla: ${r.texto}`
+                : r.entrega === 'no-enviado'
+                  ? `No se ha hecho: ${r.texto}`
+                  : `Sin saber si se ha hecho: ${r.texto}`,
             ),
           ],
           details: { entrega: r.entrega },

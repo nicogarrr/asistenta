@@ -189,7 +189,8 @@ export class GuardiaRunMovil {
     this.#nuevoId = opts.nuevoId ?? (() => randomUUID().slice(0, 8));
   }
 
-  #epoca(recurso: string): number {
+  /** Consultar una corrección entre dos RPC no requiere copiar todos los pendientes. */
+  epocaActual(recurso: string): number {
     return this.#epocas.get(recurso) ?? 0;
   }
 
@@ -260,7 +261,7 @@ export class GuardiaRunMovil {
    */
   intentar(desc: DescripcionAccionMovil): ResultadoIntentoMovil {
     this.#purgarClaves();
-    const epoca = this.#epoca(desc.recurso);
+    const epoca = this.epocaActual(desc.recurso);
     if (desc.runId) {
       const previo = this.#runs.get(desc.runId);
       if (previo && previo.recurso !== desc.recurso) return { tipo: 'otro-dispositivo' };
@@ -299,10 +300,14 @@ export class GuardiaRunMovil {
    * Cierra el intento con lo que se sabe de la entrega y suelta el lock.
    * - `no-enviado`: no salió nada; la clave se borra y reintentar es seguro.
    * - `desconocido`: `needs`; mirar la pantalla, no repetir.
-   * - `hecho` en acción final: `needs` hasta verificar la pantalla.
+   * - `hecho` en acción final o con lectura fallida: `needs` hasta verificar la pantalla.
    * - `hecho` moviendo sin más: hecho, hito acción enviada.
    */
-  completar(runId: string, entrega: 'hecho' | 'no-enviado' | 'desconocido'): RunMovil | null {
+  completar(
+    runId: string,
+    entrega: 'hecho' | 'no-enviado' | 'desconocido',
+    lecturaFallida = false,
+  ): RunMovil | null {
     const run = this.#runs.get(runId);
     if (!run || this.#locks.get(run.recurso) !== run) return null;
     this.#locks.delete(run.recurso);
@@ -313,7 +318,7 @@ export class GuardiaRunMovil {
       if (run.claveIdempotencia) this.#claves.delete(run.claveIdempotencia);
       run.estado = 'sin-enviar';
       run.hito = 'sin-enviar';
-    } else if (entrega === 'desconocido' || run.clase === 'final') {
+    } else if (entrega === 'desconocido' || run.clase === 'final' || lecturaFallida) {
       // Un run revocado en vuelo no resucita como hecho: queda en needs
       // para que una persona mire qué pasó antes de seguir.
       run.estado = 'needs';
@@ -356,7 +361,7 @@ export class GuardiaRunMovil {
    * run cae en `needs`. Las claves finales se conservan a propósito.
    */
   revocarPorCorreccion(recurso: string): { epoca: number; revocados: RunMovil[] } {
-    const epoca = this.#epoca(recurso) + 1;
+    const epoca = this.epocaActual(recurso) + 1;
     this.#epocas.set(recurso, epoca);
     const revocados: RunMovil[] = [];
     for (const run of this.#runs.values()) {
@@ -375,7 +380,7 @@ export class GuardiaRunMovil {
     const titular = this.#locks.get(recurso);
     return {
       recurso,
-      epoca: this.#epoca(recurso),
+      epoca: this.epocaActual(recurso),
       titular: titular ? { ...titular } : null,
       needs: [...this.#runs.values()]
         .filter((r) => r.recurso === recurso && r.estado === 'needs')

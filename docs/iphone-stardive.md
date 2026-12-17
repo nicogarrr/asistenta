@@ -45,7 +45,7 @@ La respuesta incluye la referencia vista calculada sobre el texto completo recib
 
     {"plataforma":"android","action":"tocar","x":100,"y":200,"etiqueta":"Aceptar","vista":"<referencia de leer>","look":true}
 
-La comprobación es opcional y no detecta cambios fuera del texto que devuelve el puente. Una animación todavía puede desplazar un control entre la comprobación y el toque. Si falla la lectura posterior, el gesto sigue constando como enviado. Una acción final sigue pendiente de verificación explícita.
+La comprobación es opcional y no detecta cambios fuera del texto que devuelve el puente. Una animación todavía puede desplazar un control entre la comprobación y el toque. Una lectura vacía no genera una referencia ni confirma un gesto. Si falla la lectura posterior, el gesto sigue constando como enviado, pero pendiente de comprobar. Usa `leer` o `pantalla` con el mismo `run_id` para verificarlo sin repetirlo, incluso si solo era un desplazamiento. Una acción final sigue pendiente de verificación explícita.
 
 En PC, combina look y mapOnly para recibir los controles tras una acción sin adjuntar la imagen posterior. La verificación interna puede seguir comparando imágenes en el equipo. Si el mapa no está disponible, pide una captura por separado.
 
