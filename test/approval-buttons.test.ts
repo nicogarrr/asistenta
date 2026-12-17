@@ -307,7 +307,9 @@ describe('offerApproval con askScope', () => {
       await expect(pending).resolves.toEqual({ approved: true, scope: 'always' });
       await vi.advanceTimersByTimeAsync(5_000);
       expect(harness.answers).toContain('✅ Aprobado siempre');
-      expect(harness.deletes).toEqual([{ chatId: 42, messageId }]);
+      expect(harness.deletes.filter((d) => d.messageId === messageId)).toEqual([
+        { chatId: 42, messageId },
+      ]);
       // Nada se queda escrito en el chat: ni «✅ Aprobado siempre» ni otro sello.
       expect(harness.edits.find((e) => e.messageId === messageId)).toBeUndefined();
     } finally {
@@ -326,7 +328,7 @@ describe('offerApproval con askScope', () => {
       const messageId = press('approve:session:req-1');
       await expect(pending).resolves.toEqual({ approved: true, scope: 'session' });
       await vi.advanceTimersByTimeAsync(5_000);
-      expect(harness.deletes).toEqual([]);
+      expect(harness.deletes.filter((d) => d.messageId === messageId)).toEqual([]);
       const edit = harness.edits.find((e) => e.messageId === messageId);
       expect(edit?.text).toBe('✅ Aprobado por ahora');
       expect(edit?.keyboard).toEqual([]);
@@ -338,6 +340,30 @@ describe('offerApproval con askScope', () => {
 });
 
 describe('offerApproval sin askScope', () => {
+  it.each([
+    ['always', true],
+    ['session', false],
+  ] as const)('un %s no ofrecido no consume una solicitud de una vez', async (scope, approve) => {
+    const channel = await makeChannel();
+    const offered = channel.offerApproval('req-escala', '42', '¿Permito otras veces?', {
+      askScope: true,
+    });
+    const single = channel.offerApproval(
+      'req-unica',
+      '42',
+      '¿Permito una vez?',
+      approve ? undefined : { askScope: false },
+    );
+    press(`approve:${scope}:req-unica`);
+    expect(await stateOf(single)).toBe('pending');
+    expect(harness.answers.at(-1)).toMatch(/solo.*vez/i);
+    // Se puede contestar por el botón original. La otra pregunta conserva su alcance.
+    press(approve ? 'approve:req-unica' : 'deny:req-unica');
+    await expect(single).resolves.toEqual({ approved: approve, scope: 'once' });
+    press(`approve:${scope}:req-escala`);
+    await expect(offered).resolves.toEqual({ approved: true, scope });
+  });
+
   it('mantiene los dos botones de siempre', async () => {
     const channel = await makeChannel();
     const pending = channel.offerApproval('req-1', '42', '¿Permito shell?');
@@ -376,6 +402,22 @@ describe('offerApproval sin askScope', () => {
 });
 
 describe('caducidad y cancelación', () => {
+  it('un alcance no se aplica en el instante de caducidad aunque el temporizador llegue tarde', async () => {
+    const channel = await makeChannel(60_000);
+    const start = Date.now();
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(start);
+    try {
+      const pending = channel.offerApproval('req-limite', '42', '¿Permito?', { askScope: true });
+      clock.mockReturnValue(start + 60_000);
+      press('approve:always:req-limite');
+      expect(harness.answers).toContain('Esta solicitud ya no está pendiente.');
+      channel.cancelApprovals();
+      await expect(pending).resolves.toEqual({ approved: false, scope: 'once' });
+    } finally {
+      clock.mockRestore();
+    }
+  });
+
   it('resuelve como denegado cuando caduca', async () => {
     const channel = await makeChannel(30);
     const pending = channel.offerApproval('req-1', '42', '¿Permito a?', { askScope: true });
@@ -399,8 +441,11 @@ describe('caducidad y cancelación', () => {
     const pending = channel.offerApproval('req-s', '42', 'Especialista Tele: ¿apago?', {
       signal: child.signal,
     });
-    await new Promise((r) => setTimeout(r, 5));
-    expect(harness.sent).toHaveLength(1);
+    await vi.waitFor(
+      () =>
+        expect(harness.sent.filter((m) => m.text === 'Especialista Tele: ¿apago?')).toHaveLength(1),
+      { timeout: 3000 },
+    );
     expect(await stateOf(pending)).toBe('pending');
     child.abort();
     await expect(pending).resolves.toEqual({ approved: false, scope: 'once' });

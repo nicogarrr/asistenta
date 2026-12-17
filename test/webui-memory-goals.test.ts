@@ -65,7 +65,9 @@ describe('panel: memoria y objetivos legibles', () => {
     const html = renderPage();
     expect(html).toContain('formato.resumenMemoria(datos)');
     expect(html).toContain('formato.progresoPlan(objetivo.plan)');
-    expect(html).toContain('para cambiar un objetivo, pídelo en el chat o en Telegram');
+    expect(html).toContain(
+      'Pausar, reanudar, marcar pasos y cancelar (con un segundo toque) se hace aquí; activar sigue siendo en Telegram (/metas).',
+    );
     expect(html).not.toContain('Estados reales del objetivo; no conceden permisos');
     for (const m of html.matchAll(/<script>([\s\S]*?)<\/script>/g)) {
       expect(() => new Function(m[1] ?? '')).not.toThrow();

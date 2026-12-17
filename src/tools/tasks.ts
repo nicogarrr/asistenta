@@ -14,6 +14,8 @@ import {
   type TaskBoard,
   type TaskRepeat,
 } from '../tasks/board.js';
+import { parDeTareas } from '../tasks/vista-principal.js';
+import { sliceSafe } from '../text.js';
 
 const Params = lazySchema(() =>
   Type.Object({
@@ -26,8 +28,14 @@ const Params = lazySchema(() =>
         Type.Literal('borrar'),
         Type.Literal('renombrar'),
         Type.Literal('repetir'),
+        Type.Literal('al_agente'),
+        Type.Literal('responder_agente'),
+        Type.Literal('quitar_agente'),
       ],
-      { description: 'apuntar | ver | marcar | mover | borrar | renombrar | repetir' },
+      {
+        description:
+          'apuntar | ver | marcar | mover | borrar | renombrar | repetir | al_agente | responder_agente | quitar_agente',
+      },
     ),
     titulo: Type.Optional(
       Type.String({ description: 'apuntar/renombrar: what to do, short («llamar al banco»).' }),
@@ -52,6 +60,11 @@ const Params = lazySchema(() =>
       }),
     ),
     estado: Type.Optional(Type.String({ description: 'marcar: pendiente | en curso | hecho.' })),
+    respuesta: Type.Optional(
+      Type.String({
+        description: 'responder_agente: what the owner answers to the agent question.',
+      }),
+    ),
     repetir: Type.Optional(
       Type.String({
         description:
@@ -66,21 +79,41 @@ export interface TasksToolDeps {
   scopeOf: () => string;
 }
 
+const short = (text: string | undefined, max = 300): string =>
+  (text ?? '').length > max ? `${sliceSafe(text ?? '', max)}…` : (text ?? '');
+
+/** Lo que el agente lleva de una tarea que se le pasó, para la línea de «ver». */
+function agentTag(t: BoardTask): string {
+  const a = t.agent;
+  if (!a) return '';
+  if (a.phase === 'queued') return ', para el agente';
+  if (a.phase === 'working') return ', el agente trabaja en ello';
+  if (a.phase === 'needs_help') return `, el agente te pregunta: ${short(a.question)}`;
+  if (a.phase === 'done') return `, resultado del agente: ${short(a.result)}`;
+  return `, el agente no pudo: ${short(a.error)}`;
+}
+
 const line = (t: BoardTask): string =>
-  `${t.status === 'hecho' ? '✓ ' : ''}${t.title}${t.time ? ` (${t.time})` : ''}${t.repeat ? ` (${REPEAT_LABEL[t.repeat]})` : ''}${t.status === 'en_curso' ? ', en curso' : ''} [${t.id}]`;
+  `${t.status === 'hecho' ? '✓ ' : ''}${t.title}${t.time ? ` (${t.time})` : ''}${t.repeat ? ` (${REPEAT_LABEL[t.repeat]})` : ''}${t.status === 'en_curso' ? ', en curso' : ''}${agentTag(t)} [${t.id}]`;
+
+type Semana = ReturnType<TaskBoard['week']>;
+type Listado = Pick<Semana, 'tasks' | 'overdue'>;
 
 /** «¿Qué tengo hoy?»: solo ese día (y lo atrasado, si es hoy). */
 export function dayText(board: TaskBoard, scope: string | undefined, day: string): string {
-  const today = board.today();
-  const w = board.week(scope, day);
+  return listarDia(board.week(scope, day), board.today(), day);
+}
+
+function listarDia(w: Listado, today: string, day: string, mostrarVacia = true): string {
   const tasks = w.tasks.filter((t) => t.day === day);
   const head = day === today ? 'Hoy' : day === nextDay(today) ? 'Mañana' : `El ${dayLabel(day)}`;
   const out =
     tasks.length === 0
-      ? [`${head} no tienes nada apuntado.`]
+      ? mostrarVacia
+        ? [`${head} no tienes nada apuntado.`]
+        : []
       : [`${head}:`, ...tasks.map((t) => `  ${line(t)}`)];
-  const now = board.week(scope);
-  const late = [...now.overdue, ...now.tasks.filter((t) => t.day < today && t.status !== 'hecho')];
+  const late = [...w.overdue, ...w.tasks.filter((t) => t.day < today && t.status !== 'hecho')];
   if (day === today && late.length > 0) {
     out.push(
       `Sin hacer de antes: ${late
@@ -95,11 +128,15 @@ export function dayText(board: TaskBoard, scope: string | undefined, day: string
 export function weekText(board: TaskBoard, scope: string | undefined, next = false): string {
   const base = next ? board.week(scope).to : board.today();
   const day = next ? nextDay(base) : base;
-  const w = board.week(scope, day);
+  return listarSemana(board.week(scope, day), next);
+}
+
+function listarSemana(w: Listado, next: boolean, mostrarVacia = true): string {
   const head = next ? 'La semana que viene' : 'Esta semana';
   const out: string[] = [];
-  if (w.tasks.length === 0) out.push(`${head} no tienes nada apuntado.`);
-  else {
+  if (w.tasks.length === 0) {
+    if (mostrarVacia) out.push(`${head} no tienes nada apuntado.`);
+  } else {
     out.push(`${head}:`);
     let current = '';
     for (const t of w.tasks) {
@@ -121,6 +158,36 @@ export function weekText(board: TaskBoard, scope: string | undefined, next = fal
     );
   }
   return out.join('\n');
+}
+
+// Solo se proyectan números del otro chat. Nunca llegan a los formateadores
+// títulos, preguntas del agente ni números de tarea fuera del chat actual.
+function vistaActual(board: TaskBoard, scope: string, soloHoy: boolean): string | undefined {
+  const par = parDeTareas(scope);
+  if (!par) return undefined;
+  const hoy = board.today();
+  let vista: ReturnType<TaskBoard['vistaPrincipal']>;
+  try {
+    vista = board.vistaPrincipal(par, hoy, soloHoy);
+  } catch {
+    return 'No he podido leer el tablero. Vuelve a intentarlo.';
+  }
+  // No publicar una lectura si caducó el turno, su identidad o su permiso.
+  if (parDeTareas(scope) !== par) return 'Lectura interrumpida.';
+  const { semana, n } = vista;
+  const donde = par.cuenta === 'dm' ? 'Telegram' : 'el panel';
+  const detalle = soloHoy ? listarDia(semana, hoy, hoy, false) : listarSemana(semana, false, false);
+  const periodo = soloHoy
+    ? `Atrasadas: ${n.atrasadas}.`
+    : `Esta semana: ${n.semana} (incluye hoy). Semanas anteriores: ${n.anteriores}.`;
+  return [
+    `Pendientes en tus chats principales (Telegram y panel). Hoy: ${n.hoy}. ${periodo}`,
+    detalle && `Detalle solo de este chat:\n${detalle}`,
+    n.otras > 0 &&
+      `En el otro chat: ${n.otras}. Para ver el detalle o hacer cambios, abre ${donde}.`,
+  ]
+    .filter(Boolean)
+    .join('\n');
 }
 
 function nextDay(day: string): string {
@@ -146,6 +213,8 @@ export function createTasksTool(deps: TasksToolDeps): AgentTool<ReturnType<typeo
       'tarea «lo atrasado» moves every overdue open task). renombrar: tarea + titulo.',
       'repetir: tarea + repetir (also on apuntar, e.g. «todos los lunes sacar la basura»; «no» stops it).',
       'borrar: only when the owner explicitly asks.',
+      'al_agente: tarea (hands it to the background agent: it only reads, searches and drafts; anything that writes outside or spends still asks the owner).',
+      'responder_agente: tarea + respuesta, when the agent asked something. quitar_agente: tarea.',
       'If he answers a «¿Cuál?» with «la segunda» or «la del viernes», pass his words as tarea.',
       'A task with a time does NOT remind by itself: offer a reminder and use the reminder tool if he says yes.',
       'For planning an event, apuntar one task per step, then ask him only what is really missing.',
@@ -168,6 +237,7 @@ type Args = {
   tarea?: string;
   estado?: string;
   repetir?: string;
+  respuesta?: string;
 };
 
 /**
@@ -312,16 +382,21 @@ function run(deps: TasksToolDeps, args: Args): string {
   const now = new Date(`${board.today()}T12:00:00`);
   switch (args.action) {
     case 'ver': {
+      const scope = deps.scopeOf();
       // «¿qué tengo la semana que viene?» con el día así dicho: la semana entera, no su lunes.
       if (args.dia?.trim() && saysNextWeek(args.dia)) {
-        return weekText(board, deps.scopeOf(), true);
+        return weekText(board, scope, true);
       }
       if (args.dia?.trim() && args.semana !== 'proxima') {
         const day = resolveDay(args.dia.trim(), now);
         if (!day) return `No entiendo el día «${args.dia}». Dímelo como «jueves» o «5/11».`;
-        return dayText(board, deps.scopeOf(), day);
+        return (
+          (day === board.today() ? vistaActual(board, scope, true) : undefined) ??
+          dayText(board, scope, day)
+        );
       }
-      return weekText(board, deps.scopeOf(), args.semana === 'proxima');
+      if (args.semana === 'proxima') return weekText(board, scope, true);
+      return vistaActual(board, scope, false) ?? weekText(board, scope);
     }
     case 'apuntar': {
       const title = args.titulo?.trim();
@@ -418,7 +493,33 @@ function run(deps: TasksToolDeps, args: Args): string {
       board.remove(t.id);
       return `Borrada: ${t.title}.`;
     }
+    case 'al_agente': {
+      const t = pick(deps, args.tarea, true);
+      if (typeof t === 'string') return t;
+      if (t.status === 'hecho') return `Esa ya está hecha: ${t.title}. No se la paso al agente.`;
+      if (t.agent?.phase === 'queued' || t.agent?.phase === 'working')
+        return `Ya la tiene el agente: ${t.title}.`;
+      board.toAgent(t.id);
+      return `Se la paso al agente: ${t.title}. Solo mira, busca y redacta; si hace falta escribir fuera o gastar, te pregunta.`;
+    }
+    case 'responder_agente': {
+      const t = pick(deps, args.tarea, true);
+      if (typeof t === 'string') return t;
+      if (t.agent?.phase !== 'needs_help')
+        return `El agente no te ha preguntado nada sobre: ${t.title}.`;
+      const answer = args.respuesta?.trim();
+      if (!answer) return '¿Qué le contesto?';
+      board.agentAnswer(t.id, answer);
+      return `Anotada tu respuesta; el agente sigue con: ${t.title}.`;
+    }
+    case 'quitar_agente': {
+      const t = pick(deps, args.tarea, true);
+      if (typeof t === 'string') return t;
+      if (!t.agent) return `No estaba con el agente: ${t.title}.`;
+      board.agentCancel(t.id);
+      return `Quitada del agente: ${t.title}.`;
+    }
     default:
-      return 'Acción desconocida: apuntar, ver, marcar, mover, renombrar, repetir o borrar.';
+      return 'Acción desconocida: apuntar, ver, marcar, mover, renombrar, repetir, borrar, al_agente, responder_agente o quitar_agente.';
   }
 }

@@ -11,6 +11,7 @@
  */
 import { writeFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
+import { takeQaTiming } from './timing-results.mjs';
 
 function parseArgs(argv) {
   const o = {};
@@ -33,7 +34,13 @@ if (!c) {
   console.error(`caso no encontrado en la batería: ${args.case}`);
   process.exit(2);
 }
-const started = Date.now();
+const started = performance.now();
+// Handshake con el padre: el timeout del caso cuenta desde que run() va a
+// empezar, no desde el spawn (arrancar Node e importar la batería puede
+// pasar de 50 ms en una máquina cargada y el caso moría sin haber empezado).
+try {
+  writeFileSync(`${args.result}.ready`, '');
+} catch {}
 let ok = true;
 let error;
 try {
@@ -43,9 +50,15 @@ try {
   error = err instanceof Error ? err.message : String(err);
 }
 try {
+  const timing = takeQaTiming();
   writeFileSync(
     args.result,
-    `${JSON.stringify({ ok, ms: Math.max(0, Date.now() - started), ...(error ? { error } : {}) })}\n`,
+    `${JSON.stringify({
+      ok,
+      ms: Math.max(0, Math.round(performance.now() - started)),
+      ...(error ? { error } : {}),
+      ...(timing.length ? { timing } : {}),
+    })}\n`,
   );
 } catch (err) {
   console.error(

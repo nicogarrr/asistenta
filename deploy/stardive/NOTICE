@@ -1,0 +1,10 @@
+Stardive
+Copyright 2026 Daniel Ou
+
+Licensed under the Apache License, Version 2.0 (see LICENSE).
+
+This product includes iCTRL (https://github.com/OpenMinis/iCTRL), copyright its authors,
+licensed under the Apache License, Version 2.0. A modified copy is in vendor/iCTRL. The
+commit it was taken from and every change made to it are described in vendor/VENDORED.md,
+and each changed file says so in its first line. iCTRL's licence is in vendor/iCTRL/LICENSE
+and its own third-party acknowledgements are in vendor/iCTRL/NOTICE.md.

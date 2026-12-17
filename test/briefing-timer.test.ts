@@ -89,7 +89,11 @@ describe('resumen diario: se mira cada minuto, no cada 2 h', () => {
 
   it('el daemon usa este reloj y no el de 2 h de las vigilancias', () => {
     const cli = readFileSync(new URL('../src/cli.ts', import.meta.url), 'utf8');
-    expect(cli).toContain('startDailyBriefingTimer(briefingDeps)');
+    const subsistemasFondoSrc = readFileSync(
+      new URL('../src/daemon/subsistemas-fondo.ts', import.meta.url),
+      'utf8',
+    );
+    expect(subsistemasFondoSrc).toContain('startDailyBriefingTimer(briefingDeps)');
     expect(cli).not.toMatch(/runDailyBriefingIfDue\(briefingDeps\)/);
   });
 });

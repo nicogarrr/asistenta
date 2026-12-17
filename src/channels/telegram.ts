@@ -14,7 +14,13 @@ import {
 import { TelegramClock } from '../tv/telegram-clock.js';
 import { TV_CALLBACK_PREFIX } from '../tv/tv-chat-command.js';
 import { Mutex, withTimeout } from '../utils.js';
-import { cleanForTelegram, stripMarks, stripVoicePrefix, telegramHtml } from './formatters.js';
+import {
+  cleanForTelegram,
+  FENCE_LINE,
+  stripMarks,
+  stripVoicePrefix,
+  telegramHtml,
+} from './formatters.js';
 import { TELEGRAM_COMMANDS } from './telegram-commands.js';
 import { sharedKindText } from './telegram-compartido.js';
 import { SentTexts } from './telegram-enviados.js';
@@ -32,6 +38,7 @@ import {
   QUICK_REPLY_PREFIX,
   quickReplyText,
 } from './telegram-respuestas.js';
+import { SendLanes, type SendPriority, TelegramQueueDeadlineError } from './telegram-send-lanes.js';
 import {
   bindMoreButtons,
   COMMAND_CALLBACK_PREFIX,
@@ -41,6 +48,7 @@ import {
   STALE_BUTTON,
   takeFullReply,
   takeMoreToken,
+  telegramLinkArgs,
 } from './telegram-shared.js';
 import { videoToHear, withVideoMark } from './telegram-video.js';
 import type { ChannelAdapter, ChannelAudio, ChannelHandlers, Inbound, Outbound } from './types.js';
@@ -84,6 +92,8 @@ export interface TelegramOptions {
   token: string;
   /** Telegram numeric user ids allowed to talk to the agent. */
   allowedUserIds: number[];
+  /** Telegram numeric user id of the owner, the only one allowed to resolve approvals. */
+  ownerUserId?: number;
   account?: string;
   /** How long an approval stays answerable. */
   approvalTtlMs?: number;
@@ -125,13 +135,13 @@ interface DraftState {
 }
 
 /**
- * Minimum spacing between outbound calls, process-wide.
+ * Minimum spacing between outbound call STARTS to the same chat.
  *
  * The documented guidance is "in a single chat, avoid sending more than one message
  * per second", with short bursts tolerated. 1100ms keeps a steady stream just inside
- * the safe side of that, and being one global number rather than one per chat is
- * deliberate: Telegram warns that parallel requests at a throttled peer lengthen the
- * cooldown, and this adapter now answers several conversations at once.
+ * the safe side of that. It used to be one global gate held for the whole call, so a
+ * 120s video upload froze approvals in every chat; now SendLanes spaces starts per
+ * chat (plus a small global spacing) and lets a slow upload run beside an answer.
  */
 const MIN_GAP_MS = 1_100;
 /** Un envío no puede reintentarse para siempre: un endpoint muerto congelaría todos los chats. */
@@ -165,7 +175,7 @@ export function approvalNudgeText(minutesLeft: number): string {
 /** Lo que queda del recordatorio si Telegram no deja borrarlo tras cerrarse la pregunta. */
 export const APPROVAL_NUDGE_CLOSED_TEXT = '⏳ Ya no hace falta: esa pregunta está cerrada.';
 
-/** Single gate key: the limiter is process-wide, not per chat. */
+/** Clave de espaciado para llamadas sin chat conocido: se espacian entre sí, sin frenar a los demás. */
 const GLOBAL_KEY = 'global';
 
 function sleep(ms: number): Promise<void> {
@@ -191,7 +201,7 @@ function describeError(err: unknown): string {
 export function backoffFor(err: unknown, attempt: number): number | null {
   // Un envío que quizá ya llegó no se repite: Telegram no tiene forma de evitar el
   // duplicado, y un mismo mensaje dos veces confunde más que un aviso en el log.
-  if (sendMayHaveArrived(err)) return null;
+  if (err instanceof TelegramQueueDeadlineError || sendMayHaveArrived(err)) return null;
   if (err instanceof GrammyError) {
     if (err.error_code === 429) {
       const retryAfter = (err as { parameters?: { retry_after?: number } }).parameters?.retry_after;
@@ -241,19 +251,24 @@ const SEND_METHOD = /\b(?:send(?!ChatAction\b)[A-Z][A-Za-z]*|copyMessages?|forwa
  * out») y grammY también («Network request for 'sendMessage' failed!»).
  */
 export function sendMayHaveArrived(err: unknown): boolean {
-  if (err instanceof GrammyError) return false;
   const message = err instanceof Error ? err.message : String(err);
-  if (!SEND_METHOD.test(message)) return false;
+  return SEND_METHOD.test(message) && !sendDefinitelyFailed(err);
+}
+
+/** Solo un rechazo explícito o un fallo anterior al envío descartan la entrega. */
+export function sendDefinitelyFailed(err: unknown): boolean {
+  if (err instanceof GrammyError || err instanceof TelegramQueueDeadlineError) return true;
+  if (!err || typeof err !== 'object') return false;
   const holder = err as { error?: unknown; cause?: unknown };
-  const cause = (holder.error ?? holder.cause) as
+  const cause = (holder.error ?? holder.cause ?? err) as
     | { code?: unknown; erroredSysCall?: unknown; syscall?: unknown }
     | undefined;
   if (cause && typeof cause === 'object') {
-    if (typeof cause.code === 'string' && NOT_SENT_CODES.has(cause.code)) return false;
+    if (typeof cause.code === 'string' && NOT_SENT_CODES.has(cause.code)) return true;
     const call = cause.erroredSysCall ?? cause.syscall;
-    if (call === 'connect' || call === 'getaddrinfo') return false;
+    if (call === 'connect' || call === 'getaddrinfo') return true;
   }
-  return true;
+  return false;
 }
 
 /** Cuánto más se espera la respuesta de un envío que superó su tiempo, antes de darlo por dudoso. */
@@ -299,11 +314,20 @@ export class TelegramChannel implements ChannelAdapter {
   readonly account: string;
 
   readonly #bot: Bot;
-  readonly #options: Required<Omit<TelegramOptions, 'account' | 'sentTextsFile'>>;
+  readonly #options: Required<
+    Omit<TelegramOptions, 'account' | 'sentTextsFile' | 'ownerUserId'>
+  > & {
+    ownerUserId?: number;
+  };
   /** Approval id -> resolver, so an inline button can answer it. */
   readonly #approvals = new Map<
     string,
-    { resolve: (choice: ApprovalChoice) => void; expires: number; chatId: string }
+    {
+      resolve: (choice: ApprovalChoice) => void;
+      expires: number;
+      chatId: string;
+      askScope: boolean;
+    }
   >();
   /**
    * `chatId:messageId` -> approval id, SOLO de las preguntas que admiten 👍 (thumbOk).
@@ -311,6 +335,15 @@ export class TelegramChannel implements ChannelAdapter {
    * aprueba y hace falta el botón, como siempre.
    */
   readonly #approvalByMessage = new Map<string, string>();
+  /**
+   * 👍 del dueño que llegó ANTES de registrarse la pregunta: el mensaje ya se ve
+   * en su móvil mientras el envío aún no ha vuelto a este proceso, y reaccionar
+   * en ese instante perdía la aprobación (la pregunta caducaba sin contestar).
+   * `chatId:messageId` -> instante; al registrarse una pregunta thumbOk sobre
+   * ese mensaje dentro de la ventana, el 👍 cuenta. Ids de Telegram no se
+   * reutilizan en un chat, así que no puede aprobar otra pregunta.
+   */
+  readonly #earlyThumbs = new Map<string, number>();
   #handlers: ChannelHandlers | null = null;
   #ready = false;
   /** Reconnect state: a terminal polling failure retries with backoff. */
@@ -326,22 +359,16 @@ export class TelegramChannel implements ChannelAdapter {
   readonly #clock = new TelegramClock();
   #healthProbeInstalled = false;
   /**
-   * One gate for every outbound call in the process.
-   *
-   * Telegram documents "avoid sending more than one message per second in a single
-   * chat", and separately warns that firing concurrent requests at a throttled peer
-   * makes the cooldown longer rather than shorter. That is exactly the shape of a
-   * parallel multi-conversation agent: without a single global gate, three threads
-   * answering at once multiply the penalty into a lockout. So sends are serialised
-   * process-wide and spaced, and `retry_after` is obeyed here rather than by each
-   * caller sleeping on its own.
+   * Carriles de envío (telegram-send-lanes.ts): prioridad alta/normal/media,
+   * espaciado de arranques por chat y cooldown global ante un 429 con su
+   * `retry_after` exacto. La puerta se suelta al arrancar la llamada, no al
+   * terminar: una subida lenta ya no congela aprobaciones ni respuestas.
    */
-  readonly #sendGate = new Mutex();
-  /** chatId -> epoch ms of the last accepted send, to space out bursts. */
-  readonly #lastSentAt = new Map<string, number>();
-  /** A 429 blocks every caller, including requests already queued at the gate. */
-  #cooldownUntil = 0;
-  #cooldownError: GrammyError | null = null;
+  readonly #sendLanes = new SendLanes({
+    perChatGapMs: MIN_GAP_MS,
+    retryAfterMs: (err) =>
+      err instanceof GrammyError && err.error_code === 429 ? backoffFor(err, 0) : null,
+  });
   /** Borradores vivos por chat y tema: `chatId:threadId`. */
   readonly #drafts = new Map<string, DraftState>();
   /** Serializa las comprobaciones y transiciones del borrador (no las llamadas API). */
@@ -352,6 +379,7 @@ export class TelegramChannel implements ChannelAdapter {
     this.#options = {
       token: options.token,
       allowedUserIds: options.allowedUserIds,
+      ownerUserId: options.ownerUserId,
       approvalTtlMs: options.approvalTtlMs ?? 300_000,
       approvalNudgeMs:
         options.approvalNudgeMs ??
@@ -359,6 +387,11 @@ export class TelegramChannel implements ChannelAdapter {
     };
     this.#bot = new Bot(this.#options.token);
     this.#sentTexts = new SentTexts(300, options.sentTextsFile);
+  }
+
+  /** Nombre devuelto por Telegram tras inicializar el bot; nunca abre otra consulta. */
+  get publicUsername(): string | null {
+    return !this.#stopped && this.#bot.isInited() ? this.#bot.botInfo.username : null;
   }
 
   /** Texto de las respuestas recientes, para citar la que recibe una reacción (en disco). */
@@ -587,6 +620,7 @@ export class TelegramChannel implements ChannelAdapter {
       ?.message_id;
     if (
       !isGroup &&
+      this.#canApprove(user.id) &&
       repliedTo !== undefined &&
       isThumbsUp(text) &&
       this.#tryThumbApprove(String(ctx.chat?.id ?? ''), String(repliedTo))
@@ -673,6 +707,16 @@ export class TelegramChannel implements ChannelAdapter {
     // Un reenvío lo escribió otra persona: sin marca, «¿quedamos el jueves?» de un amigo
     // parecía una petición del dueño y un «/…» reenviado se tomaba por comando suyo.
     const forwarded = forwardedLabel(msg);
+    // Un código reenviado o en un pie no es una orden directa. No convertirlo en
+    // texto corriente para el modelo, un álbum o el historial de audio.
+    if ((forwarded || msg.caption !== undefined) && telegramLinkArgs(text) !== null) {
+      if (!isGroup) {
+        await ctx
+          .reply('Para vincular, abre el enlace directamente desde GerarAI > Ajustes > Telegram.')
+          .catch(() => {});
+      }
+      return;
+    }
     if (forwarded && inbound.text) inbound.text = `${forwarded}\n${inbound.text}`;
     if (forwarded) inbound.forwardedFrom = forwarded;
     const hidden = hiddenLinks(msg);
@@ -686,14 +730,14 @@ export class TelegramChannel implements ChannelAdapter {
     // dirección. El texto de un reenvío ya va marcado arriba; aquí no hay texto propio.
     const located = sharedLocationText(msg);
     if (located && !inbound.text) inbound.text = forwarded ? `${forwarded}\n${located}` : located;
-    const replyQuote = msg.reply_to_message
-      ? replyQuoteNote(msg.reply_to_message, ctx.me?.id)
-      : externalReplyNote(msg);
-    if (replyQuote) inbound.replyQuote = replyQuote;
-    // Cita parcial: Nico selecciona un trozo del mensaje y responde a ese trozo. Sin
-    // esto, «¿y esto?» sobre una línea de una lista larga se contestaba sobre toda.
-    const quotePart = quotedPartNote(msg);
-    if (quotePart) inbound.replyQuotePart = quotePart;
+    // No llevar al modelo ni la cita entera de un enlace ni el código seleccionado.
+    const original = msg.reply_to_message;
+    if (telegramLinkArgs(original?.text ?? original?.caption ?? '') === null) {
+      const replyQuote = original ? replyQuoteNote(original, ctx.me?.id) : externalReplyNote(msg);
+      if (replyQuote) inbound.replyQuote = replyQuote;
+      const quotePart = quotedPartNote(msg);
+      if (quotePart) inbound.replyQuotePart = quotePart;
+    }
 
     if (incomingAudio) {
       inbound.audioFileId = incomingAudio.file_id;
@@ -1031,7 +1075,12 @@ export class TelegramChannel implements ChannelAdapter {
     // Un 👍 a una pregunta de aprobación pendiente es «sí, hazlo» (una vez), no una
     // reacción más: se resuelve la aprobación y no se abre turno. Un ❤️ u otro
     // positivo NO aprueba (isThumbsUp), y una compra nunca entra aquí (thumbOk).
-    if (added.some(isThumbsUp) && this.#tryThumbApprove(chatId, messageId)) {
+    if (
+      r.chat.type === 'private' &&
+      this.#canApprove(user.id) &&
+      added.some(isThumbsUp) &&
+      this.#tryThumbApprove(chatId, messageId, true)
+    ) {
       handlers.log('info', REACTION_LOG_MSG, { emoji: '👍', messageId });
       return;
     }
@@ -1097,6 +1146,11 @@ export class TelegramChannel implements ChannelAdapter {
     if ('location' in msg || 'venue' in msg) return;
     const key = `${ctx.chat.id}:${msg.message_id}`;
     const text = (msg.text ?? '').trim();
+    // «Mandar corregido» convierte la edición en un turno del modelo: no cachear códigos.
+    if (telegramLinkArgs(msg.text ?? msg.caption ?? '') !== null) {
+      this.#editedTexts.delete(key);
+      return;
+    }
     const resendable = text !== '' && msg.caption === undefined;
     if (resendable) {
       this.#editedTexts.set(key, {
@@ -1225,6 +1279,17 @@ export class TelegramChannel implements ChannelAdapter {
   }
 
   /** Returns a refusal message when the sender may not act, else null. */
+  /** Solo el dueño puede decidir una aprobación (compatibilidad: único usuario o lista sin ownerUserId). */
+  #canApprove(userId: number): boolean {
+    if (this.#options.ownerUserId !== undefined) {
+      return userId === this.#options.ownerUserId;
+    }
+    if (this.#options.allowedUserIds.length === 1) {
+      return userId === this.#options.allowedUserIds[0];
+    }
+    return this.#options.allowedUserIds.includes(userId);
+  }
+
   #authorise(userId: number, label: string, handlers: ChannelHandlers): string | null {
     if (!this.#options.allowedUserIds.includes(userId)) {
       handlers.log('warn', 'unauthorised sender', { userId, label });
@@ -1312,8 +1377,14 @@ export class TelegramChannel implements ChannelAdapter {
 
     const parsed = parseApprovalCallback(data);
     const entry = parsed ? this.#approvals.get(parsed.id) : undefined;
-    if (!parsed || !entry || entry.expires < Date.now()) {
+    if (!parsed || !entry || entry.expires <= Date.now()) {
       await ctx.answerCallbackQuery({ text: NOT_PENDING }).catch(() => {});
+      return;
+    }
+
+    if (!this.#canApprove(userId)) {
+      handlers.log('warn', 'approval pressed by non-owner', { id: parsed.id, userId });
+      await ctx.answerCallbackQuery({ text: 'Solo el dueño puede aprobar esto.' }).catch(() => {});
       return;
     }
 
@@ -1329,6 +1400,14 @@ export class TelegramChannel implements ChannelAdapter {
       return;
     }
 
+    // Un botón antiguo o incoherente no puede cambiar la modalidad de la pregunta
+    // ni consumirla antes de que llegue la respuesta ofrecida al dueño.
+    if (!entry.askScope && parsed.scope !== 'once') {
+      await ctx
+        .answerCallbackQuery({ text: 'Solo puedes permitirlo esta vez o denegarlo.' })
+        .catch(() => {});
+      return;
+    }
     this.#approvals.delete(parsed.id);
     // `deny:<id>` carries no scope of its own; parseApprovalCallback reports it as
     // 'once', which is exactly the shape a refusal must have for the gate.
@@ -1525,6 +1604,11 @@ export class TelegramChannel implements ChannelAdapter {
     const chatId = ctx.callbackQuery?.message?.chat?.id;
     const messageId = ctx.callbackQuery?.message?.message_id;
     if (chatId === undefined || !onPress) return;
+    // Un callback de /conexiones puede contener el id de la ficha o el
+    // código de un solo uso. Ni uno ni otro deben aparecer en los logs.
+    const paraRegistro = data.startsWith(CONEXIONES_CALLBACK_PREFIX)
+      ? CONEXIONES_CALLBACK_PREFIX
+      : data.slice(0, 64);
     const view = await onPress
       .call(handlers, {
         channel: 'telegram',
@@ -1534,7 +1618,7 @@ export class TelegramChannel implements ChannelAdapter {
       })
       .catch(() => null);
     if (!view) {
-      handlers.log('warn', 'funciones button failed', { data: data.slice(0, 64) });
+      handlers.log('warn', 'funciones button failed', { data: paraRegistro });
       return;
     }
     const text = clipTelegramText(view.text);
@@ -1561,7 +1645,7 @@ export class TelegramChannel implements ChannelAdapter {
         'sendMessage timed out',
       ),
     ).catch(() => {
-      handlers.log('warn', 'funciones button result not sent', { data: data.slice(0, 64) });
+      handlers.log('warn', 'funciones button result not sent', { data: paraRegistro });
     });
   }
 
@@ -1675,13 +1759,26 @@ export class TelegramChannel implements ChannelAdapter {
    * Devuelve false si ese mensaje no es una aprobación pendiente con 👍 activo;
    * el 👍 sigue entonces su camino normal (una reacción positiva, sin turno).
    */
-  #tryThumbApprove(chatId: string, messageId: string): boolean {
+  #tryThumbApprove(chatId: string, messageId: string, fromReaction = false): boolean {
     const id = this.#approvalByMessage.get(`${chatId}:${messageId}`);
-    if (!id) return false;
+    if (!id) {
+      // Puede que la pregunta aún se esté registrando (ver #earlyThumbs): se
+      // recuerda un momento y, si se registra enseguida, aprueba entonces. Si
+      // no era una pregunta, el recuerdo caduca sin efecto.
+      const now = Date.now();
+      for (const [key, at] of this.#earlyThumbs) {
+        if (now - at > 30_000) this.#earlyThumbs.delete(key);
+      }
+      this.#earlyThumbs.set(`${chatId}:${messageId}`, now);
+      // Una reacción 👍 positiva nunca abre turno, así que se da por tratada;
+      // un «👍» escrito citando un mensaje normal sí debe llegar al asistente
+      // si al final no era una pregunta (el recuerdo caduca sin efecto).
+      return fromReaction;
+    }
     const entry = this.#approvals.get(id);
     // Resuelta, caducada o de otro chat: el índice se limpia al resolver, así que
     // llegar aquí es solo el borde de una carrera; no se aprueba nada.
-    if (!entry || entry.chatId !== chatId || entry.expires < Date.now()) return false;
+    if (!entry || entry.chatId !== chatId || entry.expires <= Date.now()) return false;
     const choice: ApprovalChoice = { approved: true, scope: 'once' };
     // Solo identificadores: la pregunta puede citar un secreto (ver offerApproval).
     this.#handlers?.log('info', 'approval decided', {
@@ -1748,10 +1845,12 @@ export class TelegramChannel implements ChannelAdapter {
         resolve(choice);
       };
       signal?.addEventListener('abort', onAbort, { once: true });
+      const askScope = opts?.askScope === true;
       this.#approvals.set(id, {
         resolve: settle,
         expires: Date.now() + this.#options.approvalTtlMs,
         chatId,
+        askScope,
       });
       setTimeout(() => {
         if (settled) return;
@@ -1801,7 +1900,7 @@ export class TelegramChannel implements ChannelAdapter {
         chatId,
         threadId: opts?.threadId,
         text: question,
-        buttons: opts?.askScope
+        buttons: askScope
           ? [
               { label: '✅ Una vez', action: `approve:once:${id}` },
               { label: '🕒 Por ahora', action: `approve:session:${id}` },
@@ -1818,6 +1917,11 @@ export class TelegramChannel implements ChannelAdapter {
           // Solo si sigue abierta: un 👍 a una pregunta ya resuelta no la resucita.
           if (opts?.thumbOk === true && sentId && !settled) {
             this.#approvalByMessage.set(`${chatId}:${sentId}`, id);
+            const earlyAt = this.#earlyThumbs.get(`${chatId}:${sentId}`);
+            if (earlyAt !== undefined) {
+              this.#earlyThumbs.delete(`${chatId}:${sentId}`);
+              if (Date.now() - earlyAt <= 30_000) this.#tryThumbApprove(chatId, sentId);
+            }
           }
           // Si el envío terminó justo después de caducar, el mensaje no debe
           // quedarse con botones muertos: se pinta el aviso en cuanto existe.
@@ -1880,18 +1984,20 @@ export class TelegramChannel implements ChannelAdapter {
       const rich = outbound.format === 'marks';
       let html = rich;
       const call = (withThread: boolean, withReply: boolean) =>
-        this.#throttled(() =>
-          withTimeout(
-            this.#bot.api.sendMessage(
-              chatId,
-              html ? telegramHtml(chunk) : rich ? stripMarks(chunk) : chunk,
-              html
-                ? { ...options(withThread, withReply), parse_mode: 'HTML' as const }
-                : options(withThread, withReply),
+        this.#throttled(
+          () =>
+            withTimeout(
+              this.#bot.api.sendMessage(
+                chatId,
+                html ? telegramHtml(chunk) : rich ? stripMarks(chunk) : chunk,
+                html
+                  ? { ...options(withThread, withReply), parse_mode: 'HTML' as const }
+                  : options(withThread, withReply),
+              ),
+              20_000,
+              'sendMessage timed out',
             ),
-            20_000,
-            'sendMessage timed out',
-          ),
+          { chatId, priority: 'alta', createsMessage: true },
         );
       // Negritas reales: si Telegram rechaza el HTML («can't parse entities»), el
       // mismo trozo sale UNA vez como texto plano en vez de perder la respuesta.
@@ -1926,6 +2032,7 @@ export class TelegramChannel implements ChannelAdapter {
       }
       if (sent?.message_id) {
         const sentId = sent.message_id;
+        firstId ??= String(sentId);
         if (withButtons) {
           bindMoreButtons(outbound.buttons, String(chatId), () =>
             this.#clearKeyboard(chatId, sentId),
@@ -1938,8 +2045,10 @@ export class TelegramChannel implements ChannelAdapter {
           text: chunk,
           threadId: outbound.threadId,
         });
+      } else {
+        // El id de un trozo anterior no confirma la respuesta entera.
+        return null;
       }
-      if (firstId === null && sent?.message_id) firstId = String(sent.message_id);
     }
 
     for (const image of outbound.images ?? []) {
@@ -2000,13 +2109,20 @@ export class TelegramChannel implements ChannelAdapter {
       log.warn('image geometry violates the photo limit, sending as a document instead', {
         ...size,
       });
-      const doc = await this.#throttled(() =>
-        withTimeout(this.#bot.api.sendDocument(chatId, input, t), 60_000, 'sendDocument timed out'),
+      const doc = await this.#throttled(
+        () =>
+          withTimeout(
+            this.#bot.api.sendDocument(chatId, input, t),
+            60_000,
+            'sendDocument timed out',
+          ),
+        { chatId, priority: 'media' },
       );
       return doc?.message_id ? String(doc.message_id) : null;
     }
-    const sent = await this.#throttled(() =>
-      withTimeout(this.#bot.api.sendPhoto(chatId, input, t), 45_000, 'sendPhoto timed out'),
+    const sent = await this.#throttled(
+      () => withTimeout(this.#bot.api.sendPhoto(chatId, input, t), 45_000, 'sendPhoto timed out'),
+      { chatId, priority: 'media' },
     );
     return sent?.message_id ? String(sent.message_id) : null;
   }
@@ -2023,15 +2139,17 @@ export class TelegramChannel implements ChannelAdapter {
     threadId: string | undefined,
     seconds: number,
   ): Promise<void> {
-    await this.#throttled(() =>
-      withTimeout(
-        this.#bot.api.sendVoice(chatId, new InputFile(bytes), {
-          message_thread_id: threadId ? Number(threadId) : undefined,
-          caption: fitCaption(`. ${Math.round(seconds)}s de micrófono`),
-        }),
-        60_000,
-        'sendVoice timed out',
-      ),
+    await this.#throttled(
+      () =>
+        withTimeout(
+          this.#bot.api.sendVoice(chatId, new InputFile(bytes), {
+            message_thread_id: threadId ? Number(threadId) : undefined,
+            caption: fitCaption(`. ${Math.round(seconds)}s de micrófono`),
+          }),
+          60_000,
+          'sendVoice timed out',
+        ),
+      { chatId, priority: 'media' },
     );
   }
 
@@ -2046,15 +2164,17 @@ export class TelegramChannel implements ChannelAdapter {
    * inside the documented limits.
    */
   async editPhoto(chatId: string, messageId: string, bytes: Buffer): Promise<void> {
-    await this.#throttled(() =>
-      withTimeout(
-        this.#bot.api.editMessageMedia(Number(chatId), Number(messageId), {
-          type: 'photo',
-          media: new InputFile(bytes),
-        }),
-        30_000,
-        'editMessageMedia timed out',
-      ),
+    await this.#throttled(
+      () =>
+        withTimeout(
+          this.#bot.api.editMessageMedia(Number(chatId), Number(messageId), {
+            type: 'photo',
+            media: new InputFile(bytes),
+          }),
+          30_000,
+          'editMessageMedia timed out',
+        ),
+      { chatId, priority: 'media' },
     );
   }
 
@@ -2069,12 +2189,14 @@ export class TelegramChannel implements ChannelAdapter {
   async editMessageText(chatId: string, messageId: string, text: string): Promise<void> {
     const ref = parseMessageRef(chatId, messageId);
     if (!ref) return;
-    await this.#throttled(() =>
-      withTimeout(
-        this.#bot.api.editMessageText(ref.chatId, ref.messageId, text),
-        20_000,
-        'editMessageText timed out',
-      ),
+    await this.#throttled(
+      () =>
+        withTimeout(
+          this.#bot.api.editMessageText(ref.chatId, ref.messageId, text),
+          20_000,
+          'editMessageText timed out',
+        ),
+      { chatId: ref.chatId, priority: 'normal' },
     ).catch((err: unknown) => {
       log.warn('editMessageText failed', { error: describeError(err) });
     });
@@ -2096,7 +2218,7 @@ export class TelegramChannel implements ChannelAdapter {
     chatId: number,
     threadId: string | undefined,
     rawText: string,
-    opts?: { minIntervalMs?: number },
+    opts?: { minIntervalMs?: number; session?: string },
   ): Promise<string | null> {
     if (!Number.isFinite(chatId)) {
       throw new Error(`invalid telegram chat id: ${chatId}`);
@@ -2107,18 +2229,20 @@ export class TelegramChannel implements ChannelAdapter {
     const minIntervalMs = Math.max(0, opts?.minIntervalMs ?? DRAFT_MIN_INTERVAL_MS);
 
     return this.#draftGate.run(async () => {
-      const key = this.#draftKey(chatId, threadId);
+      const key = this.#draftKey(chatId, threadId, opts?.session);
       const draft = this.#drafts.get(key);
 
       if (!draft) {
-        const sent = await this.#throttled(() =>
-          withTimeout(
-            this.#bot.api.sendMessage(chatId, text, {
-              message_thread_id: threadId ? Number(threadId) : undefined,
-            }),
-            20_000,
-            'sendMessage timed out',
-          ),
+        const sent = await this.#throttled(
+          () =>
+            withTimeout(
+              this.#bot.api.sendMessage(chatId, text, {
+                message_thread_id: threadId ? Number(threadId) : undefined,
+              }),
+              20_000,
+              'sendMessage timed out',
+            ),
+          { chatId, priority: 'alta' },
         );
         if (!sent?.message_id) return null;
         const messageId = String(sent.message_id);
@@ -2140,12 +2264,14 @@ export class TelegramChannel implements ChannelAdapter {
       }
 
       try {
-        await this.#throttled(() =>
-          withTimeout(
-            this.#bot.api.editMessageText(chatId, Number(draft.messageId), text),
-            20_000,
-            'editMessageText timed out',
-          ),
+        await this.#throttled(
+          () =>
+            withTimeout(
+              this.#bot.api.editMessageText(chatId, Number(draft.messageId), text),
+              20_000,
+              'editMessageText timed out',
+            ),
+          { chatId, priority: 'alta' },
         );
       } catch (err) {
         if (!isDraftEditRefusal(err)) throw err;
@@ -2159,49 +2285,132 @@ export class TelegramChannel implements ChannelAdapter {
   /**
    * Cierra el borrador con la versión final, sin la cadencia de `streamDraft`.
    *
-   * Sigue pasando por `#throttled` (el límite global de la Bot API) y olvida el
-   * estado para que el próximo turno empiece con un mensaje nuevo. Un fallo de
-   * edición se registra y no se propaga: la respuesta ya está entregada y la
-   * limpieza no debe tumbar el turno.
+   * Sigue pasando por `#throttled` (carril alta) y olvida el estado para que
+   * el próximo turno empiece con un mensaje nuevo. Devuelve si la versión
+   * final quedó aplicada: si no, el llamante manda la respuesta como mensaje
+   * normal (y borra el borrador) en vez de perderla en un log.
    */
-  async finishDraft(chatId: number, messageId: string, text: string): Promise<void> {
+  async finishDraft(
+    chatId: number,
+    messageId: string,
+    text: string,
+    opts?: {
+      format?: Outbound['format'];
+      buttons?: Outbound['buttons'];
+      buttonsPerRow?: number;
+    },
+  ): Promise<boolean> {
     const ref = parseMessageRef(String(chatId), messageId);
-    await this.#draftGate.run(async () => {
+    return this.#draftGate.run(async () => {
       let unchanged = false;
       let threadId: number | undefined;
+      const rich = opts?.format === 'marks';
+      const buttons = usableButtons(opts?.buttons ?? []);
       for (const [key, draft] of this.#drafts) {
         if (draft.chatId === chatId && draft.messageId === messageId) {
-          unchanged = draft.text === text;
+          unchanged = draft.text === text && !rich && buttons.length === 0;
           threadId = draft.threadId;
           this.#drafts.delete(key);
           break;
         }
       }
-      if (!ref || unchanged) return;
+      if (!ref) return false;
+      if (unchanged) return true;
       // Telegram rechaza más de 4096 caracteres: una respuesta final larga se
       // quedaba en el borrador a medias (solo un log). Ahora el borrador recibe el
       // primer trozo y el resto llega en mensajes nuevos.
-      const [first = text, ...rest] = chunkText(text, 4000, { utf16: true });
-      await this.#throttled(() =>
-        withTimeout(
-          this.#bot.api.editMessageText(ref.chatId, ref.messageId, first),
-          20_000,
-          'editMessageText timed out',
-        ),
-      ).catch((err: unknown) => {
-        log.warn('draft final edit failed', { error: describeError(err) });
-      });
-      for (const part of rest) {
-        await this.#throttled(() =>
-          withTimeout(
-            this.#bot.api.sendMessage(ref.chatId, part, { message_thread_id: threadId }),
-            20_000,
-            'sendMessage timed out',
-          ),
-        ).catch((err: unknown) => {
-          log.warn('draft final rest failed', { error: describeError(err) });
+      const [first = text, ...rest] = chunkText(text, 4000, { marks: rich, utf16: true });
+      const keyboard = buttons.length ? buildKeyboard(buttons, opts?.buttonsPerRow) : undefined;
+      const withHtmlFallback = async <T>(
+        chunk: string,
+        fn: (rendered: string, parseMode?: 'HTML') => Promise<T>,
+      ): Promise<T> => {
+        if (!rich) return fn(chunk);
+        try {
+          return await fn(telegramHtml(chunk), 'HTML');
+        } catch (err) {
+          if (!isEntityParseError(err)) throw err;
+          log.warn('telegram rejected the HTML, sending plain text', {
+            error: describeError(err),
+          });
+          return fn(stripMarks(chunk));
+        }
+      };
+      const firstMarkup = rest.length === 0 ? keyboard : undefined;
+      let firstEdited = false;
+      await withHtmlFallback(first, (rendered, parseMode) => {
+        const editOpts: { parse_mode?: 'HTML'; reply_markup?: InlineKeyboard } = {};
+        if (parseMode) editOpts.parse_mode = parseMode;
+        if (firstMarkup) editOpts.reply_markup = firstMarkup;
+        return this.#throttled(
+          () =>
+            withTimeout(
+              Object.keys(editOpts).length > 0
+                ? this.#bot.api.editMessageText(ref.chatId, ref.messageId, rendered, editOpts)
+                : this.#bot.api.editMessageText(ref.chatId, ref.messageId, rendered),
+              20_000,
+              'editMessageText timed out',
+            ),
+          { chatId: ref.chatId, priority: 'alta' },
+        );
+      })
+        .then(() => {
+          firstEdited = true;
+        })
+        .catch((err: unknown) => {
+          log.warn('draft final edit failed', { error: describeError(err) });
+        });
+      if (firstEdited) {
+        // Como en send(): la respuesta final queda citable por reacción.
+        this.#sentTexts.set(`${String(ref.chatId)}:${ref.messageId}`, {
+          text: first,
+          threadId: threadId ? String(threadId) : undefined,
         });
       }
+      if (firstEdited && firstMarkup) {
+        bindMoreButtons(buttons, String(ref.chatId), () =>
+          this.#clearKeyboard(ref.chatId, ref.messageId),
+        );
+        if (hasOpenQuickReply(buttons))
+          this.#openQuickReplies.set(String(ref.chatId), ref.messageId);
+      }
+      for (const [index, part] of rest.entries()) {
+        const partMarkup = index === rest.length - 1 ? keyboard : undefined;
+        await withHtmlFallback(part, (rendered, parseMode) =>
+          this.#throttled(
+            () =>
+              withTimeout(
+                this.#bot.api.sendMessage(ref.chatId, rendered, {
+                  message_thread_id: threadId,
+                  ...(parseMode ? { parse_mode: parseMode } : {}),
+                  ...(partMarkup ? { reply_markup: partMarkup } : {}),
+                }),
+                20_000,
+                'sendMessage timed out',
+              ),
+            { chatId: ref.chatId, priority: 'alta' },
+          ),
+        )
+          .then((sent) => {
+            if (sent?.message_id) {
+              this.#sentTexts.set(`${String(ref.chatId)}:${sent.message_id}`, {
+                text: part,
+                threadId: threadId ? String(threadId) : undefined,
+              });
+            }
+            if (sent?.message_id && partMarkup) {
+              bindMoreButtons(buttons, String(ref.chatId), () =>
+                this.#clearKeyboard(ref.chatId, sent.message_id),
+              );
+              if (hasOpenQuickReply(buttons))
+                this.#openQuickReplies.set(String(ref.chatId), sent.message_id);
+            }
+          })
+          .catch((err: unknown) => {
+            log.warn('draft final rest failed', { error: describeError(err) });
+          });
+      }
+      return firstEdited;
     });
   }
 
@@ -2213,12 +2422,14 @@ export class TelegramChannel implements ChannelAdapter {
   async deleteMessage(chatId: string, messageId: string): Promise<void> {
     const ref = parseMessageRef(chatId, messageId);
     if (!ref) return;
-    await this.#throttled(() =>
-      withTimeout(
-        this.#bot.api.deleteMessage(ref.chatId, ref.messageId),
-        20_000,
-        'deleteMessage timed out',
-      ),
+    await this.#throttled(
+      () =>
+        withTimeout(
+          this.#bot.api.deleteMessage(ref.chatId, ref.messageId),
+          20_000,
+          'deleteMessage timed out',
+        ),
+      { chatId: ref.chatId, priority: 'normal' },
     ).catch((err: unknown) => {
       log.warn('deleteMessage failed', { error: describeError(err) });
     });
@@ -2242,16 +2453,18 @@ export class TelegramChannel implements ChannelAdapter {
   ): Promise<void> {
     // Mismo tema que el resto de envíos (foto, documento, voz): sin message_thread_id
     // el vídeo de un tema de un grupo con temas caía en «General».
-    await this.#throttled(() =>
-      withTimeout(
-        this.#bot.api.sendVideo(chatId, new InputFile(bytes), {
-          caption: fitCaption(`${caption} (${Math.round(durationSeconds)}s)`),
-          supports_streaming: true,
-          message_thread_id: threadId ? Number(threadId) : undefined,
-        }),
-        120_000,
-        'sendVideo timed out',
-      ),
+    await this.#throttled(
+      () =>
+        withTimeout(
+          this.#bot.api.sendVideo(chatId, new InputFile(bytes), {
+            caption: fitCaption(`${caption} (${Math.round(durationSeconds)}s)`),
+            supports_streaming: true,
+            message_thread_id: threadId ? Number(threadId) : undefined,
+          }),
+          120_000,
+          'sendVideo timed out',
+        ),
+      { chatId, priority: 'media' },
     );
   }
 
@@ -2266,21 +2479,26 @@ export class TelegramChannel implements ChannelAdapter {
     caption: string,
     threadId?: string,
   ): Promise<void> {
-    await this.#throttled(() =>
-      withTimeout(
-        this.#bot.api.sendDocument(chatId, new InputFile(bytes, filename), {
-          caption: fitCaption(caption),
-          message_thread_id: threadId ? Number(threadId) : undefined,
-        }),
-        120_000,
-        'sendDocument timed out',
-      ),
+    await this.#throttled(
+      () =>
+        withTimeout(
+          this.#bot.api.sendDocument(chatId, new InputFile(bytes, filename), {
+            caption: fitCaption(caption),
+            message_thread_id: threadId ? Number(threadId) : undefined,
+          }),
+          120_000,
+          'sendDocument timed out',
+        ),
+      { chatId, priority: 'media' },
     );
   }
 
-  /** Un borrador por chat y tema; el tema vacío y "General" no deben compartir burbuja. */
-  #draftKey(chatId: number, threadId?: string): string {
-    return `${chatId}:${threadId ?? ''}`;
+  /**
+   * Un borrador por chat, tema y sesión (turno): dos conversaciones del mismo
+   * chat sin temas no deben editarse la burbuja la una a la otra.
+   */
+  #draftKey(chatId: number, threadId?: string, session?: string): string {
+    return `${chatId}:${threadId ?? ''}:${session ?? ''}`;
   }
 
   /**
@@ -2350,7 +2568,7 @@ export class TelegramChannel implements ChannelAdapter {
   }
 
   /**
-   * Serialise, space, and retry one API call.
+   * Space (by lane), and retry one API call.
    *
    * `retry_after` is obeyed exactly as Telegram documents it; 5xx and network errors
    * get exponential backoff instead, because they carry no `retry_after` and
@@ -2361,41 +2579,19 @@ export class TelegramChannel implements ChannelAdapter {
    * one stuck call froze every chat, and the turn waiting on the send could not be
    * stopped. Failing after a bounded wait is always better than never answering.
    */
-  async #throttled<T>(call: () => Promise<T>): Promise<T> {
+  async #throttled<T>(
+    call: () => Promise<T>,
+    opts?: { chatId?: number | string; priority?: SendPriority; createsMessage?: boolean },
+  ): Promise<T> {
     const deadline = Date.now() + SEND_MAX_TOTAL_MS;
     for (let attempt = 0; ; attempt++) {
       try {
-        return await this.#sendGate.run(async () => {
-          const now = Date.now();
-          if (this.#cooldownUntil > deadline && this.#cooldownError) {
-            // Preserve the server's cooldown without freezing the queue for longer
-            // than this send can afford. Later callers fail fast until it expires.
-            throw this.#cooldownError;
-          }
-          const wait =
-            Math.max((this.#lastSentAt.get(GLOBAL_KEY) ?? 0) + MIN_GAP_MS, this.#cooldownUntil) -
-            now;
-          if (wait > 0) await sleep(wait);
-          let value: T;
-          try {
-            value = await call();
-          } catch (err) {
-            if (err instanceof GrammyError && err.error_code === 429) {
-              // Record this BEFORE releasing the gate, so an already queued call
-              // cannot slip through while the failed caller schedules its retry.
-              this.#cooldownUntil = Math.max(
-                this.#cooldownUntil,
-                Date.now() + (backoffFor(err, attempt) ?? 1_000),
-              );
-              this.#cooldownError = err;
-            }
-            throw err;
-          }
-          // Stamped only on success: a call that never happened must not consume the
-          // spacing budget of the next one.
-          this.#lastSentAt.set(GLOBAL_KEY, Date.now());
-          return value;
-        });
+        return await this.#sendLanes.run(
+          opts?.chatId === undefined ? GLOBAL_KEY : String(opts.chatId),
+          opts?.priority ?? 'normal',
+          call,
+          { deadline },
+        );
       } catch (caught) {
         let err = caught;
         // Se agotó la espera de un envío, pero la petición sigue viva: se espera su
@@ -2415,9 +2611,14 @@ export class TelegramChannel implements ChannelAdapter {
           }
           if (late.state === 'error') err = late.error;
         }
-        const wait = backoffFor(err, attempt);
+        // Algunos errores de transporte no mencionan el método. Si sabemos que
+        // crea un mensaje, la ausencia del nombre no basta para darlo por fallido.
+        const uncertain = opts?.createsMessage
+          ? !sendDefinitelyFailed(err)
+          : sendMayHaveArrived(err);
+        const wait = uncertain ? null : backoffFor(err, attempt);
         if (wait === null || attempt + 1 >= SEND_MAX_ATTEMPTS || Date.now() + wait > deadline) {
-          if (sendMayHaveArrived(err)) {
+          if (uncertain) {
             log.warn('telegram send may have arrived; not resending to avoid a duplicate', {
               error: describeError(err),
             });
@@ -2446,20 +2647,24 @@ export class TelegramChannel implements ChannelAdapter {
       return null;
     }
     const duration = audio.durationSeconds;
-    const sent = await this.#throttled(() =>
-      withTimeout(
-        this.#bot.api.sendVoice(
-          chatId,
-          new InputFile(bytes, audio.mimeType === 'audio/wav' ? 'voice.wav' : 'voice.mp3'),
-          {
-            duration: duration && duration > 0 ? Math.ceil(duration) : undefined,
-            caption: audio.durationSeconds ? `. ${Math.round(audio.durationSeconds)}s` : undefined,
-            message_thread_id: threadId ? Number(threadId) : undefined,
-          },
+    const sent = await this.#throttled(
+      () =>
+        withTimeout(
+          this.#bot.api.sendVoice(
+            chatId,
+            new InputFile(bytes, audio.mimeType === 'audio/wav' ? 'voice.wav' : 'voice.mp3'),
+            {
+              duration: duration && duration > 0 ? Math.ceil(duration) : undefined,
+              caption: audio.durationSeconds
+                ? `. ${Math.round(audio.durationSeconds)}s`
+                : undefined,
+              message_thread_id: threadId ? Number(threadId) : undefined,
+            },
+          ),
+          60_000,
+          'sendVoice timed out',
         ),
-        60_000,
-        'sendVoice timed out',
-      ),
+      { chatId, priority: 'media' },
     ).catch((err: unknown) => {
       // The text already went out, so a failed attachment is a degraded reply rather
       // than a failed one. Log and move on.
@@ -2791,61 +2996,78 @@ export function chunkText(
   if (len(text) <= size) return [text];
   const out: string[] = [];
   let rest = text;
-  let reopen = false;
+  let reopen: string | null = null;
   let reopenBold = false;
   while (rest.length > 0) {
-    const prefix: string = reopen ? FENCE_OPEN : reopenBold ? BOLD : '';
+    const prefix: string = reopen ? `${reopen}\n` : reopenBold ? BOLD : '';
     if (len(prefix + rest) <= size) {
       out.push(prefix + rest);
       break;
     }
     const budget = Math.max(1, size - len(prefix));
-    let piece = splitAt(rest, budget, opts.utf16);
+    const split = (units: number) => splitAt(rest, units, prefix, opts.utf16);
+    let piece = split(budget);
     let body: string = prefix + piece.head;
-    reopen = countFences(body) % 2 === 1;
-    if (reopen && len(prefix) + FENCE_CLOSE.length < size) {
-      // Hace falta cerrar el bloque: vuelve a cortar dejando sitio para el cierre.
-      piece = splitAt(rest, Math.max(1, budget - FENCE_CLOSE.length), opts.utf16);
+    reopen = piece.fence;
+    if (reopen && len(prefix) + FENCE_CLOSE_LENGTH < size) {
+      // Al reservar el cierre, el nuevo corte puede caer antes de la apertura.
+      piece = split(budget - FENCE_CLOSE_LENGTH);
       body = prefix + piece.head;
-      reopen = countFences(body) % 2 === 1;
-      if (reopen) body += FENCE_CLOSE;
+      reopen = piece.fence;
+      // telegramHtml reconoce ambos delimitadores de tres caracteres como cierre.
+      if (reopen) body += reopen.startsWith('~') ? '\n~~~' : '\n```';
     } else {
-      reopen = false;
+      reopen = null;
     }
     // Con marcas (HTML), una **negrita** partida a mitad de línea se cierra al final
     // de este trozo y se reabre en el siguiente; si no, cada trozo pierde la suya.
     reopenBold = false;
     if (opts.marks && !reopen && piece.midLine && boldOpen(body)) {
       if (len(body) + BOLD.length > size) {
-        piece = splitAt(rest, Math.max(1, budget - BOLD.length), opts.utf16);
+        piece = split(Math.max(1, budget - BOLD.length));
         body = prefix + piece.head;
       }
-      if (piece.midLine && boldOpen(body) && countFences(body) % 2 === 0) {
+      if (piece.midLine && boldOpen(body) && !openFence(body)) {
         body = body.endsWith(BOLD) ? body.slice(0, -BOLD.length) : body + BOLD;
         reopenBold = true;
       }
     }
     if (body.trim()) out.push(body);
-    rest = piece.rest;
+    // Si lo siguiente ya era el cierre, el que añadimos lo sustituye:
+    // reabrir ahora crearía un bloque vacío y una línea extra al copiar.
+    const following = reopen && !piece.midLine ? afterClosingFence(piece.rest) : null;
+    if (following !== null) reopen = null;
+    rest = following ?? piece.rest;
   }
   return out;
 }
 
 const BOLD = '**';
+const FENCE_CLOSE_LENGTH = '\n```'.length;
+const LEADING_BREAKS = /^(?:[ \t]*\r?\n)+/u;
+
+/** Devuelve la prosa posterior al cierre, o null si aún queda código. */
+function afterClosingFence(text: string): string | null {
+  const end = text.indexOf('\n');
+  if (!FENCE_LINE.test(end < 0 ? text : text.slice(0, end))) return null;
+  return end < 0 ? '' : text.slice(end).replace(LEADING_BREAKS, '');
+}
 
 /** ¿Queda un `**` sin pareja en la última línea (fuera de bloques y de `código`)? */
 function boldOpen(text: string): boolean {
-  if (countFences(text) % 2 === 1) return false;
+  if (openFence(text) !== null) return false;
   const last = text.slice(text.lastIndexOf('\n') + 1);
   const marks = last.replace(/`[^`\n]+`/g, '').match(/\*\*/g) ?? [];
   return marks.length % 2 === 1;
 }
 
-const FENCE_OPEN = '```\n';
-const FENCE_CLOSE = '\n```';
-
-function countFences(text: string): number {
-  return (text.match(/^```/gmu) ?? []).length;
+/** Misma sintaxis que telegramHtml; conserva la marca de apertura y su lenguaje. */
+function openFence(text: string): string | null {
+  let opening: string | null = null;
+  for (const line of text.split('\n')) {
+    if (FENCE_LINE.test(line)) opening = opening ? null : line.trim();
+  }
+  return opening;
 }
 
 /**
@@ -2858,15 +3080,16 @@ function countFences(text: string): number {
 function splitAt(
   text: string,
   units: number,
+  prefix: string,
   utf16 = false,
-): { head: string; rest: string; midLine: boolean } {
+): { head: string; rest: string; midLine: boolean; fence: string | null } {
   const points = Array.from(text);
   const budget = utf16 ? pointsWithin(points, units) : units;
   const window = points.slice(0, budget + 1).join('');
   const minimum = Math.floor(budget / 2);
   const rules: Array<{ pattern: RegExp; after: boolean }> = [
-    { pattern: /\n[ \t]*\n/gu, after: false },
-    { pattern: /\n/gu, after: false },
+    { pattern: /\r?\n[ \t]*\r?\n/gu, after: false },
+    { pattern: /\r?\n/gu, after: false },
     { pattern: /[.!?…:;](?=\s)/gu, after: true },
     { pattern: /\s/gu, after: false },
   ];
@@ -2883,14 +3106,59 @@ function splitAt(
     }
   }
   cut = outsideMdLink(points, cut);
-  const head = points.slice(0, cut).join('').replace(/\s+$/u, '');
+  cut = outsideBareUrl(points, cut, units, prefix, utf16);
+  cut = beforeArtificialFence(points, cut);
+  const head = points.slice(0, cut).join('');
   const tail = points.slice(cut).join('');
-  // El separador se queda en el corte: sin líneas en blanco ni espacio inicial en el
-  // siguiente mensaje, pero conservando la sangría de la primera línea real.
-  const rest = tail.replace(/^(?:[ \t]*\r?\n)+/u, '').replace(/^ (?=\S)/u, '');
-  // midLine: el corte no cae en un salto de línea (la línea sigue en el próximo trozo).
+  const fence = openFence(prefix + head);
+  if (fence) {
+    // No dejemos la apertura sola al final de la prosa: ese <pre> vacío
+    // introduciría un salto extra antes de la primera línea de código.
+    const lineStart = head.lastIndexOf('\n') + 1;
+    if (lineStart > 0 && FENCE_LINE.test(head.slice(lineStart))) {
+      return {
+        head: head.slice(0, lineStart).trimEnd(),
+        rest: text.slice(lineStart),
+        midLine: false,
+        fence: null,
+      };
+    }
+    // La frontera entre bloques sustituye solo UN salto. En código, incluso
+    // los espacios finales, las líneas vacías y la sangría son parte del texto.
+    const rest = tail.replace(/^\r?\n/u, '');
+    return { head, rest, midLine: rest === tail, fence };
+  }
+  // En prosa el espacio entre palabras se consume solo a mitad de línea:
+  // tras un salto sería la sangría de la siguiente línea.
   const midLine = cut < points.length && !/^[ \t]*\r?\n/u.test(tail);
-  return { head: head || points.slice(0, cut).join(''), rest, midLine };
+  const rest = midLine ? tail.replace(/^ (?=\S)/u, '') : tail.replace(LEADING_BREAKS, '');
+  return { head: head.trimEnd() || head, rest, midLine, fence };
+}
+
+/** Un corte a mitad de línea no debe convertir código literal en una cerca Markdown. */
+function beforeArtificialFence(points: string[], cut: number): number {
+  let markerStart = cut;
+  while (markerStart < points.length && /[ \t]/u.test(points[markerStart] ?? '')) markerStart++;
+  if (points[markerStart] !== '`' && points[markerStart] !== '~') return cut;
+  let end = markerStart;
+  while (end < points.length && points[end] !== '\n') end++;
+  if (!FENCE_LINE.test(points.slice(cut, end).join(''))) return cut;
+  // Dejamos un carácter visible al comienzo de la continuación; la sangría sola
+  // no basta porque el formateador acepta cercas con espacio inicial.
+  let previous = cut - 1;
+  while (previous >= 0 && points[previous] !== '\n' && /\s/u.test(points[previous] ?? ''))
+    previous--;
+  if (previous <= 0 || points[previous] === '\n') return cut;
+  const suffix = points.slice(previous, end).join('');
+  if (!FENCE_LINE.test(suffix)) return previous;
+  // Retroceder dentro de una racha de marcas iguales aún puede parecer una cerca.
+  const marker = points[previous];
+  while (previous > 0 && points[previous] === marker) previous--;
+  return previous > 0 &&
+    points[previous] !== '\n' &&
+    !FENCE_LINE.test(points.slice(previous, end).join(''))
+    ? previous
+    : cut;
 }
 
 /** Cuántos puntos de código caben en `units` unidades UTF-16 (al menos 1: siempre se avanza). */
@@ -2925,6 +3193,46 @@ function outsideMdLink(points: string[], cut: number): number {
     if (cut < end) return start > 0 ? start : cut;
   }
   return cut;
+}
+
+/** Fin de una URL desnuda; los paréntesis también pueden formar parte de la URL. */
+const URL_BOUNDARY = /[\s<>"`]/u;
+
+/**
+ * Un enlace directo (p. ej. descarga larga) puede empezar antes de media ventana y
+ * acabar después del máximo. Saltarse el umbral de media ventana conserva la URL
+ * clicable/copiable, pero solo si cabe entera en el siguiente trozo. No alteramos
+ * los cortes de código ni el avance para una URL que no cabe en ningún mensaje.
+ */
+function outsideBareUrl(
+  points: string[],
+  cut: number,
+  units: number,
+  prefix: string,
+  utf16: boolean,
+): number {
+  let start = cut;
+  while (start > 0 && !URL_BOUNDARY.test(points[start - 1] ?? '')) start--;
+  let end = cut;
+  const limit = Math.min(points.length, cut + units + 1);
+  while (end < limit && !URL_BOUNDARY.test(points[end] ?? '')) end++;
+  const token = points.slice(start, end).join('');
+  const scheme = /\bhttps?:\/\/./iu.exec(token);
+  if (!scheme) return cut;
+
+  let from = start + Array.from(token.slice(0, scheme.index)).length;
+  const before = points[from - 1];
+  if (before === '<' && points[end] === '>') {
+    from--;
+    end++;
+  } else if (before === '(' && points[end - 1] === ')') {
+    from--;
+  }
+  if (from <= 0 || from >= cut || end <= cut) return cut;
+  const span = points.slice(from, end);
+  if ((utf16 ? span.join('').length : span.length) > units) return cut;
+  if (openFence(prefix + points.slice(0, from).join(''))) return cut;
+  return from;
 }
 
 const AUDIO_FILE_NAME = /\.(?:mp3|m4a|aac|ogg|oga|opus|wav|flac|amr|wma)$/i;

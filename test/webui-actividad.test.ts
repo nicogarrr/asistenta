@@ -250,7 +250,7 @@ describe('panel: actividad del agente (solo lectura)', () => {
     // El panel real no se arranca sin Telegram: se comprueba el cableado en el fuente.
     const cli = readFileSync(join(import.meta.dirname, '..', 'src/cli.ts'), 'utf8');
     expect(cli).toMatch(
-      /actividad: \(q\) => panelActividad\(undefined, \{ \.\.\.q, acciones: actions\.recent\(2000\) \}\)/,
+      /actividad: \(q\) =>\s+panelActividadAsync\(undefined, \{ \.\.\.q, acciones: actions\.recent\(2000\) \}\)/,
     );
   });
 });
@@ -437,6 +437,10 @@ describe('panel: eventos automáticos en Actividad (A-18)', () => {
 
   it('cli.ts filtra por ámbito al grabar disparos y vigilancias (guard textual declarado)', () => {
     const cli = readFileSync(join(import.meta.dirname, '..', 'src/cli.ts'), 'utf8');
+    const comandosVigilaSrc = readFileSync(
+      join(import.meta.dirname, '..', 'src', 'daemon', 'comandos-vigila.ts'),
+      'utf8',
+    );
     expect(cli).toContain('accionDeDisparo(d, ownerIdActividad)');
     // Declarada antes del disparo (sin TDZ) y asignada justo tras resolver el dueño.
     const decl = cli.indexOf('let ownerIdActividad');
@@ -446,7 +450,9 @@ describe('panel: eventos automáticos en Actividad (A-18)', () => {
     expect(decl).toBeLessThan(uso);
     expect(asig).toBeGreaterThan(uso);
     expect(cli).not.toMatch(/const accion = accionDeDisparo\(d, vigilanteOwnerId/);
-    expect(cli).toContain('panelScopeVisible(w.scope, vigilanteOwnerId ?? undefined)');
+    expect(comandosVigilaSrc).toContain(
+      'panelScopeVisible(w.scope, vigilanteOwnerId ?? undefined)',
+    );
   });
 
   it('el panel pinta los eventos (y no con el filtro «solo lo frenado»)', async () => {

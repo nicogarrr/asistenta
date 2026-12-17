@@ -24,7 +24,13 @@
 - **Coste:** todo es gratis menos la clave del modelo, que tu proveedor cobra por uso.
 - **Versión:** `0.1.0` (`package.json`), Node 24 o más nuevo, licencia MIT.
 
-> **Estado actual (7 dic 2026) — léelo primero:** la CI está **en rojo**. Todos los trabajos fallan en 1–4 segundos sin ejecutar ningún paso (issue [#2478](https://github.com/nicogarrr/asistenta/issues/2478)), así que las insignias de CI y Windows de arriba son enlaces, no una señal de verde, y los guards (env-example, orphan-modules, functions-capabilities y demás) nunca llegan a correr mientras la CI esté caída. Que una pull request salga en rojo no significa que el cambio esté roto: es el mismo fallo de infraestructura. Ver [Preguntas frecuentes](#preguntas-frecuentes-y-problemas).
+> **Estado actual (revisado el 13 dic 2026) — léelo primero:** la CI sigue **sin estar verde**: las pull requests fusionadas recientes siguen sin check verde, y la issue [#2478](https://github.com/nicogarrr/asistenta/issues/2478) (trabajos que fallan en 1–4 segundos sin ejecutar ningún paso) es el fallo de infraestructura conocido detrás. Las insignias de CI y Windows de arriba son enlaces, no una señal de verde, y los guards (env-example, orphan-modules, frescura de docs y demás) no protegen una pull request mientras la CI esté caída: ejecútalos en local. Que salga en rojo no significa por sí solo que el cambio esté roto. Ver [Preguntas frecuentes](#preguntas-frecuentes-y-problemas).
+
+## Novedades (16 dic 2026)
+
+- **Orbit, interfaz espacial tipo Jarvis (`pa orbit`).** Paneles flotantes sobre tu webcam: di «tareas, correo, resultados y música» y se abren en paralelo; pinza para clicar, barrido de mano para cerrar todo. Gratis: tu cámara, seguimiento de mano MediaPipe en tu navegador y la imagen no sale de tu PC. Música abre la búsqueda de Spotify; tareas, correo y resultados dicen tal cual que aún no están cableados en directo en vez de inventarse tus datos. Guía: [docs/orbit.md](docs/orbit.md).
+- **Stardive dentro de Asistenta: control del móvil desde Windows.** Android por ADB e iPhone con el runner iCTRL, tras `PA_MOVIL_PUENTE=1` con token local, cada toque aprobado por ti, un run por dispositivo y las acciones finales (enviar/pagar/borrar) sin repetirse por accidente. Voz sin otra API de pago: dictado Hex/Gboard o Whisper local. El puente vive en `deploy/stardive/`; el runner iOS se firma e instala aparte y la sesión con un teléfono real sigue pendiente de validación física. Guía: [docs/iphone-stardive.md](docs/iphone-stardive.md).
+- **Memoria y herramientas más finas.** El bench del agente llegó a 86/86 decisiones de turno y carga exacta de herramientas, con recuperación local y vuelta tras cortes sin repetir acciones.
 
 ## Un vistazo rápido
 
@@ -49,6 +55,8 @@
 
 ## Lo que la hace distinta
 
+- **Orbit: hablas, gesticulas y aparecen paneles.** `pa orbit` pone paneles flotantes sobre tu webcam —orden por voz, pinza para clicar, barrido para cerrar—, gratis y en local. Ver [Novedades](#novedades-16-dic-2026).
+- **Tu móvil, desde tu PC.** Control de Android (ADB) e iPhone (iCTRL/Stardive) con tu aprobación en cada toque y sin dobles envíos por accidente. Ver [Novedades](#novedades-16-dic-2026).
 - **Usa tu PC de verdad.** Ve la pantalla y maneja ratón y teclado: abre programas, hace clic y escribe por ti (Computer Use).
 - **La tele, desde el chat.** Enciende tu tele LG con Wake-on-LAN y maneja apps, volumen y canales. Las órdenes simples con `/tv` van al momento y sin gastar tokens del modelo.
 - **Modo altavoz.** `/altavoz pc` o `/altavoz tele`: cada nota de voz que mandas suena sola al llegar, en el PC o en la tele.
@@ -63,14 +71,31 @@
 - **Recordatorios naturales.** «Cada dos semanas», «de lunes a viernes»… y llegan con botones para posponer.
 - **Los secretos no llegan al modelo.** Las claves viven en un almacén local en tu PC.
 - **Se actualiza sola, sin riesgo.** Si una actualización se queda a medias, vuelve sola a la versión anterior.
-- **Vigila tu dinero, solo lectura.** El carril de ahorro (`src/ahorro/*`) detecta suscripciones y reembolsos en el correo que ya lee, pero sus piezas aún no están conectadas al daemon: hoy no se escanea ni se propone nada. Ver [Ahorro](#ahorro).
-- **Se conecta con GerarAI.** Vincula tu chat privado con `/link` y las alertas de GerarAI llegan a Asistenta. Ver [Conexiones](#conexiones-calendario-github-y-gerarai).
+- **Vigila tu dinero, solo lectura.** El carril de ahorro (`src/ahorro/*`) detecta suscripciones y reembolsos en el correo que ya lee. Está conectado al daemon pero apagado salvo que lo actives (`PA_AHORRO_ESCANEO=1`): entonces escanea cada 6 horas y propone las suscripciones nuevas, sin cancelar nunca nada por su cuenta. Ver [Ahorro](#ahorro).
+- **Personal por diseño, con tu consentimiento.** Una entrevista de alta consentida y un perfil vivo (preferencias, rutinas, relaciones, objetivos, estilo y horas de silencio) dan forma a cada turno y al árbitro de avisos proactivos — presupuesto, espera y silencio incluidos. Puedes verlo, corregirlo, revocarlo u olvidarlo; revocar no deja estado huérfano. GerarAI no forma parte del núcleo: Asistenta está hecha para adaptarse a quien la use.
+- **Ligera en tokens, no en calidad.** Esquemas de herramientas diferidos y contexto selectivo bajaron un turno de charla corta de 3.670 a 1.095 tokens (−70 %; shell −67 %, escritura −68 %, ordenador −49 %) con evals idénticas antes y después. Lo sensible nunca baja a un modelo más barato para ahorrar.
+- **Conectores tras flag, cerrados por defecto.** Gmail (solo lectura, primero metadatos), lectores de Calendar y Drive, mensajería Telegram/WhatsApp y la superficie móvil PWA/Capacitor están construidos y probados tras flags apagados por defecto. OAuth es fail-closed con rotación de refresh token; nada se activa, y ninguna cuenta se conecta, hasta que tú la conectas y lo enciendes.
+- **Se conecta con GerarAI, opcionalmente.** Vincula tu chat privado con `/link` y las alertas de GerarAI llegan a Asistenta. GerarAI es un conector opcional más, fuera del núcleo y del camino crítico: sin él Asistenta funciona igual. El cliente de lectura (tesis, cartera, alertas) llama a endpoints que GerarAI expone tras su propio flag apagado por defecto, y hasta encender los dos lados lo dice tal cual en vez de inventarse datos. Ver [Conexiones](#conexiones-calendario-github-y-gerarai).
+
+## Dónde está (13 dic 2026)
+
+Asistenta se mide ronda a ronda contra Muse, Hermes Agent, Grok Bot e Instinct con una misma rúbrica ponderada (15 dimensiones: memoria, proactividad, voz, mensajería, navegador/ordenador, conectores, multiagente, objetivos, móvil, aprobaciones, fiabilidad, seguridad, extensibilidad, alta y encaje). Solo puntúa trabajo fusionado y verificado; los referentes no se re-midieron en la última ronda.
+
+| Asistente | Nota |
+| --- | ---: |
+| **Asistenta** | **0,813** |
+| Muse | 0,803 |
+| Hermes Agent | 0,782 |
+| Grok Bot | 0,730 |
+| Instinct | 0,635 |
+
+Léelo con honestidad: **+0,010 sobre Muse es una ventaja estrecha, no una victoria sólida.** Es una autoevaluación, y mucho de lo nuevo está tras flag o sin probar aún en un PC y un móvil reales. Los huecos vivos son conectores con cuentas OAuth reales, profundidad multiagente (el mayor hueco cerrable con código), mensajería y móvil. Un 1,0 no se alcanza solo con código tras flag: exige cuentas vivas, un bot de Telegram dedicado y validación en dispositivos reales. La arquitectura se está troceando fuera del antiguo `cli.ts` monolítico en fases verificadas, y la mayoría de fallos de tests declarados se arregló en la ronda del 0,813.
 
 ## Índice
 
-- [Lo que la hace distinta](#lo-que-la-hace-distinta)
+- [Lo que la hace distinta](#lo-que-la-hace-distinta) · [Dónde está](#dónde-está-13-dic-2026)
 - [Qué es y cómo funciona](#qué-es-y-cómo-funciona)
-- [Empieza aquí (Windows)](#empieza-aquí-windows-10-minutos) · [Instalador .exe](#instalador-exe-recomendado)
+- [Empieza aquí (Windows)](#empieza-aquí-windows-10-minutos) · [Instalador .exe](#instalador-exe-recomendado-si-la-versión-lo-publica)
 - [Qué puedes hacer](#qué-puedes-hacer)
 - [Memoria y aprendizaje](#memoria-y-aprendizaje) · [Ahorro](#ahorro) · [Conexiones](#conexiones-calendario-github-y-gerarai) · [Presupuesto diario](#presupuesto-diario)
 - [Qué es gratis](#qué-es-gratis)
@@ -105,7 +130,7 @@ En esta guía `pa` es lo mismo que `node dist\cli.js`, dentro de la carpeta de A
 2. Descarga Asistenta. Mejor con git, así se actualiza sola: `git clone https://github.com/nicogarrr/asistenta` (si Windows dice que «git» no se reconoce, instálalo gratis desde https://git-scm.com y abre otra ventana). También vale «Code → Download ZIP» (descomprímelo antes de abrir nada), pero entonces no se actualiza sola: para una versión nueva vuelve a bajar el ZIP. Ponla fuera de OneDrive (por ejemplo en `C:\Asistenta`): OneDrive bloquea archivos y la instalación falla.
 3. En Telegram habla con @BotFather, crea tu bot con `/newbot` y copia el token que te da.
 4. Saca la clave del modelo en la web de tu proveedor (por defecto OpenCode). Es lo único de pago.
-5. Con internet, haz doble clic en `instalar.bat`. Comprueba Node y npm, descarga las piezas, instala, compila y te pide el token y la clave (no se ven al pegarlos). Si sale «Windows protegió su PC», pulsa «Más información» y luego «Ejecutar de todas formas».
+5. Con internet, haz doble clic en `instalar.bat`. Comprueba Node y npm, descarga las piezas, instala, compila y te pide el token y la clave (no se ven al pegarlos). Si sale «Windows protegió su PC», para ahí: no pulses «Ejecutar de todas formas». Confirma que la carpeta viene del repositorio oficial (github.com/nicogarrr/asistenta); si lo dudas, no uses esa copia y, si necesitas una nueva, clona el repositorio oficial en otra carpeta (la vieja se queda como está). Solo plantéate el instalador `.exe` si la misma versión oficial publica a la vez el `.exe` y su `Asistenta-Instalador.sha256`, la huella coincide y Windows ya no avisa ni bloquea; si falta alguno o Windows bloquea, no instales.
 6. Cuando te lo pida, mándale «hola» a tu bot y confirma en el PC que eres tú. Así solo tú podrás hablarle.
 7. Haz doble clic en `levantar.bat`. Si falta algo, verás una lista en verde y rojo con el arreglo de cada fallo.
 8. Escríbele a tu bot. Ya está.
@@ -113,9 +138,9 @@ En esta guía `pa` es lo mismo que `node dist\cli.js`, dentro de la carpeta de A
 
 Si algo se tuerce, `node dist\cli.js iniciar --solo-comprobar` dice qué falta sin arrancar nada.
 
-### Instalador .exe (recomendado)
+### Instalador .exe (recomendado, si la versión lo publica)
 
-Con el instalador `Asistenta-Instalador-<versión>.exe` no hace falta Node ni consolas: siguiente, siguiente, listo. Instala sin administrador, sale en «Agregar o quitar programas», puede arrancar sola con el PC y deja un icono junto al reloj (abrir panel, pausar, reiniciar, ver estado). Cómo crearlo y usarlo: [docs/app-windows.md](docs/app-windows.md). Los pasos con `instalar.bat` siguen valiendo igual.
+Cuando la versión oficial publica el instalador y su huella (puede no haber ninguna publicada), el `.exe` `Asistenta-Instalador-<versión>.exe` no hace falta Node ni consolas: siguiente, siguiente, listo. Instala sin administrador, sale en «Agregar o quitar programas», puede arrancar sola con el PC y deja un icono junto al reloj (abrir panel, pausar, reiniciar, ver estado). Cómo crearlo y usarlo: [docs/app-windows.md](docs/app-windows.md). Los pasos con `instalar.bat` siguen valiendo igual.
 
 Para quitarla si la instalaste así: Configuración → Aplicaciones → Asistenta → Desinstalar. Tus datos y claves se quedan salvo que marques la casilla de borrarlos.
 
@@ -130,6 +155,8 @@ Pídeselo con tus palabras, por texto o por voz. Algunos ejemplos:
 ### La tele
 
 «Pon la uno», «baja el volumen a la mitad», «abre Netflix». Teles LG con webOS: encender por red, volumen, canales y apps. Las órdenes sencillas son directas y no gastan modelo (`/tv`). Guía: [docs/tv-ordenes.md](docs/tv-ordenes.md).
+
+**¿Primera vez? Solo di «Conéctate a la TV».** Busca las teles de la wifi, te las enseña (marca, modelo e IP), elige sola si hay una, empareja con el aviso de la pantalla y la recuerda. También puedes escribir `pa tv setup` (o `pa tv conectar`) en la terminal. Paso a paso: [docs/tv-conectar.md](docs/tv-conectar.md).
 
 ### Correo
 
@@ -175,34 +202,35 @@ La memoria vive en ficheros normales en tu PC (`%USERPROFILE%\.local\share\perso
 - **Lecciones de la experiencia.** Cuando la herramienta A falla y la B funciona, el par se guarda como lección; si la misma lección reaparece (2.ª vez), se anota en el skill afectado sin esperar al ciclo semanal. Nada se aprende del texto que devuelven las herramientas, solo de la traza estructurada, así que unas instrucciones inyectadas no pueden convertirse en lecciones.
 - **Consolidación nocturna.** Una pasada nocturna (`src/memory/consolidate.ts`) fusiona recuerdos duplicados con copia previa y sin parafrasear: el texto canónico es siempre una de tus líneas originales.
 - **Evolución semanal.** El ciclo evolve (`src/evolve`) propone un candidato a la semana desde `hipotesis.txt`, lo mide con la batería de 74 casos y solo lo promueve como rama más un receipt de verificación tras la checklist completa (spec escrita, sin ficheros prohibidos, medición válida, sin más fallos que la base). Nada se edita in situ.
-- **Límite honesto:** algunas piezas de aprendizaje existen como código testeado y su cableado en producción aún se está verificando (sobre todo el registro de lecciones al final del turno y el gancho de la consolidación nocturna). El código está ahí y está testeado; que el daemon lo llame de verdad en cada turno está en revisión — ver [docs/brecha2-memoria-aprendizaje.md](docs/brecha2-memoria-aprendizaje.md).
+- **Límite honesto:** las piezas de aprendizaje están cableadas en `src/cli.ts` (`recordLessons`/`refineFromLessons`/`learnFromTurn` al final del turno, `runConsolidation` por la noche), pero el bucle no está cerrado: se aprende sobre todo en los turnos de chat (no en rutinas, objetivos ni subagentes), parte de lo aprendido se relee débil y aún no hay feedback de resultado. Cableado no es lo mismo que probado que la hace más lista — ver [docs/brecha2-memoria-aprendizaje.md](docs/brecha2-memoria-aprendizaje.md).
 
 ## Ahorro
 
 El carril de ahorro detecta suscripciones y reembolsos en el correo que Asistenta ya lee. Diseño y reglas: [docs/ahorro.md](docs/ahorro.md).
 
-- **Cinco módulos, todos de solo lectura:** `src/ahorro/detector.ts` (detección pura de señales), `escaner.ts` (escaneo periódico del correo), `extracto.ts`, `propuesta.ts` (propuestas con importe, motivo y condiciones) y `registro.ts` (registro local en SQLite). Coste 0 €: solo lee el correo, sin servicios de pago.
-- **Aún no está conectado al daemon.** Las piezas están hechas y testeadas pero sin cablear, así que hoy no se escanea nada ni se propone nada. No esperes mensajes de ahorro hasta que el carril se conecte.
+- **Módulos, todos de solo lectura:** `src/ahorro/detector.ts` (detección pura de señales), `escaneo.ts`/`escaner.ts` (escaneo periódico del correo), `extracto.ts` (CSV bancario), `propuesta.ts` (propuestas con importe, motivo y condiciones), `reembolsos.ts` y `registro.ts` (registro local en SQLite). Coste 0 €: solo lee el correo, sin servicios de pago.
+- **Conectado, con activación expresa.** `src/cli.ts` ejecuta `AhorroEscaneo` cada 6 horas y el barrido del vigilante comparte el mismo escaneo, pero solo con `PA_AHORRO_ESCANEO=1` (apagado por defecto). La primera pasada solo siembra el historial; las suscripciones nuevas se proponen una vez en el aviso del vigilante, y la herramienta `ahorro` lista suscripciones/reembolsos, descarta o marca en uso, lee un extracto CSV y escanea bajo demanda. Sin activarlo, no se escanea nada.
 - **Nunca cancela por su cuenta.** Una propuesta enseña siempre importe, periodo, próximo cargo (marcado «estimado» cuando se infiere), coste anual y motivo; cancelar o reclamar un reembolso exige siempre tu OK explícito para ese caso concreto.
+- **Árbitro de avisos.** Las propuestas de ahorro salen en el aviso del vigilante con prioridad baja bajo el árbitro global de avisos proactivos (`src/arbitro-avisos.ts`), que presupuesta todos los carriles juntos (vigilante, ojo de eventos, briefing, latidos): prioridades, presupuesto de 24 h fijado con `/avisos`, cooldown global, horas de silencio y dedup entre carriles.
 
 ## Conexiones (calendario, GitHub y GerarAI)
 
-- **Lectores de calendario y GitHub (solo lectura).** Un lector de calendario de solo lectura y un lector de GitHub de solo lectura con repositorios elegidos están en las pull requests abiertas [#2529](https://github.com/nicogarrr/asistenta/pull/2529) y [#2530](https://github.com/nicogarrr/asistenta/pull/2530). El panel `/conexiones` (ver y revocar conexiones, con revocar todo y gestión de token caducado) está en las pull requests abiertas [#2518](https://github.com/nicogarrr/asistenta/pull/2518)–[#2520](https://github.com/nicogarrr/asistenta/pull/2520). Ninguna está fusionada todavía.
+- **Lectores de calendario, GitHub y Gmail (solo lectura), en `main`.** `src/conexiones/` guarda el registro de conexiones, el panel `/conexiones` (ver y revocar conexiones, con revocar todo y gestión de token caducado) y la herramienta `conexiones_leer`: eventos del calendario, PRs abiertas de GitHub de los repos que elegiste y Gmail solo con remitente/asunto/fecha (nunca el cuerpo, y solo cuando lo pides en ese mensaje). Los tokens viven en la bóveda; el modelo solo ve un id de conexión. Nada está conectado hasta que conectas una cuenta con `/conexiones` (o `pa conexiones`).
 - **Enlace con GerarAI.** En tu chat privado, `/link <código>` envía un código de un solo uso del panel de GerarAI, firmado con HMAC-SHA256, para que GerarAI sepa que ese chat es el del dueño sin fiarse de un chat id escrito a mano (`src/alerts/link-gerarai.ts`). El código y el secreto nunca se registran ni se devuelven en ningún mensaje.
-- **Alertas de GerarAI.** Las alertas llegan por un inbox de webhook (`src/alerts/inbox.ts`, [docs/alerts-inbox.md](docs/alerts-inbox.md)) como datos: verificadas con HMAC, solo loopback/privado, sin pasar nunca por el agente ni por el modelo. Hoy Asistenta **no** consulta las tesis, la cartera ni las alertas de GerarAI: aún no hay cliente de lectura de GerarAI.
+- **Alertas y cliente de lectura de GerarAI.** Las alertas llegan por un inbox de webhook (`src/alerts/inbox.ts`, [docs/alerts-inbox.md](docs/alerts-inbox.md)) como datos: verificadas con HMAC, solo loopback/privado, sin pasar nunca por el agente ni por el modelo. El cliente de lectura también existe (`src/gerarai/client.ts` + la herramienta `gerarai`: tesis, cartera, alertas, sync, estado; firmado con HMAC, fail-closed, solo el dueño) — GerarAI expone esos endpoints tras su flag `ASISTENTA_LECTURA_ENABLED`, apagado por defecto (#8440), así que hasta que el dueño encienda los dos lados responde «GerarAI aún no expone este endpoint…», que es distinto de «no hay datos». GerarAI es un conector opcional como Gmail/Calendar: sin él Asistenta funciona igual y su fallo nunca bloquea el arranque ni un turno. Contrato y configuración: [docs/gerarai-cliente.md](docs/gerarai-cliente.md).
 
 ## Presupuesto diario
 
-El gasto se ve con `/consumo` (ver [docs/consumo.md](docs/consumo.md)). Un presupuesto diario con freno real (`PA_BUDGET_MODO=frenar`) está propuesto en la pull request abierta [#2528](https://github.com/nicogarrr/asistenta/pull/2528) y aún no está en `main`.
+El gasto se ve con `/consumo` (ver [docs/consumo.md](docs/consumo.md)). El presupuesto diario con freno real está en `main` (`src/core/budget-brake.ts`): con `PA_DAILY_BUDGET_EUR` puesto y `PA_BUDGET_MODO=frenar`, al superar el tope los turnos nuevos van al modelo barato y el trabajo de fondo se aplaza hasta mañana (nada se pierde, y responderte nunca se frena; di «seguir igual hoy» para levantarlo hoy). El modo por defecto, `avisar`, solo avisa una vez al día. El coste es estimado del catálogo, no la factura de tu proveedor.
 
 ### Resumen y condiciones
 
 | Área | Qué incluye | Condiciones |
 | --- | --- | --- |
 | Conversación | Telegram y chat en el panel local | Bot, usuario autorizado y proveedor configurados |
-| Memoria y aprendizaje | Memoria persistente, recall híbrido, lecciones, consolidación nocturna, evolve semanal | Algunos ganchos de aprendizaje aún se están verificando en producción (ver arriba) |
-| Ahorro | Detección de suscripciones y reembolsos en el correo, solo lectura | Sin conectar al daemon todavía: hoy no se escanea ni se propone nada |
-| Conexiones | Lectores de calendario y GitHub de solo lectura, enlace con GerarAI e inbox de alertas | Los lectores y el panel `/conexiones` están en PRs abiertas, sin fusionar; aún no hay cliente de lectura de GerarAI |
+| Memoria y aprendizaje | Memoria persistente, recall híbrido, lecciones, consolidación nocturna, evolve semanal | Cableado en el daemon, pero el bucle de aprendizaje aún no está cerrado (ver arriba) |
+| Ahorro | Detección de suscripciones y reembolsos en el correo, solo lectura, conectado al daemon | Apagado salvo `PA_AHORRO_ESCANEO=1`; solo propone, nunca cancela por su cuenta |
+| Conexiones | Lectores de calendario/GitHub/Gmail de solo lectura y panel `/conexiones` en `main`; enlace con GerarAI, inbox de alertas y cliente de lectura | Nada conectado hasta que lo conectas; GerarAI aún no expone los endpoints de lectura |
 | Objetivos | Plan propuesto, activación humana, pasos y ejecución programada | Límites de objetivos activos y de ejecuciones diarias |
 | Navegador y escritorio | Herramientas web y control del ordenador | Escritorio en Windows; sitios, acceso y permisos propios |
 | Aprobaciones | Decisiones pendientes en Telegram y en el panel | No sustituye la revisión del resultado ni autoriza cualquier acción |
@@ -251,7 +279,7 @@ En Windows, `pa` es lo mismo que `node dist\cli.js` dentro de la carpeta de Asis
 | `pa vault list` | Nombres de las claves guardadas, nunca sus valores |
 | `pa tv mac auto` | Lee la MAC de la tele para poder encenderla por red |
 
-En Telegram: `/estado` (salud de Asistenta), `/recordatorios` (lista y borra sin gastar tokens), `/tv` (mando de la tele), `/link <código>` (vincula este chat privado con GerarAI) y `/help` (todas las órdenes).
+En Telegram: `/estado` (salud de Asistenta), `/recordatorios` (lista y borra sin gastar tokens), `/tv` (mando de la tele), `/conexiones` (cuentas conectadas: ver, conectar, revocar), `/link <código>` (vincula este chat privado con GerarAI) y `/help` (todas las órdenes).
 
 ## Configuración esencial (.env)
 
@@ -272,6 +300,8 @@ En Telegram: `/estado` (salud de Asistenta), `/recordatorios` (lista y borra sin
 | `PA_SEMANTIC_RECALL` | `0` apaga la parte semántica del recall de memoria (el recall léxico sigue funcionando) |
 | `PA_MEMORY_TEMAS` | `0` vuelve a un fichero de memoria por chat en vez de notas por tema (los temas ya escritos no se tocan) |
 | `PA_STATE_DIR` | Otra carpeta para tus datos (por defecto, en tu perfil de usuario) |
+| `PA_DAILY_BUDGET_EUR` y `PA_BUDGET_MODO` | Tope diario de gasto en euros; con `PA_BUDGET_MODO=frenar` pasa los turnos nuevos al modelo barato y pausa el trabajo de fondo al superar el tope ([detalles](docs/consumo.md)) |
+| `PA_AHORRO_ESCANEO` | `1` activa el escaneo del [carril de ahorro](#ahorro) (correo en solo lectura, cada 6 horas); apagado por defecto |
 
 Todas las opciones, comentadas, están en [`.env.example`](.env.example). Más detalle en [Configuración sin secretos](#configuración-sin-secretos).
 
@@ -292,13 +322,13 @@ Todas las opciones, comentadas, están en [`.env.example`](.env.example). Más d
 - Los servicios externos tienen sus propios términos, cuotas y políticas de datos. Revisa el plan antes de activar una clave o una integración.
 - Puerta de exfiltración: en cuanto un turno lee algo privado (archivos, memoria, correo, documentos, pantalla, terminal…), una petición de `fetch`, `download` o del navegador con datos (query, ruta larga, usuario en la URL o subdominio largo) a un dominio que el turno aún no ha visitado pide aprobación enseñando la URL completa. Antes de leer nada privado, navegar sigue siendo libre. `PA_TAINT_GATE=0` la apaga.
 - El navegador comprueba la dirección real de cada conexión: una página con nombre público que termina en tu propio PC o red doméstica se rechaza y no devuelve nada. No cubre tu propio Chrome con sesión iniciada manejado por CDP.
-- El trabajo de ahorro (suscripciones y reembolsos desde tu correo) está hecho en piezas de solo lectura que **aún no están conectadas al daemon**: hoy no se escanea ni se propone nada. Ver [docs/ahorro.md](docs/ahorro.md).
+- El carril de ahorro (suscripciones y reembolsos desde tu correo) es de solo lectura y está conectado, pero **apagado salvo `PA_AHORRO_ESCANEO=1`**: la detección es lectura heurística del correo, no un hecho bancario, y las fechas inferidas de un periodo van marcadas como estimadas. Ver [docs/ahorro.md](docs/ahorro.md).
 - El código de delegación no se presenta aquí como un sistema multiagente operativo: su existencia no prueba conexión al daemon.
-- Servidor señuelo: apagado salvo `PA_SENUELO=1`, solo loopback, respuestas deterministas con tope de bytes. Documentado en `.env.example` (pull request abierta [#2527](https://github.com/nicogarrr/asistenta/pull/2527)).
+- Servidor señuelo (`src/senuelo/`): en `main`, apagado salvo `PA_SENUELO=1`, solo loopback, respuestas deterministas con tope de bytes. Documentado en `.env.example`.
 
 ## Preguntas frecuentes y problemas
 
-**Al instalar sale «Windows protegió su PC».** Pulsa «Más información» y luego «Ejecutar de todas formas». Pasa con programas nuevos que Windows aún no conoce.
+**Al instalar sale «Windows protegió su PC».** Para ahí: no pulses «Ejecutar de todas formas». Confirma que la carpeta viene del repositorio oficial (github.com/nicogarrr/asistenta); si el aviso sigue, no instales por esa vía. El instalador `.exe` solo es opción si la versión oficial publica `.exe` y huella, la huella coincide y Windows no vuelve a avisar.
 
 **La instalación falla con archivos bloqueados.** Casi siempre es OneDrive o el antivirus. Pon la carpeta fuera de OneDrive (por ejemplo en `C:\Asistenta`) y vuelve a ejecutar `instalar.bat`.
 
@@ -312,13 +342,13 @@ Todas las opciones, comentadas, están en [`.env.example`](.env.example). Más d
 
 **¿Puedo tenerla en Linux?** El chat, la memoria, los recordatorios y el panel sí, con `PA_DESKTOP=off`. El control del escritorio, el dictado y la bandeja son de Windows. Sigue [la instalación a mano](#antes-de-empezar).
 
-**La CI sale en rojo en cada pull request, ¿mi cambio está roto?** No necesariamente. Desde el 6 dic 2026 todos los trabajos de CI fallan en 1–4 segundos sin ejecutar ningún paso (issue [#2478](https://github.com/nicogarrr/asistenta/issues/2478)). Es un fallo de infraestructura, no un veredicto sobre el cambio. No fusiones solo por una insignia en rojo, pero tampoco reescribas un cambio solo porque su CI se puso en rojo en segundos.
+**La CI sale en rojo en cada pull request, ¿mi cambio está roto?** No necesariamente. Desde el 6 dic 2026 los trabajos de CI fallan en 1–4 segundos sin ejecutar ningún paso (issue [#2478](https://github.com/nicogarrr/asistenta/issues/2478)); revisado el 12 dic 2026, el check de la última PR fusionada sigue sin estar verde. Es un fallo de infraestructura, no un veredicto sobre el cambio — y también significa que la CI no te protege: ejecuta typecheck, lint, build y los tests en local antes de fusionar.
 
-**¿El carril de ahorro ya funciona?** No. Los cinco módulos de `src/ahorro/*` existen y están testeados, pero no están cableados al daemon, así que no se escanea ni se propone nada. Ver [Ahorro](#ahorro).
+**¿El carril de ahorro ya funciona?** Sí, si lo activas: está conectado al daemon pero apagado por defecto (`PA_AHORRO_ESCANEO=1`). Solo lee el correo, propone las suscripciones nuevas una vez y nunca cancela nada sin tu OK explícito para ese caso concreto. Ver [Ahorro](#ahorro).
 
-**¿Asistenta lee mi cartera o mis tesis de GerarAI?** Todavía no. `/link` solo demuestra que tu chat privado es tuyo, y las alertas llegan como datos verificados. No hay cliente de lectura de GerarAI. Ver [Conexiones](#conexiones-calendario-github-y-gerarai).
+**¿Asistenta lee mi cartera o mis tesis de GerarAI?** El cliente está listo (herramienta `gerarai`, firmado con HMAC, solo el dueño) pero GerarAI aún no expone los endpoints de tesis/cartera/alertas, así que hoy lo dice tal cual en vez de devolver datos. `/link` demuestra que tu chat privado es tuyo, y las alertas ya llegan como datos verificados. Ver [Conexiones](#conexiones-calendario-github-y-gerarai) y [docs/gerarai-cliente.md](docs/gerarai-cliente.md).
 
-**Dice que aprende, ¿pero aprende de verdad?** La memoria, el recall híbrido, las lecciones y el evolve existen como código y están testeados (ver [Memoria y aprendizaje](#memoria-y-aprendizaje)). Algunos ganchos de aprendizaje aún se están verificando en producción, y este README lo dice donde corresponde en vez de pretender lo contrario.
+**Dice que aprende, ¿pero aprende de verdad?** En parte, y el README dice dónde: memoria, recall híbrido, correcciones como reglas, lecciones y evolve están cableados en el daemon y testeados (ver [Memoria y aprendizaje](#memoria-y-aprendizaje)), pero el bucle no está cerrado — rutinas, objetivos y subagentes aún no aprenden, y no hay feedback de resultado. «Cableado» no es «probado que es más lista».
 
 ## Quitar Asistenta del PC
 
@@ -483,14 +513,16 @@ npm run build
 npm test
 ```
 
-La suite tiene más de 1.200 archivos de test; el runner ejecuta una fase general y una fase serial para pruebas de recursos. CI corre en cada push en Linux (workflow `CI`) y en Windows (workflow `Windows`), y el workflow del instalador adjunta el `.exe` en cada release de GitHub. Las pruebas de navegador/escritorio requieren sus dependencias; las pruebas Linux no sustituyen la verificación de Windows. Un test con un proceso simulado no prueba que un daemon real se haya detenido.
+La suite tiene 2.189 archivos de test en `test/` (contados el 12 dic 2026; el guard de frescura de docs mantiene la cifra honesta con un margen); el runner ejecuta una fase general y una fase serial para pruebas de recursos. CI corre en cada push en Linux (workflow `CI`) y en Windows (workflow `Windows`), y el workflow del instalador adjunta el `.exe` en cada release de GitHub. Las pruebas de navegador/escritorio requieren sus dependencias; las pruebas Linux no sustituyen la verificación de Windows. Un test con un proceso simulado no prueba que un daemon real se haya detenido.
 
 > **La CI está caída ahora mismo:** ver el cuadro de estado al principio de este archivo — issue [#2478](https://github.com/nicogarrr/asistenta/issues/2478). Hasta que se arregle, ejecuta los cuatro comandos de arriba en local; un verde en local es la única señal que tienes.
 
-- [`ROADMAP.md`](ROADMAP.md): contexto de trabajo y deudas. Aviso: es de 11-oct-2026 y contradice el código actual en varios puntos — sigue poniendo REA como descartado (REA viene encendido por defecto, ver [docs/rea.md](docs/rea.md)) y la búsqueda semántica (S5) como fase futura (ya salió, ver [docs/brecha2-memoria-aprendizaje.md](docs/brecha2-memoria-aprendizaje.md)). Trátalo como una nota de trabajo con fecha, no como el estado de `main`.
+- [`ROADMAP.md`](ROADMAP.md): decisiones, disparadores y opciones descartadas con su motivo. Lleva correcciones con fecha (REA se implementó después de descartarse; el recall semántico ya salió) y fecha de última revisión — pero sigue siendo una nota de trabajo, no el estado de `main`: para lo que existe hoy, fíate de este README y del código.
 - [`docs/memoria.md`](docs/memoria.md): cómo es la memoria, temas, privacidad y el editar/olvidar del panel.
 - [`docs/brecha2-memoria-aprendizaje.md`](docs/brecha2-memoria-aprendizaje.md): recall semántico, bucle de lecciones y modelo de usuario.
-- [`docs/ahorro.md`](docs/ahorro.md): diseño del carril de ahorro, reglas y qué falta por cablear.
+- [`docs/ahorro.md`](docs/ahorro.md): diseño del carril de ahorro, reglas y cómo corre en producción (con activación expresa).
+- [`docs/gerarai-cliente.md`](docs/gerarai-cliente.md): cliente de lectura de GerarAI y el contrato de endpoints que GerarAI aún tiene que exponer.
+- [`docs/README.md`](docs/README.md): índice de todas las guías de `docs/` (el guard de frescura de docs falla si falta una guía en el índice o se rompe un enlace relativo).
 - [`docs/alerts-inbox.md`](docs/alerts-inbox.md): inbox de alertas de GerarAI y la prueba de `/link`.
 - [`docs/evolve-bateria.md`](docs/evolve-bateria.md): la batería de 74 casos del evolve semanal.
 - [`docs/voz-piper.md`](docs/voz-piper.md): voz local neuronal (sherpa-onnx) que se descarga sola, con SAPI/Piper de respaldo.
@@ -499,6 +531,7 @@ La suite tiene más de 1.200 archivos de test; el runner ejecuta una fase genera
 - [`docs/diagnose-cli-qa.md`](docs/diagnose-cli-qa.md): diagnóstico local y QA.
 - [`docs/daemon-stop-qa.md`](docs/daemon-stop-qa.md): parada Linux, pruebas y límites.
 - [`docs/tv-ordenes.md`](docs/tv-ordenes.md): órdenes a la tele LG y encendido por red; `pa tv mac auto` lee la MAC de la tele de la red (con la tele encendida).
+- [`docs/tv-conectar.md`](docs/tv-conectar.md): primera conexión («Conéctate a la TV»): descubrimiento, autoselección, emparejamiento por marca y la lista de errores en castellano.
 - [`docs/skills-incluidas.md`](docs/skills-incluidas.md): skills de ingeniería incluidas (diagnosticar bugs, TDD), que solo se cargan al programar.
 - Rutinas programadas: si el PC estaba apagado o dormido a la hora de una rutina, al volver se ejecuta UNA vez con retraso (avisando de la hora a la que tocaba) si no ha pasado la ventana de gracia (mitad del periodo, entre 2 min y 2 h); si ya pasó, no se ejecuta y queda anotada como perdida. Desactivar: `PA_ROUTINE_CATCHUP=0`.
 - Evolución semanal (`src/evolve`): un candidato solo se promueve con la checklist de verificación completa (spec escrita, sin ficheros prohibidos, medición válida, sin más fallos que la base) y deja `state/evolve/promovido-<n>.receipt.md` junto al parche.
@@ -512,7 +545,10 @@ src/tools/         Herramientas disponibles para el agente
 src/goals/         Persistencia, ejecución y avisos de objetivos
 src/webui/         Panel local y API autenticada
 src/               Memoria, permisos, proveedores y servicios
-src/ahorro/        Carril de ahorro (piezas de solo lectura, sin cablear al daemon todavía)
+src/ahorro/        Carril de ahorro (solo lectura, conectado, PA_AHORRO_ESCANEO=1)
+src/conexiones/    Cuentas conectadas: registro, panel /conexiones, lectores solo lectura
+src/gerarai/       Cliente de lectura de GerarAI + ingesta de alertas (endpoints pendientes)
+src/senuelo/       Servidor señuelo (apagado salvo PA_SENUELO=1, solo loopback)
 src/memory/        Memoria, recall híbrido, lecciones, consolidación
 src/skills/        Tienda de skills, bucle de lecciones, refine en uso
 src/evolve/        Ciclo de evolución semanal y batería
@@ -538,7 +574,7 @@ No es necesario arrancar todos los componentes para usar el chat básico. Consul
 - **Memoria:** hechos del perfil, notas por tema y diario de episodios, guardados como ficheros que puedes editar. Ver [docs/memoria.md](docs/memoria.md).
 - **Skill:** un cómo-se-hace guardado (`SKILL.md`) que el agente carga bajo demanda; las lecciones son skills de categoría `lecciones`.
 - **Evolve:** el ciclo semanal de automejora que solo promueve un candidato con un receipt de verificación.
-- **Carril de ahorro:** los módulos `src/ahorro/*` que detectan suscripciones y reembolsos en el correo (solo lectura, sin cablear).
+- **Carril de ahorro:** los módulos `src/ahorro/*` que detectan suscripciones y reembolsos en el correo (solo lectura, conectado, apagado salvo `PA_AHORRO_ESCANEO=1`).
 
 ## Contribuir
 

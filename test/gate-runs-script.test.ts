@@ -114,13 +114,14 @@ describe('los scripts del propio repo se pueden lanzar', () => {
     readdirSync(join(root, d), { withFileTypes: true }).flatMap((e) =>
       e.isDirectory() ? files(join(d, e.name)) : [join(d, e.name)],
     );
-  // instalar.mjs (token del bot) y tvstate.mjs (claves de la tele) leen el vault: los lanza Nico.
-  const readsVault = /(instalar|tvstate)\.mjs$/;
+  // instalar.mjs (token del bot) y tvstate.mjs (claves de la tele) leen el vault;
+  // activar-pentest.mjs genera el token del webhook y escribe el .env: los lanza Nico.
+  const readsVault = /(instalar|tvstate|activar-pentest)\.mjs$/;
   const scripts = [...files('scripts'), ...files('deploy')].filter(
     (f) => /\.(ps1|bat|cmd|sh|[cm]?js|ts|py)$/i.test(f) && !readsVault.test(f),
   );
-  it.each(['scripts/instalar.mjs', 'deploy/tv-webos/tvstate.mjs'])(
-    '%s lee el vault, así que el modelo no lo lanza',
+  it.each(['scripts/instalar.mjs', 'deploy/tv-webos/tvstate.mjs', 'scripts/activar-pentest.mjs'])(
+    '%s toca secretos, así que el modelo no lo lanza',
     async (f) => {
       process.chdir(root);
       expect((await gate().check(S, shell(`node ${f}`))).verdict).toBe('deny');

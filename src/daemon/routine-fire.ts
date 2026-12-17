@@ -1,7 +1,8 @@
 import type { ActionRecord } from '../audit/log.js';
 import { isCommandRoutine } from '../command-routine.js';
-import { isOutageError } from '../core/friendly-error.js';
+import { isOutageError, PARTIAL_OUTAGE } from '../core/friendly-error.js';
 import type { Store } from '../db.js';
+import { wakeOutcomeOfDelivery } from '../despertares.js';
 import { isGoalRoutine } from '../goals/runner.js';
 import { log } from '../log.js';
 import {
@@ -39,6 +40,14 @@ export class RoutineOutageError extends Error {
     super(raw);
     this.raw = raw;
     this.name = 'RoutineOutageError';
+  }
+}
+
+/** Ya se actuó. Una repetición sin la traza podría duplicar el efecto. */
+export class RoutinePartialError extends Error {
+  constructor() {
+    super(PARTIAL_OUTAGE);
+    this.name = 'RoutinePartialError';
   }
 }
 
@@ -102,6 +111,8 @@ export interface RoutineFireDeps {
     put: (entry: PendingResend) => void;
     remove: (scope: string, routine: string) => void;
   };
+  /** Contador de despertares: una rutina CON modelo acabó así (src/despertares.ts). */
+  onWake?: (outcome: 'trabajo' | 'sin-cambios' | 'fallo') => void;
   /** Historial de ejecuciones por rutina (RoutineHistory); ausente = no se apunta. */
   history?: {
     record: (scope: string, name: string, run: RoutineRun) => void;
@@ -174,6 +185,15 @@ export function createRoutineFire(deps: RoutineFireDeps): RoutineFire {
       log.warn('routine history failed', { err });
     }
   };
+  // La huella solo decide «si cambia». Si falla después del acuse no debe
+  // ocultar la entrega del historial ni volver a encolarla como fallo de envío.
+  const commitDelivery = (scope: string, routine: string, hash: string): void => {
+    try {
+      deps.delivery.commit(scope, routine, hash);
+    } catch (err) {
+      log.warn('routine delivery hash failed', { routine, err });
+    }
+  };
   // La salida ya está hecha pero Telegram no la aceptó (sin red un rato, tras sus
   // reintentos de 90 s): antes se perdía (el informe de las 8:00 no llegaba). Se
   // reenvía la misma salida más tarde, sin volver a trabajar; un disparo nuevo a su
@@ -195,7 +215,7 @@ export function createRoutineFire(deps: RoutineFireDeps): RoutineFire {
         .send(entry.chatId, lateText)
         .then(() => {
           deps.resendQueue?.remove(entry.scope, entry.routine);
-          deps.delivery.commit(entry.scope, entry.routine, entry.hash);
+          commitDelivery(entry.scope, entry.routine, entry.hash);
           note(() => deps.history?.markResent(entry.scope, entry.routine));
           log.info('routine output resent', { routine: entry.routine, attempt: entry.attempt + 1 });
         })
@@ -273,18 +293,26 @@ export function createRoutineFire(deps: RoutineFireDeps): RoutineFire {
         : procedurePrompt(ctx.routine);
     let body = '';
     let plan: DeliveryPlan | null = null;
+    let fichero: RoutineRun['copiaFichero'];
     const startedAt = Date.now();
     let failed = false;
-    const record = (entrega: RoutineRun['entrega'], salida = body): void =>
+    const record = (entrega: RoutineRun['entrega'], salida = body): void => {
+      // Despertar medible: solo rutinas con modelo (ni recordatorios ni comandos).
+      if (!reminder && !isCommandRoutine(ctx.routine)) {
+        const outcome = failed && entrega !== 'parada' ? 'fallo' : wakeOutcomeOfDelivery(entrega);
+        if (outcome) note(() => deps.onWake?.(outcome));
+      }
       note(() =>
         deps.history?.record(ctx.scope, ctx.routine.name, {
           at: startedAt,
-          ok: !failed,
+          ok: !failed && entrega !== 'fichero-sin-confirmar',
           ms: Date.now() - startedAt,
           entrega,
+          ...(plan?.chat && fichero ? { copiaFichero: fichero } : {}),
           salida,
         }),
       );
+    };
     if (!reminder) {
       if (isCommandRoutine(ctx.routine)) {
         // F4: un comando aprobado, sin modelo. Nunca se manda a runTask.
@@ -320,6 +348,7 @@ export function createRoutineFire(deps: RoutineFireDeps): RoutineFire {
           }
           failed = true;
           log.warn('routine execution failed', { routine: ctx.routine.name, err });
+          if (err instanceof RoutinePartialError) body = PARTIAL_OUTAGE;
           // Sin red o con el modelo caído: se reintenta más tarde y llega con retraso,
           // en vez de un «No devolvió respuesta» que hace perder el informe.
           const raw = err instanceof RoutineOutageError ? err.raw : '';
@@ -369,13 +398,17 @@ export function createRoutineFire(deps: RoutineFireDeps): RoutineFire {
       if (plan.file) {
         try {
           writeRoutineOutput(deps.outputDir, ctx.routine.name, body);
-          if (!plan.chat) deps.delivery.commit(ctx.scope, ctx.routine.name, plan.hash);
+          fichero = 'guardada';
         } catch (err) {
+          fichero = 'sin-confirmar';
           log.warn('routine output file failed', { routine: ctx.routine.name, err });
         }
+        if (!plan.chat && fichero === 'guardada')
+          commitDelivery(ctx.scope, ctx.routine.name, plan.hash);
       }
       if (!plan.chat) {
-        record(plan.file ? 'fichero' : plan.skipped === 'ninguno' ? 'ninguno' : 'sin-cambios');
+        const archivo = fichero === 'guardada' ? 'fichero' : 'fichero-sin-confirmar';
+        record(plan.file ? archivo : plan.skipped === 'ninguno' ? 'ninguno' : 'sin-cambios');
         log.info('routine output not sent to chat', {
           routine: ctx.routine.name,
           reason: plan.skipped ?? 'fichero',
@@ -395,7 +428,7 @@ export function createRoutineFire(deps: RoutineFireDeps): RoutineFire {
         log.warn('routine send failed', { err });
         return false;
       });
-    if (sent && plan && !reminder) deps.delivery.commit(ctx.scope, ctx.routine.name, plan.hash);
+    if (sent && plan && !reminder) commitDelivery(ctx.scope, ctx.routine.name, plan.hash);
     if (sent && reminder)
       note(() =>
         deps.onDone?.({

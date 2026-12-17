@@ -93,6 +93,7 @@ const NON_TAINTING_ACTIONS: ReadonlySet<string> = new Set([
   'memory:forget',
   'memory:update',
   'memory:save_profile',
+  'memory:save_curated',
   'memory:forget_profile',
   'reminder:create',
   'reminder:cancel',

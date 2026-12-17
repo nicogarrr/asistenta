@@ -69,6 +69,11 @@ describe('registro único de ficheros de estado', () => {
       } else if (e.backup === 'dir' || (e.backup === false && !e.name.includes('.'))) {
         mkdirSync(p, { recursive: true });
         writeFileSync(join(p, 'x.txt'), e.name);
+      } else if (e.name.endsWith('.json')) {
+        // La copia verifica que el JSON copiado es válido (backup verificar).
+        writeFileSync(p, '{}');
+      } else if (e.name.endsWith('.jsonl')) {
+        writeFileSync(p, '{}\n');
       } else {
         writeFileSync(p, e.name);
       }

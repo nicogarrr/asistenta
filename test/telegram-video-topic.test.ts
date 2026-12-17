@@ -50,7 +50,13 @@ describe('sendVideo y los temas de Telegram', () => {
   });
 
   it('todas las llamadas a telegram.sendVideo del daemon pasan el tema', () => {
-    const src = readFileSync(new URL('../src/cli.ts', import.meta.url), 'utf8');
+    const src = [
+      '../src/cli.ts',
+      '../src/daemon/comandos-directo.ts',
+      '../src/daemon/comandos-pantalla-temas.ts',
+    ]
+      .map((f) => readFileSync(new URL(f, import.meta.url), 'utf8'))
+      .join('\n');
     const calls = [...src.matchAll(/\.sendVideo\(([^;]*?)\)\s*(?:\.then|;)/gs)].map(
       (m) => m[1] ?? '',
     );

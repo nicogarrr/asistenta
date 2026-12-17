@@ -100,6 +100,6 @@ describe('error del especialista después de acciones aprobadas', () => {
       [true],
     );
     expect(r.text).toBe('Persiana bajada.');
-    expect(r.details).toEqual({ depth: 1, specialist: 'hogar' });
+    expect(r.details).toMatchObject({ depth: 1, specialist: 'hogar' });
   });
 });

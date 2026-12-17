@@ -1,0 +1,22 @@
+{
+  "dependencies": {
+    "@capacitor/android": "^8.0.0",
+    "@capacitor/core": "^8.0.0",
+    "@capacitor/ios": "^8.0.0"
+  },
+  "description": "Cáscara Capacitor de Asistenta: primer uso con tu URL de Tailscale y tu token; el panel sigue en tu PC",
+  "devDependencies": {
+    "@capacitor/assets": "^4.0.0",
+    "@capacitor/cli": "^8.0.0"
+  },
+  "name": "asistenta-movil",
+  "private": true,
+  "scripts": {
+    "android": "cap open android",
+    "assets": "capacitor-assets generate",
+    "ios": "cap open ios",
+    "recursos": "node generar-recursos.mjs",
+    "sync": "cap sync"
+  },
+  "version": "0.1.0"
+}

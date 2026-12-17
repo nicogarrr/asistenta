@@ -4,8 +4,11 @@ import { join, relative, resolve } from 'node:path';
 import type { AgentTool } from '@earendil-works/pi-agent-core';
 import { lazySchema, Type } from '../core/lazy-schema.js';
 import { localDay } from '../datecontext.js';
-import type { DocMemory } from '../memory/docs.js';
-import { memoryScopesFor } from '../memory.js';
+import { log } from '../log.js';
+import type { DocMemory, DocSearchHit } from '../memory/docs.js';
+import { CROSS_SCOPE_MAX, type RecallEvent, type RecallMode } from '../memory/recall-metrics.js';
+import type { Embedder } from '../memory/semantic.js';
+import { memoryScopesFor, scopesOutside } from '../memory.js';
 import type { FetchedPage } from './fetch.js';
 
 /** Query access to the document memory: everything the user forwarded as a
@@ -209,6 +212,18 @@ export function createDocsTool(
     folderAllowed?: () => boolean;
     /** Descarga de una web pública (por defecto `fetchPage`, el mismo filtro SSRF del tool fetch). */
     fetchPage?: (url: string, o: { format: 'markdown'; maxChars: number }) => Promise<FetchedPage>;
+    /** Recall semántico de documentos (P1-13): sin él, la búsqueda es FTS léxica. */
+    semantic?: Embedder;
+    /** Telemetría de recall en producción (#2459): un evento por búsqueda. */
+    onRecall?: (event: Omit<RecallEvent, 'ts'>) => void;
+    /**
+     * Recall transversal al dueño (P1-13): ámbitos de fuera del chat propio
+     * que el dueño puede recordar desde su DM. Solo lo devuelve el cableado
+     * en el DM del dueño; en cualquier otro chat es vacío.
+     */
+    ownerRead?: () => readonly string[];
+    /** Tope de aciertos de fuera del chat propio (por defecto CROSS_SCOPE_MAX). */
+    crossScopeMax?: number;
   } = {},
 ): AgentTool<ReturnType<typeof DocsParams>> {
   const now = opts.now ?? Date.now;
@@ -228,7 +243,8 @@ export function createDocsTool(
       'notes and audio files (ogg, mp3, m4a, wav), searchable long after they arrived.',
       'Photos stay here until the',
       'user asks to forget them.',
-      'action=search finds the passages matching ALL the query words; action=list',
+      'action=search finds the passages matching ALL the query words (and, when',
+      'semantic recall is on, passages that say the same thing in other words); action=list',
       'shows what this chat has on the shelf with each [id]; action=delete (with docId)',
       'forgets one item and takes two steps: the first call only names the item, ask the user',
       'to confirm it, and only after their own yes call again with confirm=true. Never delete',
@@ -250,7 +266,51 @@ export function createDocsTool(
         case 'search': {
           const query = String(args.query ?? '').trim();
           if (!query) throw new Error('la acción search necesita query');
-          const hits = store.searchIn(read, query);
+          const started = Date.now();
+          let mode: RecallMode = 'lexical';
+          let fallback = false;
+          let hits: DocSearchHit[];
+          if (opts.semantic) {
+            // Recall semántico de documentos (P1-13): la paráfrasis rescata
+            // lo que el AND léxico no ve. Si el embedder falla, FTS.
+            mode = 'hybrid';
+            try {
+              const r = await store.searchHybrid(read, query, opts.semantic);
+              hits = r.hits;
+              fallback = r.fallback;
+            } catch (err) {
+              log.warn('semantic doc recall unavailable, lexical fallback', {
+                err: err instanceof Error ? err.message : String(err),
+              });
+              fallback = true;
+              hits = store.searchIn(read, query);
+            }
+          } else {
+            hits = store.searchIn(read, query);
+          }
+          // Transversal al dueño, como en memory: en su DM, también los
+          // documentos de sus otros chats, con tope y marcados.
+          const crossMax = opts.crossScopeMax ?? CROSS_SCOPE_MAX;
+          const outside = scopesOutside(read, opts.ownerRead?.() ?? []);
+          let crossScope = 0;
+          if (outside.length > 0) {
+            const seenDocs = new Set(hits.map((h) => h.docId));
+            for (const h of store.searchIn(outside, query, crossMax)) {
+              if (crossScope >= crossMax) break;
+              if (seenDocs.has(h.docId)) continue;
+              seenDocs.add(h.docId);
+              hits = [...hits, { ...h, crossScope: true }];
+              crossScope++;
+            }
+          }
+          opts.onRecall?.({
+            source: 'documents',
+            mode,
+            ms: Date.now() - started,
+            returned: hits.length,
+            fallback,
+            crossScope,
+          });
           if (!hits.length) {
             return {
               content: [
@@ -272,12 +332,16 @@ export function createDocsTool(
                 text: hits
                   .map(
                     (h) =>
-                      `- ${h.title} (${kindLabel(h.mimeType)}, ${localDay(new Date(h.at))}${h.truncated ? ', indexado parcial' : ''}): …${h.snippet}…`,
+                      `- ${h.title} (${kindLabel(h.mimeType)}, ${localDay(new Date(h.at))}${h.truncated ? ', indexado parcial' : ''}${h.crossScope ? ', de otro chat' : ''}): …${h.snippet}…`,
                   )
                   .join('\n'),
               },
             ],
-            details: { count: hits.length, docs: [...new Set(hits.map((h) => h.docId))] },
+            details: {
+              count: hits.length,
+              docs: [...new Set(hits.map((h) => h.docId))],
+              ...(crossScope > 0 ? { crossScope } : {}),
+            },
           };
         }
         case 'delete': {

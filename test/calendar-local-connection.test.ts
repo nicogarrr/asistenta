@@ -121,9 +121,13 @@ it('retains separate occurrences with a shared UID', async () => {
 });
 it('wires the same state file into the tool and vigilante, and guards the writer and local tool read', async () => {
   const cli = await readFile(new URL('../src/cli.ts', import.meta.url), 'utf8');
-  const tool = cli.slice(
-    cli.indexOf('      createCalendarTool({'),
-    cli.indexOf('      createSystemTool()'),
+  const threadTools = await readFile(
+    new URL('../src/daemon/thread-tools.ts', import.meta.url),
+    'utf8',
+  );
+  const tool = threadTools.slice(
+    threadTools.indexOf('      createCalendarTool({'),
+    threadTools.indexOf('      createSystemTool()'),
   );
   expect(tool).toContain('isOwnerDm(inboundFor(thread), vigilanteOwnerId)');
   expect(tool).toContain("readLocalCalendar(join(paths.state, 'calendar', 'local.ics'))");
@@ -131,9 +135,13 @@ it('wires the same state file into the tool and vigilante, and guards the writer
   expect(watcher.split('getUrl:')[0]).toContain(
     "readLocalCalendar(join(paths.state, 'calendar', 'local.ics'))",
   );
-  const writer = cli.slice(
-    cli.indexOf('  const cmdCalendario = async'),
-    cli.indexOf('  const cmdSkillsImport'),
+  const personales = await readFile(
+    new URL('../src/daemon/comandos-personales.ts', import.meta.url),
+    'utf8',
+  );
+  const writer = personales.slice(
+    personales.indexOf('  const cmdCalendario = async'),
+    personales.indexOf('  const cmdSkillsImport'),
   );
   expect(writer.indexOf('isOwnerDm(inbound, vigilanteOwnerId)')).toBeLessThan(
     writer.indexOf('await appendEvent'),

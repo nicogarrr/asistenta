@@ -111,12 +111,11 @@ setTimeout(()=>process.exit(0),5000);`,
         try {
           const repo = join(tmp, 'repo');
           const state = join(tmp, 'uncreated state');
-          for (const d of ['dist', 'deploy/windows', 'deploy/browserd', 'browserd/.venv/Scripts'])
-            mkdirSync(join(repo, d), { recursive: true });
+          for (const d of ['dist', 'deploy/windows']) mkdirSync(join(repo, d), { recursive: true });
           for (const f of [
             'dist/cli.js',
-            'deploy/browserd/start-browserd-hidden.vbs',
-            'browserd/.venv/Scripts/python.exe',
+            'deploy/windows/run-stack.ps1',
+            'deploy/windows/run-hidden.ps1',
           ])
             writeFileSync(join(repo, f), 'synthetic prerequisite');
           for (const f of [

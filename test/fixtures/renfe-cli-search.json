@@ -1,0 +1,107 @@
+{
+  "date": "2027-01-29",
+  "origin": {
+    "code": "MADRI",
+    "name": "Madrid (Todas)",
+    "province": "Madrid",
+    "group": true,
+    "main": true
+  },
+  "destination": {
+    "code": "BARCE",
+    "name": "Barcelona (Todas)",
+    "province": "Barcelona",
+    "group": true,
+    "main": true
+  },
+  "passengers": {
+    "adults": 1
+  },
+  "fares_included": true,
+  "notice": null,
+  "count": 2,
+  "trains": [
+    {
+      "service": "03091",
+      "type": "AVE",
+      "type_code": "AV1",
+      "departure": "2027-01-29T08:57:00+01:00",
+      "arrival": "2027-01-29T12:06:00+01:00",
+      "duration_minutes": 189,
+      "changes": 0,
+      "available": true,
+      "fares": [
+        {
+          "name": "Básico",
+          "price": 36.72,
+          "currency": "EUR"
+        },
+        {
+          "name": "Elige",
+          "price": 41.13,
+          "currency": "EUR"
+        },
+        {
+          "name": "Elige Confort",
+          "price": 70.36,
+          "currency": "EUR"
+        },
+        {
+          "name": "Premium",
+          "price": 89.36,
+          "currency": "EUR"
+        }
+      ],
+      "intermediate_stops": 1,
+      "delay_minutes": null,
+      "live_train": null,
+      "estimated_departure": null,
+      "cancellation_note": null
+    },
+    {
+      "service": "03093",
+      "type": "AVE",
+      "type_code": "AV1",
+      "departure": "2027-01-29T09:27:00+01:00",
+      "arrival": "2027-01-29T13:03:00+01:00",
+      "duration_minutes": 216,
+      "changes": 0,
+      "available": true,
+      "fares": [
+        {
+          "name": "Básico",
+          "price": 31.12,
+          "currency": "EUR"
+        },
+        {
+          "name": "Elige",
+          "price": 34.86,
+          "currency": "EUR"
+        },
+        {
+          "name": "Elige Confort",
+          "price": 101.05,
+          "currency": "EUR"
+        },
+        {
+          "name": "Premium",
+          "price": 120.05,
+          "currency": "EUR"
+        }
+      ],
+      "intermediate_stops": 3,
+      "delay_minutes": null,
+      "live_train": null,
+      "estimated_departure": null,
+      "cancellation_note": null
+    }
+  ],
+  "shop": {
+    "url": "https://venta.rsv.renfe.com/coext/search?originUicStationCode=MADRI&destinationUicStationCode=BARCE&isOneWay=true",
+    "prefilled": ["origin", "destination", "one_way"],
+    "next": "Pick 2027-01-29 as the date (Renfe's new shop doesn't take one in a link), press 'Buscar billetes' and pick your train."
+  },
+  "delays_included": false,
+  "cancellations_included": false,
+  "retries": []
+}

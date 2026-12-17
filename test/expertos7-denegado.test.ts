@@ -4,6 +4,8 @@ import type { SubagentPool, SubagentRequest, SubagentResult } from '../src/core/
 import { runPanelChat, specialistNote, withSpecialistNote } from '../src/daemon/panel-chat.js';
 import { createDelegateTool } from '../src/tools/delegate.js';
 
+const runTurnSrc = readFileSync(new URL('../src/daemon/run-turn.ts', import.meta.url), 'utf8');
+
 // Un especialista con efectos pide permiso para sus acciones; si Nico las deniega
 // todas, antes la respuesta acababa igual en «🧩 Lo hizo el especialista Tele.» y el
 // modelo leía el texto del hijo como si hubiera hecho algo. Ahora details.denied, el
@@ -20,7 +22,7 @@ function askingPool(asks: number, text = 'Listo.'): { pool: SubagentPool; seen: 
         const ok = await approve?.(`acción ${i}`);
         seen.push(`acción ${i}: ${ok}`);
       }
-      return { text, depth: 1 };
+      return { id: 'sub-test', text, depth: 1, durationMs: 1 };
     },
   } as unknown as SubagentPool;
   return { pool, seen };
@@ -49,7 +51,13 @@ describe('delegate: todo lo que pidió el especialista se denegó', () => {
     const { pool, seen } = askingPool(1, 'No pude apagarla.');
     const r = await delegate(pool, [false]);
     expect(seen).toEqual(['acción 0: false']);
-    expect(r.details).toEqual({ depth: 1, specialist: 'tv', denied: true });
+    expect(r.details).toEqual({
+      depth: 1,
+      id: 'sub-test',
+      durationMs: 1,
+      specialist: 'tv',
+      denied: true,
+    });
     expect(r.text).toContain('No pude apagarla.');
     expect(r.text).toContain('no tuvo permiso para ninguna de las acciones');
     expect(r.text).toMatch(/no lo des por hecho/i);
@@ -63,13 +71,13 @@ describe('delegate: todo lo que pidió el especialista se denegó', () => {
 
   it('una sí y otra no: lo hizo (sin denied, texto igual)', async () => {
     const r = await delegate(askingPool(2).pool, [true, false]);
-    expect(r.details).toEqual({ depth: 1, specialist: 'tv' });
+    expect(r.details).toEqual({ depth: 1, id: 'sub-test', durationMs: 1, specialist: 'tv' });
     expect(r.text).toBe('Listo.');
   });
 
   it('sin preguntar nada: igual que antes', async () => {
     const r = await delegate(askingPool(0).pool, []);
-    expect(r.details).toEqual({ depth: 1, specialist: 'tv' });
+    expect(r.details).toEqual({ depth: 1, id: 'sub-test', durationMs: 1, specialist: 'tv' });
     expect(r.text).toBe('Listo.');
   });
 
@@ -128,9 +136,8 @@ describe('la línea 🧩 cuando no tuvo permiso', () => {
   });
 
   it('cli.ts pasa specialistDenied al panel y a Telegram', () => {
-    const source = readFileSync(new URL('../src/cli.ts', import.meta.url), 'utf8');
-    expect(source).toMatch(/if \(out\) out\.specialistDenied\?\.\(info\.specialistDenied\);/);
-    expect(source).toMatch(
+    expect(runTurnSrc).toMatch(/if \(out\) out\.specialistDenied\?\.\(info\.specialistDenied\);/);
+    expect(runTurnSrc).toMatch(
       /withSpecialistNote\(result\.text, specialistsUsed, specialistsDenied\)/,
     );
   });

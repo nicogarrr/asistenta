@@ -6,19 +6,23 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { Archive } from '../src/evolve/archive.js';
 import { runWeek } from '../src/evolve/loop.js';
 import type { Measurement } from '../src/evolve/score.js';
+import { named } from './evolve-fixture-names.js';
 
 // Si no se podía crear el sandbox del intento, la hipótesis quedaba archivada sin veredicto
 // y el bucle pasaba a la siguiente idea (que volvía a fallar igual).
 
-const m = (): Measurement => ({
-  passed: 100,
-  failed: 0,
-  checks: 5,
-  checksFailed: 0,
-  durationMs: 60_000,
-  passingTests: ['t::a'],
-  failingTests: [],
-});
+const m = (): Measurement =>
+  named({
+    passed: 100,
+    failed: 0,
+    checks: 5,
+    checksFailed: 0,
+    passingChecks: Array.from({ length: 5 }, (_, i) => `c${i}`),
+    failingChecks: [],
+    durationMs: 60_000,
+    passingTests: ['t::a'],
+    failingTests: [],
+  });
 
 const dirs: string[] = [];
 afterEach(() => {

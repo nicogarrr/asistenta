@@ -97,8 +97,11 @@ describe('retención de documentos', () => {
 
   it('el daemon pasa pruneDocs a la retención', async () => {
     const { readFileSync } = await import('node:fs');
-    const cli = readFileSync(join(import.meta.dirname, '..', 'src', 'cli.ts'), 'utf8');
-    expect(cli).toMatch(/pruneDocs: \(ms\) => docMemory\.pruneOlderThan\(ms\)/);
+    const subsistemasFondoSrc = readFileSync(
+      join(import.meta.dirname, '..', 'src', 'daemon', 'subsistemas-fondo.ts'),
+      'utf8',
+    );
+    expect(subsistemasFondoSrc).toMatch(/pruneDocs: \(ms\) => docMemory\.pruneOlderThan\(ms\)/);
     expect(existsSync(join(import.meta.dirname, '..', 'src', 'memory', 'docs.ts'))).toBe(true);
   });
 });

@@ -62,6 +62,7 @@ async function pintar(objetivos: unknown) {
     getElementById: (id: string) =>
       id === 'panel-objetivos' ? contenedor : id === 'texto-chat' ? campo : null,
     createElement: (t: string) => el(t),
+    createTextNode: (x: string) => el('#text', '', x),
   };
   const nodo = (t: string, c: string | null, x?: string) => el(t, c ?? '', x ?? '');
   const formato = { progresoPlan: () => '', formatearCampo: () => '' };
@@ -74,6 +75,7 @@ async function pintar(objetivos: unknown) {
     'pintarCarga',
     'finCarga',
     'pintarError',
+    'botonPanel',
     `${html.slice(a, b)}\nreturn cargarObjetivos;`,
   )(
     document,
@@ -84,6 +86,7 @@ async function pintar(objetivos: unknown) {
     () => {},
     () => {},
     (_c: Fake, e: unknown) => errores.push(e),
+    (t: string) => nodo('button', 'mini', t),
   );
   const ok = await fn();
   return { contenedor, campo, errores, ok };
@@ -113,5 +116,69 @@ describe('Objetivos → «Ir al chat principal del panel»', () => {
     });
     expect(activo).toBe(campo);
     expect(evitado).toBe(true);
+  });
+});
+
+const bloqueada = {
+  ...base,
+  status: 'blocked',
+  blockedReason: '¿Hoy o mañana?',
+};
+
+describe('Objetivos → una meta bloqueada necesita respuesta', () => {
+  it('el acceso al hilo del panel solo enfoca; no escribe ni reanuda', async () => {
+    const { contenedor, campo } = await pintar([bloqueada]);
+    const nodos = todos(contenedor);
+    expect(nodos.filter((n) => n.textContent.includes('¿Hoy o mañana?'))).toHaveLength(1);
+    expect(nodos.some((n) => n.textContent === 'Necesito tu respuesta: ¿Hoy o mañana?')).toBe(true);
+    const enlace = nodos.find((n) => n.tagName === 'A');
+    expect(enlace?.textContent).toBe('Responder en el chat del panel');
+    expect(enlace?.href).toBe('#titulo-chat');
+    activo = null;
+    enlace?.listeners.click?.({ preventDefault() {} });
+    expect(activo).toBe(campo);
+    expect(campo.textContent).toBe('');
+    expect(nodos.filter((n) => n.tagName === 'BUTTON').map((n) => n.textContent)).toEqual([
+      '🗑️ Cancelar',
+    ]);
+  });
+
+  it('en Telegram solo abre el bot, no incluye la pregunta ni un texto a enviar', async () => {
+    const { contenedor } = await pintar([
+      { ...bloqueada, panelChatAvailable: false, telegramAnswer: { bot: 'AsistentaPrueba_bot' } },
+    ]);
+    const nodos = todos(contenedor);
+    const enlace = nodos.find((n) => n.tagName === 'A');
+    expect(enlace?.href).toBe('https://t.me/AsistentaPrueba_bot');
+    expect(enlace?.attrs.rel).toBe('noopener noreferrer');
+    expect(enlace?.listeners.click).toBeUndefined();
+    expect(nodos.some((n) => n.textContent.includes('«Responder» sobre el aviso'))).toBe(true);
+  });
+
+  it.each([null, 'bot?start=escribir', 'otro/sitio', 'a', 'javascript:alert(1)'])(
+    'no construye un destino a partir de un nombre de bot no válido (%s)',
+    async (bot) => {
+      const { contenedor, errores } = await pintar([
+        { ...bloqueada, panelChatAvailable: false, telegramAnswer: { bot } },
+      ]);
+      const nodos = todos(contenedor);
+      expect(errores).toEqual([]);
+      expect(nodos.some((n) => n.tagName === 'A')).toBe(false);
+      expect(
+        nodos.some((n) => n.textContent.includes('chat privado de Asistenta en Telegram')),
+      ).toBe(true);
+    },
+  );
+
+  it('explica el límite cuando no puede abrir el ámbito original y no promete reanudar', async () => {
+    const { contenedor } = await pintar([
+      { ...bloqueada, blockedReason: null, panelChatAvailable: false },
+    ]);
+    const nodos = todos(contenedor);
+    expect(nodos.some((n) => n.textContent === 'Necesito tu respuesta.')).toBe(true);
+    expect(nodos.some((n) => n.textContent.includes('el chat principal del panel no sirve'))).toBe(
+      true,
+    );
+    expect(nodos.some((n) => n.tagName === 'A')).toBe(false);
   });
 });

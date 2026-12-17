@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { taintSourceOf } from '../src/egress-taint.js';
 import { Gate, type ToolCall } from '../src/permissions.js';
 
 const S = 'chat-1';
@@ -47,6 +48,33 @@ describe('memoria tras leer contenido externo', () => {
     await readPage(g);
     await g.check(S, call('memory', { action: 'save_profile', text: INJECTED }));
     expect(asked).toHaveLength(1);
+  });
+
+  it('save_curated tras leer una página pregunta, copie o no; sin página no pregunta', async () => {
+    const copia = gate();
+    await readPage(copia.g);
+    await copia.g.check(S, call('memory', { action: 'save_curated', text: INJECTED }));
+    expect(copia.asked).toHaveLength(1);
+    const propio = gate();
+    await readPage(propio.g);
+    await propio.g.check(
+      S,
+      call('memory', { action: 'save_curated', text: 'Nico vive en Madrid' }),
+    );
+    expect(propio.asked).toHaveLength(1);
+    const limpio = gate();
+    await limpio.g.check(
+      S,
+      call('memory', { action: 'save_curated', text: 'Nico vive en Madrid' }),
+    );
+    expect(limpio.asked).toHaveLength(0);
+  });
+
+  it('save_curated no contamina la sesión (escribir no es leer)', () => {
+    expect(taintSourceOf('memory', { action: 'save_curated', text: 'x' })).toBeNull();
+    expect(taintSourceOf('memory', { action: 'save_profile', text: 'x' })).toBeNull();
+    // control: leer la memoria sí contamina
+    expect(taintSourceOf('memory', { action: 'recall', query: 'x' })).not.toBeNull();
   });
 
   it('un trozo largo copiado con palabras propias delante pregunta', async () => {

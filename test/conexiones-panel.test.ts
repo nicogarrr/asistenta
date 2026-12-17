@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { type Ficha, RegistroConexiones, type TokenStore } from '../src/conexiones/ficha.js';
 import {
   atenderConexiones,
-  CB_CONECTAR_GITHUB,
+  CB_APPS,
   CB_LISTA,
   CB_REVOCAR,
   CB_REVOCAR_TODO,
@@ -14,9 +14,9 @@ import {
 
 const TOKEN = 'ghp_SECRETO_panel_555';
 
-/** Los botones de cuenta, sin el de «Conectar GitHub» (que va siempre al final). */
+/** Los botones de cuenta, sin el de «Conectar una app» (que va siempre al final). */
 const sinCn = (bs: Array<{ label: string; action: string }>) =>
-  bs.filter((b) => b.action !== CB_CONECTAR_GITHUB);
+  bs.filter((b) => b.action !== CB_APPS);
 
 function setup(
   o: { proveedorFalla?: boolean; sinProveedor?: boolean; fallaDelete?: boolean } = {},

@@ -1,3 +1,4 @@
+import {version} from '../../package.json';
 import {createContext, useContext} from 'react';
 
 // User-tunable options (QOL config GUI) — persisted in localStorage so nothing
@@ -43,7 +44,7 @@ export interface HomeConfig {
 	liveIcons: boolean;
 }
 
-export const APP_VERSION = '0.2.0-nico';
+export const APP_VERSION = version;
 
 export const DEFAULT_CONFIG: HomeConfig = {
 	clock24: true,

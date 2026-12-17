@@ -58,8 +58,16 @@ async function call(
   } catch {
     throw new Aviso('No llego a Google ahora mismo (¿sin conexión?). Prueba en un rato.');
   }
+  if (res.status === 429) {
+    throw new Aviso('Google pide esperar un poco (límite de uso). Prueba en unos minutos.');
+  }
   if (res.status === 401 || res.status === 403) {
     const body = await res.text().catch(() => '');
+    // 403 también es «vas demasiado rápido» (rateLimitExceeded): no es falta
+    // de permiso y reconsentir no lo arregla; hay que esperar.
+    if (/rateLimitExceeded|userRateLimitExceeded|quotaExceeded|RESOURCE_EXHAUSTED/i.test(body)) {
+      throw new Aviso('Google pide esperar un poco (límite de uso). Prueba en unos minutos.');
+    }
     if (/has not been used|is disabled|accessNotConfigured|SERVICE_DISABLED/i.test(body)) {
       const api =
         p === 'drive'
@@ -79,14 +87,22 @@ async function call(
 }
 
 /** «2026-11-12T10:00» o «2026-11-12» → el formato de Calendar en la zona del dueño. */
+/** ¿Es un día real del calendario? (2026-02-31 tiene forma de fecha pero no existe.) */
+function diaReal(dia: string): boolean {
+  const [y = 0, m = 0, d = 0] = dia.split('-').map(Number);
+  const fecha = new Date(Date.UTC(y, m - 1, d));
+  return fecha.getUTCFullYear() === y && fecha.getUTCMonth() === m - 1 && fecha.getUTCDate() === d;
+}
+
 export function calTime(
   value: string,
   tz: string,
 ): { date: string } | { dateTime: string; timeZone: string } {
   const v = value.trim();
-  if (/^\d{4}-\d{2}-\d{2}$/.test(v)) return { date: v };
+  if (/^\d{4}-\d{2}-\d{2}$/.test(v) && diaReal(v)) return { date: v };
   const m = /^(\d{4}-\d{2}-\d{2})[T ](\d{1,2}):(\d{2})(?::\d{2})?$/.exec(v);
-  if (!m) throw new Aviso(`No entiendo la fecha «${value}». Usa 2026-11-12T10:00 o 2026-11-12.`);
+  if (!m || !diaReal(m[1] ?? '') || Number(m[2]) > 23 || Number(m[3]) > 59)
+    throw new Aviso(`No entiendo la fecha «${value}». Usa 2026-11-12T10:00 o 2026-11-12.`);
   return { dateTime: `${m[1]}T${m[2]?.padStart(2, '0')}:${m[3]}:00`, timeZone: tz };
 }
 
@@ -200,11 +216,16 @@ export function buscarEventos(
     u.searchParams.set('singleEvents', 'true');
     u.searchParams.set('orderBy', 'startTime');
     u.searchParams.set('maxResults', '15');
-    u.searchParams.set(
-      'timeMin',
-      a.desde ? new Date(a.desde).toISOString() : new Date(now - 86_400_000).toISOString(),
-    );
-    if (a.hasta) u.searchParams.set('timeMax', new Date(a.hasta).toISOString());
+    const desde = a.desde ? new Date(a.desde) : new Date(now - 86_400_000);
+    const hasta = a.hasta ? new Date(a.hasta) : undefined;
+    if (!Number.isFinite(desde.getTime()) || (hasta && !Number.isFinite(hasta.getTime()))) {
+      return 'No entiendo ese rango de fechas. Usa ISO, p. ej. desde 2026-11-12T00:00:00Z.';
+    }
+    if (hasta && hasta.getTime() <= desde.getTime()) {
+      return 'Ese rango está al revés: «hasta» tiene que ser después de «desde».';
+    }
+    u.searchParams.set('timeMin', desde.toISOString());
+    if (hasta) u.searchParams.set('timeMax', hasta.toISOString());
     if (a.texto?.trim()) u.searchParams.set('q', a.texto.trim());
     const res = await call(deps, 'calendar', u.toString());
     const items =

@@ -4,6 +4,23 @@ Documento de trabajo. Distingue decisiones tomadas por Nico de recomendaciones
 del equipo (aun por confirmar item a item). Las fases futuras llevan sus
 disparadores: hasta que no se cumplen, no se construye.
 
+Última revisión: 2026-12-12. Ya hecho y en `main` desde la redacción original
+(no es roadmap, es estado; el detalle vive en el README): carril de ahorro
+conectado con activación expresa (`PA_AHORRO_ESCANEO=1`), conexiones y
+`/conexiones` con lectores de solo lectura, freno de presupuesto diario
+(`PA_BUDGET_MODO=frenar`), cliente de lectura de GerarAI (los endpoints aún
+no existen en GerarAI) y servidor señuelo (`PA_SENUELO=1`). La búsqueda
+semántica de memoria (recall híbrido) también salió; lo que sigue en
+«Seleccionado» como S5 es la búsqueda semántica de skills/lecciones, no la
+de memoria.
+
+> **Corrección (2026-12-07):** la entrada de REA en «Descartado» reflejaba la
+> valoración del informe del 11-oct-2026, pero REA se implementó después y hoy
+> está activo: Asistenta lo usa si está instalado, encendido salvo `PA_REA=0`
+> (README.md, README.es.md, [docs/rea.md](docs/rea.md), `src/mcp/rea.ts`).
+> La entrada se retira de «Descartado» y se recoge en «Decidido por Nico».
+> El resto del documento sigue vigente tal cual.
+
 ## Decidido por Nico
 
 1. **Router de peticiones por niveles 1-4** (complejidad/coste): clasifica cada
@@ -16,13 +33,27 @@ disparadores: hasta que no se cumplen, no se construye.
    **spec antes de codigo**, dentro del ciclo semanal de auto-mejora
    (evolve): complementa score.ts; "listo" sin prueba verificable no cuenta y
    cada entrega deja receipt.
-3. **Multi-agente (orquestador + EXPLORER/PLANNER/IMPLEMENTER, patron Hermes)**
-   como FASE FUTURA decidida; hoy NO se construye. Disparadores: (a) Asistenta
-   hace builds grandes multi-archivo de forma habitual y (b) hay un LLM local
-   gratuito disponible, que elimina el coste de tokens (el argumento principal
-   en contra).
+3. **Multi-agente (orquestador + EXPLORER/PLANNER/IMPLEMENTER, patron Hermes)**.
+   FASE ACTIVADA (10-dic-2026, orden directa de Nico de construirlo ya al
+   maximo): el disparador (a) —builds grandes multi-archivo habituales— se
+   cumple, y el coste de tokens se acota por construccion (contexto por fase
+   con tope de 6 KB, subagentes de solo lectura, resultado acotado; medidas
+   en [docs/equipo-build.md](docs/equipo-build.md)). Fase 1 merged: tool
+   `equipo` con `PA_EQUIPO=1` (orquestador sobre `delegate`; no escribe:
+   propone plan + archivos y el agente aplica con su puerta de permisos) y
+   revision cruzada de las propuestas con una ronda acotada de reparacion.
+   Estado recuperable tras reinicio hecho: diario de builds (equipo-builds.json,
+   escritura atomica, 24 h, 5 builds) que retoma la misma peticion por la
+   primera fase sin hacer (medido: build de 6 pasos = 9 llamadas a subagente;
+   retomado a mitad = 4). Pendiente: LLM local cuando exista.
 4. **PWA de CavaAI** (manifest + service worker + instalable + push; coste 0):
    aprobada, vive en el backlog de CavaAI.
+5. **REA activo** (antes descartado en este mismo documento por la valoración
+   del 11-oct-2026; implementado después): Asistenta usa REA para analizar
+   programas de Windows, apps Electron, .NET y webs. Encendido salvo
+   `PA_REA=0`, solo lectura, solo el dueño y con permiso cada vez. Guías:
+   [docs/rea.md](docs/rea.md) (uso) y [docs/rea-equipo.md](docs/rea-equipo.md)
+   (estudiar otras apps para preparar carriles).
 
 ## Seleccionado para adaptar (recomendacion del equipo, bajo el mandato general)
 
@@ -57,7 +88,6 @@ confirmacion item a item si se quiere.
   pago; verificar coste/disponibilidad actual antes de cualquier uso. Se
   adapta solo el patron.
 - **gods-eye-view**: visual, no aporta evidencia financiera ni capacidad.
-- **REA**: investigacion puntual de apps; no mejora lo existente.
 - **paperclip**: sobreestructura para dos proyectos personales.
 - **karpathy-skills como paquete**: sin licencia formal detectada; se adaptan
   los principios con redaccion propia.

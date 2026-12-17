@@ -202,10 +202,10 @@ describe('capturas viejas en el historial', () => {
     ] as never[];
     const out = forgetUnsentImages(msgs) ?? [];
     expect(out).toHaveLength(4);
-    expect(imagesIn(out)).toEqual(['2', '3', '4']);
+    expect(imagesIn(out)).toEqual(['3', '4']);
     expect(JSON.stringify(out[0])).toContain('earlier screenshot omitted');
     expect(forgetUnsentImages(out)).toBeNull();
-    expect(IMAGES_SENT).toBe(3);
+    expect(IMAGES_SENT).toBe(2);
   });
 
   it('tras una tarea con el PC el siguiente mensaje no paga un resumen por capturas que no se mandan', async () => {
@@ -218,10 +218,10 @@ describe('capturas viejas en el historial', () => {
     expect(result.error).toBeFalsy();
     // Antes: 10 capturas × 1.500 = 15k «tokens» > 10k → resumen (una llamada más al modelo).
     expect(summaries).toBe(0);
-    // El modelo ve lo mismo de siempre: las 3 capturas más recientes.
-    expect(imagesIn(contexts[0]?.messages ?? [])).toEqual(['7', '8', '9']);
-    // Y el historial en memoria ya no guarda las 7 viejas (≈1,4 MB menos).
-    expect(imagesIn(agent.messages)).toEqual(['7', '8', '9']);
+    // El modelo ve lo mismo de siempre: las 2 capturas más recientes.
+    expect(imagesIn(contexts[0]?.messages ?? [])).toEqual(['8', '9']);
+    // Y el historial en memoria ya no guarda las 8 viejas (≈1,6 MB menos).
+    expect(imagesIn(agent.messages)).toEqual(['8', '9']);
     expect(agent.messages.length).toBeGreaterThan(before);
   });
 });

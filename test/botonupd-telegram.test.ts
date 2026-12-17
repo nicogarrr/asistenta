@@ -280,7 +280,9 @@ describe('dónde sale el botón (cableado en el daemon)', () => {
     expect(cli).toMatch(
       /onUpdateButton: \(press\) =>\s+pressUpdateButton\(press\.data, isOwnerDm\(press, vigilanteOwnerId\)\)/,
     );
-    expect(cli).toContain("'autoupdate', 'boton'");
+    expect(cli).toMatch(
+      /'autoupdate',\s*'boton',\s*\.\.\.\(expectedCommit \? \[expectedCommit\] : \[\]\)/,
+    );
   });
 
   it('/estado y /actualizacion lo llevan debajo, solo para el dueño en privado', () => {

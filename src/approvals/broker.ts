@@ -8,6 +8,7 @@
  */
 import { randomUUID } from 'node:crypto';
 import { log } from '../log.js';
+import { assertVaultRefs, type VaultRef } from './vault-card.js';
 
 export type ApprovalDecision = 'once' | 'session' | 'always' | 'deny';
 
@@ -25,6 +26,14 @@ export interface PendingApproval {
    * para más tarde). «Por ahora» y «Siempre» se rechazan y la pregunta sigue pendiente.
    */
   onceOnly?: boolean;
+  /**
+   * Referencias del vault que la acción usaría (nombre de clave y para qué,
+   * nunca el valor; ver approvals/vault-card.ts). Los canales las enseñan en la
+   * tarjeta para que se apruebe sabiendo qué secreto se toca y dónde.
+   */
+  vaultRefs?: VaultRef[];
+  /** Binding de la tarjeta vault (aprobación+tool+acción+origen+claves+caducidad). */
+  bindingHash?: string;
 }
 
 /** TTL por defecto: cinco minutos, igual que la caducidad del canal de Telegram. */
@@ -59,6 +68,16 @@ function describeError(error: unknown): string {
 export class ApprovalBroker {
   readonly #pending = new Map<string, Entry>();
   readonly #resolved = new Map<string, ApprovalDecision>();
+  readonly #oyentes = new Set<(approval: PendingApproval) => void>();
+
+  /**
+   * Avisa al registrarse una aprobación pendiente (p. ej. push al móvil).
+   * Devuelve la baja. Un oyente que lanza no rompe el registro.
+   */
+  onRegister(listener: (approval: PendingApproval) => void): () => void {
+    this.#oyentes.add(listener);
+    return () => this.#oyentes.delete(listener);
+  }
 
   /**
    * Registra una aprobación pendiente y devuelve su vista pública. `resolve` es
@@ -72,6 +91,9 @@ export class ApprovalBroker {
     },
   ): PendingApproval {
     const { ttlMs, resolve, ...rest } = input;
+    // Falla cerrado: una referencia que trajera el valor del secreto no se
+    // registra ni se «limpia»; el caller tiene un bug y debe enterarse.
+    if (rest.vaultRefs !== undefined) rest.vaultRefs = assertVaultRefs(rest.vaultRefs);
     const createdAt = Date.now();
     const ttl =
       typeof ttlMs === 'number' && Number.isFinite(ttlMs) && ttlMs >= 0 ? ttlMs : DEFAULT_TTL_MS;
@@ -82,6 +104,13 @@ export class ApprovalBroker {
       expiresAt: createdAt + ttl,
     };
     this.#pending.set(approval.id, { approval, resolve, waiters: new Set() });
+    for (const oyente of [...this.#oyentes]) {
+      try {
+        oyente(approval);
+      } catch (error) {
+        warn('approval listener failed', { id: approval.id, error: describeError(error) });
+      }
+    }
     return approval;
   }
 

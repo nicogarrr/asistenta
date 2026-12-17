@@ -24,13 +24,19 @@ import { log } from '../log.js';
 export const AUTOSAVE_DAYS = 3;
 /** Techo de sugerencias seguidas; las mas viejas se caen. */
 export const TRACKER_MAX = 200;
+/** Ventana de conteo: menciones mas viejas que esto no suman para autoguardar. */
+export const TRACKER_WINDOW_DAYS = 90;
 
 interface Tracked {
   days: string[];
   suggestion: string;
   /** Dia en que se autoguardo; null mientras no llegue al umbral. */
   savedDay: string | null;
+  /** El dueno dijo que no lo guardara: no repreguntar ni autoguardar. */
+  rejected?: boolean;
 }
+
+export type NudgeOutcome = 'ask' | 'due' | 'saved' | 'rejected';
 
 /** Clave estable: misma frase detectada dias distintos debe contar junta. */
 export function trackerKey(suggestion: string): string {
@@ -69,6 +75,7 @@ export class NudgeTracker {
               days: value.days.filter((d) => typeof d === 'string'),
               suggestion: value.suggestion,
               savedDay: typeof value.savedDay === 'string' ? value.savedDay : null,
+              ...(value.rejected === true ? { rejected: true } : {}),
             });
           }
         }
@@ -105,21 +112,57 @@ export class NudgeTracker {
   }
 
   /**
-   * Registra una deteccion en `day` (YYYY-MM-DD). Devuelve true UNA sola vez:
-   * cuando la sugerencia alcanza AUTOSAVE_DAYS dias distintos y toca
-   * autoguardarla. Despues de autoguardada devuelve siempre false.
+   * Registra una deteccion en `day` (YYYY-MM-DD) SIN consumir el umbral:
+   * 'due' significa «toca autoguardar», pero el autoguardado solo queda
+   * marcado cuando el llamante confirma con markSaved() tras escribir de
+   * verdad. Antes record() marcaba savedDay antes de comprobar dueno,
+   * clausula, credencial y exito de escritura: si algo fallaba, el
+   * autoguardado quedaba consumido para siempre y nunca se reintentaba.
+   * Los dias fuera de la ventana de TRACKER_WINDOW_DAYS caducan.
    */
-  record(suggestion: string, day: string): boolean {
+  observe(suggestion: string, day: string): NudgeOutcome {
     const map = this.#load();
     const key = trackerKey(suggestion);
     const cur = map.get(key) ?? { days: [], suggestion, savedDay: null };
-    if (cur.savedDay !== null) return false;
+    if (cur.rejected) return 'rejected';
+    if (cur.savedDay !== null) return 'saved';
+    const cutoff = Date.parse(`${day}T00:00:00Z`) - TRACKER_WINDOW_DAYS * 86_400_000;
+    cur.days = cur.days.filter((d) => Date.parse(`${d}T00:00:00Z`) >= cutoff);
     if (!cur.days.includes(day)) cur.days.push(day);
-    const due = cur.days.length >= AUTOSAVE_DAYS;
-    if (due) cur.savedDay = day;
     map.set(key, cur);
     this.#save();
-    return due;
+    return cur.days.length >= AUTOSAVE_DAYS ? 'due' : 'ask';
+  }
+
+  /** Confirma el autoguardado SOLO tras escribir el perfil con exito. */
+  markSaved(suggestion: string, day: string): void {
+    const map = this.#load();
+    const key = trackerKey(suggestion);
+    const cur = map.get(key) ?? { days: [day], suggestion, savedDay: null };
+    cur.savedDay = day;
+    map.set(key, cur);
+    this.#save();
+  }
+
+  /** El dueno dijo «no lo guardes»: ni repreguntar ni autoguardar esta sugerencia. */
+  reject(suggestion: string): void {
+    const map = this.#load();
+    const key = trackerKey(suggestion);
+    const cur = map.get(key) ?? { days: [], suggestion, savedDay: null };
+    cur.rejected = true;
+    map.set(key, cur);
+    this.#save();
+  }
+
+  /**
+   * Compat: registra y devuelve true una sola vez al llegar al umbral,
+   * marcando el autoguardado en el acto. El llamante de produccion usa
+   * observe()+markSaved() para no consumir el umbral en falso.
+   */
+  record(suggestion: string, day: string): boolean {
+    if (this.observe(suggestion, day) !== 'due') return false;
+    this.markSaved(suggestion, day);
+    return true;
   }
 
   /** Visible for tests: dias contados para una sugerencia. */

@@ -80,8 +80,12 @@ describe('botones de un toque guardados en disco', () => {
 
   it('el daemon los guarda en <estado>/botones, registrado con poda', () => {
     const cli = readFileSync(new URL('../src/cli.ts', import.meta.url), 'utf8');
+    const comandosVigilaSrc = readFileSync(
+      new URL('../src/daemon/comandos-vigila.ts', import.meta.url),
+      'utf8',
+    );
     expect(cli).toContain("join(paths.state, 'botones', 'recordatorios.json')");
-    expect(cli).toContain("join(paths.state, 'botones', 'compara.json')");
+    expect(comandosVigilaSrc).toContain("join(paths.state, 'botones', 'compara.json')");
     const e = stateEntry('botones');
     expect(e?.prune).toBeDefined();
   });

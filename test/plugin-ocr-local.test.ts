@@ -32,7 +32,8 @@ describe('OCR local como plugin opcional', () => {
   it('el catálogo de capacidades conoce ocr_local y cli.ts solo lo registra', () => {
     expect(CAPABILITIES.some((c) => c.name === 'ocr_local')).toBe(true);
     const cli = readFileSync('src/cli.ts', 'utf8');
-    expect(cli).toMatch(/ocrLocalPlugin\.tools\(\{\}\)/);
+    const threadToolsSrc = readFileSync('src/daemon/thread-tools.ts', 'utf8');
+    expect(threadToolsSrc).toMatch(/ocrLocalPlugin\.tools\(\{\}\)/);
     expect(cli).not.toMatch(/runOcrSidecar\(/);
   });
 });

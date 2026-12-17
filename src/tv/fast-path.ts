@@ -17,9 +17,18 @@
  * Nunca con hora o condición («a las 9», «cuando…»), ni si nombra el PC.
  */
 import { APP_ALIASES, normalizeTvText } from './apps.js';
-import { parseTvCommand, searchTextAsWritten, type TvIntent, tvOrderHasTime } from './natural.js';
+import {
+  parseTvCommand,
+  searchTextAsWritten,
+  type TvIntent,
+  tvOrderHasTime,
+  tvTienePasosAdicionales,
+  wantsTvScreenshot,
+} from './natural.js';
 import { TV_LINK_SOURCE } from './search-recipes.js';
 import { extractTvTarget, withoutTvPlace } from './target.js';
+
+export { wantsTvScreenshot };
 
 /** Ventana tras una orden de tele en la que lo siguiente se entiende como de la tele. */
 export const TV_CONTEXT_MS = 3 * 60_000;
@@ -100,7 +109,8 @@ export function tvFastPathIntent(input: TvFastPathInput): TvIntent | null {
   // pasaba del tope y, con «t=90s», se leía como una hora.
   const sansUrl = text.replace(URL_IN_TEXT, ' enlace ');
   if (!text || sansUrl.length > FAST_MAX_LEN || /[\r\n]/.test(text)) return null;
-  if (NAMES_PC.test(sansUrl) || tvOrderHasTime(sansUrl)) return null;
+  if (NAMES_PC.test(sansUrl) || tvOrderHasTime(sansUrl) || tvTienePasosAdicionales(text))
+    return null;
   const names = input.tvNames ?? [];
   if (namesKnownTv(sansUrl, names)) {
     // La tele la elige luego la tool por su nombre; aquí solo se mira si es una orden.

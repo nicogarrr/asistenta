@@ -87,6 +87,11 @@ export const HELP_SECTIONS: HelpSection[] = [
       { command: 'resolver', args: '<id>', description: 'marca un pendiente como resuelto' },
       { command: 'agenda', description: 'calendario, pendientes, rutinas y objetivos' },
       {
+        command: 'viaje',
+        args: '<origen> <destino> <fecha>',
+        description: 'trenes, tráfico, tiempo y choques de agenda para ese día',
+      },
+      {
         command: 'intenciones',
         args: '[quitar <n>]',
         description: 'recordatorios por tema: «cuando hable de X, recuérdame Y»',
@@ -115,6 +120,16 @@ export const HELP_SECTIONS: HelpSection[] = [
         description: 'añade un evento',
       },
       { command: 'resumen', args: '[hoy]', description: 'lo que he hecho esta semana o hoy' },
+      {
+        command: 'briefings',
+        args: '[tarde 15:30|noche off|seguimiento 12h|feed 18:00 on]',
+        description: 'briefings de mañana/tarde/noche y proactividad, con silencio',
+      },
+      {
+        command: 'feed',
+        args: '[prompt …|haz N]',
+        description: 'tu feed personal: ideas accionables según tu prompt',
+      },
     ],
   },
   {
@@ -192,7 +207,16 @@ export const HELP_SECTIONS: HelpSection[] = [
       { command: 'buscar', args: '<texto>', description: 'busca en conversaciones pasadas' },
       { command: 'perfil', args: '[guardar|olvidar]', description: 'tu perfil estructurado' },
       { command: 'aprendido', description: 'lo aprendido de tus correcciones' },
+      {
+        command: 'instintos',
+        description: 'patrones que he aprendido de ti: verlos, confirmarlos u olvidarlos',
+      },
       { command: 'obsidian', description: 'ver y editar mi memoria en Obsidian (PC e iPhone)' },
+      {
+        command: 'personal',
+        args: '[entrevista|feedback|evals]',
+        description: 'cómo te conozco: entrevista con tu permiso, feedback y evals',
+      },
       { command: 'olvida', args: '<n>', description: 'borra una' },
       { command: 'exportar', description: 'esta conversación en JSON' },
     ],
@@ -220,7 +244,6 @@ export const HELP_SECTIONS: HelpSection[] = [
       { command: 'vigilancias', description: 'todo lo que vigilo: páginas, precios, rutinas' },
       { command: 'dejar_de_vigilar', args: '<id>', description: 'deja de vigilar una página' },
       { command: 'precio', description: 'histórico de precio de algo vigilado' },
-      { command: 'precios', args: '[on|off]', description: 'errores de precio en Amazon.es' },
       { command: 'compara', args: '<enlace>', description: 'el mismo producto en 7 tiendas' },
       {
         command: 'ocr',

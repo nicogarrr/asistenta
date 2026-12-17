@@ -27,12 +27,14 @@ import {
   tvTypeText,
 } from '../tv/lgtv.js';
 import { tvPower } from '../tv/power.js';
+import { destinoReciboTv } from '../tv/recibo-turno.js';
 import type { KnownTv } from '../tv/registry.js';
-import { rokuDriver, rokuInstalledApps } from '../tv/roku.js';
+import { rokuDriver, rokuInstalledApps, rokuStatus } from '../tv/roku.js';
 import {
   SAMSUNG_CONFIRM_MS,
   samsungDriver,
   samsungInstalledApps,
+  samsungStatus,
   sharedSamsungPool,
 } from '../tv/samsung.js';
 import { deepLaunchPayload } from '../tv/search-recipes.js';
@@ -78,7 +80,6 @@ export function tvToolDeps(store: Store, opts: TvToolDepsOptions = {}): TvToolDe
   const pool = opts.keepAlive ? sharedTvSessionPool() : null;
   const poolDep = pool ? { pool } : {};
   const frameDir = join(paths.screenshots, 'tv');
-  mkdirSync(frameDir, { recursive: true });
   const STATE_KEY = 'tv:lastLook';
   // Apps de cada tele guardadas (memoria + kv): ver src/tv/app-cache.ts.
   const appCache = createTvAppCache({ store });
@@ -96,13 +97,16 @@ export function tvToolDeps(store: Store, opts: TvToolDepsOptions = {}): TvToolDe
     log.info('tv: la tele se ha vuelto a emparejar; client-key nueva guardada');
   };
 
-  const paired = async (): Promise<{
+  const paired = async (
+    readOnly = false,
+  ): Promise<{
     host: string;
     clientKey: string;
     allowPlaintext: boolean;
   }> => {
     const target = currentTvTarget();
     if (target) {
+      destinoReciboTv(target.host);
       return {
         host: target.host,
         clientKey: target.clientKey,
@@ -114,7 +118,7 @@ export function tvToolDeps(store: Store, opts: TvToolDepsOptions = {}): TvToolDe
     // La activa contestó hace nada (sesión persistente): ni sonda TCP ni descubrimiento.
     const activeHost = pool ? await vaultGet('tv:host') : undefined;
     const recent = !!(pool && activeHost && pool.answeredWithin(activeHost, RECENT_ANSWER_MS));
-    if (!recent) {
+    if (!readOnly && !recent) {
       try {
         const { ensureActiveTv } = await import('../tv/auto-select.js');
         const ensured = await ensureActiveTv({ vaultGet, vaultSetMany });
@@ -143,6 +147,7 @@ export function tvToolDeps(store: Store, opts: TvToolDepsOptions = {}): TvToolDe
         'La tele no esta emparejada. Emparejala una vez con: pa tv setup <ip-de-la-television>',
       );
     }
+    destinoReciboTv(host);
     return { host, clientKey, allowPlaintext: (await vaultGet('tv:secure')) === '0' };
   };
 
@@ -236,7 +241,7 @@ export function tvToolDeps(store: Store, opts: TvToolDepsOptions = {}): TvToolDe
     }
   };
 
-  const routeOrder: TvToolDeps['routeOrder'] = async (text) => {
+  const routeOrder: TvToolDeps['routeOrder'] = async (text, routeOpts) => {
     const known = await loadKnownTvs();
     const active = await vaultGet('tv:host');
     const found = extractTvTarget(text, known);
@@ -248,6 +253,26 @@ export function tvToolDeps(store: Store, opts: TvToolDepsOptions = {}): TvToolDe
     const tv = found.tv ?? (isOther(activeTv) ? activeTv : undefined);
     if (tv && isOther(tv)) {
       const other = tv;
+      if (routeOpts?.readOnly) {
+        return {
+          text: found.text,
+          label: tvTargetLabel(other),
+          receiptTarget: other.host,
+          run: direct,
+          // Ambos usan sus GET de estado; estos no abren el canal de mando,
+          // no se ven afectados por una clave de emparejado ni la modifican.
+          status: () =>
+            other.brand === 'roku' ? rokuStatus(other.host) : samsungStatus(other.host),
+          apps: () => {
+            if (other.brand === 'roku') return rokuInstalledApps(other.host);
+            // Samsung solo ofrece la lista por el canal del mando. Sin un
+            // vínculo explícito para esta consulta, no se abre ese canal.
+            throw new Error(
+              'No puedo consultar esta lista sin abrir el canal de control de la Samsung.',
+            );
+          },
+        };
+      }
       const driver =
         other.brand === 'roku'
           ? rokuDriver(other.host, {
@@ -282,16 +307,20 @@ export function tvToolDeps(store: Store, opts: TvToolDepsOptions = {}): TvToolDe
         // Sus apps de verdad (guardadas por tele): «qué apps tiene la del dormitorio».
         ...(driver.apps ? { apps: () => driver.apps?.() ?? Promise.resolve([]) } : {}),
         label: tvTargetLabel(other),
+        receiptTarget: other.host,
         run: direct,
         // Apagada del todo: «abre Netflix» la enciende por red antes (como la LG).
-        intentRunner: (intent) => runIntentWaking(driver, intent),
+        intentRunner: (intent) => {
+          destinoReciboTv(other.host);
+          return runIntentWaking(driver, intent);
+        },
       };
     }
     if (!tv || tv.host === active) {
       // La activa: el cableado de siempre (claves sueltas), sin contexto.
       return {
         text: found.text,
-        ...(tv ? { label: tvTargetLabel(tv) } : {}),
+        ...(tv ? { label: tvTargetLabel(tv), receiptTarget: tv.host } : {}),
         // Si cambió de IP, ensureActiveTv (auto-select.ts) ya la reencuentra en paired().
         run: direct,
       };
@@ -306,9 +335,16 @@ export function tvToolDeps(store: Store, opts: TvToolDepsOptions = {}): TvToolDe
     return {
       text: found.text,
       label: tvTargetLabel(tv),
+      receiptTarget: tv.host,
       run: <T>(fn: () => Promise<T>) =>
         withTvTarget(tv, () =>
-          withRelocation(tv.host, fn, (to) => (again) => withTvTarget({ ...tv, host: to }, again)),
+          routeOpts?.readOnly
+            ? fn()
+            : withRelocation(
+                tv.host,
+                fn,
+                (to) => (again) => withTvTarget({ ...tv, host: to }, again),
+              ),
         ),
     };
   };
@@ -316,10 +352,10 @@ export function tvToolDeps(store: Store, opts: TvToolDepsOptions = {}): TvToolDe
   return {
     routeOrder,
     shot: async () => {
-      const { host, clientKey, allowPlaintext } = await paired();
+      const { host, clientKey, allowPlaintext } = await paired(true);
       const image = await tvScreenshot(host, clientKey, {
         allowPlaintext,
-        onNewClientKey: saveNewKey,
+        forbidRepair: true,
         ...poolDep,
       });
       // El mime/ext salen de la FIRMA real del frame: la tele decide el
@@ -331,37 +367,37 @@ export function tvToolDeps(store: Store, opts: TvToolDepsOptions = {}): TvToolDe
       return { image, mimeType: 'application/octet-stream', ext: 'bin' };
     },
     foreground: async () => {
-      const { host, clientKey, allowPlaintext } = await paired();
+      const { host, clientKey, allowPlaintext } = await paired(true);
       const res = await tvRequest(
         host,
         clientKey,
         'com.webos.applicationManager/getForegroundAppInfo',
         {},
-        { allowPlaintext, onNewClientKey: saveNewKey, ...poolDep },
+        { allowPlaintext, forbidRepair: true, ...poolDep },
       );
       const p = res as { appId?: string; appCategory?: string[] };
       return { appId: p.appId ?? 'desconocida', category: p.appCategory ?? [] };
     },
     apps: async (o) => {
-      const { host, clientKey, allowPlaintext } = await paired();
-      // Lista guardada por tele (src/tv/app-cache.ts): listLaunchPoints solo
-      // cuando no hay una válida o se pide fresca.
-      return appCache.get(
-        host,
-        async () => {
-          const res = await tvRequest(
-            host,
-            clientKey,
-            'com.webos.applicationManager/listLaunchPoints',
-            {},
-            { allowPlaintext, onNewClientKey: saveNewKey, ...poolDep },
-          );
-          const points =
-            (res as { launchPoints?: { id: string; title: string }[] }).launchPoints ?? [];
-          return points.map((p) => ({ id: p.id, title: p.title }));
-        },
-        o,
-      );
+      const { host, clientKey, allowPlaintext } = await paired(o?.readOnly);
+      const readApps = async () => {
+        const res = await tvRequest(
+          host,
+          clientKey,
+          'com.webos.applicationManager/listLaunchPoints',
+          {},
+          {
+            allowPlaintext,
+            ...(o?.readOnly ? { forbidRepair: true } : { onNewClientKey: saveNewKey }),
+            ...poolDep,
+          },
+        );
+        const points =
+          (res as { launchPoints?: { id: string; title: string }[] }).launchPoints ?? [];
+        return points.map((p) => ({ id: p.id, title: p.title }));
+      };
+      // Una consulta directa tampoco cambia la caché persistente de apps.
+      return o?.readOnly ? readApps() : appCache.get(host, readApps, o);
     },
     forgetApps: async () => {
       const { host } = await paired();
@@ -422,13 +458,13 @@ export function tvToolDeps(store: Store, opts: TvToolDepsOptions = {}): TvToolDe
     search: async (key) => {
       // Búsqueda universal de webOS (com.webos.service.unifiedsearch):
       // lectura pura, no cambia nada en la tele.
-      const { host, clientKey, allowPlaintext } = await paired();
+      const { host, clientKey, allowPlaintext } = await paired(true);
       return tvRequest(
         host,
         clientKey,
         'com.webos.service.unifiedsearch/search',
         { key },
-        { allowPlaintext, onNewClientKey: saveNewKey, ...poolDep },
+        { allowPlaintext, forbidRepair: true, ...poolDep },
       );
     },
     key: async (name) => {
@@ -518,11 +554,11 @@ export function tvToolDeps(store: Store, opts: TvToolDepsOptions = {}): TvToolDe
       });
     },
     status: async () => {
-      const p = await paired();
+      const p = await paired(true);
       const ssap = (uri: string, payload: Record<string, unknown>) =>
         tvRequest(p.host, p.clientKey, uri, payload, {
           allowPlaintext: p.allowPlaintext,
-          onNewClientKey: saveNewKey,
+          forbidRepair: true,
           ...poolDep,
           commandTimeoutMs: 4_000,
           // Los reintentos los hace readTvStatus (3 intentos, tope ~6 s, tambien
@@ -546,6 +582,7 @@ export function tvToolDeps(store: Store, opts: TvToolDepsOptions = {}): TvToolDe
       await (await ghClient()).control(action, value);
     },
     saveFrame: (bytes, ext) => {
+      mkdirSync(frameDir, { recursive: true });
       // UUID + wx: dos agentes (o dos capturas en el mismo ms) nunca pisan el
       // frame del otro, y el recuerdo apunta siempre a SUS bytes.
       const file = join(frameDir, `tv-${randomUUID()}.${ext}`);

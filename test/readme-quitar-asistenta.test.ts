@@ -42,8 +42,13 @@ describe.each([
     const ps1 = readFileSync('deploy/windows/install-all.ps1', 'utf8');
     const vig = readFileSync('src/autostart-watchdog.ts', 'utf8');
     const nombres = [
-      ...[...ps1.matchAll(/Name='([a-z-]+)'/g)].map((m) => m[1]),
-      ...[...vig.matchAll(/'(Asistenta-[a-z]+)'/g)].map((m) => m[1]),
+      // install-all.ps1 las nombra en listas @('personal-agent-daemon', …) y
+      // en -TaskName 'browserd-sidecar'; el vigilante, en sus constantes.
+      ...[...ps1.matchAll(/@\(([^)]*)\)/g)].flatMap((m) =>
+        [...(m[1] ?? '').matchAll(/'([a-z][a-z-]+)'/g)].map((x) => x[1]),
+      ),
+      ...[...ps1.matchAll(/-TaskName '([a-z][a-z-]+)'/g)].map((m) => m[1]),
+      ...[...vig.matchAll(/_TASK_NAME = '([^']+)'/g)].map((m) => m[1]),
     ];
     expect(nombres.length).toBeGreaterThanOrEqual(3);
     for (const n of new Set(nombres)) expect(seccion).toContain(`\`${n}\``);

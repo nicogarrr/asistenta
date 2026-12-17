@@ -1,12 +1,15 @@
 import { spawnSync } from 'node:child_process';
-import { chmodSync, mkdtempSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdtempSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 
 const DIR = 'deploy/iphone';
+// bash.exe de System32 es un lanzador de WSL, no admite rutas de Windows.
+const gitBash = join(process.env.ProgramFiles ?? 'C:\\Program Files', 'Git', 'bin', 'bash.exe');
+const bash = process.platform === 'win32' && existsSync(gitBash) ? gitBash : 'bash';
 const run = (key: string, env: string) =>
-  spawnSync('bash', [`${DIR}/set-key.sh`, env], { input: key, encoding: 'utf8' });
+  spawnSync(bash, [`${DIR}/set-key.sh`, env], { input: key, encoding: 'utf8' });
 
 describe('set-key.sh: la clave de Gemini entra por stdin', () => {
   it('sustituye LLM_API_KEY sin tocar el resto, con permisos 600 y sin imprimir la clave', () => {
@@ -20,7 +23,9 @@ describe('set-key.sh: la clave de Gemini entra por stdin', () => {
     expect(readFileSync(env, 'utf8')).toBe(
       `A=1\nLLM_API_KEY=${secreto}\nPORT=8890\nLLM_MODEL='x'\n`,
     );
-    expect(statSync(env).mode & 0o777).toBe(0o600);
+    // Node en NTFS solo representa el bit de escritura. El modo POSIX se comprueba en Linux.
+    if (process.platform !== 'win32') expect(statSync(env).mode & 0o777).toBe(0o600);
+    else expect(readFileSync(join(DIR, 'set-key.sh'), 'utf8')).toContain('chmod 600 "$ENVF"');
   });
 
   it('con clave vacía no guarda nada y lo dice', () => {

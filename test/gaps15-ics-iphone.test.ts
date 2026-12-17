@@ -127,7 +127,10 @@ describe('gaps-15: «📲 .ics (iPhone)» — el evento sin Google', () => {
   });
 
   it('cli manda el fichero detrás', () => {
-    const src = readFileSync(join(__dirname, '..', 'src', 'cli.ts'), 'utf8');
-    expect(src).toContain('if (reply.file)');
+    const bandejaDaemonSrc = readFileSync(
+      join(import.meta.dirname, '..', 'src', 'daemon', 'bandeja-daemon.ts'),
+      'utf8',
+    );
+    expect(bandejaDaemonSrc).toContain('if (reply.file)');
   });
 });

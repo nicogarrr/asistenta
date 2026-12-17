@@ -2,6 +2,9 @@
 
 Todo pasa por la herramienta `tv` (lo usa el agente; tú se lo pides en Telegram con tus palabras).
 
+## Primera conexión (`pa tv setup` / «conéctate a la TV»)
+Sin ninguna tele configurada, basta con decir «conéctate a la TV» (o «conecta la televisión»): Asistenta busca en la wifi, lista las teles con marca/modelo/IP, elige sola si hay una, empareja donde haga falta (acepta el aviso en la pantalla) y la guarda como activa. En la terminal: `pa tv setup` (sin IP, cualquier marca) o `pa tv conectar`. Guía completa: [tv-conectar.md](tv-conectar.md).
+
 ## Órdenes naturales (`action=command`)
 Deterministas, sin modelo. Ejemplos:
 
@@ -50,7 +53,7 @@ Con la tele apagada del todo no hay nada escuchando: «enciende la tele» manda 
 ## Varias teles en la misma wifi
 
 - `pa tv buscar` (o `pa tv descubrir`) lista las teles de la red (LG y Sony) por SSDP; solo lectura, nada sale en pantalla. Solo cuenta aparatos con IP local, y el XML de cada uno se pide a su propia IP.
-- `pa tv setup` sin IP busca las LG: si hay una sola sin emparejar la empareja; si hay varias, dice qué `pa tv setup <ip>` usar.
+- `pa tv setup` sin IP busca teles de cualquier marca: si hay una sola nueva la empareja/guarda (LG con aviso, Samsung con «Permitir», Roku sin emparejar, Sony te pide la PSK); si hay varias, dice qué comando usar. `pa tv conectar` hace lo mismo.
 - `pa tv teles` lista las emparejadas (una tele emparejada antes del registro sale sola, sin reescribir nada); `pa tv usar <ip|nombre>` cambia la activa; `pa tv nombre <ip> salón` le pone nombre (sin tildes ni mayúsculas al buscarla).
 - Si el router le cambia la IP a una tele (DHCP), `pa tv buscar` la reconoce por su MAC o su UUID UPnP y actualiza la IP guardada.
 - `pa tv wake <ip|nombre>` enciende por red esa tele; sin nada, la activa.

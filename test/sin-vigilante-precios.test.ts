@@ -62,7 +62,7 @@ describe('sin vigilante de precios automático', () => {
     expect(PRICE_SWEEP_REMOVED_TEXT).toBe(
       'El vigilante de precios automático se ha quitado; puedo vigilar un enlace concreto si me lo pasas.',
     );
-    expect(src('cli.ts')).toContain('PRICE_SWEEP_REMOVED_TEXT, { quote: true }');
+    expect(src('daemon/comandos-vigila.ts')).toContain('PRICE_SWEEP_REMOVED_TEXT, { quote: true }');
   });
 
   it('.env.example ya no documenta variables del vigilante', () => {

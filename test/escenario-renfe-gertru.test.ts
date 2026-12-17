@@ -74,7 +74,8 @@ describe('escenario Renfe de Gertru en Asistenta', () => {
     expect(capturaDeLaPagina('pásame una captura del PC', true)).toBe(false);
     expect(capturaDeLaPagina('mándame captura del escritorio', true)).toBe(false);
     // La página de la tarea (navegador sin ventana) es la que se fotografía y se manda:
-    // en cli.ts sendScreenShot usa capturePageIfOpen cuando capturaDeLaPagina dice sí.
+    // en daemon/comandos-pantalla-temas.ts sendScreenShot usa capturePageIfOpen
+    // cuando capturaDeLaPagina dice sí.
     expect(FIXTURE_RENFE).toContain('Precio desde 146,90 €');
   });
 
@@ -98,8 +99,12 @@ describe('escenario Renfe de Gertru en Asistenta', () => {
 
   it('cli.ts usa las dos piezas (cableado)', () => {
     const cli = readFileSync(new URL('../src/cli.ts', import.meta.url), 'utf8');
+    const pantallaTemas = readFileSync(
+      new URL('../src/daemon/comandos-pantalla-temas.ts', import.meta.url),
+      'utf8',
+    );
     expect(cli).toContain('looksLikeFollowUp(t) || sigueLaTareaEnCurso(t)');
-    expect(cli).toContain('capturaDeLaPagina(inbound.text, service.isOpen(threadKey))');
-    expect(cli).toMatch(/if \(!desktop \|\| pagina\) \{/);
+    expect(pantallaTemas).toContain('capturaDeLaPagina(inbound.text, service.isOpen(threadKey))');
+    expect(pantallaTemas).toMatch(/if \(!desktop \|\| pagina\) \{/);
   });
 });

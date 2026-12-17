@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 /**
@@ -34,12 +35,13 @@ vi.mock('grammy', () => ({
   InputFile: harness.Plain,
 }));
 
-import { readFileSync } from 'node:fs';
 import { TelegramChannel } from '../src/channels/telegram.js';
 import { voiceHeardText } from '../src/channels/telegram-receipts.js';
 import { VIDEO_HEARD_MARK, videoToHear } from '../src/channels/telegram-video.js';
 import type { Inbound } from '../src/channels/types.js';
 import { albumHeard } from '../src/cli.js';
+
+const runTurnSrc = readFileSync(new URL('../src/daemon/run-turn.ts', import.meta.url), 'utf8');
 
 async function open() {
   const got: Inbound[] = [];
@@ -158,10 +160,9 @@ describe('lo oído y los avisos dicen «vídeo»', () => {
   });
 
   it('descargar u oír un vídeo que falla avisa del vídeo', () => {
-    const src = readFileSync(new URL('../src/cli.ts', import.meta.url), 'utf8');
-    expect(src).toContain("const what = inbound.audioIsVideo ? 'el vídeo' : 'el audio';");
-    expect(src).toMatch(/`No he podido descargar \$\{what\}\.`/);
-    expect(src).toContain(
+    expect(runTurnSrc).toContain("const what = inbound.audioIsVideo ? 'el vídeo' : 'el audio';");
+    expect(runTurnSrc).toMatch(/`No he podido descargar \$\{what\}\.`/);
+    expect(runTurnSrc).toContain(
       "inbound.audioIsVideo ? 'No he podido oír el vídeo' : 'No he entendido la nota de voz'",
     );
   });

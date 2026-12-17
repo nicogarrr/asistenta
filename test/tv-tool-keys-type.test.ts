@@ -5,7 +5,7 @@
  */
 import { describe, expect, it } from 'vitest';
 import type { TvToolDeps } from '../src/tools/tv.js';
-import { createTvTool } from '../src/tools/tv.js';
+import { createTvTool, tvLastOrderAt } from '../src/tools/tv.js';
 
 function toolDeps(over: Partial<TvToolDeps> = {}) {
   const calls: unknown[][] = [];
@@ -252,4 +252,29 @@ describe('tool tv: guide (qué echan en Movistar Plus+)', () => {
       /no tiene la guía de Movistar/,
     );
   });
+});
+
+it('para la ráfaga antes del siguiente envío y deja libre la cola', async () => {
+  const ctl = new AbortController();
+  const keys: string[] = [];
+  const { d } = toolDeps({
+    key: async (k) => {
+      keys.push(k);
+      ctl.abort();
+    },
+  });
+  const tool = createTvTool(d);
+  await expect(
+    tool.execute('1', { action: 'key', names: ['down', 'enter'], look: false }, ctl.signal),
+  ).rejects.toThrow(/cancelada/);
+  await tool.execute('2', { action: 'key', name: 'back', look: false });
+  expect(keys).toEqual(['DOWN', 'BACK']);
+});
+
+it('mirar la tele no cambia la hora de la última orden para los atajos', async () => {
+  const { d } = toolDeps();
+  const before = tvLastOrderAt();
+  await new Promise((resolve) => setTimeout(resolve, 5));
+  await run(d, { action: 'screenshot' });
+  expect(tvLastOrderAt()).toBe(before);
 });

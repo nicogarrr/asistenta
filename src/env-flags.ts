@@ -27,12 +27,33 @@ export function envSwitch(value: string | undefined, byDefault: boolean): boolea
 export const ENV_SWITCHES: ReadonlyArray<{ name: string; byDefault: boolean }> = [
   { name: 'PA_SEMANTIC_RECALL', byDefault: true },
   { name: 'PA_MEMORY_CONSOLIDATE', byDefault: true },
+  // Correcciones del dueño → reglas aprendidas (memory/learned-rules.ts).
+  { name: 'PA_LEARN_CORRECTIONS', byDefault: true },
   { name: 'PA_ROUTINE_CATCHUP', byDefault: true },
   { name: 'PA_AUTO_RETRY', byDefault: true },
+  // Tareas pasadas al agente (pull to agent): una por vez, solo del chat privado del dueño.
+  { name: 'PA_TAREAS_AGENTE', byDefault: true },
   // Active Memory: el extractor guarda también lo temporal, con fecha de caducidad.
   { name: 'PA_MEMORIA_CADUCA', byDefault: false },
+  // Memoria selectiva por relevancia con presupuesto (memory/context.ts): núcleo
+  // estable pequeño + relevantes del turno en bloque volátil. 0 = índice clásico.
+  { name: 'PA_MEMORIA_SELECTIVA', byDefault: true },
+  // Diferir esquemas de herramientas en todos los modos (core/harness.ts):
+  // núcleo mínimo + precarga por patrón en full. 0 = eager total, como antes.
+  { name: 'PA_DIFERIR_HERRAMIENTAS', byDefault: true },
   // Ahorro: lee el correo (solo lectura) cada 6 h para apuntar suscripciones y cargos repetidos.
   { name: 'PA_AHORRO_ESCANEO', byDefault: false },
+  // El feed personal no tiene flag: vive en proactividad (/feed, /briefings).
+  // PA_DISPOSITIVOS no va aquí: es de seguridad (solo «1» exacto,
+  // ver dispositivos/registro.ts).
+  // Avisos de compromisos vencidos/próximos: fuera solo con flag y árbitro global.
+  { name: 'PA_COMPROMISOS_AVISOS', byDefault: false },
+  // Diario de recuperación + reanudación tras caída (src/recuperacion/).
+  // Apagado hasta cablearlo en el arranque y probarlo en vivo.
+  { name: 'PA_RECUPERACION', byDefault: false },
+  // Tintero: inferencia local en GPU (preset tintero). Apagado por defecto;
+  // sin PA_TINTERO=1 el preset y el enrutado tinter:modelo fallan cerrado.
+  { name: 'PA_TINTERO', byDefault: false },
 ];
 
 /** Lee un interruptor de ENV_SWITCHES con su valor por defecto. */

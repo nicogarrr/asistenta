@@ -56,18 +56,25 @@ function Invoke-Pa([string[]] $Orden) {
 # cualquier duda, devuelve $null y se pregunta a pa status como siempre. Antes era un
 # node completo cada minuto, 24 h al día, también con todo bien.
 $frescoMs = 45000
+function Read-TextShared([string]$p) {
+    $fs = [IO.FileStream]::new($p, [IO.FileMode]::Open, [IO.FileAccess]::Read, ([IO.FileShare]::ReadWrite -bor [IO.FileShare]::Delete))
+    try {
+        $sr = [IO.StreamReader]::new($fs, [Text.Encoding]::UTF8, $true)
+        try { return $sr.ReadToEnd() } finally { $sr.Dispose() }
+    } finally { $fs.Dispose() }
+}
 function Read-VerdeSinNode {
     try {
         $ahora = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
-        $latido = ([IO.File]::ReadAllText((Join-Path $stateDir 'agent.heartbeat'))).Trim()
+        $latido = (Read-TextShared (Join-Path $stateDir 'agent.heartbeat')).Trim()
         if ($latido -notmatch '^[1-9][0-9]{0,15}$') { return $null }
         $edad = $ahora - [int64]$latido
         if ($edad -lt 0 -or $edad -ge $frescoMs) { return $null }
-        $tg = ([IO.File]::ReadAllText((Join-Path $stateDir 'telegram.estado'))).Trim()
+        $tg = (Read-TextShared (Join-Path $stateDir 'telegram.estado')).Trim()
         if ($tg -notmatch '^1 ([1-9][0-9]{0,15})$') { return $null }
         $edad = $ahora - [int64]$Matches[1]
         if ($edad -lt 0 -or $edad -ge $frescoMs) { return $null }
-        $idTexto = ([IO.File]::ReadAllText((Join-Path $stateDir 'agent.pid'))).Trim()
+        $idTexto = (Read-TextShared (Join-Path $stateDir 'agent.pid')).Trim()
         if ($idTexto -notmatch '^[1-9][0-9]{0,9}$') { return $null }
         if (-not (Get-Process -Id ([int]$idTexto) -ErrorAction SilentlyContinue)) { return $null }
         return 'verde'

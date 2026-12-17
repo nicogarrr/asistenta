@@ -1,5 +1,36 @@
 # Custom webOS Home
 
+[Validación local del IPK, versiones y avisos de webOS](docs/PAQUETE.md)
+
+## Glasshouse Home → Custom (ZIP independiente)
+
+Para [Glasshouse 0.170](https://github.com/rorygallagher2024/glasshouse/blob/v0.170.0/docs/development/WRITING-LAUNCHERS.md)
+en webOS reciente, **no instales el servicio ni el hook** de la versión standalone de abajo.
+Desde `tools/tv-home`, con las dependencias del repositorio y del launcher, Python 3.10+ y Chromium de Playwright:
+
+```sh
+npm run build:glasshouse   # Asistenta-Home-Custom-1.zip y SHA-256
+npm run test:glasshouse    # reconstruye y prueba el ZIP con el kit simulado
+```
+
+- El ZIP contiene una página y recursos relativos; no incluye servicios, instalador ni puente Luna.
+  Objetivo Chromium 108 o posterior. Las pruebas de navegador **no certifican la TV**.
+- Si ya tienes un launcher Custom, **conserva su archivo antes de sustituirlo**.
+  En [Home → Custom](https://github.com/rorygallagher2024/glasshouse/blob/v0.170.0/docs/dashboard/launchers.md#custom-launcher)
+  elige el ZIP, no una URL. Para salir selecciona **Glasshouse Minimal** en Home.
+  Esto cambia de launcher; no restaura el ZIP anterior.
+- El orden, las entradas, las apps ocultas y «Más apps» proceden de Glasshouse. **↓** abre
+  Todas las apps; desde la primera fila, **↑ → OK** abre Actualizaciones. **Atrás** vuelve;
+  **Home** reinicia la vista. Se pausa al quedar cubierta sin abandonar la página del kit.
+- La ficha permite comprobar publicaciones bajo demanda y abrir Homebrew si está visible.
+  El kit no informa de la versión instalada ni acepta parámetros de instalación: no se añade
+  ningún catálogo, no hay actualizaciones silenciosas. Si falta Nuvio, usa su instalador oficial.
+  Moonlight y Aurora se abren por separado, sin alterar la sesión del PC.
+- Ajustes guarda preferencias de pantalla en el kit, no claves. El tiempo usa Open-Meteo,
+  como en la app independiente. Sin conexión, las apps siguen disponibles.
+
+## Standalone (IPK)
+
 A replacement home screen for LG webOS TVs — no ads, no recommendation rows, no
 carousel of things you'll never watch. Just your apps, a clock, and the weather,
 on an OLED-friendly near-black background.
@@ -9,12 +40,9 @@ It runs as a sideloaded web app and (optionally) takes over the **Home button** 
 package: it bind-mounts nothing, edits no OS files, and a plain uninstall reverts
 the TV completely.
 
-![Custom webOS Home — greeting and clock over an animated constellation field, with a weather widget](docs/main-page.png)
-
-<p align="center">
-  <img src="docs/home-animation.gif" width="49%" alt="Animated constellation background on the home screen">
-  <img src="docs/navigation.gif" width="49%" alt="Navigating between screens with the remote">
-</p>
+> Screenshots and animations from upstream are not included in this tree
+> (the image files were never committed here), so this README describes the
+> screens in words instead of linking to missing files.
 
 > Built and proven on an **LG OLED, webOS 24 (Rockhopper 9.2.1), Chromium 108**.
 > Other rooted webOS 9/10 models should work; the Home-button key code may differ
@@ -24,8 +52,13 @@ the TV completely.
 
 ## What you get
 
-- **Directional hub** — a center clock with four directions: **Up = Games**
-  (HDMI inputs), **Down = Streaming**, **Left = Media**, **Right = Misc/Tools**.
+- **[Jugar en PC](docs/JUEGO_PC.md)** — one entry for installed Moonlight TV and
+  Aurora clients, plus a manual A/B/A comparison. No pairing or settings changes.
+
+- **Todas las apps** — press **↓** from the five-tile dock for a paged view
+  of webOS launch points. **Homebrew Channel** appears in the first five on
+  a default layout only when webOS reports its exact ID. It is not installed
+  by the launcher.
 - **Real launches** — tiles launch the TV's actually-installed apps and switch
   HDMI inputs via LunaService (`applicationManager/launch`).
 - **Widgets** — analog + digital clock, date, and current temperature/conditions
@@ -42,23 +75,54 @@ the TV completely.
 - **Home button + autostart** — an in-package LunaService watches the remote's
   HOME key and relaunches the app; a webosbrew init.d hook boots into it. See
   [How the Home takeover works](#how-the-home-takeover-works).
-- **Reorder & hide apps** in a built-in Settings overlay; layout persists.
+- **Hide and restore apps** in Settings. Preferences persist locally.
 
 ## Screens
 
-Navigate with the four directions on the remote; a short **OK** launches, a long
-**OK** enters reorder mode.
+- **← / →** on the dock moves between apps. **OK** opens the selected tile.
+  **↑** moves to recommendations when enabled.
+- **↓ Todas las apps** shows up to twelve apps per page, with a count. Use
+  the arrows to change rows and pages. **OK** launches a visible app;
+  **Back** returns to the original dock tile. The grid remembers its selection
+  until the launcher closes. Moonlight and Aurora appear separately here;
+  the dock keeps the shared **Jugar en PC** guide.
+- **Ajustes → Gestionar apps** shows or hides entries with **OK**. Hiding
+  **Jugar en PC** also hides both clients in the grid. Hidden entries, the
+  launcher itself, internal shortcuts and services do not count as launchable apps.
+- The grid reuses the normal launch points query at startup and on return.
+  If that query fails, unconfirmed shortcuts like Homebrew and Nuvio are
+  removed until a successful refresh. No new permissions or icon service required.
 
-| Up — Gaming (HDMI inputs) | Down — Streaming |
-|:---:|:---:|
-| ![Gaming screen with PS5 and Switch inputs](docs/gaming.png) | ![Streaming screen with app list](docs/streaming.png) |
-| **Left — Media** | **Right — Misc → Settings** |
-| ![Media screen with a horizontal app row](docs/media.png) | ![In-app settings overlay](docs/settings.png) |
+## Actualizaciones
 
-Hold **OK** on any tile to reorder it (arrows move it, cross-axis presses send it
-to another category):
+From **↓ Todas las apps**, move **↑** from the first row and press **OK**.
+Choose an app with **↑↓**, then **→** for its options. **Back** cancels a
+check or returns to the list. Only visible launch points are offered.
 
-![Reorder mode — moving a tile with a dashed outline and a hint bar](docs/reorder.png)
+- The Home displays the installed version if webOS supplies it. On demand only,
+  it can request just the selected ID and version with
+  [getAppInfo](https://www.webosose.org/docs/reference/ls2-api/com-webos-service-applicationmanager/#getappinfo).
+  TV support varies. Missing permissions leave the version unknown.
+- **Comprobar en GitHub** requests public release metadata for the chosen app:
+  [Nuvio TV](https://github.com/NuvioMedia/NuvioTVSmart/releases/latest),
+  [Moonlight](https://github.com/mariotaku/moonlight-tv/releases/latest),
+  [Aurora](https://github.com/GuiDev1994/aurora-tv/releases/latest) or
+  [Homebrew](https://github.com/webosbrew/webos-homebrew-channel/releases/latest).
+  No installed list, version, account or credentials are sent. The source sees
+  a request for its project. No background checks, package downloads or redirects.
+- For Nuvio the [publisher's catalog](https://github.com/NuvioMedia/NuvioTVWebOS#homebrew-channel)
+  and release must match by ID, version, package, size and SHA-256 metadata.
+  This is not a binary verification. If the Homebrew listing is missing, choose
+  **Preparar catálogo de Nuvio**. **No añadir** is the default. The other option
+  only opens [Homebrew's confirmation](https://github.com/webosbrew/webos-homebrew-channel#repository-management)
+  with the publisher's fixed URL. Check it there, then select **Nuvio TV → Update**
+  if offered. Starting in [1.5.5](https://github.com/NuvioMedia/NuvioTVSmart/pull/2030),
+  Nuvio itself may also offer Install if Homebrew responds and the release qualifies.
+- The [LG store](https://forum.webostv.developer.lge.com/t/is-it-possible-to-launch-lg-store-directly-to-the-publisher-app/325)
+  opens at its home page, not an invented app link. Routes are places to check,
+  not proof of installation origin. The Home never uninstalls or installs apps.
+  On network, TLS or package errors, no update is certified. After returning,
+  check again to see what the TV reports.
 
 ## Tech stack
 
@@ -150,8 +214,11 @@ npm run dev      # design in a desktop browser (luna calls no-op off-TV)
 npm run deploy   # build → package → install → launch + re-arm Home watcher
 ```
 
-`npm run deploy` ([`scripts/deploy.mjs`](scripts/deploy.mjs)) does the whole
-loop. It packages the web app (`dist/`) **and** the service together with
+> Note: `package.json` points `deploy` at `scripts/deploy.mjs`, but that script
+> is not in this tree, so `npm run deploy` fails as-is; use the manual
+> equivalent below until the script is restored.
+
+The deploy loop packages the web app (`dist/`) **and** the service together with
 `ares-package --no-minify` (ares' legacy minifier chokes on Vite's modern output;
 Vite already minifies), installs, then runs the service's `autostart.sh` over SSH
 — because `ares-install` kills the running service, and without re-arming it the

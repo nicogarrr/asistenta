@@ -1,10 +1,11 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import {
   cachedForecastFor,
   FORECAST_CACHE_KEY,
   FORECAST_FRESH_MS,
   FORECAST_SHOWN_MS,
   type Forecast,
+  fetchForecast,
   forecastCacheKey,
   forecastRetryDelayMs,
   readForecastCache,
@@ -153,5 +154,59 @@ describe('antiguedad visible', () => {
     expect(cachedReadingFor(s, loc, 2000)?.at).toBe(1000);
     expect(cachedReadingFor(s, { ...loc, temperatureUnit: 'fahrenheit' }, 2000)).toBeNull();
     expect(cachedReadingFor(s, loc, 1000 + 6 * 3_600_000 + 1)).toBeNull();
+  });
+});
+
+describe('muestras incompletas de la previsión', () => {
+  it('descarta el futuro y las filas corruptas antes de volver a pintar', () => {
+    const s = fakeStorage();
+    const key = forecastCacheKey(GIJON);
+    writeForecastCache(s, key, { ...FC, now: { ...FC.now, unit: '°F' } }, NOW);
+    expect(readForecastCache(s, NOW)).toBeNull();
+    writeForecastCache(s, key, FC, NOW + 1);
+    expect(readForecastCache(s, NOW)).toBeNull();
+    s.setItem(
+      FORECAST_CACHE_KEY,
+      JSON.stringify({ at: NOW, key, forecast: { ...FC, hours: [null] } }),
+    );
+    expect(readForecastCache(s, NOW)).toBeNull();
+  });
+
+  it('no convierte una temperatura nula en 0° ni la guarda como lectura válida', async () => {
+    const fetch = vi
+      .spyOn(globalThis, 'fetch')
+      .mockResolvedValue(Response.json({ current: { temperature_2m: null } }));
+    try {
+      await expect(fetchForecast({ ...GIJON, name: 'Prueba' })).rejects.toThrow(
+        'Temperatura no disponible',
+      );
+    } finally {
+      fetch.mockRestore();
+    }
+  });
+
+  it('mantiene 0° real y omite horas pasadas, huecos y días sin mínima', async () => {
+    const fetch = vi.spyOn(globalThis, 'fetch').mockResolvedValue(
+      Response.json({
+        current: { temperature_2m: 0, weather_code: 3, time: '2026-03-01T14:00' },
+        hourly: {
+          time: ['2026-03-01T13:00', '2026-03-01T15:00', '2026-03-01T16:00'],
+          temperature_2m: [15, null, -2],
+        },
+        daily: {
+          time: ['2026-03-01', '2026-03-02'],
+          temperature_2m_max: [0, 3],
+          temperature_2m_min: [-4, null],
+        },
+      }),
+    );
+    try {
+      const reading = await fetchForecast({ ...GIJON, name: 'Prueba' });
+      expect(reading.now.temp).toBe(0);
+      expect(reading.hours).toMatchObject([{ hour: 16, temp: -2 }]);
+      expect(reading.days).toMatchObject([{ label: 'Hoy', hi: 0, lo: -4 }]);
+    } finally {
+      fetch.mockRestore();
+    }
   });
 });

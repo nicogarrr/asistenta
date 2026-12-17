@@ -3,7 +3,7 @@ import { dirname, join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { metricsByClass, type RecallQuery } from '../src/memory/recall-metrics.js';
 import { createLocalEmbedder, hybridRank } from '../src/memory/semantic.js';
-import { type MemoryEntry, scoreEntry } from '../src/memory.js';
+import { isRecallHit, type MemoryEntry, rankRecall, scoreEntry } from '../src/memory.js';
 
 interface Fact {
   id: string;
@@ -27,17 +27,10 @@ const entries = data.facts.map(
     }) as unknown as MemoryEntry,
 );
 
-/** El ranking léxico de hoy: scoreEntry > 0, empate al más reciente (índice mayor), tope 10. */
+/** El ranking léxico real, con abstención: lo que recallIn devolvería. */
 function lexicalRanking(): Record<string, string[]> {
   const out: Record<string, string[]> = {};
-  for (const q of data.queries) {
-    out[q.id] = entries
-      .map((e, index) => ({ e, index, score: scoreEntry(e, q.q) }))
-      .filter((h) => h.score > 0)
-      .sort((a, b) => b.score - a.score || b.index - a.index)
-      .slice(0, 10)
-      .map((h) => h.e.id);
-  }
+  for (const q of data.queries) out[q.id] = rankRecall(entries, q.q, 10).map((e) => e.id);
   return out;
 }
 
@@ -81,14 +74,16 @@ describe('batería de recall: datos y métricas', () => {
   });
 });
 
-describe('batería de recall: léxico sin palabras vacías (offline)', () => {
-  it('una pregunta sin respuesta ya no arrastra notas por «de», «el» o «la»', () => {
+describe('batería de recall: léxico con abstención (offline)', () => {
+  it('literal intacto, paráfrasis rescatadas y sin respuesta vacío siempre', () => {
     const m = metricsByClass(data.queries, lexicalRanking());
-    // Antes: 8.8 de 10 notas devueltas de media y 100 % de preguntas con algo.
-    expect(m.sin_respuesta?.meanReturned ?? 99).toBeLessThanOrEqual(1);
-    expect(m.sin_respuesta?.shareWithAny ?? 1).toBeLessThanOrEqual(0.5);
-    // Lo literal no se pierde.
-    expect(m.literal?.recallAt3).toBe(1);
+    // Medido antes (main 9bdd015f): literal 12/12 top1, paráfrasis 12/28
+    // top1 y 15/28 top3, sin respuesta devolvía algo en 2/6.
+    expect(m.literal?.recallAt1).toBe(1);
+    expect(m.parafrasis?.recallAt1 ?? 0).toBeGreaterThanOrEqual(0.85);
+    expect(m.parafrasis?.recallAt3).toBe(1);
+    expect(m.sin_respuesta?.meanReturned).toBe(0);
+    expect(m.sin_respuesta?.shareWithAny).toBe(0);
   });
 });
 
@@ -104,6 +99,7 @@ real('recall semántico REAL (modelo local, PA_TEST_SEMANTIC=1)', () => {
         items: entries,
         text: (e) => `${e.text} ${e.tags.join(' ')}`,
         lexical: scoreEntry,
+        lexicalGate: isRecallHit,
         embedder,
         limit: 10,
       });
@@ -125,7 +121,8 @@ real('recall semántico REAL (modelo local, PA_TEST_SEMANTIC=1)', () => {
     console.log(JSON.stringify(report, null, 2));
     // Lo literal no puede empeorar con el semántico encendido.
     expect(mHyb.literal?.recallAt3 ?? 0).toBeGreaterThanOrEqual(mLex.literal?.recallAt3 ?? 0);
-    // Las paráfrasis son para lo que existe.
-    expect(mHyb.parafrasis?.recallAt3 ?? 0).toBeGreaterThan(mLex.parafrasis?.recallAt3 ?? 0);
+    // Las paráfrasis son para lo que existe; con el léxico ya en el techo
+    // de la batería basta con que el híbrido no las empeore.
+    expect(mHyb.parafrasis?.recallAt3 ?? 0).toBeGreaterThanOrEqual(mLex.parafrasis?.recallAt3 ?? 0);
   }, 300_000);
 });

@@ -13,7 +13,8 @@ const said = (t: string) => {
   const r = parseFechaCalendario(t, NOW, TZ);
   return r ? `${wallDateMinute(r.start, TZ)} ${r.title}` : null;
 };
-const cli = readFileSync('src/cli.ts', 'utf8');
+const cli =
+  readFileSync('src/cli.ts', 'utf8') + readFileSync('src/daemon/comandos-personales.ts', 'utf8');
 
 describe('/calendario dicho normal', () => {
   it('entiende días y horas como se dicen', () => {

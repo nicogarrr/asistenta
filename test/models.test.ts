@@ -33,15 +33,16 @@ afterEach(() => {
 });
 
 describe('resolveModelCaps', () => {
-  it('open code usa la ventana de 1M y coste cero por defecto', () => {
+  it('opencode alinea deepseek-v4.1-flash con el catálogo de pi-ai', () => {
     const caps = resolveModelCaps({ providerPreset: 'opencode' });
     expect(caps.id).toBe('deepseek-v4.1-flash');
-    expect(caps.contextWindow).toBe(1_048_576);
-    expect(caps.maxOutput).toBe(32_000);
-    expect(caps.inputPerMTok).toBe(0);
-    expect(caps.outputPerMTok).toBe(0);
+    expect(caps.contextWindow).toBe(1_000_000);
+    expect(caps.maxOutput).toBe(384_000);
+    expect(caps.inputPerMTok).toBe(0.15);
+    expect(caps.outputPerMTok).toBe(0.6);
+    expect(caps.cacheReadPerMTok).toBe(0.003);
     expect(caps.supportsImages).toBe(true);
-    expect(caps.reasoning).toBe(false);
+    expect(caps.reasoning).toBe(true);
   });
 
   it('opencode-local conserva la misma ventana y coste cero', () => {
@@ -69,7 +70,7 @@ describe('resolveModelCaps', () => {
   it('sin config cae en el preset opencode', () => {
     expect(resolveModelCaps()).toMatchObject({
       id: 'deepseek-v4.1-flash',
-      contextWindow: 1_048_576,
+      contextWindow: 1_000_000,
     });
   });
 

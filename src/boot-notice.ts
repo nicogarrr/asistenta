@@ -46,6 +46,7 @@ export interface BootFacts {
 /** Problemas de arranque que merecen un mensaje al dueño. */
 export type BootProblem =
   | 'modelo'
+  | 'modelo-clave'
   | 'panel-puerto'
   | 'panel-token'
   | 'panel-ocupado'
@@ -54,7 +55,11 @@ export type BootProblem =
 
 const PROBLEM_TEXT: Record<BootProblem, string> = {
   modelo:
-    'No puedo contestarte: falta la clave del modelo o no vale. Revísala en el PC con «pa iniciar».',
+    'Asistenta no ha podido iniciar el modelo y ahora no puede responder. En el PC, ejecuta «pa iniciar --solo-comprobar --sin-red» y mira la línea «Modelo».',
+  // Solo cuando el error dice que falta la clave: no se atribuye a la clave
+  // un fallo genérico del proveedor (ese es `modelo`, arriba).
+  'modelo-clave':
+    'Falta la clave del modelo y Asistenta no puede responder. En el PC, haz doble clic en instalar.bat (o usa «pa vault set-stdin provider:apiKey») y reinicia.',
   // El panel web no se enciende: antes solo se decía en la consola del PC, que en
   // Windows casi nunca está a la vista. Aquí se avisa una vez, no en cada reinicio.
   'panel-puerto':

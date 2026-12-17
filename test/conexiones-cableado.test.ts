@@ -10,15 +10,29 @@ const harness = vi.hoisted(() => {
   const listeners = new Map<string, (ctx: unknown) => unknown>();
   const edits: string[] = [];
   const answers: Array<string | undefined> = [];
+  const fallos = { entrega: false };
+  const teclado = new Map<string, string>();
   class FakeBot {
     api = {
       config: { use: () => {} },
       setMyCommands: async () => true,
-      editMessageText: async (_c: number, _m: number, text: string) => {
+      setChatMenuButton: async () => true,
+      editMessageText: async (
+        _c: number,
+        _m: number,
+        text: string,
+        opts?: { reply_markup?: import('grammy').InlineKeyboard },
+      ) => {
+        teclado.clear();
+        for (const row of opts?.reply_markup?.inline_keyboard ?? []) {
+          for (const b of row) if ('callback_data' in b) teclado.set(b.text, b.callback_data);
+        }
+        if (fallos.entrega) throw Object.assign(new Plain(), { error_code: 403 });
         edits.push(text);
         return true;
       },
       sendMessage: async (_c: number, text: string) => {
+        if (fallos.entrega) throw Object.assign(new Plain(), { error_code: 403 });
         edits.push(text);
         return { message_id: 1 };
       },
@@ -33,14 +47,14 @@ const harness = vi.hoisted(() => {
     async stop(): Promise<void> {}
   }
   class Plain {}
-  return { listeners, edits, answers, FakeBot, Plain };
+  return { listeners, edits, answers, FakeBot, Plain, fallos, teclado };
 });
 
-vi.mock('grammy', () => ({
+vi.mock('grammy', async () => ({
   Bot: harness.FakeBot,
   GrammyError: harness.Plain,
   HttpError: harness.Plain,
-  InlineKeyboard: harness.Plain,
+  InlineKeyboard: (await vi.importActual<typeof import('grammy')>('grammy')).InlineKeyboard,
   InputFile: harness.Plain,
 }));
 
@@ -48,6 +62,8 @@ import { TelegramChannel } from '../src/channels/telegram.js';
 import { TELEGRAM_COMMANDS } from '../src/channels/telegram-commands.js';
 
 afterEach(() => {
+  harness.fallos.entrega = false;
+  harness.teclado.clear();
   harness.listeners.clear();
   harness.edits.length = 0;
   harness.answers.length = 0;
@@ -87,6 +103,65 @@ describe('cableado de /conexiones', () => {
     expect(llamadas).toEqual([{ channel: 'telegram', chatId: '42', userId: '7', data: 'cx:rt' }]);
     expect(harness.edits).toEqual(['vista de prueba']);
   });
+  it.each(['manejador', 'entrega'])(
+    'no registra la ficha ni el código del botón si falla: %s',
+    async (fallo) => {
+      const log = vi.fn();
+      const prueba = 'cx:pr:github:prueba-de-un-uso';
+      const baja = 'cx:baja:github:cuenta-local';
+      harness.fallos.entrega = fallo === 'entrega';
+      for (const data of [prueba, baja]) {
+        await pulsar(
+          7,
+          data,
+          async () => {
+            if (fallo === 'manejador') throw new Error('simulado');
+            return { text: 'estado sin datos', buttons: [] };
+          },
+          { log },
+        );
+      }
+      const avisos = log.mock.calls.filter(([nivel]) => nivel === 'warn');
+      expect(avisos).toHaveLength(2);
+      for (const aviso of avisos) expect(aviso[2]).toEqual({ data: 'cx:' });
+      expect(JSON.stringify(log.mock.calls)).not.toMatch(/prueba-de-un-uso|cuenta-local/);
+    },
+  );
+
+  it('el teclado de Telegram conserva el selector, la guía y la prueba de un solo uso', async () => {
+    const tokens = { get: async () => 'prueba', set: async () => {}, delete: async () => true };
+    const registro = new RegistroConexiones({ tokens });
+    const onPress = crearBotonConexiones(registro, (p) => p.userId === '7' && p.chatId === '42');
+    const proveedor = vi.fn(async () => Response.json([]));
+    const boton = (label: string) => {
+      const data = harness.teclado.get(label);
+      if (!data) throw new Error(`No aparece «${label}»`);
+      expect(Buffer.byteLength(data)).toBeLessThanOrEqual(64);
+      return data;
+    };
+    vi.stubGlobal('fetch', proveedor);
+    try {
+      await pulsar(7, 'cx:apps', onPress);
+      await pulsar(7, boton('GitHub'), onPress);
+      expect(harness.edits.at(-1)).toContain('pa conexiones conectar github');
+      await registro.confirmar(registro.crear('github', 'cuenta').id, {
+        alcances: ['leer'],
+        recursos: ['grupo/uno'],
+        token: 'prueba',
+      });
+      await pulsar(7, boton('Ya lo he hecho'), onPress);
+      const prueba = boton('Probar lectura');
+      await pulsar(99, prueba, onPress);
+      expect(proveedor).not.toHaveBeenCalled();
+      await pulsar(7, prueba, onPress);
+      expect(harness.edits.at(-1)).toContain('Lectura de PR comprobada');
+      await pulsar(7, prueba, onPress);
+      expect(harness.edits.at(-1)).toContain('ya no es válido');
+      expect(proveedor).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
   it('un usuario no permitido no llega al manejador', async () => {
     const llamadas: unknown[] = [];
     await pulsar(99, 'cx:rt', async (press: unknown) => {
@@ -103,6 +178,10 @@ describe('cableado de /conexiones', () => {
   it('el comando está en el menú, en /help y en la tabla de comandos del daemon', () => {
     expect(TELEGRAM_COMMANDS.map((c) => c.command)).toContain('conexiones');
     const cli = readFileSync(new URL('../src/cli.ts', import.meta.url), 'utf8');
+    const comandosDirectoSrc = readFileSync(
+      new URL('../src/daemon/comandos-directo.ts', import.meta.url),
+      'utf8',
+    );
     expect(cli).toMatch(
       /names: \['conexiones'\], run: \(inbound, args\) => cmdConexiones\(inbound, args\)/,
     );
@@ -110,7 +189,7 @@ describe('cableado de /conexiones', () => {
       /onConexionesButton: crearBotonConexiones\(conexiones, \(press\) =>\s+isOwnerDm\(press, vigilanteOwnerId\),?\s+\)/,
     );
     // El comando exige dueño en privado, no un owner fijo a true.
-    expect(cli).toMatch(
+    expect(comandosDirectoSrc).toMatch(
       /const cmdConexiones = async[\s\S]*?owner: isOwnerDm\(inbound, vigilanteOwnerId\),\s+registro: conexiones,/,
     );
     expect(cli).not.toMatch(/const cmdConexiones = async[\s\S]*?owner: true/);

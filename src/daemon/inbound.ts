@@ -4,8 +4,11 @@
  * cli.ts las usa y el arnés e2e (test/helpers/e2e-core.ts) importa las mismas.
  */
 
+import { preserveQaBatch } from '../channels/qa-origin.js';
+import { telegramLinkArgs } from '../channels/telegram-shared.js';
 import type { Inbound } from '../channels/types.js';
 import { sliceSafe } from '../text.js';
+import type { UpdateJournal } from './update-journal.js';
 
 /** Telegram entrega al menos una vez: un update repetido dentro de esta ventana se ignora. */
 export const SEEN_MESSAGE_TTL_MS = 3_600_000;
@@ -104,7 +107,7 @@ interface MessageBatch {
 /** Tanda de mensajes abierta por hilo (a lo sumo una). */
 const openMessageBatches = new WeakMap<QueueableThread, MessageBatch>();
 
-function closeMessageBatch(thread: QueueableThread): void {
+export function closeMessageBatch(thread: QueueableThread): void {
   const box = openMessageBatches.get(thread);
   if (box) {
     box.closed = true;
@@ -223,7 +226,7 @@ export function mergeBatchedInbounds(
   });
   // Las citas ya van en su pieza; la marca de reenviado, en el texto de la suya.
   const { replyQuote: _quote, replyQuotePart: _part, forwardedFrom: _forwarded, ...rest } = last;
-  return { ...rest, text: [BATCH_HEADER, ...pieces].join('\n\n') };
+  return preserveQaBatch(items, { ...rest, text: [BATCH_HEADER, ...pieces].join('\n\n') });
 }
 
 export interface InboundLog {
@@ -231,10 +234,10 @@ export interface InboundLog {
   warn(msg: string, meta?: Record<string, unknown>): void;
 }
 
-/** Pie de un audio que se recuerda 2 h en disco; un `/link` (código de un solo uso) no. */
+/** Pie de un audio que se recuerda 2 h en disco; los códigos de vinculación no. */
 export function audioCaption(text: string): string | undefined {
   const t = text.trim();
-  if (!t || /^\/link(?:@\w+)?(?:\s|$)/i.test(t)) return undefined;
+  if (!t || telegramLinkArgs(t) !== null) return undefined;
   return t;
 }
 
@@ -249,6 +252,11 @@ export interface ReceivedAudioEntry {
 export interface BeginInboundDeps {
   /** Ids ya vistos (ver isDuplicateUpdate). */
   seen: Map<string, number>;
+  /**
+   * Journal persistente de updates (update-journal.ts): dedup que sobrevive
+   * a reinicios y caza lo que quedó a medias. Sin él, solo memoria.
+   */
+  journal?: UpdateJournal;
   log: InboundLog;
   /** Disparador 'mensaje' del chat (TriggerEngine.emit). */
   emitMessageTrigger: (scope: string, text: string) => Promise<unknown>;
@@ -268,7 +276,7 @@ export function beginInbound(
   inbound: Inbound,
   chatKey: string,
   deps: BeginInboundDeps,
-): { dedupKey: string } | null {
+): { dedupKey: string; interrupted?: boolean } | null {
   deps.log.info('message', {
     chatId: inbound.chatId,
     user: inbound.displayName,
@@ -284,10 +292,21 @@ export function beginInbound(
     deps.log.info('duplicate update ignored', { messageId: inbound.messageId });
     return null;
   }
+  // Journal en disco ANTES de procesar: si el daemon muere a mitad, al
+  // volver se sabe que este mensaje quedó a medias (no se pierde en
+  // silencio ni se repite a ciegas: `interrupted` lo decide el llamante).
+  if (deps.journal) {
+    const claim = deps.journal.claim(dedupKey, inbound.chatId, inbound.messageId);
+    if (claim === 'duplicado') {
+      deps.log.info('duplicate update ignored (journal)', { messageId: inbound.messageId });
+      return null;
+    }
+    if (claim === 'interrumpido') return { dedupKey, interrupted: true };
+  }
 
   // Disparador 'mensaje': texto normal (nunca un comando) cruza los
   // triggers del chat. No bloquea la respuesta al usuario.
-  if (inbound.text && !inbound.text.startsWith('/')) {
+  if (inbound.text && !inbound.text.trimStart().startsWith('/')) {
     void deps.emitMessageTrigger(chatKey, inbound.text).catch((err) => {
       deps.log.warn('trigger mensaje falló', { err: String(err) });
     });
@@ -304,7 +323,7 @@ export function beginInbound(
       mimeType: inbound.audioMimeType ?? 'audio/ogg',
       messageId: inbound.messageId,
       durationSeconds: inbound.audioDurationSeconds,
-      // «/link <código>» lleva un secreto de un solo uso: nunca se guarda en disco.
+      // Ni /link ni /start ga_… deben guardar un código de un solo uso en disco.
       caption: audioCaption(inbound.text),
     });
     // El resto de audios de un álbum, cada uno con su message_id: «/play» respondiendo

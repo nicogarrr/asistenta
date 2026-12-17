@@ -41,6 +41,12 @@ export interface Cobro {
   sender: string;
   cents: number;
   at: number;
+  /** Asunto comparable (ojo-charges.ts): igual en dos cobros = posible duplicado. */
+  subjectKey?: string | null;
+  /** 'subida' | 'nuevo' | 'repetido' si el Ojo lo marcó como raro; null si no. */
+  reason?: string | null;
+  /** Mediana del remitente cuando el motivo es 'subida'. */
+  medianCents?: number | null;
 }
 
 const EUR = new Intl.NumberFormat('es-ES', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
@@ -152,7 +158,7 @@ export function leerCobros(db: DatabaseSync, now: number, meses: number): Cobro[
   const desde = now - (meses + 1) * 31 * 86_400_000;
   return db
     .prepare(
-      'SELECT sender, cents, at FROM vigilante_charges WHERE at >= ? AND at <= ? AND cents > 0',
+      'SELECT sender, cents, at, subject_key AS subjectKey, reason, median_cents AS medianCents FROM vigilante_charges WHERE at >= ? AND at <= ? AND cents > 0',
     )
     .all(desde, now) as unknown as Cobro[];
 }
@@ -200,6 +206,49 @@ export function gastosPaginaTexto(
       lines.push(`| ${k} | ${euros(suma(xs))} | ${xs.length} |`);
   }
   const ultimo = Math.max(...dentro.map((c) => c.at));
+  // [F4 cierre mensual] Tarjeta del mes que acaba de cerrar: total, comparación con
+  // el anterior y dónde más se gastó. Un pedido repetido en 48 h cuenta una sola
+  // vez (el duplicado lleva reason 'repetido' en vigilante_charges). Solo depende
+  // de los cobros, no de la hora: no reescribe la página sin cobros nuevos.
+  const cerrado = meses.at(-2);
+  const previoCerrado = meses.at(-3);
+  if (cerrado) {
+    const delCerrado = dentro.filter(
+      (c) => mesDe(c.at, opts.timeZone) === cerrado && c.reason !== 'repetido',
+    );
+    const delPrevio = previoCerrado
+      ? dentro.filter(
+          (c) => mesDe(c.at, opts.timeZone) === previoCerrado && c.reason !== 'repetido',
+        )
+      : [];
+    lines.push('', `## Cierre de ${etiquetaMes(cerrado)}`);
+    if (delCerrado.length === 0) {
+      lines.push(`En ${etiquetaMes(cerrado)} no hay cobros apuntados.`);
+    } else {
+      const totalC = suma(delCerrado);
+      const totalP = suma(delPrevio);
+      let comp = ' (sin mes anterior con cobros)';
+      if (totalP > 0) {
+        const pct = Math.round(((totalC - totalP) / totalP) * 1000) / 10;
+        const s = `${Math.abs(pct).toLocaleString('es-ES', { maximumFractionDigits: 1 })} %`;
+        comp = pct === 0 ? ' (igual que el mes anterior)' : ` (${pct > 0 ? '+' : '−'}${s})`;
+      }
+      lines.push(`Total: ${euros(totalC)} en ${n(delCerrado.length)}${comp}.`);
+      const porCerrado = new Map<string, number>();
+      for (const c of delCerrado)
+        porCerrado.set(
+          registrableDomain(c.sender),
+          (porCerrado.get(registrableDomain(c.sender)) ?? 0) + c.cents,
+        );
+      lines.push(
+        `Dónde más: ${[...porCerrado]
+          .sort((a, b) => b[1] - a[1])
+          .slice(0, 3)
+          .map(([k, v]) => `${k} ${euros(v)}`)
+          .join('; ')}.`,
+      );
+    }
+  }
   const fecha = new Intl.DateTimeFormat('es-ES', {
     timeZone: opts.timeZone,
     day: 'numeric',

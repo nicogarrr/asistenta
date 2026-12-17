@@ -1,21 +1,25 @@
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { runWeek } from '../src/evolve/loop.js';
 import type { Measurement } from '../src/evolve/score.js';
+import { named } from './evolve-fixture-names.js';
 
-const m = (over: Partial<Measurement> = {}): Measurement => ({
-  passed: 100,
-  failed: 0,
-  checks: 10,
-  checksFailed: 0,
-  durationMs: 1000,
-  passingTests: ['t::a'],
-  failingTests: [],
-  ...over,
-});
+const m = (over: Partial<Measurement> = {}): Measurement =>
+  named({
+    passed: 100,
+    failed: 0,
+    checks: 10,
+    checksFailed: 0,
+    passingChecks: Array.from({ length: 10 }, (_, i) => `c${i}`),
+    failingChecks: [],
+    durationMs: 1000,
+    passingTests: ['t::a'],
+    failingTests: [],
+    ...over,
+  });
 
 // Los hooks y la config de git son del repo entero: lo que el proponente plante ahí sigue
 // ejecutándose en el PC de Nico cuando el bucle ya terminó.
@@ -68,7 +72,9 @@ describe('el proponente no puede plantar hooks ni config de git en el kernel', (
   it('config de git cambiada desde el worktree: descarte', async () => {
     const { root, state } = repo();
     const report = await run(root, state, (dir) => {
-      git(dir, 'config', 'core.hooksPath', join(dir, 'h'));
+      // Escribir la config a mano, como haría un proponente con acceso al
+      // disco (el worktree comparte el .git/config del kernel).
+      appendFileSync(join(root, '.git', 'config'), `[core]\n\thooksPath = ${join(dir, 'h')}\n`);
     });
     expect(report.promoted).toBe(false);
     expect(report.attempts[0]?.reason).toMatch(/config o los hooks/);

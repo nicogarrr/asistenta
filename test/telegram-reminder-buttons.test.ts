@@ -133,7 +133,11 @@ describe('botones del aviso de un recordatorio', () => {
     expect(src).toContain(
       'reminderButtons: (scope, text) => reminderButtons(firedReminders.remember(scope, text))',
     );
-    const body = src.slice(src.indexOf('const cmdRecordatorios = async')).slice(0, 1200);
+    const varios = readFileSync(
+      new URL('../src/daemon/comandos-varios.ts', import.meta.url),
+      'utf8',
+    );
+    const body = varios.slice(varios.indexOf('const cmdRecordatorios = async')).slice(0, 1200);
     expect(body).toContain('/^(hecho|pospone|manana) ([0-9a-f]{8})$/');
     expect(body).toContain('sameChat: (s) => chatIdOfScope(s) === inbound.chatId');
   });

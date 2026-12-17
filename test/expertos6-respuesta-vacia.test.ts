@@ -22,7 +22,7 @@ async function delegate(result: SubagentResult, args: Record<string, unknown>) {
 describe('delegate con respuesta vacía', () => {
   it('especialista sin texto: el modelo lo sabe y no hay línea «Lo hizo»', async () => {
     const r = await delegate(
-      { text: '', depth: 1 },
+      { id: 'sub-test', text: '', depth: 1, durationMs: 1 },
       { task: 'mira el correo', specialist: 'correo' },
     );
     const text = r.content[0]?.text ?? '';
@@ -34,13 +34,19 @@ describe('delegate con respuesta vacía', () => {
   });
 
   it('solo espacios cuenta como vacío', async () => {
-    const r = await delegate({ text: '  \n\t ', depth: 1 }, { task: 'busca algo' });
+    const r = await delegate(
+      { id: 'sub-test', text: '  \n\t ', depth: 1, durationMs: 1 },
+      { task: 'busca algo' },
+    );
     expect(r.content[0]?.text).toContain('El subagente terminó sin devolver ninguna respuesta');
     expect(typeof r.details.error).toBe('string');
   });
 
   it('con especialista inexistente se mantiene el aviso del nombre', async () => {
-    const r = await delegate({ text: '', depth: 1 }, { task: 'x', specialist: 'astrologo' });
+    const r = await delegate(
+      { id: 'sub-test', text: '', depth: 1, durationMs: 1 },
+      { task: 'x', specialist: 'astrologo' },
+    );
     const text = r.content[0]?.text ?? '';
     expect(text).toContain('no existe el especialista «astrologo»');
     expect(text).toContain('sin devolver ninguna respuesta');
@@ -48,15 +54,18 @@ describe('delegate con respuesta vacía', () => {
 
   it('una respuesta normal no cambia', async () => {
     const r = await delegate(
-      { text: 'Tienes 3 correos nuevos.', depth: 1 },
+      { id: 'sub-test', text: 'Tienes 3 correos nuevos.', depth: 1, durationMs: 1 },
       { task: 'x', specialist: 'correo' },
     );
     expect(r.content[0]?.text).toBe('Tienes 3 correos nuevos.');
-    expect(r.details).toEqual({ depth: 1, specialist: 'correo' });
+    expect(r.details).toEqual({ depth: 1, id: 'sub-test', durationMs: 1, specialist: 'correo' });
   });
 
   it('un error del pool se sigue mostrando tal cual', async () => {
-    const r = await delegate({ text: '', depth: 1, error: 'Tiempo agotado' }, { task: 'x' });
+    const r = await delegate(
+      { id: 'sub-test', text: '', depth: 1, durationMs: 1, error: 'Tiempo agotado' },
+      { task: 'x' },
+    );
     expect(r.content[0]?.text).toBe('Tiempo agotado');
     expect(r.details.error).toBe('Tiempo agotado');
   });

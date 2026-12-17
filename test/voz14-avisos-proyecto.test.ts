@@ -5,6 +5,7 @@ import { PACE_CHANGE_HINT, paceAnswer, paceText } from '../src/notice-pace.js';
 import { projectAnswer, projectStateReply } from '../src/project-context.js';
 
 const cli = readFileSync('src/cli.ts', 'utf8');
+const comandosCorreoOjoSrc = readFileSync('src/daemon/comandos-correo-ojo.ts', 'utf8');
 
 describe('ritmo de avisos en palabras', () => {
   it('el texto ya no enseña «/avisos menos | minimo | normal»', () => {
@@ -40,10 +41,10 @@ describe('ritmo de avisos en palabras', () => {
   });
 
   it('/avisos y la bajada automática dejan la pregunta abierta', () => {
-    expect(cli).toMatch(
+    expect(comandosCorreoOjoSrc).toMatch(
       /preguntas\.ask\(chatKey\(inbound\), 'avisos', \{ answer: paceAnswer \}\);/,
     );
-    expect(cli).toMatch(
+    expect(comandosCorreoOjoSrc).toMatch(
       /if \(!res\.proposal\) preguntas\.ask\(chatKey\(inbound\), 'avisos', \{ answer: paceAnswer \}\);/,
     );
   });

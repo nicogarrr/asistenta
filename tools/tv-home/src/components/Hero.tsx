@@ -1,7 +1,7 @@
 import {memo} from 'react';
 import {useConfig} from '../lib/config';
 import {useGreeting} from '../lib/useGreeting';
-import {PERIOD_LABEL, type Pick} from '../service/tmdb';
+import type {Pick} from '../service/tmdb';
 
 // Sección "Para ti" estilo free-my-tv: un póster grande (backdrop) + dos
 // pequeños al lado. Foco con borde de acento; OK lanza la app del proveedor
@@ -11,14 +11,16 @@ const ACCENT = '#7ca8ff';
 const Card = memo(function Card ({pick, big, focused, launching}: {pick: Pick; big: boolean; focused: boolean; launching: boolean}) {
 	return (
 		<div
-			className="relative shrink-0 overflow-hidden rounded-[28px]"
+			role="option" aria-selected={focused} aria-label={`${pick.title} · ${pick.providerName}`}
+			className="tv-focus relative shrink-0 overflow-hidden rounded-[28px]"
 			style={{
-				width: big ? 940 : 452,
-				height: big ? 528 : 256,
+				// Dos fichas + su separación suman el alto de la principal.
+				width: big ? 872 : 418,
+				height: big ? 490 : 235,
 				background: 'rgba(255,255,255,0.05)',
 				border: `2px solid ${focused ? ACCENT : 'rgba(255,255,255,0.10)'}`,
-				transform: focused ? 'scale(1.025)' : 'scale(1)',
-				transition: 'transform var(--m3-dur-medium) var(--m3-ease-emphasized), border-color var(--m3-dur-short) var(--m3-ease-standard)',
+				transform: focused ? 'scale(1.015)' : 'scale(1)',
+				transition: 'transform 140ms var(--m3-ease-emphasized), border-color var(--m3-dur-short) var(--m3-ease-standard)',
 				boxShadow: focused ? `0 0 28px -6px ${ACCENT}90, 0 22px 48px -24px rgba(0,0,0,0.9)` : '0 18px 40px -24px rgba(0,0,0,0.8)',
 				animation: launching ? 'launch-pulse 0.55s var(--m3-ease-emphasized)' : 'none'
 			}}
@@ -31,8 +33,8 @@ const Card = memo(function Card ({pick, big, focused, launching}: {pick: Pick; b
 				style={{background: 'linear-gradient(to top, rgba(0,0,0,0.85) 0%, rgba(0,0,0,0.22) 50%, transparent 100%)'}}
 			/>
 			<div className="absolute bottom-0 left-0 right-0 px-6 pb-5">
-				<div className={`truncate font-medium text-white/95 ${big ? 'text-[28px]' : 'text-xl'}`}>{pick.title}</div>
-				<div className={`mt-1 font-normal text-white/60 ${big ? 'text-lg' : 'text-base'}`}>{pick.providerName}</div>
+				<div className={`truncate font-semibold text-white ${big ? 'text-4xl' : 'text-2xl'}`}>{pick.title}</div>
+				<div className={`mt-1 truncate font-normal text-white/80 ${big ? 'text-2xl' : 'text-xl'}`}>{pick.providerName}</div>
 			</div>
 		</div>
 	);
@@ -40,17 +42,15 @@ const Card = memo(function Card ({pick, big, focused, launching}: {pick: Pick; b
 
 export default function Hero ({picks, selected, active, launchingKey}: {picks: Pick[]; selected: number; active: boolean; launchingKey: string | null}) {
 	const {userName} = useConfig();
-	const {greeting, period} = useGreeting(userName);
+	const {greeting} = useGreeting(userName);
 	const shown = picks.slice(0, 3);
 	if (!shown.length) return null;
 
 	return (
-		<div className="absolute left-[5vw] top-[9vh]">
-			<div className="text-[13px] font-normal uppercase tracking-[0.32em] text-white/30">{greeting}</div>
-			<h1 className="mt-3 font-extralight leading-none text-white/90" style={{fontSize: 46, letterSpacing: '-0.02em'}}>
-				Para ti <span className="ml-3 align-middle text-xs font-medium uppercase tracking-[0.28em] text-white/35">{PERIOD_LABEL[period]}</span>
-			</h1>
-			<div className="mt-5 flex items-start gap-6">
+		<div className="absolute left-[5%] top-[6%]">
+			<div className="max-w-[1314px] truncate text-2xl text-white/75">{greeting}</div>
+			<h1 className="mt-2 text-5xl font-medium tracking-tight text-white">Para ti</h1>
+			<div role="listbox" aria-label="Para ti" className="mt-8 flex items-start gap-6">
 				<Card pick={shown[0]} big focused={active && selected === 0} launching={launchingKey === `${shown[0].kind}-${shown[0].id}`} />
 				<div className="flex flex-col gap-5">
 					{shown.slice(1).map((p, i) => (

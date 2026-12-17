@@ -1,50 +1,36 @@
-import { promisify } from 'node:util';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 // bugs30: «dime los controles de configuracion» (sin tilde) no llegaba a la ventana
 // «Configuración»: el filtro de PowerShell (-like y el nombre exacto de UIA) distingue
 // tildes. Ahora la ventana se elige antes con pickWindow y se entra por su handle.
+//
+// Round 2: el pid de la ventana en primer plano va dentro del script de la lista y la
+// escala DPI dentro del script de UIA, así que lo que antes eran 2-4 procesos ahora es
+// 1-2. El runner se inyecta para leer los scripts sin lanzar PowerShell de verdad.
 const scripts: string[] = [];
 const reply = vi.fn((_script: string): string => '');
 
-vi.mock('node:child_process', () => {
-  const run = (script: string) => {
-    scripts.push(script);
-    return { stdout: reply(script), stderr: '' };
-  };
-  const execFile = Object.assign(
-    (
-      _cmd: string,
-      args: string[],
-      _opts: unknown,
-      cb: (e: null, out: string, err: string) => void,
-    ) => {
-      const r = run(args[args.length - 1] ?? '');
-      cb(null, r.stdout, r.stderr);
-    },
-    {
-      [promisify.custom]: (_cmd: string, args: string[]) =>
-        Promise.resolve(run(args[args.length - 1] ?? '')),
-    },
-  );
-  return { execFile, execFileSync: vi.fn(), spawn: vi.fn() };
-});
+const { listControls, setWindowsShellRunner } = await import('../src/tools/windows.js');
 
-const { listControls } = await import('../src/tools/windows.js');
+setWindowsShellRunner(async (script) => {
+  scripts.push(script);
+  return { stdout: reply(script), stderr: '' };
+});
 
 describe('controles de una ventana sin tildes o por programa (bugs30)', () => {
   beforeEach(() => {
     scripts.length = 0;
     reply.mockImplementation((script: string) => {
-      if (script.includes('GetForegroundWindow')) return '4321';
       if (script.includes('MainWindowTitle -replace')) {
         return [
+          'PA_FG 4321',
           'SystemSettings|111|655370|Configuración',
           'Spotify|222|655380|Rosalía - DESPECHÁ',
           'Code|4321|655390|cli.ts - asistenta',
         ].join('\n');
       }
-      if (script.includes('UIAutomationClient')) return 'FOUND|Configuración|655370\nVISIBLE|0\n';
+      if (script.includes('UIAutomationClient')) return 'FOUND|Configuración|655370|96\nCOUNT|0\n';
+      if (script.includes('GetForegroundWindow')) return 'PA_FG 4321';
       return '';
     });
   });
@@ -73,6 +59,7 @@ describe('controles de una ventana sin tildes o por programa (bugs30)', () => {
     await listControls();
     uia = scripts.find((s) => s.includes('UIAutomationClient')) ?? '';
     expect(uia).toContain('$PaTargetHandle = 0');
+    // Sin match no hay script de lista: el pid en primer plano se calcula dentro de UIA.
     expect(scripts.some((s) => s.includes('MainWindowTitle -replace'))).toBe(false);
   });
 });

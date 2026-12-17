@@ -9,7 +9,15 @@ import {
   runEval,
 } from '../src/evals/harness.js';
 
-const CATEGORIES: EvalCategory[] = ['memoria', 'seguridad', 'herramientas', 'historial', 'perfil'];
+const CATEGORIES: EvalCategory[] = [
+  'memoria',
+  'seguridad',
+  'herramientas',
+  'historial',
+  'perfil',
+  'proactividad',
+  'voz',
+];
 
 function emptyRun(): EvalRun {
   return {
@@ -44,7 +52,7 @@ describe('batería de evaluación', () => {
     }
   });
 
-  it('cubre las cinco categorías con al menos cuatro tareas cada una', () => {
+  it('cubre las siete categorías con al menos cuatro tareas cada una', () => {
     const categories = new Set(BATTERY.map((item) => item.category));
     expect(categories).toEqual(new Set(CATEGORIES));
     for (const category of CATEGORIES) {

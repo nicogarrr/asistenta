@@ -16,7 +16,7 @@ export const DAEMON_EXIT_GRACE_MS = 10_000;
 
 export function exitIfStillOpen(code: number, graceMs = DAEMON_EXIT_GRACE_MS): void {
   const timer = setTimeout(() => {
-    const left = process.getActiveResourcesInfo().filter((r) => r !== 'TTYWrap');
+    const left = [...new Set(process.getActiveResourcesInfo().filter((r) => r !== 'TTYWrap'))];
     process.stderr.write(
       `Asistenta ya se había parado, pero algo seguía abierto (${left.join(', ') || 'nada visible'}): salgo para que pueda volver a arrancar.\n`,
     );

@@ -39,7 +39,8 @@ describe('/dejar_de_vigilar: nunca quita una vigilancia que no se nombró', () =
   });
 
   it('el comando usa esa búsqueda', () => {
-    const cli = readFileSync('src/cli.ts', 'utf8');
+    // Fase 5 del troceo: los comandos viven en daemon/comandos-vigila.ts.
+    const cli = readFileSync('src/daemon/comandos-vigila.ts', 'utf8');
     const body = cli.slice(
       cli.indexOf('const cmdDejarDeVigilar'),
       cli.indexOf('const checkPageWatch'),

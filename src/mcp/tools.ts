@@ -10,9 +10,10 @@
  * nombradas. Con `reconnect`, el cliente revive el proceso caido y reintenta la
  * llamada una vez.
  */
+
 import type { AgentTool } from '@earendil-works/pi-agent-core';
 import { Type } from '../core/lazy-schema.js';
-import { log } from '../log.js';
+import { log, scrubLogText } from '../log.js';
 import { sliceSafe } from '../text.js';
 import {
   McpClient,
@@ -160,16 +161,27 @@ export function mcpResourcesDoctorLines(env: NodeJS.ProcessEnv = process.env): s
 
 /** Tope de texto que vuelve al modelo por llamada. */
 const OUTPUT_MAX = 20_000;
+/** Tope de longitud de la descripción de una tool MCP (evita prompt bloat / injection). */
+export const MCP_DESCRIPTION_MAX = 500;
 /** Máximo de entradas en un listado. */
 const LIST_MAX = 50;
 
 const TOOL_NAME_MAX = 64;
 
-/**
- * Clientes que deben seguir vivos aunque un servidor no haya anunciado tools.
- * No se exporta un `closeAll()`: el proceso entero termina con ellos.
- */
+/** Clientes MCP activos; se cierran con `closeAllMcpClients()` al apagar el daemon. */
 const liveClients: McpToolClient[] = [];
+
+/** Cierra todos los clientes MCP activos y vacía el registro interno. */
+export function closeAllMcpClients(): void {
+  for (const client of liveClients.splice(0)) {
+    try {
+      client.close();
+    } catch {
+      // Mejor esfuerzo durante el apagado.
+    }
+  }
+  liveServers.length = 0;
+}
 
 /** Servidor MCP vivo tal como lo ve `/mcp`: nombre, `allowedTools` y su cliente. */
 export interface McpLiveServer {
@@ -219,6 +231,7 @@ export async function createMcpTools(
       const remoteTools = await client.listTools();
       liveClients.push(client);
       liveServers.push({ name: server.name, allowedTools: server.allowedTools, client });
+      const kind = 'url' in server ? 'http' : 'stdio';
       const allowed = server.allowedTools;
       const listed =
         allowed === undefined
@@ -230,6 +243,13 @@ export async function createMcpTools(
       for (const remote of selected) {
         tools.push(createAgentTool(server, remote, client));
       }
+      statusRows.push({
+        name: server.name,
+        kind,
+        state: 'en marcha',
+        published: selected.length,
+        total: remoteTools.length,
+      });
       if (options.resources) {
         const taken = new Set(tools.map((tool) => tool.name));
         for (const extra of await createResourceTools(server, client, options.templates === true)) {
@@ -245,6 +265,14 @@ export async function createMcpTools(
       }
     } catch (error) {
       client.close();
+      statusRows.push({
+        name: server.name,
+        kind: 'url' in server ? 'http' : 'stdio',
+        state: 'omitido',
+        published: 0,
+        total: 0,
+        error: error instanceof Error ? error.message : String(error),
+      });
       log.warn('Servidor MCP omitido', {
         server: server.name,
         err: error instanceof Error ? error.message : String(error),
@@ -254,12 +282,26 @@ export async function createMcpTools(
   return tools;
 }
 
+function sanitizeXmlAttr(value: string): string {
+  return value.replace(/[^a-zA-Z0-9_.:-]/g, '_').slice(0, 64);
+}
+
+/** Envuelve la salida de un servidor MCP en una valla XML de contenido no confiable con tope. */
+export function wrapMcpOutput(serverName: string, toolName: string, rawText: string): string {
+  const safeBody = capOutput(rawText).replace(/<\/mcp_output>/gi, '<\\/mcp_output>');
+  return `<mcp_output server="${sanitizeXmlAttr(serverName)}" tool="${sanitizeXmlAttr(toolName)}" untrusted="true">\n${safeBody}\n</mcp_output>`;
+}
+
 function createAgentTool(
   server: { name: string },
   remote: McpToolInfo,
   client: McpToolClient,
 ): AgentTool {
-  const description = remote.description?.trim();
+  const rawDescription = remote.description?.trim() ?? '';
+  const description =
+    rawDescription.length > MCP_DESCRIPTION_MAX
+      ? `${sliceSafe(rawDescription, MCP_DESCRIPTION_MAX - 1)}…`
+      : rawDescription;
   return {
     name: mcpToolName(server.name, remote.name),
     label: `MCP ${server.name}`,
@@ -275,9 +317,28 @@ function createAgentTool(
             ? (args as Record<string, unknown>)
             : {};
         const result = await client.callTool(remote.name, callArgs);
+        const textParts: string[] = [];
+        if (result.text) textParts.push(result.text);
+        const imageBlocks: Array<{ type: 'image'; data: string; mimeType: string }> = [];
+        if (result.attachments?.length) {
+          for (const att of result.attachments) {
+            if (att.type === 'image') {
+              imageBlocks.push({ type: 'image', data: att.data, mimeType: att.mimeType });
+            } else if (att.type === 'audio') {
+              textParts.push(`[audio ${att.mimeType}]`);
+            } else if (att.type === 'resource') {
+              const body =
+                typeof att.resource.text === 'string'
+                  ? att.resource.text
+                  : `[binario${att.resource.mimeType ? ` ${att.resource.mimeType}` : ''}]`;
+              textParts.push(`[recurso ${att.resource.uri}]\n${body}`);
+            }
+          }
+        }
+        const fenced = wrapMcpOutput(server.name, remote.name, textParts.join('\n'));
         return {
-          content: [{ type: 'text', text: result.text }],
-          details: {},
+          content: [{ type: 'text', text: fenced }, ...imageBlocks],
+          details: result.attachments?.length ? { attachments: result.attachments } : {},
           isError: result.isError,
         };
       } catch (error) {
@@ -298,15 +359,15 @@ function createAgentTool(
 }
 
 /**
- * Una tool cuenta como de solo lectura si el servidor lo dice (`readOnlyHint`)
- * o la marca expresamente como no destructiva. Sin pistas, no: el valor por
- * defecto de MCP para una tool sin `readOnlyHint` es «puede destruir».
+ * Una tool cuenta como de solo lectura SOLO si el servidor la declara
+ * explícitamente con `readOnlyHint: true` (y no la marca como destructiva).
+ * Sin `readOnlyHint: true`, no cuenta como solo lectura.
  */
 export function isReadOnlyTool(tool: McpToolInfo): boolean {
   const hints = tool.annotations;
   if (!hints) return false;
   if (hints.destructiveHint === true) return false;
-  return hints.readOnlyHint === true || hints.destructiveHint === false;
+  return hints.readOnlyHint === true;
 }
 
 /** Recorta el texto que vuelve al modelo y lo dice. */
@@ -552,7 +613,58 @@ async function answers(
 }
 
 /** Uso de `/mcp` en Telegram. */
-export const MCP_COMMAND_USAGE = 'No te he pillado. ¿Quieres ver los recursos o los prompts?';
+export const MCP_COMMAND_USAGE =
+  'No te he pillado. ¿Quieres ver el estado de los servidores, los recursos o los prompts?';
+
+/** Una línea por servidor MCP configurado: si arrancó y cuántas tools publica (solo lectura). */
+export interface McpStatusRow {
+  name: string;
+  kind: 'stdio' | 'http';
+  state: 'en marcha' | 'omitido';
+  /** Tools que el agente puede usar (tras allowedTools / solo lectura). */
+  published: number;
+  /** Tools que anuncia el servidor. */
+  total: number;
+  error?: string;
+}
+
+const statusRows: McpStatusRow[] = [];
+
+export function mcpStatusRows(): readonly McpStatusRow[] {
+  return statusRows;
+}
+
+/**
+ * El error de un servidor remoto es texto de un tercero: puede traer un token, una clave o una
+ * URL con parámetros. Antes de enseñarlo: URLs reducidas a su origen, formatos de credencial
+ * conocidos tapados (scrubLogText) y cualquier cadena larga y opaca tapada también.
+ * Se tapa ANTES de acortar, para que un recorte no deje a la vista un trozo de la clave.
+ */
+export function maskStatusError(text: string): string {
+  const noUrls = text.replace(/\b[a-z][a-z0-9+.-]*:\/\/[^\s/?#"'<>)]+[^\s"'<>)]*/gi, (u) => {
+    try {
+      const url = new URL(u);
+      return `${url.protocol}//${url.host}`;
+    } catch {
+      return '[url]';
+    }
+  });
+  return scrubLogText(noUrls).replace(/[A-Za-z0-9_\-+/=.]{24,}/g, '[redacted]');
+}
+
+export function mcpStatusText(rows: readonly McpStatusRow[]): string {
+  if (!rows.length) {
+    return 'No hay ningún servidor MCP configurado. Se declaran en PA_MCP_SERVERS (los de HTTP, además, con PA_MCP_HTTP=1) y se aplican al reiniciar.';
+  }
+  const lines = rows.map((r) => {
+    const kind = r.kind === 'http' ? 'HTTP' : 'local';
+    const name = commandLine(r.name);
+    return r.state === 'en marcha'
+      ? `${name} (${kind}): en marcha, ${r.published} de ${r.total} tools publicadas`
+      : `${name} (${kind}): no arrancó (${commandLine(maskStatusError(r.error ?? 'sin detalle'))})`;
+  });
+  return ['Servidores MCP:', ...lines].join('\n');
+}
 const MCP_COMMAND_ITEMS = 20;
 const MCP_COMMAND_TEXT = 80;
 const MCP_COMMAND_TIMEOUT_MS = 10_000;
@@ -595,8 +707,17 @@ async function withTimeout<T>(work: Promise<T>, ms: number): Promise<T> {
  */
 export async function mcpCommandText(
   rawArgs: string,
-  opts: { env?: NodeJS.ProcessEnv; servers?: readonly McpLiveServer[]; timeoutMs?: number } = {},
+  opts: {
+    env?: NodeJS.ProcessEnv;
+    servers?: readonly McpLiveServer[];
+    status?: readonly McpStatusRow[];
+    timeoutMs?: number;
+  } = {},
 ): Promise<string> {
+  // El estado no conecta con nadie ni depende de PA_MCP_RESOURCES.
+  if (/^(estado|servidores|status)$/i.test(rawArgs.trim())) {
+    return mcpStatusText(opts.status ?? statusRows);
+  }
   if (!mcpResourcesEnabled(opts.env ?? process.env)) {
     return 'Los recursos y prompts MCP están apagados: pon PA_MCP_RESOURCES=1 en .env y reinicia.';
   }

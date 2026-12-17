@@ -29,7 +29,11 @@ describe('/vigilancias: qué lista falló', () => {
 
   it('el comando /vigilancias usa la nota con nombres', () => {
     const cli = readFileSync(new URL('../src/cli.ts', import.meta.url), 'utf8');
-    expect(cli).toContain('const note = vigilanciasErrorNote(errors);');
+    const comandosVigilaSrc = readFileSync(
+      new URL('../src/daemon/comandos-vigila.ts', import.meta.url),
+      'utf8',
+    );
+    expect(comandosVigilaSrc).toContain('const note = vigilanciasErrorNote(errors);');
     expect(cli).not.toContain('(no he podido leer: $' + '{errors.length})');
   });
 });

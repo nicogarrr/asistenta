@@ -64,46 +64,14 @@ const Params = lazySchema(() =>
   Type.Object({
     action: Type.Union([Type.Literal('create'), Type.Literal('list'), Type.Literal('cancel')]),
     text: Type.Optional(
-      Type.String({
-        description:
-          'create: what to remind, in the second person ("apagar el horno"). cancel: a word from the reminder to cancel.',
-      }),
+      Type.String({ description: 'Reminder text (2nd person) or cancel query.' }),
     ),
-    at: Type.Optional(
-      Type.String({
-        description:
-          "create, one time: local date and time as YYYY-MM-DDTHH:MM (24h, the user's timezone). Work it out from the <now> block. cancel: when several share the text, the time of the one to remove (HH:MM or YYYY-MM-DDTHH:MM).",
-      }),
-    ),
-    said: Type.Optional(
-      Type.String({
-        description:
-          'create: the user\'s own words for WHEN, verbatim ("mañana a las 9,30", "el viernes a las 8 de la tarde", "dentro de 2 horas", "cada lunes a las 9"). Always pass it with at, in_minutes or schedule: the tool reads it itself and, if it disagrees, the user\'s words win.',
-      }),
-    ),
-    in_minutes: Type.Optional(
-      Type.Number({
-        description: 'create, one time: minutes from now (at least 2). Alternative to at.',
-      }),
-    ),
-    schedule: Type.Optional(
-      Type.String({
-        description:
-          'create, repeating: 5-field cron in local time (min hour day-of-month month day-of-week), e.g. "30 8 * * 1" for Mondays at 8:30.',
-      }),
-    ),
-    until: Type.Optional(
-      Type.String({
-        description:
-          'create, repeating only: last local day it may fire, YYYY-MM-DD ("cada día durante una semana", "hasta el viernes"). Omit when it has no end.',
-      }),
-    ),
-    skip_holidays: Type.Optional(
-      Type.Boolean({
-        description:
-          'create, repeating only: true when the user said «excepto festivos»: it does not fire on public holidays (national + region) and is not moved to another day.',
-      }),
-    ),
+    at: Type.Optional(Type.String({ description: 'Local YYYY-MM-DDTHH:MM (or HH:MM on cancel).' })),
+    said: Type.Optional(Type.String({ description: 'Verbatim time phrase ("mañana a las 9").' })),
+    in_minutes: Type.Optional(Type.Number({ description: 'Minutes from now (>=2).' })),
+    schedule: Type.Optional(Type.String({ description: '5-field local cron (repeating).' })),
+    until: Type.Optional(Type.String({ description: 'Last day YYYY-MM-DD.' })),
+    skip_holidays: Type.Optional(Type.Boolean({ description: 'Skip holidays (repeating).' })),
   }),
 );
 
@@ -158,18 +126,46 @@ export function parseLocalStamp(raw: string): Date | null {
 }
 
 /**
- * «2027-03-28T02:30» en Madrid no existe: esa noche el reloj salta de las 2:00 a las 3:00.
- * La hora de después del salto (como hace la alarma del móvil), o null si el texto no es
- * eso (formato roto, un 31 de febrero, una hora que sí existe).
+ * For a nonexistent wall time, preserve its position inside the actual clock
+ * gap (e.g. Madrid 02:30 -> 03:30; Lord Howe 02:15 -> 02:45).
+ * Never correct an invalid date or move the reminder to another civil day.
  */
-export function springForwardShift(raw: string): Date | null {
+function forwardGap(raw: string): { at: Date; minutes: number } | null {
   const m = /^(\d{4})-(\d{2})-(\d{2})[T ](\d{2}):(\d{2})(?::\d{2})?$/.exec(raw.trim());
   if (!m || parseLocalStamp(raw)) return null;
   const [y, mo, d, h, mi] = m.slice(1).map(Number) as [number, number, number, number, number];
-  const day = new Date(Date.UTC(y, mo - 1, d));
-  if (day.getUTCMonth() !== mo - 1 || day.getUTCDate() !== d || h > 23 || mi > 59) return null;
-  const pad = (n: number): string => String(n).padStart(2, '0');
-  return h < 23 ? parseLocalStamp(`${y}-${pad(mo)}-${pad(d)}T${pad(h + 1)}:${pad(mi)}`) : null;
+  const naive = Date.UTC(y, mo - 1, d, h, mi);
+  const parts = new Date(naive);
+  if (
+    parts.getUTCFullYear() !== y ||
+    parts.getUTCMonth() !== mo - 1 ||
+    parts.getUTCDate() !== d ||
+    h > 23 ||
+    mi > 59
+  ) {
+    return null;
+  }
+
+  const zone = localTimeZone();
+  const wallMillis = (at: number): number => {
+    const w = wallClock(new Date(at), zone);
+    return Date.UTC(w.year, w.month - 1, w.day, w.hour, w.minute);
+  };
+  const offsetAt = (at: number): number => wallMillis(at) - at;
+  // Sample either side of the wall date, outside even the largest zone offset.
+  const before = offsetAt(naive - 36 * 3_600_000);
+  const after = offsetAt(naive + 36 * 3_600_000);
+  const gap = after - before;
+  if (gap <= 0 || gap >= 86_400_000 || new Date(naive + gap).getUTCDate() !== d) return null;
+  // The two interpretations must straddle this specific gap. Do not infer a
+  // correction just because a transition happened near the requested date.
+  const later = naive - before;
+  if (wallMillis(later) !== naive + gap || wallMillis(naive - after) !== naive - gap) return null;
+  return { at: new Date(later), minutes: gap / 60_000 };
+}
+
+export function springForwardShift(raw: string): Date | null {
+  return forwardGap(raw)?.at ?? null;
 }
 
 /**
@@ -801,19 +797,10 @@ export function createReminderTool(deps: ReminderDeps): AgentTool<ReturnType<typ
     name: 'reminder',
     label: 'Reminder',
     description: [
-      'Reminders the user asked for: a message in this chat at the time they said.',
-      'action=create with text plus ONE of: at (YYYY-MM-DDTHH:MM local), in_minutes (>= 2),',
-      "or schedule (5-field cron). For one-time reminders also pass said: the user's own words",
-      'for when, verbatim («mañana a las 9,30»); the tool reads them and they win over at.',
-      'Repeating: schedule (5-field cron, like every Monday 8:30; add until',
-      '(YYYY-MM-DD, last day) when it should stop). Spanish night hours: «12 de la noche» or',
-      '«medianoche» is 00:00 (the night after that day), «la una de la noche» is 01:00,',
-      '«las 3 de la noche» is 03:00, «9 de la noche» is 21:00.',
-      "action=list shows this chat's reminders with their next time; action=cancel with a",
-      'word from the text removes it. Say back the exact time you set, in local time.',
-      'If the user wants YOU to do something on a repeating schedule and report the',
-      'result («every Monday at 9 review my spending and tell me»), use rutina instead.',
-      'Never claim a reminder exists unless this tool said it was created.',
+      'Chat reminders at the requested local time.',
+      'create: text + ONE of at (YYYY-MM-DDTHH:MM), in_minutes (>=2), or schedule (5-field cron; optional until YYYY-MM-DD, skip_holidays).',
+      'Also pass said (verbatim time phrase; overrides at). Spanish nights: «12 de la noche»/«medianoche» = 00:00 (next night), «la una de la noche» = 01:00, «las 3 de la noche» = 03:00, «9 de la noche» = 21:00.',
+      'list: show reminders; cancel: remove by text (and optional at=HH:MM). Reply with exact local time; use rutina for repeating agent tasks. Never claim created unless confirmed.',
     ].join('\n'),
     parameters: Params(),
     executionMode: 'sequential',
@@ -982,10 +969,10 @@ export function createReminderTool(deps: ReminderDeps): AgentTool<ReturnType<typ
         let parsed = parseLocalStamp(String(args.at));
         // La noche del cambio a horario de verano las 2:xx no existen: antes salía «at debe
         // ser … fecha real», que no decía qué pasaba. Va a la hora de después del salto.
-        const shifted = parsed || fromWords ? null : springForwardShift(String(args.at));
+        const shifted = parsed || fromWords ? null : forwardGap(String(args.at));
         if (shifted) {
-          parsed = shifted;
-          corrected = ` Esa noche el reloj salta de las 2:00 a las 3:00 (horario de verano), así que lo he puesto a las ${stamp(shifted).slice(11)}.`;
+          parsed = shifted.at;
+          corrected = ` Esa hora no existe: el reloj se adelanta ${shifted.minutes} minutos. Lo he puesto para el ${stamp(shifted.at)}.`;
         }
         if (!parsed && !fromWords && !franja) {
           return reply('at debe ser YYYY-MM-DDTHH:MM (hora local, fecha real).', true);

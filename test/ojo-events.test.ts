@@ -221,3 +221,77 @@ it('events offer() discards for validation count as accepted so cursors advance'
   expect(s.queue.accepted({ ...event, at: Number.NaN })).toBe(true);
   expect(s.queue.accepted({ ...event, id: 'f', at: event.at + 2 * 86_400_000 })).toBe(true);
 });
+
+it('tope diario de la ruta de utilidad: por LLAMADA, con margen reservado para ambas etapas', async () => {
+  let now = event.at;
+  const s = setup({ now: () => now, callBudgetPerDay: () => 3 });
+  await s.queue.offer([event]);
+  // Primer evento completo: screen + review (2 llamadas) y su aviso.
+  expect(s.judge).toHaveBeenCalledTimes(2);
+  expect(s.send).toHaveBeenCalledTimes(1);
+  now += 31 * 60_000; // fuera del cooldown entre avisos
+  await s.queue.offer([{ ...event, id: 'account:inbox:2' }]);
+  // Segundo evento: queda 1 llamada, menos que las DOS que un evento puede
+  // necesitar (screen + review). La cola no gasta la última llamada del día en
+  // una screen sin desenlace posible: el evento espera entero, sin gasto nuevo.
+  expect(s.judge).toHaveBeenCalledTimes(2);
+  expect(s.send).toHaveBeenCalledTimes(1);
+  const pendientes = () =>
+    (
+      s.db.prepare("SELECT count(*) AS n FROM attention_events WHERE state='pending'").get() as {
+        n: number;
+      }
+    ).n;
+  const llamadas = () =>
+    (
+      s.db.prepare("SELECT count(*) AS n FROM attention_budget WHERE kind='call'").get() as {
+        n: number;
+      }
+    ).n;
+  expect(pendientes()).toBe(1);
+  expect(llamadas()).toBe(2);
+  // Rueda la ventana de 24 h justo hasta el borde (las llamadas del primer evento
+  // salen de la ventana y el evento frenado aún no ha caducado): se completa, no
+  // se pierde, y el siguiente vuelve a quedarse sin margen para sus dos etapas.
+  now += 24 * 3_600_000;
+  await s.queue.offer([{ ...event, id: 'account:inbox:3', at: now }]);
+  expect(s.judge).toHaveBeenCalledTimes(4);
+  expect(s.send).toHaveBeenCalledTimes(2);
+  expect(pendientes()).toBe(1);
+  // La tabla solo conserva la ventana: las dos llamadas del primer evento ya se
+  // purgaron; quedan las dos del evento frenado, ya completado (judge = 4).
+  expect(llamadas()).toBe(2);
+});
+
+it('con tope 2 y una llamada ya gastada, la screen no empieza: el evento queda pendiente', async () => {
+  let now = event.at;
+  const s = setup({ now: () => now, callBudgetPerDay: () => 2 });
+  // Una llamada ya consumida en la ventana (p. ej. un evento anterior que se
+  // completó a medias antes de un reinicio): solo queda 1 y un evento necesita 2.
+  s.db.prepare('INSERT INTO attention_budget VALUES (?,?)').run(now - 60_000, 'call');
+  await s.queue.offer([event]);
+  expect(s.judge).not.toHaveBeenCalled();
+  expect(
+    (
+      s.db.prepare("SELECT count(*) AS n FROM attention_events WHERE state='pending'").get() as {
+        n: number;
+      }
+    ).n,
+  ).toBe(1);
+  // Al rodar la ventana (la llamada vieja sale, el evento aún no caduca) se
+  // procesa entero: pendiente nunca es perdido.
+  now += 24 * 3_600_000 - 30_000;
+  await s.queue.offer([]);
+  expect(s.judge).toHaveBeenCalledTimes(2);
+  expect(s.send).toHaveBeenCalledTimes(1);
+});
+
+it('sin tope configurado (ruta gratuita) no frena nada nuevo', async () => {
+  let now = event.at;
+  const s = setup({ now: () => now, callBudgetPerDay: () => null });
+  await s.queue.offer([event]);
+  now += 31 * 60_000;
+  await s.queue.offer([{ ...event, id: 'account:inbox:2' }]);
+  expect(s.judge).toHaveBeenCalledTimes(4);
+  expect(s.send).toHaveBeenCalledTimes(2);
+});

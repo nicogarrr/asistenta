@@ -13,7 +13,8 @@ describe('la tele como plugin (solo cableado)', () => {
 
   it('cli.ts ya no lleva el cableado de la tele: lo pide al plugin', () => {
     const cli = readFileSync('src/cli.ts', 'utf8');
+    const threadToolsSrc = readFileSync('src/daemon/thread-tools.ts', 'utf8');
     expect(cli).not.toMatch(/function tvToolDeps\(/);
-    expect(cli).toMatch(/tvPlugin\.tools\(\{\s*store[\s,]/);
+    expect(threadToolsSrc).toMatch(/tvPlugin\.tools\(\{\s*store[\s,]/);
   });
 });

@@ -42,6 +42,25 @@ export interface UiElement {
   height: number;
   enabled: boolean;
   focused: boolean;
+  /**
+   * Identidad a PRECISIÓN COMPLETA (sin sanear ni truncar): es con lo que se compara
+   * antes de usar el elemento; `name`/`type` de arriba son solo para mostrar.
+   */
+  identity: UiIdentity | null;
+}
+
+type UiIdentity = { type: string; name: string; automationId: string };
+
+function readIdentity(type: unknown, name: unknown, automationId: unknown): UiIdentity | null {
+  if (
+    typeof type !== 'string' ||
+    !ACTIONABLE_TYPES.includes(type) ||
+    typeof name !== 'string' ||
+    typeof automationId !== 'string' ||
+    (!name.trim() && !automationId.trim())
+  )
+    return null;
+  return { type, name, automationId };
 }
 
 export interface UiMap {
@@ -102,8 +121,58 @@ export function mapDpiFix(mapId: string): DpiFix | undefined {
 
 /** Resultado de volver a mirar un elemento del mapa justo antes de usarlo. */
 export type ElementLookup =
-  | { state: 'ok'; x: number; y: number }
+  | { state: 'ok'; x: number; y: number; refound?: boolean }
+  | { state: 'gone'; reason?: string }
+  | { state: 'unknown' }
+  | { state: 'nomap' };
+
+/** Hechos actuales de un elemento, leídos en vivo por `elementScript` (precisión completa). */
+export interface ElementFact {
+  x: number;
+  y: number;
+  type: string;
+  name: string;
+  automationId: string;
+  /** El contenedor raíz vivo sigue siendo el original del mapa (comparación nativa). */
+  sameRoot: boolean;
+  /** El control sigue habilitado. */
+  enabled: boolean;
+}
+
+/** Salida de `elementScript`: hechos, no decisiones. La política decide `decideCachedElement`. */
+export type ElementFactLookup =
+  | { state: 'ok'; x: number; y: number; fact: ElementFact }
   | { state: 'gone' }
+  | { state: 'nomap' };
+
+/** Salida de `refindScript`: cuántos controles vivos llevan la firma buscada. */
+export type RefindLookup =
+  | { state: 'one'; x: number; y: number }
+  | { state: 'many' }
+  | { state: 'none' }
+  | { state: 'unknown' }
+  | { state: 'gone' }
+  | { state: 'nomap' };
+
+/** Acciones nativas de UI Automation Control Patterns (sin mover el ratón físico). */
+export type UiaControlPatternAction =
+  | { pattern: 'invoke' }
+  | { pattern: 'toggle' }
+  | { pattern: 'select' }
+  | { pattern: 'setValue'; value: string };
+
+/** Solo `unsupported` con causa comprobada permite recurrir al ratón/teclado. */
+export type UiaPatternResult =
+  | { state: 'ok'; pattern: UiaControlPatternAction['pattern']; detail?: string }
+  | {
+      state: 'unsupported';
+      pattern: UiaControlPatternAction['pattern'];
+      fallback: true;
+      reason: string;
+    }
+  | { state: 'blocked'; reason: 'disabled' | 'readonly' }
+  | { state: 'unknown' }
+  | { state: 'gone'; reason?: 'ambiguous' | 'unsigned' }
   | { state: 'nomap' };
 
 /** Tipos de control que se pueden pulsar, rellenar o elegir. */
@@ -184,6 +253,9 @@ if (-not ('PaMapFg2' -as [type])) {
 }
 $A = [System.Windows.Automation.AutomationElement]
 $global:paMapEls = $null
+$global:paVerifiedFocus = $null
+$global:paMapSig = $null
+$global:paMapRoots = $null
 $global:paMapId = $null
 $h = [PaMapFg2]::GetForegroundWindow()
 if ($h -eq [IntPtr]::Zero) { Write-Output 'UIMAP_NONE sin ventana en primer plano'; return }
@@ -214,6 +286,7 @@ $leaf = @{ Button = $true; Hyperlink = $true; Edit = $true; CheckBox = $true; Ra
 $b = [PaDesktop]::Bounds()
 $keep = New-Object System.Collections.ArrayList
 $rows = New-Object System.Collections.ArrayList
+$rowRoots = New-Object System.Collections.ArrayList
 $total = 0
 $visited = 0
 $cut = $false
@@ -278,6 +351,7 @@ foreach ($root in $roots) {
             if ($value.Length -gt 80) { $value = $value.Substring(0, 80) }
             if ($section -eq 'b') { $barRows++ }
             [void]$keep.Add($el)
+            [void]$rowRoots.Add($root[0])
             [void]$rows.Add(@{ s = $section; t = $type; n = [string]$el.Cached.Name; a = [string]$el.Cached.AutomationId; v = $value;
               l = [int]$r.X; o = [int]$r.Y; w = [int]$r.Width; h = [int]$r.Height;
               e = [bool]$el.Cached.IsEnabled; f = [bool]$el.Cached.HasKeyboardFocus })
@@ -293,6 +367,8 @@ foreach ($root in $roots) {
   }
 }
 $global:paMapEls = $keep
+$global:paMapSig = $rows
+$global:paMapRoots = $rowRoots
 $global:paMapId = '${psQuote(mapId)}'
 $json = ConvertTo-Json -Compress -Depth 4 -InputObject @{ w = [string]$win.Current.Name; p = $procName; c = $total; x = $cut; d = @($dpi); i = @($rows) }
 $json = [regex]::Replace($json, '[^\\x00-\\x7F]', { param($m) '\\u{0:x4}' -f [int][char]$m.Value })
@@ -301,22 +377,298 @@ Write-Output ('UIMAP ' + $json)
 }
 
 /**
- * Script que vuelve a mirar el elemento `n` del mapa `mapId` en el host. `focus` además
- * le da el foco del teclado (para escribir en él sin clicar).
+ * Script SOLO-LECTURA que lee los hechos actuales del elemento `n` del mapa `mapId`:
+ * punto actual, identidad actual a PRECISIÓN COMPLETA (tipo, nombre, AutomationId) y si
+ * sigue colgando de su contenedor raíz original (comparación de elementos vivos, no de
+ * cadenas). No decide y NUNCA enfoca ni clica: la política vive en
+ * `decideCachedElement`/`resolveElementLookup` (TS) y el foco en `focusScript`.
+ * Emite `UIEL OK x y {json}`, `UIEL GONE` o `UIEL NOMAP`.
  */
-export function elementScript(mapId: string, n: number, op: 'point' | 'focus'): string {
+export function elementScript(mapId: string, n: number): string {
   const index = Math.trunc(n) - 1;
   return `
+Add-Type -AssemblyName UIAutomationClient
+Add-Type -AssemblyName UIAutomationTypes
+$A = [System.Windows.Automation.AutomationElement]
 $els = $global:paMapEls
 if ($global:paMapId -ne '${psQuote(mapId)}' -or $null -eq $els -or ${index} -lt 0 -or ${index} -ge $els.Count) { Write-Output 'UIEL NOMAP'; return }
 try {
   $el = $els[${index}]
   $r = $el.Current.BoundingRectangle
   if ($el.Current.IsOffscreen -or $r.Width -le 0 -or $r.Height -le 0) { Write-Output 'UIEL GONE'; return }
-  ${op === 'focus' ? '$el.SetFocus()' : ''}
-  Write-Output ('UIEL OK ' + [int]($r.X + $r.Width / 2) + ' ' + [int]($r.Y + $r.Height / 2))
+  $ct = [string]$el.Current.ControlType.ProgrammaticName
+  if ($ct -like 'ControlType.*') { $ct = $ct.Substring(12) }
+  $sr = $false
+  $rootR = $null
+  if ($null -ne $global:paMapRoots -and $global:paMapRoots.Count -gt ${index}) { $rootR = $global:paMapRoots[${index}] }
+  if ($null -ne $rootR) {
+    try {
+      [void]$rootR.Current.Name
+      $walkerC = [System.Windows.Automation.TreeWalker]::ControlViewWalker
+      $topC = $el
+      $upC = $walkerC.GetParent($topC)
+      $stepsC = 0
+      while ($upC -and $stepsC -lt 40 -and -not [System.Windows.Automation.Automation]::Compare($upC, $A::RootElement)) { $topC = $upC; $upC = $walkerC.GetParent($topC); $stepsC++ }
+      $sr = [System.Windows.Automation.Automation]::Compare($topC, $rootR)
+    } catch { $sr = $false }
+  }
+  $enabled = $el.GetCurrentPropertyValue($A::IsEnabledProperty, $true)
+  $json = ConvertTo-Json -Compress -InputObject @{ t = $ct; n = [string]$el.Current.Name; a = [string]$el.Current.AutomationId; sr = [bool]$sr; en = ($enabled -is [bool] -and $enabled) }
+  $json = [regex]::Replace($json, '[^\\x00-\\x7F]', { param($m) '\\u{0:x4}' -f [int][char]$m.Value })
+  Write-Output ('UIEL OK ' + [int]($r.X + $r.Width / 2) + ' ' + [int]($r.Y + $r.Height / 2) + ' ' + $json)
 } catch { Write-Output 'UIEL GONE' }
 `;
+}
+
+/**
+ * Bloque de resolución estricta de identidad REUSABLE (ruta de Control Patterns):
+ * deja en `$el` un elemento VERIFICADO o imprime `<prefijo> NOMAP|NOSIG|GONE|AMBIGUOUS`
+ * y sale. "Verificado" = identidad a precisión completa (AutomationId + ControlType +
+ * Name contra la firma del mapa) Y contenedor raíz original vivo (comparación nativa
+ * de elementos, no de cadenas); si el cacheado falla, rebusca SOLO en ese contenedor
+ * exigiendo UNA coincidencia viva. NUNCA baja a caché sin verificar ni usa coordenadas.
+ */
+export function elementIdentityResolvePs(mapId: string, index: number, prefix: string): string {
+  return `
+Add-Type -AssemblyName UIAutomationClient
+Add-Type -AssemblyName UIAutomationTypes
+$A = [System.Windows.Automation.AutomationElement]
+$els = $global:paMapEls
+if ($global:paMapId -ne '${psQuote(mapId)}' -or $null -eq $els -or ${index} -lt 0 -or ${index} -ge $els.Count) { Write-Output '${prefix} NOMAP'; return }
+$sig = $null
+if ($null -ne $global:paMapSig -and $global:paMapSig.Count -gt ${index}) { $sig = $global:paMapSig[${index}] }
+$rootR = $null
+if ($null -ne $global:paMapRoots -and $global:paMapRoots.Count -gt ${index}) { $rootR = $global:paMapRoots[${index}] }
+if ($null -eq $sig -or $null -eq $rootR -or ($sig.t -isnot [string] -or $sig.n -isnot [string] -or $sig.a -isnot [string] -or ([string]::IsNullOrWhiteSpace($sig.a) -and [string]::IsNullOrWhiteSpace($sig.n)))) { Write-Output '${prefix} NOSIG'; return }
+try { [void]$rootR.Current.Name } catch { Write-Output '${prefix} GONE'; return }
+function Test-PaControlEnabled($node) {
+  $enabled = $node.GetCurrentPropertyValue($A::IsEnabledProperty, $true)
+  return ($enabled -is [bool] -and $enabled)
+}
+$el = $null
+try {
+  $cand = $els[${index}]
+  $r = $cand.Current.BoundingRectangle
+  if (-not $cand.Current.IsOffscreen -and $r.Width -gt 0 -and $r.Height -gt 0 -and (Test-PaControlEnabled $cand)) {
+    $ct = [string]$cand.Current.ControlType.ProgrammaticName
+    if ($ct -like 'ControlType.*') { $ct = $ct.Substring(12) }
+    if ([string]$cand.Current.AutomationId -ceq [string]$sig.a -and $ct -ceq [string]$sig.t -and [string]$cand.Current.Name -ceq [string]$sig.n) {
+      $walkerC = [System.Windows.Automation.TreeWalker]::ControlViewWalker
+      $topC = $cand
+      $upC = $walkerC.GetParent($topC)
+      $stepsC = 0
+      while ($upC -and $stepsC -lt 40 -and -not [System.Windows.Automation.Automation]::Compare($upC, $A::RootElement)) { $topC = $upC; $upC = $walkerC.GetParent($topC); $stepsC++ }
+      if ([System.Windows.Automation.Automation]::Compare($topC, $rootR)) { $el = $cand }
+    }
+  }
+} catch {}
+if ($null -eq $el -and ([string]$sig.a -ne '' -or [string]$sig.n -ne '')) {
+  $hits = New-Object System.Collections.ArrayList
+  $cond = $null
+  try {
+    $ac = New-Object System.Windows.Automation.PropertyCondition($A::AutomationIdProperty, [string]$sig.a)
+    $nc = New-Object System.Windows.Automation.PropertyCondition($A::NameProperty, [string]$sig.n)
+    if ([string]$sig.a -ne '' -and [string]$sig.n -ne '') { $cond = New-Object System.Windows.Automation.AndCondition($ac, $nc) }
+    elseif ([string]$sig.a -ne '') { $cond = $ac } else { $cond = $nc }
+  } catch {}
+  if ($null -ne $cond) {
+    try {
+      foreach ($f in $rootR.FindAll([System.Windows.Automation.TreeScope]::Descendants, $cond)) {
+        try {
+          $ct2 = [string]$f.Current.ControlType.ProgrammaticName
+          if ($ct2 -like 'ControlType.*') { $ct2 = $ct2.Substring(12) }
+          $fr = $f.Current.BoundingRectangle
+          if ($ct2 -cne [string]$sig.t -or [string]$f.Current.AutomationId -cne [string]$sig.a -or [string]$f.Current.Name -cne [string]$sig.n) { continue }
+          if ($f.Current.IsOffscreen -or $fr.Width -le 0 -or $fr.Height -le 0) { continue }
+          $dup = $false
+          foreach ($x in $hits) { try { if ([System.Windows.Automation.Automation]::Compare($x, $f)) { $dup = $true } } catch {} }
+          if (-not $dup) { [void]$hits.Add($f) }
+          if ($hits.Count -ge 2) { break }
+        } catch {}
+      }
+    } catch {}
+  }
+  if ($hits.Count -eq 1) { $el = $hits[0] }
+  elseif ($hits.Count -gt 1) { Write-Output '${prefix} AMBIGUOUS'; return }
+}
+if ($null -eq $el) { Write-Output '${prefix} GONE'; return }
+if (-not (Test-PaControlEnabled $el)) { Write-Output '${prefix} DISABLED'; return }
+function Test-PaKeyboardTarget {
+  param([switch]$RequirePreparedFocus)
+  try {
+    $now = $el.Current
+    $kind = [string]$now.ControlType.ProgrammaticName
+    if ($kind -like 'ControlType.*') { $kind = $kind.Substring(12) }
+    if (-not (Test-PaControlEnabled $el) -or -not $now.HasKeyboardFocus -or $now.IsOffscreen -or
+        $kind -cne [string]$sig.t -or [string]$now.AutomationId -cne [string]$sig.a -or
+        [string]$now.Name -cne [string]$sig.n) { return $false }
+    if ($RequirePreparedFocus -and ($null -eq $global:paVerifiedFocus -or
+        -not [System.Windows.Automation.Automation]::Compare($el, $global:paVerifiedFocus))) { return $false }
+    $focused = $A::FocusedElement
+    if ($null -eq $focused -or -not [System.Windows.Automation.Automation]::Compare($el, $focused)) { return $false }
+    $walkerK = [System.Windows.Automation.TreeWalker]::ControlViewWalker
+    $topK = $focused; $upK = $walkerK.GetParent($topK); $stepsK = 0
+    while ($upK -and $stepsK -lt 40 -and -not [System.Windows.Automation.Automation]::Compare($upK, $A::RootElement)) { $topK = $upK; $upK = $walkerK.GetParent($topK); $stepsK++ }
+    return [System.Windows.Automation.Automation]::Compare($topK, $rootR)
+  } catch { return $false }
+}
+`;
+}
+
+/**
+ * Operación de foco PROTEGIDA: revalida el MISMO control real y su contenedor original
+ * (resolución estricta) inmediatamente antes de `SetFocus`, en la misma llamada nativa.
+ * Sin foco si la identidad es ausente, ambigua o no coincide.
+ * Emite `UIFOC OK x y`, `UIFOC GONE`, `UIFOC NOSIG` o `UIFOC NOMAP`.
+ */
+export function focusScript(mapId: string, n: number): string {
+  const index = Math.trunc(n) - 1;
+  return `
+$global:paVerifiedFocus = $null
+${elementIdentityResolvePs(mapId, index, 'UIFOC')}
+$focusAttempted = $false
+try {
+  $r = $el.Current.BoundingRectangle
+  $focusAttempted = $true
+  $el.SetFocus()
+  if (-not (Test-PaKeyboardTarget)) { Write-Output 'UIFOC UNKNOWN'; return }
+  $global:paVerifiedFocus = $el
+  Write-Output ('UIFOC OK ' + [int]($r.X + $r.Width / 2) + ' ' + [int]($r.Y + $r.Height / 2))
+} catch {
+  if ($focusAttempted) { Write-Output 'UIFOC UNKNOWN' } else { Write-Output 'UIFOC GONE' }
+}
+`;
+}
+
+/**
+ * Script de reencuentro: resolución estricta (misma política que el foco protegido y la
+ * ruta de patrones) y devolución del punto del elemento verificado. Emite
+ * `UIFND ONE x y`, `UIFND AMBIGUOUS`, `UIFND GONE`, `UIFND NOSIG` o `UIFND NOMAP`.
+ */
+export function refindScript(mapId: string, n: number, op: 'point' | 'focus'): string {
+  const index = Math.trunc(n) - 1;
+  return `
+${elementIdentityResolvePs(mapId, index, 'UIFND')}
+$focusAttempted = $false
+try {
+  ${op === 'focus' ? "$focusAttempted = $true\n  $el.SetFocus()\n  if (-not (Test-PaKeyboardTarget)) { Write-Output 'UIFND UNKNOWN'; return }" : ''}
+  $r = $el.Current.BoundingRectangle
+  Write-Output ('UIFND ONE ' + [int]($r.X + $r.Width / 2) + ' ' + [int]($r.Y + $r.Height / 2))
+} catch {
+  if ($focusAttempted) { Write-Output 'UIFND UNKNOWN' } else { Write-Output 'UIFND GONE' }
+}
+`;
+}
+
+/**
+ * Script de UI Automation Control Patterns (`InvokePattern`, `TogglePattern`,
+ * `SelectionItemPattern`, `ValuePattern`) sobre el elemento `n` del mapa `mapId`.
+ * Activa controles nativos de Windows sin secuestrar el cursor físico ni el foco.
+ * Si el control no soporta el patrón, emite `UIPAT UNSUPPORTED <patron> <motivo>`
+ * para que el llamador pueda hacer fallback a ratón/teclado.
+ */
+export function uiaControlPatternScript(
+  mapId: string,
+  n: number,
+  action: UiaControlPatternAction,
+): string {
+  const index = Math.trunc(n) - 1;
+  let body: string;
+  switch (action.pattern) {
+    case 'invoke':
+      body = `
+  $pat = $null
+  if (-not $el.TryGetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern, [ref]$pat)) {
+    Write-Output 'UIPAT UNSUPPORTED invoke pattern-not-supported'; return
+  }
+  $mayHaveRun = $true
+  $pat.Invoke()
+  Write-Output 'UIPAT OK invoke'`;
+      break;
+    case 'toggle':
+      body = `
+  $pat = $null
+  if (-not $el.TryGetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern, [ref]$pat)) {
+    Write-Output 'UIPAT UNSUPPORTED toggle pattern-not-supported'; return
+  }
+  $mayHaveRun = $true
+  $pat.Toggle()
+  $st = ''
+  try { $st = [string]$pat.Current.ToggleState } catch {}
+  Write-Output ('UIPAT OK toggle ' + $st)`;
+      break;
+    case 'select':
+      body = `
+  $pat = $null
+  if (-not $el.TryGetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern, [ref]$pat)) {
+    Write-Output 'UIPAT UNSUPPORTED select pattern-not-supported'; return
+  }
+  $mayHaveRun = $true
+  $pat.Select()
+  Write-Output 'UIPAT OK select'`;
+      break;
+    case 'setValue': {
+      const safeVal = psQuote(action.value);
+      body = `
+  $pat = $null
+  if (-not $el.TryGetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern, [ref]$pat)) {
+    Write-Output 'UIPAT UNSUPPORTED setValue pattern-not-supported'; return
+  }
+  if ($pat.Current.IsReadOnly) {
+    Write-Output 'UIPAT UNSUPPORTED setValue readonly'; return
+  }
+  $mayHaveRun = $true
+  $pat.SetValue('${safeVal}')
+  Write-Output 'UIPAT OK setValue'`;
+      break;
+    }
+  }
+  return `
+${elementIdentityResolvePs(mapId, index, 'UIPAT')}
+$mayHaveRun = $false
+try {
+  if (-not (Test-PaControlEnabled $el)) { Write-Output 'UIPAT DISABLED'; return }
+  ${body}
+} catch [System.Windows.Automation.ElementNotAvailableException] {
+  if ($mayHaveRun) { Write-Output 'UIPAT UNKNOWN' } else { Write-Output 'UIPAT GONE' }
+} catch {
+  Write-Output 'UIPAT UNKNOWN'
+}
+`;
+}
+
+/** Lee la salida de `uiaControlPatternScript`. */
+export function parseUiaPatternResult(
+  stdout: string,
+  pattern: UiaControlPatternAction['pattern'],
+): UiaPatternResult {
+  const lines = stdout
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter((l) => l.startsWith('UIPAT '));
+  const line = lines[0];
+  // A missing, truncated or contradictory reply does not prove no input was sent.
+  if (lines.length !== 1 || !line) return { state: 'unknown' };
+  if (line === 'UIPAT GONE') return { state: 'gone' };
+  if (line === 'UIPAT NOSIG') return { state: 'gone', reason: 'unsigned' };
+  if (line === 'UIPAT AMBIGUOUS') return { state: 'gone', reason: 'ambiguous' };
+  if (line === 'UIPAT DISABLED') return { state: 'blocked', reason: 'disabled' };
+  if (line === 'UIPAT NOMAP') return { state: 'nomap' };
+  const okMatch = /^UIPAT OK (invoke|toggle|select|setValue)(?:\s+(.*))?$/.exec(line);
+  if (okMatch?.[1] === pattern) {
+    const detail = okMatch[2]?.trim();
+    return detail ? { state: 'ok', pattern, detail } : { state: 'ok', pattern };
+  }
+  if (line === `UIPAT UNSUPPORTED ${pattern} pattern-not-supported`) {
+    return { state: 'unsupported', pattern, fallback: true, reason: 'pattern-not-supported' };
+  }
+  if (line === `UIPAT UNSUPPORTED ${pattern} disabled`) {
+    return { state: 'blocked', reason: 'disabled' };
+  }
+  if (line === 'UIPAT UNSUPPORTED setValue readonly' && pattern === 'setValue') {
+    return { state: 'blocked', reason: 'readonly' };
+  }
+  return { state: 'unknown' };
 }
 
 interface RawRow {
@@ -395,6 +747,7 @@ export function parseMap(stdout: string, mapId: string, now = Date.now()): UiMap
       y: Math.trunc(top + height / 2),
       enabled: item.e !== false,
       focused: item.f === true,
+      identity: readIdentity(item.t, item.n, item.a),
     });
   }
   const total = int(raw.c);
@@ -410,18 +763,171 @@ export function parseMap(stdout: string, mapId: string, now = Date.now()): UiMap
   };
 }
 
-/** Lee la salida de `elementScript`. */
-export function parseElement(stdout: string, fix?: DpiFix): ElementLookup {
+/** Lee la salida de `elementScript`: hechos, con la corrección DPI aplicada al punto. */
+export function parseElementFact(stdout: string, fix?: DpiFix): ElementFactLookup {
   const line = stdout.split(/\r?\n/).find((l) => l.startsWith('UIEL '));
-  const m = line ? /^UIEL OK (-?\d+) (-?\d+)\s*$/.exec(line) : null;
+  const m = line ? /^UIEL OK (-?\d+) (-?\d+) (\{.*\})\s*$/.exec(line) : null;
+  if (m) {
+    const p = fix
+      ? fixPoint(fix, Number(m[1]), Number(m[2]))
+      : { x: Number(m[1]), y: Number(m[2]) };
+    let raw: { t?: unknown; n?: unknown; a?: unknown; sr?: unknown; en?: unknown };
+    try {
+      raw = JSON.parse(m[3] ?? '') as typeof raw;
+    } catch {
+      return { state: 'gone' };
+    }
+    const identity = readIdentity(raw.t, raw.n, raw.a);
+    if (!identity) return { state: 'gone' };
+    return {
+      state: 'ok',
+      x: p.x,
+      y: p.y,
+      fact: {
+        x: p.x,
+        y: p.y,
+        ...identity,
+        sameRoot: raw.sr === true,
+        enabled: raw.en === true,
+      },
+    };
+  }
+  if (line?.startsWith('UIEL GONE')) return { state: 'gone' };
+  return { state: 'nomap' };
+}
+
+/** Lee la salida de `refindScript`. */
+export function parseRefind(stdout: string, fix?: DpiFix): RefindLookup {
+  const lines = stdout
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter((l) => l.startsWith('UIFND '));
+  if (lines.length !== 1) return { state: 'unknown' };
+  const line = lines[0];
+  if (line === 'UIFND UNKNOWN') return { state: 'unknown' };
+  const m = line ? /^UIFND ONE (-?\d+) (-?\d+)\s*$/.exec(line) : null;
+  if (m) {
+    const p = fix
+      ? fixPoint(fix, Number(m[1]), Number(m[2]))
+      : { x: Number(m[1]), y: Number(m[2]) };
+    return { state: 'one', x: p.x, y: p.y };
+  }
+  if (line?.startsWith('UIFND MANY') || line?.startsWith('UIFND AMBIGUOUS')) {
+    return { state: 'many' };
+  }
+  if (line?.startsWith('UIFND NONE')) return { state: 'none' };
+  if (
+    line === 'UIFND DISABLED' ||
+    line?.startsWith('UIFND GONE') ||
+    line?.startsWith('UIFND NOSIG')
+  )
+    return { state: 'gone' };
+  return line === 'UIFND NOMAP' ? { state: 'nomap' } : { state: 'unknown' };
+}
+
+/**
+ * Política estricta de identidad, en TS para que las pruebas la ejerciten de verdad
+ * (el PowerShell solo extrae hechos; decidir allí sería inalcanzable sin Windows).
+ * Un clic en el control equivocado es el peor fallo posible:
+ *
+ * - SIN FIRMA NO HAY CLIC: si el mapa no guardó la firma del elemento (`unsigned`) o
+ *   el script no devolvió hechos verificables, la respuesta es `gone` y se pide un
+ *   mapa nuevo; nunca se confía en la posición sin identidad.
+ * - El elemento cacheado se acepta solo si su identidad actual (tipo, nombre,
+ *   AutomationId) Y la de su contenedor raíz coinciden EXACTAS con las del mapa: un
+ *   proveedor que recicla la referencia, o un control igual en otra ventana, no pasa.
+ * - Si no, hay que rebuscar por firma dentro del contenedor original (`refindScript`).
+ */
+export function decideCachedElement(
+  lookup: ElementFactLookup,
+  expected: UiElement | undefined,
+): ElementLookup | { state: 'refind' } {
+  if (lookup.state !== 'ok') return lookup;
+  const identity = expected?.identity;
+  if (!identity || !readIdentity(identity.type, identity.name, identity.automationId))
+    return { state: 'gone', reason: 'unsigned' };
+  const f = lookup.fact;
+  if (
+    f.sameRoot &&
+    f.enabled &&
+    f.type === identity.type &&
+    f.name === identity.name &&
+    f.automationId === identity.automationId
+  ) {
+    return { state: 'ok', x: f.x, y: f.y };
+  }
+  return { state: 'refind' };
+}
+
+/** Decide con la salida de `refindScript`: única coincidencia => REFOUND; resto => fallo seguro. */
+export function decideRefind(lookup: RefindLookup): ElementLookup {
+  if (lookup.state === 'one') return { state: 'ok', x: lookup.x, y: lookup.y, refound: true };
+  if (lookup.state === 'many') return { state: 'gone', reason: 'ambiguous' };
+  if (lookup.state === 'nomap' || lookup.state === 'unknown') return lookup;
+  return { state: 'gone' };
+}
+
+/** El elemento `n` del último mapa compartido, si ese mapa es `mapId`. */
+export function expectedElementOf(mapId: string, n: number): UiElement | undefined {
+  if (!sharedMap || sharedMap.id !== mapId || !Number.isInteger(n) || n < 1) return undefined;
+  const element = sharedMap.elements[n - 1];
+  const id = element?.identity;
+  return id && readIdentity(id.type, id.name, id.automationId) ? element : undefined;
+}
+
+/** Lee la salida de `focusScript`. */
+export function parseFocus(stdout: string, fix?: DpiFix): ElementLookup {
+  const lines = stdout
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter((l) => l.startsWith('UIFOC '));
+  if (lines.length !== 1) return { state: 'unknown' };
+  const line = lines[0];
+  if (line === 'UIFOC UNKNOWN') return { state: 'unknown' };
+  const m = line ? /^UIFOC OK (-?\d+) (-?\d+)\s*$/.exec(line) : null;
   if (m) {
     const p = fix
       ? fixPoint(fix, Number(m[1]), Number(m[2]))
       : { x: Number(m[1]), y: Number(m[2]) };
     return { state: 'ok', x: p.x, y: p.y };
   }
-  if (line?.startsWith('UIEL GONE')) return { state: 'gone' };
-  return { state: 'nomap' };
+  if (
+    line === 'UIFOC DISABLED' ||
+    line === 'UIFOC AMBIGUOUS' ||
+    line?.startsWith('UIFOC GONE') ||
+    line?.startsWith('UIFOC NOSIG')
+  ) {
+    return { state: 'gone' };
+  }
+  return line === 'UIFOC NOMAP' ? { state: 'nomap' } : { state: 'unknown' };
+}
+
+/**
+ * Resolución completa del elemento `n` del mapa: lectura de hechos (sin tocar nada),
+ * veredicto de identidad a precisión completa en TS y, solo si procede, foco protegido
+ * o reencuentro acotado al contenedor original. NUNCA cae a caché sin verificar ni a
+ * coordenadas guardadas. `runPs` ejecuta el script en el host (inyectable, para que las
+ * pruebas ejerciten esta misma lógica de producción con salidas sintéticas).
+ */
+export async function resolveElementLookup(
+  runPs: (script: string) => Promise<{ stdout: string }>,
+  mapId: string,
+  n: number,
+  op: 'point' | 'focus',
+  expected: UiElement | undefined,
+  fix?: DpiFix,
+): Promise<ElementLookup> {
+  if (!expected?.identity) return { state: 'gone', reason: 'unsigned' };
+  const { stdout } = await runPs(elementScript(mapId, n));
+  const decision = decideCachedElement(parseElementFact(stdout, fix), expected);
+  if (decision.state === 'ok') {
+    if (op === 'point') return decision;
+    const focused = await runPs(focusScript(mapId, n));
+    return parseFocus(focused.stdout, fix);
+  }
+  if (decision.state !== 'refind') return decision;
+  const again = await runPs(refindScript(mapId, n, op));
+  return decideRefind(parseRefind(again.stdout, fix));
 }
 
 /** Cómo se nombra un elemento en una línea para el modelo: «Botón «Guardar»». */
@@ -438,6 +944,7 @@ export function describeElement(el: UiElement): string {
 export function formatMap(
   map: UiMap,
   toView?: (x: number, y: number) => { x: number; y: number },
+  coordinates = true,
 ): string {
   const head = `Mapa de «${map.window || 'ventana sin título'}»${map.process ? ` (${map.process})` : ''}:`;
   const opaque =
@@ -470,7 +977,8 @@ export function formatMap(
     ]
       .filter(Boolean)
       .join(' ');
-    rows.push(`[${el.n}] ${describeElement(el)} en ${p.x},${p.y}${extra ? ` ${extra}` : ''}`);
+    const position = coordinates ? ` en ${p.x},${p.y}` : '';
+    rows.push(`[${el.n}] ${describeElement(el)}${position}${extra ? ` ${extra}` : ''}`);
   }
   const windowNote = sections.has('ventana') ? '' : `\n(La ventana activa ${opaque})`;
   const more =

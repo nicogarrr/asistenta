@@ -1,0 +1,75 @@
+{
+  "meta": {
+    "when": "2026-12-10T10:09:19.159Z",
+    "commit": "dd57679f"
+  },
+  "thresholds": {
+    "minGlobal": 0.95,
+    "minCritical": 1,
+    "maxFlaky": 0
+  },
+  "verdict": {
+    "ok": true,
+    "failures": []
+  },
+  "summary": {
+    "global": {
+      "runs": 3,
+      "passes": 3,
+      "rate": 1,
+      "wilsonLower": 0.4385029682449545,
+      "medianMs": 7285,
+      "p95Ms": 8289
+    },
+    "flows": {
+      "recordatorios": {
+        "runs": 3,
+        "passes": 3,
+        "rate": 1,
+        "wilsonLower": 0.4385029682449545,
+        "medianMs": 7285,
+        "p95Ms": 8289,
+        "critical": false
+      }
+    },
+    "cases": [
+      {
+        "flow": "recordatorios",
+        "caseId": "crear",
+        "runs": 3,
+        "passes": 3,
+        "rate": 1,
+        "wilsonLower": 0.4385029682449545,
+        "medianMs": 7285,
+        "p95Ms": 8289,
+        "flaky": false,
+        "broken": false
+      }
+    ],
+    "flaky": [],
+    "broken": []
+  },
+  "results": [
+    {
+      "flow": "recordatorios",
+      "caseId": "crear",
+      "run": 1,
+      "ok": true,
+      "ms": 8289
+    },
+    {
+      "flow": "recordatorios",
+      "caseId": "crear",
+      "run": 2,
+      "ok": true,
+      "ms": 7035
+    },
+    {
+      "flow": "recordatorios",
+      "caseId": "crear",
+      "run": 3,
+      "ok": true,
+      "ms": 7285
+    }
+  ]
+}

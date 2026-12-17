@@ -52,13 +52,31 @@ const PERMANENT_MARKERS = [
   /context length|too many tokens|maximum context/i,
   /invalid api key|unauthorized|\b401\b/i,
   /insufficient funds|\b402\b/i,
-  /model not found|\b404\b/i,
+  /\b404\b/i,
   /content filter/i,
 ];
 
+import { sliceSafe } from '../text.js';
+
+/** Solo una declaración directa o un código estructurado, no menciones en prosa. */
+export function isModelNotFoundError(message: string | null | undefined): boolean {
+  const body = (message ?? '')
+    .trim()
+    .replace(/^opencode serve:\s*/i, '')
+    .replace(/^(?:http\s+)?404\b(?:\s+not found\b)?[:\s]*/i, '');
+  if (/^(?:model_not_found|model not found)(?:\s*[:.!]|$)/i.test(body)) return true;
+  if (!body.startsWith('{')) return false;
+  try {
+    const payload: { code?: unknown; error?: { code?: unknown } } = JSON.parse(body);
+    return payload.code === 'model_not_found' || payload.error?.code === 'model_not_found';
+  } catch {
+    return false;
+  }
+}
+
 export function isTransientProviderError(message: string | null | undefined): boolean {
   if (!message) return false;
-  if (PERMANENT_MARKERS.some((p) => p.test(message))) return false;
+  if (isModelNotFoundError(message) || PERMANENT_MARKERS.some((p) => p.test(message))) return false;
   return FLAKY_MARKERS.some((p) => p.test(message));
 }
 
@@ -84,7 +102,7 @@ export function isContextOverflow(error: string | undefined | null): boolean {
 
 export function isQuotaError(message: string | null | undefined): boolean {
   if (!message) return false;
-  if (PERMANENT_MARKERS.some((p) => p.test(message))) return false;
+  if (isModelNotFoundError(message) || PERMANENT_MARKERS.some((p) => p.test(message))) return false;
   return QUOTA_MARKERS.some((p) => p.test(message));
 }
 
@@ -123,8 +141,8 @@ export function retryDelay(attempt: number, policy: RetryPolicy = DEFAULT_RETRY)
 
 /**
  * Espera que pide el proveedor («retry-after: 7», «try again in 2.5s»), en ms.
- * El bucle de reintento la respeta (con el tope de la política) en vez de volver
- * a llamar antes de tiempo y gastar el intento en otro 429.
+ * Es una espera mínima: si no cabe en el tope o el plazo del turno, no se
+ * reintenta contra el mismo destino antes de tiempo.
  */
 export function retryAfterMs(message: string | null | undefined): number | undefined {
   if (!message) return undefined;
@@ -171,9 +189,13 @@ export interface RetryStep {
 export function retryRecoveryNote(steps: readonly RetryStep[], limit = 12): string {
   if (steps.length === 0) return '';
   const shown = steps.slice(-limit);
+  // La acción puede ser un comando entero de cientos de caracteres; para
+  // reconocer qué ya se hizo basta su principio. Sin tope, la nota de reintento
+  // (que viaja en la petición repetida) crecía con cada comando largo.
+  const brief = (action: string) => (action.length > 160 ? `${sliceSafe(action, 160)}…` : action);
   const lines = shown.map(
     (s) =>
-      `- ${s.tool}${s.action ? ` ${s.action}` : ''}: ${s.ok ? 'termino sin error (no prueba el efecto)' : 'dio error (pudo tener efecto parcial)'}`,
+      `- ${s.tool}${s.action ? ` ${brief(s.action)}` : ''}: ${s.ok ? 'termino sin error (no prueba el efecto)' : 'dio error (pudo tener efecto parcial)'}`,
   );
   const hidden = steps.length - shown.length;
   return (

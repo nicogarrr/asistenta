@@ -24,8 +24,16 @@ export interface BackgroundJob {
   /** Rol y herramientas pedidos: se guardan para reaplicarlos al retomar. */
   role?: SubagentRole;
   tools?: string[];
+  /** Mensaje que pidió el trabajo, incluso si luego cambia el turno activo. */
+  originMessageId?: string;
   /** Resultado ya calculado antes del reinicio: solo falta entregarlo, no se repite. */
   result?: string;
+}
+
+/** Solo la respuesta final puede confirmar la entrega, nunca un aviso de progreso. */
+export interface BackgroundReceipt {
+  beforeSend: () => boolean;
+  status: 'failed' | 'uncertain' | 'confirmed';
 }
 
 /** Subtareas en segundo plano a la vez por hilo (el pool ya limita a 2 en total). */
@@ -73,6 +81,8 @@ function abortableSleep(ms: number, signal: AbortSignal): Promise<void> {
 export class BackgroundDelegates {
   /** Por hilo, los trabajos en marcha: cada controlador con el borrado de su entrada del diario. */
   readonly #running = new Map<string, Map<AbortController, () => void>>();
+  readonly #pending = new Set<Promise<void>>();
+  #shuttingDown = false;
   readonly #max: number;
   readonly #onError: (err: unknown) => void;
   readonly #retryDelays: readonly number[];
@@ -121,8 +131,13 @@ export class BackgroundDelegates {
   start(
     thread: { key: string; generation: () => number },
     job: BackgroundJob,
-    deliver: (note: string, signal: AbortSignal) => Promise<unknown>,
+    deliver: (
+      note: string,
+      signal: AbortSignal,
+      beforeSend: () => boolean,
+    ) => Promise<BackgroundReceipt['status'] | 'deferred-for-shutdown' | undefined> | Promise<void>,
   ): boolean {
+    if (this.#shuttingDown) return false;
     const set = this.#running.get(thread.key) ?? new Map<AbortController, () => void>();
     if (set.size >= this.#max) return false;
     const ctl = new AbortController();
@@ -145,6 +160,7 @@ export class BackgroundDelegates {
         threadKey: thread.key,
         task: job.task,
         startedAt: job.startedAt ?? Date.now(),
+        ...(job.originMessageId ? { originMessageId: job.originMessageId } : {}),
         ...(job.role ? { role: job.role } : {}),
         ...(job.tools ? { tools: job.tools } : {}),
         ...(job.result !== undefined ? { result: job.result } : {}),
@@ -158,7 +174,7 @@ export class BackgroundDelegates {
       set.delete(ctl);
       if (set.size === 0 && this.#running.get(thread.key) === set) this.#running.delete(thread.key);
     };
-    void (async () => {
+    const pending = (async () => {
       try {
         let note = '';
         // Sin internet o con el modelo caído, la subtarea fallaba y llegaba «no terminó
@@ -190,6 +206,7 @@ export class BackgroundDelegates {
             break;
           }
         }
+        if (this.#shuttingDown) return; // La ejecución pendiente se retoma al arrancar.
         if (ctl.signal.aborted || thread.generation() !== generation) {
           // Cortada a propósito (/stop, hilo nuevo): no se entrega ni se retoma.
           forget();
@@ -206,8 +223,21 @@ export class BackgroundDelegates {
         // mientras el turno espera en cola, así que /stop aún lo alcanza (abortThread
         // lo aborta y borra su entrada del diario) y no se entrega ni se retoma.
         try {
-          await deliver(note, ctl.signal);
-          forget();
+          // Antes de salir a la red: si muere el proceso con el envío en vuelo,
+          // no hay forma de saber si llegó. Telegram no ofrece idempotencia.
+          const status = await deliver(
+            note,
+            ctl.signal,
+            () => this.#journal?.complete(id, note, 'uncertain') !== false,
+          );
+          if (status === 'failed' || status === 'uncertain') {
+            this.#journal?.complete(id, note, status);
+            this.#onError(new Error(`background delivery ${status}`));
+          } else if (status === 'confirmed' || status === undefined) {
+            // Los consumidores sin transporte resuelven sin valor; la cola
+            // también lo hace cuando /stop cancela por cambio de generación.
+            forget();
+          }
         } catch (err) {
           // Sin entrega confirmada la entrada se queda para el próximo arranque.
           this.#onError(err);
@@ -216,7 +246,24 @@ export class BackgroundDelegates {
         cleanup();
       }
     })();
+    this.#pending.add(pending);
+    void pending.then(
+      () => this.#pending.delete(pending),
+      (err) => {
+        this.#pending.delete(pending);
+        this.#onError(err);
+      },
+    );
     return true;
+  }
+
+  /** Bloquea nuevos arranques y corta hijos/entregas sin borrar el diario. */
+  stopForShutdown(): Promise<void>[] {
+    this.#shuttingDown = true;
+    for (const set of this.#running.values()) {
+      for (const ctl of set.keys()) ctl.abort('shutdown');
+    }
+    return [...this.#pending];
   }
 
   /**

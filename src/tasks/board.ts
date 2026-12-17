@@ -22,6 +22,33 @@ export const REPEAT_LABEL: Record<TaskRepeat, string> = {
   mensual: 'cada mes',
 };
 
+/**
+ * Tarea «para el agente» (pull to agent): un estado APARTE del de la tarea (pendiente/hecho no
+ * cambian). `queued` espera, `working` la tiene el agente, `needs_help` espera una respuesta
+ * del dueño, `done` tiene resultado, `failed` tiene el motivo. Este módulo solo guarda el
+ * estado y sus transiciones; quien ejecuta es otro (nada se ejecuta desde aquí).
+ */
+export type AgentPhase = 'queued' | 'working' | 'needs_help' | 'done' | 'failed';
+const AGENT_PHASES: readonly AgentPhase[] = ['queued', 'working', 'needs_help', 'done', 'failed'];
+
+export interface AgentState {
+  phase: AgentPhase;
+  /** Cuándo entró en esta fase (ISO). */
+  at: string;
+  /** Pregunta pendiente del agente (`needs_help`). */
+  question?: string;
+  /** Respuesta del dueño, para la siguiente vuelta (`queued` tras una pregunta). */
+  answer?: string;
+  /** Día en que el resumen de la mañana ya dijo el resultado o el fallo (se dice una sola vez). */
+  briefedDay?: string;
+  /** Lo que sacó el agente (`done`). */
+  result?: string;
+  /** Por qué falló (`failed`). */
+  error?: string;
+}
+
+const AGENT_TEXT_MAX = 2000;
+
 export interface BoardTask {
   id: number;
   /** Chat al que pertenece (la clave del hilo sin el «#hilo»). */
@@ -36,6 +63,8 @@ export interface BoardTask {
   status: TaskStatus;
   /** Día en que el resumen de la mañana avisó de que iba atrasada (se avisa una sola vez). */
   lateNoticeDay?: string;
+  /** Solo si la tarea se le ha pasado al agente. */
+  agent?: AgentState;
   createdAt: string;
   updatedAt: string;
 }
@@ -46,6 +75,9 @@ interface BoardFile {
 }
 
 const MAX_TASKS = 2000;
+
+// Una consulta del panel no puede apartar un JSON ilegible ni presentarlo como vacío.
+type LecturaTablero = 'normal' | 'solo-lectura';
 
 export const STATUS_LABEL: Record<TaskStatus, string> = {
   pendiente: 'pendiente',
@@ -382,6 +414,27 @@ function words(text: string): string[] {
 
 export const chatScope = (scope: string): string => scope.split('#')[0] ?? scope;
 
+/** Solo la petición de la cuenta principal o del panel puede sumar la otra.
+ * El segundo ámbito no se acepta como argumento libre. */
+export type ChatsPrincipales = { readonly owner: number; readonly cuenta: 'main' | 'dm' };
+
+function porFecha(a: BoardTask, b: BoardTask): number {
+  return (
+    a.day.localeCompare(b.day) || (a.time ?? '99').localeCompare(b.time ?? '99') || a.id - b.id
+  );
+}
+
+function semanaDe(all: BoardTask[], day: string, today: string) {
+  const from = weekStart(day);
+  const to = addDays(from, 6);
+  return {
+    from,
+    to,
+    tasks: all.filter((t) => t.day >= from && t.day <= to),
+    overdue: all.filter((t) => t.day < from && t.day < today && t.status !== 'hecho'),
+  };
+}
+
 export class TaskBoard {
   readonly file: string;
   readonly now: () => Date;
@@ -391,21 +444,36 @@ export class TaskBoard {
     this.now = now;
   }
 
-  #read(): BoardFile {
+  #read(modo: LecturaTablero = 'normal'): BoardFile {
     if (!existsSync(this.file)) return { nextId: 1, tasks: [] };
     try {
       const raw = JSON.parse(readFileSync(this.file, 'utf8')) as Partial<BoardFile>;
+      if (modo === 'solo-lectura' && !Array.isArray(raw.tasks)) {
+        throw new Error('Tablero incompleto');
+      }
       const tasks = Array.isArray(raw.tasks) ? raw.tasks : [];
       const maxId = tasks.reduce((m, t) => Math.max(m, Number(t.id) || 0), 0);
       // Una repetida sin hacer no se acumula atrasada: pasa a la próxima desde hoy.
       const today = this.today();
       for (const t of tasks) {
+        const ag = t.agent as unknown;
+        if (
+          ag !== undefined &&
+          !(
+            ag &&
+            typeof ag === 'object' &&
+            AGENT_PHASES.includes((ag as AgentState).phase) &&
+            typeof (ag as AgentState).at === 'string'
+          )
+        )
+          delete t.agent;
         if (!t.repeat || !REPEAT_LABEL[t.repeat] || t.status === 'hecho') continue;
         for (let i = 0; t.day < today && i < 400; i++) t.day = nextOccurrence(t.day, t.repeat);
         delete t.lateNoticeDay;
       }
       return { nextId: Math.max(Number(raw.nextId) || 1, maxId + 1), tasks };
     } catch {
+      if (modo === 'solo-lectura') throw new Error('Tablero no disponible');
       setAsideCorrupt(this.file);
       return { nextId: 1, tasks: [] };
     }
@@ -445,34 +513,55 @@ export class TaskBoard {
     return task;
   }
 
-  all(scope?: string): BoardTask[] {
-    const tasks = this.#read().tasks;
+  all(scope?: string, modo: LecturaTablero = 'normal'): BoardTask[] {
+    const tasks = this.#read(modo).tasks;
     const key = scope === undefined ? undefined : chatScope(scope);
-    return tasks
-      .filter((t) => key === undefined || t.scope === key)
-      .sort(
-        (a, b) =>
-          a.day.localeCompare(b.day) ||
-          (a.time ?? '99').localeCompare(b.time ?? '99') ||
-          a.id - b.id,
-      );
+    return tasks.filter((t) => key === undefined || t.scope === key).sort(porFecha);
   }
 
   /** Tareas de la semana (lunes a domingo) que contiene `day`, más las pendientes atrasadas. */
   week(
     scope: string | undefined,
     day = this.today(),
+    modo: LecturaTablero = 'normal',
   ): { from: string; to: string; tasks: BoardTask[]; overdue: BoardTask[] } {
-    const from = weekStart(day);
-    const to = addDays(from, 6);
-    const all = this.all(scope);
-    const today = this.today();
-    return {
-      from,
-      to,
-      tasks: all.filter((t) => t.day >= from && t.day <= to),
-      overdue: all.filter((t) => t.day < from && t.day < today && t.status !== 'hecho'),
-    };
+    return semanaDe(this.all(scope, modo), day, this.today());
+  }
+
+  /**
+   * La vista de lectura del turno privado. Una sola instantánea; de la otra
+   * lista no salen del tablero ni textos ni ids, solo cuántas quedan abiertas.
+   * Las búsquedas y cambios siguen yendo al ámbito literal de cada chat.
+   */
+  vistaPrincipal({ owner, cuenta }: ChatsPrincipales, hoy: string, soloHoy: boolean) {
+    if (!Number.isSafeInteger(owner) || owner < 1 || (cuenta !== 'main' && cuenta !== 'dm')) {
+      throw new Error('Ámbito de tareas no válido');
+    }
+    const chat = `telegram:${cuenta}:${owner}`;
+    const otro = `telegram:${cuenta === 'main' ? 'dm' : 'main'}:${owner}`;
+    const filas = this.#read('solo-lectura').tasks;
+    const propias = filas.filter((t) => t.scope === chat).sort(porFecha);
+    const semana = semanaDe(propias, hoy, hoy);
+    const fin = soloHoy ? hoy : semana.to;
+    const n = { hoy: 0, semana: 0, anteriores: 0, atrasadas: 0, otras: 0 };
+    for (const t of filas) {
+      if ((t.scope !== chat && t.scope !== otro) || t.status === 'hecho') continue;
+      if (
+        typeof t.day !== 'string' ||
+        !/^\d{4}-\d{2}-\d{2}$/.test(t.day) ||
+        !realDay(t.day) ||
+        (t.status !== 'pendiente' && t.status !== 'en_curso')
+      ) {
+        throw new Error('Tablero no disponible');
+      }
+      if (t.day > fin) continue;
+      if (t.scope === otro) n.otras++;
+      if (t.day === hoy) n.hoy++;
+      if (t.day < hoy) n.atrasadas++;
+      if (t.day < semana.from) n.anteriores++;
+      else n.semana++;
+    }
+    return { semana, n };
   }
 
   /** Busca por número («3») o por palabras («lo del banco»). */
@@ -531,6 +620,20 @@ export class TaskBoard {
     });
   }
 
+  /** Apunta que el resumen de hoy ya dio el resultado o el fallo del agente de estas tareas. */
+  noteAgentBriefed(ids: readonly number[], day = this.today()): void {
+    if (ids.length === 0) return;
+    const data = this.#read();
+    let changed = false;
+    for (const t of data.tasks) {
+      if (ids.includes(t.id) && t.agent && !t.agent.briefedDay) {
+        t.agent.briefedDay = day;
+        changed = true;
+      }
+    }
+    if (changed) this.#write(data);
+  }
+
   /** Apunta que hoy se avisó de estas tareas atrasadas; las ya apuntadas no cambian. */
   noteLate(ids: readonly number[], day = this.today()): void {
     if (ids.length === 0) return;
@@ -543,6 +646,93 @@ export class TaskBoard {
       }
     }
     if (changed) this.#write(data);
+  }
+
+  /** Pasa la tarea al agente (en cola). Una hecha o inexistente no; una ya en marcha se queda como está. */
+  toAgent(id: number): BoardTask | undefined {
+    const data = this.#read();
+    const t = data.tasks.find((x) => x.id === id);
+    if (!t || t.status === 'hecho') return undefined;
+    if (t.agent && (t.agent.phase === 'queued' || t.agent.phase === 'working')) return t;
+    return this.#update(id, (x) => {
+      x.agent = { phase: 'queued', at: this.now().toISOString() };
+    });
+  }
+
+  /** La tarea más antigua en cola (y no hecha), de ese chat si se da. No cambia nada: una por tick. */
+  nextForAgent(scope?: string): BoardTask | undefined {
+    const key = scope === undefined ? undefined : chatScope(scope);
+    return this.#read()
+      .tasks.filter(
+        (t) =>
+          t.agent?.phase === 'queued' &&
+          t.status !== 'hecho' &&
+          (key === undefined || t.scope === key),
+      )
+      .sort((a, b) => (a.agent?.at ?? '').localeCompare(b.agent?.at ?? '') || a.id - b.id)[0];
+  }
+
+  /** `queued` → `working`; si no estaba en cola, nada (así dos ticks no cogen la misma). */
+  agentClaim(id: number): BoardTask | undefined {
+    return this.#agentStep(id, 'queued', 'working', () => ({}));
+  }
+
+  /** `working` → `needs_help` con la pregunta para el dueño. */
+  agentAsk(id: number, question: string): BoardTask | undefined {
+    return this.#agentStep(id, 'working', 'needs_help', () => ({
+      question: sliceSafe(question.trim(), AGENT_TEXT_MAX),
+    }));
+  }
+
+  /** `needs_help` → `queued`, con la respuesta del dueño para el siguiente intento. */
+  agentAnswer(id: number, answer: string): BoardTask | undefined {
+    return this.#agentStep(id, 'needs_help', 'queued', () => ({
+      answer: sliceSafe(answer.trim(), AGENT_TEXT_MAX),
+    }));
+  }
+
+  /** `working` → `done` con el resultado. No marca la tarea como hecha: eso lo decide el dueño. */
+  agentDone(id: number, result: string): BoardTask | undefined {
+    return this.#agentStep(id, 'working', 'done', () => ({
+      result: sliceSafe(result.trim(), AGENT_TEXT_MAX),
+    }));
+  }
+
+  /** `working` → `queued` otra vez (sin red, p. ej.); conserva la respuesta de Nico si la había. */
+  agentRequeue(id: number): BoardTask | undefined {
+    return this.#agentStep(id, 'working', 'queued', () => ({}));
+  }
+
+  /** `working` → `failed` con el motivo. */
+  agentFail(id: number, error: string): BoardTask | undefined {
+    return this.#agentStep(id, 'working', 'failed', () => ({
+      error: sliceSafe(error.trim(), AGENT_TEXT_MAX),
+    }));
+  }
+
+  /** Quita lo del agente, esté en la fase que esté. */
+  agentCancel(id: number): BoardTask | undefined {
+    return this.#update(id, (t) => {
+      delete t.agent;
+    });
+  }
+
+  #agentStep(
+    id: number,
+    from: AgentPhase,
+    to: AgentPhase,
+    extra: () => Partial<AgentState>,
+  ): BoardTask | undefined {
+    const data = this.#read();
+    const task = data.tasks.find((t) => t.id === id);
+    if (!task || task.agent?.phase !== from) return undefined;
+    // Se conserva solo la respuesta pendiente al pasar a trabajar; el resto de campos se limpia.
+    const keepAnswer = to === 'working' || (from === 'working' && to === 'queued');
+    const keep = keepAnswer && task.agent.answer ? { answer: task.agent.answer } : {};
+    task.agent = { phase: to, at: this.now().toISOString(), ...keep, ...extra() };
+    task.updatedAt = this.now().toISOString();
+    this.#write(data);
+    return task;
   }
 
   remove(id: number): BoardTask | undefined {
@@ -570,24 +760,63 @@ export class TaskBoard {
  * Una tarea atrasada sale el primer día que se ve atrasada (y ese mismo día si el resumen
  * se repite), no cada mañana: sigue en el tablero y en el panel, pero no se insiste.
  */
+export interface BriefingTask {
+  title: string;
+  time?: string;
+  late?: boolean;
+  agent?: { phase: 'needs_help' | 'done' | 'failed'; text: string };
+}
+
 export function briefingTasks(
-  board: Pick<TaskBoard, 'all' | 'today' | 'noteLate'>,
+  board: Pick<TaskBoard, 'all' | 'today' | 'noteLate' | 'noteAgentBriefed'>,
   scope: string,
   max = 8,
-): Array<{ title: string; time?: string; late?: boolean }> {
+): BriefingTask[] {
   const today = board.today();
-  const picked = board
-    .all(scope)
-    .filter((t) => t.status !== 'hecho' && t.day <= today)
-    .filter((t) => t.day === today || !t.lateNoticeDay || t.lateNoticeDay === today)
+  const all = board.all(scope);
+  // Lo del agente que Nico debe ver: la pregunta sale cada mañana (le bloquea); el resultado o
+  // el fallo, una vez (el mismo día se repite, como lo atrasado).
+  type AgentItem = { t: BoardTask; phase: 'needs_help' | 'done' | 'failed'; text: string };
+  const agentItems = all.flatMap((t): AgentItem[] => {
+    const a = t.agent;
+    if (!a || t.status === 'hecho') return [];
+    if (a.phase === 'needs_help') return [{ t, phase: a.phase, text: a.question ?? '' }];
+    if (a.phase === 'done' || a.phase === 'failed') {
+      if (a.briefedDay && a.briefedDay !== today) return [];
+      return [{ t, phase: a.phase, text: (a.phase === 'done' ? a.result : a.error) ?? '' }];
+    }
+    return [];
+  });
+  const agentIds = new Set(agentItems.map((x) => x.t.id));
+  const picked = all
+    .filter((t) => t.status !== 'hecho' && t.day <= today && !agentIds.has(t.id))
+    .filter((t) => t.day === today || !t.lateNoticeDay || t.lateNoticeDay === today);
+  const items: Array<BriefingTask & { id: number; day: string }> = [
+    ...picked.map((t) => ({
+      title: t.title,
+      ...(t.day === today && t.time ? { time: t.time } : {}),
+      ...(t.day < today ? { late: true } : {}),
+      id: t.id,
+      day: t.day,
+    })),
+    ...agentItems.map((x) => ({
+      title: x.t.title,
+      ...(x.t.day === today && x.t.time ? { time: x.t.time } : {}),
+      ...(x.t.day < today ? { late: true } : {}),
+      agent: { phase: x.phase, text: x.text },
+      id: x.t.id,
+      day: x.t.day,
+    })),
+  ]
+    .sort((a, b) => a.day.localeCompare(b.day) || a.id - b.id)
     .slice(0, max);
   board.noteLate(
-    picked.filter((t) => t.day < today).map((t) => t.id),
+    items.filter((i) => !i.agent && i.day < today).map((i) => i.id),
     today,
   );
-  return picked.map((t) => ({
-    title: t.title,
-    ...(t.day === today && t.time ? { time: t.time } : {}),
-    ...(t.day < today ? { late: true } : {}),
-  }));
+  board.noteAgentBriefed(
+    items.filter((i) => i.agent && i.agent.phase !== 'needs_help').map((i) => i.id),
+    today,
+  );
+  return items.map(({ id: _id, day: _day, ...rest }) => rest);
 }

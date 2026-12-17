@@ -41,7 +41,7 @@ export function localTimeZone(env: NodeJS.ProcessEnv = process.env): string {
   const configured = env.PA_TIMEZONE?.trim();
   if (configured) {
     try {
-      new Intl.DateTimeFormat('es-ES', { timeZone: configured });
+      wallFormatter(configured);
       return configured;
     } catch {
       // Zona inválida: se cae a la del sistema en lugar de romper el arranque.
@@ -71,35 +71,6 @@ export function applyConfiguredTimeZone(env: NodeJS.ProcessEnv = process.env): s
   return configured;
 }
 
-interface LocalParts {
-  year: number;
-  month: number;
-  day: number;
-  hour: number;
-  minute: number;
-}
-
-function localParts(at: Date, timeZone: string): LocalParts {
-  const fmt = new Intl.DateTimeFormat('en-GB', {
-    timeZone,
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-    hour: '2-digit',
-    minute: '2-digit',
-    hourCycle: 'h23',
-  });
-  const get = (type: string): number =>
-    Number(fmt.formatToParts(at).find((p) => p.type === type)?.value);
-  return {
-    year: get('year'),
-    month: get('month'),
-    day: get('day'),
-    hour: get('hour'),
-    minute: get('minute'),
-  };
-}
-
 const WEEKDAYS = ['domingo', 'lunes', 'martes', 'miércoles', 'jueves', 'viernes', 'sábado'];
 
 function pad(n: number): string {
@@ -113,7 +84,7 @@ function describeDay(year: number, month: number, day: number): string {
 }
 
 export function buildNowNote(at: Date = new Date(), timeZone: string = localTimeZone()): string {
-  const p = localParts(at, timeZone);
+  const p = wallClock(at, timeZone);
   const tomorrow = new Date(Date.UTC(p.year, p.month - 1, p.day + 1, 12));
   return [
     '<now>',
@@ -141,6 +112,28 @@ export function wallDateMinute(d: Date, timeZone: string = localTimeZone()): str
 }
 
 const WALL_WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+
+// Crear Intl.DateTimeFormat en cada turno de una rutina aprendida bloqueaba el
+// hilo cientos de ms. Se reutiliza solo el formato, nunca la fecha o el desfase:
+// cada instante se convierte en su zona, incluidos los cambios de hora.
+const wallFormatters = new Map<string, Intl.DateTimeFormat>();
+function wallFormatter(timeZone: string): Intl.DateTimeFormat {
+  const cached = wallFormatters.get(timeZone);
+  if (cached) return cached;
+  const fmt = new Intl.DateTimeFormat('en-US', {
+    timeZone,
+    year: 'numeric',
+    month: 'numeric',
+    day: 'numeric',
+    hour: 'numeric',
+    minute: 'numeric',
+    weekday: 'short',
+    hourCycle: 'h23',
+  });
+  if (wallFormatters.size >= 32) wallFormatters.clear();
+  wallFormatters.set(timeZone, fmt);
+  return fmt;
+}
 
 /**
  * Instante (ms) de una fecha y hora de pared en la zona configurada (PA_TIMEZONE).
@@ -174,16 +167,7 @@ export function wallClock(
   d: Date,
   timeZone: string = localTimeZone(),
 ): { year: number; month: number; day: number; hour: number; minute: number; weekday: number } {
-  const parts = new Intl.DateTimeFormat('en-US', {
-    timeZone,
-    year: 'numeric',
-    month: 'numeric',
-    day: 'numeric',
-    hour: 'numeric',
-    minute: 'numeric',
-    weekday: 'short',
-    hourCycle: 'h23',
-  }).formatToParts(d);
+  const parts = wallFormatter(timeZone).formatToParts(d);
   const get = (type: Intl.DateTimeFormatPartTypes): string =>
     parts.find((p) => p.type === type)?.value ?? '';
   return {

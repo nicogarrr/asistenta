@@ -359,7 +359,7 @@ describe('la Gate del especialista nunca es mas libre que la del hilo', () => {
 
 describe('cableado real en cli.ts', () => {
   it('el hilo pasa su chat para preguntar, sin botones de «Siempre»', () => {
-    const source = readFileSync(new URL('../src/cli.ts', import.meta.url), 'utf8');
+    const source = readFileSync(new URL('../src/daemon/thread-tools.ts', import.meta.url), 'utf8');
     const start = source.indexOf('const threadTools = (thread: Thread): AgentTool[] => {');
     const block = source.slice(start, source.indexOf('const gateFor = (', start));
     // En Telegram, askOncePerTurn (Permitir/Denegar); en el panel, su tarjeta (expertos-3).

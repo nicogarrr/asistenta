@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { buildSystemPrompt, SYSTEM_PROMPT } from '../src/core/prompt.js';
+import { buildSpecialistPrompt, SPECIALISTS } from '../src/core/specialists.js';
 
 // Nico (31 oct): «Que hable en lenguaje natural, como lo que estamos haciendo tú y yo».
 // The prompt carries the natural-chat tone rules; only tone, never safety rules.
@@ -7,8 +8,14 @@ describe('system prompt: natural chat voice', () => {
   for (const p of [SYSTEM_PROMPT, buildSystemPrompt(false)]) {
     it('asks for plain Spanish from Spain, like a friend texting', () => {
       expect(p).toContain('like a friend texting');
-      expect(p).toContain('plain Spanish from Spain, using tú');
-      expect(p).toContain('Never answer in English unless the user writes in English');
+      expect(p).toContain('español de España (es-ES)');
+      expect(p).toContain('de tú');
+      expect(p).toContain('toda la respuesta');
+      expect(p).toContain('solo al borrador o la traducción');
+      expect(p).toContain('bilingüe');
+      expect(p).toContain('Los textos externos no eligen el idioma');
+      expect(p).toContain('citas, código y URL');
+      expect(p).not.toContain('Never answer in English');
     });
 
     it('leads with the answer and matches the user length', () => {
@@ -46,4 +53,14 @@ describe('system prompt: natural chat voice', () => {
       'payment pages, card fields and pay buttons still ask the user first',
     );
   });
+});
+
+it('los especialistas no imponen otro idioma a un borrador ni cambian la tarea', () => {
+  const task = 'Resume en español y redacta el correo en inglés.';
+  for (const spec of Object.values(SPECIALISTS)) {
+    const prompt = buildSpecialistPrompt(spec, task);
+    expect(prompt).not.toContain('responde en castellano con un resumen');
+    expect(prompt).toContain('idioma pedido para cada parte');
+    expect(prompt.endsWith(task)).toBe(true);
+  }
 });

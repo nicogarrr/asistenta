@@ -30,8 +30,16 @@
  */
 import { randomUUID } from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
-import { memoryScopesFor } from '../memory.js';
-import { sliceSafe } from '../text.js';
+import { log } from '../log.js';
+import { memoryScopesFor, RECALL_STOPWORDS } from '../memory.js';
+import { foldAccents, sliceSafe } from '../text.js';
+import {
+  type Embedder,
+  type EmbeddingCacheStore,
+  fuseRrf,
+  hybridRankDetailed,
+  sharedTokens,
+} from './semantic.js';
 
 /** One conversation. `endedAt` stays null while the session is still open. */
 export interface Session {
@@ -50,6 +58,12 @@ export interface Session {
 export interface SessionExport {
   session: Session;
   turns: Array<{ role: string; text: string; at: number }>;
+}
+
+export interface SessionHybridResult {
+  hits: SessionHit[];
+  /** El embedder falló y contestó el léxico de siempre. */
+  fallback: boolean;
 }
 
 export interface SessionHit {
@@ -176,16 +190,66 @@ function escapeLike(value: string): string {
 }
 
 /**
- * Wrap every whitespace-separated token in double quotes so the query is a
- * conjunction of literal phrases. Commas and parens inside a quoted phrase are
- * plain text to FTS5.
+ * Conversational Spanish/English stopwords common in episodic queries
+ * ("¿qué hicimos con el gimnasio?", "de qué hablamos del coche") that rarely appear
+ * verbatim in the matching turn and would otherwise fail FTS5's implicit AND.
  */
-function matchQuery(query: string): string {
-  return query
-    .split(/\s+/)
-    .filter(Boolean)
-    .map((token) => `"${token.replace(/"/g, '""')}"`)
-    .join(' ');
+const SESSION_STOPWORDS: ReadonlySet<string> = new Set([
+  ...RECALL_STOPWORDS,
+  'hacer',
+  'hice',
+  'hicimos',
+  'hizo',
+  'hacemos',
+  'haciamos',
+  'dije',
+  'dijimos',
+  'dijo',
+  'decir',
+  'hablamos',
+  'hablar',
+  'hable',
+  'vimos',
+  'fuimos',
+  'fui',
+  'estuvimos',
+  'estaba',
+  'hemos',
+  'he',
+  'has',
+  'habia',
+  'hubo',
+  'puedo',
+  'podemos',
+  'puede',
+  'quiero',
+  'queremos',
+  'tengo',
+  'tenemos',
+  'estoy',
+  'estamos',
+  'acerca',
+  'eso',
+  'esa',
+  'esos',
+  'esas',
+]);
+
+/**
+ * Wrap every meaningful token in double quotes so the query is a conjunction of
+ * literal phrases. Punctuation and Spanish stopwords are stripped so natural
+ * questions like "qué hicimos con el gimnasio" match turns mentioning "gimnasio".
+ * If every token is a stopword (or punctuation-only), falls back to the raw tokens.
+ */
+export function matchQuery(query: string): string {
+  const rawTokens = query.split(/\s+/).filter(Boolean);
+  if (rawTokens.length === 0) return '';
+  const words = query.match(/[\p{L}\p{N}]+/gu) ?? [];
+  const meaningful = words.filter(
+    (token) => token.length > 1 && !SESSION_STOPWORDS.has(foldAccents(token)),
+  );
+  const chosen = meaningful.length > 0 ? meaningful : words.length > 0 ? words : rawTokens;
+  return chosen.map((token) => `"${token.replace(/"/g, '""')}"`).join(' ');
 }
 
 /** Window around the match, so the LIKE path returns something snippet-shaped. */
@@ -236,9 +300,11 @@ export class SessionStore {
   readonly ftsAvailable: boolean;
 
   readonly #db: DatabaseSync;
+  readonly #embeddingCache?: EmbeddingCacheStore;
 
-  constructor(opts: { db: DatabaseSync }) {
+  constructor(opts: { db: DatabaseSync; embeddingCache?: EmbeddingCacheStore }) {
     this.#db = opts.db;
+    this.#embeddingCache = opts.embeddingCache;
     this.#db.exec(BASE_SCHEMA);
     this.ftsAvailable = false;
     try {
@@ -250,18 +316,11 @@ export class SessionStore {
       // turns instead.
     }
     if (this.ftsAvailable) {
-      try {
-        // Backfill both indexes from their content tables. A database written by an
-        // older schema (no turns index) or restored from a dump holds rows the
-        // triggers never saw, and `rebuild` is idempotent, so running it on every
-        // open is the cheap way to keep the index honest.
-        this.#db.exec(
-          `INSERT INTO sessions_fts(sessions_fts) VALUES ('rebuild');
-           INSERT INTO session_turns_fts(session_turns_fts) VALUES ('rebuild');`,
-        );
-      } catch {
-        // A build without the 'rebuild' command keeps the trigger-maintained index.
-      }
+      // Only rebuild an external-content FTS5 index when its `_docsize` shadow table is
+      // empty or out-of-sync with the base table (e.g. legacy DB migration or dump restore).
+      // Running `rebuild` unconditionally on every boot is O(N turns) and slows startup.
+      this.#rebuildIfOutOfSync('sessions', 'sessions_fts');
+      this.#rebuildIfOutOfSync('session_turns', 'session_turns_fts');
     }
     try {
       // Provenance column: who opened the session, recorded at write time.
@@ -270,6 +329,27 @@ export class SessionStore {
       this.#db.exec("ALTER TABLE sessions ADD COLUMN origin TEXT NOT NULL DEFAULT 'human'");
     } catch {
       /* already there */
+    }
+  }
+
+  #rebuildIfOutOfSync(
+    baseTable: 'sessions' | 'session_turns',
+    ftsTable: 'sessions_fts' | 'session_turns_fts',
+  ): void {
+    try {
+      const base = this.#db.prepare(`SELECT COUNT(*) AS n FROM ${baseTable}`).get() as
+        | { n: number }
+        | undefined;
+      const baseCount = Number(base?.n ?? 0);
+      const indexed = this.#db.prepare(`SELECT COUNT(*) AS n FROM ${ftsTable}_docsize`).get() as
+        | { n: number }
+        | undefined;
+      const indexedCount = Number(indexed?.n ?? 0);
+      if (baseCount !== indexedCount) {
+        this.#db.exec(`INSERT INTO ${ftsTable}(${ftsTable}) VALUES ('rebuild');`);
+      }
+    } catch {
+      // A build without `_docsize` or the 'rebuild' command keeps the trigger-maintained index.
     }
   }
 
@@ -323,6 +403,89 @@ export class SessionStore {
       }
     }
     return this.#searchLike(needle, scope, cap);
+  }
+
+  /** Ámbitos con sesiones: de aquí sale el recall transversal al dueño. */
+  scopes(): string[] {
+    const rows = this.#db.prepare('SELECT DISTINCT scope FROM sessions').all() as Array<{
+      scope: string | null;
+    }>;
+    return rows.map((r) => r.scope ?? '').sort();
+  }
+
+  /**
+   * Búsqueda híbrida de sesiones (`memory action=history`): el léxico de
+   * siempre primero y, detrás, lo que solo el semántico rescata. La bolsa es
+   * el léxico (50) más las sesiones recientes (200): una paráfrasis sin
+   * palabras en común no entra por el léxico, pero sí por lo reciente. Si el
+   * embedder falla, contesta el léxico y `fallback: true`.
+   */
+  async searchHybrid(
+    query: string,
+    scope: string | undefined,
+    embedder: Embedder,
+    limit = 5,
+  ): Promise<SessionHybridResult> {
+    const cap = Math.max(1, Math.floor(limit));
+    const lexical = this.search(query, scope, 50);
+    const seen = new Set(lexical.map((h) => h.sessionId));
+    const candidates: SessionHit[] = [...lexical];
+    for (const s of this.#recentForSearch(scope, 200)) {
+      if (seen.has(s.id)) continue;
+      seen.add(s.id);
+      candidates.push({
+        sessionId: s.id,
+        title: s.title,
+        summary: s.summary ?? '',
+        snippet: s.summary ?? s.title,
+        at: s.startedAt,
+      });
+    }
+    if (candidates.length === 0) return { hits: [], fallback: false };
+    const text = (h: SessionHit): string => `${h.title} ${h.summary} ${h.snippet}`;
+    let ranked: Awaited<ReturnType<typeof hybridRankDetailed<SessionHit>>>;
+    try {
+      ranked = await hybridRankDetailed({
+        query,
+        items: candidates,
+        text,
+        lexical: (h, q) => sharedTokens(text(h), q),
+        embedder,
+        limit: candidates.length,
+        cache: this.#embeddingCache,
+        scope: 'sessions',
+        entryId: (h) => h.sessionId,
+      });
+    } catch (err) {
+      log.warn('semantic session recall unavailable, lexical fallback', {
+        err: err instanceof Error ? err.message : String(err),
+      });
+      return { hits: lexical.slice(0, cap), fallback: true };
+    }
+    const hits = fuseRrf({
+      lexical,
+      ranked,
+      lexicalId: (h) => h.sessionId,
+      semanticId: (h) => h.sessionId,
+      toOutput: (hit) => hit.item,
+      limit: cap,
+    });
+    return { hits, fallback: false };
+  }
+
+  /** Recent sessions matching the same thread+#main scope visibility used by `search`. */
+  #recentForSearch(scope: string | undefined, limit: number): Session[] {
+    const cap = Math.max(1, Math.floor(limit));
+    const { filter, scopes } = scopeFilter(scope);
+    const rows = this.#db
+      .prepare(
+        `SELECT s.id, s.scope, s.title, s.started_at, s.ended_at, s.summary
+           FROM sessions s
+          WHERE 1=1${filter}
+          ORDER BY s.started_at DESC, s.rowid DESC LIMIT ?`,
+      )
+      .all(...scopes, cap) as SessionRow[];
+    return rows.map(mapSession);
   }
 
   /**

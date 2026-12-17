@@ -106,11 +106,20 @@ describe('read-only unified overview', () => {
   });
   it('wires command and tool to one owner-gated reader, not a new mail route', async () => {
     const cli = await readFile(new URL('../src/cli.ts', import.meta.url), 'utf8');
-    expect(cli).toContain('createAgendaTool((days) => personalAgenda(inboundFor(thread), days))');
-    const overview = cli.slice(
-      cli.indexOf('  const personalAgenda ='),
-      cli.indexOf('  const cmdMemory ='),
+    // Fase 2/4 del troceo: la tool se cablea en thread-tools y personalAgenda
+    // vive en daemon/comandos-rutinas.ts.
+    const threadTools = await readFile(
+      new URL('../src/daemon/thread-tools.ts', import.meta.url),
+      'utf8',
     );
+    expect(threadTools).toContain(
+      'createAgendaTool((days) => personalAgenda(inboundFor(thread), days))',
+    );
+    const rutinas = await readFile(
+      new URL('../src/daemon/comandos-rutinas.ts', import.meta.url),
+      'utf8',
+    );
+    const overview = rutinas.slice(rutinas.indexOf('  const personalAgenda ='));
     expect(overview).toContain('inbound.authorised && isOwnerDm(inbound, vigilanteOwnerId)');
     expect(overview).toContain('await personalAgenda(inbound)');
     expect(overview).toContain("args.trim() === 'rutinas'");

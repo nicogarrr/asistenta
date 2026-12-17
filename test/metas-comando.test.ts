@@ -258,8 +258,12 @@ describe('/metas: avance y botones sin pasar por el modelo', () => {
   it('cli.ts: /metas es solo del dueño y está registrado', () => {
     const cli = readFileSync(new URL('../src/cli.ts', import.meta.url), 'utf8');
     expect(cli).toContain("{ names: ['metas']");
-    const i = cli.indexOf('const cmdMetas');
-    expect(cli.slice(i, i + 400)).toContain('isOwnerDm(inbound, vigilanteOwnerId)');
+    const varios = readFileSync(
+      new URL('../src/daemon/comandos-varios.ts', import.meta.url),
+      'utf8',
+    );
+    const i = varios.indexOf('const cmdMetas');
+    expect(varios.slice(i, i + 400)).toContain('isOwnerDm(inbound, vigilanteOwnerId)');
     expect(cli).toContain('humanRepliedAfter: () => false');
   });
 });

@@ -66,7 +66,11 @@ describe('compra: la señal del turno llega a la pregunta', () => {
   it('cli.ts lleva la señal de la compra hasta la pregunta de Telegram', async () => {
     const { readFileSync } = await import('node:fs');
     const src = readFileSync(new URL('../src/cli.ts', import.meta.url), 'utf8');
-    expect(src).toContain(
+    const threadToolsSrc = readFileSync(
+      new URL('../src/daemon/thread-tools.ts', import.meta.url),
+      'utf8',
+    );
+    expect(threadToolsSrc).toContain(
       'requireApproval: (action, summary, signal) => askCheckout(thread, action, summary, signal)',
     );
     expect(src).toContain('askOncePerTurn(thread, q, s)');

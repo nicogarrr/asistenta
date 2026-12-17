@@ -106,6 +106,25 @@ function defaultSpawn(): HostSpawn {
     ) as ChildProcessWithoutNullStreams;
 }
 
+/**
+ * Un solo host por proceso, compartido por el backend de pantalla y por el
+ * comparador/recorte de capturas. `defaultRunner` y el camino de `verify.ts`
+ * lo usan, así una acción y su diff no pagan dos PowerShell persistentes.
+ */
+let sharedHost: PsHost | undefined;
+
+/** El host compartido (se crea en la primera llamada). */
+export function sharedPsHost(): PsHost {
+  sharedHost ??= new PsHost();
+  return sharedHost;
+}
+
+/** Solo para pruebas: cierra y olvida el host compartido. */
+export function resetSharedPsHost(): void {
+  sharedHost?.close();
+  sharedHost = undefined;
+}
+
 export class PsHost {
   readonly #spawnHost: HostSpawn;
   readonly #timeoutMs: number;

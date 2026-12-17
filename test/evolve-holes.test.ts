@@ -16,17 +16,21 @@ import { runWeek } from '../src/evolve/loop.js';
 import { cleanEnv, parseJsonReport } from '../src/evolve/measure.js';
 import { proposerEnv } from '../src/evolve/run.js';
 import { judge, type Measurement, touchesForbidden } from '../src/evolve/score.js';
+import { named } from './evolve-fixture-names.js';
 
-const m = (over: Partial<Measurement> = {}): Measurement => ({
-  passed: 100,
-  failed: 0,
-  checks: 10,
-  checksFailed: 0,
-  durationMs: 1000,
-  passingTests: ['t::a'],
-  failingTests: [],
-  ...over,
-});
+const m = (over: Partial<Measurement> = {}): Measurement =>
+  named({
+    passed: 100,
+    failed: 0,
+    checks: 10,
+    checksFailed: 0,
+    passingChecks: Array.from({ length: 10 }, (_, i) => `c${i}`),
+    failingChecks: [],
+    durationMs: 1000,
+    passingTests: ['t::a'],
+    failingTests: [],
+    ...over,
+  });
 
 describe('regresion por test, no por conteo', () => {
   it('arregla 2 y rompe 1: baja el conteo de fallos pero NO se promueve', () => {

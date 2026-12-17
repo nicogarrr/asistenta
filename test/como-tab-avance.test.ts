@@ -42,7 +42,8 @@ describe('nota de progreso: solo en hitos reales', () => {
 
   it('cli.ts usa los hitos en vez del reloj de 25 s / 45 s', () => {
     const src = readFileSync(new URL('../src/cli.ts', import.meta.url), 'utf8');
+    const runTurnSrc = readFileSync(new URL('../src/daemon/run-turn.ts', import.meta.url), 'utf8');
     expect(src).not.toMatch(/now - startedAt > 25_000 && now - lastStatusAt > 45_000/);
-    expect(src).toMatch(/milestones\.due\(now - startedAt, now, lastSummary\)/);
+    expect(runTurnSrc).toMatch(/milestones\.due\(now - startedAt, now, lastSummary\)/);
   });
 });

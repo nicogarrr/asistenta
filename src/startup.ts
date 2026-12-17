@@ -1,4 +1,11 @@
 /** Startup checks and a last-resort reply boundary, with no model request. */
+
+/** ¿El fallo del proveedor es que falta la clave (y no otra cosa)? */
+export function faltaClaveModelo(error: unknown): boolean {
+  const text = error instanceof Error ? error.message : '';
+  return /no (OpenRouter |Gemini )?API key/i.test(text);
+}
+
 export function startupFailureMessage(error: unknown): string {
   const text = error instanceof Error ? error.message : '';
   if (/no OpenRouter API key/i.test(text))

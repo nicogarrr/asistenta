@@ -259,6 +259,26 @@ export function lineasAdjuntos(refs: string[], now: number = Date.now()): string
 }
 
 /**
+ * La misma foto de aprobación, para quien sube por ruta sin leer el fichero
+ * (subida en el navegador): gasta la foto y dice si el fichero sigue siendo
+ * el que se enseñó. Sin foto (nadie lo aprobó) o cambiado: no.
+ */
+export function adjuntoComoAprobado(ref: string): Adjunto {
+  const seen = vistos.get(ref.trim());
+  vistos.delete(ref.trim());
+  const a = mirarAdjunto(ref);
+  if (!a.ok) return a;
+  if (!seen) return { ok: false, ref: ref.trim(), why: 'no salía en la pregunta que aprobaste' };
+  if (seen.size !== a.size || seen.mtimeMs !== a.mtimeMs)
+    return {
+      ok: false,
+      ref: ref.trim(),
+      why: 'cambió después de que lo aprobaras; pídemelo otra vez',
+    };
+  return a;
+}
+
+/**
  * Lee los adjuntos para enviarlos. Falla entero (nada sale) si alguno no vale, si pasa
  * del tope o si cambió desde la aprobación.
  */

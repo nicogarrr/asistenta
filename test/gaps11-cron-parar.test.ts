@@ -35,7 +35,7 @@ function harness(run: (t: FakeThread) => Promise<unknown>) {
               return run(thread);
             }) as unknown as TickThread['agent']['run'],
           },
-          gate: { clearSession: () => {} },
+          gate: { clearSession: () => {}, markAutonomous: () => {} },
         };
         t = thread;
         threads.set(key, t);

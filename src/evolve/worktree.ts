@@ -220,6 +220,25 @@ export function sandboxGitFingerprint(dir: string): string {
   return h.digest('hex');
 }
 
+/** Common dir de git sin invocar git: .git directorio, o gitdir+commondir. */
+function gitCommonDir(root: string): string | null {
+  const dotGit = join(root, '.git');
+  try {
+    if (lstatSync(dotGit).isDirectory()) return dotGit;
+    const m = /^gitdir:\s*(.+?)\s*$/m.exec(readFileSync(dotGit, 'utf8'));
+    if (!m?.[1]) return null;
+    const priv = isAbsolute(m[1]) ? m[1] : join(root, m[1]);
+    const commondir = join(priv, 'commondir');
+    if (existsSync(commondir)) {
+      const rel = readFileSync(commondir, 'utf8').trim();
+      return isAbsolute(rel) ? rel : join(priv, rel);
+    }
+    return priv;
+  } catch {
+    return null;
+  }
+}
+
 /**
  * Huella de lo que hace ejecutar código a git en el repo del kernel: su config (core.fsmonitor,
  * core.hooksPath, alias…) y la carpeta de hooks, compartidas por todos los worktrees. Se lee
@@ -227,8 +246,12 @@ export function sandboxGitFingerprint(dir: string): string {
  * `git status` que lo comprueba.
  */
 export function gitControlFingerprint(root: string, home: string = homedir()): string {
-  let common = git(root, ['rev-parse', '--git-common-dir']);
-  if (!isAbsolute(common)) common = join(root, common);
+  // Sin llamar a git (ver arriba): el common dir se resuelve leyendo .git a
+  // mano —directorio, o fichero `gitdir:` de un worktree con su `commondir`—.
+  // Invocar git aquí ejecutaría lo plantado (fsmonitor/hooks) y en entornos
+  // con un git que sanea la config destruiría la evidencia antes de leerla.
+  const common = gitCommonDir(root);
+  if (!common) return 'no-git';
   const h = createHash('sha256');
   const add = (rel: string): void => {
     const p = join(common, rel);

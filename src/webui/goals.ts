@@ -1,19 +1,39 @@
+import { parseChatKey } from '../channels/types.js';
 import { type GoalStore, splitGoalScope } from '../goals/store.js';
+import { isOwnerPrivateScope } from '../owner-scope.js';
+
+interface PanelTelegramBot {
+  account: string;
+  username: string | null;
+}
 
 /** The panel belongs to the configured owner, not every conversation in the DB. */
 export function ownerGoals(
   store: Pick<GoalStore, 'list'>,
   ownerId: string | number | null | undefined,
+  telegram?: PanelTelegramBot,
 ) {
   if (ownerId == null || !/^\d+$/.test(String(ownerId))) {
     throw new Error('Propietario del panel no configurado');
   }
-  const ownerChat = `telegram:dm:${ownerId}`;
   return store
     .list()
-    .filter((goal) => splitGoalScope(goal.scope).chatKey === ownerChat)
+    .filter((goal) => isOwnerPrivateScope(splitGoalScope(goal.scope).chatKey, ownerId))
     .map((goal) => {
-      const { thread } = splitGoalScope(goal.scope);
+      const { chatKey, thread } = splitGoalScope(goal.scope);
+      // /api/chat solo escribe en este ámbito exacto (cli.ts), no en cualquier #main.
+      const panelChatAvailable = goal.scope === `telegram:dm:${ownerId}#main`;
+      const telegramAnswer =
+        goal.status === 'blocked' &&
+        !panelChatAvailable &&
+        telegram &&
+        parseChatKey(chatKey).account === telegram.account
+          ? {
+              bot: /^[A-Za-z][A-Za-z0-9_]{4,31}$/.test(telegram.username ?? '')
+                ? telegram.username
+                : null,
+            }
+          : null;
       return {
         id: goal.id,
         scope: goal.scope,
@@ -24,7 +44,8 @@ export function ownerGoals(
         blockedReason: goal.blockedReason,
         lastOutcome: goal.lastOutcome,
         updatedAt: goal.updatedAt,
-        panelChatAvailable: thread === 'main',
+        panelChatAvailable,
+        ...(telegramAnswer ? { telegramAnswer } : {}),
       };
     });
 }
@@ -36,9 +57,9 @@ export function createOwnerGoalsReader() {
     initialize(store: Pick<GoalStore, 'list'>, ownerId: number | null) {
       ready = { store, ownerId };
     },
-    read() {
+    read(telegram?: PanelTelegramBot) {
       if (!ready) return null;
-      return ownerGoals(ready.store, ready.ownerId);
+      return ownerGoals(ready.store, ready.ownerId, telegram);
     },
   };
 }

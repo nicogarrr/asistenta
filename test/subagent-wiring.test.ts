@@ -34,6 +34,7 @@ const { createChildGate, createDelegateWiring, SUBAGENT_DENIED_TOOLS } = await i
   '../src/core/subagent-wiring.js'
 );
 const { SUBAGENT_SAFE_TOOLS } = await import('../src/core/subagent-runner.js');
+const { usageForSession } = await import('../src/core/usage.js');
 
 afterAll(() => {
   rmSync(stateDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
@@ -239,6 +240,28 @@ describe('e2e delegate con modelo simulado', () => {
     expect(seenToolNames[0]).toEqual([]);
   });
 
+  it('el uso que devuelve el PersonalAgent real con proveedor simulado llega al diario', async () => {
+    const { forThread } = wiring();
+    const owner = 'test:contabilidad-hijo-real';
+    const delegate = forThread(() => ALL_PARENT, undefined, undefined, owner);
+    faux.setResponses([
+      scripted(() => calls(['read', { path: 'nota-de-prueba.md' }])),
+      scripted(() => fauxAssistantMessage('Resumen sintético.')),
+    ]);
+
+    await delegate.execute('consumo', { task: 'lee la nota y resume' } as never);
+
+    expect(ran).toEqual(['read']);
+    expect(faux.state.callCount).toBe(2);
+    const usage = usageForSession(owner);
+    // Dos respuestas del mismo modelo acumuladas en una fila, no dos facturas.
+    expect(usage.calls).toBe(1);
+    // Faux con caché reparte toda la entrada entre lectura y escritura.
+    expect(usage.cacheReadTokens).toBeGreaterThan(0);
+    expect(usage.cacheWriteTokens).toBeGreaterThan(0);
+    expect(usage.outputTokens).toBeGreaterThan(0);
+  });
+
   it('hijo nuevo por tarea: el segundo no ve el contexto del primero', async () => {
     const { tool: delegate } = wiring();
     const contexts: unknown[] = [];
@@ -296,7 +319,7 @@ describe('e2e delegate con modelo simulado', () => {
 
 describe('Telegram thread tool registration', () => {
   it('registers each tool factory once in the actual threadTools array', () => {
-    const source = readFileSync(new URL('../src/cli.ts', import.meta.url), 'utf8');
+    const source = readFileSync(new URL('../src/daemon/thread-tools.ts', import.meta.url), 'utf8');
     const start = source.indexOf('const threadTools = (thread: Thread): AgentTool[] => {');
     const end = source.indexOf('const raw = toolsForMode(all, desktop);', start);
     expect(start).toBeGreaterThan(0);
