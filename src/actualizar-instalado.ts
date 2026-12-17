@@ -12,7 +12,6 @@ import { join } from 'node:path';
 export const RELEASES_API = 'https://api.github.com/repos/nicogarrr/asistenta/releases/latest';
 export const RELEASES_PAGE = 'https://github.com/nicogarrr/asistenta/releases';
 export const SHA_ASSET = 'Asistenta-Instalador.sha256';
-const EXE_ASSET = /^Asistenta-Instalador-[\w.-]+\.exe$/;
 const MAX_EXE_BYTES = 400 * 1024 * 1024;
 const MAX_SHA_BYTES = 4096;
 /** Solo GitHub: la API, la página de descarga y donde GitHub guarda los ficheros. */
@@ -57,13 +56,17 @@ function allowed(url: string): boolean {
   }
 }
 
-/** La huella del .exe en el fichero .sha256 («<64 hex>  <nombre>»). */
+/** La huella del .exe (o null si faltan datos o se contradicen). */
 export function shaFor(text: string, name: string): string | null {
+  let hash: string | null = null;
   for (const line of text.split(/\r?\n/)) {
     const m = /^([0-9a-f]{64}) [ *]?(\S+)$/i.exec(line.trim());
-    if (m && m[2] === name) return (m[1] ?? '').toLowerCase();
+    if (!m?.[1] || m[2] !== name) continue;
+    const candidate = m[1].toLowerCase();
+    if (hash !== null && candidate !== hash) return null;
+    hash = candidate;
   }
-  return null;
+  return hash;
 }
 
 export interface InstaladoDeps {
@@ -94,7 +97,13 @@ async function get(deps: InstaladoDeps, url: string, max: number, json = false):
   return buf;
 }
 
-type Asset = { name?: unknown; browser_download_url?: unknown };
+type Asset = { name?: unknown; browser_download_url?: unknown } | null;
+
+/** No se elige arbitrariamente entre dos adjuntos con el mismo nombre. */
+function uniqueAsset(assets: readonly Asset[], name: string): Asset | undefined {
+  const matches = assets.filter((a) => a?.name === name);
+  return matches.length === 1 ? matches[0] : undefined;
+}
 
 /** Busca la versión publicada más reciente y, si es nueva, instala su .exe encima. */
 export async function instalarUltima(deps: InstaladoDeps): Promise<number> {
@@ -113,29 +122,34 @@ export async function instalarUltima(deps: InstaladoDeps): Promise<number> {
     );
     return 1;
   }
-  const tag = typeof rel.tag_name === 'string' ? rel.tag_name : '';
+  const tag = typeof rel?.tag_name === 'string' ? rel.tag_name.trim() : '';
   if (!isNewer(tag, deps.current)) {
     deps.out(`Ya tienes la última versión (${deps.current}).`);
     return 0;
   }
-  const assets = Array.isArray(rel.assets) ? rel.assets : [];
+  const assets = Array.isArray(rel?.assets) ? rel.assets : [];
   const url = (a?: Asset) =>
     typeof a?.browser_download_url === 'string' ? a.browser_download_url : '';
-  const exe = assets.find((a) => typeof a.name === 'string' && EXE_ASSET.test(a.name));
-  const sha = assets.find((a) => a.name === SHA_ASSET);
   const version = tag.replace(/^v/, '');
-  if (!exe || !sha || !url(exe) || !url(sha)) {
+  const name = `Asistenta-Instalador-${version}.exe`;
+  // El SHA solo valida bytes, no que sirvan para la release que queremos instalar.
+  const exeUrl = url(uniqueAsset(assets, name));
+  const shaUrl = url(uniqueAsset(assets, SHA_ASSET));
+  if (!exeUrl || !shaUrl) {
     deps.out(
-      `Hay una versión nueva (${version}), pero sin instalador adjunto. Para actualizar, ${MANUAL}`,
+      `Hay una versión nueva (${version}), pero sin instalador adjunto inequívoco para esa versión. Para actualizar, ${MANUAL}`,
     );
     return 1;
   }
-  const name = String(exe.name);
   let file: string;
   try {
-    const expected = shaFor((await get(deps, url(sha), MAX_SHA_BYTES)).toString('utf8'), name);
-    const buf = await get(deps, url(exe), MAX_EXE_BYTES);
-    if (!expected || createHash('sha256').update(buf).digest('hex') !== expected) {
+    const expected = shaFor((await get(deps, shaUrl, MAX_SHA_BYTES)).toString('utf8'), name);
+    if (!expected) {
+      deps.out('No hay una huella SHA-256 inequívoca para esa versión. No descargo el instalador.');
+      return 1;
+    }
+    const buf = await get(deps, exeUrl, MAX_EXE_BYTES);
+    if (createHash('sha256').update(buf).digest('hex') !== expected) {
       deps.out(
         'El instalador descargado no coincide con su huella SHA-256: no lo uso. No he tocado nada.',
       );
