@@ -170,6 +170,31 @@ it.each(['iphone', 'android'] as const)(
   },
 );
 
+it.each(['iphone', 'android'] as const)(
+  'una coordenada o una transición no cierran el recibo tras reiniciar en %s',
+  async (plataforma) => {
+    const origen = simular();
+    const r = await origen.tool.execute('m', { ...gesto, plataforma });
+    const id = valor(r, 'recibo_final');
+    const nueva = simular();
+    const pedir = { ...leer, plataforma, run_id: id, verificacion: 'cambio' } as const;
+    for (const [texto, buscar] of [
+      ['«Otro» centro (144, 30)', '144'],
+      ['«Loading…» centro (18, 30)', undefined],
+    ] as const) {
+      nueva.ponerPantalla(texto);
+      const sin = await nueva.tool.execute('sin', { ...pedir, buscar });
+      expect(sin.details).not.toHaveProperty('verificado');
+      expect(nueva.recibos.pendientes(plataforma).map((x) => x.id)).toEqual([id]);
+    }
+    nueva.ponerPantalla('«144» centro (12, 28)');
+    const visible = await nueva.tool.execute('con', { ...pedir, buscar: '144' });
+    expect(visible.details).toMatchObject({ verificado: id, recibo_final: id });
+    expect(nueva.peticiones).toEqual(['leer', 'leer', 'leer']);
+    expect(origen.peticiones).toEqual(['tocar']);
+  },
+);
+
 it('un recibo cerrado no reaparece; localiza el run vivo sin exponer texto al almacén', async () => {
   const s = simular();
   const r = await s.tool.execute('envio', gesto);

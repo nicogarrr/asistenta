@@ -91,6 +91,118 @@ it.each(['iphone', 'android'] as const)(
   },
 );
 
+it.each([
+  ['iphone', "StaticText, label: 'Cargando…' (sin coordenadas)", undefined, 'vista-en-transicion'],
+  [
+    'iphone',
+    "Application, label: 'Viajes' centro (195, 422)\nStaticText, label: 'Cargando…' (sin coordenadas)",
+    'Cargando',
+    'vista-en-transicion',
+  ],
+  ['android', '«Loading...» centro (12, 14)', 'Loading', 'vista-en-transicion'],
+  ['android', '«Cargando...» centro (12, 14)', 'Cargando', 'vista-en-transicion'],
+  [
+    'iphone',
+    '«144» centro (11, 12)\nActivityIndicator centro (4, 5)',
+    '144',
+    'vista-en-transicion',
+  ],
+  ['iphone', 'Processing…', undefined, 'vista-en-transicion'],
+  [
+    'iphone',
+    "Application, label: 'Viajes' centro (195, 422)\nStaticText, label: 'Otro' centro (144, 116)",
+    '144',
+    'sin-evidencia',
+  ],
+  ['android', '«Otro» centro (144, 116) [pulsable]', '144', 'sin-evidencia'],
+  ['android', '«Otro» centro (144, 116) [pulsable]', 'pulsable', 'sin-evidencia'],
+  ['iphone', "Button, label: 'Otro', id: 'pedido-144', centro (29, 116)", '144', 'sin-evidencia'],
+  ['iphone', "Button, id: 'pedido-144', centro (29, 116)", undefined, 'sin-evidencia'],
+  [
+    'iphone',
+    "Application, label: 'Viajes', centro (195, 422)\nButton, label: 'Atrás', centro (20, 32)",
+    'Viajes',
+    'sin-evidencia',
+  ],
+  [
+    'iphone',
+    'OCR local del iPhone. Comprueba la posición antes de tocar.\n«Otro» centro (10, 20)',
+    'posición',
+    'sin-evidencia',
+  ],
+  ['android', '«14:44» centro (144, 0)', undefined, 'sin-evidencia'],
+  ['android', '«Pedido 1144» centro (10, 32)', '144', 'sin-evidencia'],
+  ['iphone', "StaticText, label: '1.144 €', centro (24, 80)", '144', 'sin-evidencia'],
+  ['iphone', "StaticText, label: '144 cortado centro (22, 32)", '144', 'lectura-incompleta'],
+  ['android', '«144» centro (12,', '144', 'lectura-incompleta'],
+] as const)(
+  'conserva la lectura de %s sin acreditar el gesto con %s',
+  async (plataforma, texto, buscar, motivo) => {
+    const { tool, guardia, toques } = simular({ ok: true, texto });
+    const toque = step(
+      'tocar',
+      await tool.execute('m', { ...gesto, plataforma, finalidad: 'enviar' }),
+    );
+    const lectura = await tool.execute('l', { ...leer, plataforma, buscar });
+    expect(lectura.details).not.toHaveProperty('verificado');
+    expect(lectura.details).toMatchObject({ problema_lectura: motivo, vista: expect.any(String) });
+    expect(lectura.content[0]).toMatchObject({
+      text: expect.stringContaining(buscar ?? texto),
+    });
+    expect(guardia.estado(plataforma).needs).toHaveLength(1);
+    expect(unverifiedDone('Hecho', [toque, step('leer', lectura)])).toContain('pendiente');
+    expect(toques()).toBe(1);
+  },
+);
+
+it.each([
+  ['iphone', "StaticText, label: '144', centro (22, 32)", '144'],
+  ['iphone', "TextField, value: '0' (sin coordenadas)", '0'],
+  ['iphone', "Button, label: 'Envío 144', id: 'interno', centro (12, 48)", 'envio 144'],
+  [
+    'iphone',
+    'OCR local del iPhone. Comprueba la posición antes de tocar.\n«144» centro (22, 32)',
+    '144',
+  ],
+  ['android', '«144» centro (22, 32) [pulsable]', '144'],
+  ['android', '«Order 144 delivered» centro (22, 32)', 'delivered'],
+  ['iphone', "StaticText, label: 'Total 14,40 €', centro (12, 48)", '14,40'],
+  ['android', '«Descargando el mapa» centro (22, 32)', 'mapa'],
+] as const)(
+  'mantiene la cifra o el resultado visible en %s: %s',
+  async (plataforma, texto, buscar) => {
+    const { tool, guardia, toques } = simular({ ok: true, texto });
+    await tool.execute('m', { ...gesto, plataforma, finalidad: 'confirmar' });
+    const r = await tool.execute('l', { ...leer, plataforma, buscar });
+    expect(r.details).toMatchObject({ verificado: 'a' });
+    expect(guardia.estado(plataforma).needs).toEqual([]);
+    expect(toques()).toBe(1);
+  },
+);
+
+it.each([
+  { texto: 'Resultado 144', lectura_incompleta: true },
+  { texto: 'Resultado 144', lectura_incompleta: 'false' },
+  { texto: `Resultado 144\n${'x'.repeat(12_000)}` },
+])('una lectura parcial nunca cierra el pendiente (caso %#)', async (respuesta) => {
+  const { tool, guardia } = simular({ ok: true, ...respuesta });
+  await tool.execute('m', { ...gesto, finalidad: 'enviar' });
+  const r = await tool.execute('l', { ...leer, buscar: '144' });
+  expect(r.details).toMatchObject({ problema_lectura: 'lectura-incompleta' });
+  expect(guardia.estado('iphone').needs).toHaveLength(1);
+});
+
+it('una lectura normal no oculta transiciones, recortes ni coincidencias de posición', async () => {
+  const texto = '«Cargando…» centro (144, 10)';
+  const { tool, toques } = simular({ ok: true, texto, lectura_incompleta: true });
+  const r = await tool.execute('m', { plataforma: 'android', action: 'leer', buscar: '144' });
+  expect(r.content[0]).toMatchObject({ text: expect.stringContaining(texto) });
+  expect(r.details).toMatchObject({ vista: expect.any(String) });
+  expect(r.details).not.toHaveProperty('problema_lectura');
+  expect(r.details).not.toHaveProperty('verificado');
+  expect(toques()).toBe(0);
+});
+
 it.each(['desconocido', 'no-enviado'])(
   'una entrega %s contradictoria con ok no permite repetir el toque',
   async (entrega) => {
