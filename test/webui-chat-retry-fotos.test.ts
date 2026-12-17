@@ -43,10 +43,10 @@ describe('panel: «Reintentar» de un mensaje con fotos explica que se repite de
 
   it('cli.ts distingue «nada que repetir» de «llevaba fotos» y sigue sin repetir fotos', () => {
     const src = readFileSync(new URL('../src/cli.ts', import.meta.url), 'utf8');
-    const i = src.indexOf('retry: async () => {');
+    const i = src.indexOf('retry: async (signal) => {');
     expect(i).toBeGreaterThan(0);
     const bloque = src.slice(i, i + 1800);
-    expect(bloque).toContain('if (!last) return null;');
+    expect(bloque).toContain('if (!last || last.panelVigente?.() === false) return null;');
     expect(bloque).toContain("if (last.images?.length) return 'con-fotos';");
     expect(bloque.indexOf("return 'con-fotos'")).toBeLessThan(bloque.indexOf('runPanelChat('));
   });

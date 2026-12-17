@@ -401,6 +401,8 @@ export async function turnoVoz(
               v && v.data.length > 0 ? { mime: v.mimeType, data: v.data.toString('base64') } : null,
             )
             .catch(() => null),
+          undefined,
+          deps.corte,
         ),
       };
     }

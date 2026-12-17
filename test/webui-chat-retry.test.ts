@@ -60,10 +60,12 @@ describe('panel: «Reintentar» repite el último turno (POST /api/chat/retry)',
 
   it('cli.ts cablea retry con el rebobinado de /reintentar y sin fotos', () => {
     const src = readFileSync(new URL('../src/cli.ts', import.meta.url), 'utf8');
-    const i = src.indexOf('retry: async () => {');
+    const i = src.indexOf('retry: async (signal) => {');
     expect(i).toBeGreaterThan(0);
     const bloque = src.slice(i, i + 1800);
     expect(bloque).toContain('lastTurns.get(thread.key)');
+    expect(bloque).toContain('last.panelVigente?.() === false');
+    expect(bloque).toMatch(/runPanelChat\(thread, last\.text, \{\s*signal,/);
     expect(bloque).toContain("last.images?.length) return 'con-fotos'");
     expect(bloque).toContain('rewindLastTurn(last');
     expect(bloque).toContain('runPanelChat(thread, last.text');

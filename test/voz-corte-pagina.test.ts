@@ -64,6 +64,30 @@ function pagina(fetch: typeof globalThis.fetch, audioContext?: unknown) {
 }
 
 describe('Interrumpir en el cliente de /voz', () => {
+  it.each(['ndjson', 'json', 'resto'])(
+    '%s: /stop desde Telegram no vuelve a abrir el micro ni reintenta',
+    async (formato) => {
+      const detenido = { tipo: 'fin', detenido: true, text: 'Turno detenido.' };
+      const fetchFalso = vi.fn<typeof fetch>(async (url) => {
+        if (formato === 'resto' && !String(url).includes('/resto'))
+          return Response.json({ pendiente: 'local' });
+        return formato === 'ndjson'
+          ? new Response(`${JSON.stringify(detenido)}\n`, {
+              headers: { 'content-type': 'application/x-ndjson' },
+            })
+          : Response.json(detenido);
+      });
+      const { click, document } = pagina(fetchFalso);
+      const manos = document.getElementById('manos') as HTMLInputElement;
+      manos.checked = true;
+      await click();
+      await click();
+      await tick();
+      expect(document.getElementById('chat')?.textContent).toContain('Turno detenido.');
+      expect(document.getElementById('boton')?.textContent).not.toContain('Enviar');
+      expect(fetchFalso).toHaveBeenCalledTimes(formato === 'resto' ? 2 : 1);
+    },
+  );
   it.each(['ndjson', 'json'])(
     '%s: cancela también la espera de /resto y no revive su audio',
     async (formato) => {

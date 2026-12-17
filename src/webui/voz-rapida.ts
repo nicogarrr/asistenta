@@ -3,6 +3,7 @@
  * con la primera frase mientras el PC sintetiza el resto.
  */
 import { randomUUID } from 'node:crypto';
+import { hastaCorte } from './corte-turno.js';
 
 const SALUDO =
   /^(?:hola|holi|buenas|buenos d[ií]as|buenas tardes|buenas noches|hey|ey|qu[eé] tal|qu[eé] pasa|gracias|muchas gracias|vale gracias|ok gracias|adi[oó]s|hasta luego|chao|ciao)(?:\s+(?:asistenta|nico|guapa|t[ií]a|maja))?$/;
@@ -53,7 +54,22 @@ function buscarFin(t: string, minimo: number): number {
   return -1;
 }
 
-const pendientes = new Map<string, { audio: Promise<unknown>; corte?: AbortController }>();
+const pendientes = new Map<
+  string,
+  { audio: Promise<unknown>; corte?: AbortController; liberar?: () => void }
+>();
+
+/** «Sigo pensando» cierra el POST pero no el turno. Transferir el registro al
+ * mismo resultado de un uso, hasta consumirlo o caducar. */
+export function liberarTrasResto(
+  id: string | undefined,
+  corte: AbortController,
+  liberar: () => void,
+): void {
+  const pendiente = id ? pendientes.get(id) : undefined;
+  if (pendiente?.corte === corte) pendiente.liberar = liberar;
+  else liberar();
+}
 const CADUCA_MS = 2 * 60_000;
 
 /**
@@ -67,7 +83,15 @@ export function guardarResto(
 ): string {
   const id = randomUUID();
   pendientes.set(id, { audio, corte });
-  setTimeout(() => pendientes.delete(id), caducaMs).unref?.();
+  setTimeout(() => {
+    const p = pendientes.get(id);
+    pendientes.delete(id);
+    // Caducó sin recogerse: no despertar más tarde una orden que seguía en cola.
+    if (p?.liberar) {
+      p.corte?.abort();
+      p.liberar();
+    }
+  }, caducaMs).unref?.();
   return id;
 }
 
@@ -78,13 +102,13 @@ export async function tomarResto(id: string, signal?: AbortSignal): Promise<unkn
   pendientes.delete(id);
   // Tras «Sigo pensando» el POST terminó bien. El GET que recoge el resultado
   // es ahora el que puede interrumpir este turno, nunca otro del mismo hilo.
-  if (!p.corte || !signal) return p.audio;
   const cortar = () => p.corte?.abort();
-  if (signal.aborted) cortar();
-  else signal.addEventListener('abort', cortar, { once: true });
+  if (signal?.aborted) cortar();
+  else signal?.addEventListener('abort', cortar, { once: true });
   try {
-    return await p.audio;
+    return await hastaCorte(p.audio, p.corte?.signal);
   } finally {
-    signal.removeEventListener('abort', cortar);
+    signal?.removeEventListener('abort', cortar);
+    p.liberar?.();
   }
 }
