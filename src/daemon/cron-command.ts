@@ -30,7 +30,12 @@ import {
   parseDeliveryArgs,
   type RoutineDeliveryStore,
 } from '../routine-delivery.js';
-import { formatHistory, formatRun, type RoutineHistory } from '../routine-history.js';
+import {
+  formatDelivery,
+  formatHistory,
+  formatRun,
+  type RoutineHistory,
+} from '../routine-history.js';
 import { type RoutineRunner, validateSchedule } from '../routines.js';
 import { foldAccents, sliceSafe } from '../text.js';
 import { isReminder } from '../tools/reminder.js';
@@ -692,6 +697,11 @@ export function runCronCommand(deps: CronCommandDeps, args: string): string {
   }
   const live = deps.routineRunner.status();
   const commandsOn = deps.commandsEnabled ?? commandRoutinesEnabled();
+  const avisoUltima = (r: Routine): string => {
+    const ultima = deps.history?.list(r.scope, r.name)[0];
+    if (ultima?.entrega === 'fichero-sin-confirmar') return ` ⚠️ ${formatDelivery(ultima)}`;
+    return ultima?.ok === false ? ' ❌ la última falló' : '';
+  };
   return [
     `Rutinas programadas: ${list.length}`,
     ...list.map(
@@ -703,9 +713,7 @@ export function runCronCommand(deps: CronCommandDeps, args: string): string {
                 live.find((st) => st.scope === r.scope && st.name === r.name)?.next,
               )}`
             : 'EN PAUSA'
-        }${r.lastRunAt ? `; última: ${r.lastRunAt}` : ''}${
-          deps.history?.list(r.scope, r.name)[0]?.ok === false ? ' ❌ la última falló' : ''
-        }`,
+        }${r.lastRunAt ? `; última: ${r.lastRunAt}` : ''}${avisoUltima(r)}`,
     ),
     ...(deps.history
       ? ['Historial de una: «/cron historial <rutina>». Lo último de todas: «/cron bandeja».']
