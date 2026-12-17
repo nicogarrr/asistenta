@@ -1,10 +1,13 @@
+import { join } from 'node:path';
+import type { Store } from '../db.js';
+import { crearEncargos, type PanelEncargos, type VistaEncargo } from '../recuperacion/encargos.js';
 import {
   type BoardTask,
   dayLabel,
   localDay,
   REPEAT_LABEL,
   STATUS_LABEL,
-  type TaskBoard,
+  TaskBoard,
 } from '../tasks/board.js';
 import { sliceSafe } from '../text.js';
 import { panelScopeVisible } from './next-up.js';
@@ -27,6 +30,24 @@ export interface PanelTarea {
 export interface PanelTareas {
   tareas: PanelTarea[];
   atrasadas: PanelTarea[];
+  encargos?: VistaEncargo[];
+}
+
+/** El panel muestra los últimos estados. El resumen de Orbit sigue recibiendo solo contadores. */
+export function crearLecturaTareas(
+  estado: string,
+  store: Store,
+  panel: PanelEncargos,
+  gateOwner: number | null,
+) {
+  const encargos = crearEncargos(store, panel, gateOwner);
+  function leer(owner: number | null): PanelTareas {
+    const datos = panelTareas(new TaskBoard(join(estado, 'tareas.json')), owner ?? undefined);
+    const recientes = encargos.ver(owner);
+    if (recientes.length) datos.encargos = recientes;
+    return datos;
+  }
+  return { leer, encargos };
 }
 
 const linea = (text: string | undefined, max = 120): string => {

@@ -563,7 +563,7 @@ import { panelNextUp, panelRoutines } from './webui/next-up.js';
 import { editarMetaPanel, editarRutinaPanel, editarTareaPanel } from './webui/panel-edit.js';
 import { panelRepartos } from './webui/repartos.js';
 import { panelAllowedHosts, startWebUi } from './webui/server.js';
-import { panelTareas } from './webui/tareas.js';
+import { crearLecturaTareas } from './webui/tareas.js';
 import { vozPanelPrompt } from './webui/voz-turno.js';
 import { WeeklyState } from './weekly.js';
 
@@ -2299,6 +2299,7 @@ async function serveCommand(control?: ControlStartup): Promise<number> {
   };
   const panelStop = new PanelStop(gateOwnerId);
   const panelPlan = panelStartPlan(process.env, () => ensurePanelToken(paths.state));
+  const tareas = crearLecturaTareas(paths.state, store, panelPlan, gateOwnerId);
   let panelStarted: Promise<string | PanelListenProblem> | undefined;
   // Cierre del panel al parar: un servidor abierto dejaba vivo el proceso tras un cierre
   // limpio, la tarea de Windows seguía «en ejecución» y la autoactualización no podía
@@ -2354,12 +2355,7 @@ async function serveCommand(control?: ControlStartup): Promise<number> {
               return null;
             }
           },
-          // Tarjeta Tareas: el tablero de la semana, solo lo del dueño.
-          tareas: () =>
-            panelTareas(
-              new TaskBoard(join(paths.state, 'tareas.json')),
-              vigilanteOwnerId ?? undefined,
-            ),
+          tareas: () => tareas.leer(vigilanteOwnerId),
           // Panel editable (F1, PA_PANEL_EDIT=1): metas, tareas y rutinas sin
           // modelo y sin un segundo sistema. Las metas pasan por la MISMA
           // herramienta `objetivo` que /metas (tope de 3 activas, programación,
@@ -2560,6 +2556,8 @@ async function serveCommand(control?: ControlStartup): Promise<number> {
               signal?: AbortSignal;
             },
           ) => {
+            const estado = tareas.encargos.consulta(said, vigilanteOwnerId, opts?.signal);
+            if (estado) return { text: estado };
             // Un turno de voz o Atajos también desplaza al anterior, sin adquirir su recibo.
             const intentoPanel = panelStop.reintentos.iniciar();
             // Desde /voz: la respuesta se dice en voz alta, así que corta (1–3 frases).
@@ -5742,6 +5740,7 @@ async function serveCommand(control?: ControlStartup): Promise<number> {
   };
 
   const runTurnInner = createRunTurn({
+    encargos: tareas.encargos,
     actions,
     answer,
     atenderIntencionesDe,
