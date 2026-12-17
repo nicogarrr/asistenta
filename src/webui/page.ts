@@ -628,7 +628,7 @@ export function renderPage(cfg: AvatarConfig = avatarConfig()): string {
               <button id="enviar-chat" type="submit">Enviar</button>
             </div>
           </form>
-          <p id="conexion-chat" class="aviso-conexion" role="status" hidden>Sin conexión con el asistente: tu mensaje no se ha enviado. Se reenviará solo cuando vuelva la conexión (o pulsa Reintentar).</p>
+          <p id="conexion-chat" class="aviso-conexion" role="status" hidden>Sin conexión con el asistente. No sé si llegó tu petición. Comprueba el resultado antes de volver a enviarla.</p>
           <div id="panel-chat" class="chat-respuesta" role="log" aria-live="polite" aria-label="Conversación"></div>
         </div>
       </article>
@@ -1017,7 +1017,7 @@ ${renderMiniAppScript()}
           var lento = new Error(
             'Asistenta lleva más de ' +
               Math.round(tope / 1000) +
-              ' s sin contestar: puede que siga pensando o que se haya colgado. Pulsa «Reintentar».'
+              ' s sin contestar. Comprueba el resultado antes de volver a intentarlo.'
           );
           lento.tiempoAgotado = true;
           return lento;
@@ -1623,22 +1623,8 @@ ${renderMiniAppScript()}
       // Conversación de esta pestaña: el panel no guarda historial en el servidor.
       var MAX_TURNOS_CHAT = 20;
 
-      // Mensaje que no llegó por falta de conexión: al volver la red se
-      // reenvía solo una vez (antes había que pulsar «Reintentar» a mano,
-      // fácil de olvidar en el móvil). Un mensaje nuevo lo sustituye; si el
-      // reenvío también falla sin conexión, queda guardado para el próximo
-      // «online». Solo vive en esta pestaña: nada se persiste.
-      var mensajeSinConexion = null;
-      function guardarSinConexion(texto) { mensajeSinConexion = texto; }
-      function olvidarSinConexion() { mensajeSinConexion = null; }
-      window.addEventListener('online', function () {
-        if (!mensajeSinConexion || chatOcupado) return;
-        var texto = mensajeSinConexion;
-        mensajeSinConexion = null;
-        anunciar('Conexión recuperada: reenvío tu mensaje.');
-        enviarChat(null, texto);
-      });
-
+      // Un fallo de fetch también puede ser una respuesta perdida DESPUÉS de
+      // actuar. No guardar un mensaje para mandarlo a ciegas al volver la red.
       function anadirTurno(clase, quien, texto) {
         var panel = document.getElementById('panel-chat');
         var turno = nodo('div', 'turno ' + clase);
@@ -1692,30 +1678,31 @@ ${renderMiniAppScript()}
           espera.className = 'turno asistente';
           cuerpo.textContent = respuesta.trim() ? respuesta : '(Sin respuesta de texto.)';
           if (typeof pintarArchivos === 'function') pintarArchivos(espera, datos);
-          if (typeof olvidarSinConexion === 'function') olvidarSinConexion();
           avisoConexion(false);
           if (datos && datos.outage && typeof programarReintento === 'function') {
-            programarReintento(espera, 0);
+            programarReintento(espera, 0, datos.recibo);
           }
         } catch (error) {
           if (error && error.sinConexion) {
             avisoConexion(true, true);
-            // Queda para reenviarse solo al volver la conexión («online»).
-            if (typeof guardarSinConexion === 'function') guardarSinConexion(texto);
           }
           espera.className = 'turno asistente fallo';
           cuerpo.className = 'texto error';
-          cuerpo.textContent =
-            error && error.message ? error.message : 'No se pudo enviar el mensaje.';
-          var reintentar = nodo('button', 'mini', 'Reintentar');
+          cuerpo.textContent = error && error.sinConexion
+            ? 'No se ha podido confirmar la entrega. Comprueba el resultado antes de volver a enviar.'
+            : error && error.message ? error.message : 'No se pudo enviar el mensaje.';
+          var reintentar = nodo('button', 'mini', 'Revisar texto');
           reintentar.type = 'button';
           reintentar.addEventListener('click', function () {
             if (chatOcupado) return;
-            reintentar.disabled = true;
-            // Sin conexión el mensaje no llegó: se manda otra vez. Si llegó y falló el
-            // turno, se repite sin la respuesta anterior (como /reintentar).
-            if (error && error.sinConexion) enviarChat(null, texto);
-            else repetirUltimo();
+            // Sin recibo no sabemos qué se ejecutó. No repetir el turno de
+            // otra pestaña ni pisar un borrador: la persona decide si lo envía.
+            if (campo.value && campo.value !== texto) {
+              cuerpo.textContent = 'Ya tienes un borrador. Envíalo o bórralo antes de recuperar el texto.';
+              return;
+            }
+            campo.value = texto;
+            campo.focus();
           });
           espera.appendChild(reintentar);
           if (!campo.value) campo.value = texto;
@@ -1783,31 +1770,32 @@ ${renderMiniAppScript()}
       }
 
       // intentoAuto: número del reintento solo (sin red); sin él, lo pidió Nico.
-      async function repetirUltimo(intentoAuto) {
-        if (chatOcupado) return;
+      async function repetirUltimo(intentoAuto, recibo) {
+        if (chatOcupado || !reciboValido(recibo)) return;
         chatOcupado = true;
-        cancelarReintento();
+        var auto = typeof intentoAuto === 'number';
+        cancelarReintento(auto);
         // Sin reloj: «Pensando… 0 s» se quedaba congelado hasta la respuesta.
         var espera = anadirTurno('asistente esperando', 'Asistenta', 'Pensando…');
         espera.setAttribute('data-reintento', 'true');
         var cuerpo = espera.querySelector('.texto');
         try {
-          var datos = await enviar('/api/chat/retry', {}, 90000);
+          var datos = await enviar('/api/chat/retry', { recibo: recibo }, 90000);
           var respuesta = datos && typeof datos.text === 'string' ? datos.text : '';
           espera.className = 'turno asistente';
           cuerpo.textContent = respuesta.trim() ? respuesta : '(Sin respuesta de texto.)';
           if (typeof pintarArchivos === 'function') pintarArchivos(espera, datos);
           avisoConexion(false);
           chatOcupado = false;
-          if (datos && datos.outage) {
-            var auto = typeof intentoAuto === 'number';
-            // Un reintento solo que vuelve a fallar no deja otro turno: cambia el aviso.
+          if (datos && datos.outage && reciboValido(datos.recibo)) {
+            // Si aún falla, se actualiza un solo aviso para toda la secuencia.
             if (auto && notaReintento && typeof espera.remove === 'function') espera.remove();
-            programarReintento(espera, auto ? intentoAuto : 0);
-          }
-          devolverFoco(espera);
+            programarReintento(espera, auto ? intentoAuto : 0, datos.recibo);
+          } else cancelarReintento();
+          devolverFoco(notaReintento || espera);
         } catch (error) {
           chatOcupado = false;
+          cancelarReintento();
           espera.className = 'turno asistente fallo';
           cuerpo.className = 'texto error';
           cuerpo.textContent = error && error.message ? error.message : 'No se pudo repetir el mensaje.';
@@ -1823,44 +1811,64 @@ ${renderMiniAppScript()}
           otraVez.addEventListener('click', function () {
             if (chatOcupado) return;
             otraVez.disabled = true;
-            repetirUltimo();
+            // El mismo recibo solo servirá si el servidor no llegó a consumirlo.
+            repetirUltimo(undefined, recibo);
           });
           espera.appendChild(otraVez);
           devolverFoco(otraVez);
         }
       }
 
-      // Sin internet o con el modelo caído el turno no llegaba al modelo y el panel se
-      // quedaba ahí: como en Telegram, ahora lo reintenta solo (1, 2, 5, 10 y 15 min).
-      // Un mensaje nuevo o «Reintentar» lo cancela; cerrar la página también.
+      // Solo un fallo recuperable confirmado por el daemon, nunca un último
+      // mensaje implícito. El recibo vive en la función, no en la URL o el DOM.
       var ESPERAS_SIN_RED = [60, 120, 300, 600, 900];
       var reintentoSolo = null;
       var notaReintento = null;
-      function cancelarReintento() {
-        if (reintentoSolo === null) return;
-        window.clearTimeout(reintentoSolo);
-        reintentoSolo = null;
+      function reciboValido(valor) {
+        return typeof valor === 'string' && /^[a-f0-9]{32}$/.test(valor);
       }
-      function programarReintento(turno, intento) {
-        cancelarReintento();
+      function cancelarReintento(enCurso) {
+        if (reintentoSolo !== null) window.clearTimeout(reintentoSolo);
+        reintentoSolo = null;
+        if (!notaReintento) return;
+        if (enCurso) notaReintento.textContent = 'Reintentando…';
+        else {
+          notaReintento.remove();
+          notaReintento = null;
+        }
+      }
+      function programarReintento(turno, intento, recibo) {
+        if (!reciboValido(recibo)) {
+          cancelarReintento();
+          return;
+        }
+        cancelarReintento(intento > 0);
         var segundos = ESPERAS_SIN_RED[intento];
         var texto =
           segundos === undefined
-            ? 'Sigo sin poder hablar con el modelo, así que dejo de reintentarlo yo solo. Pulsa Reintentar o escríbemelo cuando vuelva la conexión.'
+            ? 'Sigo sin poder hablar con el modelo, así que dejo de reintentarlo yo solo. '
             : 'Lo reintento yo solo en ' +
               (segundos < 60 ? segundos + ' s' : segundos / 60 + ' min') +
-              ' (si me escribes otra cosa, lo dejo).';
-        if (intento > 0 && notaReintento) notaReintento.textContent = texto;
-        else {
-          notaReintento = nodo('p', 'muted reintento-solo', texto);
+              ' (si me escribes otra cosa, lo dejo). ';
+        if (!notaReintento) {
+          notaReintento = nodo('p', 'muted reintento-solo', '');
           notaReintento.setAttribute('role', 'status');
           turno.appendChild(notaReintento);
         }
+        notaReintento.textContent = texto;
+        var ahora = nodo('button', 'mini', 'Reintentar ahora');
+        ahora.type = 'button';
+        ahora.addEventListener('click', function () {
+          if (!chatOcupado && ahora.parentNode === notaReintento && notaReintento)
+            repetirUltimo(undefined, recibo);
+        });
+        notaReintento.appendChild(ahora);
         if (segundos === undefined) return;
-        reintentoSolo = window.setTimeout(function () {
-          reintentoSolo = null;
-          repetirUltimo(intento + 1);
+        var este = window.setTimeout(function () {
+          if (reintentoSolo !== este) return;
+          repetirUltimo(intento + 1, recibo);
         }, segundos * 1000);
+        reintentoSolo = este;
       }
 
       // Al pulsar «Reintentar» el botón se desactiva y el foco del teclado se pierde
@@ -3358,6 +3366,8 @@ ${renderMiniAppScript()}
 
       var formularioChat = document.getElementById('form-chat');
       formularioChat.addEventListener('submit', enviarChat);
+      // Si el navegador conserva la página al navegar atrás, no reactivar un temporizador viejo.
+      window.addEventListener('pagehide', function () { cancelarReintento(); });
       document.getElementById('texto-chat').addEventListener('keydown', function (evento) {
         if (evento.key === 'Enter' && !evento.shiftKey && !evento.isComposing) {
           evento.preventDefault();

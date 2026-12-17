@@ -317,12 +317,13 @@ describe('PWA/push/offline/a11y', () => {
     expect(carga).not.toContain('requestPermission');
   });
 
-  it('chat offline: el mensaje se reenvía solo al volver la conexión', () => {
+  it('chat offline: una respuesta perdida no reenvía a ciegas al recuperar la conexión', () => {
     const html = renderPage();
-    expect(html).toContain("window.addEventListener('online'");
-    expect(html).toContain('guardarSinConexion(texto)');
-    expect(html).toContain('Se reenviará solo cuando vuelva la conexión');
-    expect(html).toContain("anunciar('Conexión recuperada: reenvío tu mensaje.')");
+    expect(html).not.toContain('guardarSinConexion(texto)');
+    expect(html).not.toContain('Se reenviará solo');
+    expect(html).not.toContain("window.addEventListener('online'");
+    expect(html).toContain('No sé si llegó tu petición');
+    expect(html).toContain('Revisar texto');
   });
 
   it('nav móvil: cuatro secciones en una fila y objetivo táctil de 48px', () => {
