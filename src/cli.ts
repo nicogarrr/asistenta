@@ -709,6 +709,7 @@ export { type TvButtonAction, tvButtonAction } from './daemon/tv-button.js';
 // serveCommand viven en daemon/; aquí se importan para uso interno y se
 // reexportan para no cambiar ningún import existente (tests incluidos).
 import { createBandejaDaemon } from './daemon/bandeja-daemon.js';
+import { askDomain } from './daemon/browser-approval.js';
 
 import { createComandosCorreoOjo } from './daemon/comandos-correo-ojo.js';
 import { createComandosDirecto } from './daemon/comandos-directo.js';
@@ -2208,20 +2209,10 @@ async function serveCommand(control?: ControlStartup): Promise<number> {
         allowPrivateHosts: process.env.PA_QA_CHANNEL === '1',
         // Approval for a domain goes to the chat that asked for it, through the same
         // inline buttons as any other gated action.
-        approve: async (scope, domain, reason) => {
+        approve: async (scope, domain, reason, origin) => {
           const chatId = chatIdOf(scope.split('#')[0] ?? '');
           log.info('browser domain approval requested', { domain, chatId });
-          // "Siempre" is the right answer for a site the user has already named: the
-          // domain is remembered across restarts, so the next visit is silent.
-          const choice = await telegram.offerApproval(
-            randomUUID(),
-            chatId,
-            `¿Abro ${domain}?\n${reason}`,
-            // Un 👍 a la pregunta vale como «✅ Una vez» (la aprobación de un
-            // dominio es una puerta estándar; pagar o escribir en su nombre no).
-            { askScope: true, thumbOk: true },
-          );
-          return choice.approved;
+          return askDomain(telegram, chatId, domain, reason, origin);
         },
       },
       timeoutMs: Math.min(config.toolTimeoutMs, 60_000),

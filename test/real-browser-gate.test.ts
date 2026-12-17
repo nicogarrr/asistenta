@@ -12,6 +12,7 @@ const noLaunch = new Set([
   'browser-ssrf.test.ts',
   'browser-popups-closed.test.ts',
   'browser-session-launch.test.ts',
+  'browser-approval-scope.test.ts',
   'browser-perfil-dueno.test.ts',
   'browser-chrome-cdp.test.ts',
   'browse1-opencode.test.ts',

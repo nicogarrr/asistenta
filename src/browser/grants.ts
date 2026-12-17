@@ -1,18 +1,16 @@
 /**
- * Dominios aprobados del navegador: con fecha, caducidad y revocación.
- *
- * Antes `grants.json` era `{scope: ["dominio", …]}` para siempre: un sí de hace
- * un año valía igual que uno de hoy y no había forma de verlo ni quitarlo.
- * Ahora cada concesión lleva cuándo se dio y cuándo caduca (90 días); al
- * caducar se vuelve a preguntar, que es la dirección segura. El formato viejo
- * (lista de textos) se lee y se migra: esas concesiones cuentan desde la
- * primera lectura con este código, así no se pierde ningún sí ya dado pero
- * ninguno queda eterno.
+ * Solo un «Siempre» explícito del navegador se guarda, por host exacto e hilo.
+ * grants.json no distinguía modalidades. No se modifica ni se usa como prueba
+ * de un permiso permanente; los síes nuevos viven en un fichero aparte.
  */
+export const DOMAIN_GRANTS_FILE = 'grants-explicitos.json';
+export const DOMAIN_SESSION_MS = 90_000;
 
 export const DOMAIN_GRANT_TTL_MS = 90 * 24 * 60 * 60_000;
 
 export interface DomainGrant {
+  scope: 'always';
+  origin: string;
   host: string;
   grantedAt: number;
   expiresAt: number;
@@ -21,51 +19,72 @@ export interface DomainGrant {
 const HOST_RE = /^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)+$/;
 
 export function normalizeGrantHost(raw: string): string | null {
-  const host = raw
-    .trim()
-    .toLowerCase()
-    .replace(/\.+$/, '')
-    .replace(/^www\./, '');
+  const host = raw.trim().toLowerCase().replace(/\.+$/, '');
   return HOST_RE.test(host) ? host : null;
 }
 
-export function makeGrant(host: string, now: number = Date.now()): DomainGrant | null {
+export function makeGrant(
+  host: string,
+  now = Date.now(),
+  origin = `https://${host}`,
+): DomainGrant | null {
   const normalized = normalizeGrantHost(host);
-  if (!normalized) return null;
-  return { host: normalized, grantedAt: now, expiresAt: now + DOMAIN_GRANT_TTL_MS };
+  if (!normalized || !validOrigin(origin, normalized)) return null;
+  return {
+    origin,
+    scope: 'always',
+    host: normalized,
+    grantedAt: now,
+    expiresAt: now + DOMAIN_GRANT_TTL_MS,
+  };
+}
+
+function validOrigin(origin: string, host: string): boolean {
+  try {
+    const url = new URL(origin);
+    return (
+      (url.protocol === 'https:' || url.protocol === 'http:') &&
+      url.origin === origin &&
+      normalizeGrantHost(url.hostname) === host
+    );
+  } catch {
+    return false;
+  }
 }
 
 /**
- * Lee la entrada de un ámbito de `grants.json` (formato nuevo u viejo).
+ * Lee solo decisiones permanentes explícitas. Ni textos ni filas sin modalidad.
  * Lo que no encaja se descarta: un fichero corrupto significa re-preguntar.
  * Las caducadas no vuelven.
  */
 export function parseGrants(entry: unknown, now: number = Date.now()): DomainGrant[] {
   if (!Array.isArray(entry)) return [];
-  const byHost = new Map<string, DomainGrant>();
+  const byOrigin = new Map<string, DomainGrant>();
   for (const item of entry) {
     let grant: DomainGrant | null = null;
-    if (typeof item === 'string') {
-      grant = makeGrant(item, now);
-    } else if (typeof item === 'object' && item !== null) {
+    if (typeof item === 'object' && item !== null) {
       const rec = item as Record<string, unknown>;
       const host = typeof rec.host === 'string' ? normalizeGrantHost(rec.host) : null;
       const grantedAt = typeof rec.grantedAt === 'number' ? rec.grantedAt : Number.NaN;
       const expiresAt = typeof rec.expiresAt === 'number' ? rec.expiresAt : Number.NaN;
       if (
+        rec.scope === 'always' &&
         host &&
+        typeof rec.origin === 'string' &&
+        validOrigin(rec.origin, host) &&
         Number.isFinite(grantedAt) &&
+        grantedAt <= now &&
         Number.isFinite(expiresAt) &&
         expiresAt > grantedAt &&
         // Una caducidad absurda (fichero tocado a mano) no compra eternidad.
         expiresAt - grantedAt <= DOMAIN_GRANT_TTL_MS
       ) {
-        grant = { host, grantedAt, expiresAt };
+        grant = { scope: 'always', origin: rec.origin, host, grantedAt, expiresAt };
       }
     }
-    if (grant && grant.expiresAt > now) byHost.set(grant.host, grant);
+    if (grant && grant.expiresAt > now) byOrigin.set(grant.origin, grant);
   }
-  return [...byHost.values()].sort((a, b) => a.host.localeCompare(b.host));
+  return [...byOrigin.values()].sort((a, b) => a.host.localeCompare(b.host));
 }
 
 /** Quita las caducadas de un mapa vivo; devuelve si cambió algo. */
@@ -93,10 +112,10 @@ export function revokeGrant(
   const normalized = normalizeGrantHost(host);
   if (!normalized) return [];
   const removed: string[] = [];
-  for (const granted of [...grants.keys()]) {
-    if (granted === normalized || covers(normalized, granted)) {
-      grants.delete(granted);
-      removed.push(granted);
+  for (const [key, grant] of grants) {
+    if (grant.host === normalized || covers(normalized, grant.host)) {
+      grants.delete(key);
+      if (!removed.includes(grant.host)) removed.push(grant.host);
     }
   }
   return removed.sort();
