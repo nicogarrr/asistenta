@@ -980,14 +980,17 @@ async function respondApi(
           ?.trim()
           .toLowerCase();
         if (!mime?.startsWith('audio/')) throw new HttpError(415, 'Eso no es audio');
-        const inicio = Date.now();
+        // Mismo reloj monotónico durante todo el POST, sin mezclarlo con el del móvil.
+        const ahora = () => Math.floor(performance.now());
+        const inicio = ahora();
         const audio = await readRawBody(req, MAX_VOICE_BYTES);
         if (audio.length === 0) throw new HttpError(400, 'No ha llegado audio');
-        const medidas = { inicio, recibirMs: Date.now() - inicio };
+        const medidas = { inicio, recibirMs: ahora() - inicio };
         const chat = deps.chat;
         const vozDeps: VozTurnoDeps = {
           corte,
           transcribe: deps.transcribe,
+          ahora,
           chat: (t, o) => chat(t, o),
           ...(deps.speak ? { speak: deps.speak } : {}),
         };
@@ -1024,12 +1027,14 @@ async function respondApi(
               text: PERDONA_PENSAR,
               fallo: 'pensar',
               tiempos: {
-                ...medidas,
+                recibirMs: medidas.recibirMs,
                 oirMs: 0,
+                transcripcionMs: null,
                 pensarMs: 0,
                 primeraVozMs: 0,
+                primerAudioPcMs: null,
                 vozMs: 0,
-                totalMs: Date.now() - inicio,
+                totalMs: ahora() - inicio,
                 rapida: false,
               },
             });
