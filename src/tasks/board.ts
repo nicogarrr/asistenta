@@ -76,6 +76,9 @@ interface BoardFile {
 
 const MAX_TASKS = 2000;
 
+// Una consulta del panel no puede apartar un JSON ilegible ni presentarlo como vacío.
+type LecturaTablero = 'normal' | 'solo-lectura';
+
 export const STATUS_LABEL: Record<TaskStatus, string> = {
   pendiente: 'pendiente',
   en_curso: 'en curso',
@@ -420,10 +423,13 @@ export class TaskBoard {
     this.now = now;
   }
 
-  #read(): BoardFile {
+  #read(modo: LecturaTablero = 'normal'): BoardFile {
     if (!existsSync(this.file)) return { nextId: 1, tasks: [] };
     try {
       const raw = JSON.parse(readFileSync(this.file, 'utf8')) as Partial<BoardFile>;
+      if (modo === 'solo-lectura' && !Array.isArray(raw.tasks)) {
+        throw new Error('Tablero incompleto');
+      }
       const tasks = Array.isArray(raw.tasks) ? raw.tasks : [];
       const maxId = tasks.reduce((m, t) => Math.max(m, Number(t.id) || 0), 0);
       // Una repetida sin hacer no se acumula atrasada: pasa a la próxima desde hoy.
@@ -446,6 +452,7 @@ export class TaskBoard {
       }
       return { nextId: Math.max(Number(raw.nextId) || 1, maxId + 1), tasks };
     } catch {
+      if (modo === 'solo-lectura') throw new Error('Tablero no disponible');
       setAsideCorrupt(this.file);
       return { nextId: 1, tasks: [] };
     }
@@ -485,8 +492,8 @@ export class TaskBoard {
     return task;
   }
 
-  all(scope?: string): BoardTask[] {
-    const tasks = this.#read().tasks;
+  all(scope?: string, modo: LecturaTablero = 'normal'): BoardTask[] {
+    const tasks = this.#read(modo).tasks;
     const key = scope === undefined ? undefined : chatScope(scope);
     return tasks
       .filter((t) => key === undefined || t.scope === key)
@@ -502,10 +509,11 @@ export class TaskBoard {
   week(
     scope: string | undefined,
     day = this.today(),
+    modo: LecturaTablero = 'normal',
   ): { from: string; to: string; tasks: BoardTask[]; overdue: BoardTask[] } {
     const from = weekStart(day);
     const to = addDays(from, 6);
-    const all = this.all(scope);
+    const all = this.all(scope, modo);
     const today = this.today();
     return {
       from,

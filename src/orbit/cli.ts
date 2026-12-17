@@ -1,9 +1,11 @@
 import { type OrbitServer, startOrbitServer } from './server.js';
 
 export const ORBIT_USAGE =
-  'pa orbit [--puerto N]   interfaz espacial tipo Jarvis: webcam, voz, gestos de mano y paneles flotantes (solo en este PC)';
+  'pa orbit [--puerto N] [--tareas]   interfaz espacial tipo Jarvis: webcam, voz, gestos de mano y paneles flotantes (solo en este PC)';
 
 export interface OrbitDeps {
+  env?: NodeJS.ProcessEnv;
+  stateDir?: string;
   start?: typeof startOrbitServer;
   print?: (line: string) => void;
   waitStop?: () => Promise<void>;
@@ -29,12 +31,31 @@ export async function orbitCommand(args: string[], deps: OrbitDeps = {}): Promis
   }
   let server: OrbitServer | undefined;
   try {
-    server = await (deps.start ?? startOrbitServer)({ port });
+    const conTareas = args.includes('--tareas');
+    const config: Parameters<typeof startOrbitServer>[0] = { port };
+    if (conTareas) {
+      const { orbitConTareas } = await import('./tareas.js');
+      const tools = orbitConTareas(deps.env ?? process.env, deps.stateDir, port);
+      if (!tools) {
+        print('Para --tareas necesitas el panel local con su token y un puerto distinto de Orbit.');
+        return 1;
+      }
+      config.tools = tools;
+    }
+    server = await (deps.start ?? startOrbitServer)(config);
     print('Orbit listo. Abre en el navegador de este PC:');
     print(`  http://127.0.0.1:${server.port}/?t=${server.token}`);
-    print('Permite la cámara, di «tareas, correo, resultados y música»,');
-    print('haz pinza para clicar y un barrido de mano para cerrar todo. Ctrl+C para parar.');
-    print('La imagen de la webcam no sale de este equipo.');
+    if (conTareas) {
+      print(
+        'Escribe «tareas» para consultar los recuentos. Los gestos por CDN están desactivados.',
+      );
+      print('El dictado puede usar un servicio del navegador. Ctrl+C para parar.');
+    } else {
+      print('Di o escribe «tareas, correo, resultados y música».');
+      print(
+        'Con cámara y gestos: pinza para clicar y barrido para cerrar todo. Ctrl+C para parar.',
+      );
+    }
     await (deps.waitStop ?? defaultWait)();
     return 0;
   } catch (err) {
