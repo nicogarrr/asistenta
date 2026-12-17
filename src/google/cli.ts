@@ -1,9 +1,12 @@
-/** `pa google conectar | estado | desconectar`: la conexión con tu cuenta de Google. */
+/** Alta Google en el PC. Guardar un cliente de escritorio no da acceso a ninguna cuenta. */
 import { readFile } from 'node:fs/promises';
 import {
+  CLI_GOOGLE,
   GOOGLE_KEYS,
   GoogleAuth,
   type GoogleDeps,
+  googleLocalVault,
+  guardarParGoogle,
   parseClientJson,
   startLoopbackFlow,
 } from './oauth.js';
@@ -13,77 +16,130 @@ export interface GoogleCliDeps extends GoogleDeps {
   readText?: (file: string) => Promise<string>;
 }
 
-export const GOOGLE_CLI_HELP =
-  'Con Google puedo: «pa google conectar» (la primera vez, con el archivo del cliente: pa google conectar client_secret.json), «pa google estado» y «pa google desconectar». Los pasos están en docs/google.md.';
+export const GOOGLE_CLI_HELP = [
+  'Google en el PC (docs/google.md):',
+  '  pa google importar <ruta del JSON>    guardar el cliente sin pedir permisos',
+  '  pa google conectar calendario         leer el calendario (por defecto)',
+  '  pa google conectar editar-calendario  crear, mover y borrar eventos con tu aprobación',
+  '  pa google conectar contactos          buscar contactos',
+  '  pa google conectar drive              buscar y leer archivos',
+  '  pa google estado | pa google desconectar',
+  'Para varias funciones, nómbralas juntas: pa google conectar calendario drive.',
+  'Para Gmail: pa conexiones oauth conectar gmail (con PA_CONECTORES_OAUTH=1).',
+].join('\n');
 
-async function defaultDeps(): Promise<GoogleCliDeps> {
-  const { ensureDirs } = await import('../paths.js');
-  const { vaultDelete, vaultGet, vaultSet } = await import('../vault.js');
-  ensureDirs();
-  return {
-    vault: { get: vaultGet, set: vaultSet, delete: vaultDelete },
-    print: (line) => console.log(line),
-  };
+async function importarCliente(deps: GoogleCliDeps, file: string): Promise<void> {
+  const leer = deps.readText ?? ((ruta: string) => readFile(ruta, 'utf8'));
+  const texto = await leer(file).catch(() => {
+    throw new Error('No he podido leer el JSON del cliente. Comprueba la ruta y los permisos.');
+  });
+  const { clientId, clientSecret } = parseClientJson(texto);
+  const { vault } = deps;
+  if (
+    (await vault.get(GOOGLE_KEYS.clientId)) === clientId &&
+    (await vault.get(GOOGLE_KEYS.clientSecret)) === clientSecret
+  )
+    return;
+  if (await vault.get(GOOGLE_KEYS.refreshToken)) {
+    throw new Error(
+      'Ya hay una cuenta vinculada a otro cliente. No he cambiado el cliente ni sus permisos. Compruébalo con «pa google estado».',
+    );
+  }
+  await guardarParGoogle(vault, {
+    [GOOGLE_KEYS.clientId]: clientId,
+    [GOOGLE_KEYS.clientSecret]: clientSecret,
+  });
 }
 
-const what = (scopes: string[]): string[] =>
-  [
-    scopes.some((s) => s.includes('/auth/calendar')) ? 'Calendar' : '',
-    scopes.some((s) => s.includes('/auth/gmail')) ? 'Gmail' : '',
-    scopes.some((s) => s.includes('/auth/contacts')) ? 'Contactos' : '',
-    scopes.some((s) => s.includes('/auth/drive')) ? 'Drive' : '',
-  ].filter(Boolean);
+function descripcion(scopes: string[]): string {
+  return Object.values(CLI_GOOGLE)
+    .filter((permiso) => scopes.includes(permiso.scope))
+    .map((permiso) => permiso.nombre)
+    .join(', ');
+}
+
+type Orden =
+  | { accion: 'estado' }
+  | { accion: 'desconectar' }
+  | { accion: 'importar'; file: string }
+  | { accion: 'conectar'; scopes: string[]; file?: string };
+
+function interpretar([sub, ...rest]: string[]): Orden | undefined {
+  if (sub === 'estado' || sub === 'desconectar') return rest.length ? undefined : { accion: sub };
+  // Solo rutas locales: no abrir URL ni recursos UNC al importar en Windows.
+  const [ruta] = rest;
+  const file =
+    rest.length === 1 && ruta?.trim() && !/^(?:-|[\\/]{2}|[a-z][\w+.-]*:\/\/)/i.test(ruta)
+      ? ruta
+      : undefined;
+  if (sub === 'importar') return file ? { accion: sub, file } : undefined;
+  if (sub !== 'conectar') return;
+  // El formato anterior «conectar [cliente.json]» ahora solo lee el calendario.
+  if (!rest.length || (file && /\.json$/i.test(file))) {
+    return { accion: sub, file, scopes: [CLI_GOOGLE.calendario.scope] };
+  }
+  const scopes = new Set<string>();
+  for (const id of rest) {
+    if (id === 'gmail' || !Object.hasOwn(CLI_GOOGLE, id)) return;
+    scopes.add(CLI_GOOGLE[id as keyof typeof CLI_GOOGLE].scope);
+  }
+  if (scopes.size !== rest.length) return;
+  return { accion: sub, scopes: [...scopes] };
+}
 
 export async function googleCommand(args: string[], given?: GoogleCliDeps): Promise<number> {
-  const [sub, file] = args;
-  if (sub !== 'conectar' && sub !== 'estado' && sub !== 'desconectar') {
+  const orden = interpretar(args);
+  if (!orden) {
     (given?.print ?? ((l: string) => process.stderr.write(`${l}\n`)))(GOOGLE_CLI_HELP);
     return 2;
   }
-  const deps = given ?? (await defaultDeps());
+  const deps = given ?? {
+    vault: await googleLocalVault(),
+    print: (line: string) => console.log(line),
+  };
   const auth = new GoogleAuth(deps);
   try {
-    if (sub === 'estado') {
+    if (orden.accion === 'estado') {
       if (!(await auth.connected())) {
         deps.print(
-          'Tu cuenta de Google no está conectada. Para conectarla: pa google conectar (pasos en docs/google.md).',
+          'Tu cuenta de Google no está conectada. Elige la función, por ejemplo «pa google conectar calendario» (docs/google.md).',
         );
         return 1;
       }
       await auth.accessToken();
-      const parts = what(await auth.scopes());
+      const lista = descripcion(await auth.scopes());
       deps.print(
-        parts.length
-          ? `Google conectado: leo tu ${parts.join(' y tu ')}.`
-          : 'Google está conectado, pero sin permiso para leer tu calendario. Vuelve a hacer «pa google conectar» y acepta el permiso.',
+        lista
+          ? `Google: permisos registrados para ${lista}. No he comprobado la lectura de datos.`
+          : 'No encuentro permisos reconocidos. Comprueba la conexión en docs/google.md.',
       );
-      return 0;
+      return lista ? 0 : 1;
     }
-    if (sub === 'desconectar') {
+    if (orden.accion === 'desconectar') {
       const was = await auth.disconnect();
       deps.print(
         was
-          ? 'Hecho: he retirado el permiso en Google y lo he borrado de la bóveda.'
+          ? 'He solicitado la retirada del permiso a Google y lo he borrado de la bóveda.'
           : 'Google no estaba conectado.',
       );
       return 0;
     }
-    if (file) {
-      const { clientId, clientSecret } = parseClientJson(
-        await (deps.readText ?? ((f) => readFile(f, 'utf8')))(file),
+    if (orden.file) await importarCliente(deps, orden.file);
+    if (orden.accion === 'importar') {
+      deps.print(
+        'Cliente de escritorio guardado sin pedir permisos. Elige qué conectar: por ejemplo, «pa google conectar calendario» o «pa google conectar drive».',
       );
-      await deps.vault.set(GOOGLE_KEYS.clientId, clientId);
-      await deps.vault.set(GOOGLE_KEYS.clientSecret, clientSecret);
+      return 0;
     }
-    const flow = await startLoopbackFlow(deps);
-    deps.print('Abre este enlace en el navegador de este mismo PC y acepta el permiso:');
-    deps.print(flow.url);
-    const { scopes } = await flow.done;
-    const parts = what(scopes);
+    const { scopes } = orden;
+    const flow = await startLoopbackFlow(deps, { scopes });
     deps.print(
-      parts.length
-        ? `Listo: Google conectado. Ya uso tu ${parts.join(', tu ')} (los cambios en el calendario te los pregunto antes).`
-        : 'Google se ha conectado, pero sin el permiso del calendario. Vuelve a probar y marca la casilla del calendario.',
+      `Abre este enlace en el navegador de este PC. Permisos solicitados: ${descripcion(scopes)}.`,
+    );
+    deps.print(flow.url);
+    const { scopes: concedidos } = await flow.done;
+    deps.print(
+      `Permisos registrados: ${descripcion(concedidos)}. No he comprobado la lectura de datos.`,
     );
     return 0;
   } catch (err) {

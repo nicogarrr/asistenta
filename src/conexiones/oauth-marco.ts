@@ -6,8 +6,8 @@
  * PA_CORREO_CANAL). Con el flag apagado ninguna función de aquí toca la red ni la
  * bóveda más allá de decir que está apagado: ni se activa ninguna cuenta ni se pide
  * ninguna credencial. Encenderlo tampoco conecta nada por sí solo: hace falta además
- * el consentimiento OAuth del dueño, conector a conector (consentimiento incremental,
- * solo el scope readonly de ese conector, nunca el paquete entero).
+ * el consentimiento OAuth del dueño, solo para los conectores elegidos
+ * (un permiso de lectura por conector, nunca escritura).
  *
  * Qué NO hace este marco:
  * - No sustituye los caminos ya vivos (Google Calendar/Drive de src/google, correo
@@ -70,8 +70,8 @@ export interface DescriptorConector {
 const AUTORIZACION_GOOGLE_COMUN = [
   'En Google Cloud (console.cloud.google.com), en tu proyecto «Asistenta»: habilita la API indicada abajo.',
   'Pantalla de consentimiento OAuth en producción («Publicar app»); si queda «en prueba», Google corta el permiso cada 7 días.',
-  'Cliente OAuth tipo «App de escritorio» ya creado (docs/google.md): el JSON se pasa una vez en el PC con «pa google conectar <ruta>», nunca por el chat.',
-  'En el PC, con PA_CONECTORES_OAUTH=1 en el .env, acepta en el navegador SOLO la casilla de este conector (consentimiento incremental).',
+  'Cliente OAuth tipo «App de escritorio» ya creado (docs/google.md): el JSON se pasa una vez en el PC con «pa google importar <ruta>», nunca por el chat.',
+  'En el PC, con PA_CONECTORES_OAUTH=1 en el .env, acepta en el navegador SOLO los permisos de lectura elegidos.',
   'Para revocar: «pa google desconectar» o myaccount.google.com/permissions; y apaga PA_CONECTORES_OAUTH.',
 ] as const;
 
@@ -120,7 +120,7 @@ export function descriptor(id: ConectorId): DescriptorConector {
 }
 
 /**
- * Scopes del consentimiento incremental de UN conector: solo los suyos, readonly.
+ * Scopes del consentimiento de UN conector: solo los suyos, readonly.
  * Pedir Gmail no arrastra Calendar/Drive/contactos ni escritura de calendario
  * (el «marcar todas las casillas» de antes).
  */
@@ -204,8 +204,9 @@ export async function estadoConectores(deps: MarcoDeps): Promise<Estado[]> {
     }));
   }
   const auth = new GoogleAuth(deps);
-  const [clientId, conectado, concedidos] = await Promise.all([
+  const [clientId, clientSecret, conectado, concedidos] = await Promise.all([
     deps.vault.get(GOOGLE_KEYS.clientId),
+    deps.vault.get(GOOGLE_KEYS.clientSecret),
     auth.connected(),
     auth.scopes(),
   ]);
@@ -218,26 +219,26 @@ export async function estadoConectores(deps: MarcoDeps): Promise<Estado[]> {
           'Telegram ya funciona; correo/WhatsApp/Signal solo con su flag exacto y su cuenta (docs/mensajeria.md).',
       };
     }
-    if (!clientId) {
+    if (!clientId || !clientSecret) {
       return {
         id: c.id,
         estado: 'sin_cliente',
         siguientePaso:
-          'Crea tu cliente OAuth «App de escritorio» y pásalo en el PC: pa google conectar <ruta del JSON> (docs/google.md). Nunca por el chat.',
+          'Crea tu cliente OAuth «App de escritorio» y pásalo en el PC: pa google importar <ruta del JSON> (docs/google.md). Nunca por el chat.',
       };
     }
     if (!conectado) {
       return {
         id: c.id,
         estado: 'sin_consentimiento',
-        siguientePaso: `Habilita «${c.apiGoogle}» en tu proyecto de Google Cloud y acepta solo la casilla de ${c.nombre} en el consentimiento (docs/conectores-oauth.md).`,
+        siguientePaso: `Habilita «${c.apiGoogle}» en tu proyecto de Google Cloud. En el PC: pa conexiones oauth conectar ${c.id} (docs/conectores-oauth.md).`,
       };
     }
     if (!tienePermiso(concedidos, PERMISO_DE[c.id])) {
       return {
         id: c.id,
         estado: 'falta_scope',
-        siguientePaso: faltaPermiso(PERMISO_DE[c.id]),
+        siguientePaso: faltaPermiso(PERMISO_DE[c.id], true),
       };
     }
     return {
@@ -268,7 +269,7 @@ export async function textoEstadoConectores(deps: MarcoDeps): Promise<string> {
 
 /**
  * Consentimiento del conector comprobado antes de delegar: sin conectar o sin
- * su scope, el paso exacto es el incremental del marco («pa conexiones oauth
+ * su scope, el paso exacto es el de ese conector («pa conexiones oauth
  * conectar calendario|drive», solo esa casilla), no el «todas las casillas»
  * del camino /google. No toca la red: solo mira la bóveda.
  */
