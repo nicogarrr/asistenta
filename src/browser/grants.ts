@@ -39,6 +39,16 @@ export function makeGrant(
   };
 }
 
+/** Origen canónico literal. Nunca quitarle una ruta o consulta a lo que escribió el dueño. */
+export function isGrantOrigin(origin: string): boolean {
+  try {
+    const host = normalizeGrantHost(new URL(origin).hostname);
+    return host !== null && validOrigin(origin, host);
+  } catch {
+    return false;
+  }
+}
+
 function validOrigin(origin: string, host: string): boolean {
   try {
     const url = new URL(origin);

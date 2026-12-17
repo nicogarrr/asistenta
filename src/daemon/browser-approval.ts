@@ -12,7 +12,7 @@ export function askDomain(
 ) {
   const askScope = normalizeGrantHost(domain) !== null;
   const note = askScope
-    ? `Solo navegación en ${origin}, en este hilo. Por ahora: hasta ${DOMAIN_SESSION_MS / 1000} s con el navegador abierto. Siempre: ${DOMAIN_GRANT_TTL_MS / 86_400_000} días. No incluye subdominios.`
+    ? `Solo navegación en ${origin}, en este hilo. Por ahora: hasta ${DOMAIN_SESSION_MS / 1000} s con el navegador abierto. Siempre: ${DOMAIN_GRANT_TTL_MS / 86_400_000} días. No incluye subdominios. En el chat privado del dueño: /permisos sitios.`
     : 'Solo esta navegación. No se puede guardar este destino.';
   return channel.offerApproval(randomUUID(), chatId, `¿Abro ${origin}?\n${reason}\n${note}`, {
     askScope,
