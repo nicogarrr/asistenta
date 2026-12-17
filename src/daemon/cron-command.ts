@@ -281,6 +281,20 @@ function goalRoutineCronRefusal(name: string, verb: 'borrar' | 'pausar' | 'reanu
  */
 export const BORRAR_SUB = /^(?:del|rm|borra|borrar|quita|quitar|elimina|eliminar)$/;
 
+/** /cron probar lanza la tarea, no conoce todavía su resultado ni su entrega. */
+function entregaDePrueba(r: Routine, delivery?: RoutineDeliveryStore): string {
+  if (isGoalRoutine(r)) return 'Intentaré avanzar el objetivo.';
+  if (isReminder(r)) return 'Intentaré enviar el recordatorio a este chat.';
+  const destino = delivery?.get(r.scope, r.name);
+  if (!destino) return 'Usaré la entrega habitual.';
+  const aviso = 'Si falla la rutina, puede llegar un aviso por chat.';
+  if (destino.target === 'ninguno') return `Sin entrega del resultado. ${aviso}`;
+  const filtro = destino.soloSiCambia ? ' solo si cambia' : '';
+  return destino.target === 'fichero'
+    ? `Intentaré guardar el resultado en el fichero diario${filtro}. ${aviso}`
+    : `Intentaré enviar el resultado a este chat${filtro}.`;
+}
+
 /** Resultados que enseña «/cron bandeja»: por defecto y como máximo. */
 const BANDEJA_DEFAULT = 8;
 const BANDEJA_MAX = 20;
@@ -645,8 +659,10 @@ export function runCronCommand(deps: CronCommandDeps, args: string): string {
     }
     // A test is a real run: same approvals, same tools, same purchase cap. Say so,
     // so nobody expects a dry run.
+    const entrega = entregaDePrueba(routine, deps.delivery);
     void deps.routineRunner.fire(routine.scope, routine.name);
-    return `Lanzo "${name}" ahora como prueba. Es una ejecución real (mismos permisos y aprobaciones que a su hora); el resultado llegará a este chat. Su horario no cambia.`;
+    const horario = isReminder(routine) ? '' : ' Su horario no cambia.';
+    return `Lanzo "${name}" ahora como prueba. Es una ejecución real (mismos permisos y aprobaciones que a su hora). ${entrega}${horario}`;
   }
 
   if (sub === 'add') {
