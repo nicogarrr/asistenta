@@ -90,7 +90,7 @@ const TOOL_FAMILIES: ReadonlyArray<ReadonlySet<string>> = [
   new Set(['calendar', 'agenda', 'ics', 'gcal', 'google']),
   new Set(['documents', 'documentos', 'ocr', 'entregable']),
   new Set(['renfe', 'renfe_cli', 'trafico', 'prepara_viaje']),
-  new Set(['tv', 'iphone', 'iphone_orden', 'iphone_pantalla', 'movil_control', 'aire', 'luz']),
+  new Set(['aire', 'luz']),
   new Set(['gestion', 'cuentas', 'gastos', 'ahorro', 'divisas', 'gerarai', 'datos_es', 'boe']),
   new Set(['tiempo', 'weather', 'gasolineras', 'festivos']),
   new Set([
@@ -130,9 +130,20 @@ function toolFamilies(tool: string): number[] {
   return out;
 }
 
+// Un cambio de aparato no demuestra recuperación. La traza no contiene el
+// destinatario, la plataforma ni el objetivo: jamás deducir otro canal de envío.
+const REMOTE_DEVICES = new Set([
+  'tv',
+  'iphone',
+  'iphone_orden',
+  'iphone_pantalla',
+  'movil_control',
+]);
+
 function areRelatedTools(failed: RunStep, worked: RunStep): boolean {
   const fTool = failed.tool.toLowerCase();
   const wTool = worked.tool.toLowerCase();
+  if (REMOTE_DEVICES.has(fTool) || REMOTE_DEVICES.has(wTool)) return false;
   if (fTool === wTool) return true;
   const fFams = toolFamilies(fTool);
   const wFams = new Set(toolFamilies(wTool));

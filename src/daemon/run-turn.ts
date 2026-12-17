@@ -42,7 +42,7 @@ import {
   modelErrorMark,
   outageRecovery,
 } from '../core/friendly-error.js';
-import { doneCheckLine } from '../core/hecho.js';
+import { doneCheckOn, filtroEnvioProvisional, revisarHecho } from '../core/hecho.js';
 import { measureQaTurn } from '../core/qa-timing.js';
 import { type RouteStore, routeAfterTurn, routesOn } from '../core/rutas.js';
 import { dailyBudgetExceeded, recordUsage, usageToday } from '../core/usage.js';
@@ -1029,6 +1029,7 @@ export function createRunTurn(deps: RunTurnDeps) {
           : '';
       const routeMatch = routeAsked ? learnedRoutes.match(routeAsked) : null;
       const filterDelta = chatStreamFilter();
+      const envio = filtroEnvioProvisional();
       const runHooks: RunHooks = {
         ...(out?.signal ? { signal: out.signal } : {}),
         ...(routeMatch ? { route: routeMatch } : {}),
@@ -1037,7 +1038,7 @@ export function createRunTurn(deps: RunTurnDeps) {
         ...(out?.delta || draftStream
           ? {
               onTextDelta: (raw: string) => {
-                const delta = filterDelta(raw);
+                const delta = envio.delta(filterDelta(raw));
                 if (!delta) return;
                 out?.delta?.(delta);
                 draftStream?.delta(delta);
@@ -1054,6 +1055,8 @@ export function createRunTurn(deps: RunTurnDeps) {
           safeRemember(() => sessions.addTurn(sessionId, 'assistant', info.summary));
         },
         onToolEnd: (info) => {
+          if (info.envioPendiente !== undefined)
+            envio.actualizar(info.envioPendiente && doneCheckOn());
           setbacks.toolEnded(info);
           // «🧩 Lo hizo el especialista Tele.»: el panel lo añade él solo; en Telegram, abajo.
           if (info.specialist) {
@@ -1098,10 +1101,11 @@ export function createRunTurn(deps: RunTurnDeps) {
 
       // Revisor del «hecho» (core/hecho.ts, idea de POKI): si dice que está hecho pero la
       // última acción falló o dejó un aviso que nadie miró, la respuesta lo dice.
-      const doneNote = doneCheckLine(result);
-      if (doneNote) {
+      const revision = revisarHecho(result);
+      const doneNote = revision?.note ?? null;
+      if (revision) {
         log.info('done claim not verified', { thread: thread.name });
-        result = { ...result, text: `${result.text}\n\n${doneNote}`.trim() };
+        result = { ...result, text: revision.text };
       }
       if (routeAsked && aprendizajeTurnoPermitido(paths.state, 'automatico', routeAsked)) {
         const routeLine = routeAfterTurn(learnedRoutes, routeAsked, result, doneNote);
