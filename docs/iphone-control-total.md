@@ -1,9 +1,8 @@
-# iPhone: control total activado (gratis)
+# iPhone: opciones de control
 
-Guía única para Nicolás. Todo lo que se puede encender en código sin claves de
-pago ya va encendido por defecto; lo que queda son pasos con tus manos en el
-iPhone (y, solo para el control total tipo Stardive, una instalación única
-desde el PC). **Soniox no se activa**: es de pago y no hace falta — Hex (que ya
+Guía para Nicolás. El [puente Stardive](iphone-stardive.md) y la localización
+visual del iPhone son opcionales: no se activan solos. **Soniox no se activa**
+por defecto: es de pago y no hace falta. Hex (que ya
 tienes instalado) dicta gratis en el iPhone y Whisper local transcribe gratis
 en el PC.
 
@@ -117,15 +116,14 @@ un disparador, no un agente.
 
 ---
 
-## C. Control total tipo Stardive, gratis y sin Mac
+## C. Puente Stardive con iCTRL
 
 Stardive controla el iPhone con un runner XCUITest (iCTRL, Apache-2.0) que
 corre **en el propio teléfono**: ve el árbol de accesibilidad y toca/escribe
-en cualquier app. La ruta gratis sin Mac es sideload con Apple ID gratuito.
-Esto sí es instalar algo delicado: hazlo solo si quieres ese nivel, y asume
-los límites de abajo. **El cliente iCTRL dentro de asistenta es el siguiente
-paso tras instalarlo**: hasta que el runner esté en tu iPhone y emparejado,
-asistenta no puede hablar con él, y esta guía no finge lo contrario.
+en las aplicaciones compatibles. Asistenta ya incluye el cliente y el puente,
+no el runner instalado ni emparejado. La ruta sin Mac que se describe debajo
+está pendiente de validación física. Si ya tienes un runner autorizado,
+ve directamente a la [configuración del puente](iphone-stardive.md).
 
 ### C1. Instalación única desde el PC (Windows)
 
@@ -169,10 +167,9 @@ asistenta no puede hablar con él, y esta guía no finge lo contrario.
   no magia: apps que dibujan todo en canvas se ven peor.
 - Cada toque que asistenta haga por esta vía seguirá pasando por la Gate,
   igual que los gestos ESP32/BLE/WDA de hoy.
-- Siguiente paso tras C1–C2: cliente iCTRL en asistenta (hablar con el runner
-  en LAN/Tailscale, ver pantalla, tocar/escribir con aprobación por acción).
-  Hasta entonces, el control real de hoy es A (órdenes Atajos) + puentes
-  ESP32/BLE/WDA si los montas.
+- Si el árbol se queda corto, [Vision local](iphone-stardive.md#cuando-falta-un-rótulo-en-el-árbol-del-iphone)
+  puede proponer dónde se ve un texto. No sustituye a Atajos, BLE o WDA,
+  ni confirma que se haya realizado una acción.
 
 ---
 

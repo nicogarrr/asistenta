@@ -28,10 +28,13 @@ Respuesta: {"ok": true, "texto": "...", "imagen_png_base64": "..."?,
             "lectura_incompleta": bool?}
 Coordenadas: iPhone en puntos (como iCTRL); Android en píxeles (como ADB).
 «leer» devuelve una línea por elemento con su centro, listo para tocar.
+«localizar» (solo iPhone): nombre exacto + solicitud opaca. Nunca toca;
+devuelve una propuesta en puntos o ninguna, sin imagen, texto ni entrega.
 """
 from __future__ import annotations
 
 import argparse
+import hashlib
 import shlex
 import secrets
 import threading
@@ -41,6 +44,8 @@ import os
 import re
 import subprocess
 import sys
+import time
+import unicodedata
 import xml.etree.ElementTree as ET
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -55,7 +60,7 @@ class Fallo(Exception):
         self.entrega = entrega
 
 
-def _run(cmd: list[str], timeout: int = 30) -> subprocess.CompletedProcess:
+def _run(cmd: list[str], timeout: float = 30) -> subprocess.CompletedProcess:
     try:
         env = {k: v for k, v in os.environ.items() if k not in ("STARDIVE_BRIDGE_TOKEN", "PA_MOVIL_PUENTE_TOKEN")}
         return subprocess.run(cmd, capture_output=True, timeout=timeout, env=env)
@@ -177,6 +182,79 @@ def _texto_util_ax(tipo: str, descripcion: str) -> bool:
                for campo in marca.groups())
 
 
+def _nombre_vision(texto: str) -> str:
+    # No quitar tildes ni usar subcadenas: «Sí» y «Si» no son lo mismo.
+    return unicodedata.normalize("NFC", " ".join(texto.split())).casefold()
+
+
+def _exigir(condicion):
+    if not condicion:
+        raise Fallo("No hay una coincidencia visual única y estable.")
+
+
+def _geometria(info: dict) -> tuple:
+    sistema = info.get("system")
+    _exigir(isinstance(sistema, dict) and sistema.get("screen_locked") is False)
+    app, equipo = sistema.get("foreground_app"), info.get("device_id")
+    _exigir(isinstance(app, str) and app.strip() and app.lower() != "com.apple.springboard")
+    _exigir(isinstance(equipo, str) and equipo.strip())
+    ancho, alto, escala = (info.get(k) for k in ("point_width", "point_height", "scale"))
+    _exigir(all(type(n) in (int, float) and 0 < n <= 65535 and n == int(n)
+                for n in (ancho, alto, escala)))
+    _exigir(info.get("pixel_width") == ancho * escala and info.get("pixel_height") == alto * escala)
+    return equipo, app, int(ancho), int(alto), escala
+
+
+def _vista_vision(ax: dict, app: str, ancho: int, alto: int) -> bytes:
+    arbol, teclado = ax.get("source"), ax.get("keyboard")
+    _exigir(ax.get("bundle_id") == app and ax.get("source_channel") == "ax"
+            and ax.get("truncated") is False and isinstance(arbol, str) and arbol)
+    _exigir(isinstance(teclado, dict) and teclado.get("visible") is False)
+    _exigir(not re.search(r"SecureTextField|^\s*(?:Keyboard|Alert|Sheet|ActivityIndicator),",
+                          arbol, re.MULTILINE))
+    # El runner puede cachear pointSize. Cruzarlo con el marco de la app
+    # en el árbol recién leído: un giro o una vista recortada invalida el punto.
+    raiz = arbol.split("\n", 1)[0]
+    marco = re.search(r"\{\{0,\s*0\},\s*\{(\d+),\s*(\d+)\}\}$", raiz)
+    _exigir(raiz.startswith("Application,") and marco
+            and tuple(map(int, marco.groups())) == (ancho, alto))
+    return hashlib.sha256(json.dumps(arbol).encode()).digest()
+
+
+def _punto_vision(ocr: dict, nombre: str, ancho: int, alto: int) -> tuple:
+    items, capas = ocr.get("items"), ocr.get("overlay_text", [])
+    _exigir(isinstance(items, list) and 0 < len(items) <= 500
+            and type(ocr.get("count")) is int and ocr["count"] == len(items))
+    _exigir(isinstance(capas, list) and all(isinstance(s, str) and nombre not in _nombre_vision(s)
+                                            for s in capas))
+    candidatos = []
+    for item in items:
+        _exigir(isinstance(item, dict) and isinstance(item.get("label"), str))
+        etiqueta = _nombre_vision(item["label"])
+        _exigir(not re.fullmatch(r"(?:cargando|loading)[ .…]*", etiqueta))
+        if etiqueta == nombre:
+            candidatos.append(item)
+    # No elegir «el de más confianza» si aparece dos veces.
+    _exigir(len(candidatos) == 1)
+    item = candidatos[0]
+    confianza = item.get("confidence")
+    _exigir(item.get("element_type") == "OCRText" and item.get("source") == "ocr"
+            and item.get("exists") is True and item.get("is_text_input") is False
+            and item.get("visible", True) is True and not item.get("hidden")
+            and not item.get("occluded") and not item.get("clipped")
+            and type(confianza) in (int, float) and 0.8 <= confianza <= 1)
+    # Vision ya expresa las cajas y centros en PUNTOS redondeados por separado.
+    # No dividir por la escala del panel ni extrapolar desde el borde.
+    caja = [item.get(k) for k in ("x", "y", "width", "height", "center_x", "center_y")]
+    _exigir(all(type(n) in (int, float) and 0 < n <= 65535 and n == int(n) for n in caja))
+    x, y, w, h, cx, cy = map(int, caja)
+    _exigir(x + w < ancho and y + h < alto and x < cx < x + w and y < cy < y + h
+            and abs(cx - x - w / 2) <= 1 and abs(cy - y - h / 2) <= 1)
+    # Comparar también el entorno. Ni las etiquetas ni las huellas salen del puente.
+    huella = hashlib.sha256(json.dumps([items, capas], sort_keys=True).encode()).digest()
+    return cx, cy, huella
+
+
 class IphoneIctrl:
     """Delega en el cliente de referencia de iCTRL (cifrado y pairing suyos)."""
 
@@ -184,11 +262,11 @@ class IphoneIctrl:
         self.host = host  # ip:8200 del iPhone con Remote Access, o 127.0.0.1:8200 vía USB
         self.cliente = cliente
 
-    def _call(self, metodo: str, params: dict | None = None) -> object:
+    def _call(self, metodo: str, params: dict | None = None, *, timeout: float = 40) -> dict:
         cmd = [sys.executable, "-X", "utf8", self.cliente, "--host", self.host, "call", metodo]
         if params is not None:
             cmd.append(json.dumps(params))
-        r = _run(cmd, timeout=40)
+        r = _run(cmd, timeout=timeout)
         salida = r.stdout.decode("utf-8", "replace").strip()
         entrega = "desconocido" if metodo in {"tap", "type", "drag", "launch_app", "home"} else "no-enviado"
         if r.returncode:
@@ -215,6 +293,34 @@ class IphoneIctrl:
     def estado(self):
         r = self._call("device_info")
         return {"texto": "iPhone conectado por iCTRL: " + self._texto(r, "ok")[:500]}
+
+    def localizar(self, nombre: str) -> dict:
+        """Dos observaciones, sin bucle de reintentos, dentro del cerrojo del RPC."""
+        limite = time.monotonic() + 10
+
+        def observar(metodo: str, params: dict | None = None):
+            restante = limite - time.monotonic()
+            _exigir(restante > 0)
+            datos = self._call(metodo, params, timeout=restante)
+            _exigir(time.monotonic() < limite and datos.get("coordinate_space") == "points")
+            _exigir(not any(datos.get(k) for k in (
+                "system_alert", "blocked_by", "promo_popup", "overlay_suspected", "stacked_layers",
+                "login_wall", "loading", "viewport_warning", "truncated", "crop", "cropped", "region")))
+            return datos
+
+        inicial = _geometria(observar("device_info"))
+        _, app, ancho, alto, _ = inicial
+
+        def muestra():
+            vista = _vista_vision(observar("page_source", {"visible_only": True}), app, ancho, alto)
+            ocr = observar("screen_text")
+            _exigir(ocr.get("bundle_id", app) == app)
+            return vista, _punto_vision(ocr, nombre, ancho, alto)
+
+        primera = muestra()
+        _exigir(muestra() == primera and _geometria(observar("device_info")) == inicial)
+        _, (x, y, _) = primera
+        return {"x": x, "y": y, "ancho": ancho, "alto": alto, "unidad": "puntos"}
 
     def pantalla(self):
         r = self._call("screenshot", {"format": "png", "scale": 1})
@@ -345,6 +451,19 @@ def _backend_para(backends: dict, plataforma: object):
 
 def despachar(backends: dict, peticion: dict) -> dict:
     accion = peticion.get("accion")
+    if accion == "localizar":
+        backend = _backend_para(backends, peticion.get("plataforma"))
+        nombre, solicitud = peticion.get("nombre"), peticion.get("solicitud")
+        _exigir(set(peticion) == {"plataforma", "accion", "nombre", "solicitud"}
+                and peticion["plataforma"] == "iphone" and isinstance(backend, IphoneIctrl)
+                and isinstance(solicitud, str) and re.fullmatch(r"[a-f0-9]{32}", solicitud)
+                and isinstance(nombre, str) and 0 < len(nombre) <= 80 and nombre.isprintable()
+                and any(c.isalpha() for c in nombre))
+        try:
+            propuesta = backend.localizar(_nombre_vision(nombre))
+        except Fallo:
+            propuesta = None
+        return {"solicitud": solicitud, "propuesta": propuesta}
     if accion in ("tocar", "deslizar"):
         for key in (("x", "y") if accion == "tocar" else ("x", "y", "x2", "y2")):
             value = peticion.get(key)
@@ -427,6 +546,8 @@ def crear_handler(backends: dict, token: str):
                     resultado = despachar(backends, peticion)
                 finally:
                     busy.release()
+                if peticion["accion"] == "localizar":
+                    return self._json(200, {"ok": True, **resultado})
                 self._json(200, {"ok": True, "entrega": "hecho", **resultado})
             except Fallo as e:
                 self._json(200, {"ok": False, "entrega": e.entrega, "texto": str(e)})

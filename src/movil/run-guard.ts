@@ -179,6 +179,7 @@ export class GuardiaRunMovil {
   readonly #claves = new Map<string, RegistroClave>();
   readonly #runs = new Map<string, RunMovil>();
   readonly #epocas = new Map<string, number>();
+  readonly #revisionMovimiento = new Map<string, number>();
   readonly #ttlClaveMs: number;
   #ultimaLimpieza = Number.NEGATIVE_INFINITY;
   readonly #ahora: () => number;
@@ -193,6 +194,15 @@ export class GuardiaRunMovil {
   /** Consultar una corrección entre dos RPC no requiere copiar todos los pendientes. */
   epocaActual(recurso: string): number {
     return this.#epocas.get(recurso) ?? 0;
+  }
+
+  /** Una propuesta visual caduca aunque el gesto concurrente ya haya terminado. */
+  vigenciaVisual(recurso: string): (() => boolean) | null {
+    if (this.#locks.has(recurso)) return null;
+    const epoca = this.epocaActual(recurso);
+    const revision = this.#revisionMovimiento.get(recurso);
+    return () =>
+      this.epocaActual(recurso) === epoca && this.#revisionMovimiento.get(recurso) === revision;
   }
 
   #purgarClaves(): void {
@@ -302,6 +312,10 @@ export class GuardiaRunMovil {
     };
     this.#runs.set(run.runId, run);
     this.#locks.set(desc.recurso, run);
+    this.#revisionMovimiento.set(
+      desc.recurso,
+      (this.#revisionMovimiento.get(desc.recurso) ?? 0) + 1,
+    );
     if (clave) this.#claves.set(clave, { run, expira: this.#ahora() + this.#ttlClaveMs });
     return { tipo: 'ok', run: { ...run } };
   }

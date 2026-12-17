@@ -244,6 +244,125 @@ def rpc(puerto, plataforma, accion="leer", *, token=True, confirmado=True, cuerp
         conexion.close()
 
 
+class VisionLocalTest(unittest.TestCase):
+    """Contrato de iCTRL simulado, sin llamar al cliente ni capturar el teléfono."""
+    solicitud = dict(plataforma="iphone", accion="localizar", nombre="Estación", solicitud="a" * 32)
+
+    def setUp(self):
+        self.backends = {"iphone": IphoneIctrl("simulado", "ningun-cliente")}
+        self.info = dict(coordinate_space="points", device_id="iphone-1",
+                         point_width=390, point_height=844, scale=3, pixel_width=1170, pixel_height=2532,
+                         system=dict(foreground_app="app.prueba", screen_locked=False))
+        self.ax = dict(coordinate_space="points", source_channel="ax", bundle_id="app.prueba",
+                       truncated=False, keyboard={"visible": False},
+                       source="Application, label: Viajes, {{0, 0}, {390, 844}}\n"
+                              "  Button, label: Atrás, {{8, 24}, {48, 36}}")
+        self.item = dict(element_type="OCRText", source="ocr", confidence=0.93, exists=True,
+                         is_text_input=False, label=" ESTACIO\u0301N ", x=150, y=302,
+                         width=80, height=28, center_x=190, center_y=316)
+        self.ocr = dict(coordinate_space="points", count=1, items=[self.item], overlay_text=["16:55"])
+        self.serie = [self.info, self.ax, self.ocr, self.ax, self.ocr, self.info]
+
+    def observar(self, serie):
+        with patch("puente._run", side_effect=[respuesta(r) for r in serie]) as run:
+            resultado = despachar(self.backends, self.solicitud)
+        self.assertEqual(resultado["solicitud"], self.solicitud["solicitud"])
+        metodos = [c.args[0][7] for c in run.call_args_list]
+        self.assertEqual(metodos, ["device_info", "page_source", "screen_text",
+                                   "page_source", "screen_text", "device_info"][:len(metodos)])
+        for llamada in run.call_args_list:
+            self.assertTrue(0 < llamada.kwargs["timeout"] <= 10)
+            self.assertNotIn("Estación", " ".join(llamada.args[0]))
+        return resultado["propuesta"], metodos
+
+    def test_control_ausente_en_arbol_util_puntos_no_pixeles(self):
+        with patch("puente._run", return_value=respuesta(self.ax)) as run:
+            lectura = self.backends["iphone"].leer()
+            self.assertIn("Atrás", lectura["texto"])
+            self.assertNotIn("Estación", lectura["texto"])
+            self.assertEqual(run.call_count, 1)
+        for ancho, alto, escala in [(390, 844, 3), (844, 390, 2)]:
+            with self.subTest(ancho=ancho, escala=escala):
+                self.info.update(point_width=ancho, point_height=alto, scale=escala,
+                                 pixel_width=ancho * escala, pixel_height=alto * escala)
+                self.ax["source"] = self.ax["source"].replace("390, 844", f"{ancho}, {alto}")
+                punto, metodos = self.observar(self.serie)
+                self.assertEqual(len(metodos), 6)
+                self.assertEqual(punto, dict(x=190, y=316, unidad="puntos", ancho=ancho, alto=alto))
+
+    def test_no_proponer_texto_ambiguo_oculto_impreciso_o_recortado(self):
+        variantes = [dict(label="Estacion"), dict(label="Estación Norte"), dict(hidden=True),
+                     dict(clipped=True), dict(occluded=True),
+                     dict(visible=False), dict(exists=False), dict(source="ax"), dict(is_text_input=True),
+                     dict(confidence=0.79), dict(confidence=float("nan")), dict(center_x=True),
+                     dict(center_y=316.5), dict(center_y=326), dict(height=0), dict(x=0, center_x=40),
+                     dict(x=340, center_x=380), dict(y=820, center_y=834)]
+        for cambio in variantes:
+            with self.subTest(cambio=cambio):
+                ocr = dict(self.ocr, items=[dict(self.item, **cambio)])
+                self.assertIsNone(self.observar([self.info, self.ax, ocr])[0])
+        for cambio in [dict(items=[self.item, dict(self.item, confidence=0.4)], count=2),
+                       dict(items=[self.item, dict(self.item, label="Cargando…")], count=2),
+                       dict(overlay_text=["Aviso: Estación"]), dict(count=2), dict(system_alert=True),
+                       dict(coordinate_space="pixels"), dict(blocked_by="login"), dict(cropped=True)]:
+            with self.subTest(cambio=cambio):
+                self.assertIsNone(self.observar([self.info, self.ax, dict(self.ocr, **cambio)])[0])
+
+    def test_ausencia_de_garantias_frena_antes_de_pedir_vision(self):
+        for cambio in [dict(source=self.ax["source"] + "\n  SecureTextField, value: secreto"),
+                       dict(source=self.ax["source"] + "\n  Keyboard, id: teclado"),
+                       dict(source=self.ax["source"].replace("390, 844", "844, 390")),
+                       dict(keyboard={"visible": True}), dict(keyboard={}), dict(truncated=True),
+                       dict(loading=True), dict(overlay_suspected=True), dict(stacked_layers=2),
+                       dict(login_wall=True), dict(bundle_id="otra.app")]:
+            with self.subTest(cambio=cambio):
+                punto, metodos = self.observar([self.info, dict(self.ax, **cambio)])
+                self.assertIsNone(punto)
+                self.assertNotIn("screen_text", metodos)
+
+    def test_no_reutiliza_el_primer_punto_si_la_segunda_muestra_ya_no_vale(self):
+        for indice, cambio in [
+                (3, dict(source=self.ax["source"].replace("Atrás", "Salir"))),
+                (3, dict(keyboard={"visible": True})), (4, dict(overlay_text=["aviso"])),
+                (4, dict(items=[dict(self.item, x=151, center_x=191)])),
+                (4, dict(items=[], count=0)), (5, dict(device_id="iphone-2")),
+                (5, dict(system=dict(foreground_app="app.prueba", screen_locked=True))),
+                (5, dict(system=dict(foreground_app="app.otra", screen_locked=False))),
+                (5, dict(point_width=844, point_height=390, pixel_width=2532, pixel_height=1170)),
+                (5, dict(scale=2, pixel_width=780, pixel_height=1688)), (5, dict(pixel_width=780))]:
+            with self.subTest(cambio=cambio):
+                serie = self.serie.copy()
+                serie[indice] = dict(serie[indice], **cambio)
+                self.assertIsNone(self.observar(serie)[0])
+        with patch("puente._run", side_effect=[*map(respuesta, self.serie[:4]), ok(b"{}")]) as run:
+            self.assertIsNone(despachar(self.backends, self.solicitud)["propuesta"])
+            self.assertEqual(run.call_count, 5)
+        with patch("puente.time.monotonic", side_effect=[0, 1, 11]):
+            self.assertIsNone(self.observar([self.info])[0])
+
+    @patch("puente._run")
+    def test_sin_ordenes_mixtas_ni_reenvios(self, run):
+        for cambio in [dict(x=1), dict(nombre=""), dict(nombre="123456"), dict(nombre="a\nb"),
+                       dict(nombre="a" * 81), dict(plataforma="android"), dict(solicitud="")]:
+            with self.subTest(cambio=cambio), self.assertRaises(Fallo):
+                despachar(self.backends, dict(self.solicitud, **cambio))
+        run.assert_not_called()
+
+    @patch("puente._run")
+    def test_rpc_autenticado_sin_cabecera_de_gesto_y_sin_texto_privado(self, run):
+        run.side_effect = [respuesta(r) for r in self.serie]
+        cuerpo = json.dumps(self.solicitud)
+        with servir(self.backends) as puerto:
+            self.assertEqual(rpc(puerto, "iphone", cuerpo=cuerpo, token=False)[0], 401)
+            run.assert_not_called()
+            estado, datos = rpc(puerto, "iphone", cuerpo=cuerpo, confirmado=False)
+            self.assertEqual(estado, 200)
+            self.assertEqual(datos, dict(ok=True, solicitud="a" * 32,
+                                         propuesta=dict(x=190, y=316, unidad="puntos", ancho=390, alto=844)))
+            self.assertEqual(rpc(puerto, "iphone", "tocar", confirmado=False)[0], 403)
+        self.assertEqual(run.call_count, 6)
+
+
 class BridgeConcurrenciaTest(unittest.TestCase):
     def assertOcupado(self, r):
         status, datos = r
