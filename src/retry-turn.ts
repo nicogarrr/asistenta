@@ -19,6 +19,8 @@ export interface RetryableTurn<A = unknown, I = unknown> {
   compactions: number;
   /** message_id del mensaje del dueño: el botón «🔄 Reintentar» solo repite ESE mensaje. */
   messageId?: string;
+  /** El texto oído en /voz, antes de añadir la pauta de locución al prompt. */
+  panelTranscript?: string;
 }
 
 export class LastTurns<A = unknown, I = unknown> {
