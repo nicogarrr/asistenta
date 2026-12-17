@@ -387,7 +387,7 @@ ${renderBargeInScript()}
   });
   // Tap-to-Interrupt (barge-in): corta el audio en curso al instante, libera el blob URL
   // y vuelve a escuchar para que puedas hablar encima sin esperar.
-  function interrumpir() {
+  function interrumpir(soloParar) {
     pararBarge();
     generacion += 1;
     convirtiendo = false;
@@ -410,7 +410,18 @@ ${renderBargeInScript()}
     liberarAudioUrl();
     try { if (window.speechSynthesis) window.speechSynthesis.cancel(); } catch (e) {}
     fijarFase('reposo');
-    empezar();
+    if (!soloParar) empezar();
+  }
+
+  // /stop en Telegram no es un toque para hablar: tampoco en manos libres.
+  function detenido(d) {
+    if (!d || d.detenido !== true) return false;
+    // No tocar una grabación nueva si llega tarde el cierre del dictado anterior.
+    if (grabador && grabador.state === 'recording') return true;
+    interrumpir(true);
+    decir('Turno detenido.');
+    linea('ella', 'Turno detenido.');
+    return true;
   }
   // La voz del móvil para lo que el PC no pudo decir, o si no llega al PC: nunca callada.
   function vozSistema(t, fin) {
@@ -469,6 +480,8 @@ ${renderBargeInScript()}
   function hablar(t, audio, resto) {
     if (!leer.checked) { siguiente(); return; }
     hablandoDirecto = true;
+    var gen = generacion;
+    if (resto) resto.then(function (r) { if (gen === generacion && hablandoDirecto) detenido(r); });
     fijarFase('hablando');
     decir('Hablando… (toca para interrumpir)');
     if (!audio || !audio.data) {
@@ -476,7 +489,6 @@ ${renderBargeInScript()}
       return;
     }
     var hecho = false;
-    var gen = generacion;
     function fin() { if (!hecho && gen === generacion) { hecho = true; hablandoDirecto = false; fijarFase('reposo'); siguiente(); } }
     function falla() { if (!hecho && gen === generacion) { hecho = true; vozSistema(t, function () { hablandoDirecto = false; fijarFase('reposo'); siguiente(); }); } }
     sonar(audio, function () {
@@ -500,6 +512,7 @@ ${renderBargeInScript()}
     pedirResto(id, corte).then(function (d) {
       if (gen !== generacion) return; // interrumpido mientras esperaba
       if (peticionActiva === corte) peticionActiva = null;
+      if (detenido(d)) return;
       fijarFase('reposo');
       if (!d || !d.text) { decir('Se me ha perdido la respuesta. Pregúntamelo otra vez.'); vozSistema('Perdona, se me ha perdido la respuesta.', function () { fijarFase('reposo'); }); return; }
       linea('ella', d.text);
@@ -545,6 +558,7 @@ ${renderBargeInScript()}
       }).then(function (d) {
         dictadoEnviar.disabled = false;
         if (gen !== generacion) return;
+        if (detenido(d)) return;
         var respuesta = d && typeof d.text === 'string' && d.text.trim() ? d.text : '(Sin respuesta de texto.)';
         linea('ella', respuesta);
         fijarFase('reposo'); decir('Habla o dicta desde el teclado.');
@@ -714,6 +728,7 @@ ${renderBargeInScript()}
         acabado = true;
         if (reloj) clearTimeout(reloj);
         if (peticionActiva === corte) peticionActiva = null;
+        if (detenido(e)) return;
         if (!sonando) fijarFase('reposo');
         linea('ella', e.text || '');
         pintarTiempos(e.tiempos);
@@ -737,6 +752,7 @@ ${renderBargeInScript()}
           if (peticionActiva === corte) peticionActiva = null;
           if (!x.ok) { fallo((x.d && x.d.error) || 'No ha salido bien.'); return; }
           acabado = true;
+          if (detenido(x.d)) return;
           fijarFase('reposo');
           if (x.d.oido) linea('yo', x.d.oido);
           linea('ella', x.d.text || '');

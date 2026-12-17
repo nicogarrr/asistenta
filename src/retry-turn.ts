@@ -10,6 +10,8 @@
 
 export interface RetryableTurn<A = unknown, I = unknown> {
   text: string;
+  /** Solo para peticiones del panel: no repetir un turno ya interrumpido. */
+  panelVigente?: () => boolean;
   images?: I[];
   /** Agente que tenía la conversación al empezar el turno. */
   agent: A;
