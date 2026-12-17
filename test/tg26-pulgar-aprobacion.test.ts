@@ -185,6 +185,30 @@ function offerThumb(
 }
 
 describe('👍 sobre una pregunta de aprobación (thumbOk)', () => {
+  it.each([
+    [59_999, true],
+    [60_000, false],
+  ] as const)(
+    'un 👍 a los %i ms respeta el límite aunque el temporizador siga pendiente',
+    async (ms, approved) => {
+      const channel = await makeChannel(60_000);
+      const start = Date.now();
+      const clock = vi.spyOn(Date, 'now').mockReturnValue(start);
+      try {
+        const { pending, ready } = offerThumb(channel);
+        await ready;
+        await new Promise<void>((resolve) => setImmediate(resolve));
+        clock.mockReturnValue(start + ms);
+        await react(sentIdOf(PREGUNTA), ['👍']);
+        channel.cancelApprovals();
+        await expect(pending).resolves.toEqual({ approved, scope: 'once' });
+      } finally {
+        clock.mockRestore();
+        await channel.stop();
+      }
+    },
+  );
+
   it('una reacción 👍 la aprueba UNA vez y retira la pregunta', async () => {
     const channel = await makeChannel();
     const { pending, ready } = offerThumb(channel);
