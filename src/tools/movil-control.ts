@@ -706,12 +706,17 @@ export function createMovilControlTool(
             text(
               accion === 'leer'
                 ? `No se pudo leer la pantalla: ${r.texto}`
-                : r.entrega === 'no-enviado'
-                  ? `No se ha hecho: ${r.texto}`
-                  : `Sin saber si se ha hecho: ${r.texto}`,
+                : accion === 'pantalla'
+                  ? `No se pudo obtener la captura: ${r.texto}`
+                  : r.entrega === 'no-enviado'
+                    ? `No se ha hecho: ${r.texto}`
+                    : `Sin saber si se ha hecho: ${r.texto}`,
             ),
           ],
-          details: { entrega: r.entrega },
+          details: {
+            entrega: r.entrega,
+            ...(r.problemaLectura ? { problema_lectura: r.problemaLectura } : {}),
+          },
         };
       }
       // Una lectura fallida o un estado de conexión no verifican un gesto.
