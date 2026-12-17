@@ -384,6 +384,11 @@ export class TelegramChannel implements ChannelAdapter {
     this.#sentTexts = new SentTexts(300, options.sentTextsFile);
   }
 
+  /** Nombre devuelto por Telegram tras inicializar el bot; nunca abre otra consulta. */
+  get publicUsername(): string | null {
+    return !this.#stopped && this.#bot.isInited() ? this.#bot.botInfo.username : null;
+  }
+
   /** Texto de las respuestas recientes, para citar la que recibe una reacción (en disco). */
   readonly #sentTexts: SentTexts;
   /** Respuestas que ya abrieron un turno por una reacción: una vez por mensaje. */
