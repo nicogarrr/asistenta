@@ -27,7 +27,16 @@ function pagina(fetch: typeof globalThis.fetch, audioContext?: unknown) {
       });
     }
   }
+  const pronunciadas: string[] = [];
+  const speechSynthesis = {
+    cancel() {},
+    speak(u: { text: string; onend(): void }) {
+      pronunciadas.push(u.text);
+      queueMicrotask(() => u.onend());
+    },
+  };
   const window = {
+    speechSynthesis,
     MediaRecorder,
     AudioContext: audioContext,
     addEventListener: () => {},
@@ -36,6 +45,13 @@ function pagina(fetch: typeof globalThis.fetch, audioContext?: unknown) {
   runInNewContext(script, {
     document,
     window,
+    speechSynthesis,
+    SpeechSynthesisUtterance: class {
+      text: string;
+      constructor(text: string) {
+        this.text = text;
+      }
+    },
     MediaRecorder,
     fetch,
     AbortController,
@@ -60,7 +76,7 @@ function pagina(fetch: typeof globalThis.fetch, audioContext?: unknown) {
     document.getElementById('boton')?.click();
     await tick();
   };
-  return { document, click };
+  return { document, click, pronunciadas };
 }
 
 describe('Interrumpir en el cliente de /voz', () => {
@@ -126,4 +142,33 @@ describe('Interrumpir en el cliente de /voz', () => {
     expect(peticiones).not.toHaveBeenCalled();
     expect(document.getElementById('boton')?.textContent).toContain('Enviar');
   });
+
+  it.each([
+    { decir: '', esperado: [] },
+    { decir: 'Quedan dos avisos.', esperado: ['Quedan dos avisos.'] },
+    { decir: undefined, esperado: ['He abierto el panel.'] },
+  ])(
+    'respeta el resto "$decir" sin repetir la respuesta y admite servidores antiguos',
+    async ({ decir, esperado }) => {
+      const primera = 'He abierto el panel.';
+      const text = [primera, decir].filter(Boolean).join(' ');
+      const fetchVoz = async (url: RequestInfo | URL) => {
+        if (String(url).startsWith('/api/voz/resto')) return Response.json({ text, decir });
+        const eventos = [
+          ...(decir === undefined ? [] : [{ tipo: 'frase', texto: primera }]),
+          { tipo: 'fin', text: 'Sigo pensando', pendiente: 'id-de-prueba' },
+        ];
+        return new Response(`${eventos.map((e) => JSON.stringify(e)).join('\n')}\n`, {
+          headers: { 'content-type': 'application/x-ndjson' },
+        });
+      };
+      const { click, document, pronunciadas } = pagina(fetchVoz);
+      const leer = document.getElementById('leer') as HTMLInputElement;
+      leer.checked = true;
+      await click();
+      await click();
+      expect(document.getElementById('chat')?.textContent).toContain(text);
+      expect(pronunciadas).toEqual([...(decir === undefined ? [] : [primera]), ...esperado]);
+    },
+  );
 });

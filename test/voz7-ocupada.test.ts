@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { runPanelChat } from '../src/daemon/panel-chat.js';
-import { type EventoVoz, OCUPADA, turnoVoz } from '../src/webui/voz-turno.js';
+import { tomarResto } from '../src/webui/voz-rapida.js';
+import { type EventoVoz, OCUPADA, SIGO_PENSANDO, turnoVoz } from '../src/webui/voz-turno.js';
 
 describe('/voz con Asistenta ocupada en otra cosa: lo dice, no se queda callada (voz7)', () => {
   it('runPanelChat avisa si el hilo ya tiene un turno en marcha', async () => {
@@ -61,4 +62,51 @@ describe('/voz con Asistenta ocupada en otra cosa: lo dice, no se queda callada 
     const frases = ev.flatMap((e) => (e.tipo === 'frase' ? [e.texto] : []));
     expect(frases).toEqual([OCUPADA, 'Son las cinco.']);
   });
+
+  it.each([
+    { ocupada: true, tarde: false, resto: 'Quedan dos avisos.' },
+    { ocupada: true, tarde: false, resto: '' },
+    { ocupada: true, tarde: true, resto: 'Quedan dos avisos.' },
+    { ocupada: true, tarde: true, resto: '' },
+    { ocupada: false, tarde: true, resto: 'Quedan dos avisos.' },
+  ])(
+    'no repite frases (ocupada: $ocupada, tarde: $tarde, resto: $resto)',
+    async ({ ocupada, tarde, resto }) => {
+      const primera = 'He abierto el panel.';
+      const text = [primera, resto].filter(Boolean).join(' ');
+      const salida: string[] = [];
+      const eventos: EventoVoz[] = [];
+      const final = Promise.withResolvers<{ text: string }>();
+      await turnoVoz(
+        Buffer.alloc(4),
+        'audio/wav',
+        {
+          transcribe: async () => 'Abre el panel y dime qué hay',
+          topePensarMs: tarde ? 1 : 1000,
+          chat: async (_t, o) => {
+            if (ocupada) o.onOcupado();
+            o.onDelta(`${primera} `);
+            return tarde ? final.promise : { text };
+          },
+          speak: async (t) => {
+            salida.push(t);
+            return { data: Buffer.from(t), mimeType: 'audio/mpeg' };
+          },
+        },
+        (e) => eventos.push(e),
+        { inicio: Date.now(), recibirMs: 0 },
+      );
+      const fin = eventos.find((e) => e.tipo === 'fin');
+      if (tarde) {
+        final.resolve({ text });
+        const d = await tomarResto(fin?.pendiente ?? '');
+        expect(d).toMatchObject({ text, decir: resto });
+      } else {
+        expect(fin?.text).toBe(text);
+      }
+      expect(salida).toEqual(
+        [ocupada && OCUPADA, primera, tarde && SIGO_PENSANDO, resto].filter(Boolean),
+      );
+    },
+  );
 });
