@@ -30,6 +30,7 @@ import { renderManifest, renderPage } from './page.js';
 import type { PanelEditResultado } from './panel-edit.js';
 import { conectarPushAprobaciones, ServicioPush } from './push.js';
 import { iconoPng, RUTAS_ICONO, renderServiceWorkerPwa } from './pwa.js';
+import type { LecturaSeguimiento, VistaSeguimiento } from './seguimiento.js';
 import { resumenTareasPanel } from './tareas.js';
 import { renderVozPage } from './voz-page.js';
 import { liberarTrasResto, tomarResto } from './voz-rapida.js';
@@ -96,6 +97,8 @@ export interface WebUiDeps {
   programado?(): unknown | Promise<unknown>;
   /** Tablero de tareas de la semana del dueño (solo lectura). Si falta o devuelve null, 503. */
   tareas?(pestana?: string): unknown | Promise<unknown>;
+  /** Vista compacta del dueño; no acepta un ámbito, ni modifica sus registros. */
+  seguimiento?(vista: VistaSeguimiento): LecturaSeguimiento | Promise<LecturaSeguimiento>;
   reciboLocal?(pestana: string, solicitud: SolicitudLocal, signal: AbortSignal): EstadoLocal | null;
   /**
    * Edición desde el panel (F1): `PA_PANEL_EDIT=1` la enciende; apagada, las
@@ -415,6 +418,7 @@ type ApiRoute =
   | { method: 'GET'; kind: 'routines' }
   | { method: 'GET'; kind: 'programado' }
   | { method: 'GET'; kind: 'tareas' }
+  | { method: 'GET'; kind: 'seguimiento' }
   | { method: 'POST'; kind: 'reciboLocal' }
   | { method: 'GET'; kind: 'actividad' }
   | { method: 'GET'; kind: 'repartos' }
@@ -613,6 +617,8 @@ function matchApiRoute(pathname: string): ApiRoute | null {
       return { method: 'GET', kind: 'actividad' };
     case '/api/encargos/recibo':
       return { method: 'POST', kind: 'reciboLocal' };
+    case '/api/seguimiento':
+      return { method: 'GET', kind: 'seguimiento' };
     case '/api/tareas':
       return { method: 'GET', kind: 'tareas' };
     case '/api/repartos':
@@ -872,6 +878,20 @@ async function respondApi(
         if (payload === null || payload === undefined)
           throw new HttpError(503, 'Tareas aún no disponibles');
         break;
+      case 'seguimiento': {
+        const vista = queryParam(url, 'vista');
+        if (vista !== undefined && vista !== 'ultimo-encargo')
+          throw new HttpError(400, 'Vista de Seguimiento no válida');
+        const datos = deps.seguimiento ? await deps.seguimiento(vista) : null;
+        if (datos === null || datos === undefined)
+          throw new HttpError(503, 'Seguimiento aún no disponible');
+        if (vista === 'ultimo-encargo') {
+          if (!isRecord(datos) || typeof datos.text !== 'string')
+            throw new HttpError(503, 'Estado del último encargo no disponible');
+          payload = { text: datos.text };
+        } else payload = datos;
+        break;
+      }
       case 'reciboLocal': {
         if (!corte || !deps.registrarTurno || !pestana || url.search || !esSolicitudLocal(body))
           throw new HttpError(409, 'No se puede comprobar este recibo local.');

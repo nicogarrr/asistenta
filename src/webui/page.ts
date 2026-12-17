@@ -633,6 +633,16 @@ export function renderPage(cfg: AvatarConfig = avatarConfig()): string {
         </div>
       </article>
 
+      <article id="tarjeta-seguimiento" class="tarjeta" aria-labelledby="titulo-seguimiento">
+        <header class="tarjeta-cabecera">
+          <h2 id="titulo-seguimiento">Seguimiento</h2>
+          <button class="mini" type="button" data-refrescar="seguimiento" aria-label="Refrescar Seguimiento">Refrescar</button>
+        </header>
+        <div id="panel-seguimiento" class="tarjeta-cuerpo">
+          <p class="muted">Cargando…</p>
+        </div>
+      </article>
+
       <article id="tarjeta-objetivos" class="tarjeta" aria-labelledby="titulo-objetivos">
         <header class="tarjeta-cabecera">
           <h2 id="titulo-objetivos">Objetivos</h2>
@@ -1935,6 +1945,10 @@ ${renderMiniAppScript()}
           var estados = { proposed: 'Propuesto', active: 'Activo', paused: 'Pausado', blocked: 'Bloqueado', done: 'Terminado', cancelled: 'Cancelado' };
           objetivos.forEach(function (objetivo) {
             var tarjeta = nodo('section', 'sesion');
+            if (typeof objetivo.id === 'string' && /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(objetivo.id)) {
+              tarjeta.id = 'seguimiento-objetivo-' + objetivo.id;
+              tarjeta.tabIndex = -1;
+            }
             // Un objetivo sin título o sin estado no debe dejar un encabezado vacío ni «undefined».
             var titulo = typeof objetivo.title === 'string' && objetivo.title.trim() ? objetivo.title : '(sin título)';
             tarjeta.appendChild(nodo('h3', null, titulo));
@@ -2812,10 +2826,97 @@ ${renderMiniAppScript()}
         return true;
       }
 
+      var consultaSeguimiento = 0;
+      function pintarSeguimiento(contenedor, datos) {
+        if (!datos || !datos.grupos || !Array.isArray(datos.incompletas))
+          throw new Error('Respuesta de Seguimiento inválida');
+        var secciones = [
+          ['decision', 'Necesita tu decisión'],
+          ['espera', 'Esperando'],
+          ['comprobado', 'Hecho con evidencia']
+        ];
+        var fuentes = { tareas: 'Tareas', objetivos: 'Objetivos', encargos: 'Entre dispositivos' };
+        var avisoRegistro = nodo('p', 'muted', '');
+        avisoRegistro.setAttribute('role', 'status');
+        var contenido = [];
+        var pendientes = datos.incompletas.filter(function (f) { return Object.hasOwn(fuentes, f); });
+        if (pendientes.length)
+          contenido.push(nodo('p', 'aviso', 'Vista incompleta. Sin acceso a: ' + pendientes.map(function (f) { return fuentes[f]; }).join(', ') + '.'));
+        var n = 0;
+        secciones.forEach(function (seccion) {
+          var bloque = datos.grupos[seccion[0]];
+          if (!bloque || !Array.isArray(bloque.filas) || !Number.isSafeInteger(bloque.total) || bloque.total < bloque.filas.length)
+            throw new Error('Respuesta de Seguimiento inválida');
+          n += bloque.total;
+          if (!bloque.filas.length) return;
+          contenido.push(nodo('h3', null, seccion[1]));
+          var lista = nodo('ul', 'tareas');
+          bloque.filas.forEach(function (fila) {
+            if (!fila || typeof fila.titulo !== 'string' || typeof fila.detalle !== 'string' || typeof fila.ancla !== 'string' ||
+                !/^seguimiento-(?:tarea-[1-9][0-9]{0,15}|objetivo-[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}|encargo-[a-f0-9]{24})$/.test(fila.ancla))
+              return;
+            var elemento = nodo('li', 'texto');
+            var enlace = nodo('a', null, fila.titulo);
+            enlace.setAttribute('href', '#' + fila.ancla);
+            enlace.addEventListener('click', function (evento) {
+              var registro = document.getElementById(fila.ancla);
+              if (!registro) {
+                evento.preventDefault();
+                avisoRegistro.textContent = 'El registro ya no está a la vista. Refresca su tarjeta y Seguimiento.';
+                return;
+              }
+              if (registro.tagName === 'DETAILS') registro.open = true;
+              avisoRegistro.textContent = '';
+              registro.focus();
+            });
+            elemento.appendChild(enlace);
+            elemento.appendChild(nodo('p', 'muted', fila.detalle));
+            if (typeof fila.fecha === 'number' && fila.fecha > 0) {
+              var cuando = new Date(fila.fecha);
+              if (Number.isFinite(cuando.getTime())) {
+                var hora = nodo('time', 'muted', cuando.toLocaleString('es-ES', { dateStyle: 'short', timeStyle: 'short' }));
+                hora.dateTime = cuando.toISOString();
+                elemento.appendChild(hora);
+              }
+            }
+            lista.appendChild(elemento);
+          });
+          contenido.push(lista);
+          if (bloque.total > lista.children.length)
+            contenido.push(nodo('p', 'muted', 'Mostrando ' + lista.children.length + ' de ' + bloque.total + '.'));
+        });
+        if (!n && !pendientes.length)
+          contenido.push(nodo('p', 'muted', 'No hay elementos en Seguimiento.'));
+        contenido.push(avisoRegistro);
+        contenedor.replaceChildren.apply(contenedor, contenido);
+      }
+
+      async function cargarSeguimiento() {
+        var contenedor = document.getElementById('panel-seguimiento');
+        var consulta = ++consultaSeguimiento;
+        var clave = token;
+        pintarCarga(contenedor);
+        try {
+          var datos = await pedir('/api/seguimiento');
+          if (consulta !== consultaSeguimiento || clave !== token) return true;
+          pintarSeguimiento(contenedor, datos);
+          finCarga(contenedor, true);
+          return datos.incompletas.length === 0;
+        } catch (error) {
+          if (consulta !== consultaSeguimiento || clave !== token) return true;
+          pintarError(contenedor, error, cargarSeguimiento);
+          return false;
+        }
+      }
+
       // silencio = true: recarga al volver a la pestaña, sin «Cargando…» y sin tapar lo que ya se ve si falla.
       function filaTarea(t) {
         var texto = t.dia + (t.hora ? ' ' + t.hora : '') + ' · ' + t.titulo + (t.repite ? ' (' + t.repite + ')' : '');
         var fila = nodo('li', 'texto', texto + ' ');
+        if (Number.isSafeInteger(t.id) && t.id > 0) {
+          fila.id = 'seguimiento-tarea-' + t.id;
+          fila.tabIndex = -1;
+        }
         fila.appendChild(insignia('', t.estado));
         if (t.agente) fila.appendChild(nodo('span', 'muted', ' · ' + t.agente));
         if (typeof t.id === 'number' && t.estado !== 'hecho') {
@@ -2842,6 +2943,10 @@ ${renderMiniAppScript()}
             contenedor.appendChild(nodo('h3', null, 'Entre dispositivos'));
             datos.encargos.forEach(function (orden, i) {
               var detalle = nodo('details', 'sesion');
+              if (typeof orden.referencia === 'string' && /^[a-f0-9]{24}$/.test(orden.referencia)) {
+                detalle.id = 'seguimiento-encargo-' + orden.referencia;
+                detalle.tabIndex = -1;
+              }
               detalle.open = i === 0;
               var hora = new Date(orden.inicio).toLocaleString('es-ES', { dateStyle: 'short', timeStyle: 'short' });
               detalle.appendChild(nodo('summary', 'texto', 'Encargo del ' + hora));
@@ -3313,6 +3418,7 @@ ${renderMiniAppScript()}
       }
 
       var refrescos = {
+        seguimiento: cargarSeguimiento,
         objetivos: cargarObjetivos,
         rutinas: cargarRutinas,
         programado: cargarProgramado,
@@ -3338,6 +3444,7 @@ ${renderMiniAppScript()}
         marca.textContent = 'Actualizando…';
         document.body.setAttribute('aria-busy', 'true');
         Promise.all([
+          cargarSeguimiento(),
           cargarObjetivos(),
           cargarRutinas(),
           cargarFunciones(),
@@ -3379,6 +3486,9 @@ ${renderMiniAppScript()}
         if (!valor) return;
         vistaEncargo = nuevaVista();
         token = valor;
+        var seguimiento = document.getElementById('panel-seguimiento');
+        seguimiento.replaceChildren();
+        finCarga(seguimiento, false);
         try {
           window.localStorage.setItem(CLAVE_TOKEN, valor);
         } catch (error) {}

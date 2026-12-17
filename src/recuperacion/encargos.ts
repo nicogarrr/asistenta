@@ -39,7 +39,13 @@ const clave = (cuenta: Cuenta) => `encargo:v1:${cuenta}`;
 const CONSULTA =
   /^(?:\/encargo|¿?(?:cu[aá]l es el )?estado del [uú]ltimo encargo(?: entre dispositivos)?[.?!]?)$/iu;
 
-export type VistaEncargo = { inicio: number; pasos: string[]; parcial: boolean; local?: Opcion };
+export type VistaEncargo = {
+  inicio: number;
+  referencia: string;
+  pasos: string[];
+  parcial: boolean;
+  local?: Opcion;
+};
 
 // Una foto del último turno por cada chat principal, no una cola de trabajos.
 // El id evita que un cierre tardío pise el turno nuevo. Ni claves de gestos
@@ -75,9 +81,12 @@ export function crearEncargos(
   const actual = new Map<Cuenta, string>();
   const sinGuardar = new Set<Cuenta>();
 
-  const leer = (cuenta: Cuenta): Guardia | null => {
+  const leer = (cuenta: Cuenta, enFallo?: () => void): Guardia | null => {
     try {
-      if (sinGuardar.has(cuenta)) return null;
+      if (sinGuardar.has(cuenta)) {
+        enFallo?.();
+        return null;
+      }
       const dato = store.kvGet(clave(cuenta));
       if (!dato || dato.length > 8192) return null;
       const { cuerpo, sello } = JSON.parse(dato);
@@ -88,6 +97,7 @@ export function crearEncargos(
       const edad = ahora() - r.inicio;
       return edad >= 0 && edad < DIA ? r : null;
     } catch {
+      enFallo?.();
       return null;
     }
   };
@@ -145,12 +155,30 @@ export function crearEncargos(
     });
   }
 
-  function recientes(owner: number | null): Guardia[] {
+  function recientes(owner: number | null, enFallo?: () => void): Guardia[] {
     if (!llave || owner !== titular) return [];
-    return [leer('dm'), leer('main')]
+    return [leer('dm', enFallo), leer('main', enFallo)]
       .filter((r): r is Guardia => !!r)
       .sort((a, b) => b.inicio - a.inicio);
   }
+  // Solo para enlazar a la fila exacta del registro ya visible de ese dueño.
+  // No es una capacidad; ningún endpoint recibe o resuelve este fragmento.
+  const referencia = (r: Guardia) =>
+    firma('dm', JSON.stringify(['ancla-encargo', r.id])).slice(0, 24);
+
+  function paraSeguimiento(owner: number | null) {
+    let incompleto = false;
+    const registros = recientes(owner, () => {
+      incompleto = true;
+    }).map((r) => ({
+      inicio: r.inicio,
+      referencia: referencia(r),
+      parcial: r.corte.parcial,
+      estados: r.corte.pasos.map((paso) => paso.estado),
+    }));
+    return { registros, incompleto };
+  }
+
   // Solo después de arrancar de nuevo, y solo para la pestaña que inició
   // el chat del panel. GET no abre el registro de recibos ni usa el puente.
   function admisible(r: Guardia, pestana?: string): r is Guardia & { vinculo: Vinculo } {
@@ -180,6 +208,7 @@ export function crearEncargos(
     return recientes(owner).map((r) => {
       const vista: VistaEncargo = {
         inicio: r.inicio,
+        referencia: referencia(r),
         pasos: presentarCorte(r.corte),
         parcial: r.corte.parcial,
       };
@@ -258,9 +287,12 @@ export function crearEncargos(
     }
   }
 
-  function consulta(texto: string, owner: number | null, signal?: AbortSignal): string | null {
-    if (!CONSULTA.test(texto.trim())) return null;
-    const ultimo = signal && !signal.aborted ? recientes(owner)[0] : null;
+  function textoEstado(owner: number | null, exigirLectura = false): string | null {
+    let inaccesible = false;
+    const ultimo = recientes(owner, () => {
+      inaccesible = true;
+    })[0];
+    if (inaccesible && exigirLectura) return null;
     if (!ultimo) return 'No tengo un estado reciente que pueda mostrarte.';
     const hora = new Date(ultimo.inicio).toLocaleTimeString('es-ES', {
       hour: '2-digit',
@@ -275,6 +307,11 @@ export function crearEncargos(
     );
   }
 
-  return { iniciar, ver, consulta, comprobar, revocar };
+  function consulta(texto: string, owner: number | null, signal?: AbortSignal): string | null {
+    if (!CONSULTA.test(texto.trim())) return null;
+    return textoEstado(signal && !signal.aborted ? owner : null);
+  }
+
+  return { iniciar, ver, paraSeguimiento, textoEstado, consulta, comprobar, revocar };
 }
 export type Encargos = ReturnType<typeof crearEncargos>;
