@@ -55,3 +55,10 @@ En PC, combina look y mapOnly para recibir los controles tras una acción sin ad
 Importación parcial de [Stardive-Windows 5db30f4](https://github.com/nicogarrr/stardive-windows/tree/5db30f4) en deploy/stardive, con licencias y avisos Apache-2.0. Incluye puente, emparejamiento y cliente iCTRL adaptados. El runner iOS se instala aparte. Sin servidor de depuración de la app (8201).
 
 Pruebas reproducibles sin hardware con `python -B deploy/stardive/windows/test_puente.py` y `npx vitest run test/movil-control.test.ts test/movil-run-guard.test.ts test/movil-puente-http.test.ts test/iphone-stardive-hex.test.ts test/soniox-skydive.test.ts`. Verifican contratos y HTTP local, no una sesión con un teléfono real.
+
+### Medir el puente sin teléfono
+
+Desde la raíz: `node --import tsx qa/bench-stardive.ts` (Node 24+, Python 3.10+). El banco levanta su propio puente `--mock` en un puerto de loopback y no usa el emparejamiento ni la configuración de tu teléfono.
+
+- Tras 20 ciclos de calentamiento, mide p50 y p95 de 120 ciclos: lectura inicial, relectura de la vista, toque, lectura posterior y verificación declarada. Son 600 RPC locales. La pantalla simulada es estática: no mide reconocimiento visual, voz, modelo, aprobación, espera humana ni latencia de un dispositivo real.
+- Descarta una respuesta después de que el simulador acepte un gesto. Al reiniciar el puente con la misma guardia, un intento repetido antes del vencimiento debe añadir cero gestos. También mide qué pasa con una guardia nueva y al expirar la reserva (reloj simulado). Los reintentos son explícitos del banco, no del producto.
