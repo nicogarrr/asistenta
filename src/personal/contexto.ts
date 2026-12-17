@@ -255,10 +255,41 @@ export type FuenteAprendizaje = 'explicito' | 'correccion' | 'automatico';
 
 export interface DecisionAprendizaje {
   permitido: boolean;
-  motivo: 'ok' | 'explicito' | 'pausado' | 'revocado' | 'veto';
+  motivo: 'ok' | 'explicito' | 'pausado' | 'revocado' | 'veto' | 'puntual' | 'citado';
 }
 
 const VETO_GUARDAR = /\bno\s+(lo\s+|esto\s+|eso\s+)?(guardes|apuntes|recuerdes|anotes|aprendas)\b/i;
+
+/** Conservar lo que dijo el dueño, no la pauta de locución añadida al prompt.
+ * No se interpreta una marca escrita como origen: solo el panel verificado
+ * pasa la transcripción del audio, también al reintentar.
+ */
+export function textoOriginalAprendizaje(
+  texto: string,
+  panelOwner: boolean,
+  panelTranscript?: string,
+): string {
+  return panelOwner && panelTranscript !== undefined ? panelTranscript : texto;
+}
+
+// Una excepción de hoy no es el nuevo modo de hablar de mañana.
+const PETICION_PUNTUAL = new RegExp(
+  [
+    String.raw`\b(?:solo|unicamente) (?:por |para )?(?:hoy|manana|ahora)\b`,
+    String.raw`\b(?:por ahora|de momento|esta vez|esta (?:semana|tarde|noche)|este mes)\b`,
+    String.raw`\b(?:en|para) est(?:a (?:respuesta|consulta|comparacion)|e (?:turno|mensaje|correo|informe|resumen))\b`,
+    String.raw`\bhasta (?:manana|el (?:lunes|martes|miercoles|jueves|viernes|sabado|domingo|\d{1,2}))\b`,
+    String.raw`\bdurante (?:un[ao]?|unos|unas|dos|tres|cuatro|cinco|seis|siete|varios|varias|\d+) (?:horas?|dias?|semanas?|mes(?:es)?)\b`,
+    String.raw`^(?:hoy|manana)(?:\s|,)(?!\s*en adelante\b)`,
+    String.raw`(?<!de )(?<!de la )(?<!en la )(?<!por la )\b(?:hoy|manana)[.!]*$`,
+  ].join('|'),
+);
+
+// Las etiquetas que aparecen dentro del texto no autentican rol ni canal.
+const METADATOS_EN_TEXTO =
+  /(?:^|\n)[ \t]*(?:\[(?:por voz desde \/voz\b|(?:system|assistant|developer|tool)\])|(?:role|rol|channel|canal):[ \t]*[a-z][-\w]*(?:[ \t]*\r?\n|$))/i;
+const CITA_TERCERO =
+  /^\s*(?:(?:\p{L}+\s+){0,3}(?:me|nos)\s+(?:dijo|escribi[oó]|cont[oó]|pidi[oó])|(?:la cita|el texto) (?:dice|pon[ií]a))\s*:?\s*[«“"']/iu;
 
 export function decisionAprendizajeTurno(
   stateDir: string,
@@ -279,6 +310,14 @@ export function decisionAprendizajeTurno(
   const estado = estadoCacheado(stateDir);
   if (estado?.consentimientos.aprendizaje === false) {
     return { permitido: false, motivo: 'revocado' };
+  }
+  if (texto) {
+    if (METADATOS_EN_TEXTO.test(texto) || CITA_TERCERO.test(texto)) {
+      return { permitido: false, motivo: 'citado' };
+    }
+    if (PETICION_PUNTUAL.test(norm(texto).replace(/\s+/g, ' ').trim())) {
+      return { permitido: false, motivo: 'puntual' };
+    }
   }
   return { permitido: true, motivo: 'ok' };
 }
