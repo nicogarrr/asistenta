@@ -10,6 +10,7 @@
  */
 import { createHash } from 'node:crypto';
 import type { RunStep } from '../skills/lessons.js';
+import type { TrailCall } from './rutas.js';
 
 /** Acciones que solo miran: no cambian nada, y sirven para comprobar lo anterior. */
 const READ_ACTIONS = new Set([
@@ -74,7 +75,7 @@ export function stepWarning(resultText: string): string {
 }
 
 // Solo detalles estructurados de la herramienta, nunca texto leído de una app.
-export function pasoMovil(action: string, result: unknown): RunStep['movil'] {
+export function pasoMovil(action: string, result: unknown, plataforma?: unknown): RunStep['movil'] {
   const d = (result as { details?: Record<string, unknown> } | null)?.details;
   if (!d) return undefined;
   const lectura = action === 'leer' || action === 'pantalla';
@@ -94,7 +95,16 @@ export function pasoMovil(action: string, result: unknown): RunStep['movil'] {
   return {
     id:
       typeof id === 'string' && id
-        ? createHash('sha256').update(id).digest('hex').slice(0, 24)
+        ? createHash('sha256')
+            .update(
+              JSON.stringify([
+                typeof plataforma === 'string' ? plataforma : '',
+                typeof d.recibo_final === 'string' && !!d.recibo_final,
+                id,
+              ]),
+            )
+            .digest('hex')
+            .slice(0, 24)
         : '',
     estado: lectura
       ? 'verificado'
@@ -149,6 +159,108 @@ export function claimsExternalAction(text: string): boolean {
   return EXTERNAL_CLAIM.test(text.trimStart()) && !ADMITS.test(text);
 }
 
+const MOVIL_PENDIENTE =
+  'el resultado en el móvil sigue pendiente de verificar. No repitas la acción';
+const MOVIL_NO_ENVIADO = 'el gesto no se envió al móvil';
+const ATAJO_PENDIENTE = 'el iPhone no ha confirmado el envío. No lo repitas';
+const ENVIO_INCIERTO = 'no consta el envío del mensaje. Comprueba el móvil antes de repetirlo';
+const MOTIVOS_MOVIL = new Set([MOVIL_PENDIENTE, MOVIL_NO_ENVIADO, ATAJO_PENDIENTE, ENVIO_INCIERTO]);
+const mensajeIphone = (tool: string, action: unknown) =>
+  tool === 'iphone_orden' && (action === 'whatsapp' || action === 'imessage');
+
+const esEnvio = (t: TrailCall) =>
+  mensajeIphone(t.tool, t.args.action) ||
+  (t.tool === 'movil_control' && t.args.finalidad === 'enviar');
+
+// La herramienta de Atajos confirma el despacho de la orden, no su ejecución.
+// Para Stardive solo cuenta una lectura POSTERIOR de la misma operación y plataforma.
+function pendienteMovil(steps: readonly RunStep[], trail?: readonly TrailCall[]): string | null {
+  const confirmados = new Set<string>();
+  let fallo: string | null = null;
+  for (let i = steps.length - 1; i >= 0; i--) {
+    const s = steps[i];
+    if (!s) continue;
+    if (mensajeIphone(s.tool, s.action)) return s.ok ? ATAJO_PENDIENTE : ENVIO_INCIERTO;
+    if (s.tool !== 'movil_control' || !s.movil) continue;
+    const { id, estado } = s.movil;
+    if (estado === 'verificado') {
+      if (s.ok && id && (s.action === 'leer' || s.action === 'pantalla')) confirmados.add(id);
+    } else if (estado === 'no-enviado') fallo = MOVIL_NO_ENVIADO;
+    else if (!id || !confirmados.has(id)) return MOVIL_PENDIENTE;
+  }
+  // La Gate no incorpora los intentos bloqueados a los pasos ejecutados.
+  // El rastro efímero permite detectarlos sin reproducir sus datos.
+  if (trail?.some((t) => !t.ok && esEnvio(t))) return ENVIO_INCIERTO;
+  return fallo;
+}
+
+/** Señal para la voz y el borrador. Nunca expone argumentos al canal. */
+export function envioMovilPendiente(
+  steps: readonly RunStep[],
+  trail: readonly TrailCall[],
+): boolean {
+  return trail.some(esEnvio) && pendienteMovil(steps, trail) !== null;
+}
+
+// No reescribir citas, explicaciones ni resultados de la tele o el PC. Solo
+// afirmaciones directas de envío y cierres absolutos en su propia frase.
+const ENVIO_AFIRMADO =
+  /^(?:[✅✔]\s*)?(?:(?:listo|hecho|ya est[áa])[,.:]?\s+)?(?:ya\s+)?(?:(?:(?:te|le|les)\s+)?he\s+(?:enviado|mandado)\s+(?:(?:el|un|tu)\s+)?(?:whatsapp|imessage|mensaje)|(?:(?:el|tu)\s+)?(?:whatsapp|imessage|mensaje):?\s+(?:ya\s+)?(?:est[áa]\s+)?(?:enviado|mandado))(?:\s+(?:correctamente|a [\p{L}\d'-]+(?: [\p{L}\d'-]+){0,3}))?[.!;]?$/iu;
+const CIERRE =
+  /^(?:[✅✔]\s*)?(?:(?:todo\s+)?(?:listo|hecho|ya est[áa])|(?:ya\s+)?(?:lo he\s+)?enviado)[.!;]?$/iu;
+const frases = (text: string) => text.split(/(?<=[.!?;]\s)|(?<=\n)/u);
+const afirmaEnvio = (f: string) => ENVIO_AFIRMADO.test(f.trim()) || CIERRE.test(f.trim());
+const sinEnvio = (text: string) =>
+  frases(text)
+    .filter((f) => !afirmaEnvio(f))
+    .join('');
+
+// Una voz ya reproducida no se puede corregir. Solo si hay un envío sin acuse,
+// espera al fin de frase para no recitar «he envia» + «do el WhatsApp». El
+// resto del texto (también «pendiente de comprobar») sigue pasando en directo.
+export function filtroEnvioProvisional() {
+  let pendiente = false;
+  let resto = '';
+  return {
+    actualizar(esperar: boolean) {
+      pendiente = esperar;
+      resto = '';
+    },
+    delta(texto: string) {
+      if (!pendiente) return texto;
+      const fin = Math.max(...['.', '!', '?', ';', '\n'].map((c) => texto.lastIndexOf(c)));
+      if (fin < 0) {
+        resto += texto;
+        return '';
+      }
+      const completas = resto + texto.slice(0, fin + 1);
+      resto = texto.slice(fin + 1);
+      return sinEnvio(completas);
+    },
+  };
+}
+
+function motivoMovil(
+  text: string,
+  steps: readonly RunStep[],
+  trail?: readonly TrailCall[],
+): string | null {
+  const pendiente = pendienteMovil(steps, trail);
+  if (!pendiente) return null;
+  if (frases(text).some(afirmaEnvio)) return pendiente;
+  if (
+    /\b(?:no (?:he|se ha) (?:enviado|mandado)|pendiente de (?:confirmaci[oó]n|verificar)|sin confirmar)\b/i.test(
+      text,
+    )
+  )
+    return null;
+  return claimsExternalAction(text) || claimsDone(text) ? pendiente : null;
+}
+
+export function unverifiedDone(text: string, steps: readonly RunStep[]): string | null {
+  return motivoMovil(text, steps) ?? motivoGeneral(text, steps);
+}
+
 /**
  * Por qué el «hecho» de este turno no está comprobado, o null si está bien.
  *
@@ -156,7 +268,7 @@ export function claimsExternalAction(text: string): boolean {
  * falló o dejó aviso, vale solo si después se miró con la misma herramienta (un
  * snapshot, una captura): el modelo vio el resultado y su «hecho» se basa en eso.
  */
-export function unverifiedDone(text: string, steps: readonly RunStep[]): string | null {
+function motivoGeneral(text: string, steps: readonly RunStep[]): string | null {
   const external = claimsExternalAction(text);
   let last = -1;
   for (let i = steps.length - 1; i >= 0; i--) {
@@ -182,24 +294,6 @@ export function unverifiedDone(text: string, steps: readonly RunStep[]): string 
     return text.trim() ? UPLOAD_UNVERIFIED : null;
   }
   if (!external && !claimsDone(text)) return null;
-  if (step.tool === 'movil_control' && step.movil) {
-    const { id, estado } = step.movil;
-    if (estado === 'no-enviado') return 'el gesto no se envió al móvil';
-    const confirmado =
-      id &&
-      steps
-        .slice(last + 1)
-        .some(
-          (s) =>
-            s.ok &&
-            s.tool === 'movil_control' &&
-            s.movil?.estado === 'verificado' &&
-            s.movil.id === id,
-        );
-    return confirmado
-      ? null
-      : 'el resultado en el móvil sigue pendiente de verificar. No repitas la acción';
-  }
   const problem = !step.ok
     ? `la última acción (${step.tool}${step.action ? ` · ${step.action}` : ''}) dio error`
     : step.warn
@@ -212,6 +306,7 @@ export function unverifiedDone(text: string, steps: readonly RunStep[]): string 
 
 /** La línea honesta que se añade a la respuesta cuando el «hecho» no está comprobado. */
 export function unverifiedDoneLine(reason: string): string {
+  if (MOTIVOS_MOVIL.has(reason)) return `⚠️ Ojo: ${reason}.`;
   if (reason === UPLOAD_UNVERIFIED) {
     return '⚠️ El envío o guardado del fichero no está comprobado. Seleccionarlo no confirma que la página lo enviara o guardara, ni que no lo hiciera. Comprueba el estado antes de pulsar Enviar o repetir.';
   }
@@ -223,15 +318,40 @@ export function doneCheckOn(env: NodeJS.ProcessEnv = process.env): boolean {
   return (env.PA_VERIFICAR_HECHO ?? '').trim() !== '0';
 }
 
-/**
- * La línea que hay que añadir a la respuesta de un turno, o null. Solo turnos que
- * terminaron bien (un turno con error ya lo dice a su manera).
- */
+interface Resultado {
+  text: string;
+  error: string | null;
+  steps: readonly RunStep[];
+  trail?: readonly TrailCall[];
+}
+
+/** Conserva los demás resultados; un fallo móvil no invalida toda la respuesta. */
+export function revisarHecho(
+  result: Resultado,
+  env: NodeJS.ProcessEnv = process.env,
+): { text: string; note: string } | null {
+  if (!doneCheckOn(env) || result.error !== null) return null;
+  const movil = motivoMovil(result.text, result.steps, result.trail);
+  const general = motivoGeneral(result.text, result.steps);
+  if (!movil && !general) return null;
+  const contenido = movil ? sinEnvio(result.text).trim() : result.text;
+  const notas: string[] = [];
+  if (movil) notas.push(unverifiedDoneLine(movil));
+  if (
+    general &&
+    (!movil ||
+      result.steps.some(
+        (s) => !isRead(s) && s.tool !== 'movil_control' && s.tool !== 'iphone_orden',
+      ))
+  )
+    notas.push(unverifiedDoneLine(general));
+  const note = notas.join('\n');
+  return { text: `${contenido}\n\n${note}`.trim(), note };
+}
+
 export function doneCheckLine(
-  result: { text: string; error: string | null; steps: readonly RunStep[] },
+  result: Resultado,
   env: NodeJS.ProcessEnv = process.env,
 ): string | null {
-  if (!doneCheckOn(env) || result.error !== null) return null;
-  const reason = unverifiedDone(result.text, result.steps);
-  return reason ? unverifiedDoneLine(reason) : null;
+  return revisarHecho(result, env)?.note ?? null;
 }

@@ -22,7 +22,13 @@ import { type BudgetBrakeRun, shouldDegradeTurn } from './budget-brake.js';
 import { circuitModelKey, classifyCircuitError, sharedCircuitBreaker } from './circuit-breaker.js';
 import { EquipoJournal } from './equipo-journal.js';
 import { FileWriteTracker } from './filewrites.js';
-import { dragOutcomeWarning, pasoMovil, stepWarning, uploadOutcomeWarning } from './hecho.js';
+import {
+  dragOutcomeWarning,
+  envioMovilPendiente,
+  pasoMovil,
+  stepWarning,
+  uploadOutcomeWarning,
+} from './hecho.js';
 import type { ContextComposition } from './history.js';
 import {
   compactHistory,
@@ -156,6 +162,8 @@ export interface RunHooks {
     tool: string;
     ok: boolean;
     blocked: boolean;
+    /** Solo herramientas de móvil: aún no se puede anunciar un envío. */
+    envioPendiente?: boolean;
     /** Solo `delegate` que llegó a correr: nombre canónico del especialista que lo hizo. */
     specialist?: string;
     /** `delegate` cuyo especialista pidió permiso y no se le dio ninguno: no hizo nada. */
@@ -2450,7 +2458,7 @@ export class PersonalAgent {
         if (!gateBlocked && shared.steps.length < MAX_TRACKED_STEPS) {
           const movil =
             event.toolName === 'movil_control' && !event.isError
-              ? pasoMovil(action, event.result)
+              ? pasoMovil(action, event.result, startArgs?.plataforma)
               : undefined;
           shared.steps.push({
             ...(movil ? { movil } : {}),
@@ -2472,6 +2480,9 @@ export class PersonalAgent {
               tool: event.toolName,
               ok: !event.isError,
               blocked: gateBlocked,
+              ...(event.toolName === 'iphone_orden' || event.toolName === 'movil_control'
+                ? { envioPendiente: envioMovilPendiente(shared.steps, shared.trail) }
+                : {}),
               ...(specialist ? { specialist } : {}),
               ...(specialistDenied ? { specialistDenied } : {}),
             });
