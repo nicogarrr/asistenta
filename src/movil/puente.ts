@@ -80,6 +80,18 @@ function esRechazo(err: unknown): boolean {
   return s === 'ECONNREFUSED' || s === 'ENOTFOUND' || s === 'EHOSTUNREACH';
 }
 
+// Un mensaje de diagnóstico no identifica una vista. Los dos textos exactos
+// mantienen la compatibilidad con puentes anteriores a lectura_disponible.
+function lecturaDisponible(datos: Record<string, unknown>, texto: string): boolean {
+  const valor = texto.trim();
+  return (
+    !!valor &&
+    (datos.lectura_disponible === undefined || datos.lectura_disponible === true) &&
+    valor !== 'Sin elementos. Prueba pantalla.' &&
+    valor !== 'Sin elementos con texto en pantalla.'
+  );
+}
+
 export class PuenteMovil {
   private readonly url: string;
   private readonly token: string;
@@ -153,6 +165,21 @@ export class PuenteMovil {
         texto:
           texto ||
           `El puente Stardive respondió ${respuesta.status} sin explicación. Mira la pantalla antes de repetir.`,
+      };
+    }
+    // Un ok contradictorio nunca prueba la entrega ni autoriza un reintento.
+    if (datos.entrega !== undefined && datos.entrega !== 'hecho') {
+      return {
+        ok: false,
+        entrega: 'desconocido',
+        texto: 'El puente devolvió una confirmación contradictoria. Mira la pantalla.',
+      };
+    }
+    if (peticion.accion === 'leer' && !lecturaDisponible(datos, texto)) {
+      return {
+        ok: false,
+        entrega: 'desconocido',
+        texto: 'Sin controles visibles. Usa pantalla para comprobar el resultado.',
       };
     }
     return {
