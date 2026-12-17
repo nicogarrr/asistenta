@@ -223,10 +223,7 @@ export function createSubsistemasFondo(deps: SubsistemasFondoDeps) {
         ),
       ),
     arbitro: arbitroAvisos,
-    composeBriefing: async () => {
-      const composed = await composeDailyBriefing(briefingDeps);
-      return { text: composed.text, empty: composed.empty, buttons: composed.buttons };
-    },
+    composeBriefing: () => composeDailyBriefing(briefingDeps),
     feed: {
       cards: () => noticiasDeTemas(),
       resumir: async (cards) => resumirTemas(cards, await temasResumidor()),
@@ -580,8 +577,8 @@ export function createSubsistemasFondo(deps: SubsistemasFondoDeps) {
         );
         return;
       }
-      await answerBriefingOnDemand(briefingDeps, inbound.chatId, (text) =>
-        say(inbound, text, { quote: true }),
+      await answerBriefingOnDemand(briefingDeps, inbound.chatId, (text, buttons) =>
+        say(inbound, text, { quote: true, ...(buttons ? { buttons } : {}) }),
       );
       return;
     }

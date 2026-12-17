@@ -67,6 +67,7 @@ import type { PageWatchStore } from '../watch/pages.js';
 import type { WeeklyState } from '../weekly.js';
 import { briefingHourFor } from './briefing-quiet.js';
 import { inChatScope } from './cron-command.js';
+import { envioProactivoTelegram } from './proactividad-wiring.js';
 import { trimForSpeech } from './speech-text.js';
 
 export interface BriefingDepsInput {
@@ -184,20 +185,21 @@ export function createBriefingDeps(deps: BriefingDepsInput): {
         clave: `briefing:${localDay()}`,
       });
       if (!decision.permitido) return false;
-      try {
-        await telegram.send({
-          channel: 'telegram',
-          account: telegram.account,
-          chatId,
-          text,
-          ...(buttons?.length ? { buttons } : {}),
-        });
-        decision.reserva.confirmar();
-        return true;
-      } catch (err) {
-        decision.reserva.liberar();
-        throw err;
-      }
+      const enviado = await envioProactivoTelegram((onSent) =>
+        telegram.send(
+          {
+            channel: 'telegram',
+            account: telegram.account,
+            chatId,
+            text,
+            ...(buttons?.length ? { buttons } : {}),
+          },
+          onSent,
+        ),
+      );
+      if (enviado === false) decision.reserva.liberar();
+      else decision.reserva.confirmar();
+      return enviado;
     },
     festivo: createProximoFestivo(),
     agenda: async () => {
@@ -250,14 +252,14 @@ export function createBriefingDeps(deps: BriefingDepsInput): {
       return key ? briefingTasks(new TaskBoard(join(paths.state, 'tareas.json')), key) : [];
     },
     deliveries: () => briefingDeliveries(activeDeliveries(memoryDb, Date.now())),
-    // Titulares de la noche sobre sus temas: se marcan vistos para no repetirlos mañana.
+    // Cargar sin consumir: solo el acuse confirma los titulares de esa edición.
     temas: async () => {
       if (!briefingOwner()) return [];
       const cards = await noticiasDeTemas();
-      temasStore.markSeen(cards.map((t) => t.url));
       // Con PA_UTILITY_MODEL, una línea por tema hecha por el modelo barato (nunca el principal).
       return resumirTemas(cards, await temasResumidor());
     },
+    markTemasSeen: (urls) => temasStore.markSeen(urls),
     dates: () => {
       const owner = briefingOwner();
       const key = owner ? ownerChatKey(owner) : undefined;
