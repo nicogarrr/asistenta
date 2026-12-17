@@ -19,6 +19,7 @@ import { localDay, localTimeZone } from './datecontext.js';
 import { writeFileReplacing } from './fs-tmp.js';
 import { log } from './log.js';
 import type { EntityGraphStore } from './memory/entity-graph.js';
+import { compileTermMatcher, memoryWords } from './memory/lexical.js';
 import {
   ETIQUETA_ASISTENTA,
   esLineaRelacionadoAuto,
@@ -42,6 +43,7 @@ import {
   normalizarTema,
   TEMA_GENERAL,
 } from './memory/temas.js';
+import { isValidISODate, memoriaCaducada } from './memory/validity.js';
 import { isOwnerPrivateScope } from './owner-scope.js';
 import { paths } from './paths.js';
 import { foldAccents } from './text.js';
@@ -100,9 +102,12 @@ export interface MemoryEntry {
 
 const DIA = /^\d{4}-\d{2}-\d{2}$/;
 
-/** true si el hecho tiene caducidad y `hoy` (YYYY-MM-DD) ya la pasó. */
-export function memoriaCaducada(entry: Pick<MemoryEntry, 'caduca'>, hoy: string): boolean {
-  return entry.caduca !== undefined && entry.caduca < hoy;
+export { memoriaCaducada } from './memory/validity.js';
+
+/** Los identificadores son locales al ámbito, no únicos en toda la memoria. */
+export interface ScopedMemoryEntry {
+  scope: string;
+  entry: MemoryEntry;
 }
 
 export interface MemoryDoc {
@@ -436,7 +441,7 @@ function normalizeTags(tags: string[] | undefined): string[] {
  * similarity that is hard to argue with when it picks the wrong memory.
  */
 /**
- * Palabras vacías es/en: no dicen de qué va la consulta. Como el casamiento es por
+ * Palabras vacías es/en: no dicen de qué va la consulta. Con el antiguo casamiento por
  * subcadena, «de», «el» o «la» aparecían dentro de casi cualquier nota y una
  * pregunta SIN respuesta («¿cuántos hijos tiene?») devolvía ~9 de 10 notas
  * (medido en qa/recall-bench). Se comparan en minúsculas y sin tildes.
@@ -460,18 +465,139 @@ export interface RecallOptions {
   today?: string;
 }
 
+/**
+ * Muletillas de petición y palabras marco que por sí solas no identifican un
+ * recuerdo: el verbo genérico de la pregunta («¿a qué hora se levanta?»,
+ * «¿cuánto paga de alquiler?», «¿cómo va a la terminal?») no es el tema, y
+ * si puntúa arrastra notas que solo comparten ese verbo («va» en otra nota,
+ * «mal» en «duerme mal» ante «qué medicamentos le sientan mal»).
+ */
+const REQUEST_WORDS = new Set(
+  (
+    'cuanta ese esa eso has tener tengo quiero quieres quiere puedes puede puedo hacer dime sabes ' +
+    'recuerdas tambien mas menos nada todo toda todos todas hola tal usa utiliza ' +
+    'hora horas dia dias mal bien hace hacen va voy vas van vamos ir queda quedan deberia debe deben ' +
+    'sienta sientan paga pagar pagas pagan sale salen salgo salir hoy ayer ahora mucho mucha muchos muchas poco poca favor gracias ' +
+    'please thanks today'
+  ).split(' '),
+);
+
+export function isMemoryTerm(t: string): boolean {
+  return (t.length >= 2 || /^\d$/.test(t)) && !RECALL_STOPWORDS.has(t) && !REQUEST_WORDS.has(t);
+}
+
+/**
+ * Palabras marco de la pregunta: nombran la categoría o el encuadre, no el
+ * tema («qué idioma quiere estudiar», «qué entidad bancaria usa», «por qué
+ * canal quiere los avisos», «qué alimentos evita»). Siguen puntuando si la
+ * nota las trae, pero no cuentan como tema a la hora de abstenerse: basta
+ * que case el tema de verdad.
+ */
+const FRAME_WORDS = new Set(
+  'idioma lengua entidad canal medio grupo tipo clase categoria lugar sitio fecha nombre vez veces evita evitar documento presentar presenten presenta toma tomar toman lleva llevar'.split(
+    ' ',
+  ),
+);
+
+export interface RecallEvidence {
+  score: number;
+  /** Términos distintos de la consulta que casaron con la nota. */
+  matched: number;
+  /** Términos de tema de la consulta (sin vacías, muletillas ni marco). */
+  topicTerms: number;
+  /** Términos con contenido (sin vacías ni muletillas, marco incluido). */
+  contentTerms: number;
+  /** Palabras de la consulta tal cual, vacías incluidas. */
+  queryTerms: number;
+  /** La consulta entera aparece literal en la nota o en una etiqueta. */
+  literal: boolean;
+}
+
+/**
+ * Abstención: una nota solo responde si la evidencia cubre la pregunta.
+ * Casar una sola palabra de una pregunta con varios temas no basta
+ * («¿qué talla de pantalón usa?» no lo responde la talla de zapatos, ni
+ * «color favorito de su abuelo» el restaurante favorito): antes eso
+ * devolvía algo en 2 de 6 preguntas sin respuesta de la batería. Pasa si
+ * la frase es literal, si casan 2+ términos, o si casa todo el tema de la
+ * pregunta (una paráfrasis de un solo tema: «¿dónde queda su domicilio?»).
+ */
+export function passesRecallGate(evidence: RecallEvidence): boolean {
+  // Una frase de solo vacías («qué tal») no es un tema aunque aparezca
+  // literal; una sola palabra buscada sí («té», que al plegar acentos cae
+  // en la vacía «te» y solo se reconoce por la frase literal).
+  if (evidence.literal && (evidence.contentTerms > 0 || evidence.queryTerms === 1)) return true;
+  if (evidence.matched === 0) return false;
+  return evidence.matched >= 2 || evidence.matched >= evidence.topicTerms;
+}
+
+export function compileRecallEvidence(query: string, tagWeight = 1) {
+  const terms = memoryWords(query);
+  const content = [...new Set(terms.filter(isMemoryTerm))];
+  const topicTerms = content.filter((t) => !FRAME_WORDS.has(t)).length;
+  const match = compileTermMatcher(content, tagWeight);
+  // La consulta literal conserva su bonificación incluso si consta de palabras
+  // vacías («por qué»), pero solo entre límites de palabra («IVA» ≠ «activa»).
+  // Secuencia de palabras, sin construir la cadena de cada nota por búsqueda.
+  const includesPhrase = (words: readonly string[]): boolean => {
+    if (!terms.length || terms.length > words.length) return false;
+    outer: for (let i = 0; i + terms.length <= words.length; i++) {
+      for (let j = 0; j < terms.length; j++) {
+        if (words[i + j] !== terms[j]) continue outer;
+      }
+      return true;
+    }
+    return false;
+  };
+  return (entry: MemoryEntry): RecallEvidence => {
+    const words = memoryWords(entry.text);
+    const tags = memoryWords(entry.tags.join(' '));
+    const { score, matched } = match(words, tags);
+    // Sin ningún término casado la frase no puede estar, salvo consulta de
+    // solo vacías («por qué»), donde matched es 0 por construcción.
+    const literal =
+      (matched > 0 || content.length === 0) && (includesPhrase(words) || includesPhrase(tags));
+    return {
+      score: (literal ? 4 : 0) + score,
+      matched,
+      topicTerms,
+      contentTerms: content.length,
+      queryTerms: terms.length,
+      literal,
+    };
+  };
+}
+
+function compileRecall(query: string) {
+  const evidence = compileRecallEvidence(query);
+  return (entry: MemoryEntry) => evidence(entry).score;
+}
+
 export function scoreEntry(entry: MemoryEntry, query: string): number {
-  const needle = foldAccents(query.trim());
-  const haystack = foldAccents(`${entry.text} ${entry.tags.join(' ')}`);
-  if (!needle) return 0;
-  const words = new Set(haystack.split(/[^\p{L}\p{N}]+/u).filter(Boolean));
-  let score = haystack.includes(needle) ? 4 : 0;
-  for (const token of needle.split(/[^\p{L}\p{N}]+/u).filter((t) => t.length > 1)) {
-    if (RECALL_STOPWORDS.has(token)) continue;
-    if (words.has(token)) score += 1;
-    else if (haystack.includes(token)) score += 0.5;
-  }
-  return score;
+  return compileRecall(query)(entry);
+}
+
+/** ¿Responde esta nota a la consulta, o hay que abstenerse? */
+export function isRecallHit(entry: MemoryEntry, query: string): boolean {
+  return passesRecallGate(compileRecallEvidence(query)(entry));
+}
+
+/**
+ * Ranking léxico con abstención, el mismo que usa `recallIn`: solo notas que
+ * pasan la puerta, mejor puntuación primero y empate al más reciente.
+ */
+export function rankRecall(
+  entries: readonly MemoryEntry[],
+  query: string,
+  limit = 10,
+): MemoryEntry[] {
+  const evidence = compileRecallEvidence(query);
+  return entries
+    .map((entry, index) => ({ entry, index, hit: evidence(entry) }))
+    .filter(({ hit }) => passesRecallGate(hit))
+    .sort((a, b) => b.hit.score - a.hit.score || b.index - a.index)
+    .slice(0, Math.max(0, limit))
+    .map(({ entry }) => entry);
 }
 
 const LOCK_STALE_MS = 30_000;
@@ -525,7 +651,7 @@ function lockIsStale(lock: string): boolean {
  * anyway with a warning: losing one fact is better than a memory that can never
  * be written again because of a lock nobody releases.
  */
-function withFileLock<T>(file: string, fn: () => T): T {
+function withFileLock<T>(file: string, fn: () => T, onBusy?: () => T): T {
   const lock = `${file}.lock`;
   const deadline = Date.now() + LOCK_WAIT_MS;
   let fd: number | null = null;
@@ -536,6 +662,9 @@ function withFileLock<T>(file: string, fn: () => T): T {
       break;
     } catch (err) {
       if ((err as NodeJS.ErrnoException).code !== 'EEXIST') throw err;
+      // El mantenimiento aplazable nunca se abre paso por el timeout
+      // de una edición interactiva. Queda para la siguiente pasada.
+      if (onBusy) return onBusy();
       if (lockIsStale(lock)) {
         try {
           unlinkSync(lock);
@@ -714,6 +843,24 @@ function firmaHecho(e: MemoryEntry): string {
   return `${serializeEntry(e)}\u0000${e.tema ?? ''}`;
 }
 
+/** Índice efímero de un solo ámbito. Un id ambiguo nunca valida una escritura. */
+export function currentMemorySource(
+  entries: readonly MemoryEntry[],
+  day: string,
+): (source: MemoryEntry) => boolean {
+  const versions = new Map<string, MemoryEntry | null>();
+  for (const e of entries) {
+    versions.set(
+      e.id,
+      versions.has(e.id) || e.supersededBy !== null || memoriaCaducada(e, day) ? null : e,
+    );
+  }
+  return (source) => {
+    const current = versions.get(source.id);
+    return !!current && firmaHecho(current) === firmaHecho(source);
+  };
+}
+
 /**
  * Fusión a tres bandas de los hechos de un chat cuando las notas cambiaron por
  * fuera (Nico editando en Obsidian) entre que Asistenta las leyó y las escribe:
@@ -867,23 +1014,26 @@ export class MemoryStore {
     return separarFrontmatter(text.split(/\r?\n/)).cuerpo;
   }
 
-  /** Los hechos de un chat que están en ficheros de tema, leídos ahora mismo del disco. */
-  #hechosEnTemas(scope: string): MemoryEntry[] {
-    const entries: MemoryEntry[] = [];
+  /** Una pasada por los temas de disco para todos los ámbitos autorizados.
+   * Sin caché entre turnos: se ven también las ediciones manuales. */
+  #agruparTemas(scopes: readonly string[]): Map<string, MemoryEntry[]> {
+    const groups = new Map<string, MemoryEntry[]>(scopes.map((s) => [s, []]));
+    if (!groups.size) return groups;
     for (const tema of this.#temaFiles()) {
       for (const line of this.#lineasTema(tema)) {
         const hit = parseTemaLine(line);
         if (!hit) continue;
-        if ((hit.chat ?? this.#sinChat) !== scope) continue;
-        entries.push({ ...hit.entry, tema });
+        groups.get(hit.chat ?? this.#sinChat)?.push({ ...hit.entry, tema });
       }
     }
-    return entries;
+    return groups;
   }
 
-  #loadTemas(scope: string): MemoryDoc {
-    const entries = this.#hechosEnTemas(scope);
-    const leido = new Map(entries.map((e) => [e.id, firmaHecho(e)]));
+  #hechosEnTemas(scope: string): MemoryEntry[] {
+    return this.#agruparTemas([scope]).get(scope) ?? [];
+  }
+
+  #completarTemas(scope: string, entries: MemoryEntry[]): MemoryEntry[] {
     // Lo que siga en un fichero por chat (migración pendiente o fallida) también cuenta.
     const legacy = this.fileFor(scope);
     if (existsSync(legacy) && this.#esFicheroPorChat(legacy)) {
@@ -892,9 +1042,13 @@ export class MemoryStore {
       for (const e of doc.entries) if (!ids.has(e.id)) entries.push(e);
     }
     // Orden por fecha (estable): el más antiguo primero, como en un fichero por chat.
-    const order = entries.map((e, i) => ({ e, i }));
-    order.sort((a, b) => a.e.date.localeCompare(b.e.date) || a.i - b.i);
-    const doc: MemoryDoc = { scope, entries: order.map((x) => x.e), notes: [] };
+    return entries.sort((a, b) => a.date.localeCompare(b.date));
+  }
+
+  #loadTemas(scope: string): MemoryDoc {
+    const entries = this.#hechosEnTemas(scope);
+    const leido = new Map(entries.map((e) => [e.id, firmaHecho(e)]));
+    const doc: MemoryDoc = { scope, entries: this.#completarTemas(scope, entries), notes: [] };
     this.#leido.set(doc, leido);
     this.#trasLeer?.(scope);
     return doc;
@@ -1200,20 +1354,27 @@ export class MemoryStore {
     if (!this.porTema) return 0;
     let movidos = 0;
     for (const scope of this.scopes()) {
-      withFileLock(this.#lockFile(scope), () => {
-        const doc = this.#load(scope);
-        let cambia = false;
-        for (const e of doc.entries) {
-          if (e.tema !== TEMA_GENERAL) continue;
-          const nuevo = clasificarTema(e.text, e.tags);
-          if (nuevo !== TEMA_GENERAL) {
-            e.tema = nuevo;
-            cambia = true;
-            movidos++;
+      withFileLock(
+        this.#lockFile(scope),
+        () => {
+          const doc = this.#load(scope);
+          let count = 0;
+          for (const e of doc.entries) {
+            if (e.tema !== TEMA_GENERAL) continue;
+            const nuevo = clasificarTema(e.text, e.tags);
+            if (nuevo !== TEMA_GENERAL) {
+              e.tema = nuevo;
+              count++;
+            }
           }
-        }
-        if (cambia) this.#saveTemas(scope, doc);
-      });
+          // Si alguien editó las notas a mano, reintentaremos la próxima noche.
+          if (count && this.#conCambiosExternos(scope, doc) === doc) {
+            this.#saveTemas(scope, doc);
+            movidos += count;
+          }
+        },
+        () => undefined,
+      );
     }
     return movidos;
   }
@@ -1262,7 +1423,7 @@ export class MemoryStore {
     return this.#load(scope).entries.find((e) => e.id === id) ?? null;
   }
 
-  remember(scope: string, text: string, opts: RememberOptions = {}): MemoryEntry {
+  #checkedText(text: string, opts: RememberOptions): string {
     const clean = text.trim();
     if (!clean) throw new Error('refusing to store an empty memory');
     if (looksLikeCredential(clean)) {
@@ -1276,15 +1437,66 @@ export class MemoryStore {
     if (clean.length > MAX_ENTRY_CHARS) {
       throw new Error(`memory is ${clean.length} chars, limit is ${MAX_ENTRY_CHARS}`);
     }
-    if (opts.caduca !== undefined && !DIA.test(opts.caduca)) {
-      throw new Error(`caduca must be YYYY-MM-DD, got «${opts.caduca.slice(0, 20)}»`);
+    if (opts.caduca !== undefined && !isValidISODate(opts.caduca)) {
+      throw new Error('caduca must be a real date (YYYY-MM-DD)');
     }
 
+    return clean;
+  }
+
+  remember(scope: string, text: string, opts: RememberOptions = {}): MemoryEntry {
+    const clean = this.#checkedText(text, opts);
     return withFileLock(this.#lockFile(scope), () => this.#rememberLocked(scope, clean, opts));
   }
 
-  #rememberLocked(scope: string, clean: string, opts: RememberOptions): MemoryEntry {
-    const doc = this.#load(scope);
+  /**
+   * La agrupación y el embedder ya terminaron. Bajo el candado, compara con
+   * las versiones leídas ANTES de esperar; una baja, edición o caducidad
+   * cancela solo este grupo. No se bloquea al usuario por mantenimiento.
+   */
+  mergeCurrent(scope: string, sources: readonly MemoryEntry[], tag: string): boolean {
+    const canonical = sources[0];
+    if (
+      !canonical ||
+      sources.length < 2 ||
+      PINNED_MEMORY_TAGS.includes(tag) ||
+      sources.some(
+        (e) =>
+          e.caduca !== canonical.caduca ||
+          e.tema !== canonical.tema ||
+          e.tags.some((t) => PINNED_MEMORY_TAGS.includes(t)),
+      )
+    ) {
+      return false;
+    }
+    const ids = new Set(sources.map((e) => e.id));
+    if (ids.size !== sources.length) return false;
+    const opts: RememberOptions = {
+      tags: [...new Set([...sources.flatMap((e) => e.tags), tag])],
+      supersedes: [...ids],
+      tema: canonical.tema,
+      caduca: canonical.caduca,
+    };
+    const clean = this.#checkedText(canonical.text, opts);
+    return withFileLock<boolean>(
+      this.#lockFile(scope),
+      () => {
+        const doc = this.#load(scope);
+        if (this.porTema && this.#conCambiosExternos(scope, doc) !== doc) return false;
+        if (!sources.every(currentMemorySource(doc.entries, today()))) return false;
+        this.#rememberLocked(scope, clean, opts, doc);
+        return true;
+      },
+      () => false,
+    );
+  }
+
+  #rememberLocked(
+    scope: string,
+    clean: string,
+    opts: RememberOptions,
+    doc = this.#load(scope),
+  ): MemoryEntry {
     const id = opts.id ?? this.#newId(doc);
     const tags = normalizeTags(opts.tags);
     const supersedes = [...(opts.supersedes ?? [])];
@@ -1345,7 +1557,13 @@ export class MemoryStore {
     }
     // La corrección se queda en el tema del hecho viejo salvo que se diga otro.
     const tema = opts.tema ?? old.tema;
-    return this.remember(scope, text, { ...opts, ...(tema ? { tema } : {}), supersedes: [oldId] });
+    // Una corrección de texto no convierte una preferencia temporal en permanente.
+    return this.remember(scope, text, {
+      ...opts,
+      caduca: opts.caduca ?? old.caduca,
+      ...(tema ? { tema } : {}),
+      supersedes: [oldId],
+    });
   }
 
   /**
@@ -1375,9 +1593,25 @@ export class MemoryStore {
     }
   }
 
-  forget(scope: string, id: string): boolean {
+  /**
+   * Con revisión: borra solo la versión que se seleccionó en ese ámbito.
+   * Sin revisión se conserva el borrado por ID de los demás llamadores.
+   */
+  forget(scope: string, id: string, expected?: MemoryEntry): boolean {
     return withFileLock(this.#lockFile(scope), () => {
       const doc = this.#load(scope);
+      if (expected) {
+        const matches = doc.entries.filter((e) => e.id === id);
+        const current = matches[0];
+        if (
+          matches.length !== 1 ||
+          !current ||
+          firmaHecho(current) !== firmaHecho(expected) ||
+          (this.porTema && this.#conCambiosExternos(scope, doc) !== doc)
+        ) {
+          return false;
+        }
+      }
       const before = doc.entries.length;
       doc.entries = doc.entries.filter((e) => e.id !== id);
       if (doc.entries.length === before) return false;
@@ -1435,24 +1669,24 @@ export class MemoryStore {
     limit: number = DEFAULT_RECALL,
     opts: RecallOptions = {},
   ): MemoryEntry[] {
-    const cap = Math.max(1, Math.min(MAX_RECALL, Math.floor(limit)));
-    const day = opts.today ?? today();
-    const includeExpired = opts.includeExpired === true;
-    const scored = this.#load(scope)
-      .entries.filter(
-        (e) => e.supersededBy === null && (includeExpired || !memoriaCaducada(e, day)),
-      )
-      .map((entry, index) => ({ entry, index, score: scoreEntry(entry, query) }))
-      .filter((hit) => hit.score > 0);
-    // Newer first on a tie, so a recent clarification wins over the noise it
-    // shares vocabulary with.
-    scored.sort((a, b) => b.score - a.score || b.index - a.index);
-    return scored.slice(0, cap).map((hit) => hit.entry);
+    return this.recallIn([scope], query, limit, opts);
+  }
+
+  /** Mantiene el ámbito de cada nota para la deduplicación y la telemetría.
+   * Al ser solo lectura no se calculan las firmas de la fusión de escrituras. */
+  allByScope(scopes: readonly string[]): Map<string, MemoryEntry[]> {
+    if (!this.porTema) return new Map([...new Set(scopes)].map((s) => [s, this.all(s)]));
+    const groups = this.#agruparTemas(scopes);
+    for (const [scope, entries] of groups) {
+      this.#completarTemas(scope, entries);
+      this.#trasLeer?.(scope);
+    }
+    return groups;
   }
 
   /** Every entry across several scopes (see memoryScopesFor), file order kept per scope. */
   allIn(scopes: readonly string[]): MemoryEntry[] {
-    return [...new Set(scopes)].flatMap((scope) => this.all(scope));
+    return [...this.allByScope(scopes).values()].flat();
   }
 
   getIn(scopes: readonly string[], id: string): MemoryEntry | null {
@@ -1475,19 +1709,34 @@ export class MemoryStore {
     limit: number = DEFAULT_RECALL,
     opts: RecallOptions = {},
   ): MemoryEntry[] {
+    return this.recallWithScope(scopes, query, limit, opts).map((hit) => hit.entry);
+  }
+
+  /** Conserva el origen durante el ranking, sin reabrir una nota por resultado. */
+  recallWithScope(
+    scopes: readonly string[],
+    query: string,
+    limit: number = DEFAULT_RECALL,
+    opts: RecallOptions = {},
+  ): ScopedMemoryEntry[] {
     const cap = Math.max(1, Math.min(MAX_RECALL, Math.floor(limit)));
-    const unique = [...new Set(scopes)];
-    if (unique.length === 1) return this.recall(unique[0] as string, query, cap, opts);
-    const hits = unique.flatMap((scope, rank) =>
-      this.recall(scope, query, MAX_RECALL, opts).map((entry, index) => ({
-        entry,
-        rank,
-        index,
-        score: scoreEntry(entry, query),
-      })),
-    );
-    hits.sort((a, b) => b.score - a.score || a.rank - b.rank || a.index - b.index);
-    return hits.slice(0, cap).map((hit) => hit.entry);
+    const day = opts.today ?? today();
+    const evidence = compileRecallEvidence(query);
+    const hits: (ScopedMemoryEntry & { score: number })[] = [];
+    // El orden estable resuelve empates: primero el ámbito propio y, dentro
+    // de cada uno, las aclaraciones más recientes.
+    for (const [scope, entries] of this.allByScope(scopes)) {
+      for (let i = entries.length - 1; i >= 0; i--) {
+        const entry = entries[i];
+        if (!entry || entry.supersededBy !== null) continue;
+        if (!opts.includeExpired && memoriaCaducada(entry, day)) continue;
+        const hit = evidence(entry);
+        // Abstención: sin evidencia que cubra la pregunta, vacío.
+        if (passesRecallGate(hit)) hits.push({ scope, entry, score: hit.score });
+      }
+    }
+    hits.sort((a, b) => b.score - a.score);
+    return hits.slice(0, cap).map(({ scope, entry }) => ({ scope, entry }));
   }
 
   /** Every scope that has a file, including digest-stemmed ones. */
@@ -1495,7 +1744,7 @@ export class MemoryStore {
     if (this.porTema) {
       const set = new Set<string>();
       for (const tema of this.#temaFiles()) {
-        for (const line of readFileSync(this.#temaPath(tema), 'utf8').split(/\r?\n/)) {
+        for (const line of this.#lineasTema(tema)) {
           const hit = parseTemaLine(line);
           if (hit) set.add(hit.chat ?? this.#sinChat);
         }
@@ -1579,7 +1828,10 @@ export class MemoryStore {
   buscarArchivo(scopes: readonly string[], query: string, limit = 5): MemoryEntry[] {
     const dirArchivo = join(this.dir, CARPETA_ARCHIVO);
     if (!query.trim() || !existsSync(dirArchivo)) return [];
-    const legacy = new Set(scopes.map((s) => scopeToFilename(s)));
+    const legacy = new Map(scopes.map((s) => [scopeToFilename(s), s]));
+    const allowed = new Set(scopes);
+    const rank = compileRecallEvidence(query);
+    const day = today();
     const hits: Array<{ e: MemoryEntry; score: number }> = [];
     const vistos = new Set<string>();
     for (const name of readdirSync(dirArchivo).sort()) {
@@ -1588,13 +1840,19 @@ export class MemoryStore {
       for (const line of text.split(/\r?\n/)) {
         const hit = parseTemaLine(line);
         if (!hit) continue;
-        const chat = hit.chat ?? (legacy.has(name) ? scopes[0] : this.#sinChat);
-        if (!chat || !scopes.includes(chat) || hit.entry.supersededBy !== null) continue;
+        const chat = hit.chat ?? legacy.get(name) ?? this.#sinChat;
+        if (
+          !chat ||
+          !allowed.has(chat) ||
+          hit.entry.supersededBy !== null ||
+          memoriaCaducada(hit.entry, day)
+        )
+          continue;
         if (vistos.has(hit.entry.id)) continue;
-        const score = scoreEntry(hit.entry, query);
-        if (score <= 0) continue;
+        const evidence = rank(hit.entry);
+        if (!passesRecallGate(evidence)) continue;
         vistos.add(hit.entry.id);
-        hits.push({ e: hit.entry, score });
+        hits.push({ e: hit.entry, score: evidence.score });
       }
     }
     return hits

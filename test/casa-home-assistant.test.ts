@@ -41,7 +41,7 @@ describe('casa (Home Assistant)', () => {
     expect(isHomeUrl('http://192.168.1.20:8123')).toBe(true);
     expect(isHomeUrl('http://homeassistant.local:8123')).toBe(true);
     expect(isHomeUrl('http://10.0.0.5')).toBe(true);
-    expect(isHomeUrl('https://mi-casa.duckdns.org')).toBe(false);
+    expect(isHomeUrl('https://mi-casa.example.com')).toBe(false);
     expect(isHomeUrl('http://8.8.8.8')).toBe(false);
     expect(isHomeUrl('http://user:pw@192.168.1.2')).toBe(false);
     expect(isHomeUrl('file:///etc/passwd')).toBe(false);

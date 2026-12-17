@@ -83,8 +83,12 @@ export function parseCommand(text: string): ParsedCommand | null {
  * and the cost of a false negative is the exact failure that kept happening: the user
  * says "pásame una captura" and gets a paragraph about why there was nothing to show.
  */
+// La captura automática solo sabe enviar PC o TV. Si se menciona un móvil,
+// deja que el agente elija el dispositivo y aplique sus permisos.
+const MOBILE_SCREEN = /\b(?:android|iphone|ipad|ios|movil|telefono|celular|smartphone|tablet)\b/;
 export function wantsScreenshot(text: string): boolean {
   const t = foldAccents(text);
+  if (MOBILE_SCREEN.test(t)) return false;
   return (
     /\bcaptur|\bscreenshot|\bpantallazo|\bfoto\s+de\s+la\s+pantalla|\bque\s+se\s+ve\b|\bcomo\s+(?:se\s+ve|esta)\s+el\s+(?:pc|ordenador|portatil|monitor)\b/.test(
       t,
@@ -105,8 +109,9 @@ const TV_SCREENSHOT_VIDEO =
  * tele y la captura del escritorio no viene a cuento. Exportada para probarla.
  */
 export function wantsTvScreenshot(text: string): boolean {
-  if (naturalWantsTvScreenshot(text)) return true;
   const t = foldAccents(text);
+  if (MOBILE_SCREEN.test(t)) return false;
+  if (naturalWantsTvScreenshot(text)) return true;
   if (t.length > 120 || /[\r\n]/.test(t)) return false;
   if (TV_SCREENSHOT_PC.test(t)) return false;
   return TV_SCREENSHOT_VIDEO.test(t);

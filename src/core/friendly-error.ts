@@ -7,6 +7,9 @@
  * saturado, clave mala) y el texto crudo se queda solo en el log.
  */
 
+import { cleanChatText } from './chat-clean.js';
+import { isModelNotFoundError } from './retry.js';
+
 /** Sin internet o el nombre del servicio no se resuelve (DNS). */
 const NO_INTERNET = [/ENOTFOUND/, /EAI_AGAIN/, /ENETUNREACH/, /EHOSTUNREACH/, /ENETDOWN/];
 /** El servicio no contesta: conexión rechazada, cortada o sin respuesta. */
@@ -66,6 +69,9 @@ export function friendlyModelError(raw: string): string {
   if (any(NO_FUNDS, error)) {
     return 'No puedo hablar con el modelo: el proveedor dice que no hay saldo en la cuenta.';
   }
+  if (isModelNotFoundError(error)) {
+    return 'El proveedor no encuentra el modelo configurado. Revisa cuál está seleccionado y elige un modelo disponible.';
+  }
   if (any(TOO_LONG, error)) {
     return TOO_LONG_TEXT;
   }
@@ -94,7 +100,13 @@ export function friendlyModelError(raw: string): string {
 export function isOutageError(raw: string | null | undefined): boolean {
   const error = (raw ?? '').trim();
   if (!error || /^Te detuve\b/.test(error)) return false;
-  if (any(BAD_KEY, error) || any(FORBIDDEN, error) || any(NO_FUNDS, error) || any(TOO_LONG, error))
+  if (
+    any(BAD_KEY, error) ||
+    any(FORBIDDEN, error) ||
+    any(NO_FUNDS, error) ||
+    isModelNotFoundError(error) ||
+    any(TOO_LONG, error)
+  )
     return false;
   return (
     any(NO_INTERNET, error) ||
@@ -102,6 +114,29 @@ export function isOutageError(raw: string | null | undefined): boolean {
     any(PROVIDER_DOWN, error) ||
     any(UNREACHABLE, error)
   );
+}
+
+/** Repetir un turno entero pierde la traza que protege los reintentos internos.
+ * Incluso una herramienta que no llegó a devolver resultado pudo tener efecto. */
+export function outageRecovery(result: {
+  text: string;
+  error: string | null;
+  toolCalls: number;
+  possibleEffects?: number;
+}): 'retry' | 'verify' | null {
+  if (!isOutageError(result.error)) return null;
+  if ((result.possibleEffects ?? result.toolCalls) > 0) return 'verify';
+  return result.text.trim() ? null : 'retry';
+}
+
+export const PARTIAL_OUTAGE =
+  'Se cortó la conexión después de iniciar una acción. No he repetido la petición. Comprueba el resultado antes de volver a intentarlo.';
+
+export function interruptedReply(text: string): string {
+  const partial = cleanChatText(text).trim();
+  return partial
+    ? `⚠️ ${PARTIAL_OUTAGE}\n\nRespuesta parcial sin verificar\n${partial}`
+    : `⚠️ ${PARTIAL_OUTAGE}`;
 }
 
 /**
@@ -124,7 +159,10 @@ export const MODEL_ERROR_QUESTION = {
 
 /** Texto final de un turno de chat: la respuesta, o el fallo dicho en claro. */
 export function chatReplyText(result: { text: string; error: string | null }): string {
-  return result.text.trim() || (result.error ? friendlyModelError(result.error) : 'Sin respuesta.');
+  return (
+    cleanChatText(result.text) ||
+    (result.error ? friendlyModelError(result.error) : 'Sin respuesta.')
+  );
 }
 
 /**
@@ -146,7 +184,12 @@ export interface ModelErrorCard {
 export function modelErrorCard(raw: string | null | undefined): ModelErrorCard | null {
   const error = (raw ?? '').trim();
   if (!error || /^Te detuve\b/.test(error)) return null;
-  if (any(BAD_KEY, error) || any(FORBIDDEN, error) || any(NO_FUNDS, error))
+  if (
+    any(BAD_KEY, error) ||
+    any(FORBIDDEN, error) ||
+    any(NO_FUNDS, error) ||
+    isModelNotFoundError(error)
+  )
     return { kind: 'bloqueante', action: 'estado' };
   if (any(TOO_LONG, error)) return { kind: 'bloqueante', action: 'compactar' };
   if (isOutageError(error)) return { kind: 'pasajero', action: 'reintentar' };

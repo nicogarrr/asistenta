@@ -89,11 +89,12 @@ describe('ToolLoadout: presupuesto de cargadas', () => {
 });
 
 describe('salidas acotadas sin perder el dato decisivo', () => {
+  const originalDir = process.cwd();
   let dir: string | undefined;
   afterEach(() => {
+    process.chdir(originalDir);
     if (dir) rmSync(dir, { recursive: true, force: true });
     dir = undefined;
-    process.chdir(join(import.meta.dirname, '..'));
   });
 
   it('list acota directorios enormes con cabeza, cola y conteo', async () => {

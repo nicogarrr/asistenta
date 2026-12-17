@@ -30,17 +30,26 @@ import { tooBigForBotDownload } from '../channels/telegram-shared.js';
 import { VIDEO_HEARD_MARK } from '../channels/telegram-video.js';
 import { chatKey, type Inbound, type Outbound } from '../channels/types.js';
 import type { Config } from '../config.js';
-import type { AgentRunResult } from '../core/agent.js';
+import type { AgentRunResult, RunHooks } from '../core/agent.js';
 import type { BackgroundReceipt } from '../core/background-delegate.js';
 import { budgetWarningText, cheapModelFor } from '../core/budget-brake.js';
+import { chatStreamFilter } from '../core/chat-clean.js';
 import {
   chatReplyText,
-  isOutageError,
+  interruptedReply,
   type ModelErrorAction,
   modelErrorCard,
   modelErrorMark,
+  outageRecovery,
 } from '../core/friendly-error.js';
-import { doneCheckLine } from '../core/hecho.js';
+import {
+  doneCheckOn,
+  filtroAfirmacionProvisional,
+  filtroEnvioProvisional,
+  revisarHecho,
+} from '../core/hecho.js';
+import { afirmacionTvSinPrueba, type PendienteTv } from '../core/hecho-tv.js';
+import { measureQaTurn } from '../core/qa-timing.js';
 import { type RouteStore, routeAfterTurn, routesOn } from '../core/rutas.js';
 import { dailyBudgetExceeded, recordUsage, usageToday } from '../core/usage.js';
 import { localDay } from '../datecontext.js';
@@ -80,17 +89,25 @@ import { windowsDeps } from '../ocrdoc/windows.js';
 import { paths } from '../paths.js';
 import { pdfSummaryIntent } from '../pdfmd/chat-intent.js';
 import { ocrScannedForModel } from '../pdfmd/scanned.js';
-import { aprendizajeTurnoPermitido, notaPersonalTurno } from '../personal/contexto.js';
+import {
+  aprendizajeTurnoPermitido,
+  notaPersonalTurno,
+  textoOriginalAprendizaje,
+} from '../personal/contexto.js';
 import type { ProactividadRunner } from '../proactividad.js';
 import type { ProjectContextStore } from '../project-context.js';
 import type { LastTurns } from '../retry-turn.js';
 import { ocrAvailable, ocrImage } from '../screen/ocr.js';
 import type { RepeatTracker } from '../skills/repeats.js';
 import type { SkillStore } from '../skills/store.js';
+import { conVistaPrincipal } from '../tasks/vista-principal.js';
 import { sliceSafe } from '../text.js';
+import type { ReciboTv } from '../tv/recibo-turno.js';
 import { isOwnerDm } from '../vigilante.js';
-import { transcribeVoiceNote } from '../voice/stt.js';
+import { SttSilence, transcribeVoiceNote } from '../voice/stt.js';
 import {
+  type AlbumAudioHeard,
+  albumAudioFailureNotice,
   albumHeard,
   albumVideosNote,
   downloadAlbumPhotos,
@@ -276,6 +293,8 @@ export function createRunTurn(deps: RunTurnDeps) {
       out?: TurnOutput;
       /** Turno del chat del panel (loopback + token): lo escribe el dueño, puede enseñar reglas. */
       panel?: boolean;
+      /** Texto de la transcripción del panel, solo si lo recibió /voz. */
+      panelTranscript?: string;
       /**
        * El texto NO es del dueño (p. ej. el resultado de un `delegate` en segundo plano):
        * el turno va marcado como contenido de fuera y no enseña reglas.
@@ -701,8 +720,10 @@ export function createRunTurn(deps: RunTurnDeps) {
       /** Lo que dijo el dueño (texto o lo oído en la nota de voz), para buscar en sus apuntes. */
       let apuntesQuery = text;
       if (inbound.audioFileId) {
-        const bytes = await telegram.downloadFile(inbound.audioFileId);
-        if (!bytes) {
+        const restoAlbum = inbound.albumAudios?.length ? inbound.albumAudios : undefined;
+        const download = telegram.downloadFile(inbound.audioFileId);
+        const bytes = restoAlbum ? await download.catch(() => null) : await download;
+        if (!bytes && !restoAlbum) {
           if (receipt.id) progressIds.add(receipt.id);
           const tooBig = tooBigForBotDownload(inbound.audioSizeBytes);
           // Un vídeo que se oye va por este camino: el aviso dice «vídeo», no «audio».
@@ -716,15 +737,25 @@ export function createRunTurn(deps: RunTurnDeps) {
           );
           return;
         }
-        recall.retain(chatKey(inbound), inbound.messageId, bytes);
+        if (bytes) recall.retain(chatKey(inbound), inbound.messageId, bytes);
         try {
-          let heard = await transcribeVoiceNote(bytes, { mimeType: inbound.audioMimeType });
+          let firstFailed: AlbumAudioHeard['failed'] = bytes ? undefined : 'download';
+          const first = bytes
+            ? await transcribeVoiceNote(bytes, { mimeType: inbound.audioMimeType }).catch((err) => {
+                if (!restoAlbum) throw err;
+                if (!(err instanceof SttSilence)) firstFailed = 'transcribe';
+                return undefined;
+              })
+            : undefined;
+          let heard: { text: string; truncated?: boolean; count?: number } = first ?? { text: '' };
           const firstHeard = heard.text;
-          // Varios audios enviados de una vez: todos en este turno, numerados. Antes cada
-          // uno era su propio turno y «¿de qué hablan?» se contestaba oyendo solo uno.
-          if (inbound.albumAudios?.length) {
+          let albumFailureNotice = '';
+          let allAlbumClipsFailed = false;
+          // Un fallo de la primera pieza del álbum no borra las demás. Conserva su
+          // puesto e ID; no desplaza al segundo clip ni reintenta la descarga o el STT.
+          if (restoAlbum) {
             const rest = await transcribeAlbumAudios(
-              inbound.albumAudios,
+              restoAlbum,
               (id) => telegram.downloadFile(id),
               (b, mimeType) => transcribeVoiceNote(b, { mimeType }),
             );
@@ -739,7 +770,11 @@ export function createRunTurn(deps: RunTurnDeps) {
                 ),
               warn: (err) => log.warn('transcript index failed', { err }),
             });
-            heard = albumHeard(heard, rest, inbound.audioIsVideo);
+            const album = albumHeard(heard, rest, inbound.audioIsVideo, firstFailed);
+            heard = album;
+            albumFailureNotice = albumAudioFailureNotice(album.failures);
+            allAlbumClipsFailed =
+              album.failures.download + album.failures.transcribe === album.count;
           }
           // Nunca repetir lo oído. Si solo llegó ruido, dar una salida útil en vez de
           // pasar «[Nota de voz transcrita]» sin palabras a los atajos y al modelo.
@@ -747,20 +782,30 @@ export function createRunTurn(deps: RunTurnDeps) {
             const sinPie =
               !text.trim() || (inbound.audioIsVideo && text.trim() === VIDEO_HEARD_MARK);
             const soloAudio = sinPie && !documentNote && !images?.length;
-            const aviso = voiceHeardText('', inbound.audioIsVideo);
+            const aviso = firstFailed
+              ? allAlbumClipsFailed
+                ? 'No he podido procesar ningún clip del álbum.'
+                : 'No he oído palabras en los clips del álbum que pude procesar.'
+              : voiceHeardText('', inbound.audioIsVideo);
             const respuesta = soloAudio ? `${aviso} ¿Me lo repites o me lo escribes?` : aviso;
-            await tell(inbound, [respuesta, heard.notice].filter(Boolean).join('\n'), {
-              quote: true,
-            });
+            await tell(
+              inbound,
+              [respuesta, albumFailureNotice, first?.notice].filter(Boolean).join('\n'),
+              {
+                quote: true,
+              },
+            );
             if (soloAudio) return;
           } else {
             prompt = voiceNotePrompt(heard, inbound.forwardedFrom, text);
             apuntesQuery = heard.text;
             // Una sola vez: el modelo grande se está bajando y esta nota fue con el pequeño.
-            if (heard.notice) await tell(inbound, heard.notice);
+            if (firstFailed && albumFailureNotice)
+              await tell(inbound, albumFailureNotice, { quote: true });
+            if (first?.notice) await tell(inbound, first.notice);
           }
           log.info('voice transcribed', {
-            seconds: heard.durationSeconds,
+            seconds: first?.durationSeconds,
             chars: heard.text.length,
           });
           if (firstHeard.trim()) {
@@ -836,7 +881,12 @@ export function createRunTurn(deps: RunTurnDeps) {
       // su chat privado, activa la instrucción; nunca una web, un correo o una herramienta.
       // Lo dicho por el dueño: texto o transcripción de su nota de voz
       // (apuntesQuery); un audio reenviado no enseña, solo su pie.
-      const ownerSaid = inbound.forwardedFrom ? text : apuntesQuery;
+      const panelOwner = opts.panel === true && opts.out !== undefined && thread.name === 'main';
+      const ownerSaid = textoOriginalAprendizaje(
+        inbound.forwardedFrom ? text : apuntesQuery,
+        panelOwner,
+        opts.panelTranscript,
+      );
       const learnHint = correctionHint({
         // Puerta única: pausa/revocación de «aprendizaje» apagan también
         // las reglas de correcciones, no solo lecciones y feedback.
@@ -845,7 +895,7 @@ export function createRunTurn(deps: RunTurnDeps) {
           aprendizajeTurnoPermitido(paths.state, 'correccion', ownerSaid),
         ownerDm: isOwnerDm(inbound, vigilanteOwnerId),
         // El panel solo lo usa el dueño (loopback + token) y siempre en su hilo principal.
-        panelOwner: opts.panel === true && opts.out !== undefined && thread.name === 'main',
+        panelOwner,
         ownerText: opts.external ? '' : ownerSaid,
       });
       const contextNote = [
@@ -930,6 +980,7 @@ export function createRunTurn(deps: RunTurnDeps) {
             ownerProfile,
             RegistroAplicaciones.juntoA(ownerProfile),
             thread.name,
+            contextNote,
           ).nota;
           personalNote = notaPersonalTurno(paths.state, prompt);
         }
@@ -985,18 +1036,33 @@ export function createRunTurn(deps: RunTurnDeps) {
           ? text
           : '';
       const routeMatch = routeAsked ? learnedRoutes.match(routeAsked) : null;
-      result = await thread.agent.run(prompt, images, {
+      const filterDelta = chatStreamFilter();
+      const envio = filtroEnvioProvisional();
+      let pendientesTv: readonly PendienteTv[] = [];
+      let recibosTv: readonly ReciboTv[] = [];
+      const revisorTv = filtroAfirmacionProvisional((f) =>
+        afirmacionTvSinPrueba(f, pendientesTv, recibosTv),
+      );
+      const runHooks: RunHooks = {
+        ...(out?.signal ? { signal: out.signal } : {}),
         ...(routeMatch ? { route: routeMatch } : {}),
         // /voz: el texto según llega, para empezar a hablar con la primera
         // frase. En Telegram, el mismo delta alimenta el borrador en flujo.
         ...(out?.delta || draftStream
           ? {
-              onTextDelta: (delta: string) => {
+              onTextDelta: (raw: string) => {
+                const delta = revisorTv.delta(envio.delta(filterDelta(raw)));
+                if (!delta) return;
                 out?.delta?.(delta);
                 draftStream?.delta(delta);
               },
             }
           : {}),
+        onTvPendientes: (pendientes, recibos) => {
+          pendientesTv = pendientes;
+          recibosTv = recibos;
+          revisorTv.actualizar(pendientes.length > 0 && doneCheckOn());
+        },
         onToolCall: (info) => {
           lastSummary = info.summary;
           toolNames.push(info.tool);
@@ -1007,6 +1073,8 @@ export function createRunTurn(deps: RunTurnDeps) {
           safeRemember(() => sessions.addTurn(sessionId, 'assistant', info.summary));
         },
         onToolEnd: (info) => {
+          if (info.envioPendiente !== undefined)
+            envio.actualizar(info.envioPendiente && doneCheckOn());
           setbacks.toolEnded(info);
           // «🧩 Lo hizo el especialista Tele.»: el panel lo añade él solo; en Telegram, abajo.
           if (info.specialist) {
@@ -1019,8 +1087,25 @@ export function createRunTurn(deps: RunTurnDeps) {
             else specialistsDenied.push(info.specialistDenied);
           }
         },
-      });
+      };
+      // Preparar el turno puede haber esperado apuntes u otros datos: ni una
+      // petición de voz interrumpida ni una generación antigua arrancan el agente.
+      if (out?.signal?.aborted || thread.generation !== generation) return;
+      result = await measureQaTurn(
+        opts.panel || opts.out || opts.external || opts.autoRetry !== undefined
+          ? undefined
+          : inbound,
+        () =>
+          conVistaPrincipal(thread, inbound, gateOwnerId, vigilanteOwnerId, opts, () =>
+            thread.agent.run(prompt, images, runHooks),
+          ),
+        (numeric) => log.info('qa timing', numeric),
+      );
 
+      if (out?.signal?.aborted) {
+        result = null; // No dejar una respuesta incompleta ni generar un seguimiento.
+        return;
+      }
       if (thread.generation !== generation) {
         await discardDraft();
         return;
@@ -1034,10 +1119,11 @@ export function createRunTurn(deps: RunTurnDeps) {
 
       // Revisor del «hecho» (core/hecho.ts, idea de POKI): si dice que está hecho pero la
       // última acción falló o dejó un aviso que nadie miró, la respuesta lo dice.
-      const doneNote = doneCheckLine(result);
-      if (doneNote) {
+      const revision = revisarHecho(result);
+      const doneNote = revision?.note ?? null;
+      if (revision) {
         log.info('done claim not verified', { thread: thread.name });
-        result = { ...result, text: `${result.text}\n\n${doneNote}`.trim() };
+        result = { ...result, text: revision.text };
       }
       if (routeAsked && aprendizajeTurnoPermitido(paths.state, 'automatico', routeAsked)) {
         const routeLine = routeAfterTurn(learnedRoutes, routeAsked, result, doneNote);
@@ -1139,16 +1225,26 @@ export function createRunTurn(deps: RunTurnDeps) {
       // El modelo real de esta conversación (/modelo) y sus precios: PA_PRICE_*
       // solo valen para PA_MODEL.
       const usedModel = result.usedModel ?? thread.agent.modelId;
-      recordUsage({
-        sessionId: thread.key,
-        model: usedModel,
-        priceOverrides: usedModel === config.model,
-        inputTokens: result.inputTokens ?? 0,
-        outputTokens: result.outputTokens ?? 0,
-        cacheReadTokens: result.cacheReadTokens ?? 0,
-        kind: 'turn',
-        context: thread.agent.contextEstimate(),
-      });
+      const rows = result.usageByModel?.length
+        ? result.usageByModel
+        : [
+            {
+              model: usedModel,
+              inputTokens: result.inputTokens ?? 0,
+              outputTokens: result.outputTokens ?? 0,
+              cacheReadTokens: result.cacheReadTokens ?? 0,
+              cacheWriteTokens: result.cacheWriteTokens ?? 0,
+            },
+          ];
+      for (const [index, row] of rows.entries()) {
+        recordUsage({
+          ...row,
+          sessionId: thread.key,
+          priceOverrides: row.model === config.model,
+          kind: 'turn',
+          ...(index === rows.length - 1 ? { context: thread.agent.contextEstimate() } : {}),
+        });
+      }
       if (config.dailyBudgetEur > 0 && dailyBudgetExceeded(config.dailyBudgetEur)) {
         const budgetDay = localDay();
         if (budgetWarnedDay !== budgetDay) {
@@ -1186,8 +1282,11 @@ export function createRunTurn(deps: RunTurnDeps) {
 
       // El error crudo («fetch failed») se queda en el log; el chat lo oye en claro.
       // Tarjeta de error (Hermes): «⛔» si esperar no lo arregla, «⚠️» si es pasajero.
+      const recovery = outageRecovery(result);
       let text2 =
-        modelErrorMark(result) + chatReplyText(result) + modelErrorAsk(inbound, result, !out);
+        recovery === 'verify'
+          ? interruptedReply(result.text)
+          : modelErrorMark(result) + chatReplyText(result) + modelErrorAsk(inbound, result, !out);
       // Sin red o con el servicio del modelo caído: se reintenta solo, sin que el dueño
       // vuelva a escribirlo. Los reintentos que fallan otra vez no escriben nada.
       const retrying = opts.autoRetry !== undefined;
@@ -1197,8 +1296,7 @@ export function createRunTurn(deps: RunTurnDeps) {
         !out &&
         !opts.external &&
         inbound.channel === 'telegram' &&
-        !result.text.trim() &&
-        isOutageError(result.error) &&
+        recovery === 'retry' &&
         lastTurns.get(thread.key)
       ) {
         const attempt = retrying ? (opts.autoRetry ?? 0) + 1 : 0;
@@ -1212,10 +1310,11 @@ export function createRunTurn(deps: RunTurnDeps) {
       }
       // El panel no tiene la cola de reintentos de Telegram: se le dice que fue la red
       // y la página lo reintenta sola (src/webui/page.ts, programarReintento).
-      if (out && autoRetryOn && !result.text.trim() && isOutageError(result.error)) out.outage?.();
+      if (out && autoRetryOn && recovery === 'retry') out.outage?.();
       // Falló y no se reintenta solo: un toque lo repite (antes había que escribir
       // /reintentar o copiar el mensaje otra vez).
-      if (!out && result.error !== null && !autoRetryLater && !opts.external)
+      if (recovery === 'verify') retryOffered.delete(inbound.messageId);
+      else if (!out && result.error !== null && !autoRetryLater && !opts.external)
         retryOffered.add(inbound.messageId);
       // Tarjeta de error (Hermes): la UNA acción que lo arregla, no siempre «Reintentar».
       if (!opts.backgroundReceipt) {
@@ -1418,6 +1517,7 @@ export function createRunTurn(deps: RunTurnDeps) {
         safeRemember(() => followups.track(thread.key, 'date', promised.subject, promised.dueAt));
       }
     } catch (err) {
+      if (out?.signal?.aborted) return;
       log.error('turn threw', { thread: thread.name, err });
       await discardDraft();
       await tell(inbound, friendlyError(err, 'Algo falló: '), {

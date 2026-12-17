@@ -1,0 +1,470 @@
+#!/usr/bin/env python3
+# Adaptado por Asistenta: RPC, selección ADB, validación y errores.
+"""Puente Stardive-Windows: asistenta (cerebro) -> iPhone (iCTRL) / Android (ADB).
+
+Corre en el PC Windows de Nico (solo biblioteca estándar de Python 3.10+;
+también corre en Linux/macOS para probar). asistenta le habla por HTTP local
+con token; el puente traduce a cada plataforma:
+
+- iPhone: runner iCTRL (vendor/iCTRL) ya instalado y emparejado, vía su
+  cliente de referencia `vendor/iCTRL/Scripts/ictrl_rpc.py` (stdlib, cifrado
+  X25519+HMAC). El puente NO reimplementa ese cifrado.
+- Android: ADB (platform-tools) por USB o Wi-Fi (depuración inalámbrica):
+  `uiautomator dump`, `screencap`, `input tap/swipe/text/keyevent`, `monkey`
+  / `am start`. Sin APK propio ni root.
+
+Seguridad: escucha en 127.0.0.1 por defecto, exige `Authorization: Bearer
+<STARDIVE_BRIDGE_TOKEN>` en todo, y las acciones que mueven el teléfono
+exigen además la cabecera `X-Stardive-Confirmado: 1`, que asistenta solo
+manda tras la aprobación de su Gate. Nunca exponer a internet: si asistenta
+corre en otro equipo, usa Tailscale y enlaza a esa IP explícitamente.
+
+Protocolo (POST /rpc, JSON):
+  {"plataforma": "iphone"|"android", "accion": "estado|pantalla|leer|tocar|
+   escribir|deslizar|abrir|inicio|atras", "x":..,"y":..,"x2":..,"y2":..,
+   "texto":..,"app":..,"etiqueta":..}
+Respuesta: {"ok": true, "texto": "...", "imagen_png_base64": "..."?,
+            "entrega": "hecho|no-enviado|desconocido", "lectura_disponible": bool?}
+Coordenadas: iPhone en puntos (como iCTRL); Android en píxeles (como ADB).
+«leer» devuelve una línea por elemento con su centro, listo para tocar.
+"""
+from __future__ import annotations
+
+import argparse
+import shlex
+import secrets
+import threading
+import base64
+import json
+import os
+import re
+import subprocess
+import sys
+import xml.etree.ElementTree as ET
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+MUTANTES = {"tocar", "escribir", "deslizar", "abrir", "inicio", "atras"}
+MAX_LEER = 12000
+
+
+class Fallo(Exception):
+    def __init__(self, mensaje: str, entrega: str = "no-enviado"):
+        super().__init__(mensaje)
+        self.entrega = entrega
+
+
+def _run(cmd: list[str], timeout: int = 30) -> subprocess.CompletedProcess:
+    try:
+        env = {k: v for k, v in os.environ.items() if k not in ("STARDIVE_BRIDGE_TOKEN", "PA_MOVIL_PUENTE_TOKEN")}
+        return subprocess.run(cmd, capture_output=True, timeout=timeout, env=env)
+    except FileNotFoundError:
+        raise Fallo(f"no encuentro «{cmd[0]}» en el PATH (revisa la instalación)")
+    except subprocess.TimeoutExpired:
+        raise Fallo(f"«{cmd[0]}» no respondió en {timeout}s", "desconocido")
+
+
+# ---------------------------------------------------------------- Android ADB
+class AndroidAdb:
+    def __init__(self, adb: str = "adb", serial: str = ""):
+        self.adb = adb
+        self.serial = serial
+
+    def _adb(self, *args: str, timeout: int = 30) -> bytes:
+        if not self.serial:
+            devices = _run([self.adb, "devices"], 8)
+            ready = [row.split()[0] for row in devices.stdout.decode().splitlines()
+                     if len(row.split()) == 2 and row.split()[1] == "device"]
+            if devices.returncode or len(ready) != 1:
+                raise Fallo("Conecta y autoriza un Android o selecciona ANDROID_SERIAL.")
+            self.serial = ready[0]
+        r = _run([self.adb, "-s", self.serial, *args], timeout)
+        if r.returncode != 0:
+            raise Fallo("Error ADB. Comprueba conexión y autorización.", "desconocido")
+        return r.stdout
+
+    def estado(self) -> dict:
+        modelo = self._adb("shell", "getprop", "ro.product.model").decode().strip()
+        return {"texto": f"Android conectado por ADB: {modelo or self.serial} ({self.serial})."}
+
+    def pantalla(self) -> dict:
+        png = self._adb("exec-out", "screencap", "-p", timeout=20)
+        if not png.startswith(b"\x89PNG"):
+            raise Fallo("screencap no devolvió un PNG", "desconocido")
+        return {"texto": f"Pantalla Android ({len(png)} bytes).",
+                "imagen_png_base64": base64.b64encode(png).decode()}
+
+    def leer(self) -> dict:
+        ruta = "/data/local/tmp/asistenta-" + secrets.token_hex(12) + ".xml"
+        try:
+            self._adb("shell", "uiautomator", "dump", ruta, timeout=18)
+            xml = self._adb("exec-out", "cat", ruta, timeout=8).decode("utf-8", "replace")
+        finally:
+            self._adb("shell", "rm", "-f", ruta, timeout=4)
+        lineas = []
+        try:
+            raiz = ET.fromstring(xml)
+        except ET.ParseError:
+            raise Fallo("el árbol de Android no se pudo leer", "desconocido")
+        for nodo in raiz.iter("node"):
+            if nodo.get("password") == "true":
+                continue
+            texto = (nodo.get("text") or nodo.get("content-desc") or "").strip()
+            m = re.match(r"\[(\d+),(\d+)\]\[(\d+),(\d+)\]", nodo.get("bounds") or "")
+            if not texto or not m:
+                continue
+            x1, y1, x2, y2 = map(int, m.groups())
+            marca = " [pulsable]" if nodo.get("clickable") == "true" else ""
+            lineas.append(f"«{texto[:80]}» centro ({(x1+x2)//2}, {(y1+y2)//2}){marca}")
+            if len(lineas) >= 200:
+                break
+        return {"texto": ("\n".join(lineas) or "Sin elementos con texto en pantalla.")[:MAX_LEER],
+                "lectura_disponible": bool(lineas)}
+
+    def tocar(self, x, y, etiqueta=""):
+        self._adb("shell", "input", "tap", str(int(x)), str(int(y)))
+        return {"texto": f"Tocado en ({int(x)}, {int(y)}){f' «{etiqueta}»' if etiqueta else ''}."}
+
+    def escribir(self, texto):
+        # `input text` usa %s para espacios; el resto va citado por ADB shell.
+        if not texto.isascii() or not texto.isprintable() or "%" in texto:
+            raise Fallo("ADB solo admite texto ASCII imprimible sin %. Usa el teclado para el resto.")
+        seguro = shlex.quote(texto.replace(" ", "%s"))
+        self._adb("shell", "input", "text", seguro)
+        return {"texto": "Escrito. Mira la pantalla para comprobarlo."}
+
+    def deslizar(self, x, y, x2, y2):
+        self._adb("shell", "input", "swipe", str(int(x)), str(int(y)),
+                  str(int(x2)), str(int(y2)), "300")
+        return {"texto": "Deslizado."}
+
+    def abrir(self, app):
+        if not re.fullmatch(r"[A-Za-z0-9_.]+", app or ""):
+            raise Fallo("para abrir en Android hace falta el paquete, p. ej. com.whatsapp")
+        result = self._adb("shell", "monkey", "-p", app, "-c",
+                           "android.intent.category.LAUNCHER", "1", timeout=20)
+        if b"Events injected: 1" not in result:
+            raise Fallo("ADB no confirmó la apertura. Comprueba el paquete y la pantalla.", "desconocido")
+        return {"texto": f"Abierta {app}."}
+
+    def inicio(self):
+        self._adb("shell", "input", "keyevent", "KEYCODE_HOME")
+        return {"texto": "En la pantalla de inicio."}
+
+    def atras(self):
+        self._adb("shell", "input", "keyevent", "KEYCODE_BACK")
+        return {"texto": "Atrás."}
+
+
+# ---------------------------------------------------------------- iPhone iCTRL
+_TEXTO_AX = re.compile(r'''(?:^|,\s*)(?:label|value):\s*(?:'([^']*)'|"([^"]*)"|([^,]*))''')
+_CONTENIDO_SIN_MARCO = {"StaticText", "TextField", "TextView", "ActivityIndicator", "ProgressIndicator"}
+
+
+def _texto_util_ax(tipo: str, descripcion: str) -> bool:
+    # El nombre de la app o de su ventana es contexto, no evidencia de
+    # la vista. Una etiqueta o un value vacío tampoco la acredita.
+    if tipo in ("Application", "Window"):
+        return False
+    return any(campo and campo.strip()
+               for marca in _TEXTO_AX.finditer(descripcion)
+               for campo in marca.groups())
+
+
+class IphoneIctrl:
+    """Delega en el cliente de referencia de iCTRL (cifrado y pairing suyos)."""
+
+    def __init__(self, host: str, cliente: str):
+        self.host = host  # ip:8200 del iPhone con Remote Access, o 127.0.0.1:8200 vía USB
+        self.cliente = cliente
+
+    def _call(self, metodo: str, params: dict | None = None) -> object:
+        cmd = [sys.executable, "-X", "utf8", self.cliente, "--host", self.host, "call", metodo]
+        if params is not None:
+            cmd.append(json.dumps(params))
+        r = _run(cmd, timeout=40)
+        salida = r.stdout.decode("utf-8", "replace").strip()
+        entrega = "desconocido" if metodo in {"tap", "type", "drag", "launch_app", "home"} else "no-enviado"
+        if r.returncode:
+            raise Fallo(f"iCTRL {metodo}: revisa conexión y emparejamiento.", entrega)
+        try:
+            out = json.loads(salida)
+        except ValueError:
+            raise Fallo("Respuesta iCTRL ilegible.", entrega)
+        if not isinstance(out, dict) or out.get("error") or not isinstance(out.get("result"), dict):
+            raise Fallo(f"iCTRL {metodo}: error RPC o respuesta incompleta.", entrega)
+        return out["result"]
+
+    @staticmethod
+    def _texto(resultado: object, defecto: str) -> str:
+        if isinstance(resultado, str):
+            return resultado[:MAX_LEER] or defecto
+        if isinstance(resultado, dict):
+            for clave in ("text", "summary", "hint", "message"):
+                if isinstance(resultado.get(clave), str) and resultado[clave]:
+                    return resultado[clave][:MAX_LEER]
+            return json.dumps(resultado, ensure_ascii=False)[:MAX_LEER]
+        return defecto
+
+    def estado(self):
+        r = self._call("device_info")
+        return {"texto": "iPhone conectado por iCTRL: " + self._texto(r, "ok")[:500]}
+
+    def pantalla(self):
+        r = self._call("screenshot", {"format": "png", "scale": 1})
+        data = r.get("data", "")
+        if not data.startswith("iVBORw0KGgo") or r.get("scale") != 1:
+            raise Fallo("Captura iCTRL sin PNG a escala 1.")
+        return {"texto": "Pantalla del iPhone (1 píxel por punto).", "imagen_png_base64": data}
+
+    def leer(self):
+        source = self._call("page_source", {"visible_only": True}).get("source", "")
+        num = r"(-?\d+(?:\.\d+)?)"
+        frame = re.compile(r"\{\{" + num + r",\s*" + num + r"\},\s*\{" + num + r",\s*" + num + r"\}\}$")
+        lines = []
+        longitud = 0
+        disponible = False
+        for line in source.splitlines():
+            if "SecureTextField" in line:
+                continue
+            match = frame.search(line)
+            descripcion = (line[:match.start()] if match else line).strip()[:160]
+            tipo = descripcion.partition(",")[0].strip()
+            if match:
+                x, y, w, h = map(float, match.groups())
+                cx, cy = x + w / 2, y + h / 2
+                if not (w > 0 and h > 0 and 0 <= cx <= 65535 and 0 <= cy <= 65535):
+                    continue
+                util = not disponible and _texto_util_ax(tipo, descripcion)
+                salida = f"{descripcion} centro ({cx:g}, {cy:g})"
+            elif tipo in _CONTENIDO_SIN_MARCO and "{{" not in descripcion and _texto_util_ax(tipo, descripcion):
+                # La vista ya se pidió visible_only: sirve para leer, pero
+                # no se inventa una coordenada para un futuro gesto.
+                util = True
+                salida = f"{descripcion} (sin coordenadas)"
+            else:
+                continue
+            longitud += len(salida) + bool(lines)
+            lines.append(salida)
+            if longitud > MAX_LEER:
+                break  # un control que no se muestra completo no cuenta
+            disponible |= util
+        if not disponible:
+            ocr = []
+            if "SecureTextField" not in source:
+                # Vision es una lectura de respaldo, nunca una segunda
+                # acción. No se activa si el árbol contiene un campo seguro.
+                try:
+                    items = self._call("screen_text").get("items", [])
+                except Fallo:
+                    items = []
+                for item in items[:200] if isinstance(items, list) else ():
+                    if not isinstance(item, dict):
+                        continue
+                    x, y = item.get("center_x"), item.get("center_y")
+                    label = item.get("label")
+                    if (type(x) in (int, float) and type(y) in (int, float) and
+                            0 <= x <= 65535 and 0 <= y <= 65535 and
+                            isinstance(label, str) and label.strip()):
+                        ocr.append(f"«{label.strip()[:100]}» centro ({x:g}, {y:g})")
+            if ocr:
+                lines = ["OCR local del iPhone. Comprueba la posición antes de tocar.", *ocr]
+                disponible = True
+        return {"texto": "\n".join(lines)[:MAX_LEER] if disponible else "Sin elementos. Prueba pantalla.",
+                "lectura_disponible": disponible}
+
+    def tocar(self, x, y, etiqueta=""):
+        self._call("tap", {"x": float(x), "y": float(y)})
+        return {"texto": f"Tocado en ({x}, {y}){f' «{etiqueta}»' if etiqueta else ''}."}
+
+    def escribir(self, texto):
+        self._call("type", {"text": texto})
+        return {"texto": "Escrito. Mira la pantalla para comprobarlo."}
+
+    def deslizar(self, x, y, x2, y2):
+        self._call("drag", {"from_x": float(x), "from_y": float(y),
+                             "to_x": float(x2), "to_y": float(y2)})
+        return {"texto": "Deslizado."}
+
+    def abrir(self, app):
+        if not re.fullmatch(r"[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)+", app):
+            apps = self._call("resolve_app", {"text": app}).get("apps", [])
+            ids = {a["bundle_id"] for a in apps if a.get("name", "").casefold() == app.casefold() and a.get("bundle_id")}
+            if len(ids) != 1:
+                raise Fallo("App ambigua o desconocida. Indica el bundle id.")
+            app = ids.pop()
+        self._call("launch_app", {"bundle_id": app})
+        return {"texto": f"Abierta {app}."}
+
+    def inicio(self):
+        self._call("home")
+        return {"texto": "En la pantalla de inicio."}
+
+    def atras(self):
+        raise Fallo("iOS no tiene botón atrás del sistema; desliza desde el borde izquierdo")
+
+
+class Mock:
+    """Para probar el puente y asistenta sin teléfono (--mock)."""
+    def estado(self): return {"texto": "Mock conectado."}
+    def pantalla(self): return {"texto": "Pantalla mock (sin imagen)."}
+    def leer(self): return {"texto": "«Aceptar» centro (100, 200) [pulsable]", "lectura_disponible": True}
+    def tocar(self, x, y, etiqueta=""): return {"texto": f"Tocado mock ({x}, {y})."}
+    def escribir(self, texto): return {"texto": "Escrito mock."}
+    def deslizar(self, *a): return {"texto": "Deslizado mock."}
+    def abrir(self, app): return {"texto": f"Abierta mock {app}."}
+    def inicio(self): return {"texto": "Inicio mock."}
+    def atras(self): return {"texto": "Atrás mock."}
+
+
+def _backend_para(backends: dict, plataforma: object):
+    backend = backends.get(plataforma) if isinstance(plataforma, str) else None
+    if backend is None:
+        raise Fallo(f"plataforma no configurada en el puente: {plataforma!r} "
+                    "(iphone|android; revisa los argumentos al arrancar)")
+    return backend
+
+
+def despachar(backends: dict, peticion: dict) -> dict:
+    accion = peticion.get("accion")
+    if accion in ("tocar", "deslizar"):
+        for key in (("x", "y") if accion == "tocar" else ("x", "y", "x2", "y2")):
+            value = peticion.get(key)
+            if type(value) not in (int, float) or not 0 <= value <= 65535:
+                raise Fallo("Coordenadas inválidas.")
+    backend = _backend_para(backends, peticion.get("plataforma"))
+    if accion in ("estado", "pantalla", "leer", "inicio", "atras"):
+        return getattr(backend, accion)()
+    if accion == "tocar":
+        return backend.tocar(peticion["x"], peticion["y"], peticion.get("etiqueta", ""))
+    if accion == "escribir":
+        if not peticion.get("texto"):
+            raise Fallo("falta el texto que escribir")
+        return backend.escribir(peticion["texto"])
+    if accion == "deslizar":
+        return backend.deslizar(peticion["x"], peticion["y"], peticion["x2"], peticion["y2"])
+    if accion == "abrir":
+        if not peticion.get("app"):
+            raise Fallo("falta la app que abrir")
+        return backend.abrir(peticion["app"])
+    raise Fallo(f"acción desconocida: {accion!r}")
+
+
+def _recurso_serial(backend: object) -> str | int:
+    # Los adaptadores reales de un mismo transporte pueden compartir el
+    # servidor ADB o la caché iCTRL, aunque sean instancias distintas.
+    if isinstance(backend, AndroidAdb):
+        return "adb"
+    if isinstance(backend, IphoneIctrl):
+        return "ictrl"
+    return id(backend)
+
+
+def crear_handler(backends: dict, token: str):
+    # El CLI crea como máximo un adaptador ADB y uno iCTRL. Cada recurso
+    # conserva su cerrojo exclusivo, incluso durante lecturas de varios
+    # comandos. Las rutas aliadas comparten cerrojo. No se encolan RPC.
+    backends = {nombre: backends[nombre] for nombre in ("iphone", "android")
+                if backends.get(nombre) is not None}
+    cerrojos = {_recurso_serial(backend): threading.Lock() for backend in backends.values()}
+
+    class Handler(BaseHTTPRequestHandler):
+        def log_message(self, *args):  # sin ruido; nunca registrar el token
+            pass
+
+        def _json(self, codigo: int, cuerpo: dict):
+            datos = json.dumps(cuerpo, ensure_ascii=False).encode()
+            self.send_response(codigo)
+            self.send_header("Content-Type", "application/json; charset=utf-8")
+            self.send_header("Content-Length", str(len(datos)))
+            self.end_headers()
+            self.wfile.write(datos)
+
+        def do_POST(self):
+            if self.path != "/rpc":
+                return self._json(404, {"ok": False, "texto": "solo POST /rpc"})
+            if not token or self.headers.get("Authorization") != f"Bearer {token}":
+                return self._json(401, {"ok": False, "texto": "token del puente incorrecto"})
+            try:
+                size = int(self.headers.get("Content-Length", 0))
+                if not 0 < size <= 65536:
+                    raise ValueError()
+                peticion = json.loads(self.rfile.read(size))
+                if not isinstance(peticion, dict) or not isinstance(peticion.get("accion"), str):
+                    raise ValueError()
+            except Exception:
+                return self._json(400, {"ok": False, "texto": "JSON inválido"})
+            if peticion.get("accion") in MUTANTES and \
+                    self.headers.get("X-Stardive-Confirmado") != "1":
+                return self._json(403, {"ok": False, "entrega": "no-enviado",
+                                        "texto": "acción que mueve el teléfono sin "
+                                                 "confirmación de la Gate de asistenta"})
+            try:
+                plataforma = peticion.get("plataforma")
+                busy = cerrojos[_recurso_serial(_backend_para(backends, plataforma))]
+                if not busy.acquire(blocking=False):
+                    raise Fallo(f"Puente ocupado en {plataforma}. No se envió esta acción; "
+                                "espera a que termine el otro RPC y vuelve a leer la pantalla.")
+                try:
+                    resultado = despachar(backends, peticion)
+                finally:
+                    busy.release()
+                self._json(200, {"ok": True, "entrega": "hecho", **resultado})
+            except Fallo as e:
+                self._json(200, {"ok": False, "entrega": e.entrega, "texto": str(e)})
+            except KeyError as e:
+                self._json(400, {"ok": False, "entrega": "no-enviado",
+                                 "texto": f"falta el campo {e}"})
+            except Exception as e:  # nunca tumbar el puente por una petición
+                self._json(200, {"ok": False, "entrega": "desconocido", "texto": str(e)[:400]})
+    return Handler
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    ap.add_argument("--host", default="127.0.0.1",
+                    help="dónde escuchar (defecto solo este PC; Tailscale si hace falta)")
+    ap.add_argument("--puerto", type=int, default=8790)
+    ap.add_argument("--iphone", default=os.environ.get("STARDIVE_IPHONE", ""),
+                    help="ip:8200 del iPhone con iCTRL (Remote Access) o 127.0.0.1:8200 por USB")
+    ap.add_argument("--ictrl-cliente", default=str(
+        Path(__file__).resolve().parent.parent / "vendor" / "iCTRL" / "Scripts" / "ictrl_rpc.py"))
+    ap.add_argument("--android", action="store_true", help="activar backend Android por ADB")
+    ap.add_argument("--adb", default=os.environ.get("ADB", "adb"))
+    ap.add_argument("--android-serial", default=os.environ.get("ANDROID_SERIAL", ""))
+    ap.add_argument("--mock", action="store_true", help="backends falsos para probar sin teléfono")
+    args = ap.parse_args()
+    if sys.platform == "win32" and args.adb == "adb":
+        local = Path(os.environ["LOCALAPPDATA"]) / "Asistenta/platform-tools-mobile/platform-tools/adb.exe"
+        if local.is_file():
+            args.adb = str(local)
+
+    token = (os.environ.get("PA_MOVIL_PUENTE_TOKEN") or os.environ.get("STARDIVE_BRIDGE_TOKEN", "")).strip()
+    if not token:
+        print("Falta STARDIVE_BRIDGE_TOKEN (invéntalo tú, largo; el mismo en asistenta).",
+              file=sys.stderr)
+        return 2
+    backends: dict = {}
+    if args.mock:
+        backends = {"iphone": Mock(), "android": Mock()}
+    else:
+        if args.iphone:
+            backends["iphone"] = IphoneIctrl(args.iphone, args.ictrl_cliente)
+        if args.android:
+            backends["android"] = AndroidAdb(args.adb, args.android_serial)
+    if not backends:
+        print("Nada que puentear: pasa --iphone ip:8200 y/o --android (o --mock).",
+              file=sys.stderr)
+        return 2
+    servidor = ThreadingHTTPServer((args.host, args.puerto), crear_handler(backends, token))
+    print(f"Puente Stardive en http://{args.host}:{servidor.server_port} "
+          f"({', '.join(backends)}). Ctrl+C para parar.", flush=True)
+    try:
+        servidor.serve_forever()
+    except KeyboardInterrupt:
+        pass
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

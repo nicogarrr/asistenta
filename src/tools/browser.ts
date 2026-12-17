@@ -111,6 +111,8 @@ const BrowserParams = lazySchema(() =>
       Type.Literal('media'),
       Type.Literal('tabs'),
       Type.Literal('scroll'),
+      Type.Literal('hover'),
+      Type.Literal('drag'),
       Type.Literal('back'),
       Type.Literal('close'),
       Type.Literal('download'),
@@ -133,47 +135,53 @@ const BrowserParams = lazySchema(() =>
           Type.Literal('top'),
           Type.Literal('bottom'),
         ],
-        { description: 'scroll: down|up|left|right|top|bottom.' },
+        {
+          description:
+            'scroll: down|up|left|right|top|bottom (default down). With a target, moves only that panel; omit to bring it into view.',
+        },
       ),
     ),
-    amount: Type.Optional(Type.Number({ description: 'scroll px (default 600).' })),
+    amount: Type.Optional(Type.Number({ description: 'scroll pixels (default 600).' })),
     what: Type.Optional(
       Type.String({
-        description: 'media: state|skip_ad|play|pause|mute|unmute|seek (ads auto-skip).',
+        description: 'media: state|skip_ad|play|pause|mute|unmute|seek.',
       }),
     ),
     to: Type.Optional(Type.Number({ description: 'media seek: seconds.' })),
+    dest: Type.Optional(Type.String({ description: 'drag: drop target (selector/text).' })),
     expect: Type.Optional(
       Type.String({
         description:
-          'click selection check: text page MUST show after; missing locks click/choose/fill/press until open/back.',
+          'click check: text page MUST show after; missing locks click/choose/fill/press until open/back.',
       }),
     ),
     url: Type.Optional(Type.String({ description: 'open/tabs new: http(s) url.' })),
     selector: Type.Optional(
       Type.String({
         description:
-          'CSS or visible text for click/fill/press/wait/scroll (snapshot ref or "#id"/"Buscar").',
+          'CSS, snapshot ref or visible text. Scroll panel: unique CSS/ref in main document.',
       }),
     ),
     text: Type.Optional(Type.String({ description: 'fill/choose: text to type.' })),
     secret_key: Type.Optional(
       Type.String({
-        description:
-          'fill: vault key site:<domain>:<field>, typed masked end-to-end (mutually exclusive with text).',
+        description: 'fill: vault key site:<domain>:<field>, masked; excludes text.',
       }),
     ),
-    option: Type.Optional(
-      Type.String({ description: 'choose: suggestion to pick when ambiguous.' }),
-    ),
+    option: Type.Optional(Type.String({ description: 'choose: suggestion if ambiguous.' })),
     key: Type.Optional(Type.String({ description: 'press: e.g. "Enter".' })),
     with: Type.Optional(
-      Type.String({ description: 'wait/wait_for: selector/text. pick: option label.' }),
+      Type.String({
+        description: 'wait: selector/text. pick: option label. scroll: selector alias.',
+      }),
+    ),
+    frame: Type.Optional(
+      Type.String({
+        description: 'wait: CSS of one visible direct same-origin iframe.',
+      }),
     ),
     from: Type.Optional(Type.String({ description: 'pick: field selector/label (required).' })),
-    timeoutMs: Type.Optional(
-      Type.Number({ description: 'wait/pick/click/fill ms (3000..30000).' }),
-    ),
+    timeoutMs: Type.Optional(Type.Number({ description: 'wait/pick/click/fill ms 3000..30000.' })),
     fullPage: Type.Optional(Type.Boolean({ description: 'screenshot full page.' })),
     full: Type.Optional(Type.Boolean({ description: 'snapshot: list off-screen elements.' })),
     mobile: Type.Optional(Type.Boolean({ description: 'screenshot at 390x844.' })),
@@ -181,13 +189,12 @@ const BrowserParams = lazySchema(() =>
     file: Type.Optional(
       Type.String({
         description:
-          'upload: file to attach (name in Documents/Desktop/Downloads or created by Asistenta, or its path there). Owner approves each upload showing name+size.',
+          'upload: name/path in Documents/Desktop/Downloads or Asistenta-created; owner approves name+size.',
       }),
     ),
     visible: Type.Optional(
       Type.Boolean({
-        description:
-          'open: visible window (default headless). Required when user wants to watch or hear media.',
+        description: 'open visible (default headless); required to watch/hear.',
       }),
     ),
   }),
@@ -232,15 +239,51 @@ export function buildFillScriptFor(locatorJs: string, label: string, value: stri
   return fillScriptFor(locatorJs, label, value);
 }
 
-/** Body shared by both builders: fill, read back, and retry once by retyping. */
+/** Body shared by both builders: fill once, read back, verify, never rewrite. */
 function fillScriptFor(locatorJs: string, label: string, value: string): string {
   const val = JSON.stringify(value);
   const named = JSON.stringify(label);
-  return `const loc = ${locatorJs};
+  return `let loc = ${locatorJs};
 const want = ${val};
 const norm = (t) => String(t ?? '').trim().toLowerCase();
+// Verificación LITERAL y estable: «100» no es «10.0» y «Abc42» no es «abc42».
+// Si la página reformatea, se informa del valor final observado SIN atribuir
+// equivalencia alguna, y nunca se reescribe.
+const matches = (got) => String(got) === want;
 let tag = '';
 try { tag = await loc.evaluate((el) => el.tagName); } catch { tag = ''; }
+// The model names what it sees, and what it sees is often the label: redirect to
+// the labelled control instead of failing on an element that takes no text.
+if (tag === 'LABEL') {
+  try {
+    const ctl = await loc.evaluateHandle((el) => el.control || el.querySelector('input, textarea, select'));
+    if (ctl && ctl.asElement()) {
+      loc = ctl.asElement();
+      tag = await loc.evaluate((el) => el.tagName).catch(() => '');
+    }
+  } catch { /* keep the label and let the normal read-back report it */ }
+}
+// Resolution can also land on a control that only CONTAINS the field's name (a
+// button called "Guardar alias" for a field labelled "Alias"): prefer the field
+// the page itself labels with that name, but only when that field is UNIQUE - an
+// ambiguous partial label retargets nothing and the read-back reports the miss.
+if (tag !== 'INPUT' && tag !== 'TEXTAREA' && tag !== 'SELECT') {
+  try {
+    const exact = page.getByLabel(${named}, { exact: true });
+    let cand = (await exact.count()) === 1 ? exact.first() : null;
+    if (!cand) {
+      const partial = page.getByLabel(${named}, { exact: false });
+      cand = (await partial.count()) === 1 ? partial.first() : null;
+    }
+    if (cand) {
+      const ctag = await cand.evaluate((el) => el.tagName).catch(() => '');
+      if (ctag === 'INPUT' || ctag === 'TEXTAREA' || ctag === 'SELECT') {
+        loc = cand;
+        tag = ctag;
+      }
+    }
+  } catch { /* no unique labelled field: keep the original target */ }
+}
 if (tag === 'SELECT') {
   const opts = await loc.evaluate((el) => Array.from(el.options).map((o) => ({ t: o.text.trim(), v: o.value, d: o.disabled || (!!o.parentElement && o.parentElement.tagName === 'OPTGROUP' && o.parentElement.disabled) })));
   const w = norm(want);
@@ -262,23 +305,54 @@ if (tag === 'SELECT') {
   return 'filled ' + ${named} + ' (opción "' + hit.t + '")';
 }
 await loc.fill(want);
-await page.waitForTimeout(300);
-let got = await loc.inputValue().catch(() => want);
-let retried = false;
-if (norm(got) !== norm(want)) {
-  retried = true;
-  await loc.fill('');
-  await loc.click();
-  await loc.press('Control+A');
-  await loc.press('Delete');
-  await loc.pressSequentially(want, { delay: 60 });
-  await page.waitForTimeout(500);
-  got = await loc.inputValue().catch(() => want);
+// Read-back con sondeo corto en vez de espera fija: la mayoría de campos quedan
+// escritos al instante y la espera fija era el coste principal de cada fill.
+// Una LECTURA FALLIDA no vale como verificación: got=null es «no lo sé», y
+// «no lo sé» nunca se reporta como acierto.
+let got = null;
+for (let i = 0; i < 6; i++) {
+  got = await loc.inputValue().catch(() => null);
+  if (got !== null && matches(got)) break;
+  // Con la última lectura nula ya no hay otro sondeo: devuelve INCIERTO sin pausa.
+  // Si leímos un valor distinto, conserva la ventana anterior de estabilización.
+  if (i < 5 || got !== null) await page.waitForTimeout(50);
 }
-if (norm(got) !== norm(want)) {
-  return 'ATENCIÓN: el campo ' + ${named} + ' quedó con "' + got + '" en lugar de "' + want + '". Revisa el autocompletado antes de continuar.';
+if (got === null) {
+  // Sin lectura real no hay verificación, y reescribir a ciegas puede REPETIR el
+  // efecto (la escritura pudo aplicarse y lo que falla es la lectura). No se
+  // reescribe: se informa resultado incierto.
+  return 'ATENCIÓN: escribí en el campo ' + ${named} + ' pero no he podido leerlo de vuelta; resultado INCIERTO y no he repetido la escritura. Mira la página (snapshot) antes de seguir.';
 }
-return 'filled ' + ${named} + (retried ? ' (reintentado tras limpiar el campo)' : '');`;
+// Una primera lectura buena no basta si la página corrige asíncrona (formateadores
+// con debounce): verifica que el valor se mantiene estable antes de darlo por bueno.
+await page.waitForTimeout(200);
+{
+  // El valor tiene que repetirse igual en dos lecturas para contar como estable;
+  // si la página no para de corregirlo, el resultado es INCIERTO, no el último valor.
+  let estable = false;
+  for (let i = 0; i < 4 && !estable; i++) {
+    const next = await loc.inputValue().catch(() => null);
+    if (next === null) {
+      return 'ATENCIÓN: el campo ' + ${named} + ' dejó de poder leerse tras escribir; resultado INCIERTO y no he repetido la escritura.';
+    }
+    if (next === got) {
+      estable = true;
+    } else {
+      got = next;
+      // La última divergencia ya no va seguida de otra lectura.
+      if (i < 3) await page.waitForTimeout(150);
+    }
+  }
+  if (!estable) {
+    return 'ATENCIÓN: el valor del campo ' + ${named} + ' no se estabiliza tras escribir (la página sigue corrigiéndolo); resultado INCIERTO. Último valor leído: "' + got + '".';
+  }
+}
+// La página pudo reformatear (máscara de fecha, agrupación de IBAN): se informa
+// del valor FINAL observado sin atribuir equivalencia, y nunca se reescribe.
+if (!matches(got)) {
+  return 'El campo ' + ${named} + ' muestra "' + got + '" tras escribir "' + want + '" (la página le dio formato o lo corrigió). NO lo confirmo como equivalente; compruébalo antes de seguir.';
+}
+return 'filled ' + ${named};`;
 }
 
 /**
@@ -503,7 +577,10 @@ export function createBrowserTool(
   ): Promise<string | null> => {
     const action = String(record.action ?? '');
     const selector = typeof record.selector === 'string' ? record.selector : '';
-    if (!selector || !['click', 'fill', 'press', 'choose', 'download', 'upload'].includes(action))
+    if (
+      !selector ||
+      !['click', 'fill', 'press', 'choose', 'download', 'upload', 'drag'].includes(action)
+    )
       return null;
     const key = hintKey(scope, action, selector);
     const seen = hinted.get(key);
@@ -522,23 +599,43 @@ export function createBrowserTool(
       'aprobación otra vez si sigue siendo lo que hay que hacer.'
     );
   };
+  // drag tiene DOS extremos vinculados a la aprobación: lo arrastrado y donde se
+  // suelta. Cada uno guarda su foto en gateHint y se recontrasta aquí; si cualquiera
+  // de los dos cambió mientras esperaba el sí, no se arrastra nada.
+  const destDrift = async (
+    scope: string,
+    record: Record<string, unknown>,
+  ): Promise<string | null> => {
+    if (String(record.action ?? '') !== 'drag') return null;
+    const dest = typeof record.dest === 'string' ? record.dest.trim() : '';
+    if (!dest) return null;
+    const key = hintKey(scope, 'drag-dest', dest);
+    const seen = hinted.get(key);
+    hinted.delete(key);
+    if (!seen || Date.now() - seen.at < TARGET_RECHECK_AFTER_MS) return null;
+    if (seen.base === UNREADABLE_TARGET) return null;
+    const now = await service.describeTarget(scope, dest).catch(() => UNREADABLE_TARGET);
+    if (now === seen.base) return null;
+    const short = (s: string) => s.split('\n')[0]?.slice(0, 160) ?? '';
+    return (
+      'No he arrastrado: el destino aprobado ' +
+      `(«${short(seen.base)}») cambió mientras esperaba la aprobación; ahora «${dest}» ` +
+      `apunta a «${short(now)}». Vuelve a mirar la página (snapshot) y pide aprobación otra vez.`
+    );
+  };
   const tool: AgentTool<ReturnType<typeof BrowserParams>> & {
     gateHint: (args: Record<string, unknown>) => Promise<string>;
   } = {
     name: 'browser',
     label: 'Browser',
     description: [
-      'Control a real browser (prefer over computer: uses DOM).',
-      'Flow: 1) action=open at site root (never guess deep URLs); visible: true if user wants to watch/hear (headless: no audio, nothing shown).',
-      '2) action=snapshot to read page text and elements (ref/selector); full: true lists off-screen elements.',
-      '3) action=click/fill/press/choose/pick/scroll/back/tabs/close via snapshot refs or visible text. download (selector) saves to Asistenta downloads (no executables); upload (selector, file in Documents/Desktop/Downloads) attaches. Both ask owner every time.',
-      '4) action=screenshot only for canvas/video/rendered UI (send=true to show user).',
+      'Real browser (prefer over computer). Open site root (never guess deep URLs; visible:true to watch/hear, headless has no audio/display), snapshot (full:true off-screen), click/fill/press/choose/pick by ref/text; back/tabs/close navigate.',
+      'download saves (no executables); upload may auto-send; both ask owner every time. Hover menus: hover, then click. Sortable: drag selector to dest.',
+      'Scroll: no target=page; direction+unique CSS/ref=panel only; no direction+target=bring into view. screenshot only canvas/video/rendered UI (send:true shows user).',
       'BEFORE SAYING NOT THERE: scroll, click "Ver más"/"Siguiente", snapshot again until nothing new loads.',
-      'Autocomplete/dropdowns: use action=choose (selector, text, option if ambiguous) or action=pick (from, with) instead of fill+click.',
-      'Waiting: action=wait (or wait_for) with selector/text instead of blind delays.',
-      'Logins/payments: never ask/type passwords or cards; fill secret_key (site:<domain>:<field>) for vault logins. Verify selections (snapshot/expect=) before continuing.',
-      'Captchas: result "captcha_detectado" = stop, tell user (screenshot+visible window handed over); never bypass.',
-      'Media: ads auto-skip; never click "Patrocinado"/"Ad". Never claim success on ok:false/unverified.',
+      'Autocomplete: choose (selector,text,option if ambiguous) or pick (from,with), not fill+click. Wait via wait/wait_for, not blind delays; frame=CSS of one visible direct same-origin iframe (read-only).',
+      'Never ask/type passwords/cards; secret_key for vault logins. Verify selections (snapshot/expect) first.',
+      'captcha_detectado: stop, tell user, hand over window; never bypass. Ads auto-skip; never click "Patrocinado"/"Ad". Never claim success on ok:false/unverified.',
     ].join('\n'),
     parameters: BrowserParams(),
     // Sequential: the page is one shared object, and two actions in flight at once
@@ -550,10 +647,26 @@ export function createBrowserTool(
       expandRefArgs(args);
       const action = String(args.action ?? '');
       const selector = typeof args.selector === 'string' ? args.selector : '';
-      if (!selector || !['click', 'fill', 'press', 'choose', 'download', 'upload'].includes(action))
+      // hover también describe su objetivo: sin esto la aprobación no mostraba el
+      // elemento y el matcher de efectos se quedaba sin evidencia (_target vacío).
+      if (
+        !selector ||
+        !['click', 'fill', 'press', 'choose', 'download', 'upload', 'drag', 'hover'].includes(
+          action,
+        )
+      )
         return '';
       const base = await service.describeTarget(scopeOf(), selector);
       hinted.set(hintKey(scopeOf(), action, selector), { base, at: Date.now() });
+      // drag: la aprobación cubre también el destino; se describe y se fotografía
+      // para recontrastarlo al ejecutar (destDrift).
+      let destHint = '';
+      if (action === 'drag' && typeof args.dest === 'string' && args.dest.trim()) {
+        const dest = args.dest.trim();
+        const destBase = await service.describeTarget(scopeOf(), dest);
+        hinted.set(hintKey(scopeOf(), 'drag-dest', dest), { base: destBase, at: Date.now() });
+        destHint = `\nSoltar sobre: ${destBase}`;
+      }
       // A selection (store, product, option) is judged by the card it belongs to, not by
       // the button's own label: show that card's text next to the element.
       let ctx =
@@ -571,14 +684,22 @@ export function createBrowserTool(
         // anti-cambio: si cambia tras el sí, no sube (files.ts).
         ctx = file ? uploadApprovalLine(file) : 'Sin fichero: no se subirá nada.';
       }
-      const target = ctx ? `${base}${CONTEXT_MARK}${ctx}` : base;
+      const target = ctx ? `${base}${destHint}${CONTEXT_MARK}${ctx}` : `${base}${destHint}`;
       // Only for targets that read like money: the confirmation shows what is being paid.
       if (!isPaymentText(target)) return target;
       const summary = await service.summarisePage(scopeOf()).catch(() => '');
       return summary ? `${target}\nRESUMEN DE LA PÁGINA:\n${summary}` : target;
     },
-    execute: async (_id, args) => {
+    execute: async (_id, args, signal) => {
       const scope = scopeOf();
+      // Parada segura: esta herramienta ignoraba la señal de aborto y sus efectos
+      // (un clic, un fill) llegaban DESPUÉS de cerrado el turno. Se mira al entrar
+      // y justo antes de despachar la acción, tras las relecturas anti-cambio.
+      const paradaSolicitada = (): Error =>
+        new Error(
+          'cancelada: la ejecución se paró antes de esta acción del navegador (parada solicitada)',
+        );
+      if (signal?.aborted) throw paradaSolicitada();
       const record = args as unknown as Record<string, unknown>;
       expandRefArgs(record);
       // El elemento que Nico aprobó tiene que ser el que recibe la acción. Si entre
@@ -591,9 +712,18 @@ export function createBrowserTool(
           details: { action: String(record.action ?? ''), targetChanged: true },
         };
       }
+      const driftDest = await destDrift(scope, record);
+      if (driftDest) {
+        return {
+          content: [{ type: 'text', text: driftDest }],
+          details: { action: String(record.action ?? ''), destChanged: true },
+        };
+      }
       if (
         selectionLocked.has(scope) &&
-        ['click', 'choose', 'fill', 'press', 'download', 'upload'].includes(String(args.action))
+        ['click', 'choose', 'fill', 'press', 'download', 'upload', 'drag'].includes(
+          String(args.action),
+        )
       ) {
         throw new Error(
           'SELECCION_NO_CORROBORADA: la última selección no mostró el texto esperado. ' +
@@ -601,6 +731,10 @@ export function createBrowserTool(
         );
       }
       if (args.action === 'open' || args.action === 'back') selectionLocked.delete(scope);
+
+      // Justo antes del efecto: las relecturas de drift de arriba pueden tardar
+      // (una aprobación lenta) y la parada pudo llegar mientras tanto.
+      if (signal?.aborted) throw paradaSolicitada();
 
       switch (args.action) {
         case 'open': {
@@ -881,6 +1015,50 @@ export function createBrowserTool(
           };
         }
 
+        case 'hover': {
+          const target = requireTarget(record);
+          const result = await service.hoverTarget(scope, target, {
+            timeoutMs: readTimeout(record),
+          });
+          return {
+            content: [
+              {
+                type: 'text',
+                text: result.ok
+                  ? `hover over ${result.how}${visibleNote(result.visible)}`
+                  : `${result.error ?? `No he podido encontrar el elemento "${target}".`}${dialogsNote(service, scope)}${visibleNote(result.visible)}`,
+              },
+            ],
+            details: { ...result, target },
+            isError: !result.ok,
+          };
+        }
+
+        case 'drag': {
+          const target = requireTarget(record);
+          const dest = String(record.dest ?? '').trim();
+          if (!dest) {
+            throw new Error(
+              'la acción drag necesita dest= (el elemento sobre el que soltar: selector o texto)',
+            );
+          }
+          const result = await service.dragTarget(scope, target, dest, {
+            timeoutMs: readTimeout(record),
+          });
+          return {
+            content: [
+              {
+                type: 'text',
+                text: result.ok
+                  ? `Gesto de arrastre enviado a «${dest}». No he comprobado que la página guardara el cambio. Haz snapshot y comprueba el resultado antes de seguir o repetir.${visibleNote(result.visible)}`
+                  : `${result.error ?? `No he podido arrastrar "${target}".`}${dialogsNote(service, scope)}${visibleNote(result.visible)}`,
+              },
+            ],
+            details: { ...result, target, dest, outcomeVerified: false },
+            isError: !result.ok,
+          };
+        }
+
         case 'wait':
         case 'wait_for': {
           const { selector, text } = waitTarget(record);
@@ -890,12 +1068,20 @@ export function createBrowserTool(
                 'por ejemplo with="#resultados" o with="Sin resultados"',
             );
           }
-          const result = await service.waitFor(scope, { selector, text }, readTimeout(record));
+          const frame = record.frame === undefined ? undefined : String(record.frame).trim();
+          const result =
+            frame === undefined
+              ? await service.waitFor(scope, { selector, text }, readTimeout(record))
+              : await service.waitForInFrame(scope, frame, { selector, text }, readTimeout(record));
+          const message =
+            frame !== undefined && result.ok
+              ? `Se comprobó «${result.waitedFor}» visible en el iframe «${frame}» (${result.waitedMs}ms).`
+              : describeWait(result);
           return {
             content: [
               {
                 type: 'text',
-                text: `${describeWait(result)}${dialogsNote(service, scope)}${visibleNote(result.visible)}`,
+                text: `${message}${dialogsNote(service, scope)}${visibleNote(result.visible)}`,
               },
             ],
             details: { ...result },
@@ -1048,12 +1234,13 @@ export function createBrowserTool(
               {
                 type: 'text',
                 text: r.ok
-                  ? `Fichero «${approved.name}» puesto en el campo. Todavía no se ha enviado nada: el envío es el botón de la página, que pregunta aparte.${dialogsNote(service, scope)}`
+                  ? `Fichero «${approved.name}» puesto en el campo. No he comprobado si la página lo envió. Comprueba el estado en la página antes de pulsar Enviar o repetir.${dialogsNote(service, scope)}`
                   : `${r.error ?? 'No he podido subir el fichero.'}${dialogsNote(service, scope)}`,
               },
             ],
             details: {
               ok: r.ok,
+              delivery: 'unverified',
               name: approved.name,
               size: approved.size,
               candidates: r.candidates,
@@ -1393,11 +1580,30 @@ async function executeScroll(
         : undefined;
   const result = await service.scroll(scope, { direction, amount, selector: rawSel });
   const label = direction ?? (rawSel ? 'into view' : 'down');
+  const panelMetrics = `scrollX=${result.scrollX}, rango horizontal=${result.maxScrollX}px, scrollY=${result.scrollY}/${result.maxScrollY}`;
+  let message =
+    rawSel && direction
+      ? `No se pudo comprobar el desplazamiento de «${rawSel}».`
+      : `Scrolled (${label}): scrollX=${result.scrollX}, scrollY=${result.scrollY}/${result.maxScrollY}`;
+  switch (result.targetScroll) {
+    case 'moved':
+      message = `Panel «${rawSel}» desplazado (${direction}): ${panelMetrics}`;
+      break;
+    case 'unchanged':
+      message = `Panel «${rawSel}» sin movimiento (${direction}): ${panelMetrics}`;
+      break;
+    case 'opposite':
+      message = `No se confirmó el sentido solicitado (${direction}) en «${rawSel}»: ${panelMetrics}`;
+      break;
+    case 'not_scrollable':
+      message = `«${rawSel}» no es desplazable en el eje solicitado (${direction}): ${panelMetrics}`;
+      break;
+  }
   return {
     content: [
       {
         type: 'text' as const,
-        text: `Scrolled (${label}): scrollX=${result.scrollX}, scrollY=${result.scrollY}/${result.maxScrollY}${dialogsNote(service, scope)}${visibleNote(result.visible)}`,
+        text: `${message}${dialogsNote(service, scope)}${visibleNote(result.visible)}`,
       },
     ],
     details: {

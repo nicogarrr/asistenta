@@ -3051,7 +3051,7 @@ ${renderMiniAppScript()}
             ['Recordatorios', datos.recordatorios, 'No hay recordatorios.'],
             ['Páginas y precios vigilados', datos.vigilancias, 'No vigilo ninguna página.'],
             ['Disparadores', datos.disparadores, 'No hay disparadores.'],
-            ['Ojo de águila', datos.ojo, '']
+            ['Ojo de águila', datos.ojo, 'El ojo de águila no vigila nada.']
           ].forEach(function (grupo) {
             var filas = Array.isArray(grupo[1]) ? grupo[1] : [];
             var seccion = nodo('section', 'sesion programado');

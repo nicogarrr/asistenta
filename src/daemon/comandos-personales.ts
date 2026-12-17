@@ -31,7 +31,13 @@ import { ESPEJO_PERFIL, OwnerProfile } from '../memory/profile.js';
 import { contradictionsReply } from '../memory/review.js';
 import type { SessionStore } from '../memory/sessions.js';
 import type { MemorySnapshot } from '../memory/snapshot.js';
-import { esTemaConocido, textoMemoriaPorTemas, textoTemaMemoria } from '../memory/temas-comando.js';
+import {
+  esTemaConocido,
+  SOLO_HISTORIAL,
+  textoMemoriaPorTemas,
+  textoTemaMemoria,
+  vigentesEnComandos,
+} from '../memory/temas-comando.js';
 import { type abrirMemoriaPrincipal, memoryScopesFor } from '../memory.js';
 import { MEMORIA_FORGET_ASK, memoriaForgetAnswer } from '../ojo-respuestas.js';
 import { paths } from '../paths.js';
@@ -121,8 +127,7 @@ export function createComandosPersonales(deps: ComandosPersonalesDeps) {
     const [subRaw, ...rest] = args.trim().split(/\s+/).filter(Boolean);
     const sub = (subRaw ?? '').toLowerCase();
     const restText = rest.join(' ').trim();
-    const vigentes = () =>
-      memory.allIn(memoryScopesFor(thread.key).read).filter((e) => e.supersededBy === null);
+    const delChat = () => memory.allIn(memoryScopesFor(thread.key).read);
     if (!sub && memory.porTema) {
       // Por temas (memoria/notas/<tema>.md): lo de este chat agrupado por tema.
       const porTemas = textoMemoriaPorTemas(memory, memoryScopesFor(thread.key).read);
@@ -146,13 +151,11 @@ export function createComandosPersonales(deps: ComandosPersonalesDeps) {
       }
     }
     if (!sub || sub === 'listar' || sub === 'lista' || sub === 'list') {
-      const entries = vigentes();
+      const all = delChat();
+      const entries = vigentesEnComandos(all);
       if (!entries.length) {
-        await say(
-          inbound,
-          `Este chat no tiene memoria guardada todavía.\n\n${carpetaMemoriaTexto()}`,
-          { quote: true },
-        );
+        const empty = all.length ? SOLO_HISTORIAL : 'Este chat no tiene memoria guardada todavía.';
+        await say(inbound, `${empty}\n\n${carpetaMemoriaTexto()}`, { quote: true });
         return;
       }
       await say(
@@ -189,7 +192,7 @@ export function createComandosPersonales(deps: ComandosPersonalesDeps) {
       return;
     }
     if (sub === 'revisar' || sub === 'contradicciones' || sub === 'review') {
-      await say(inbound, contradictionsReply(vigentes()), { quote: true });
+      await say(inbound, contradictionsReply(vigentesEnComandos(delChat())), { quote: true });
       return;
     }
     if (sub === 'olvidar' || sub === 'borrar' || sub === 'forget') {

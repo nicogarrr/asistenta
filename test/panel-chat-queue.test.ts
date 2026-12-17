@@ -15,6 +15,19 @@ function deferred(): { promise: Promise<void>; resolve: () => void } {
 }
 
 describe('chat del panel → turno normal del daemon (paso 2)', () => {
+  it('muestra una sola vez la respuesta y cada aviso pendiente', async () => {
+    const reply = await runPanelChat(fakeThread(), 'abre', {
+      remember: () => {},
+      runTurn: async (_t, _text, out) => {
+        out.note(' Abierto ');
+        out.note('Falta verificar.');
+        out.answer('Abierto');
+        out.note('Falta verificar.');
+      },
+    });
+    expect(reply.text).toBe('Abierto\n\nFalta verificar.');
+  });
+
   it('espera al turno vivo del hilo antes de correr y devuelve la respuesta', async () => {
     const thread = fakeThread();
     const live = deferred();
@@ -96,7 +109,7 @@ describe('chat del panel → turno normal del daemon (paso 2)', () => {
     it('el panel usa runTurn con salida propia y apunta el turno en lastTurns', () => {
       expect(cli).toMatch(/return runPanelChat\(thread, text, \{/);
       expect(cli).toMatch(
-        /runTurn: \(t, said, out\) => runTurn\(t, panelInbound, said, \{ out, panel: true \}\)/,
+        /runTurn: \(t, said, out\) =>\s*runTurn\(t, panelInbound, said, \{ out, panel: true, panelTranscript \}\)/,
       );
       expect(cli).toMatch(/remember: \(t, said\) =>\s*lastTurns\.remember\(t\.key/);
     });
@@ -105,7 +118,7 @@ describe('chat del panel → turno normal del daemon (paso 2)', () => {
       expect(start).toBeGreaterThan(0);
       // Un reintento automático que vuelve a fallar no escribe nada (texto vacío).
       expect(runTurnSrc).toMatch(
-        /if \(out\) out\.answer\(text2\);\s*else if \(text2\) await answer\(/,
+        /if \(out\) out\.answer\(text2\);\s*else if \(text2\) \{\s*await answer\(/,
       );
       expect(runTurnSrc).toMatch(/if \(!out\) return say\(to, text, o\);/);
       // Ningún aviso sale directo por say(): todos pasan por tell().
@@ -116,7 +129,9 @@ describe('chat del panel → turno normal del daemon (paso 2)', () => {
       expect(runTurnSrc).toMatch(
         /const status = setInterval\(\(\) => \{\s*if \(finished \|\| out\) return;/,
       );
-      expect(runTurnSrc).toMatch(/if \(!out && wantsScreenshot\(inbound\.text\)\)/);
+      expect(runTurnSrc).toMatch(
+        /if \(!out && !opts\.backgroundReceipt && wantsScreenshot\(inbound\.text\)\)/,
+      );
     });
   });
 });

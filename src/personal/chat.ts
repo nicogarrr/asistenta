@@ -60,6 +60,8 @@ export function respuestaPersonalArgs(texto: string): string | null {
   }
   const consentimiento = new RegExp(`^(${CATEGORIAS.join('|')}) (si|no)$`).exec(n);
   if (consentimiento) return `consentir ${consentimiento[1]} ${consentimiento[2]}`;
+  // La entrevista decide si el sí/no es una respuesta o un consentimiento.
+  if (esSiNo(t) !== null) return t;
   return `responder ${t}`;
 }
 
@@ -100,14 +102,45 @@ export function comandoPersonalChat(
   const sub = norm(palabras[0] ?? '');
   const resto = palabras.slice(1).join(' ');
 
+  // Solo se confirma la última corrección del chat y durante diez minutos.
+  // Reutilizar su id mantiene un único voto y vuelve a comprobar los permisos.
+  if (/^aprende esto[.!]?$/i.test(texto)) {
+    const previa = new AlmacenPersonal(stateDir).cargar().feedback.at(-1);
+    const edad =
+      Date.parse(deps.ahora ?? new Date().toISOString()) -
+      Date.parse(previa?.accionId.slice(5) ?? '');
+    if (
+      previa?.accionId.startsWith('chat-') &&
+      previa.veredicto === 'no-util' &&
+      previa.motivoPuerta === 'sin-confirmar' &&
+      previa.correccion &&
+      edad >= 0 &&
+      edad <= 600_000
+    ) {
+      const { texto: salida } = ejecutar(
+        ['feedback', previa.accionId, previa.veredicto, previa.correccion, '--confirmada'],
+        stateDir,
+        deps,
+      );
+      return { texto: salida, esperaRespuesta: false };
+    }
+    return {
+      texto:
+        'No hay una corrección reciente pendiente. Escribe «/personal no útil <corrección> aprende esto».',
+      esperaRespuesta: false,
+    };
+  }
+
   // Feedback hablando: «útil», «no útil <corrección> [aprende esto]» y
   // también el botón/reacción tal cual vuelve de mensajería («👍 Útil»,
   // «👎», «👎 No útil <corrección>»): pulsar no puede exigir reescribir.
   const emoji = palabras[0] ?? '';
   const trasEmoji =
-    norm(palabras[1] ?? '') === 'util' || norm(palabras[1] ?? '') === 'no'
-      ? palabras.slice(norm(palabras[1] ?? '') === 'no' ? 3 : 2).join(' ')
-      : resto;
+    norm(palabras[1] ?? '') === 'no' && norm(palabras[2] ?? '') === 'util'
+      ? palabras.slice(3).join(' ')
+      : norm(palabras[1] ?? '') === 'util'
+        ? palabras.slice(2).join(' ')
+        : resto;
   const veredicto =
     sub === 'util' || emoji === '👍'
       ? 'util'
@@ -121,9 +154,19 @@ export function comandoPersonalChat(
         : veredicto === 'util'
           ? resto
           : palabras.slice(2).join(' ');
-    const confirmada = /\baprende esto\b/i.test(correccion);
-    if (confirmada) correccion = correccion.replace(/\baprende esto\b/i, '').trim();
-    const accionId = `chat-${deps.ahora ?? new Date().toISOString()}`;
+    const confirmacion = /(?:^|\s)aprende esto[.!]?$/i;
+    const confirmada =
+      confirmacion.test(correccion) &&
+      !/\b(?:no|nunca|jamás|jamas)[\s,.:;!]+aprende esto[.!]?$/i.test(correccion);
+    if (confirmada) correccion = correccion.replace(confirmacion, '').trim();
+    const ultimo = confirmada ? new AlmacenPersonal(stateDir).cargar().feedback.at(-1) : undefined;
+    const accionId =
+      ultimo?.accionId.startsWith('chat-') &&
+      ultimo.motivoPuerta === 'sin-confirmar' &&
+      ultimo.veredicto === veredicto &&
+      ultimo.correccion === correccion
+        ? ultimo.accionId
+        : `chat-${deps.ahora ?? new Date().toISOString()}`;
     const { texto: salida } = ejecutar(
       [
         'feedback',
@@ -135,7 +178,13 @@ export function comandoPersonalChat(
       stateDir,
       deps,
     );
-    return { texto: salida, esperaRespuesta: false };
+    const pendiente = !confirmada && veredicto === 'no-util' && salida.includes('aprende esto');
+    return {
+      texto: pendiente
+        ? `${salida}\nTambién puedes escribir «/personal aprende esto» en los próximos 10 minutos.`
+        : salida,
+      esperaRespuesta: false,
+    };
   }
 
   const conocidos = [
@@ -167,7 +216,7 @@ export function comandoPersonalChat(
   const estado = new AlmacenPersonal(stateDir).cargar();
   const pendientes = consentimientosPendientes(estado);
   const categoriaDicha = CATEGORIAS.find((c) => c === sub);
-  const siNo = esSiNo(resto) ?? (categoriaDicha ? null : esSiNo(texto));
+  const siNo = esSiNo(categoriaDicha ? resto : texto);
   if (!siguientePregunta(estado) && pendientes.length > 0 && siNo !== null) {
     const categoria = categoriaDicha ?? pendientes[0];
     if (categoria) {
@@ -189,8 +238,9 @@ export function comandoPersonalChat(
   // Texto libre con la entrevista en curso: es la respuesta. Sin
   // entrevista en curso no se guarda nada a escondidas.
   if (siguientePregunta(estado)) {
-    const convertida = respuestaPersonalArgs(texto) ?? `responder ${texto}`;
-    const { texto: salida } = ejecutar(convertida.split(/\s+/), stateDir, deps);
+    const convertida = siNo === null ? respuestaPersonalArgs(texto) : null;
+    const respuesta = convertida ?? `responder ${texto}`;
+    const { texto: salida } = ejecutar(respuesta.split(/\s+/), stateDir, deps);
     return { texto: salida, esperaRespuesta: esperaRespuesta(stateDir) };
   }
   return { texto: AYUDA_CHAT, esperaRespuesta: false };

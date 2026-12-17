@@ -36,6 +36,8 @@
  */
 
 /** Respuesta de /api/control: Glasshouse siempre contesta 200 con {ok,error?}. */
+import { destinoReciboTv } from './recibo-turno.js';
+
 export interface GlasshouseControlResult {
   ok: boolean;
   error?: string;
@@ -211,6 +213,7 @@ export class GlasshouseClient {
     const connectFailures: string[] = [];
     for (const idx of order) {
       const base = this.endpoints[idx] as string; // orden derivado de indices validos
+      if (method === 'POST') destinoReciboTv(new URL(base).hostname);
       try {
         const res = await this.fetchImpl(`${base}${path}`, {
           method,

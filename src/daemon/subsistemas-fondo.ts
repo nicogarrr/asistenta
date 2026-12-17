@@ -89,7 +89,7 @@ import { createBriefingDeps } from './briefing-deps.js';
 import type { SayFn } from './comandos-correo-ojo.js';
 import { backupFailedNotice, failedReply } from './owner-notices.js';
 import type { PreguntasPendientes } from './pregunta-pendiente.js';
-import { createProactividadWiring } from './proactividad-wiring.js';
+import { createProactividadWiring, envioProactivoTelegram } from './proactividad-wiring.js';
 import type { Thread } from './thread-tools.js';
 import { safeRemember } from './turn-helpers.js';
 
@@ -210,20 +210,20 @@ export function createSubsistemasFondo(deps: SubsistemasFondoDeps) {
     timeZone: localTimeZone,
     owner: briefingOwner,
     send: (chatId, text, buttons) =>
-      telegram
-        .send({
-          channel: 'telegram',
-          account: telegram.account,
-          chatId,
-          text,
-          ...(buttons?.length ? { buttons } : {}),
-        })
-        .then(() => true),
+      envioProactivoTelegram((onSent) =>
+        telegram.send(
+          {
+            channel: 'telegram',
+            account: telegram.account,
+            chatId,
+            text,
+            ...(buttons?.length ? { buttons } : {}),
+          },
+          onSent,
+        ),
+      ),
     arbitro: arbitroAvisos,
-    composeBriefing: async () => {
-      const composed = await composeDailyBriefing(briefingDeps);
-      return { text: composed.text, empty: composed.empty, buttons: composed.buttons };
-    },
+    composeBriefing: () => composeDailyBriefing(briefingDeps),
     feed: {
       cards: () => noticiasDeTemas(),
       resumir: async (cards) => resumirTemas(cards, await temasResumidor()),
@@ -348,7 +348,10 @@ export function createSubsistemasFondo(deps: SubsistemasFondoDeps) {
       // Asistenta. Aviso acotado: total, muestra ≤5 nombres y códigos cortos.
       const staleNotice = staleStagingNotice(r);
       if (staleNotice) {
-        log.warn('backup staging leftovers o diagnóstico incompleto (no se borra nada)', staleNotice);
+        log.warn(
+          'backup staging leftovers o diagnóstico incompleto (no se borra nada)',
+          staleNotice,
+        );
       }
     } catch (err) {
       log.warn('backup failed', { err });
@@ -574,8 +577,8 @@ export function createSubsistemasFondo(deps: SubsistemasFondoDeps) {
         );
         return;
       }
-      await answerBriefingOnDemand(briefingDeps, inbound.chatId, (text) =>
-        say(inbound, text, { quote: true }),
+      await answerBriefingOnDemand(briefingDeps, inbound.chatId, (text, buttons) =>
+        say(inbound, text, { quote: true, ...(buttons ? { buttons } : {}) }),
       );
       return;
     }

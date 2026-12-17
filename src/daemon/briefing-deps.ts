@@ -46,13 +46,14 @@ import { activeDeliveries } from '../mail/deliveries.js';
 import { briefingDeliveries } from '../mail/deliveries-text.js';
 import { upcomingDates } from '../memory/fechas.js';
 import { ENTRY_SEPARATOR, type MemorySnapshot } from '../memory/snapshot.js';
-import { type MemoryStore, memoryScopesFor } from '../memory.js';
+import { type MemoryStore, memoriaCaducada, memoryScopesFor } from '../memory.js';
 import {
   type Resumidor,
   resumirTemas,
   type TemasStore,
   type tarjetasDeTemas,
 } from '../noticias-temas.js';
+import { isOwnerPrivateScope } from '../owner-scope.js';
 import { paths } from '../paths.js';
 import type { ProactividadStore } from '../proactividad.js';
 import type { RoutineRunner } from '../routines.js';
@@ -66,6 +67,7 @@ import type { PageWatchStore } from '../watch/pages.js';
 import type { WeeklyState } from '../weekly.js';
 import { briefingHourFor } from './briefing-quiet.js';
 import { inChatScope } from './cron-command.js';
+import { envioProactivoTelegram } from './proactividad-wiring.js';
 import { trimForSpeech } from './speech-text.js';
 
 export interface BriefingDepsInput {
@@ -135,7 +137,9 @@ export function createBriefingDeps(deps: BriefingDepsInput): {
   const briefingDeps: DailyBriefingDeps = {
     // PA_BRIEFING enciende el de la mañana; «/briefings manana off» lo apaga.
     enabled: () =>
-      envOn(process.env.PA_BRIEFING) && proactividadStore.config().briefings.manana.enabled,
+      envOn(process.env.PA_BRIEFING) &&
+      proactividadStore.config().briefings.manana.enabled &&
+      arbitroAvisos.admiteResumenes(),
     now: () => new Date(),
     // Si el dueño dijo «no me escribas antes de las 10», el de las 8 sale a las 10.
     // «/briefings manana 9:00» mueve la hora; sin tocarlo manda PA_BRIEFING_HOUR.
@@ -181,20 +185,21 @@ export function createBriefingDeps(deps: BriefingDepsInput): {
         clave: `briefing:${localDay()}`,
       });
       if (!decision.permitido) return false;
-      try {
-        await telegram.send({
-          channel: 'telegram',
-          account: telegram.account,
-          chatId,
-          text,
-          ...(buttons?.length ? { buttons } : {}),
-        });
-        decision.reserva.confirmar();
-        return true;
-      } catch (err) {
-        decision.reserva.liberar();
-        throw err;
-      }
+      const enviado = await envioProactivoTelegram((onSent) =>
+        telegram.send(
+          {
+            channel: 'telegram',
+            account: telegram.account,
+            chatId,
+            text,
+            ...(buttons?.length ? { buttons } : {}),
+          },
+          onSent,
+        ),
+      );
+      if (enviado === false) decision.reserva.liberar();
+      else decision.reserva.confirmar();
+      return enviado;
     },
     festivo: createProximoFestivo(),
     agenda: async () => {
@@ -247,24 +252,28 @@ export function createBriefingDeps(deps: BriefingDepsInput): {
       return key ? briefingTasks(new TaskBoard(join(paths.state, 'tareas.json')), key) : [];
     },
     deliveries: () => briefingDeliveries(activeDeliveries(memoryDb, Date.now())),
-    // Titulares de la noche sobre sus temas: se marcan vistos para no repetirlos mañana.
+    // Cargar sin consumir: solo el acuse confirma los titulares de esa edición.
     temas: async () => {
       if (!briefingOwner()) return [];
       const cards = await noticiasDeTemas();
-      temasStore.markSeen(cards.map((t) => t.url));
       // Con PA_UTILITY_MODEL, una línea por tema hecha por el modelo barato (nunca el principal).
       return resumirTemas(cards, await temasResumidor());
     },
+    markTemasSeen: (urls) => temasStore.markSeen(urls),
     dates: () => {
       const owner = briefingOwner();
       const key = owner ? ownerChatKey(owner) : undefined;
-      const remembered = key
-        ? memory
-            .allIn(memoryScopesFor(key).read)
-            .filter((e) => !e.supersededBy)
-            .map((e) => e.text)
-        : [];
-      return upcomingDates([...snapshot.load().split(ENTRY_SEPARATOR), ...remembered], new Date());
+      if (!owner || !key || !isOwnerPrivateScope(key, owner)) return [];
+      const now = new Date();
+      const today = localDay(now);
+      // threadChatKeys da la clave del chat sin #main. Lee también las notas
+      // antiguas del mismo DM, sin ampliar a otras superficies del dueño.
+      const scopes = key.includes('#') ? memoryScopesFor(key).read : [`${key}#main`, key];
+      const remembered = memory
+        .allIn(scopes)
+        .filter((e) => e.supersededBy === null && !memoriaCaducada(e, today))
+        .map((e) => e.text);
+      return upcomingDates([...snapshot.load().split(ENTRY_SEPARATOR), ...remembered], now);
     },
     goals: () => {
       const owner = briefingOwner();

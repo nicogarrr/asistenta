@@ -1,5 +1,7 @@
 # Índice de la documentación
 
+[Rendimiento y fiabilidad del agente personal](benchmark-agente.md)
+
 Guías de Asistenta en `docs/`, agrupadas por tema. Los títulos son los de cada
 fichero. Las guías de usuario están en español; las notas `-qa` son notas de
 verificación (qué se comprobó, cómo y con qué límites), no guías de uso.
@@ -118,6 +120,10 @@ Ver [«Solapes conocidos»](#solapes-conocidos) más abajo.
 - [Webhook local (`PA_WEBHOOK_PORT`)](webhook.md)
 - [Sandbox opcional para la herramienta shell (F12)](shell-sandbox.md)
 - [Ver y tocar el iPhone desde Asistenta (WebDriverAgent, experimental)](iphone-wda.md)
+- [iPhone: control total activado (gratis)](iphone-control-total.md)
+- [Skydive en el iPhone, probado en asistenta](iphone-skydive.md)
+- [Control de Android y iPhone desde Asistenta](iphone-stardive.md)
+- [Orbit: interfaz espacial tipo Jarvis](orbit.md)
 - [Mensajería multicanal](mensajeria.md)
 - [Navegador: descargas, subidas y dominios aprobados](navegador-ficheros.md)
 
@@ -153,6 +159,7 @@ Ver [«Solapes conocidos»](#solapes-conocidos) más abajo.
 - [Benchmark enrutador web — 2026-10-17 (real, no simulado)](web-router-bench.md)
 - [Equipo de build (EXPLORER → PLANNER → IMPLEMENTER)](equipo-build.md)
 - [Ciclo semanal de calidad](calidad-semanal.md)
+- [Repos evaluados — diciembre de 2026](REPOS_EVALUADOS_2026-12.md)
 
 ## Notas de verificación (QA)
 

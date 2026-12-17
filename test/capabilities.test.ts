@@ -97,6 +97,33 @@ describe('catálogo de capacidades (P1)', () => {
     expect(DEFERRED_DEFAULTS.computer?.pattern.test('hola, qué tal')).toBe(false);
   });
 
+  it('iphone_orden se precarga al pedir la acción, no al charlar de ella', () => {
+    const p = DEFERRED_DEFAULTS.iphone_orden?.pattern;
+    expect(p).toBeDefined();
+    for (const frase of [
+      'manda un whatsapp a mamá diciendo que llego',
+      'ponme una alarma a las siete',
+      'pon un temporizador de diez minutos',
+      'llama a Ana',
+      'abre la app Spotify',
+      'enciende la linterna',
+      'activa el foco',
+      'sube el brillo',
+      'hazlo en mi iphone',
+      'pon un recordatorio en el iphone para mañana',
+    ]) {
+      expect(p?.test(frase), frase).toBe(true);
+    }
+    for (const frase of [
+      'mi hermana usa whatsapp todo el día',
+      'qué es un temporizador de cocina',
+      'la linterna del coche no funciona',
+      'hola, qué tal',
+    ]) {
+      expect(p?.test(frase), frase).toBe(false);
+    }
+  });
+
   it('ninguna herramienta que mueve la máquina es libre en los hilos', () => {
     for (const c of CAPABILITIES) {
       if (c.machine) expect(c.threadAllow, c.name).toBeFalsy();

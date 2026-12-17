@@ -18,13 +18,15 @@ import {
 import { ATAJO_FALLO, ATAJO_MAX_TEXTO, atajoModo, responderAtajo } from './atajo.js';
 import { avatarPng } from './avatar.js';
 import { type AvatarEstado, avatarEstado } from './avatar-estado.js';
+import { DETENIDO, hastaCorte } from './corte-turno.js';
 import { panelFunciones } from './funciones-view.js';
 import { renderManifest, renderPage } from './page.js';
 import type { PanelEditResultado } from './panel-edit.js';
 import { conectarPushAprobaciones, ServicioPush } from './push.js';
 import { iconoPng, RUTAS_ICONO, renderServiceWorkerPwa } from './pwa.js';
+import { resumenTareasPanel } from './tareas.js';
 import { renderVozPage } from './voz-page.js';
-import { tomarResto } from './voz-rapida.js';
+import { liberarTrasResto, tomarResto } from './voz-rapida.js';
 import {
   type EventoVoz,
   type FraseVoz,
@@ -146,11 +148,18 @@ export interface WebUiDeps {
   mapaMemoria?(scope?: string): unknown | Promise<unknown>;
   /** Tarjeta Funciones → «Lo que más usas» (uso-funciones.ts usoPanel). Si falta, 503. */
   uso?(): unknown | Promise<unknown>;
+  /** Solo peticiones interactivas autenticadas; no incluye automatizaciones ni Atajos. */
+  registrarTurno?(corte: AbortController): () => void;
   /** Chat libre desde el panel. Si falta, la ruta responde 503. */
   chat?(
     text: string,
     /** Desde /voz: respuesta corta para decirla y el texto según se escribe (`onDelta`). */
-    opts?: { voz?: boolean; onDelta?: (delta: string) => void; onOcupado?: () => void },
+    opts?: {
+      voz?: boolean;
+      onDelta?: (delta: string) => void;
+      onOcupado?: () => void;
+      signal?: AbortSignal;
+    },
   ): Promise<{ text: string; images?: string[]; files?: { name: string; url: string }[] }>;
   /**
    * Atajos del iPhone (`POST /api/atajo`): manda al chat privado del dueño en Telegram
@@ -163,6 +172,13 @@ export interface WebUiDeps {
    * (src/iphone/ordenes.ts). Devuelve el status y la frase que recibe el atajo.
    */
   atajoResultado?(body: Record<string, unknown>): Promise<{ status: number; texto: string }>;
+  /**
+   * `GET /api/atajo/ordenes`: polling de respaldo del iPhone (mismo token del
+   * panel que el resto de /api/atajo). Devuelve las órdenes pendientes sin
+   * recoger y las marca recogidas: no se entregan dos veces por esta vía
+   * (src/iphone/ordenes.ts, `recogerPendientes`).
+   */
+  atajoOrdenes?(): Promise<unknown[]> | unknown[];
   /** Tope (ms) antes de pasar la respuesta de un atajo a Telegram. Solo para tests. */
   atajoTopeMs?: number;
   /**
@@ -180,7 +196,7 @@ export interface WebUiDeps {
    * `'con-fotos'` = el último mensaje llevaba fotos y solo se repite desde Telegram (409).
    * Si falta, la ruta responde 503.
    */
-  retry?(): Promise<
+  retry?(signal?: AbortSignal): Promise<
     | {
         text: string;
         images?: string[];
@@ -224,8 +240,9 @@ export interface WebUiDeps {
   prewarm?(): void;
   /**
    * Avisos push a la PWA (push.ts). Sin inyectar, el servidor crea el suyo
-   * desde el entorno: apagado salvo `PA_PUSH=1` exacto, y entonces las rutas
-   * /api/push/* responden que está apagado sin tocar disco.
+   * desde el entorno: encendido por defecto (solo `PA_PUSH=0` lo apaga, y
+   * entonces las rutas /api/push/* responden que está apagado sin tocar
+   * disco). Cada dispositivo necesita su suscripción con permiso.
    */
   push?: ServicioPush;
   /**
@@ -270,6 +287,18 @@ const DEFAULT_HOST = '127.0.0.1';
 const MAX_BODY_BYTES = 64 * 1024;
 /** Una nota de /voz: un minuto de opus/aac son ~0,5 MB; 8 MB deja margen sin abrir la puerta. */
 const MAX_VOICE_BYTES = 8 * 1024 * 1024;
+
+// No usar req.close: el audio puede haberse recibido entero mientras el móvil
+// todavía espera. Solo un cierre de la RESPUESTA antes de end() es un corte.
+function corteDeVoz(res: ServerResponse): AbortController {
+  const corte = new AbortController();
+  if (res.destroyed) corte.abort();
+  else
+    res.once('close', () => {
+      if (!res.writableEnded) corte.abort();
+    });
+  return corte;
+}
 
 async function readRawBody(req: IncomingMessage, max: number): Promise<Buffer> {
   const chunks: Buffer[] = [];
@@ -393,6 +422,7 @@ type ApiRoute =
   | { method: 'POST'; kind: 'chat' }
   | { method: 'POST'; kind: 'atajo' }
   | { method: 'POST'; kind: 'atajoResultado' }
+  | { method: 'GET'; kind: 'atajoOrdenes' }
   | { method: 'POST'; kind: 'atajoLugar' }
   | { method: 'POST'; kind: 'atajoResumen' }
   | { method: 'POST'; kind: 'atajoDatos' }
@@ -602,6 +632,8 @@ function matchApiRoute(pathname: string): ApiRoute | null {
       return { method: 'POST', kind: 'atajo' };
     case '/api/atajo/resultado':
       return { method: 'POST', kind: 'atajoResultado' };
+    case '/api/atajo/ordenes':
+      return { method: 'GET', kind: 'atajoOrdenes' };
     case '/api/atajo/lugar':
       return { method: 'POST', kind: 'atajoLugar' };
     case '/api/atajo/resumen':
@@ -763,9 +795,22 @@ async function respondApi(
   route: ApiRoute,
   url: URL,
 ): Promise<void> {
+  // Antes de leer el cuerpo: /stop puede llegar en plena subida de la nota.
+  const corte =
+    route.kind === 'voz'
+      ? corteDeVoz(res)
+      : deps.registrarTurno && (route.kind === 'chat' || route.kind === 'chatRetry')
+        ? new AbortController()
+        : undefined;
+  const liberar = corte && deps.registrarTurno?.(corte);
+  let restoId: string | undefined;
   let payload: unknown;
   try {
     const body = route.method === 'POST' && route.kind !== 'voz' ? await readJsonBody(req) : {};
+    if (route.kind !== 'voz' && corte?.signal.aborted) {
+      sendJson(res, 200, DETENIDO);
+      return;
+    }
     switch (route.kind) {
       case 'goals':
         if (!deps.goals) throw new HttpError(503, 'Objetivos no disponibles');
@@ -805,6 +850,7 @@ async function respondApi(
       }
       case 'tareas':
         payload = deps.tareas ? await deps.tareas() : null;
+        if (queryParam(url, 'vista') === 'resumen') payload = resumenTareasPanel(payload);
         if (payload === null || payload === undefined)
           throw new HttpError(503, 'Tareas aún no disponibles');
         break;
@@ -896,7 +942,9 @@ async function respondApi(
         const tChat = Date.now();
         let answer: Awaited<ReturnType<NonNullable<WebUiDeps['chat']>>>;
         try {
-          answer = await deps.chat(text);
+          answer = corte
+            ? await hastaCorte(deps.chat(text, { signal: corte.signal }), corte.signal)
+            : await deps.chat(text);
         } catch (error) {
           log.warn('panel chat: falló', { ms: Date.now() - tChat });
           throw error;
@@ -919,7 +967,8 @@ async function respondApi(
         break;
       }
       case 'vozResto': {
-        const audio = await tomarResto(url.searchParams.get('id') ?? '');
+        const audio = await tomarResto(url.searchParams.get('id') ?? '', corteDeVoz(res).signal);
+        if (res.destroyed) return;
         if (!audio) throw new HttpError(404, 'Ese audio ya no está');
         payload = audio;
         break;
@@ -931,13 +980,17 @@ async function respondApi(
           ?.trim()
           .toLowerCase();
         if (!mime?.startsWith('audio/')) throw new HttpError(415, 'Eso no es audio');
-        const inicio = Date.now();
+        // Mismo reloj monotónico durante todo el POST, sin mezclarlo con el del móvil.
+        const ahora = () => Math.floor(performance.now());
+        const inicio = ahora();
         const audio = await readRawBody(req, MAX_VOICE_BYTES);
         if (audio.length === 0) throw new HttpError(400, 'No ha llegado audio');
-        const medidas = { inicio, recibirMs: Date.now() - inicio };
+        const medidas = { inicio, recibirMs: ahora() - inicio };
         const chat = deps.chat;
         const vozDeps: VozTurnoDeps = {
+          corte,
           transcribe: deps.transcribe,
+          ahora,
           chat: (t, o) => chat(t, o),
           ...(deps.speak ? { speak: deps.speak } : {}),
         };
@@ -948,8 +1001,13 @@ async function respondApi(
           res.setHeader('Content-Type', 'application/x-ndjson; charset=utf-8');
           res.setHeader('Cache-Control', 'no-store');
           res.flushHeaders?.();
+          let enviado = false;
           const emit = (e: EventoVoz): void => {
-            if (res.writableEnded) return;
+            if (enviado || res.destroyed || res.writableEnded || corte?.signal.aborted) return;
+            if (e.tipo === 'fin') {
+              enviado = true;
+              restoId = e.pendiente;
+            }
             const linea =
               e.tipo === 'fin'
                 ? (() => {
@@ -969,17 +1027,23 @@ async function respondApi(
               text: PERDONA_PENSAR,
               fallo: 'pensar',
               tiempos: {
-                ...medidas,
+                recibirMs: medidas.recibirMs,
                 oirMs: 0,
+                transcripcionMs: null,
                 pensarMs: 0,
                 primeraVozMs: 0,
+                primerAudioPcMs: null,
                 vozMs: 0,
-                totalMs: Date.now() - inicio,
+                totalMs: ahora() - inicio,
                 rapida: false,
               },
             });
           }
-          res.end();
+          if (!res.destroyed) {
+            if (!enviado && corte?.signal.aborted)
+              res.write(`${JSON.stringify({ tipo: 'fin', ...DETENIDO })}\n`);
+            res.end();
+          }
           return;
         }
         // JSON de siempre: la primera frase con su audio y el resto en /api/voz/resto.
@@ -996,7 +1060,15 @@ async function respondApi(
           medidas,
           'json',
         );
+        if (res.destroyed) return;
+        if (corte?.signal.aborted) {
+          payload = DETENIDO;
+          break;
+        }
         if (!fin) throw new Error('el turno de voz no terminó');
+        restoId =
+          fin.pendiente ??
+          (typeof fin.respuesta?.audioResto === 'string' ? fin.respuesta.audioResto : undefined);
         const respuesta: Record<string, unknown> = {
           oido: fin.oido,
           ...(fin.respuesta ? panelReply(fin.respuesta) : {}),
@@ -1026,7 +1098,9 @@ async function respondApi(
       }
       case 'chatRetry': {
         if (!deps.retry) throw new HttpError(503, 'Reintentar no disponible');
-        const answer = await deps.retry();
+        const answer = corte
+          ? await hastaCorte(deps.retry(corte.signal), corte.signal)
+          : await deps.retry();
         if (answer === null) throw new HttpError(409, 'No hay un mensaje reciente que repetir');
         if (answer === 'con-fotos') {
           throw new HttpError(
@@ -1178,7 +1252,10 @@ async function respondApi(
       case 'pushSuscribir': {
         const push = servicioPush(deps);
         if (!push.activo())
-          throw new HttpError(403, 'Los avisos push están apagados (PA_PUSH=1 en el .env del PC).');
+          throw new HttpError(
+            403,
+            'Los avisos push están apagados (PA_PUSH=0 en el .env del PC; quítalo para encenderlos).',
+          );
         const etiqueta = typeof body.etiqueta === 'string' ? body.etiqueta : '';
         const r = push.suscribir(body.suscripcion, etiqueta);
         if (!r.ok) throw new HttpError(400, r.error ?? 'Suscripción no válida.');
@@ -1193,7 +1270,10 @@ async function respondApi(
       case 'pushPrueba': {
         const push = servicioPush(deps);
         if (!push.activo())
-          throw new HttpError(403, 'Los avisos push están apagados (PA_PUSH=1 en el .env del PC).');
+          throw new HttpError(
+            403,
+            'Los avisos push están apagados (PA_PUSH=0 en el .env del PC; quítalo para encenderlos).',
+          );
         const r = await push.enviar({
           titulo: 'Asistenta',
           cuerpo: 'Aviso de prueba: los avisos push llegan a este dispositivo.',
@@ -1335,8 +1415,10 @@ async function respondApi(
     });
     sendJson(res, 500, { error: 'Error interno' });
     return;
+  } finally {
+    if (corte && liberar) liberarTrasResto(restoId, corte, liberar);
   }
-  sendJson(res, 200, payload);
+  sendJson(res, 200, corte?.signal.aborted ? DETENIDO : payload);
 }
 
 const ATAJO_SIN_TOKEN =
@@ -1421,6 +1503,7 @@ function esRutaAtajo(kind: ApiRoute['kind']): boolean {
   return (
     kind === 'atajo' ||
     kind === 'atajoResultado' ||
+    kind === 'atajoOrdenes' ||
     kind === 'atajoLugar' ||
     kind === 'atajoResumen' ||
     kind === 'atajoDatos'
@@ -1527,6 +1610,22 @@ async function handleRequest(
     }
     if (route.kind === 'atajoResultado') {
       await respondAtajoResultado(req, res, deps);
+      return;
+    }
+    if (route.kind === 'atajoOrdenes') {
+      // Polling de respaldo: JSON {ordenes:[…]} para que el atajo lo recorra.
+      // La autorización (token del panel) ya se comprobó arriba, como en el
+      // resto de rutas /api/atajo.
+      if (!deps.atajoOrdenes) {
+        send(res, 503, 'Las órdenes al iPhone aún no están listas.', 'text/plain; charset=utf-8');
+        return;
+      }
+      try {
+        sendJson(res, 200, { ordenes: await deps.atajoOrdenes() });
+      } catch (error) {
+        log.warn('atajo ordenes: falló', { error: describeError(error) });
+        send(res, 500, 'No he podido darte las órdenes pendientes.', 'text/plain; charset=utf-8');
+      }
       return;
     }
     if (

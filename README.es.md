@@ -26,6 +26,12 @@
 
 > **Estado actual (revisado el 13 dic 2026) — léelo primero:** la CI sigue **sin estar verde**: las pull requests fusionadas recientes siguen sin check verde, y la issue [#2478](https://github.com/nicogarrr/asistenta/issues/2478) (trabajos que fallan en 1–4 segundos sin ejecutar ningún paso) es el fallo de infraestructura conocido detrás. Las insignias de CI y Windows de arriba son enlaces, no una señal de verde, y los guards (env-example, orphan-modules, frescura de docs y demás) no protegen una pull request mientras la CI esté caída: ejecútalos en local. Que salga en rojo no significa por sí solo que el cambio esté roto. Ver [Preguntas frecuentes](#preguntas-frecuentes-y-problemas).
 
+## Novedades (16 dic 2026)
+
+- **Orbit, interfaz espacial tipo Jarvis (`pa orbit`).** Paneles flotantes sobre tu webcam: di «tareas, correo, resultados y música» y se abren en paralelo; pinza para clicar, barrido de mano para cerrar todo. Gratis: tu cámara, seguimiento de mano MediaPipe en tu navegador y la imagen no sale de tu PC. Música abre la búsqueda de Spotify; tareas, correo y resultados dicen tal cual que aún no están cableados en directo en vez de inventarse tus datos. Guía: [docs/orbit.md](docs/orbit.md).
+- **Stardive dentro de Asistenta: control del móvil desde Windows.** Android por ADB e iPhone con el runner iCTRL, tras `PA_MOVIL_PUENTE=1` con token local, cada toque aprobado por ti, un run por dispositivo y las acciones finales (enviar/pagar/borrar) sin repetirse por accidente. Voz sin otra API de pago: dictado Hex/Gboard o Whisper local. El puente vive en `deploy/stardive/`; el runner iOS se firma e instala aparte y la sesión con un teléfono real sigue pendiente de validación física. Guía: [docs/iphone-stardive.md](docs/iphone-stardive.md).
+- **Memoria y herramientas más finas.** El bench del agente llegó a 86/86 decisiones de turno y carga exacta de herramientas, con recuperación local y vuelta tras cortes sin repetir acciones.
+
 ## Un vistazo rápido
 
 <p><img src="docs/img/panel.jpg" alt="Panel web local de Asistenta con una aprobación de correo pendiente, el chat, los objetivos y las rutinas, con datos de ejemplo" width="100%" /></p>
@@ -49,6 +55,8 @@
 
 ## Lo que la hace distinta
 
+- **Orbit: hablas, gesticulas y aparecen paneles.** `pa orbit` pone paneles flotantes sobre tu webcam —orden por voz, pinza para clicar, barrido para cerrar—, gratis y en local. Ver [Novedades](#novedades-16-dic-2026).
+- **Tu móvil, desde tu PC.** Control de Android (ADB) e iPhone (iCTRL/Stardive) con tu aprobación en cada toque y sin dobles envíos por accidente. Ver [Novedades](#novedades-16-dic-2026).
 - **Usa tu PC de verdad.** Ve la pantalla y maneja ratón y teclado: abre programas, hace clic y escribe por ti (Computer Use).
 - **La tele, desde el chat.** Enciende tu tele LG con Wake-on-LAN y maneja apps, volumen y canales. Las órdenes simples con `/tv` van al momento y sin gastar tokens del modelo.
 - **Modo altavoz.** `/altavoz pc` o `/altavoz tele`: cada nota de voz que mandas suena sola al llegar, en el PC o en la tele.
@@ -87,7 +95,7 @@ Léelo con honestidad: **+0,010 sobre Muse es una ventaja estrecha, no una victo
 
 - [Lo que la hace distinta](#lo-que-la-hace-distinta) · [Dónde está](#dónde-está-13-dic-2026)
 - [Qué es y cómo funciona](#qué-es-y-cómo-funciona)
-- [Empieza aquí (Windows)](#empieza-aquí-windows-10-minutos) · [Instalador .exe](#instalador-exe-recomendado)
+- [Empieza aquí (Windows)](#empieza-aquí-windows-10-minutos) · [Instalador .exe](#instalador-exe-recomendado-si-la-versión-lo-publica)
 - [Qué puedes hacer](#qué-puedes-hacer)
 - [Memoria y aprendizaje](#memoria-y-aprendizaje) · [Ahorro](#ahorro) · [Conexiones](#conexiones-calendario-github-y-gerarai) · [Presupuesto diario](#presupuesto-diario)
 - [Qué es gratis](#qué-es-gratis)
@@ -122,7 +130,7 @@ En esta guía `pa` es lo mismo que `node dist\cli.js`, dentro de la carpeta de A
 2. Descarga Asistenta. Mejor con git, así se actualiza sola: `git clone https://github.com/nicogarrr/asistenta` (si Windows dice que «git» no se reconoce, instálalo gratis desde https://git-scm.com y abre otra ventana). También vale «Code → Download ZIP» (descomprímelo antes de abrir nada), pero entonces no se actualiza sola: para una versión nueva vuelve a bajar el ZIP. Ponla fuera de OneDrive (por ejemplo en `C:\Asistenta`): OneDrive bloquea archivos y la instalación falla.
 3. En Telegram habla con @BotFather, crea tu bot con `/newbot` y copia el token que te da.
 4. Saca la clave del modelo en la web de tu proveedor (por defecto OpenCode). Es lo único de pago.
-5. Con internet, haz doble clic en `instalar.bat`. Comprueba Node y npm, descarga las piezas, instala, compila y te pide el token y la clave (no se ven al pegarlos). Si sale «Windows protegió su PC», pulsa «Más información» y luego «Ejecutar de todas formas».
+5. Con internet, haz doble clic en `instalar.bat`. Comprueba Node y npm, descarga las piezas, instala, compila y te pide el token y la clave (no se ven al pegarlos). Si sale «Windows protegió su PC», para ahí: no pulses «Ejecutar de todas formas». Confirma que la carpeta viene del repositorio oficial (github.com/nicogarrr/asistenta); si lo dudas, no uses esa copia y, si necesitas una nueva, clona el repositorio oficial en otra carpeta (la vieja se queda como está). Solo plantéate el instalador `.exe` si la misma versión oficial publica a la vez el `.exe` y su `Asistenta-Instalador.sha256`, la huella coincide y Windows ya no avisa ni bloquea; si falta alguno o Windows bloquea, no instales.
 6. Cuando te lo pida, mándale «hola» a tu bot y confirma en el PC que eres tú. Así solo tú podrás hablarle.
 7. Haz doble clic en `levantar.bat`. Si falta algo, verás una lista en verde y rojo con el arreglo de cada fallo.
 8. Escríbele a tu bot. Ya está.
@@ -130,9 +138,9 @@ En esta guía `pa` es lo mismo que `node dist\cli.js`, dentro de la carpeta de A
 
 Si algo se tuerce, `node dist\cli.js iniciar --solo-comprobar` dice qué falta sin arrancar nada.
 
-### Instalador .exe (recomendado)
+### Instalador .exe (recomendado, si la versión lo publica)
 
-Con el instalador `Asistenta-Instalador-<versión>.exe` no hace falta Node ni consolas: siguiente, siguiente, listo. Instala sin administrador, sale en «Agregar o quitar programas», puede arrancar sola con el PC y deja un icono junto al reloj (abrir panel, pausar, reiniciar, ver estado). Cómo crearlo y usarlo: [docs/app-windows.md](docs/app-windows.md). Los pasos con `instalar.bat` siguen valiendo igual.
+Cuando la versión oficial publica el instalador y su huella (puede no haber ninguna publicada), el `.exe` `Asistenta-Instalador-<versión>.exe` no hace falta Node ni consolas: siguiente, siguiente, listo. Instala sin administrador, sale en «Agregar o quitar programas», puede arrancar sola con el PC y deja un icono junto al reloj (abrir panel, pausar, reiniciar, ver estado). Cómo crearlo y usarlo: [docs/app-windows.md](docs/app-windows.md). Los pasos con `instalar.bat` siguen valiendo igual.
 
 Para quitarla si la instalaste así: Configuración → Aplicaciones → Asistenta → Desinstalar. Tus datos y claves se quedan salvo que marques la casilla de borrarlos.
 
@@ -320,7 +328,7 @@ Todas las opciones, comentadas, están en [`.env.example`](.env.example). Más d
 
 ## Preguntas frecuentes y problemas
 
-**Al instalar sale «Windows protegió su PC».** Pulsa «Más información» y luego «Ejecutar de todas formas». Pasa con programas nuevos que Windows aún no conoce.
+**Al instalar sale «Windows protegió su PC».** Para ahí: no pulses «Ejecutar de todas formas». Confirma que la carpeta viene del repositorio oficial (github.com/nicogarrr/asistenta); si el aviso sigue, no instales por esa vía. El instalador `.exe` solo es opción si la versión oficial publica `.exe` y huella, la huella coincide y Windows no vuelve a avisar.
 
 **La instalación falla con archivos bloqueados.** Casi siempre es OneDrive o el antivirus. Pon la carpeta fuera de OneDrive (por ejemplo en `C:\Asistenta`) y vuelve a ejecutar `instalar.bat`.
 

@@ -18,8 +18,10 @@
  * bigger than the cap is still fully reachable. Detail stays one hop away:
  * memory action=get with the [id] on the row.
  */
+import { localDay } from '../datecontext.js';
 import type { MemoryEntry } from '../memory.js';
 import { sliceSafe } from '../text.js';
+import { isValidISODate, marcaCaducidad } from './validity.js';
 
 /** Hard ceiling for a rendered timeline page, header and tail included. */
 export const TIMELINE_CAP = 3000;
@@ -51,16 +53,7 @@ export interface TimelineRender {
   nextCursor: string | null;
 }
 
-/** Strict YYYY-MM-DD that must also exist on the calendar. */
-export function isValidISODate(s: string): boolean {
-  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(s);
-  if (!m) return false;
-  const y = Number(m[1]);
-  const mo = Number(m[2]);
-  const d = Number(m[3]);
-  const dt = new Date(Date.UTC(y, mo - 1, d));
-  return dt.getUTCFullYear() === y && dt.getUTCMonth() === mo - 1 && dt.getUTCDate() === d;
-}
+export { isValidISODate } from './validity.js';
 
 const snip = (text: string) =>
   text.length > TIMELINE_SNIPPET ? `${sliceSafe(text, TIMELINE_SNIPPET)}…` : text;
@@ -72,9 +65,9 @@ const snip = (text: string) =>
  * the remaining room, always with an explicit ellipsis; the [id] and the
  * SUSTITUIDA→[id] mark are never cut.
  */
-function timelineRow(e: MemoryEntry, budget: number): string {
+function timelineRow(e: MemoryEntry, budget: number, today: string): string {
   const prefix = `- [${e.id}]`;
-  const mark = e.supersededBy ? ` SUSTITUIDA→[${e.supersededBy}]` : '';
+  const mark = (e.supersededBy ? ` SUSTITUIDA→[${e.supersededBy}]` : '') + marcaCaducidad(e, today);
   const tags = e.tags.map((t) => `#${t}`).join(' ');
   const full = `${prefix}${tags ? ` ${tags}` : ''}${mark} ${snip(e.text)}`;
   if (full.length <= budget) return full;
@@ -133,6 +126,7 @@ export function renderTimeline(
   opts: { from?: string; to?: string; cap?: number; cursor?: string } = {},
 ): TimelineRender | null {
   const cap = opts.cap ?? TIMELINE_CAP;
+  const today = localDay();
   const ranged = Boolean(opts.from || opts.to);
   const inRange = entries.filter((e) => {
     const k = dayKey(e);
@@ -217,7 +211,7 @@ export function renderTimeline(
             ? `${p.day} (${p.total}, continúa en la ${p.start + 1}):`
             : `${p.day} (${p.total}):`;
       // Never a day header with zero rows under it: stop at the boundary.
-      const firstRow = timelineRow(firstEntry, rowBudget);
+      const firstRow = timelineRow(firstEntry, rowBudget, today);
       if (shown > 0 && used + 1 + dayHead.length + 1 + firstRow.length > budget) {
         stopDay = p.day;
         stopOffset = p.start;
@@ -227,7 +221,7 @@ export function renderTimeline(
       let shownHere = 0;
       let pushedHead = false;
       for (const [r, rowEntry] of p.rows.entries()) {
-        const row = timelineRow(rowEntry, rowBudget);
+        const row = timelineRow(rowEntry, rowBudget, today);
         const fits = used + 1 + (pushedHead ? 0 : dayHead.length + 1) + row.length <= budget;
         if (!fits && shown > 0) {
           stopDay = p.day;

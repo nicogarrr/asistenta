@@ -38,7 +38,7 @@ import {
   QUICK_REPLY_PREFIX,
   quickReplyText,
 } from './telegram-respuestas.js';
-import { SendLanes, type SendPriority } from './telegram-send-lanes.js';
+import { SendLanes, type SendPriority, TelegramQueueDeadlineError } from './telegram-send-lanes.js';
 import {
   bindMoreButtons,
   COMMAND_CALLBACK_PREFIX,
@@ -201,7 +201,7 @@ function describeError(err: unknown): string {
 export function backoffFor(err: unknown, attempt: number): number | null {
   // Un envío que quizá ya llegó no se repite: Telegram no tiene forma de evitar el
   // duplicado, y un mismo mensaje dos veces confunde más que un aviso en el log.
-  if (sendMayHaveArrived(err)) return null;
+  if (err instanceof TelegramQueueDeadlineError || sendMayHaveArrived(err)) return null;
   if (err instanceof GrammyError) {
     if (err.error_code === 429) {
       const retryAfter = (err as { parameters?: { retry_after?: number } }).parameters?.retry_after;
@@ -257,7 +257,7 @@ export function sendMayHaveArrived(err: unknown): boolean {
 
 /** Solo un rechazo explícito o un fallo anterior al envío descartan la entrega. */
 export function sendDefinitelyFailed(err: unknown): boolean {
-  if (err instanceof GrammyError) return true;
+  if (err instanceof GrammyError || err instanceof TelegramQueueDeadlineError) return true;
   if (!err || typeof err !== 'object') return false;
   const holder = err as { error?: unknown; cause?: unknown };
   const cause = (holder.error ?? holder.cause ?? err) as
@@ -3081,6 +3081,7 @@ function splitAt(
     }
   }
   cut = outsideMdLink(points, cut);
+  cut = outsideBareUrl(points, cut, units, prefix, utf16);
   cut = beforeArtificialFence(points, cut);
   const head = points.slice(0, cut).join('');
   const tail = points.slice(cut).join('');
@@ -3167,6 +3168,46 @@ function outsideMdLink(points: string[], cut: number): number {
     if (cut < end) return start > 0 ? start : cut;
   }
   return cut;
+}
+
+/** Fin de una URL desnuda; los paréntesis también pueden formar parte de la URL. */
+const URL_BOUNDARY = /[\s<>"`]/u;
+
+/**
+ * Un enlace directo (p. ej. descarga larga) puede empezar antes de media ventana y
+ * acabar después del máximo. Saltarse el umbral de media ventana conserva la URL
+ * clicable/copiable, pero solo si cabe entera en el siguiente trozo. No alteramos
+ * los cortes de código ni el avance para una URL que no cabe en ningún mensaje.
+ */
+function outsideBareUrl(
+  points: string[],
+  cut: number,
+  units: number,
+  prefix: string,
+  utf16: boolean,
+): number {
+  let start = cut;
+  while (start > 0 && !URL_BOUNDARY.test(points[start - 1] ?? '')) start--;
+  let end = cut;
+  const limit = Math.min(points.length, cut + units + 1);
+  while (end < limit && !URL_BOUNDARY.test(points[end] ?? '')) end++;
+  const token = points.slice(start, end).join('');
+  const scheme = /\bhttps?:\/\/./iu.exec(token);
+  if (!scheme) return cut;
+
+  let from = start + Array.from(token.slice(0, scheme.index)).length;
+  const before = points[from - 1];
+  if (before === '<' && points[end] === '>') {
+    from--;
+    end++;
+  } else if (before === '(' && points[end - 1] === ')') {
+    from--;
+  }
+  if (from <= 0 || from >= cut || end <= cut) return cut;
+  const span = points.slice(from, end);
+  if ((utf16 ? span.join('').length : span.length) > units) return cut;
+  if (openFence(prefix + points.slice(0, from).join(''))) return cut;
+  return from;
 }
 
 const AUDIO_FILE_NAME = /\.(?:mp3|m4a|aac|ogg|oga|opus|wav|flac|amr|wma)$/i;

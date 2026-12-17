@@ -1,0 +1,7 @@
+# Piloto local: recuperar una tarea de lectura
+
+`npm run qa:recuperacion` prueba una sola tarea fija: contar palabras en dos notas sintéticas y responder con un proveedor guionizado de Pi. Usa el helper `openSqlite` de Asistenta y una base temporal por prueba. No lee notas del usuario, no toca la base habitual, no inicia el daemon, no usa la red, no cambia el proveedor configurado ni envía mensajes. No se importa código del repositorio del demo.
+
+El protocolo separa los pasos confirmados de uno en vuelo. Cada lectura confirmada guarda el recuento y la fase en una sola escritura SQLite. Antes de ejecutar cada paso, la transición exacta de fase reclama ese paso; si el proceso desaparece antes de confirmar, el siguiente no adivina si corrió y no lo repite. Una respuesta ya guardada se devuelve localmente sin otra llamada al proveedor. El resultado puede consultarse varias veces: no es una garantía de entrega única.
+
+Los tests lanzan procesos Node distintos, cortan al primero con SIGKILL sobre puntos de prueba explícitos y comprueban un contador de trabajo separado del checkpoint. Pasan por cortes antes y después de commits, durante una fase sin confirmar, al recuperar una respuesta guardada y con un punto de control ausente o inválido. No cubren pérdida de alimentación, corrupción física de disco, instalación en Windows ni recuperación de turnos vivos. El piloto no retoma acciones externas ni añade un mecanismo genérico de replay.

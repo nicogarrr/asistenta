@@ -53,6 +53,7 @@ export function wakeOutcomeOfDelivery(entrega: string): WakeOutcome | null {
     case 'pendiente':
     case 'reenviada':
     case 'fichero':
+    case 'fichero-sin-confirmar': // El modelo trabajó aunque no conste el guardado local.
       return 'trabajo';
     case 'sin-cambios':
     case 'ninguno':

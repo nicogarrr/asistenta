@@ -96,6 +96,22 @@ describe('entrevista conversando en el chat', () => {
     );
   });
 
+  it('un sí o no durante la entrevista responde sin otorgar permisos', () => {
+    const d = dir();
+    for (const texto of ['sí', 'no']) comandoPersonalChat(respuestaPersonalArgs(texto) ?? '', d);
+    const estado = new AlmacenPersonal(d).cargar();
+    expect(estado.entrevista.respuestas.map((r) => r.texto)).toEqual(['sí', 'no']);
+    expect(estado.consentimientos).toEqual(estadoVacio().consentimientos);
+  });
+
+  it('una confirmación negada no permite aprender', () => {
+    const d = dir();
+    const store = new AlmacenPersonal(d);
+    store.guardar(consentir(saltarEntrevista(estadoVacio()), 'aprendizaje', true));
+    comandoPersonalChat('no útil sé breve no aprende esto', d, { memoryDir: dir() });
+    expect(store.cargar().feedback.at(-1)?.motivoPuerta).toBe('sin-confirmar');
+  });
+
   it('feedback hablando pasa por la misma puerta de aprendizaje', () => {
     const d = dir();
     const memoryDir = dir();
@@ -109,12 +125,21 @@ describe('entrevista conversando en el chat', () => {
       ahora: '2026-12-13T02:01:00Z',
     });
     expect(sinConfirmar.texto).toContain('aprende esto');
+    const pendiente = new AlmacenPersonal(d).cargar().feedback.at(-1);
+    expect(pendiente?.motivoPuerta).toBe('sin-confirmar');
     const aprendido = comandoPersonalChat('no útil resume en una frase aprende esto', d, {
       memoryDir,
       ahora: '2026-12-13T02:02:00Z',
     });
     expect(aprendido.texto).toContain('Aprendido');
-    expect(new AlmacenPersonal(d).cargar().feedback).toHaveLength(3);
+    const votos = new AlmacenPersonal(d).cargar().feedback;
+    expect(votos).toHaveLength(2);
+    expect(votos.at(-1)).toMatchObject({
+      id: pendiente?.id,
+      accionId: pendiente?.accionId,
+      correccion: 'resume en una frase',
+      estadoAprendizaje: 'aprendida',
+    });
   });
 });
 

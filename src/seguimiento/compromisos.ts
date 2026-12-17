@@ -13,10 +13,10 @@
  *   actualiza, no duplica. Sin clave, la clave es tipo+título normalizado.
  * - Actividad append-only: cada cambio y cada nota quedan con fecha; cerrar
  *   exige motivo y reabrir también (la historia no se reescribe).
- * - Avisos anti-spam: solo vencidos o a ≤48 h, escalado 1 d → 3 d → 7 d entre
- *   avisos y tope de 4 por compromiso. `avisosDebidos` solo PROPONE; el envío
- *   lo hace el llamante tras el árbitro global y solo entonces se marca con
- *   `marcarAvisado` (un envío fallido no consume el aviso).
+ * - Avisos anti-spam: vencidos o a ≤48 h, escalado 1 d → 3 d → 7 d y tope de 4.
+ *   Un posible envío se registra antes del transporte. Solo el acuse cuenta
+ *   como enviado; un fallo cierto libera el intento y la entrega incierta
+ *   espera al escalado normal, aunque el proceso se reinicie.
  */
 import { randomUUID } from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
@@ -80,6 +80,14 @@ CREATE TABLE IF NOT EXISTS compromiso_actividad (
   texto TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_compromiso_actividad ON compromiso_actividad(compromiso_id, id);
+CREATE TABLE IF NOT EXISTS compromiso_aviso_intento (
+  compromiso_id TEXT PRIMARY KEY REFERENCES compromisos(id) ON DELETE CASCADE,
+  token TEXT,
+  cautelas INTEGER NOT NULL CHECK (cautelas BETWEEN 0 AND 4),
+  no_antes INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_compromiso_aviso_token ON compromiso_aviso_intento(token)
+  WHERE token IS NOT NULL;
 `;
 
 type Row = {
@@ -96,6 +104,11 @@ type Row = {
   created_at: string;
   updated_at: string;
 };
+
+export interface PropuestaAvisoCompromiso {
+  compromiso: Compromiso;
+  nivel: number;
+}
 
 const COLS =
   'id, scope, tipo, titulo, detalle, vence_at, estado, cierre, avisos, ultimo_aviso_at, created_at, updated_at';
@@ -135,6 +148,18 @@ export class CompromisoStore {
   constructor(opts: { db: DatabaseSync }) {
     this.#db = opts.db;
     this.#db.exec(SCHEMA);
+  }
+
+  #atomico<T>(fn: () => T): T {
+    this.#db.exec('SAVEPOINT compromiso_aviso');
+    try {
+      const result = fn();
+      this.#db.exec('RELEASE compromiso_aviso');
+      return result;
+    } catch (err) {
+      this.#db.exec('ROLLBACK TO compromiso_aviso; RELEASE compromiso_aviso');
+      throw err;
+    }
   }
 
   #actividad(id: string, texto: string): void {
@@ -282,31 +307,92 @@ export class CompromisoStore {
     const c = this.#mustRead(id);
     if (c.estado === 'abierto') throw new Error(`«${c.titulo}» ya está abierto.`);
     if (!motivo.trim()) throw new Error('Reabrir exige el motivo.');
-    // Avisos a cero: un compromiso reabierto vuelve a merecer su escalado.
-    this.#db
-      .prepare(
-        "UPDATE compromisos SET estado = 'abierto', cierre = NULL, avisos = 0, ultimo_aviso_at = NULL, updated_at = ? WHERE id = ?",
-      )
-      .run(new Date().toISOString(), id);
-    this.#actividad(id, `Reabierto: ${motivo.trim()}`);
-    return this.#mustRead(id);
+    // Avisos a cero: al reabrir, un acuse tardío no afecta la etapa nueva.
+    return this.#atomico(() => {
+      this.#db
+        .prepare(
+          "UPDATE compromisos SET estado = 'abierto', cierre = NULL, avisos = 0, ultimo_aviso_at = NULL, updated_at = ? WHERE id = ?",
+        )
+        .run(new Date().toISOString(), id);
+      this.#db.prepare('DELETE FROM compromiso_aviso_intento WHERE compromiso_id = ?').run(id);
+      this.#actividad(id, `Reabierto: ${motivo.trim()}`);
+      return this.#mustRead(id);
+    });
   }
 
-  /**
-   * Candidatos a aviso ahora: abiertos con fecha vencida o a ≤48 h, sin pasar
-   * el tope y respetando el escalado desde el último aviso CONFIRMADO.
-   * No marca nada: marcar es `marcarAvisado` tras un envío que sí salió.
-   */
+  /** No cuenta como enviado un intento incierto, pero sí respeta su escalado. */
+  propuestasAviso(scope: string, now: Date = new Date()): PropuestaAvisoCompromiso[] {
+    const rows = this.#db
+      .prepare(`SELECT ${COLS}, cautelas, no_antes FROM compromisos
+        LEFT JOIN compromiso_aviso_intento ON compromiso_id = id
+        WHERE scope = ? AND estado = 'abierto' AND vence_at IS NOT NULL
+        ORDER BY vence_at, updated_at DESC`)
+      .all(scope) as Array<Row & { cautelas: number | null; no_antes: number | null }>;
+    const at = now.getTime();
+    return rows.flatMap((row) => {
+      const c = mapRow(row);
+      const nivel = c.avisos + (row.cautelas ?? 0);
+      if (nivel >= MAX_AVISOS || (row.no_antes ?? 0) > at) return [];
+      if (Date.parse(c.venceAt ?? '') - at > AVISO_ANTES_MS) return [];
+      const espera = ESCALADO_MS[Math.min(nivel - 1, ESCALADO_MS.length - 1)] ?? 0;
+      if (c.ultimoAvisoAt && at - Date.parse(c.ultimoAvisoAt) < espera) return [];
+      return [{ compromiso: c, nivel }];
+    });
+  }
+
   avisosDebidos(scope: string, now: Date = new Date()): Compromiso[] {
-    return this.list(scope, { soloAbiertos: true }).filter((c) => {
-      if (!c.venceAt || c.avisos >= MAX_AVISOS) return false;
-      const vence = Date.parse(c.venceAt);
-      if (vence - now.getTime() > AVISO_ANTES_MS) return false;
-      if (c.ultimoAvisoAt) {
-        const espera = ESCALADO_MS[Math.min(c.avisos - 1, ESCALADO_MS.length - 1)] ?? 0;
-        if (now.getTime() - Date.parse(c.ultimoAvisoAt) < espera) return false;
+    return this.propuestasAviso(scope, now).map(({ compromiso }) => compromiso);
+  }
+
+  avisosEnDuda(scope: string): Compromiso[] {
+    const rows = this.#db
+      .prepare(`SELECT ${COLS} FROM compromisos
+        JOIN compromiso_aviso_intento ON compromiso_id = id
+        WHERE scope = ? AND estado = 'abierto' AND cautelas > 0
+        ORDER BY vence_at, updated_at DESC`)
+      .all(scope) as Row[];
+    return rows.map(mapRow);
+  }
+
+  /** Persiste el lote entero antes de iniciar el transporte. No reserva un lote obsoleto. */
+  iniciarAviso(scope: string, candidatos: PropuestaAvisoCompromiso[], now: Date): string | null {
+    if (!candidatos.length) return null;
+    return this.#atomico(() => {
+      const frescos = new Map(this.propuestasAviso(scope, now).map((c) => [c.compromiso.id, c]));
+      if (
+        candidatos.some(({ compromiso: c, nivel }) => {
+          const actual = frescos.get(c.id);
+          return !actual || actual.nivel !== nivel || actual.compromiso.updatedAt !== c.updatedAt;
+        })
+      )
+        return null;
+
+      const token = randomUUID();
+      const guardar = this.#db.prepare(`INSERT INTO compromiso_aviso_intento
+        (compromiso_id, token, cautelas, no_antes) VALUES (?, ?, 1, ?)
+        ON CONFLICT(compromiso_id) DO UPDATE SET
+          token = excluded.token, cautelas = cautelas + 1, no_antes = excluded.no_antes`);
+      for (const { compromiso, nivel } of candidatos) {
+        const espera = ESCALADO_MS[Math.min(nivel, ESCALADO_MS.length - 1)] ?? 0;
+        guardar.run(compromiso.id, token, now.getTime() + espera);
       }
-      return true;
+      return token;
+    });
+  }
+
+  /** Cierra solo el intento exacto; sin acuse, se conserva su cautela en SQLite. */
+  resolverAviso(token: string, enviado: boolean, now: Date): void {
+    this.#atomico(() => {
+      if (enviado) {
+        const rows = this.#db
+          .prepare('SELECT compromiso_id FROM compromiso_aviso_intento WHERE token = ?')
+          .all(token) as Array<{ compromiso_id: string }>;
+        for (const row of rows) this.marcarAvisado(row.compromiso_id, now);
+      }
+      this.#db
+        .prepare(`UPDATE compromiso_aviso_intento SET
+        token = NULL, cautelas = cautelas - 1, no_antes = 0 WHERE token = ?`)
+        .run(token);
     });
   }
 
@@ -335,6 +421,7 @@ export class CompromisoStore {
         'UPDATE compromisos SET avisos = ?, ultimo_aviso_at = ?, updated_at = ? WHERE id = ?',
       )
       .run(c.avisos + 1, now.toISOString(), now.toISOString(), id);
-    this.#actividad(id, `Aviso ${c.avisos + 1}/${MAX_AVISOS} enviado.`);
+    const confirmados = c.avisos + 1;
+    this.#actividad(id, `Envío confirmado (${confirmados} en total).`);
   }
 }

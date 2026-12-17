@@ -7,6 +7,7 @@ import { childEnv } from '../child-env.js';
 import { log } from '../log.js';
 import { sliceSafe } from '../text.js';
 import type { ScreenBackend } from '../tools/computer.js';
+import { TypePartialCancel, UiaOutcomeUnknown, VerifiedTypeTargetLost } from '../tools/computer.js';
 import {
   escapeForSendKeys,
   highFunctionKeyVirtualKeys,
@@ -23,15 +24,21 @@ import {
 } from './ps-host.js';
 import { psString } from './ps-string.js';
 import {
+  decideRefind,
   type ElementLookup,
-  elementScript,
+  elementIdentityResolvePs,
+  expectedElementOf,
+  focusScript,
   type MarkBox,
   mapDpiFix,
   mapScript,
   marksScript,
-  parseElement,
+  parseFocus,
   parseMap,
+  parseRefind,
   parseUiaPatternResult,
+  refindScript,
+  resolveElementLookup,
   type UiaControlPatternAction,
   type UiaPatternResult,
   type UiMap,
@@ -345,6 +352,20 @@ if (-not [PaDesktop]::SetCursorPos(${x}, ${y})) { throw 'No se pudo mover el cur
 `);
   }
 
+  /**
+   * Dónde está el cursor físico ahora, en el mismo contexto DPI físico que las
+   * capturas y los clics: la toma de control del lote compara peras con peras.
+   * Null (no error) si la lectura no se puede interpretar.
+   */
+  async cursorPos(): Promise<{ x: number; y: number } | null> {
+    const { stdout } = await this.#physicalPs(
+      `$p=[PaDesktop]::CursorPos(); Write-Output "PA_CURSOR $($p[0]),$($p[1])"`,
+    );
+    const match = /^PA_CURSOR (-?\d+),(-?\d+)\s*$/m.exec(stdout);
+    if (!match) return null;
+    return { x: Number(match[1]), y: Number(match[2]) };
+  }
+
   async drag(x: number, y: number, toX: number, toY: number): Promise<void> {
     const settle = dragSettleMs();
     const stepMs = dragStepMs();
@@ -393,7 +414,10 @@ try {
    * first and put back afterwards, and only once the target app has gone idle
    * after Ctrl+V — never over something the app or Nico put there meanwhile.
    */
-  async type(text: string): Promise<void> {
+  async type(
+    text: string,
+    opts: { signal?: AbortSignal; target?: { mapId: string; n: number } } = {},
+  ): Promise<void> {
     const total = Array.from(text).length;
     let done = 0;
     for (const segment of splitAsciiSegments(text)) {
@@ -403,8 +427,22 @@ try {
       const pieces =
         segment.kind === 'ascii' ? chunkText(segment.text, SENDKEYS_CHUNK) : [segment.text];
       for (const piece of pieces) {
+        // /stop a mitad de un texto largo: se corta ENTRE trozos, nunca a mitad de
+        // un SendKeys (no deja teclas a medias), y el recuento parcial dice al
+        // modelo por dónde seguir en vez de reescribir el texto entero.
+        if (opts.signal?.aborted) {
+          throw new TypePartialCancel(
+            `cancelada: la ejecución se paró mientras se escribía (parada solicitada)\n` +
+              `Parcial: se habían escrito ${done} de ${total} caracteres antes de la parada; ` +
+              'no vuelvas a escribir el texto entero: haz una captura y sigue desde donde se paró.',
+            done,
+            total,
+          );
+        }
         try {
-          if (segment.kind === 'ascii') {
+          if (opts.target) {
+            await this.#typeVerifiedPiece(piece, segment.kind === 'ascii', opts.target, done);
+          } else if (segment.kind === 'ascii') {
             const escaped = escapeForSendKeys(piece);
             await this.#ps(`
 $ErrorActionPreference='Stop'
@@ -415,6 +453,8 @@ Add-Type -AssemblyName System.Windows.Forms
             await this.#pasteText(piece);
           }
         } catch (err) {
+          if (err instanceof VerifiedTypeTargetLost) throw err;
+          if (opts.target && err instanceof UiaOutcomeUnknown) throw err;
           // A SendKeys killed mid-way (capitals and symbols go with Shift) or a paste
           // killed after its Ctrl+V can leave Shift/Ctrl held, and every later key on
           // Nico's PC turns into a shortcut — same as key() (#546). Best effort; the
@@ -445,6 +485,54 @@ Add-Type -AssemblyName System.Windows.Forms
         done += Array.from(piece).length;
       }
     }
+  }
+
+  async #typeVerifiedPiece(
+    piece: string,
+    ascii: boolean,
+    target: { mapId: string; n: number },
+    done: number,
+  ): Promise<void> {
+    if (!expectedElementOf(target.mapId, target.n)) throw new VerifiedTypeTargetLost(done);
+    const resolve = elementIdentityResolvePs(target.mapId, target.n - 1, 'UITYP');
+    const send = ascii
+      ? `Add-Type -AssemblyName System.Windows.Forms
+if (-not (Test-PaKeyboardTarget -RequirePreparedFocus)) { Write-Output 'UITYP LOST'; return }
+[System.Windows.Forms.SendKeys]::SendWait(${psString(escapeForSendKeys(piece))})
+Write-Output 'UITYP OK'`
+      : pasteScript(
+          Buffer.from(piece, 'utf8').toString('base64'),
+          pasteSettleMs(),
+          pasteNoHistory(),
+          true,
+        );
+    const uncertain = (cause?: unknown) =>
+      new UiaOutcomeUnknown(
+        `No se pudo confirmar la escritura del fragmento; ya se enviaron ${done} caracteres anteriores. Comprueba el campo antes de repetir; no reescribas el texto entero.`,
+        { cause },
+      );
+    let stdout: string;
+    try {
+      ({ stdout } = await this.#physicalPs(`${resolve}
+${send}`));
+    } catch (err) {
+      try {
+        await this.#ps(releaseModifiersScript());
+      } catch {}
+      throw uncertain(err);
+    }
+    const lines = stdout
+      .split(/\r?\n/)
+      .map((line) => line.trim())
+      .filter((line) => line.startsWith('UITYP '));
+    if (lines.length === 1 && lines[0] === 'UITYP OK') return;
+    if (
+      lines.length === 1 &&
+      /^UITYP (LOST|NOMAP|NOSIG|GONE|AMBIGUOUS|DISABLED)$/.test(lines[0] ?? '')
+    ) {
+      throw new VerifiedTypeTargetLost(done);
+    }
+    throw uncertain();
   }
 
   async #pasteText(text: string): Promise<void> {
@@ -499,10 +587,36 @@ Add-Type -AssemblyName System.Windows.Forms
     return parseMap(stdout, mapId);
   }
 
-  /** Dónde está AHORA el elemento `n` del mapa (y, con `focus`, le da el foco). */
+  /**
+   * Dónde está AHORA el elemento `n` del mapa (y, con `focus`, le da el foco). La
+   * política de identidad vive en `resolveElementLookup` (TS): lectura de hechos,
+   * veredicto a precisión completa y, solo si procede, foco protegido o reencuentro
+   * acotado al contenedor original; cualquier duda falla cerrado (sin clic a ciegas).
+   */
   async elementLookup(mapId: string, n: number, op: 'point' | 'focus'): Promise<ElementLookup> {
-    const { stdout } = await this.#physicalPs(elementScript(mapId, n, op));
-    return parseElement(stdout, mapDpiFix(mapId));
+    return resolveElementLookup(
+      (script) => this.#physicalPs(script),
+      mapId,
+      n,
+      op,
+      expectedElementOf(mapId, n),
+      mapDpiFix(mapId),
+    );
+  }
+
+  /** Fresh signed-target lookup for UIPAT fallback, with no cached coordinates. */
+  async strictElementLookup(
+    mapId: string,
+    n: number,
+    op: 'point' | 'focus',
+  ): Promise<ElementLookup> {
+    if (!expectedElementOf(mapId, n)) return { state: 'gone', reason: 'unsigned' };
+    if (op === 'focus') {
+      const { stdout } = await this.#physicalPs(focusScript(mapId, n));
+      return parseFocus(stdout, mapDpiFix(mapId));
+    }
+    const { stdout } = await this.#physicalPs(refindScript(mapId, n, 'point'));
+    return decideRefind(parseRefind(stdout, mapDpiFix(mapId)));
   }
 
   /** Ejecuta un Control Pattern nativo de UIA sobre el elemento `n` sin mover el ratón físico. */
@@ -511,6 +625,7 @@ Add-Type -AssemblyName System.Windows.Forms
     n: number,
     action: UiaControlPatternAction,
   ): Promise<UiaPatternResult> {
+    if (!expectedElementOf(mapId, n)) return { state: 'gone', reason: 'unsigned' };
     const { stdout } = await this.#physicalPs(uiaControlPatternScript(mapId, n, action));
     return parseUiaPatternResult(stdout, action.pattern);
   }
@@ -753,7 +868,12 @@ export function pasteNoHistory(env: NodeJS.ProcessEnv = process.env): boolean {
   return env.PA_COMPUTER_PASTE_NO_HISTORY?.trim() !== '0';
 }
 
-export function pasteScript(payloadB64: string, settleMs: number, noHistory = false): string {
+export function pasteScript(
+  payloadB64: string,
+  settleMs: number,
+  noHistory = false,
+  verifyTarget = false,
+): string {
   return `
 $ErrorActionPreference='Stop'
 Add-Type -AssemblyName System.Windows.Forms
@@ -780,7 +900,7 @@ try {
 $text = [System.Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('${payloadB64}'))
 ${noHistory ? NO_HISTORY_WITH_FALLBACK : PLAIN_SET}
 Start-Sleep -Milliseconds 120
-[System.Windows.Forms.SendKeys]::SendWait('^v')
+${verifyTarget ? "$paTargetOk = Test-PaKeyboardTarget -RequirePreparedFocus\nif ($paTargetOk) { [System.Windows.Forms.SendKeys]::SendWait('^v') }" : "[System.Windows.Forms.SendKeys]::SendWait('^v')"}
 try {
   $fgPid = [uint32]0
   [void][PaFg]::GetWindowThreadProcessId([PaFg]::GetForegroundWindow(), [ref]$fgPid)
@@ -796,6 +916,7 @@ if ($stillOurs) {
     try { [System.Windows.Forms.Clipboard]::Clear() } catch {}
   }
 }
+${verifyTarget ? "if ($paTargetOk) { Write-Output 'UITYP OK' } else { Write-Output 'UITYP LOST' }" : ''}
 `;
 }
 

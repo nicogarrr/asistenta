@@ -27,7 +27,7 @@
  *   (mínima/solo-urgente/sin-resúmenes/silencio declarado) estrecha lo
  *   anterior para el dueño; nunca lo afloja ni silencia lo crítico.
  * - DEDUP entre carriles: la misma clave no sale dos veces en 7 días, la
- *   mande quien la mande. La clave se guarda hasheada; nunca se guarda el
+ *   salvedad es una escalada a crítica. La clave se guarda hasheada; nunca se guarda el
  *   texto del aviso.
  *
  * Uso: `intentar()` reserva sitio ANTES de enviar; el carril confirma tras la
@@ -41,7 +41,6 @@
 import { createHash } from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
 import { wallClock } from './datecontext.js';
-import type { Pace } from './notice-pace.js';
 import { inQuietHours, type QuietHours } from './ojo.js';
 import {
   enSilencioPolitica,
@@ -50,6 +49,7 @@ import {
 } from './personal/proactividad.js';
 import { PERSONA_DEFECTO, RutinaPersonal } from './personal/rutina.js';
 
+export type Pace = 'normal' | 'menos' | 'minimo';
 export type PrioridadAviso = 'critica' | 'alta' | 'normal' | 'baja';
 export type MotivoRechazoAviso =
   | 'duplicado'
@@ -69,7 +69,7 @@ export interface ReservaAviso {
 
 export type DecisionAviso =
   | { permitido: true; reserva: ReservaAviso }
-  | { permitido: false; motivo: MotivoRechazoAviso };
+  | { permitido: false; motivo: MotivoRechazoAviso; enCurso?: true };
 
 export interface IntentoAviso {
   /** Carril que quiere avisar: 'vigilante', 'ojo', 'briefing', 'latido'… */
@@ -93,6 +93,8 @@ export interface ArbitroAvisosDeps {
   pace: () => Pace;
   quiet: () => QuietHours;
   timeZone: () => string;
+  /** Solo las sesiones privadas de este dueño aportan actividad a su rutina. */
+  ownerId?: () => number | null | undefined;
   /**
    * Política de proactividad de la entrevista consentida del dueño
    * (personal/proactividad.ts). Solo estrecha: techo de presupuesto,
@@ -127,7 +129,7 @@ export class ArbitroAvisos {
 
   constructor(deps: ArbitroAvisosDeps) {
     this.deps = deps;
-    this.personal = new RutinaPersonal(deps.db, { timeZone: deps.timeZone });
+    this.personal = new RutinaPersonal(deps.db, { timeZone: deps.timeZone, ownerId: deps.ownerId });
     deps.db.exec(`CREATE TABLE IF NOT EXISTS arbitro_avisos (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       clave TEXT,
@@ -156,26 +158,34 @@ export class ArbitroAvisos {
   /** Limpia reservas caducadas y filas fuera de la ventana de dedup. */
   private limpiar(now: number): void {
     const { db } = this.deps;
-    db.prepare("DELETE FROM arbitro_avisos WHERE estado='reservado' AND expira < ?").run(now);
-    db.prepare('DELETE FROM arbitro_avisos WHERE at < ?').run(now - DEDUP_MS);
+    db.prepare("DELETE FROM arbitro_avisos WHERE estado='reservado' AND expira <= ?").run(now);
+    db.prepare('DELETE FROM arbitro_avisos WHERE at <= ?').run(now - DEDUP_MS);
   }
 
-  private esDuplicado(claveHash: string, persona: string, now: number): boolean {
+  private estadoDuplicado(
+    claveHash: string,
+    persona: string,
+    now: number,
+    prioridad: IntentoAviso['prioridad'],
+  ): 'reservado' | 'confirmado' | undefined {
     const row = this.deps.db
       .prepare(
-        `SELECT id FROM arbitro_avisos WHERE clave=? AND COALESCE(persona,'${PERSONA_DEFECTO}')=?
-         AND at>=? AND (estado='confirmado' OR expira>=?) LIMIT 1`,
+        `SELECT estado FROM arbitro_avisos WHERE clave=? AND COALESCE(persona,'${PERSONA_DEFECTO}')=?
+         AND at>? AND (estado='confirmado' OR expira>?) AND (? <> 'critica' OR prioridad='critica')
+         ORDER BY estado='confirmado' DESC LIMIT 1`,
       )
-      .get(claveHash, persona, now - DEDUP_MS, now);
-    return row !== undefined;
+      .get(claveHash, persona, now - DEDUP_MS, now, prioridad) as
+      | { estado: 'reservado' | 'confirmado' }
+      | undefined;
+    return row?.estado;
   }
 
   /** Avisos que cuentan para el presupuesto en la ventana de 24 h. */
   private cuentaPresupuesto(now: number, persona: string = PERSONA_DEFECTO): number {
     const row = this.deps.db
       .prepare(
-        `SELECT count(*) AS n FROM arbitro_avisos WHERE at>=? AND prioridad<>'critica'
-         AND COALESCE(persona,'${PERSONA_DEFECTO}')=? AND (estado='confirmado' OR expira>=?)`,
+        `SELECT count(*) AS n FROM arbitro_avisos WHERE at>? AND prioridad<>'critica'
+         AND COALESCE(persona,'${PERSONA_DEFECTO}')=? AND (estado='confirmado' OR expira>?)`,
       )
       .get(now - DAY, persona, now) as { n: number };
     return row.n;
@@ -185,10 +195,15 @@ export class ArbitroAvisos {
     const row = this.deps.db
       .prepare(
         `SELECT max(at) AS at FROM arbitro_avisos WHERE prioridad<>'critica'
-         AND COALESCE(persona,'${PERSONA_DEFECTO}')=? AND (estado='confirmado' OR expira>=?)`,
+         AND COALESCE(persona,'${PERSONA_DEFECTO}')=? AND (estado='confirmado' OR expira>?)`,
       )
       .get(persona, now) as { at: number | null };
     return row.at;
+  }
+
+  /** Antes de consultar fuentes de la mañana; intentar() vuelve a comprobar al enviar. */
+  admiteResumenes(): boolean {
+    return !this.deps.politica?.().sinResumenes;
   }
 
   intentar(intento: IntentoAviso): DecisionAviso {
@@ -196,8 +211,11 @@ export class ArbitroAvisos {
     this.limpiar(now);
     const persona = intento.persona?.trim() || PERSONA_DEFECTO;
     const claveHash = intento.clave ? hashClave(intento.clave) : null;
-    if (claveHash && this.esDuplicado(claveHash, persona, now)) {
-      return { permitido: false, motivo: 'duplicado' };
+    const previo = claveHash && this.estadoDuplicado(claveHash, persona, now, intento.prioridad);
+    if (previo) {
+      return previo === 'reservado'
+        ? { permitido: false, motivo: 'duplicado', enCurso: true }
+        : { permitido: false, motivo: 'duplicado' };
     }
     if (intento.prioridad !== 'critica') {
       if (
@@ -212,19 +230,17 @@ export class ArbitroAvisos {
       // nada respecto al silencio de serie de arriba.
       const bloqueo = this.personal.bloqueo(persona, intento.prioridad, now);
       if (bloqueo) return { permitido: false, motivo: bloqueo };
-      // Política consentida en la entrevista (solo la persona dueña: la
-      // entrevista es suya). «Solo urgente» y «sin resúmenes» frenan lo
-      // normal/bajo y el carril de resumen; lo alto y lo crítico pasan.
+      // «Solo urgente» limita lo normal/bajo. «Sin resúmenes» es un veto
+      // explícito a los envíos automáticos, aunque reserven prioridad alta.
+      // Las críticas y las peticiones del dueño no pasan por esta condición.
       const politica =
         persona === PERSONA_DEFECTO ? (this.deps.politica?.() ?? POLITICA_VACIA) : POLITICA_VACIA;
-      if (intento.prioridad !== 'alta') {
-        if (politica.soloUrgente) return { permitido: false, motivo: 'proactividad' };
-        if (
-          politica.sinResumenes &&
-          (intento.carril === 'briefing' || intento.carril === 'resumen')
-        ) {
-          return { permitido: false, motivo: 'proactividad' };
-        }
+      if (
+        (intento.prioridad !== 'alta' && politica.soloUrgente) ||
+        (politica.sinResumenes &&
+          ['briefing', 'briefing-tarde', 'briefing-noche', 'resumen'].includes(intento.carril))
+      ) {
+        return { permitido: false, motivo: 'proactividad' };
       }
       if (intento.respetarSilencio !== false && politica.silencio) {
         const w = wallClock(new Date(now), this.deps.timeZone());
@@ -299,7 +315,7 @@ export class ArbitroAvisos {
     this.limpiar(now);
     const persona = intento.persona?.trim() || PERSONA_DEFECTO;
     const claveHash = intento.clave ? hashClave(intento.clave) : null;
-    if (claveHash && this.esDuplicado(claveHash, persona, now)) return false;
+    if (claveHash && this.estadoDuplicado(claveHash, persona, now, intento.prioridad)) return false;
     this.deps.db
       .prepare(
         "INSERT INTO arbitro_avisos(clave,carril,prioridad,estado,at,expira,persona) VALUES (?,?,?,'confirmado',?,?,?)",
@@ -309,7 +325,7 @@ export class ArbitroAvisos {
   }
 
   /** Foto de las últimas 24 h para estado/diagnóstico, sin contenido de avisos. */
-  resumen24h(persona: string = PERSONA_DEFECTO): {
+  resumen24h(destinatario: string = PERSONA_DEFECTO): {
     pace: Pace;
     presupuesto: number;
     usados: number;
@@ -317,15 +333,18 @@ export class ArbitroAvisos {
   } {
     const now = this.now();
     this.limpiar(now);
+    const persona = destinatario.trim() || PERSONA_DEFECTO;
     const rows = this.deps.db
       .prepare(
-        "SELECT carril, count(*) AS n FROM arbitro_avisos WHERE at>=? AND estado='confirmado' GROUP BY carril",
+        "SELECT carril, count(*) AS n FROM arbitro_avisos WHERE at>? AND estado='confirmado' AND COALESCE(persona,?)=? GROUP BY carril",
       )
-      .all(now - DAY) as Array<{ carril: string; n: number }>;
+      .all(now - DAY, PERSONA_DEFECTO, persona) as Array<{ carril: string; n: number }>;
     const pace = this.deps.pace();
+    const base = this.personal.presupuesto(persona, PRESUPUESTO_AVISOS[pace], now);
+    const max = persona === PERSONA_DEFECTO ? this.deps.politica?.()?.presupuestoMax : null;
     return {
       pace,
-      presupuesto: this.personal.presupuesto(persona, PRESUPUESTO_AVISOS[pace], now),
+      presupuesto: Math.min(base, max ?? base),
       usados: this.cuentaPresupuesto(now, persona),
       porCarril: Object.fromEntries(rows.map((r) => [r.carril, r.n])),
     };

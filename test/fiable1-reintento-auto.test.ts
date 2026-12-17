@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it, vi } from 'vitest';
-import { isOutageError } from '../src/core/friendly-error.js';
+import { isOutageError, outageRecovery } from '../src/core/friendly-error.js';
 import {
   AUTO_RETRY_DELAYS_MS,
   AUTO_RETRY_GAVE_UP,
@@ -11,6 +11,16 @@ import {
 import { envSwitchOn } from '../src/env-flags.js';
 
 describe('reintento automático sin red o con el modelo caído', () => {
+  it('solo repite un turno sin texto y sin ninguna acción iniciada', () => {
+    const red = { text: '', error: '503 Service Unavailable', toolCalls: 0 };
+    expect(outageRecovery(red)).toBe('retry');
+    expect(outageRecovery({ ...red, text: 'respuesta parcial' })).toBeNull();
+    expect(outageRecovery({ ...red, toolCalls: 1 })).toBe('verify');
+    expect(outageRecovery({ ...red, toolCalls: 3, text: 'Voy a enviarlo' })).toBe('verify');
+    expect(outageRecovery({ ...red, error: '401 Unauthorized' })).toBeNull();
+    expect(outageRecovery({ ...red, error: null, toolCalls: 1 })).toBeNull();
+  });
+
   it('solo cuenta como caída lo que se arregla esperando', () => {
     for (const raw of [
       'TypeError: fetch failed',
@@ -114,8 +124,9 @@ describe('reintento automático sin red o con el modelo caído', () => {
     expect(cli).toMatch(
       /if \(opts\.autoRetry === undefined && !opts\.external\) autoRetries\.cancel\(thread\.key\);/,
     );
-    expect(cli).toMatch(/isOutageError\(result\.error\)/);
+    expect(cli).toContain('const recovery = outageRecovery(result)');
+    expect(cli).toContain("recovery === 'retry' &&");
     expect(cli).toMatch(/autoRetryTurn\(thread, inbound, generation, attempt\)/);
-    expect(cli).toMatch(/else if \(text2\) await answer\(thread, inbound, text2[,)]/);
+    expect(cli).toMatch(/else if \(text2\)\s*\{?\s*await answer\(thread, inbound, text2[,)]/);
   });
 });

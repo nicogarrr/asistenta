@@ -415,6 +415,9 @@ export interface ScrollResult {
   scrollY: number;
   maxScrollY: number;
   visible: boolean;
+  /** Set only for directional scroll on a named panel; the metrics are that panel's. */
+  targetScroll?: 'moved' | 'unchanged' | 'opposite' | 'not_scrollable';
+  maxScrollX?: number;
 }
 
 /** Maximum number of open tabs kept alive per headless session. */
@@ -523,6 +526,148 @@ export function clickChangeCheckOn(env: NodeJS.ProcessEnv = process.env): boolea
 
 /** Cuánto se espera, como mucho, a que un clic cambie la página antes de decir que no. */
 const CLICK_CHANGE_WAIT_MS = 900;
+
+/** Frames incluidos en la huella de cambio de un clic (tope de lecturas por sondeo). */
+const MAX_PRINT_FRAMES = 2;
+
+/**
+ * Huella de la página para detectar cambios tras una acción: la del frame principal
+ * y, acotado, la de hasta 2 frames hijos con su propio timeout corto (un clic dentro
+ * de un iframe no cambiaba la huella principal y quemaba toda la espera de cambio).
+ * Un frame que deja de ser legible NO es un cambio confirmado: toda la huella pasa
+ * a ilegible (null). null = ilegible, nunca «cambió».
+ */
+export async function pagePrint(
+  page: Page,
+  budget?: { deadline: number; now?: () => number },
+): Promise<string | null> {
+  const now = budget?.now ?? Date.now;
+  // UN ÚNICO plazo absoluto compartido por todas las etapas: cada una recibe lo
+  // que queda en ese momento (no el presupuesto inicial), y si el plazo vence a
+  // mitad, lo ya leído se descarta.
+  const left = (): number =>
+    budget === undefined ? Number.POSITIVE_INFINITY : budget.deadline - now();
+  const cap = (ms: number): number =>
+    budget === undefined ? ms : Math.max(1, Math.min(ms, left()));
+  try {
+    if (left() <= 0) return null;
+    const main = await withTimeout(
+      page.evaluate(PAGE_PRINT_JS) as Promise<string>,
+      cap(1_500),
+      'page print timed out',
+    );
+    if (left() <= 0) return null;
+    const frames = childFrames(page).slice(0, MAX_PRINT_FRAMES);
+    if (!frames.length) return main;
+    const inner = await Promise.all(
+      frames.map((f) =>
+        withTimeout(f.evaluate(PAGE_PRINT_JS) as Promise<string>, cap(400), 'frame print').catch(
+          () => null,
+        ),
+      ),
+    );
+    if (left() < 0) return null;
+    if (inner.some((print) => print === null)) return null;
+    return `${main}§${inner.join('§')}`;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * ¿Cambió algo tras el clic? Se mira varias veces durante un momento corto, porque
+ * muchas páginas reaccionan tarde. true = cambió, false = no cambió, null = NO SE
+ * PUDO MEDIR: una lectura fallida (huella ilegible) no es confirmación de cambio,
+ * se reintenta hasta el plazo y solo si ninguna lectura sirvió se responde null.
+ */
+/** Número de pestañas, o null si no se puede contar: 0 no es una lectura válida. */
+function countPages(page: Page): number | null {
+  try {
+    return page.context().pages().length;
+  } catch {
+    return null;
+  }
+}
+
+/** El evento solo adelanta la comprobación de un cambio de conteo. */
+function waitForTabChange(
+  page: Page,
+  pagesBefore: number | null,
+  until: number,
+  now: () => number,
+): Promise<boolean> {
+  const left = until - now();
+  if (left <= 0) return Promise.resolve(false);
+  const pause = Math.min(150, left);
+  let context: BrowserContext | undefined;
+  if (pagesBefore !== null) {
+    try {
+      context = page.context();
+    } catch {
+      // Sin contexto legible, conserva el sondeo de huella normal.
+    }
+  }
+  if (!context || typeof context.on !== 'function' || typeof context.off !== 'function') {
+    return new Promise((resolve) => setTimeout(() => resolve(false), pause));
+  }
+  const emitter = context;
+  return new Promise((resolve) => {
+    function finish(changed: boolean): void {
+      clearTimeout(timer);
+      emitter.off('page', onPage);
+      resolve(changed);
+    }
+    function onPage(): void {
+      if (until - now() <= 0) {
+        finish(false);
+        return;
+      }
+      const pages = countPages(page);
+      if (pages !== null && pages !== pagesBefore && until - now() > 0) finish(true);
+    }
+    const timer = setTimeout(() => finish(false), pause);
+    emitter.on('page', onPage);
+  });
+}
+
+/**
+ * ¿Cambió algo tras el clic? Se mira varias veces durante un momento corto, porque
+ * muchas páginas reaccionan tarde. true = cambió, false = no cambió, null = NO SE
+ * PUDO MEDIR: una lectura fallida (huella ilegible, o no poder contar pestañas) no
+ * es confirmación de cambio; sin otra evidencia queda desconocido. Toda la medición
+ * queda acotada al presupuesto: se comprueba el tiempo restante antes de esperar o
+ * de iniciar cada lectura, incluso con un presupuesto menor que el intervalo.
+ */
+export async function measureChange(
+  page: Page,
+  before: string,
+  pagesBefore: number | null,
+  waitMs: number = CLICK_CHANGE_WAIT_MS,
+  now: () => number = Date.now,
+): Promise<boolean | null> {
+  const until = now() + waitMs;
+  let readable = false;
+  for (;;) {
+    const left = until - now();
+    if (left <= 0) return readable ? false : null;
+    if (pagesBefore !== null) {
+      const pages = countPages(page);
+      if (pages !== null && pages !== pagesBefore) return true;
+    }
+    // La lectura en curso comparte el mismo plazo absoluto; un resultado que llega
+    // tarde se DESCARTA (ni su contenido ni su legibilidad cuentan): no vale aceptar
+    // un cambio medido fuera del presupuesto.
+    const print = await pagePrint(page, { deadline: until, now });
+    if (until - now() < 0) return readable ? false : null;
+    if (print !== null) {
+      readable = true;
+      if (print !== before) return true;
+    }
+    const leftAfter = until - now();
+    if (leftAfter <= 0) return readable ? false : null;
+    if (await waitForTabChange(page, pagesBefore, until, now)) return true;
+  }
+}
 
 /** One resolution of a target: the locator plus the two ways of naming it again. */
 interface Resolved {
@@ -2036,8 +2181,18 @@ export class BrowserService {
       // source of pointless prompts: every pre-roll on YouTube opens
       // tpc.googlesyndication.com in a frame, so the user was asked to approve an ad
       // server mid-song. A frame cannot navigate the user's browser anywhere new.
-      const frame = request.frame();
+      // request.frame() throws for a navigation issued before its frame exists -
+      // exactly what a popup / target=_blank navigation is. That used to escape as
+      // an unhandled rejection and kill the daemon, and the new tab never opened.
+      // A frame that does not exist yet is by definition a new top-level page.
+      let frame: Frame | null = null;
+      try {
+        frame = request.frame();
+      } catch {
+        frame = null;
+      }
       const isTopLevel =
+        frame === null ||
         frame === session.page.mainFrame() ||
         session.context
           .pages()
@@ -2400,14 +2555,24 @@ export class BrowserService {
     attempts.push(...rescueAttempts(page, 'page', target, ''));
 
     const stageDeadline = Date.now() + Math.max(RESCUE_SLICE_MS, budgetMs - budgetMs / 3);
-    const hit = await firstVisible(attempts, stageDeadline);
-    if (hit) return hit;
+    if (childFrames(page).length === 0) {
+      const hit = await firstVisible(attempts, stageDeadline);
+      if (hit) return hit;
+      return this.#resolveBySimilarity(session, target);
+    }
 
-    // Nothing in the main document: look inside the child frames before the fuzzy stage.
-    // Only after the main document failed, so a page without frames behaves as before and
-    // an element of the main document always wins over a same-named one in a frame.
+    // With child frames the old order charged every iframe-resident target the whole
+    // main-document stage (~2/3 of the budget, twice per fill). The main document
+    // still wins - it gets a first pass and a last pass around the frames - but an
+    // element that only exists in a frame now costs a slice, not the whole stage.
+    // Trade-off, accepted: a main element that appears LATE (lazy load) with the same
+    // name as a frame element now loses to the frame one; before it always won.
+    const quickMain = await firstVisible(attempts, Date.now() + RESCUE_SLICE_MS);
+    if (quickMain) return quickMain;
     const inFrame = await this.#resolveInFrames(page, target);
     if (inFrame) return inFrame;
+    const lateMain = await firstVisible(attempts, stageDeadline);
+    if (lateMain) return lateMain;
 
     return this.#resolveBySimilarity(session, target);
   }
@@ -2508,17 +2673,21 @@ export class BrowserService {
     const found = await this.#resolveLocator(session, target, resolveBudget(opts?.timeoutMs));
     if (!found) return this.#missingTarget(session, target, started, 'hacer clic en');
     const measure = clickChangeCheckOn();
-    const pagesBefore = measure ? this.#pageCount(session) : 0;
-    const before = measure ? await this.#pagePrint(session) : null;
+    // null = no se pudieron contar: la medición sigue por huella y, sin otra
+    // evidencia de pestañas nuevas, esa vía queda simplemente desconocida.
+    const pagesBefore = measure ? countPages(session.page) : null;
+    const before = measure ? await pagePrint(session.page) : null;
     const clicked = await found.locator
       .click({ timeout: CLICK_MS })
       .then(() => true)
       .catch(() => false);
     if (!clicked) return this.#missingTarget(session, target, started, 'hacer clic en');
-    const pageChanged =
+    const measured =
       measure && before !== null
-        ? await this.#changedSince(session, before, pagesBefore)
+        ? await measureChange(session.page, before, pagesBefore)
         : undefined;
+    // null = no se pudo medir: se reporta como undefined («no se sabe»), nunca como cambio.
+    const pageChanged = measured === null ? undefined : measured;
     return {
       ok: true,
       target,
@@ -2530,6 +2699,91 @@ export class BrowserService {
       candidates: [],
       visible: session.visible,
       ...(pageChanged === undefined ? {} : { pageChanged }),
+    };
+  }
+
+  /**
+   * Hover over the resolved target. Menus that open on mouseover (most desktop
+   * navigation) never react to a click on the trigger: the click lands while the
+   * submenu is still hidden and the item under it gets the event, or nothing does.
+   */
+  async hoverTarget(
+    scope: string,
+    target: string,
+    opts?: { timeoutMs?: number },
+  ): Promise<TargetResult> {
+    const session = await this.#session(scope);
+    const started = Date.now();
+    const found = await this.#resolveLocator(session, target, resolveBudget(opts?.timeoutMs));
+    if (!found) return this.#missingTarget(session, target, started, 'pasar el ratón por');
+    const hovered = await found.locator
+      .hover({ timeout: CLICK_MS })
+      .then(() => true)
+      .catch(() => false);
+    if (!hovered) return this.#missingTarget(session, target, started, 'pasar el ratón por');
+    return {
+      ok: true,
+      target,
+      selector: found.selector,
+      locatorJs: found.js,
+      how: found.how,
+      clicked: false,
+      waitedMs: Date.now() - started,
+      candidates: [],
+      visible: session.visible,
+    };
+  }
+
+  /**
+   * Drag the resolved target onto another element (sortable lists, kanban cards,
+   * sliders that do not react to keyboard). Real mouse moves, not a synthetic
+   * dragstart: the sortable widgets that broke real tasks listen to pointer or
+   * mouse events, and several intermediate moves are what make them re-sort.
+   * A resolved gesture is not proof of a saved result. HTML5 widgets can paint
+   * a preview in dragover and then reject drop. This method does not inspect
+   * the app's commit or manufacture a drop event.
+   */
+  async dragTarget(
+    scope: string,
+    target: string,
+    dest: string,
+    opts?: { timeoutMs?: number },
+  ): Promise<TargetResult> {
+    const session = await this.#session(scope);
+    const started = Date.now();
+    const found = await this.#resolveLocator(session, target, resolveBudget(opts?.timeoutMs));
+    if (!found) return this.#missingTarget(session, target, started, 'arrastrar');
+    const foundDest = await this.#resolveLocator(session, dest, resolveBudget(opts?.timeoutMs));
+    if (!foundDest) return this.#missingTarget(session, dest, started, 'soltar sobre');
+    try {
+      await found.locator.dragTo(foundDest.locator, {
+        timeout: CLICK_MS,
+        steps: 12,
+      });
+    } catch (err) {
+      return {
+        ok: false,
+        target,
+        selector: found.selector,
+        locatorJs: found.js,
+        how: found.how,
+        clicked: false,
+        waitedMs: Date.now() - started,
+        candidates: [],
+        visible: session.visible,
+        error: `No he podido arrastrar «${target}» hasta «${dest}»: ${messageOf(err)}`,
+      };
+    }
+    return {
+      ok: true,
+      target,
+      selector: found.selector,
+      locatorJs: found.js,
+      how: found.how,
+      clicked: false,
+      waitedMs: Date.now() - started,
+      candidates: [],
+      visible: session.visible,
     };
   }
 
@@ -2686,8 +2940,33 @@ export class BrowserService {
       const missing = await this.#missingTarget(session, target, started, 'subir a');
       return { ok: false, error: missing.error, candidates: missing.candidates };
     }
+    // Sites hide the real input[type=file] and style a label or button instead:
+    // the model names what it sees, so redirect to the associated control before
+    // giving up - but only when the association is UNIQUE (a label's own control,
+    // or exactly one file input inside / referenced by the element). An arbitrary
+    // first candidate could receive a private file meant for somewhere else.
+    const fileHandle = await found.locator
+      .evaluateHandle((el) => {
+        if (el instanceof HTMLInputElement && el.type === 'file') return el;
+        if (
+          el instanceof HTMLLabelElement &&
+          el.control instanceof HTMLInputElement &&
+          el.control.type === 'file'
+        ) {
+          return el.control;
+        }
+        const inner = el.querySelectorAll?.('input[type=file]');
+        if (inner && inner.length === 1) return inner[0];
+        const id = el.getAttribute?.('for');
+        const byId = id ? document.getElementById(id) : null;
+        if (byId instanceof HTMLInputElement && byId.type === 'file') return byId;
+        return null;
+      })
+      .catch(() => null);
+    const fileInput = fileHandle ? fileHandle.asElement() : null;
     try {
-      await found.locator.setInputFiles(filePath, { timeout: CLICK_MS });
+      if (fileInput) await fileInput.setInputFiles(filePath, { timeout: CLICK_MS });
+      else await found.locator.setInputFiles(filePath, { timeout: CLICK_MS });
     } catch (err) {
       return {
         ok: false,
@@ -2701,49 +2980,8 @@ export class BrowserService {
     return { ok: true, candidates: [] };
   }
 
-  /** Pestañas abiertas en el contexto de la sesión (un clic puede abrir una nueva). */
-  #pageCount(session: { page: Page }): number {
-    try {
-      return session.page.context().pages().length;
-    } catch {
-      return 0;
-    }
-  }
-
   /** La huella de la página, o null si no se puede leer (navegando, cerrada…). */
-  async #pagePrint(session: { page: Page }): Promise<string | null> {
-    try {
-      return await withTimeout(
-        session.page.evaluate(PAGE_PRINT_JS) as Promise<string>,
-        1_500,
-        'page print timed out',
-      );
-    } catch {
-      return null;
-    }
-  }
-
-  /**
-   * ¿Cambió algo tras el clic? Se mira varias veces durante un momento corto, porque
-   * muchas páginas reaccionan tarde. Una huella ilegible después del clic cuenta como
-   * cambio: casi siempre es que la página está navegando.
-   */
-  async #changedSince(
-    session: { page: Page },
-    before: string,
-    pagesBefore: number,
-  ): Promise<boolean> {
-    const until = Date.now() + CLICK_CHANGE_WAIT_MS;
-    for (;;) {
-      if (this.#pageCount(session) !== pagesBefore) return true;
-      const now = await this.#pagePrint(session);
-      if (now === null || now !== before) return true;
-      if (Date.now() >= until) return false;
-      await new Promise((r) => setTimeout(r, 150));
-    }
-  }
-
-  /** The failure text: what was asked for, and what does exist. */
+  /** The failure text: what was asked for, and what does exist. */ /** The failure text: what was asked for, and what does exist. */
   async #missingTarget(
     session: Session,
     target: string,
@@ -2772,6 +3010,227 @@ export class BrowserService {
       candidates,
       visible: session.visible,
     };
+  }
+
+  /** Read one explicitly selected, direct, same-origin iframe. No rescue or navigation. */
+  async waitForInFrame(
+    scope: string,
+    frameSelector: string,
+    target: { selector: string; text: string },
+    timeoutMs = 3000,
+  ): Promise<WaitResult> {
+    const session = await this.#session(scope);
+    const page = session.page;
+    const started = performance.now();
+    const until = started + waitBudget(timeoutMs);
+    const label = (target.selector || target.text).trim();
+    const left = () => until - performance.now();
+    const unavailable = (why: string): WaitResult => ({
+      ok: false,
+      waitedFor: label,
+      waitedMs: Math.round(performance.now() - started),
+      reason: `No comprobado en el iframe «${frameSelector}»: ${why}.`,
+      candidates: [],
+      visible: session.visible,
+    });
+    if (!frameSelector || !label || (target.selector && target.text)) {
+      return unavailable('hacen falta el selector CSS de un iframe y un solo objetivo');
+    }
+    // Keep the original element AND document in this execution context, not an
+    // ID/URL we would re-resolve after a replacement. contentDocument uses the
+    // browser's same-origin boundary; no CDP read, navigation or policy override.
+    const pendingAnchor = page.evaluateHandle((selector) => {
+      const matches = document.querySelectorAll(selector);
+      const el = matches.length === 1 ? matches.item(0) : null;
+      if (!(el instanceof HTMLIFrameElement) || !el.isConnected) return null;
+      const rect = el.getBoundingClientRect();
+      if (
+        !el.checkVisibility({ opacityProperty: true, visibilityProperty: true }) ||
+        rect.width <= 0 ||
+        rect.height <= 0
+      )
+        return null;
+      const doc = el.contentDocument;
+      if (
+        !doc ||
+        !doc.location ||
+        !/^https?:$/.test(doc.location.protocol) ||
+        doc.location.origin !== location.origin
+      )
+        return null;
+      return { owner: document, el, doc };
+    }, frameSelector);
+    const anchor = await withTimeout(
+      pendingAnchor,
+      Math.max(1, left()),
+      'iframe inspection timed out',
+    ).catch(() => null);
+    if (!anchor) {
+      void pendingAnchor.then((handle) => handle.dispose()).catch(() => {});
+      return unavailable('no se pudo identificar un único marco visible del mismo origen');
+    }
+    try {
+      while (left() > 0) {
+        if (session.page !== page) return unavailable('cambió la pestaña activa');
+        const state = await withTimeout(
+          anchor.evaluate(
+            async (original, { frameSelector, target, remainingMs, sliceMs }) => {
+              if (!original) return 'invalid';
+              const readUntil = performance.now() + remainingMs;
+              const { el, doc } = original;
+              const sameFrame = () => {
+                const matches = document.querySelectorAll(frameSelector);
+                return (
+                  original.owner === document &&
+                  el.isConnected &&
+                  matches.length === 1 &&
+                  matches.item(0) === el &&
+                  el.contentDocument === doc &&
+                  doc.location?.origin === location.origin
+                );
+              };
+              if (!sameFrame()) return 'unknown';
+              const visible = (node: Element): boolean => {
+                const r = node.getBoundingClientRect();
+                return (
+                  r.width > 0 &&
+                  r.height > 0 &&
+                  node.checkVisibility({ opacityProperty: true, visibilityProperty: true })
+                );
+              };
+              if (!visible(el)) return 'unknown';
+              // Unlike a bounding box or checkVisibility, this uses the browser's
+              // rendered intersection through the viewport and clipping ancestors.
+              const painted = (node: Element): Promise<IntersectionObserverEntry | null> =>
+                new Promise((resolve) => {
+                  const view = node.ownerDocument.defaultView;
+                  const sampleMs = Math.min(sliceMs, readUntil - performance.now());
+                  if (!view || sampleMs <= 0) return resolve(null);
+                  const options: IntersectionObserverInit & {
+                    trackVisibility: boolean;
+                    delay: number;
+                  } = { trackVisibility: true, delay: 100 };
+                  const observer = new view.IntersectionObserver(([entry]) => {
+                    observer.disconnect();
+                    clearTimeout(timer);
+                    resolve(
+                      entry?.isIntersecting &&
+                        'isVisible' in entry &&
+                        entry.isVisible &&
+                        entry.intersectionRect.width > 0 &&
+                        entry.intersectionRect.height > 0
+                        ? entry
+                        : null,
+                    );
+                  }, options);
+                  const timer = setTimeout(() => {
+                    observer.disconnect();
+                    resolve(null);
+                  }, sampleMs);
+                  observer.observe(node);
+                });
+              const geometry = (r: DOMRectReadOnly) => [r.x, r.y, r.width, r.height].join(',');
+              const probe = async (node: Element) => {
+                const frameBox = geometry(el.getBoundingClientRect());
+                const nodeBox = geometry(node.getBoundingClientRect());
+                const [frame, entry] = await Promise.all([painted(el), painted(node)]);
+                if (!sameFrame() || !visible(el)) return 'unknown';
+                if (
+                  performance.now() >= readUntil ||
+                  !frame ||
+                  !entry ||
+                  !node.isConnected ||
+                  !visible(node) ||
+                  frameBox !== geometry(frame.boundingClientRect) ||
+                  frameBox !== geometry(el.getBoundingClientRect()) ||
+                  nodeBox !== geometry(entry.boundingClientRect) ||
+                  nodeBox !== geometry(node.getBoundingClientRect())
+                )
+                  return 'missing';
+                return entry.intersectionRect;
+              };
+              if (target.selector) {
+                const node = doc.querySelector(target.selector);
+                if (!node || !visible(node)) return 'missing';
+                const clipped = await probe(node);
+                if (typeof clipped === 'string') return clipped;
+                return doc.querySelector(target.selector) === node ? 'found' : 'missing';
+              }
+              const body = doc.body;
+              if (!body) return 'missing';
+              const normalize = (text: string) => text.replace(/\s+/g, ' ').trim().toLowerCase();
+              const expected = normalize(target.text);
+              // A parent's visible sliver is not proof that its text is visible.
+              // Conservatively require an unclipped single text run. Text split
+              // across nodes can instead be checked by an explicit selector.
+              const walker = doc.createTreeWalker(body, NodeFilter.SHOW_TEXT);
+              const range = doc.createRange();
+              for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+                if (performance.now() >= readUntil) break;
+                const text = node.textContent ?? '';
+                if (!normalize(text).includes(expected)) continue;
+                const parent = node.parentElement;
+                if (!parent || !visible(parent)) continue;
+                range.selectNodeContents(node);
+                const rect = range.getBoundingClientRect();
+                if (rect.width <= 0 || rect.height <= 0) continue;
+                const clipped = await probe(parent);
+                if (clipped === 'unknown') return clipped;
+                // A miss applies only to this copy in the same pinned document.
+                if (
+                  clipped === 'missing' ||
+                  node.parentElement !== parent ||
+                  node.textContent !== text ||
+                  geometry(rect) !== geometry(range.getBoundingClientRect())
+                )
+                  continue;
+                const { left, right, top, bottom } = clipped;
+                if (
+                  rect.left < left ||
+                  rect.right > right ||
+                  rect.top < top ||
+                  rect.bottom > bottom
+                )
+                  continue;
+                // The parent can itself clip its text while retaining a visible box.
+                const hit = doc.elementFromPoint(
+                  (rect.left + rect.right) / 2,
+                  (rect.top + rect.bottom) / 2,
+                );
+                if (hit && (hit === parent || parent.contains(hit))) return 'found';
+              }
+              return 'missing';
+            },
+            { frameSelector, target, remainingMs: Math.max(0, left()), sliceMs: WAIT_SLICE_MS },
+          ),
+          Math.max(1, left()),
+          'iframe read timed out',
+        ).catch(() => 'unknown' as const);
+        if (left() <= 0) break;
+        if (state === 'invalid') {
+          return unavailable('no se pudo identificar un único marco visible del mismo origen');
+        }
+        if (state === 'unknown' || session.page !== page) {
+          return unavailable('el marco se ocultó, cambió o no se pudo volver a identificar');
+        }
+        if (state === 'found') {
+          return {
+            ok: true,
+            waitedFor: label,
+            waitedMs: Math.round(performance.now() - started),
+            candidates: [],
+            visible: session.visible,
+          };
+        }
+        await new Promise((resolve) =>
+          setTimeout(resolve, Math.max(0, Math.min(WAIT_SLICE_MS, left()))),
+        );
+      }
+      return unavailable('no se confirmó el objetivo visible dentro del plazo');
+    } finally {
+      // Releasing the handle cannot delay the already classified result.
+      void anchor.dispose().catch(() => {});
+    }
   }
 
   /**
@@ -3381,44 +3840,80 @@ export class BrowserService {
     amount: number,
   ): Promise<ScrollResult> {
     const target = expandRef(rawSelector);
-    const found = await this.#resolveLocator(session, target, resolveBudget(undefined));
-    if (!found) {
-      throw new Error(`No se encontró el elemento "${rawSelector}" para hacer scroll.`);
-    }
     if (direction !== undefined) {
-      const containerResult = await found.locator
+      // Check exact CSS cardinality and act in the same document task. A separate
+      // count followed by a locator could select another panel after a rerender.
+      const containerResult = await session.page
         .evaluate(
-          (el, { dir, px }) => {
+          ({ css, dir, px }) => {
+            let matches: NodeListOf<Element>;
+            try {
+              matches = document.querySelectorAll(css);
+            } catch {
+              return 'invalid' as const;
+            }
+            if (matches.length === 0) return 'missing' as const;
+            if (matches.length !== 1) return 'ambiguous' as const;
+            const el = matches.item(0);
+            if (
+              el === document.documentElement ||
+              el === document.body ||
+              el === document.scrollingElement
+            ) {
+              return 'viewport' as const;
+            }
             const style = getComputedStyle(el);
-            const isHoriz = dir === 'left' || dir === 'right';
-            const overflow = isHoriz ? style.overflowX : style.overflowY;
-            const canScroll =
-              /(auto|scroll|overlay)/.test(overflow) &&
-              (isHoriz ? el.scrollWidth > el.clientWidth : el.scrollHeight > el.clientHeight);
-            if (!canScroll) return null;
+            const horizontal = dir === 'left' || dir === 'right';
+            const overflow = horizontal ? style.overflowX : style.overflowY;
+            const maxX = () => Math.max(0, el.scrollWidth - el.clientWidth);
+            const maxY = () => Math.max(0, el.scrollHeight - el.clientHeight);
+            const metrics = (targetScroll: ScrollResult['targetScroll']) => ({
+              targetScroll,
+              scrollX: Math.round(el.scrollLeft),
+              scrollY: Math.round(el.scrollTop),
+              maxScrollX: Math.round(maxX()),
+              maxScrollY: Math.round(maxY()),
+            });
+            if (
+              !el.getClientRects().length ||
+              style.visibility === 'hidden' ||
+              style.visibility === 'collapse' ||
+              !/^(auto|scroll|overlay)$/.test(overflow) ||
+              (horizontal ? maxX() : maxY()) <= 0
+            ) {
+              return metrics('not_scrollable');
+            }
+            const before = horizontal ? el.scrollLeft : el.scrollTop;
             if (dir === 'down') el.scrollBy({ top: px, behavior: 'instant' });
             else if (dir === 'up') el.scrollBy({ top: -px, behavior: 'instant' });
             else if (dir === 'right') el.scrollBy({ left: px, behavior: 'instant' });
             else if (dir === 'left') el.scrollBy({ left: -px, behavior: 'instant' });
             else if (dir === 'top') el.scrollTo({ top: 0, behavior: 'instant' });
-            else if (dir === 'bottom') {
-              el.scrollTo({
-                top: Math.max(0, el.scrollHeight - el.clientHeight),
-                behavior: 'instant',
-              });
-            }
-            return {
-              scrollX: Math.round(el.scrollLeft),
-              scrollY: Math.round(el.scrollTop),
-              maxScrollY: Math.max(0, Math.round(el.scrollHeight - el.clientHeight)),
-            };
+            else if (dir === 'bottom') el.scrollTo({ top: maxY(), behavior: 'instant' });
+            const delta = (horizontal ? el.scrollLeft : el.scrollTop) - before;
+            const sign = dir === 'left' || dir === 'up' || dir === 'top' ? -1 : 1;
+            return metrics(delta === 0 ? 'unchanged' : delta * sign > 0 ? 'moved' : 'opposite');
           },
-          { dir: direction, px: amount },
+          { css: target, dir: direction, px: amount },
         )
-        .catch(() => null);
-      if (containerResult) {
-        return { ...containerResult, visible: session.visible };
+        .catch(() => {
+          throw new Error(`No se pudo comprobar el desplazamiento de «${rawSelector}».`);
+        });
+      if (typeof containerResult === 'string') {
+        const reasons = {
+          invalid: 'no es CSS válido',
+          missing: 'no coincide literalmente con ningún elemento del documento principal',
+          ambiguous: 'coincide con varios elementos del documento principal',
+          viewport: 'es la página, no un panel; quita selector para desplazar la página',
+        };
+        throw new Error(`No se desplazó nada: «${rawSelector}» ${reasons[containerResult]}.`);
       }
+      return { ...containerResult, visible: session.visible };
+    }
+    // Bringing a target into view is a separate gesture, requested without a direction.
+    const found = await this.#resolveLocator(session, target, resolveBudget(undefined));
+    if (!found) {
+      throw new Error(`No se encontró el elemento "${rawSelector}" para hacer scroll.`);
     }
     await found.locator.scrollIntoViewIfNeeded();
     const metrics = await session.page.evaluate(() => {

@@ -11,6 +11,8 @@
  *   100 %, y con pocas repeticiones el informe lo dice en vez de presumir.
  */
 
+import { timingSamples } from './timing-results.mjs';
+
 const Z95 = 1.959963984540054;
 
 /** Cota inferior del intervalo de Wilson (95 %) para `passes` de `runs`. */
@@ -120,6 +122,74 @@ export function pct(x) {
   return `${(x * 100).toFixed(1)} %`;
 }
 
+// ── Tiempos QA por turno (E2E_QA_TIMING=1) ─────────────────────────────────
+// results[].timing son filas numéricas del buzón QA, sin texto ni argumentos. Se
+// sanean con el mismo validador que el runner (timingSamples: campos finitos,
+// hitos dentro de la pared o null) y además se exige coherencia de segmentos:
+// el reloj define agentMs como la suma de los cuatro tramos, así que una fila
+// cuyos tramos no suman su pared (más allá del error de coma flotante) es
+// imposible y se descarta entera. Un hito ausente o inválido queda null, fuera
+// de la mediana y contado aparte (observados/turnos): nunca cuenta como cero.
+
+const TIMING_SEGMENTS = ['agentMs', 'modelOnlyMs', 'toolOnlyMs', 'overlapMs', 'otherMs'];
+const TIMING_MILESTONES = ['firstAssistantTextMs', 'firstToolStartMs'];
+
+// Margen para la suma de tramos: el reloj acumula cada tramo con una suma flotante
+// por muestreo, así que la igualdad con agentMs es aproximada; 1e-6 relativo absorbe
+// ese error y sigue rechazando contradicciones reales (p. ej. tramos de 900 con
+// pared de 100).
+const TOLERANCIA_SUMA_SEGMENTOS = 1e-6;
+
+function segmentosCoherentes(row) {
+  const suma = row.modelOnlyMs + row.toolOnlyMs + row.overlapMs + row.otherMs;
+  return Math.abs(suma - row.agentMs) <= TOLERANCIA_SUMA_SEGMENTOS * Math.max(1, row.agentMs);
+}
+
+function medianP95(values) {
+  const sorted = [...values].sort((a, b) => a - b);
+  return { median: percentile(sorted, 0.5), p95: percentile(sorted, 0.95) };
+}
+
+/**
+ * Agrega por caso las filas de timing QA presentes en los resultados.
+ * @param {Array<{flow:string,caseId:string,timing?:object[]}>} results
+ * @returns {null | {turns:number, discarded:number, cases:Array<object>} }
+ *   null si no llegó ninguna fila; `turns`/`discarded` son los denominadores
+ *   reales: filas válidas agregadas y filas descartadas por inválidas o incoherentes.
+ */
+export function summarizeTiming(results) {
+  const byCase = new Map();
+  let turns = 0;
+  let discarded = 0;
+  for (const r of results ?? []) {
+    if (!Array.isArray(r?.timing)) continue;
+    const sane = timingSamples(r.timing);
+    discarded += r.timing.length - sane.length;
+    const rows = sane.filter(segmentosCoherentes);
+    discarded += sane.length - rows.length;
+    if (!rows.length) continue;
+    const key = JSON.stringify([r.flow, r.caseId]);
+    if (!byCase.has(key)) byCase.set(key, { flow: r.flow, caseId: r.caseId, rows: [] });
+    for (const row of rows) byCase.get(key).rows.push(row);
+    turns += rows.length;
+  }
+  if (!turns && !discarded) return null;
+  const cases = [...byCase.values()]
+    .map(({ flow, caseId, rows }) => {
+      const entry = { flow, caseId, turns: rows.length };
+      for (const k of TIMING_SEGMENTS) entry[k] = medianP95(rows.map((row) => row[k]));
+      for (const k of TIMING_MILESTONES) {
+        const seen = rows.map((row) => row[k]).filter((v) => Number.isFinite(v) && v >= 0);
+        entry[k] = seen.length
+          ? { observed: seen.length, ...medianP95(seen) }
+          : { observed: 0, median: null, p95: null };
+      }
+      return entry;
+    })
+    .sort((a, b) => (a.flow + a.caseId).localeCompare(b.flow + b.caseId));
+  return { turns, discarded, cases };
+}
+
 /** Cambios respecto al informe anterior: casos que empeoraron, mejoraron o son nuevos. */
 export function trend(previous, current) {
   const prev = new Map((previous?.cases ?? []).map((c) => [`${c.flow}::${c.caseId}`, c]));
@@ -140,7 +210,45 @@ export function trend(previous, current) {
   return { globalDelta, worse, better, added };
 }
 
-export function markdown(summary, verdict, meta = {}, tr = null) {
+function timingMarkdown(timing) {
+  const out = [
+    '',
+    '## Tiempos del agente (QA)',
+    '',
+    `Turnos con fila válida: ${timing.turns}. Filas descartadas en el resumen: ${timing.discarded}.`,
+    'La muestra incluye turnos con fila válida, también si su caso falló. Los intentos sin fila no cuentan como cero.',
+  ];
+  if (!timing.turns) return out;
+  const ms = (v) => (v === null ? 'sin dato' : `${Math.round(v)}`);
+  const hito = (h, turns) => `${ms(h.median)} (${h.observed}/${turns})`;
+  out.push(
+    'Se mide dentro de agent.run, no el TTFT del proveedor ni la entrega al usuario.',
+    '',
+    'Pared y segmentos disjuntos (ms; mediana / p95). Los percentiles de los segmentos no se suman.',
+    '',
+    '| Caso | Turnos | Agente | Solo modelo | Solo herramientas | Solape | Otros |',
+    '|---|---:|---:|---:|---:|---:|---:|',
+  );
+  for (const c of timing.cases) {
+    const values = TIMING_SEGMENTS.map((k) => `${ms(c[k].median)} / ${ms(c[k].p95)}`);
+    out.push(`| ${[`${c.flow}/${c.caseId}`, c.turns, ...values].join(' | ')} |`);
+  }
+  out.push(
+    '',
+    'Hitos desde el inicio de agent.run (ms; mediana solo sobre turnos observados):',
+    '',
+    '| Caso | 1er texto (observados/turnos) | 1ª herramienta (observados/turnos) |',
+    '|---|---:|---:|',
+  );
+  for (const c of timing.cases) {
+    out.push(
+      `| ${c.flow}/${c.caseId} | ${hito(c.firstAssistantTextMs, c.turns)} | ${hito(c.firstToolStartMs, c.turns)} |`,
+    );
+  }
+  return out;
+}
+
+export function markdown(summary, verdict, meta = {}, tr = null, timing = null) {
   const out = [];
   out.push(`# Batería E2E${meta.label ? `: ${meta.label}` : ''}`);
   if (meta.partialOnly) {
@@ -152,6 +260,10 @@ export function markdown(summary, verdict, meta = {}, tr = null) {
   out.push('');
   if (meta.when) out.push(`Fecha: ${meta.when}${meta.target ? ` · Entorno: ${meta.target}` : ''}`);
   if (meta.commit) out.push(`Commit: ${meta.commit}`);
+  if (meta.measurement?.mode === 'scripted') out.push('Modo: guionizado, sin modelo real.');
+  if (meta.measurement?.mode === 'real') {
+    out.push(`Modo: modelo real solicitado (${meta.measurement.modelId}).`);
+  }
   out.push('');
   out.push(
     `**${verdict.ok ? 'CUMPLE' : 'NO CUMPLE'}**: global ${pct(summary.global.rate)} (${summary.global.passes}/${summary.global.runs}), cota inferior 95 %: ${pct(summary.global.wilsonLower)}`,
@@ -182,6 +294,7 @@ export function markdown(summary, verdict, meta = {}, tr = null) {
       `| ${flow} | ${f.critical ? 'sí' : 'no'} | ${pct(f.rate)} (${f.passes}/${f.runs}) | ${pct(f.wilsonLower)} | ${f.medianMs} | ${f.p95Ms} |`,
     );
   }
+  if (timing) out.push(...timingMarkdown(timing));
   if (summary.flaky.length) out.push('', '## Flakes', ...summary.flaky.map((c) => `- ${c}`));
   if (summary.broken.length)
     out.push('', '## Rotos (fallan siempre)', ...summary.broken.map((c) => `- ${c}`));

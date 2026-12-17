@@ -292,3 +292,115 @@ describe('e2e troceo de respuestas largas en Telegram', () => {
     }
   });
 });
+
+describe('fuentes largas sin formato de enlace, corpus ES/EN', () => {
+  const fuente = (n: number) =>
+    'https://fuentes.example/informes/2026/muestra.pdf?referencia=' +
+    'Ab1-9_'.repeat(n) +
+    '&version=42';
+
+  it.each([
+    [
+      'ES desnuda',
+      'Revisa la evidencia antes de descargar.',
+      'Es la versión revisada.',
+      519,
+      '',
+      '',
+    ],
+    [
+      'EN desnuda',
+      'Check the supporting evidence first.',
+      'Read the final appendix too.',
+      545,
+      '',
+      '',
+    ],
+    [
+      'ES entre ángulos',
+      'El informe usa el corte de diciembre.',
+      'Esta es la fuente primaria.',
+      507,
+      '<',
+      '>',
+    ],
+    [
+      'EN entre ángulos',
+      'This edition keeps the original figures.',
+      'Table one is the source.',
+      570,
+      '<',
+      '>',
+    ],
+    [
+      'ES entre paréntesis',
+      'Consulta el detalle del informe completo.',
+      'Fin del seguimiento.',
+      526,
+      '(',
+      ')',
+    ],
+    [
+      'EN URL en texto plano',
+      'Compare both summaries before the meeting.',
+      'Original source, not a mirror.',
+      551,
+      '',
+      '',
+    ],
+  ])(
+    'mantiene una fuente íntegra en una burbuja: %s',
+    async (caso, inicio, fin, piezas, abre, cierra) => {
+      const url = fuente(piezas);
+      const cuerpo = `${inicio.repeat(31).replaceAll('.', '. ').trimEnd()} ${abre}${url}${cierra} ${fin}`;
+      await send(cuerpo, caso.endsWith('plano') ? { format: 'plain' } : {});
+      expect(state.sent.length).toBeGreaterThan(1);
+      const vistas = state.sent.map((m) => visible(m.text));
+      expect(vistas.every((s) => s.length <= LIMIT)).toBe(true);
+      expect(vistas.filter((s) => s.includes(`${abre}${url}${cierra}`)).length).toBe(1);
+      expect(words(vistas.join(' '))).toEqual(words(cuerpo));
+    },
+  );
+
+  it.each([
+    'Listo. Fuente: https://fuentes.example/publicacion?a=1&b=2',
+    'Done. Source: https://fuentes.example/publication#audit',
+  ])('no aumenta el número de burbujas de una respuesta corta', async (text) => {
+    await send(text);
+    expect(state.sent.map((m) => visible(m.text))).toEqual([text]);
+  });
+
+  it('conserva código y el enlace Markdown junto a una fuente desnuda larga', async () => {
+    const url = fuente(521);
+    const codigo = 'const vigente = precio >= 0 && marca < 42;  ';
+    const texto = [
+      'Contexto de auditoría. '.repeat(52),
+      '',
+      '```ts',
+      codigo,
+      '```',
+      '',
+      `Original: ${url}`,
+      'Resumen: [Ver informe](https://fuentes.example/resumen?revision=42&v=1).',
+    ].join('\n');
+    await send(texto);
+    const render = state.sent.map((m) => m.text).join('\n');
+    expect(render).toContain(
+      '<pre><code class="language-ts">const vigente = precio &gt;= 0 &amp;&amp; marca &lt; 42;  </code></pre>',
+    );
+    expect(render).toContain(
+      '<a href="https://fuentes.example/resumen?revision=42&amp;v=1">Ver informe</a>',
+    );
+    expect(state.sent.map((m) => visible(m.text)).some((s) => s.includes(url))).toBe(true);
+  });
+
+  it('una fuente que excede incluso 4.096 unidades no bloquea la entrega ni pierde caracteres', async () => {
+    const url = fuente(710);
+    expect(url.length).toBeGreaterThan(LIMIT);
+    await send(url);
+    const textos = state.sent.map((m) => visible(m.text));
+    expect(textos.length).toBeGreaterThan(1);
+    expect(textos.every((s) => s.length <= LIMIT)).toBe(true);
+    expect(textos.join('') === url).toBe(true);
+  });
+});

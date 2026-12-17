@@ -95,6 +95,10 @@ export function formatApproval(
   const showArgs = opts.showArgs ?? true;
   reason = approvalReasonSpanish(reason);
   const target = typeof call.args._target === 'string' ? call.args._target : '';
+  const uploadWarning =
+    call.tool === 'browser' && call.args.action === 'upload'
+      ? 'La página podría enviar el fichero automáticamente al seleccionarlo.'
+      : '';
   // cuentas: si la herramienta resolvió el nombre a una web exacta (gateHint), se pregunta por esa.
   const exactSite = /^[a-z0-9-]+(\.[a-z0-9-]+)+$/.test(target) ? target : '';
   if (call.tool === 'cuentas' && call.args.action === 'codigo_registro') {
@@ -170,6 +174,7 @@ export function formatApproval(
     }
     const raw = [
       `¿Permito esta acción en el navegador?`,
+      uploadWarning,
       `Elemento: ${shown}`,
       context ? `Parte de: ${sliceSafe(context, 300)}` : '',
       summary ? `Datos de la página:\n${sliceSafe(summary, 700)}` : '',
@@ -293,8 +298,11 @@ export function formatApproval(
     return deniedAltered(call.tool);
   }
   const tail = params ? `\nParámetros:\n${params}` : '';
-  const raw = `¿Permito ${call.tool}?\n${reason}${tail}`;
-  return withinBudget(raw, `¿Permito ${call.tool}?\n${redactSecrets(reason)}${tail}`, call.tool);
+  const head = uploadWarning
+    ? `¿Permito ${call.tool}?\n${uploadWarning}`
+    : `¿Permito ${call.tool}?`;
+  const raw = `${head}\n${reason}${tail}`;
+  return withinBudget(raw, `${head}\n${redactSecrets(reason)}${tail}`, call.tool);
 }
 
 /** Format, bidi and zero-width characters: what is read is not what runs. */

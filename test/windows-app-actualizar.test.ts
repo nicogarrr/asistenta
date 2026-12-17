@@ -23,6 +23,16 @@ const EXE_NAME = 'Asistenta-Instalador-0.2.0.exe';
 const EXE_URL = `https://github.com/nicogarrr/asistenta/releases/download/v0.2.0/${EXE_NAME}`;
 const SHA_URL = `https://github.com/nicogarrr/asistenta/releases/download/v0.2.0/${SHA_ASSET}`;
 const hex = (b: Buffer) => createHash('sha256').update(b).digest('hex');
+const PREVIO = Buffer.from('MZ paquete de la versión anterior; solo fixture');
+const PREVIO_NOMBRE = 'Asistenta-Instalador-0.1.0.exe';
+const PREVIO_URL =
+  'https://github.com/nicogarrr/asistenta/releases/download/v0.2.0/Asistenta-Instalador-0.1.0.exe';
+const asset = (name: string, browser_download_url: string) => ({ name, browser_download_url });
+
+/** Metadatos de un canal de publicación simulado; las rutas nunca salen a red. */
+function releaseAssets(assets: unknown[], tag = 'v0.2.0') {
+  return JSON.stringify({ tag_name: tag, assets });
+}
 
 type Routes = Record<string, { status?: number; body: string | Buffer; url?: string }>;
 function fakeFetch(routes: Routes, calls: string[] = []): typeof fetch {
@@ -51,13 +61,17 @@ const good = (): Routes => ({
   [EXE_URL]: { body: EXE },
 });
 
-async function run(args: string[], routes: Routes, extra: { platform?: NodeJS.Platform } = {}) {
+async function run(
+  args: string[],
+  routes: Routes,
+  extra: { platform?: NodeJS.Platform; current?: string } = {},
+) {
   const out: string[] = [];
   const launched: Array<[string, string[]]> = [];
   const calls: string[] = [];
   const code = await instaladoAutoupdateCommand(args, dir, {
     fetch: fakeFetch(routes, calls),
-    current: '0.1.0',
+    current: extra.current ?? '0.1.0',
     platform: extra.platform ?? 'win32',
     tmpDir: join(dir, 'tmp'),
     launch: (exe, flags) => launched.push([exe, flags]),
@@ -163,6 +177,81 @@ describe('pa autoupdate en la copia instalada con el .exe', () => {
     expect(r.code).toBe(1);
     expect(r.launched).toEqual([]);
     expect(r.text).toContain('sin instalador adjunto');
+  });
+
+  it('no lanza el paquete de otra versión aunque su SHA-256 sea correcto', async () => {
+    const routes: Routes = {
+      [RELEASES_API]: {
+        body: releaseAssets([asset(PREVIO_NOMBRE, PREVIO_URL), asset(SHA_ASSET, SHA_URL)]),
+      },
+      [SHA_URL]: { body: `${hex(PREVIO)}  ${PREVIO_NOMBRE}\n` },
+      [PREVIO_URL]: { body: PREVIO },
+    };
+    const r = await run(['now'], routes, { current: '0.1.1' });
+    expect(r.code).toBe(1);
+    expect(r.calls).toEqual([RELEASES_API]);
+    expect(r.launched).toEqual([]);
+    expect(existsSync(join(dir, 'tmp'))).toBe(false);
+  });
+
+  it.each([true, false])(
+    'elige el instalador exacto y no descarga el obsoleto (obsoleto primero: %s)',
+    async (primero) => {
+      const routes = good();
+      const binarios = [asset(PREVIO_NOMBRE, PREVIO_URL), asset(EXE_NAME, EXE_URL)];
+      if (!primero) binarios.reverse();
+      routes[RELEASES_API] = { body: releaseAssets([...binarios, asset(SHA_ASSET, SHA_URL)]) };
+      routes[SHA_URL] = { body: `${hex(PREVIO)}  ${PREVIO_NOMBRE}\n${hex(EXE)}  ${EXE_NAME}\n` };
+      routes[PREVIO_URL] = { body: PREVIO };
+      const r = await run(['now'], routes);
+      expect(r.code).toBe(0);
+      expect(r.calls).toEqual([RELEASES_API, SHA_URL, EXE_URL]);
+      expect(r.launched).toEqual([[join(dir, 'tmp', EXE_NAME), ['/S']]]);
+      expect(readFileSync(join(dir, 'tmp', EXE_NAME))).toEqual(EXE);
+    },
+  );
+
+  it('sin huella de la versión exacta no descarga el exe ni deja un temporal', async () => {
+    const routes = good();
+    routes[SHA_URL] = { body: `${hex(PREVIO)}  ${PREVIO_NOMBRE}\n` };
+    const r = await run(['now'], routes);
+    expect(r.code).toBe(1);
+    expect(r.calls).toEqual([RELEASES_API, SHA_URL]);
+    expect(r.launched).toEqual([]);
+    expect(r.text).toContain('No descargo el instalador');
+    expect(existsSync(join(dir, 'tmp'))).toBe(false);
+  });
+
+  it('si hay dos huellas contradictorias para el mismo exe, rechaza antes de descargarlo', async () => {
+    const routes = good();
+    routes[SHA_URL] = { body: `${hex(EXE)}  ${EXE_NAME}\n${hex(PREVIO)}  ${EXE_NAME}\n` };
+    const r = await run(['now'], routes);
+    expect(r.code).toBe(1);
+    expect(r.calls).toEqual([RELEASES_API, SHA_URL]);
+    expect(r.launched).toEqual([]);
+  });
+
+  it('metadatos con dos adjuntos del mismo nombre no eligen uno arbitrariamente', async () => {
+    const routes = good();
+    routes[RELEASES_API] = {
+      body: releaseAssets([
+        asset(EXE_NAME, EXE_URL),
+        asset(EXE_NAME, PREVIO_URL),
+        asset(SHA_ASSET, SHA_URL),
+      ]),
+    };
+    const r = await run(['now'], routes);
+    expect(r.code).toBe(1);
+    expect(r.calls).toEqual([RELEASES_API]);
+    expect(r.launched).toEqual([]);
+  });
+
+  it('el canal estable nunca aplica una versión anterior a la instalada', async () => {
+    const r = await run(['now'], good(), { current: '0.10.0' });
+    expect(r.code).toBe(0);
+    expect(r.calls).toEqual([RELEASES_API]);
+    expect(r.launched).toEqual([]);
+    expect(existsSync(join(dir, 'tmp'))).toBe(false);
   });
 
   it('fuera de Windows no hace nada; con órdenes raras deja la ayuda de siempre', async () => {

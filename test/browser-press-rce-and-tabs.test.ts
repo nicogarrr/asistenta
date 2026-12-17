@@ -207,7 +207,19 @@ function runWithDom<T>(
       }
     },
   };
+  const queriedStyles = new WeakMap<object, { overflowX: string; overflowY: string }>();
   g.document = {
+    querySelectorAll: (selector: string) => {
+      const matches: Array<ReturnType<typeof fakeElement> & { getClientRects: () => number[] }> =
+        [];
+      if (page.visibleSelectors.has(selector)) {
+        const panel = page.scrollableContainers.get(selector) ?? null;
+        const node = Object.assign(fakeElement(panel), { getClientRects: () => [1] });
+        if (panel) queriedStyles.set(node, panel);
+        matches.push(node);
+      }
+      return { length: matches.length, item: (index: number) => matches[index] };
+    },
     body: { innerText: '' },
     scrollingElement: {
       scrollHeight: page.maxScrollY + 600,
@@ -218,10 +230,10 @@ function runWithDom<T>(
       scrollWidth: page.maxScrollX + 800,
     },
   };
-  g.getComputedStyle = () => ({
-    overflowX: box?.overflowX ?? 'visible',
-    overflowY: box?.overflowY ?? 'visible',
-  });
+  g.getComputedStyle = (node?: object) => {
+    const style = (node ? queriedStyles.get(node) : undefined) ?? box;
+    return { overflowX: style?.overflowX ?? 'visible', overflowY: style?.overflowY ?? 'visible' };
+  };
   try {
     return cb();
   } finally {
@@ -610,7 +622,14 @@ describe('browser press RCE fix, multi-tab, scroll, and dialog surfacing', () =>
         direction: 'down',
         amount: 350,
       });
-      expect(inBox).toEqual({ scrollX: 0, scrollY: 350, maxScrollY: 1000, visible: false });
+      expect(inBox).toEqual({
+        scrollX: 0,
+        scrollY: 350,
+        maxScrollY: 1000,
+        visible: false,
+        maxScrollX: 0,
+        targetScroll: 'moved',
+      });
 
       // Non-scrollable element calls scrollIntoViewIfNeeded
       page.visibleSelectors.add('#footer-btn');

@@ -103,6 +103,31 @@ describe('hybridRank', () => {
     expect(hits).toEqual([]);
   });
 
+  it('con puerta léxica, el coseno no resucita un parcial que no cubre la pregunta', async () => {
+    // «talla» compartida da coseno alto, pero la puerta dice que la nota no
+    // responde a la talla de pantalón: fuera. El rescate puro (léxico 0)
+    // sigue entrando por el umbral semántico.
+    const emb = fakeEmbedder({
+      'talla de pantalon': [1, 0],
+      'la talla de zapatos es la 43': [1, 0],
+      'guarda la bicicleta en el garaje': [1, 0],
+    });
+    const items = [
+      { text: 'la talla de zapatos es la 43', lexical: 1, gate: false },
+      { text: 'guarda la bicicleta en el garaje', lexical: 0, gate: false },
+    ];
+    const hits = await hybridRank({
+      query: 'talla de pantalon',
+      items,
+      text: (e) => e.text,
+      lexical: (e) => e.lexical,
+      lexicalGate: (e) => e.gate,
+      embedder: emb,
+      limit: 10,
+    });
+    expect(hits.map((h) => h.text)).toEqual(['guarda la bicicleta en el garaje']);
+  });
+
   it('caches vectors: a repeated text is not embedded twice', async () => {
     const emb = fakeEmbedder({ q: [1, 0], a: [1, 0] });
     const run = () =>

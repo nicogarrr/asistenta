@@ -32,7 +32,7 @@ import { dirname, join } from 'node:path';
 import { revocarPorCategoriaPerfil } from '../personal/entrevista.js';
 import { AlmacenPersonal, PERSONAL_FILE } from '../personal/estado.js';
 import { foldAccents } from '../text.js';
-import type { OwnerProfile, ProfileFact } from './profile.js';
+import { type OwnerProfile, type ProfileFact, profileFactPromptLine } from './profile.js';
 
 export const CATEGORIAS_PERFIL = [
   'identidad',
@@ -328,6 +328,28 @@ const EFECTOS: ReadonlyArray<{ patron: RegExp; efecto: string }> = [
 ];
 
 /**
+ * Solo el bloque inicial ya renderizado para esta petición. No buscamos en
+ * citas, historial ni otras notas, ni fiamos una referencia a un ID recortado
+ * o ambiguo. Un mismo ID dos veces no identifica una frase concreta.
+ */
+function perfilVisible(contexto: string | undefined): Map<string, string | null> {
+  const lines = new Map<string, string | null>();
+  const open = '<perfil>\n';
+  const close = '\n</perfil>';
+  if (!contexto?.startsWith(open)) return lines;
+  const end = contexto.indexOf(close, open.length);
+  const next = contexto.charAt(end + close.length);
+  if (end < 0 || (next && next !== '\n')) return lines;
+  for (const line of contexto.slice(open.length, end).split('\n')) {
+    const id = /^- \[([^\]]+)\] \(/.exec(line)?.[1];
+    // Una etiqueta literal puede acabar en el bloque volátil al partir el
+    // contexto. No referenciamos una línea que el modelo podría ver partida.
+    if (id) lines.set(id, lines.has(id) || line.includes('<') ? null : line);
+  }
+  return lines;
+}
+
+/**
  * Preferencias vigentes que aplican a este turno, con su efecto concreto.
  * Registra cada aplicación (la prueba) y devuelve la nota para el prompt:
  * el modelo sabe qué debe cambiar y el dueño puede auditarlo después.
@@ -336,6 +358,8 @@ export function aplicarPreferencias(
   perfil: OwnerProfile,
   registro: RegistroAplicaciones,
   superficie: string,
+  /** Nota de contexto que recibirá este turno; sin ella se conserva la cita. */
+  contexto?: string,
 ): { nota: string; aplicadas: AplicacionPreferencia[] } {
   const preferencias = perfil
     .load()
@@ -345,6 +369,14 @@ export function aplicarPreferencias(
         (f.categoria === 'preferencias' || clasificarCategoria(f.text) === 'preferencias'),
     );
   const aplicadas: AplicacionPreferencia[] = [];
+  const visibles = perfilVisible(contexto);
+  const ids = new Set<string>();
+  const ambiguos = new Set<string>();
+  for (const { id } of preferencias) {
+    if (ids.has(id)) ambiguos.add(id);
+    ids.add(id);
+  }
+  const lineas: string[] = [];
   for (const hecho of preferencias) {
     const t = fold(hecho.text);
     const efecto = EFECTOS.find((e) => e.patron.test(t))?.efecto;
@@ -358,13 +390,18 @@ export function aplicarPreferencias(
     };
     registro.registrar(aplicacion);
     aplicadas.push(aplicacion);
+    const ref = `[${hecho.id}]`;
+    const cita = `«${hecho.text}»`;
+    const duplicada =
+      !ambiguos.has(hecho.id) &&
+      visibles.get(hecho.id) === profileFactPromptLine(hecho) &&
+      Buffer.byteLength(ref, 'utf8') < Buffer.byteLength(cita, 'utf8');
+    // La cita íntegra queda en <perfil> y en el registro. Si no está en el
+    // prompt (tope, deduplicación, nueva revisión), la nota sigue siendo autónoma.
+    lineas.push(`- ${duplicada ? ref : cita} → ${efecto}`);
   }
   if (!aplicadas.length) return { nota: '', aplicadas };
-  const nota = [
-    '<preferencias-aplicadas>',
-    ...aplicadas.map((a) => `- «${a.preferencia}» → ${a.efecto}`),
-    '</preferencias-aplicadas>',
-  ].join('\n');
+  const nota = ['<preferencias-aplicadas>', ...lineas, '</preferencias-aplicadas>'].join('\n');
   return { nota, aplicadas };
 }
 

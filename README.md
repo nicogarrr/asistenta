@@ -28,6 +28,12 @@
 
 > The assistant speaks Spanish: the screenshots below show its real Spanish interface.
 
+## What's new (16 Dec 2026)
+
+- **Orbit, a Jarvis-style spatial interface (`pa orbit`).** Floating panels over your webcam: say "tasks, email, scores and music" and they open in parallel; pinch to click, sweep your hand to close everything. Free: your camera, MediaPipe hand tracking in your browser, image never leaves your PC. Music opens Spotify search; tasks/email/scores panels say plainly they are not wired live yet instead of inventing your data. Guide (Spanish): [docs/orbit.md](docs/orbit.md).
+- **Stardive inside Asistenta: phone control from Windows.** Android over ADB and iPhone through the iCTRL runner, behind `PA_MOVIL_PUENTE=1` with a local token, every tap approved by you, one run per device and final actions (send/pay/delete) never repeated by accident. Voice without another paid API: Hex/Gboard dictation or local Whisper. The bridge is in `deploy/stardive/`; the iOS runner is signed and installed separately, and a real-phone session is still pending physical validation. Guide (Spanish): [docs/iphone-stardive.md](docs/iphone-stardive.md).
+- **Sharper memory and tools.** The agent bench went to 86/86 turn decisions and exact tool loading, with local recall and recovery that avoids repeating actions after a cut.
+
 ## A quick look
 
 <p><img src="docs/img/panel.jpg" alt="Asistenta's local web panel with a pending email approval, the chat, goals and routines, with sample data" width="100%" /></p>
@@ -51,6 +57,8 @@
 
 ## What makes it different
 
+- **Orbit: talk and gesture, panels appear.** `pa orbit` puts floating panels over your webcam — voice order, pinch to click, hand sweep to close — free and local. See [What's new](#whats-new-16-dec-2026).
+- **Your phone, from your PC.** Android (ADB) and iPhone (iCTRL/Stardive) control with your approval on every tap and no accidental double-sends. See [What's new](#whats-new-16-dec-2026).
 - **It drives your PC for real.** It sees the screen and uses the mouse and keyboard: opens apps, clicks and types for you (Computer Use).
 - **Your TV, from the chat.** It wakes your LG TV with Wake-on-LAN and handles apps, volume and channels. Simple orders with `/tv` run instantly, without spending model tokens.
 - **Speaker mode.** `/altavoz pc` or `/altavoz tele`: every voice note you send plays as it arrives, on the PC or the TV.
@@ -89,7 +97,7 @@ Read that honestly: **+0.010 over Muse is a narrow lead, not a solid win.** It i
 
 - [What makes it different](#what-makes-it-different) · [Where it stands](#where-it-stands-13-dec-2026)
 - [What it is and how it works](#what-it-is-and-how-it-works)
-- [Start here (Windows)](#start-here-windows-10-minutes) · [.exe installer](#exe-installer-recommended)
+- [Start here (Windows)](#start-here-windows-10-minutes) · [.exe installer](#exe-installer-recommended-when-the-release-publishes-it)
 - [What you can do](#what-you-can-do)
 - [Memory and learning](#memory-and-learning) · [Savings (ahorro)](#savings-ahorro) · [Connections](#connections-calendar-github-and-gerarai) · [Daily budget](#daily-budget)
 - [What is free](#what-is-free)
@@ -124,7 +132,7 @@ In this guide `pa` means `node dist\cli.js`, run from the Asistenta folder.
 2. Download Asistenta. Best with git, so it updates itself: `git clone https://github.com/nicogarrr/asistenta` (if Windows says "git is not recognized", install it free from https://git-scm.com and open a new window). "Code -> Download ZIP" also works (unzip before opening anything), but then it does not self-update: download the ZIP again for a new version. Put it outside OneDrive (e.g. `C:\Asistenta`): OneDrive locks files and the install fails.
 3. In Telegram, talk to @BotFather, create your bot with `/newbot` and copy the token it gives you.
 4. Get the model key from your provider's website (OpenCode by default). This is the only paid part.
-5. With internet access, double-click `instalar.bat`. It checks Node and npm, downloads the pieces, installs, compiles and asks for the token and the key (they are not shown as you paste them). If you see "Windows protected your PC", click "More info" and then "Run anyway" (on a Spanish Windows: «Más información» and «Ejecutar de todas formas»).
+5. With internet access, double-click `instalar.bat`. It checks Node and npm, downloads the pieces, installs, compiles and asks for the token and the key (they are not shown as you paste them). If you see "Windows protected your PC", stop there: do not click "Run anyway". Check the folder came from the official repository (github.com/nicogarrr/asistenta); if in doubt, do not use that copy and, if you need a fresh one, clone the official repository into another folder (the old one stays as it is). Only consider the `.exe` installer if the same official release publishes both the `.exe` and its `Asistenta-Instalador.sha256`, the hash matches and Windows does not warn or block again; if any is missing or Windows blocks it, do not install.
 6. When asked, send "hola" to your bot and confirm on the PC that it is you. That way only you can talk to it.
 7. Double-click `levantar.bat`. If something is missing, you will see a green/red list with the fix for each failure.
 8. Write to your bot. Done.
@@ -132,9 +140,9 @@ In this guide `pa` means `node dist\cli.js`, run from the Asistenta folder.
 
 If something goes wrong, `node dist\cli.js iniciar --solo-comprobar` tells you what is missing without starting anything.
 
-### .exe installer (recommended)
+### .exe installer (recommended when the release publishes it)
 
-With the `Asistenta-Instalador-<version>.exe` installer you need neither Node nor consoles: next, next, done. It installs without administrator rights, appears in "Add or remove programs", can start with the PC and leaves a tray icon (open panel, pause, restart, see status). How to build and use it: [docs/app-windows.md](docs/app-windows.md). The `instalar.bat` steps remain equally valid.
+When the official release publishes the installer and its hash (there may be none published yet), the `Asistenta-Instalador-<version>.exe` installer needs neither Node nor consoles: next, next, done. It installs without administrator rights, appears in "Add or remove programs", can start with the PC and leaves a tray icon (open panel, pause, restart, see status). How to build and use it: [docs/app-windows.md](docs/app-windows.md). The `instalar.bat` steps remain equally valid.
 
 To uninstall an .exe install: Settings -> Apps -> Asistenta -> Uninstall. Your data and keys stay unless you tick the box to delete them.
 
@@ -320,7 +328,7 @@ Every option, commented, is in [`.env.example`](.env.example). More in [Configur
 
 ## FAQ and troubleshooting
 
-**Installing shows "Windows protected your PC".** Click "More info" and then "Run anyway". It happens with new programs Windows does not know yet.
+**Installing shows "Windows protected your PC".** Stop there: do not click "Run anyway". Check you downloaded Asistenta from the official repository (github.com/nicogarrr/asistenta); if the warning persists, do not install that way. The `.exe` installer is only an option when the official release publishes both file and hash, the hash matches and Windows does not warn again.
 
 **The install fails with locked files.** It is almost always OneDrive or the antivirus. Move the folder outside OneDrive (for example `C:\Asistenta`) and run `instalar.bat` again.
 

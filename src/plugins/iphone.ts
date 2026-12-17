@@ -43,9 +43,20 @@ export async function ocrCapturaIphone(
   }
 }
 
-/** ¿Pasos sueltos en el iPhone? Solo con `PA_IPHONE_GESTOS=1` (por defecto, apagados). */
-export function gestosActivados(env: NodeJS.ProcessEnv = process.env): boolean {
-  return (env.PA_IPHONE_GESTOS ?? '').trim() === '1';
+/**
+ * ¿Pasos sueltos en el iPhone? Si ya hay puente ESP32 configurado
+ * (`iphone:url` en el vault o `PA_IPHONE_URL`), van encendidos por defecto,
+ * como ya pasaba con BLE; `PA_IPHONE_GESTOS=0` los apaga y `=1` los fuerza
+ * aunque no se vea puente. La Gate sigue preguntando cada paso.
+ */
+export function gestosActivados(
+  env: NodeJS.ProcessEnv = process.env,
+  puenteConfigurado = false,
+): boolean {
+  const flag = (env.PA_IPHONE_GESTOS ?? '').trim();
+  if (flag === '0') return false;
+  if (flag === '1') return true;
+  return puenteConfigurado;
 }
 
 /**
@@ -72,8 +83,20 @@ export function iphoneToolDeps(env: NodeJS.ProcessEnv = process.env): IphoneTool
     stop: async () => (await client()).stop(),
     home: async () => (await client()).home(),
     ocr: (jpeg) => ocrCapturaIphone(jpeg),
-    // Pasos sueltos (tocar, escribir, abrir app...): apagados salvo PA_IPHONE_GESTOS=1.
-    gestos: gestosActivados(),
+    // Pasos sueltos (tocar, escribir, abrir app...): encendidos si hay puente
+    // configurado (vault iphone:url o PA_IPHONE_URL); PA_IPHONE_GESTOS=0 apaga.
+    // Se resuelve al usarlos porque el vault es asíncrono.
+    gestos: async () => {
+      let puente = Boolean(env.PA_IPHONE_URL?.trim());
+      if (!puente) {
+        try {
+          puente = Boolean(await vaultGet('iphone:url'));
+        } catch {
+          puente = false;
+        }
+      }
+      return gestosActivados(env, puente);
+    },
     manos: {
       tap: async (x, y) => (await client()).tap(x, y),
       swipe: async (x1, y1, x2, y2) => (await client()).swipe(x1, y1, x2, y2),

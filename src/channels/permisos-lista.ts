@@ -21,8 +21,8 @@ function dateLabel(since: number | null): string {
 }
 
 /**
- * `/permisos lista`: un «Siempre» por línea con herramienta, dónde vale y desde
- * cuándo. Solo lectura: no lleva botones ni concede nada, y nunca muestra los
+ * `/permisos lista`: un grupo por herramienta y chat, con la fecha del primer
+ * permiso guardado. No lleva botones ni concede nada, y nunca muestra los
  * argumentos guardados, rutas ni secretos (solo el nombre de la herramienta).
  * Quitar uno sigue siendo escribir /permisos revocar.
  */
@@ -42,9 +42,10 @@ export function formatPermisosLista(
     .map((r) => `• ${r.tool} — ${chatLabel(r.chat, currentChat)} — ${dateLabel(r.since)}`);
   if (sorted.length > MAX_LINES) lines.push(`… y ${sorted.length - MAX_LINES} más.`);
   return [
-    `Permisos «siempre» (${rows.length}):`,
+    `Grupos de permisos «siempre» (${rows.length}):`,
     ...lines,
-    `Para quitar uno, dime cuál, por ejemplo /permisos revocar ${sorted[0]?.tool ?? 'shell'} (o añade «este chat» para quitarlo solo aquí).`,
+    'Cada línea agrupa los permisos de una herramienta en un chat. Que aparezca aquí no implica permiso para todas sus acciones. La fecha es la del primero que se guardó.',
+    `Al revocar una herramienta se quitan sus permisos del ámbito indicado. Para hacerlo, escribe, por ejemplo /permisos revocar ${sorted[0]?.tool ?? 'shell'} (o añade «este chat» para quitarlos solo aquí).`,
   ].join('\n');
 }
 

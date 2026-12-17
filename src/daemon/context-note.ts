@@ -5,7 +5,7 @@
  * de ARCHITECTURE.md); cli.ts lo reexporta para no cambiar ningún import.
  */
 
-import { buildNowNote } from '../datecontext.js';
+import { buildNowNote, localDay } from '../datecontext.js';
 import type { Store } from '../db.js';
 import { envSwitchOn } from '../env-flags.js';
 import { log } from '../log.js';
@@ -19,7 +19,7 @@ import type { SessionStore } from '../memory/sessions.js';
 import { ENTRY_SEPARATOR, type MemorySnapshot } from '../memory/snapshot.js';
 import { ownerReadScopes } from '../memory/superficies.js';
 import type { WorkstreamStore } from '../memory/workstreams.js';
-import { type MemoryStore, memoryScopesFor } from '../memory.js';
+import { type MemoryStore, memoriaCaducada, memoryScopesFor } from '../memory.js';
 import { clearInterrupted, describeBusy, interruptedTasks, openBusyItems } from '../ocupada.js';
 import { renderPersonality } from '../personality.js';
 import type { ProjectContextStore } from '../project-context.js';
@@ -110,8 +110,15 @@ export function buildContextNote(
   const seenLearned = new Set<string>();
   const memoryEntries: ReturnType<MemoryStore['allIn']> = [];
   let crossScopeEntries = 0;
-  for (const scope of readScopes) {
-    for (const entry of memory.all(scope)) {
+  const today = localDay();
+  for (const [scope, entries] of memory.allByScope(readScopes)) {
+    for (const entry of entries) {
+      // Siguen contando en la cabecera, pero no pueden ocultar un hecho
+      // vigente con el mismo id o texto que venga de otra superficie.
+      if (entry.supersededBy !== null || memoriaCaducada(entry, today)) {
+        memoryEntries.push(entry);
+        continue;
+      }
       if (seenIds.has(entry.id)) continue;
       // La misma regla aprendida en dos superficies es una regla, no dos
       // líneas pineadas compitiendo por el tope de contexto.
@@ -123,7 +130,7 @@ export function buildContextNote(
       memoryEntries.push(entry);
     }
   }
-  const renderedMemory = renderMemoryContext(memoryEntries, undefined, {
+  const renderedMemory = renderMemoryContext(memoryEntries, today, {
     query: request,
     selective: envSwitchOn('PA_MEMORIA_SELECTIVA'),
   });
@@ -261,7 +268,9 @@ export function buildContextNote(
     try {
       const texts = [
         ...(snapshot?.load().split(ENTRY_SEPARATOR) ?? []),
-        ...memoryEntries.filter((e) => !e.supersededBy).map((e) => e.text),
+        ...memoryEntries
+          .filter((e) => e.supersededBy === null && !memoriaCaducada(e, today))
+          .map((e) => e.text),
       ];
       const dates = upcomingDatesNote(upcomingDates(texts, new Date(), 1));
       if (dates) parts.push(dates);

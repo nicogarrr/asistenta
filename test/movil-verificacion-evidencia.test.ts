@@ -1,0 +1,219 @@
+import { createHash } from 'node:crypto';
+import { expect, it } from 'vitest';
+import { pasoMovil, unverifiedDone } from '../src/core/hecho.js';
+import { encodePng } from '../src/entregables/png.js';
+import { type PuenteFetch, PuenteMovil } from '../src/movil/puente.js';
+import { GuardiaRunMovil } from '../src/movil/run-guard.js';
+import { createMovilControlTool } from '../src/tools/movil-control.js';
+
+const gesto = { plataforma: 'iphone', action: 'tocar', x: 10, y: 20, run_id: 'a' } as const;
+const deslizar = { ...gesto, action: 'deslizar', x2: 10, y2: 5 } as const;
+const leer = { plataforma: 'iphone', action: 'leer', run_id: 'a', verificacion: 'cambio' } as const;
+const step = (action: string, r: unknown) => ({
+  tool: 'movil_control',
+  action,
+  ok: true,
+  movil: pasoMovil(action, r),
+});
+
+function simular(primeraLectura: Record<string, unknown>) {
+  let lecturas = 0;
+  let toques = 0;
+  const fetcher: PuenteFetch = async (_, init) => {
+    const { accion } = JSON.parse(init?.body ?? '{}');
+    if (accion === 'tocar' || accion === 'deslizar') toques++;
+    const respuesta =
+      accion === 'leer' && ++lecturas === 1
+        ? primeraLectura
+        : { ok: true, entrega: 'hecho', texto: 'Resultado simulado' };
+    return { ok: true, status: 200, text: async () => JSON.stringify(respuesta) };
+  };
+  const puente = new PuenteMovil('http://127.0.0.1', 'prueba', fetcher);
+  const guardia = new GuardiaRunMovil();
+  const tool = createMovilControlTool(() => puente, { guardia, cuentaAtrasMs: 0 });
+  return { tool, guardia, toques: () => toques };
+}
+
+it('si falla look se puede verificar el gesto no final sin repetirlo', async () => {
+  const { tool, guardia, toques } = simular({ ok: false, entrega: 'desconocido' });
+  const entrada = await tool.execute('m', { ...deslizar, look: true });
+  const paso = step('deslizar', entrada);
+  expect(entrada.details).toMatchObject({ entrega: 'hecho', lecturaFallida: true });
+  expect(unverifiedDone('Hecho', [paso])).toContain('pendiente');
+  expect(guardia.estado('iphone').needs).toHaveLength(1);
+  const bloqueado = await tool.execute('m2', deslizar);
+  expect(bloqueado.details).toMatchObject({ entrega: 'no-enviado', duplicada: true });
+  const ver = await tool.execute('l', leer);
+  expect(unverifiedDone('Hecho', [paso, step('leer', ver)])).toBeNull();
+  expect(toques()).toBe(1);
+});
+
+it.each([
+  { ok: true },
+  { ok: true, texto: '   ' },
+  { ok: true, texto: 'No hay controles', lectura_disponible: false },
+  { ok: true, texto: 'Sin elementos. Prueba pantalla.' },
+  { ok: true, texto: 'Sin elementos con texto en pantalla.' },
+  { ok: true, texto: 'sin lectura', entrega: 'desconocido' },
+  { ok: true, texto: 'fallo', entrega: 'no-enviado' },
+])('una respuesta de leer sin evidencia no confirma ni genera vista: %o', async (respuesta) => {
+  const { tool, guardia, toques } = simular(respuesta);
+  await tool.execute('m', { ...gesto, finalidad: 'confirmar', objetivo: 'prueba' });
+  const r = await tool.execute('l', leer);
+  expect(r.details).not.toHaveProperty('verificado');
+  expect(r.details).not.toHaveProperty('vista');
+  expect(guardia.estado('iphone').needs).toHaveLength(1);
+  expect((await tool.execute('v', leer)).details).toMatchObject({ verificado: 'a' });
+  expect(toques()).toBe(1);
+});
+
+it.each(['desconocido', 'no-enviado'])(
+  'una entrega %s contradictoria con ok no permite repetir el toque',
+  async (entrega) => {
+    let llamadas = 0;
+    const bridge = new PuenteMovil('http://127.0.0.1', 'prueba', async () => {
+      llamadas++;
+      return { ok: true, status: 200, text: async () => JSON.stringify({ ok: true, entrega }) };
+    });
+    const tool = createMovilControlTool(() => bridge, {
+      guardia: new GuardiaRunMovil(),
+      cuentaAtrasMs: 0,
+    });
+    const final = { ...gesto, finalidad: 'confirmar', objetivo: 'prueba' } as const;
+    const inicial = await tool.execute('m', final);
+    expect(inicial.details).toMatchObject({ entrega: 'desconocido', estado_run: 'needs' });
+    const repetir = await tool.execute('m2', { ...final, run_id: 'b' });
+    expect(repetir.details).toMatchObject({ entrega: 'no-enviado', duplicada: true });
+    expect(llamadas).toBe(1);
+  },
+);
+
+it.each(['corregir', 'cancelar'])(
+  'si se decide %s durante look, se descarta la vista tardía sin repetir el gesto',
+  async (via) => {
+    const guardia = new GuardiaRunMovil();
+    const ctl = new AbortController();
+    const llamadas: string[] = [];
+    const bridge = new PuenteMovil('http://127.0.0.1', 'prueba', async (_, init) => {
+      const { accion } = JSON.parse(init?.body ?? '{}');
+      llamadas.push(accion);
+      if (accion === 'leer') {
+        if (via === 'corregir') guardia.revocarPorCorreccion('iphone');
+        else ctl.abort();
+      }
+      return { ok: true, status: 200, text: async () => '{"ok":true,"texto":"Vista tardía"}' };
+    });
+    const tool = createMovilControlTool(() => bridge, { guardia });
+    const r = await tool.execute('m', { ...deslizar, look: true }, ctl.signal);
+    expect(r.details).toMatchObject({
+      entrega: 'hecho',
+      lecturaFallida: true,
+      estado_run: 'needs',
+    });
+    expect(r.details).not.toHaveProperty('vista');
+    expect(llamadas).toEqual(['deslizar', 'leer']);
+  },
+);
+
+it('frena el toque si una vista antigua solo era un aviso sin controles', async () => {
+  const texto = 'Sin elementos. Prueba pantalla.';
+  const { tool, toques } = simular({ ok: true, texto });
+  const vista = createHash('sha256').update('iphone\0').update(texto).digest('hex').slice(0, 20);
+  const r = await tool.execute('m', { ...gesto, vista });
+  expect(r.details).toMatchObject({ entrega: 'no-enviado', vistaInvalida: true });
+  expect(toques()).toBe(0);
+});
+
+const pngBueno = encodePng(1, 1, new Uint8Array([0x3e, 0x8d, 0xaf]));
+const base64Bueno = pngBueno.toString('base64');
+
+function puenteConCaptura(captura: unknown) {
+  const acciones: string[] = [];
+  const guardia = new GuardiaRunMovil();
+  const puente = new PuenteMovil('http://127.0.0.1', 'token-de-prueba', async (_, init) => {
+    const { accion } = JSON.parse(init?.body ?? '{}');
+    acciones.push(accion);
+    if (captura === 'puente-no-disponible' && accion === 'pantalla') {
+      throw Object.assign(new Error('Puente ficticio desconectado'), { code: 'ECONNREFUSED' });
+    }
+    const respuesta = {
+      ok: true,
+      texto: 'Respuesta ficticia',
+      ...(accion === 'pantalla' && captura !== undefined ? { imagen_png_base64: captura } : {}),
+    };
+    return { ok: true, status: 200, text: async () => JSON.stringify(respuesta) };
+  });
+  const tool = createMovilControlTool(() => puente, { guardia, cuentaAtrasMs: 0 });
+  return { acciones, guardia, tool };
+}
+
+const resultadoPantalla = { ...leer, action: 'pantalla' } as const;
+
+const corrupto = Buffer.from(pngBueno);
+corrupto[41] = (corrupto[41] ?? 0) ^ 1;
+
+it.each([
+  ['ausente', undefined, 'sin-captura'],
+  ['vacía', '', 'sin-captura'],
+  ['texto base64', 'aG9sYQ==', 'captura-invalida'],
+  ['base64 no válido', '!!!=', 'captura-invalida'],
+  [
+    'base64 no canónico',
+    `${base64Bueno.slice(0, 20)}    ${base64Bueno.slice(20)}`,
+    'captura-invalida',
+  ],
+  ['solo firma PNG', 'iVBORw0KGgo=', 'captura-invalida'],
+  [
+    'cabecera e IEND sin datos',
+    Buffer.concat([pngBueno.subarray(0, 33), pngBueno.subarray(-12)]).toString('base64'),
+    'captura-invalida',
+  ],
+  ['PNG truncado', pngBueno.subarray(0, -4).toString('base64'), 'captura-invalida'],
+  ['CRC de datos incorrecto', corrupto.toString('base64'), 'captura-invalida'],
+])('una captura %s no verifica ni reintenta', async (_, captura, problema) => {
+  const { acciones, guardia, tool } = puenteConCaptura(captura);
+  await tool.execute('m', { ...gesto, finalidad: 'enviar', objetivo: 'prueba local' });
+  const antes = acciones.length;
+  const r = await tool.execute('v', resultadoPantalla);
+  expect(r.details).not.toHaveProperty('verificado');
+  expect(r.details).toMatchObject({ problema_lectura: problema });
+  expect(r.content.every((c) => c.type !== 'image')).toBe(true);
+  expect(guardia.estado('iphone').needs).toHaveLength(1);
+  expect(acciones.slice(antes)).toEqual(['pantalla']);
+});
+
+it('un PNG estructuralmente válido conserva la lectura y correlación con el run', async () => {
+  const { acciones, guardia, tool } = puenteConCaptura(pngBueno.toString('base64'));
+  await tool.execute('m', { ...gesto, finalidad: 'enviar', objetivo: 'prueba local' });
+  const r = await tool.execute('v', resultadoPantalla);
+  expect(r.details).toMatchObject({ entrega: 'hecho', verificado: 'a' });
+  expect(r.content).toContainEqual({
+    type: 'image',
+    mimeType: 'image/png',
+    data: pngBueno.toString('base64'),
+  });
+  expect(guardia.estado('iphone').needs).toEqual([]);
+  expect(acciones).toEqual(['tocar', 'pantalla']);
+});
+
+it('una captura sin evidencia se distingue de no llegar al puente', async () => {
+  const { acciones, tool } = puenteConCaptura('puente-no-disponible');
+  const r = await tool.execute('v', resultadoPantalla);
+  expect(r.details).toMatchObject({ entrega: 'no-enviado' });
+  expect(r.details).not.toHaveProperty('problema_lectura');
+  expect(r.details).not.toHaveProperty('verificado');
+  expect(r.content[0]).toMatchObject({
+    type: 'text',
+    text: expect.stringMatching(/puente Stardive no responde/),
+  });
+  expect(acciones).toEqual(['pantalla']);
+});
+
+it('el árbol vacío tiene un problema de evidencia sin certificar ni repetir', async () => {
+  const { tool, toques } = simular({ ok: true, texto: 'Sin elementos. Prueba pantalla.' });
+  await tool.execute('m', { ...gesto, finalidad: 'enviar', objetivo: 'prueba local' });
+  const r = await tool.execute('v', leer);
+  expect(r.details).toMatchObject({ problema_lectura: 'sin-controles' });
+  expect(r.details).not.toHaveProperty('verificado');
+  expect(toques()).toBe(1);
+});

@@ -107,6 +107,8 @@ describe('¿qué sabes de mí? y olvida eso', () => {
       'if (isOwnerDm(inbound, vigilanteOwnerId) && (await answerOwnerFacts(inbound))) return;',
     );
     const turn = readFileSync(new URL('../src/daemon/run-turn.ts', import.meta.url), 'utf8');
-    expect(turn).toContain('if (nudge.worth && !factSaved && !nudgeRejected) {');
+    expect(turn.replace(/\s+/g, ' ')).toContain(
+      "nudge.worth && !factSaved && !nudgeRejected && aprendizajeTurnoPermitido(paths.state, 'automatico', ownerSaid)",
+    );
   });
 });

@@ -23,6 +23,7 @@ import { existsSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { timingSamples } from './timing-results.mjs';
 
 const CHILD = fileURLToPath(new URL('./child.mjs', import.meta.url));
 const DEFAULT_TIMEOUT_MS = 60_000;
@@ -112,7 +113,8 @@ function runOneChild(modulePath, c, run, repeats, opts) {
   const timeoutMs = c.timeoutMs ?? opts.defaultTimeoutMs ?? DEFAULT_TIMEOUT_MS;
   const graceMs = opts.killGraceMs ?? DEFAULT_KILL_GRACE_MS;
   const leakGraceMs = opts.leakGraceMs ?? DEFAULT_LEAK_GRACE_MS;
-  const started = Date.now();
+  const started = performance.now();
+  const elapsed = () => Math.max(0, Math.round(performance.now() - started));
   const resultPath = join(
     tmpdir(),
     `pa-e2e-${process.pid}-${c.flow}-${c.id}-${run}-${Math.random().toString(36).slice(2)}.json`.replace(
@@ -150,7 +152,7 @@ function runOneChild(modulePath, c, run, repeats, opts) {
         caseId: c.id,
         run,
         ok: false,
-        ms: Date.now() - started,
+        ms: elapsed(),
         error: `no pude lanzar el caso: ${err instanceof Error ? err.message : String(err)}`,
       });
       return;
@@ -180,7 +182,7 @@ function runOneChild(modulePath, c, run, repeats, opts) {
       caseId: c.id,
       run,
       ok: false,
-      ms: Date.now() - started,
+      ms: elapsed(),
       error: `el caso superó ${timeoutMs} ms`,
     });
     const onTimeout = () => {
@@ -224,7 +226,7 @@ function runOneChild(modulePath, c, run, repeats, opts) {
             caseId: c.id,
             run,
             ok: false,
-            ms: Date.now() - started,
+            ms: elapsed(),
             error: `el proceso del caso no arrancó en ${STARTUP_GRACE_MS} ms`,
           }),
         );
@@ -247,7 +249,7 @@ function runOneChild(modulePath, c, run, repeats, opts) {
         caseId: c.id,
         run,
         ok: false,
-        ms: Date.now() - started,
+        ms: elapsed(),
         error: `no pude lanzar el caso: ${e.message}`,
       });
     });
@@ -258,19 +260,19 @@ function runOneChild(modulePath, c, run, repeats, opts) {
       if (existsSync(resultPath)) {
         try {
           const parsed = JSON.parse(readFileSync(resultPath, 'utf8'));
+          const timing = timingSamples(parsed.timing);
           r = {
             ...base,
             ok: Boolean(parsed.ok),
-            ms: Number.isFinite(Number(parsed.ms))
-              ? Math.max(0, Number(parsed.ms))
-              : Date.now() - started,
+            ms: Number.isFinite(Number(parsed.ms)) ? Math.max(0, Number(parsed.ms)) : elapsed(),
             ...(parsed.error ? { error: String(parsed.error) } : {}),
+            ...(timing.length ? { timing } : {}),
           };
         } catch {
           r = {
             ...base,
             ok: false,
-            ms: Date.now() - started,
+            ms: elapsed(),
             error: 'el fichero de resultado no se pudo leer',
           };
         }
@@ -279,7 +281,7 @@ function runOneChild(modulePath, c, run, repeats, opts) {
         r = {
           ...base,
           ok: false,
-          ms: Date.now() - started,
+          ms: elapsed(),
           error: `el proceso del caso terminó sin resultado (exit ${code ?? '?'})${tail ? `: ${tail.slice(0, 300)}` : ''}`,
         };
       }

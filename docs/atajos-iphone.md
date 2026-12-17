@@ -41,7 +41,7 @@ Desde Safari o Amazon: Compartir → *Mandar a Asistenta*.
 
 ## Órdenes desde Asistenta: que haga cosas en tu iPhone
 
-El PC no puede lanzar un atajo en el iPhone por su cuenta, pero sí mandarle un correo. Desde iOS 17 una automatización «Al recibir un correo» se ejecuta sola. Así Asistenta puede pedirle al iPhone que **abra una app**, **mande un WhatsApp o un iMessage**, **cree un recordatorio o un evento** o **ponga música**. Antes de cada orden te pide permiso en Telegram.
+El PC no puede lanzar un atajo en el iPhone por su cuenta, pero sí mandarle un correo. Desde iOS 17 una automatización «Al recibir un correo» se ejecuta sola. Así Asistenta puede pedirle al iPhone que **abra una app o una dirección web**, **mande un WhatsApp o un iMessage**, **llame**, **cree un recordatorio, un evento, una alarma, un temporizador o una nota**, **ponga música**, **encienda/apague la linterna o el foco**, **ajuste el brillo** o **copie texto al portapapeles**; y un `ping` comprueba el montaje sin hacer nada. Antes de cada orden te pide permiso en Telegram (salvo el `ping`); WhatsApp, iMessage y llamada preguntan cada vez, sin «Siempre» reutilizable. Guía completa: [iphone-control-total.md](iphone-control-total.md).
 
 Cómo funciona:
 
@@ -56,13 +56,25 @@ Acciones y campos del JSON:
 | accion | campos |
 |---|---|
 | `abrir_app` | `app` |
+| `abrir_url` | `url` (solo http/https) |
 | `whatsapp` | `para`, `texto` |
 | `imessage` | `para`, `texto` |
+| `llamada` | `para` |
 | `recordatorio` | `texto`, `cuando` (opcional) |
 | `evento` | `titulo`, `cuando`, `fin` (opcional) |
 | `musica` | `busqueda` |
+| `alarma` | `cuando`, `titulo` (opcional) |
+| `temporizador` | `minutos` (0–1440, admite «1,5») |
+| `nota` | `texto`, `titulo` (opcional) |
+| `linterna` | `modo`: encender/apagar/alternar |
+| `foco` | `modo`: encender/apagar (el modo de foco concreto se elige al montar el atajo) |
+| `brillo` | `nivel`: 0–100 |
+| `portapapeles` | `texto` |
+| `ping` | — (solo comprueba que el atajo contesta) |
 
-Atajo **Orden de Asistenta**: *Obtener diccionario de* la entrada del atajo, luego *Obtener valor* de `accion` y un *Si* por cada acción, usando las acciones normales de Atajos (Abrir app, Enviar mensaje de WhatsApp, Enviar mensaje, Añadir recordatorio, Añadir evento, Buscar en Apple Music y Reproducir). Al final, *Obtener contenido de URL* a `/api/atajo/resultado` con el mismo encabezado `Authorization`.
+Atajo **Orden de Asistenta**: *Obtener diccionario de* la entrada del atajo, anti-duplicados por `id` (archivo `asistenta-ordenes.txt` en iCloud Drive: si el `id` ya está, no se ejecuta otra vez), luego *Obtener valor* de `accion` y un *Si* por cada acción, usando las acciones normales de Atajos (Abrir app, Abrir URL, Enviar mensaje de WhatsApp, Enviar mensaje, Llamar, Añadir recordatorio, Añadir evento, Buscar en Apple Music y Reproducir, Crear alarma, Iniciar temporizador, Crear nota, Ajustar linterna, Establecer foco, Ajustar brillo, Copiar al portapapeles). Al final, *Obtener contenido de URL* a `/api/atajo/resultado` con el mismo encabezado `Authorization`.
+
+**Respaldo por polling**: si el correo tarda o falla, una automatización periódica puede recoger las órdenes pendientes en `GET /api/atajo/ordenes` (mismo token del panel) y ejecutar «Orden de Asistenta» con cada una. Cada orden se entrega por polling una sola vez y caduca a los 30 minutos sin ejecutarse; el anti-duplicados por `id` evita repetirla si también llegó por correo.
 
 Sin comprobar en un iPhone real: si la automatización de correo pasa el cuerpo del correo como entrada (si pasa el correo entero, añade *Obtener texto de* la entrada), si WhatsApp manda el mensaje sin pedir confirmación, y cuánto tarda Mail en recibir el correo (con Gmail en la app Mail puede ir por intervalos, no al momento).
 

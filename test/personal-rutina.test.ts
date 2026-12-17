@@ -5,6 +5,7 @@ import {
   aplicarRutinaCommand,
   franjaActiva,
   inferirSueno,
+  parseHoraMin,
   parseRutinaCommand,
   proponerTrabajo,
   RutinaPersonal,
@@ -80,6 +81,41 @@ it('sueño aprendido de la actividad, sin inventarlo con pocos días', () => {
   expect(inferirSueno(actividadDiaria(5, [8, 20]), TZ)).toBeNull();
 });
 
+it('el sueño debe tocar la madrugada aunque la pausa diurna sea más larga', () => {
+  const actividad = actividadDiaria(14, [6, 8, 18, 19, 21, 22]);
+  // De 9 a 18 sin actividad y de 23 a 6 sin actividad. Solo el segundo es sueño.
+  expect(inferirSueno(actividad, TZ)).toMatchObject({ inicioMin: 23 * 60, finMin: 6 * 60 });
+});
+
+it('solo aprende de turnos humanos del dueño y de marcas ya ocurridas de cada persona', () => {
+  const db = mkDb();
+  const r = new RutinaPersonal(db, { timeZone: () => TZ, ownerId: () => 42 });
+  const ahora = Date.UTC(2026, 10, 16, 12);
+  const actividad = actividadDiaria(14, [8, 10, 13, 17, 20, 22]);
+  // No hay columna de texto: el cálculo necesita solo marcas, rol y ámbito.
+  db.exec(`CREATE TABLE sessions (id TEXT PRIMARY KEY, scope TEXT);
+    CREATE TABLE session_turns (session_id TEXT, role TEXT, at INTEGER);
+    INSERT INTO sessions VALUES ('grupo','telegram:group:42'), ('otro','telegram:dm:421'),
+      ('dueño','telegram:cuenta:42:123#viajes'), ('local','local#main');`);
+  const add = db.prepare('INSERT INTO session_turns VALUES (?,?,?)');
+  for (const at of actividad) {
+    add.run('otro', 'user', at);
+    add.run('grupo', 'user', at);
+    add.run('dueño', 'assistant', at);
+    r.registrarActividad('otra', at + 30 * 24 * H);
+  }
+  expect(r.aprendidas('dueno', ahora).sueno).toBeNull();
+  expect(r.aprendidas('otra', ahora).sueno).toBeNull();
+  for (const [i, at] of actividad.entries()) {
+    add.run(i < actividad.length / 2 ? 'dueño' : 'local', 'user', at);
+  }
+  expect(r.aprendidas('dueno', ahora).sueno).toMatchObject({ inicioMin: 1380, finMin: 480 });
+  expect(r.aprendidas('otra', ahora).sueno).toBeNull();
+  expect(
+    new RutinaPersonal(db, { timeZone: () => TZ }).aprendidas('dueno', ahora).sueno,
+  ).toBeNull();
+});
+
 it('trabajo solo se propone; lo declarado gana al sueño aprendido', () => {
   const actividad = actividadDiaria(14, [9, 11, 13, 15, 17, 21]);
   expect(proponerTrabajo(actividad, TZ)?.inicioMin).toBe(9 * 60);
@@ -122,6 +158,43 @@ it('3 descartes del carril en 48 h lo pausan una semana; un aceptado despausa', 
   expect(r.carrilPausado('dueno', 'feed', now + 8 * 24 * H)).toBe(false);
   r.registrarAceptado('dueno', 'feed', now + H);
   expect(r.carrilPausado('dueno', 'feed', now + 2 * H)).toBe(false);
+});
+
+it('la pausa dura siete días completos aunque los descartes ya salieron de sus 48 h', () => {
+  const db = mkDb();
+  const r = new RutinaPersonal(db, { timeZone: () => TZ });
+  for (const h of [-47, -24, 0]) r.registrarDescarte('dueno', 'feed', LUN_10 + h * H);
+  // Simulamos un reinicio del proceso a mitad de la pausa.
+  const nueva = new RutinaPersonal(db, { timeZone: () => TZ });
+  expect(nueva.carrilPausado('dueno', 'feed', LUN_10 + 3 * 24 * H)).toBe(true);
+  expect(nueva.carrilPausado('dueno', 'feed', LUN_10 + 7 * 24 * H - 1)).toBe(true);
+  expect(nueva.carrilPausado('dueno', 'feed', LUN_10 + 7 * 24 * H)).toBe(false);
+  nueva.registrarAceptado('dueno', 'feed', LUN_10 + 4 * 24 * H);
+  expect(nueva.carrilPausado('dueno', 'feed', LUN_10 + 3 * 24 * H)).toBe(true);
+  expect(nueva.carrilPausado('dueno', 'feed', LUN_10 + 4 * 24 * H)).toBe(false);
+  expect(nueva.descartesNetos('dueno', LUN_10 - 1)).toBe(2);
+});
+
+it('un descarte aislado no renueva la pausa y tres descartes dispersos no la activan', () => {
+  const r = new RutinaPersonal(mkDb());
+  for (const h of [-49, -30, 0]) r.registrarDescarte('dueno', 'ojo', LUN_10 + h * H);
+  expect(r.carrilPausado('dueno', 'ojo', LUN_10)).toBe(false);
+  for (const h of [-1, 0, 0, 3 * 24]) r.registrarDescarte('dueno', 'feed', LUN_10 + h * H);
+  expect(r.carrilPausado('dueno', 'feed', LUN_10 + 4 * 24 * H)).toBe(true);
+  expect(r.carrilPausado('dueno', 'feed', LUN_10 + 8 * 24 * H)).toBe(false);
+});
+
+it('encuentra huecos de un minuto sin arrastrar segundos y respeta el salto de marzo', () => {
+  const r = new RutinaPersonal(mkDb(), { timeZone: () => TZ });
+  r.declarar('dueno', 'foco', [1], 9 * 60, 10 * 60 + 1);
+  r.declarar('dueno', 'sueno', [1], 10 * 60 + 2, 13 * 60);
+  expect(r.proximaVentana('dueno', 'normal', LUN_10 + 39_125)).toBe(LUN_10 + 60_000);
+  expect(r.proximaVentana('dueno', 'alta', LUN_10 + 39_125)).toBe(LUN_10 + 39_125);
+  r.declarar('dueno', 'sueno', [6], 23 * 60, 2 * 60 + 30);
+  // A la 01:59:30 CET el siguiente minuto es ya 03:00 CEST.
+  expect(r.proximaVentana('dueno', 'normal', Date.UTC(2026, 2, 29, 0, 59, 30))).toBe(
+    Date.UTC(2026, 2, 29, 1),
+  );
 });
 
 it('árbitro: rutina, descartes y presupuesto por persona en todos los carriles', () => {
@@ -178,6 +251,46 @@ it('comando de rutina en llano', () => {
   );
   expect(texto).toContain('foco: 09:00–11:00 lun–vie');
   expect(texto).toContain('Ahora estás en: foco');
+});
+
+it.each([
+  ['duermo de las 23:30 a las 7:30 entre semana', 'sueno', 1410, 450, [1, 2, 3, 4, 5]],
+  ['trabajo de 9 a 18 de lunes a viernes', 'trabajo', 540, 1080, [1, 2, 3, 4, 5]],
+  ['foco 9h30 – 11h30 lunes, miércoles y viernes', 'foco', 570, 690, [1, 3, 5]],
+  ['sueño 23.30-7.30 todos los días', 'sueno', 1410, 450, [0, 1, 2, 3, 4, 5, 6]],
+  ['libre 9h–12h sábado y domingo', 'libre', 540, 720, [6, 0]],
+] as const)('entiende horarios cotidianos «%s»', (texto, tipo, inicioMin, finMin, dias) => {
+  expect(parseRutinaCommand(texto)).toEqual({ kind: 'declarar', tipo, inicioMin, finMin, dias });
+});
+
+it('los horarios incompletos y modificaciones ambiguas no alteran la rutina', () => {
+  expect(parseHoraMin('7:')).toBeNull();
+  expect(parseHoraMin('7.')).toBeNull();
+  for (const texto of [
+    'foco 9-11 constructor',
+    'foco 9-11 lunes a nadie',
+    'borrar foco lunes',
+    'presupuesto 6 o 7',
+  ]) {
+    expect(parseRutinaCommand(texto).kind).toBe('error');
+  }
+});
+
+it('la revisión usa fechas locales y ordena los plazos por instante aunque cambie el huso', () => {
+  const r = new RutinaPersonal(mkDb(), { timeZone: () => 'Asia/Kathmandu' });
+  r.declarar('dueno', 'foco', [1], 14 * 60, 16 * 60 + 1);
+  const revision = revisionPersonal({
+    objetivos: [],
+    compromisos: [
+      { titulo: 'Tren', venceAt: '2026-12-14T20:00:00Z', actualizadoAt: null },
+      { titulo: 'Vuelo', venceAt: '2026-12-15T00:00:00+05:45', actualizadoAt: null },
+    ],
+    rutina: r,
+    now: LUN_10,
+  });
+  expect(revision.pidenDecision[0]).toContain('Vuelo');
+  expect(revision.pidenDecision[1]).toContain('2026-12-15');
+  expect(revision.texto).toContain('16:01');
 });
 
 it('revisión personal: bloqueados, vencidos y estancados en orden, con ventana', () => {

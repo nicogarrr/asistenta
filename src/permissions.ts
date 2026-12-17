@@ -422,7 +422,33 @@ export function scopeKey(tool: string, action: string, args: Record<string, unkn
  * «Enviar» en el navegador autorizaba cualquier envío, borrado o reserva posterior,
  * en cualquier chat; con `servicio` y `windows` pasaba lo mismo.
  */
-export const ACTION_SCOPED_TOOLS: ReadonlySet<string> = new Set(['browser', 'servicio', 'windows']);
+export const ACTION_SCOPED_TOOLS: ReadonlySet<string> = new Set([
+  'browser',
+  'servicio',
+  'windows',
+  // iPhone: un «Siempre» a abrir una app concreta (o a un toque concreto) no
+  // autoriza cualquier orden/toque posterior en el teléfono; vale solo para
+  // esa acción con esos mismos argumentos. Mensajería y llamada ni eso:
+  // preguntan cada vez (ver #isScopeBlockedForCall).
+  'iphone_orden',
+  'iphone',
+  'iphone_pantalla',
+  // Puente Stardive-Windows: igual que iphone_pantalla, un «Siempre» vale
+  // solo para esa acción exacta (abrir esa app); tocar/escribir ni eso.
+  'movil_control',
+]);
+
+/** Tocar/escribir en el móvil por el puente: jamás permiso reutilizable. */
+const MOVIL_CONTROL_NUNCA_REUTILIZABLE = new Set([
+  'tocar',
+  'escribir',
+  'deslizar',
+  'inicio',
+  'atras',
+]);
+
+/** Órdenes al iPhone que salen hacia otra persona: jamás permiso reutilizable. */
+const IPHONE_ORDEN_NUNCA_REUTILIZABLE = new Set(['whatsapp', 'imessage', 'llamada']);
 
 /**
  * Clave del «Siempre» de las órdenes de shell no arriesgadas (ni borrar, ni instalar,
@@ -1410,11 +1436,14 @@ export class Gate {
    * The ask-browser-effect rule's match, as a method so the gestor's
    * classifyEffect reuses exactly the same evidence the rule fires on: a
    * click or Enter on an element that sends, publishes, deletes or books.
+   * drag acts on the page exactly like a click (it can drop a card on
+   * «confirm»), and a hover can be the trigger a site arms actions with:
+   * both get the same look before anyone calls them ordinary browsing.
    */
   #isBrowserEffect(c: ToolCall): boolean {
     if (c.tool !== 'browser') return false;
     const action = argString(c.args, 'action');
-    if (!['click', 'press'].includes(action)) return false;
+    if (!['click', 'press', 'drag', 'hover'].includes(action)) return false;
     const target = argString(c.args, '_target');
     const { element, places } = splitTarget(target);
     // On a page that talks about money, any button or Enter asks.
@@ -1529,6 +1558,11 @@ export class Gate {
     const action = argString(c.args, 'action');
     if (c.tool === 'shell') return true;
     if (this.#isMailSend(c)) return true;
+    // Un WhatsApp/iMessage/llamada desde el iPhone llega a otra persona y no
+    // se deshace: como el correo saliente, pregunta cada vez aunque el humano
+    // pulse «Siempre» (ese «Siempre» solo cubre órdenes exactas inocuas).
+    if (c.tool === 'iphone_orden' && IPHONE_ORDEN_NUNCA_REUTILIZABLE.has(action)) return true;
+    if (this.#isMovilMutante(c)) return true;
     if (c.tool === 'browser' && (action === 'exec_js' || isBrowserPerAction(c))) return true;
     if (
       c.tool === 'computer' &&
@@ -1561,6 +1595,8 @@ export class Gate {
     if (tool === 'shell') return true;
     if (action === null) return false;
     if (tool === 'correo' && MAIL_SEND_ACTIONS.has(action)) return true;
+    if (tool === 'iphone_orden' && IPHONE_ORDEN_NUNCA_REUTILIZABLE.has(action)) return true;
+    if (tool === 'movil_control' && MOVIL_CONTROL_NUNCA_REUTILIZABLE.has(action)) return true;
     if (tool === 'browser' && ['exec_js', 'download', 'upload'].includes(action)) return true;
     // Un lote no se puede inspeccionar desde la clave: se trata como peligroso.
     if (tool === 'computer' && (COMPUTER_NEVER_SCOPED.has(action) || action === 'batch')) {
@@ -1680,6 +1716,21 @@ export class Gate {
     return c.tool === 'correo' && MAIL_SEND_ACTIONS.has(argString(c.args, 'action'));
   }
 
+  /**
+   * Tocar/escribir/deslizar en el teléfono por el puente Stardive-Windows
+   * (movil_control): un sí fresco cada vez, como enviar correo. Ni memo, ni
+   * «Siempre», ni sesión, ni fullControl, ni ventana de gracia: la pantalla
+   * cambia entre toque y toque y un permiso reutilizable sería un permiso
+   * permanente sobre sus cuentas. Abrir una app concreta sí admite un
+   * «Siempre» exacto (ACTION_SCOPED_TOOLS) y mirar es lectura.
+   */
+  #isMovilMutante(c: ToolCall): boolean {
+    return (
+      c.tool === 'movil_control' &&
+      MOVIL_CONTROL_NUNCA_REUTILIZABLE.has(argString(c.args, 'action'))
+    );
+  }
+
   #isGoalActivate(c: ToolCall): boolean {
     return c.tool === 'objetivo' && argString(c.args, 'action') === 'activar';
   }
@@ -1782,6 +1833,7 @@ export class Gate {
       this.#isCredentialish(call) ||
       this.#isPaymentConfirmation(call) ||
       this.#isMailSend(call) ||
+      this.#isMovilMutante(call) ||
       this.#isFactoryInstall(call) ||
       this.#isGoalActivate(call) ||
       this.#isGestionEjecutar(call) ||
@@ -1844,6 +1896,12 @@ export class Gate {
         const action = argString(c.args, 'action');
         return ['screenshot', 'state', 'apps'].includes(action) ? 'lee' : null;
       }
+      case 'movil_control': {
+        // Puente Stardive-Windows (iCTRL/ADB): mirar es lectura; el resto
+        // mueve el teléfono y pregunta (tocar/escribir, cada vez).
+        const action = argString(c.args, 'action');
+        return ['estado', 'pantalla', 'leer'].includes(action) ? 'lee' : null;
+      }
       case 'iphone_pantalla': {
         // WebDriverAgent: mirar es lectura; tocar, escribir, abrir e inicio mueven un
         // teléfono real con cuentas reales: opacos, siempre preguntan.
@@ -1852,9 +1910,10 @@ export class Gate {
       }
       case 'iphone_orden': {
         // Mandar una orden al iPhone (abrir una app, un WhatsApp a alguien…) sale del PC
-        // y no se deshace: opaca, siempre pregunta. Solo estado/configurar leen.
+        // y no se deshace: opaca, pregunta. Solo estado/configurar leen, y ping
+        // no hace nada en el teléfono salvo confirmar que el atajo contesta.
         const action = argString(c.args, 'action');
-        return action === 'estado' || action === 'configurar' ? 'lee' : null;
+        return action === 'estado' || action === 'configurar' || action === 'ping' ? 'lee' : null;
       }
       case 'iphone': {
         // run/home/stop mueven un telefono real: opacos, siempre preguntan.
@@ -2874,6 +2933,8 @@ export class Gate {
     const gestionEjecutar = this.#isGestionEjecutar(call);
     // Enviar correo: Nico ve el borrador exacto y lo aprueba cada vez.
     const mailSend = this.#isMailSend(call);
+    // Tocar el móvil por el puente: un sí fresco cada vez (#isMovilMutante).
+    const movilMutante = this.#isMovilMutante(call);
     // Vault/descarga/subida en el navegador: un sí fresco por acción.
     const browserPerAction = isBrowserPerAction(call);
     // The gestor's per-step effect guard: a reason string here forces the ask
@@ -2902,6 +2963,7 @@ export class Gate {
       !goalActivate &&
       !gestionEjecutar &&
       !mailSend &&
+      !movilMutante &&
       !browserPerAction &&
       !noStanding
     ) {
@@ -2939,7 +3001,14 @@ export class Gate {
     // asking. Checked here rather than in the loop that honours allow rules, because
     // that loop only runs when no ask rule matched and a purchase flow trips the ask
     // rules on every single click.
-    if (!forced && !factoryInstall && !mailSend && !browserPerAction && this.#isPreflight(call)) {
+    if (
+      !forced &&
+      !factoryInstall &&
+      !mailSend &&
+      !movilMutante &&
+      !browserPerAction &&
+      this.#isPreflight(call)
+    ) {
       return this.#record(call, {
         verdict: 'allow',
         reason: 'pre-payment stage of a purchase flow',
@@ -2962,6 +3031,7 @@ export class Gate {
       !goalActivate &&
       !gestionEjecutar &&
       !mailSend &&
+      !movilMutante &&
       !browserPerAction &&
       !noStanding
     ) {
@@ -2998,6 +3068,7 @@ export class Gate {
         !goalActivate &&
         !gestionEjecutar &&
         !mailSend &&
+        !movilMutante &&
         !browserPerAction &&
         !noStanding
       ) {
@@ -3011,6 +3082,7 @@ export class Gate {
       !goalActivate &&
       !gestionEjecutar &&
       !mailSend &&
+      !movilMutante &&
       !browserPerAction &&
       !noStanding &&
       this.#withinGrantWindow(sessionId, call)
@@ -3062,6 +3134,7 @@ export class Gate {
         !confirmation &&
         !forced &&
         !mailSend &&
+        !movilMutante &&
         !browserPerAction &&
         rule.match(call) &&
         askRule.id === 'ask-unlisted'

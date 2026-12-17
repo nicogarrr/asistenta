@@ -28,8 +28,11 @@ vi.mock('../src/log.js', () => ({
 
 const { PersonalAgent } = await import('../src/core/agent.js');
 const { Gate } = await import('../src/permissions.js');
-const { friendlyModelError, chatReplyText } = await import('../src/core/friendly-error.js');
-const { isTransientProviderError, retryAfterMs } = await import('../src/core/retry.js');
+const { friendlyModelError, chatReplyText, isOutageError, modelErrorCard, modelErrorFollowUp } =
+  await import('../src/core/friendly-error.js');
+const { isQuotaError, isTransientProviderError, retryAfterMs } = await import(
+  '../src/core/retry.js'
+);
 
 afterAll(() => {
   rmSync(stateDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
@@ -167,6 +170,61 @@ describe('fallo de red al hablar con el modelo', () => {
     expect(chatReplyText(result)).toMatch(/clave no vale o ha caducado/);
   });
 
+  it('un modelo declarado inexistente para el turno y ofrece revisar la configuración', async () => {
+    const raw = '404 model_not_found: fixture-model-id';
+    faux.setResponses([errorTurn(raw), answer('no llega')]);
+    const agent = await makeAgent();
+    const result = await agent.run('Hola');
+    expect(result.attempts).toBe(1);
+    const reply = chatReplyText(result);
+    expect(reply).toMatch(/no encuentra el modelo configurado/);
+    expect(reply).not.toMatch(/fixture-model-id|404/);
+    expect(modelErrorCard(result.error)).toEqual({ kind: 'bloqueante', action: 'estado' });
+    expect(modelErrorFollowUp(raw)).toBeNull();
+    expect(isOutageError(raw)).toBe(false);
+  });
+
+  it('distingue una declaración inequívoca de otros errores', () => {
+    expect(friendlyModelError('404 route not found')).not.toMatch(/modelo configurado/);
+    expect(friendlyModelError('401 unauthorized: model not found')).toMatch(/clave no vale/);
+    for (const raw of [
+      'model not found: selected-fixture-model',
+      'opencode serve: 404: model_not_found',
+      '404: {"error":{"code":"model_not_found","message":"fixtures only"}}',
+    ]) {
+      expect(friendlyModelError(raw)).toMatch(/no encuentra el modelo configurado/);
+      expect(modelErrorCard(raw)).toEqual({ kind: 'bloqueante', action: 'estado' });
+    }
+  });
+
+  it('un 503 ambiguo sigue reintentando aunque la explicación hable de otro modelo', async () => {
+    const raw =
+      '503 Service Unavailable: metadata service for unknown model is temporarily unavailable';
+    expect(isOutageError(raw)).toBe(true);
+    expect(modelErrorCard(raw)).toEqual({ kind: 'pasajero', action: 'reintentar' });
+    faux.setResponses([errorTurn(raw), answer('recuperado')]);
+    const agent = await makeAgent();
+    const result = await agent.run('Hola');
+    expect(result.attempts).toBe(2);
+    expect(result.text).toBe('recuperado');
+  });
+
+  it('un 429 ambiguo conserva el salto a la reserva configurada', async () => {
+    const raw = '429 rate limit: metadata for unknown model, see model_not_found documentation';
+    expect(isQuotaError(raw)).toBe(true);
+    expect(isOutageError(raw)).toBe(true);
+    const fb = faux.getModel('fallback-model');
+    const backup = vi.fn(() => fb);
+    (providerState.handle as { fallbackFor: unknown }).fallbackFor = backup;
+    faux.setResponses([errorTurn(raw), answer('respuesta desde la reserva')]);
+    const agent = await makeAgent({ fallbackModel: 'fallback-model' });
+    const result = await agent.run('Hola');
+    expect(result.attempts).toBe(2);
+    expect(backup).toHaveBeenCalledTimes(1);
+    expect(result.usedModel).toBe('fallback-model');
+    expect(result.text).toBe('respuesta desde la reserva');
+  });
+
   it('con un modelo de reserva ya configurado: tras dos fallos del principal pasa a la reserva', async () => {
     const fb = faux.getModel('fallback-model');
     fallbackFor = vi.fn(() => fb);
@@ -229,6 +287,7 @@ describe('el fallo dicho en claro', () => {
     const cli = readFileSync(new URL('../src/cli.ts', import.meta.url), 'utf8');
     const runTurnSrc = readFileSync(new URL('../src/daemon/run-turn.ts', import.meta.url), 'utf8');
     expect(cli).not.toContain(['`Fallo: ', '$', '{result.error}`'].join(''));
+    expect(runTurnSrc).not.toContain(['`Fallo: ', '$', '{result.error}`'].join(''));
     expect(runTurnSrc).toContain('chatReplyText(result)');
   });
 });

@@ -110,7 +110,39 @@ describe('álbum de audios', () => {
       '(1/4) texto a\n(2/4) texto b\n(3/4) [no se pudo descargar]\n(4/4) [no se pudo transcribir]',
     );
     expect(voiceNotePrompt(heard, undefined, '¿de qué hablan?')).toBe(
-      `¿de qué hablan?\n[4 audios transcritos] ${heard.text}`,
+      `¿de qué hablan?\n[Álbum de 4 audios] ${heard.text}`,
     );
+  });
+
+  it('en una mezcla mantiene el orden, silencios, fallos y total del álbum', async () => {
+    const rest = await transcribeAlbumAudios(
+      [{ fileId: 'b' }, { fileId: 'c' }, { fileId: 'd' }, { fileId: 'e', video: true }],
+      async (id) => (id === 'c' ? null : Buffer.from(id)),
+      async (bytes) => {
+        if (bytes.toString() === 'd') throw new Error('decodificación');
+        if (bytes.toString() === 'b') return { text: '\t' };
+        return { text: 'texto e', truncated: true };
+      },
+    );
+    const heard = albumHeard({ text: 'texto a' }, rest);
+    expect(heard).toEqual({
+      count: 5,
+      failures: { download: 1, transcribe: 1 },
+      truncated: true,
+      text: '(1/5) texto a\n(2/5) [sin palabras]\n(3/5) [no se pudo descargar]\n(4/5) [no se pudo transcribir]\n(5/5, sonido de un vídeo) texto e',
+    });
+    expect(voiceNotePrompt(heard)).toContain('[Álbum de 5 audios (audio largo:');
+    expect(albumHeard({ text: ' ' }, rest).text).toBe(
+      '(1/5) [sin palabras]\n(2/5) [sin palabras]\n(3/5) [no se pudo descargar]\n(4/5) [no se pudo transcribir]\n(5/5, sonido de un vídeo) texto e',
+    );
+  });
+
+  it('los silencios y los motivos de fallo no cuentan como palabras', () => {
+    const heard = albumHeard({ text: ' ' }, [
+      { audio: { fileId: 'b' }, heard: { text: '\t' } },
+      { audio: { fileId: 'c' }, failed: 'download' },
+      { audio: { fileId: 'd' }, failed: 'transcribe' },
+    ]);
+    expect(heard).toMatchObject({ text: '', count: 4, failures: { download: 1, transcribe: 1 } });
   });
 });

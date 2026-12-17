@@ -224,7 +224,9 @@ import {
   latidoStopRequest,
 } from './daemon/latido.js';
 import { learnFromRun } from './daemon/learn-from-run.js';
+import { createMemoryImport } from './daemon/memory-import.js';
 import { runPanelChat } from './daemon/panel-chat.js';
+import { PanelStop } from './daemon/panel-stop.js';
 import { ParcelCheckIn, parcelAnswerReply } from './daemon/parcel-checkin.js';
 import { createPurchaseApprovals } from './daemon/purchase-approvals.js';
 import { durableMessageThread, openReplyThreadStore } from './daemon/reply-threads.js';
@@ -320,19 +322,6 @@ import { DecisionLedger } from './memory/decisions.js';
 import { DocMemory } from './memory/docs.js';
 import { EntityGraphStore } from './memory/entity-graph.js';
 import { ocrImageBytes } from './memory/images.js';
-import {
-  IMPORT_FILE_MAX_BYTES,
-  IMPORT_PREFIX,
-  IMPORT_PROMPT,
-  ImportsPendientes,
-  importAnswer,
-  importDoneLine,
-  importPreview,
-  importTextFromFile,
-  isImportFile,
-  isImportPaste,
-  planImport,
-} from './memory/importar.js';
 import { formatInstinctsNote, InstinctStore } from './memory/instincts.js';
 import { instinctsCommand, instinctsSummaryLine } from './memory/instincts-command.js';
 import {
@@ -456,6 +445,7 @@ import { repitchText, wantsRepitch } from './skills/wait-what.js';
 import { openSqlite } from './sqlite.js';
 import {
   checkTelegramToken,
+  faltaClaveModelo,
   SERVE_TELEGRAM_RETRY_DELAYS_MS,
   startupFailureMessage,
   withInboundFailureReply,
@@ -627,6 +617,7 @@ Uso:
   pa evolve [--idea <texto>]  una vuelta de automejora sobre esta copia git (necesita PA_EVOLVE_PROPOSER)
   pa selftest [--repeats N] [--only flujo] [--sin-red]  batería e2e + sondas de red real en este PC (informe en el estado)
   pa apuntar pc|tele [--puerto N]  el iPhone como mando de apuntado (Safari, sin app ni Mac)
+  pa orbit [--puerto N]           interfaz espacial tipo Jarvis: webcam, voz, gestos y paneles (solo en este PC)
   pa autostart install|status|uninstall [--start] [--what-if] [--no-local-llm]  arrancar sola al encender el PC
   pa autoupdate status|now|off|on   se actualiza sola desde main (PA_AUTOUPDATE=0 la apaga)
   pa pausa [status]                 si el PC está en pausa (⏸️/▶️ desde Telegram, /pausa_pc)
@@ -871,6 +862,8 @@ export async function main(argv: string[]): Promise<number> {
     }
     case 'apuntar':
       return (await import('./aim/cli.js')).apuntarCommand(rest);
+    case 'orbit':
+      return (await import('./orbit/cli.js')).orbitCommand(rest);
     case 'autostart': {
       const { autostartCommand } = await import('./autostart.js');
       return autostartCommand(rest);
@@ -1592,10 +1585,15 @@ async function pressUpdateButton(
     now: Date.now,
     // Aparte y desligado: espera a que acabe el turno, para este daemon, instala y lo
     // vuelve a arrancar (y vuelve atrás si algo falla).
-    launch: (onExit) => {
+    launch: (onExit, expectedCommit) => {
       const child = spawn(
         process.execPath,
-        [join(autostartRepo(), 'dist', 'cli.js'), 'autoupdate', 'boton'],
+        [
+          join(autostartRepo(), 'dist', 'cli.js'),
+          'autoupdate',
+          'boton',
+          ...(expectedCommit ? [expectedCommit] : []),
+        ],
         { detached: true, stdio: 'ignore', windowsHide: true },
       );
       child.once('exit', onExit);
@@ -1700,7 +1698,14 @@ async function serveCommand(control?: ControlStartup): Promise<number> {
           allowed,
           Number.isSafeInteger(ownerSet) && ownerSet > 0 ? ownerSet : null,
         ),
-        facts: { tv: false, computerUse: false, mail: false, problems: ['modelo'] },
+        facts: {
+          tv: false,
+          computerUse: false,
+          mail: false,
+          // Solo se dice «falta la clave» cuando el error lo dice; un fallo
+          // genérico del proveedor no se atribuye a la clave.
+          problems: [faltaClaveModelo(error) ? 'modelo-clave' : 'modelo'],
+        },
         send: telegramBotSend(token),
       }).catch(() => undefined);
     }
@@ -1863,11 +1868,14 @@ async function serveCommand(control?: ControlStartup): Promise<number> {
     );
   // Las horas en que el dueño dijo que no le escriban («no me escribas antes de las 9»).
   const ownerQuiet = (): QuietHours => ownerQuietHours(snapshot.load().split(ENTRY_SEPARATOR));
+  // Hasta resolver el dueño, Actividad y el aprendizaje solo ven lo local.
+  let ownerIdActividad: number | undefined;
   // Árbitro global de avisos: presupuesto, cooldown, silencio y dedup compartidos
   // entre vigilante (con ahorro dentro), ojo, briefing, metas, latidos y watch.
   // Cada carril conserva sus topes propios; este ve el total (src/arbitro-avisos.ts).
   const arbitroAvisos = new ArbitroAvisos({
     db: memoryDb,
+    ownerId: () => ownerIdActividad,
     pace: () => getPace(memoryDb),
     quiet: ownerQuiet,
     timeZone: () => localTimeZone(),
@@ -2289,6 +2297,7 @@ async function serveCommand(control?: ControlStartup): Promise<number> {
     const iphone = process.env.PA_IPHONE_CORREO?.trim() || account.address;
     return { iphone, remitente: account.address };
   };
+  const panelStop = new PanelStop(gateOwnerId);
   const panelPlan = panelStartPlan(process.env, () => ensurePanelToken(paths.state));
   let panelStarted: Promise<string | PanelListenProblem> | undefined;
   // Cierre del panel al parar: un servidor abierto dejaba vivo el proceso tras un cierre
@@ -2535,14 +2544,20 @@ async function serveCommand(control?: ControlStartup): Promise<number> {
           // Vista Actividad: lo que hizo el agente, leído del registro encadenado de llamadas.
           actividad: (q) =>
             panelActividadAsync(undefined, { ...q, acciones: actions.recent(2000) }),
-          // Chat del panel: corre en el hilo principal del propietario, con el
-          // mismo agente, contexto y Gate que Telegram (sin enviar nada al chat).
+          // Compartimos el corte, no el hilo ni los permisos del DM.
+          registrarTurno: (corte) => panelStop.registrar(corte),
           chat: async (
             said: string,
-            opts?: { voz?: boolean; onDelta?: (d: string) => void; onOcupado?: () => void },
+            opts?: {
+              voz?: boolean;
+              onDelta?: (d: string) => void;
+              onOcupado?: () => void;
+              signal?: AbortSignal;
+            },
           ) => {
             // Desde /voz: la respuesta se dice en voz alta, así que corta (1–3 frases).
-            const text = opts?.voz ? vozPanelPrompt(said) : said;
+            const panelTranscript = opts?.voz === true ? said : undefined;
+            const text = panelTranscript !== undefined ? vozPanelPrompt(panelTranscript) : said;
             const thread = await getOrCreateThread(
               `telegram:dm:${String(vigilanteOwnerId ?? 'local')}`,
               'main',
@@ -2567,13 +2582,16 @@ async function serveCommand(control?: ControlStartup): Promise<number> {
             return runPanelChat(thread, text, {
               remember: (t, said) =>
                 lastTurns.remember(t.key, {
+                  panelVigente: panelStop.vigente(opts?.signal),
                   text: said,
+                  panelTranscript,
                   images: undefined,
                   agent: t.agent,
                   mark: t.agent.messages.length,
                   compactions: t.agent.compactions,
                 }),
-              runTurn: (t, said, out) => runTurn(t, panelInbound, said, { out, panel: true }),
+              runTurn: (t, said, out) =>
+                runTurn(t, panelInbound, said, { out, panel: true, panelTranscript }),
               // /aprendido y /olvida <n> como en Telegram (borrar sigue siendo escrito).
               command: (t, said) =>
                 learnedRulesCommand(
@@ -2581,6 +2599,7 @@ async function serveCommand(control?: ControlStartup): Promise<number> {
                   ownerReadScopes(t.key, memory.scopes(), vigilanteOwnerId),
                   said,
                 ),
+              ...(opts?.signal ? { signal: opts.signal } : {}),
               ...(opts?.onDelta ? { onDelta: opts.onDelta } : {}),
               ...(opts?.onOcupado ? { onOcupado: opts.onOcupado } : {}),
             });
@@ -2594,6 +2613,10 @@ async function serveCommand(control?: ControlStartup): Promise<number> {
             if (r.telegram) await avisarDueno(r.telegram).catch(() => {});
             return { status: r.status, texto: r.respuesta };
           },
+          // Polling de respaldo (GET /api/atajo/ordenes): si el correo tarda o
+          // falla, la automatización periódica del iPhone recoge las órdenes
+          // pendientes; cada una se entrega por ahí una sola vez.
+          atajoOrdenes: () => iphoneOrdenes.recogerPendientes(),
           // Automatizaciones del iPhone (/api/atajo/lugar): al llegar o salir de casa saltan
           // los avisos de llegada sin compartir la ubicación; también van a Telegram.
           atajoLugar: async (evento, sitio) => {
@@ -2625,14 +2648,14 @@ async function serveCommand(control?: ControlStartup): Promise<number> {
           // «Reintentar» del panel: lo mismo que /reintentar en el hilo principal, sin
           // enviar nada a Telegram. Un mensaje con fotos solo se repite desde Telegram
           // (el panel no tiene las fotos): se dice así, no «no hay nada que repetir».
-          retry: async () => {
+          retry: async (signal) => {
             const thread = await getOrCreateThread(
               `telegram:dm:${String(vigilanteOwnerId ?? 'local')}`,
               'main',
               'principal',
             );
             const last = lastTurns.get(thread.key);
-            if (!last) return null;
+            if (!last || last.panelVigente?.() === false) return null;
             if (last.images?.length) return 'con-fotos';
             const base = inboundFor(thread);
             const panelInbound: Inbound = {
@@ -2649,6 +2672,12 @@ async function serveCommand(control?: ControlStartup): Promise<number> {
               receivedAt: new Date().toISOString(),
             };
             return runPanelChat(thread, last.text, {
+              signal,
+              // La cola pudo avanzar mientras esperábamos. Nunca rebobinar otro turno.
+              command: (t) =>
+                lastTurns.get(t.key) === last && last.panelVigente?.() !== false
+                  ? null
+                  : 'Ese turno ya no se puede repetir.',
               remember: (t) => {
                 rewindLastTurn(last, {
                   agent: t.agent,
@@ -2657,12 +2686,18 @@ async function serveCommand(control?: ControlStartup): Promise<number> {
                 });
                 lastTurns.remember(t.key, {
                   ...last,
+                  panelVigente: panelStop.vigente(signal),
                   agent: t.agent,
                   mark: t.agent.messages.length,
                   compactions: t.agent.compactions,
                 });
               },
-              runTurn: (t, said, out) => runTurn(t, panelInbound, said, { out, panel: true }),
+              runTurn: (t, said, out) =>
+                runTurn(t, panelInbound, said, {
+                  out,
+                  panel: true,
+                  panelTranscript: last.panelTranscript,
+                }),
             });
           },
           // Aprobaciones pendientes del broker (Telegram y panel ven la misma).
@@ -3826,9 +3861,6 @@ async function serveCommand(control?: ControlStartup): Promise<number> {
       .fire(event, text, extra)
       .catch((err) => log.warn('scripts: fallo', { event, err: String(err) }));
   };
-  // Dueño para filtrar lo que graba Actividad. Se asigna tras resolver vigilanteOwnerId (más
-  // abajo, tras un await); hasta entonces falla cerrado: solo lo local, nunca un ReferenceError.
-  let ownerIdActividad: number | undefined;
   const runRoutineFire = createRoutineFire({
     store,
     fireCommand: commandRoutinesEnabled()
@@ -4794,89 +4826,12 @@ async function serveCommand(control?: ControlStartup): Promise<number> {
   // Lo que el dueño cuenta de sí mismo: se apunta al momento en su perfil, «¿qué sabes
   // de mí?» lo enseña y «olvida eso» / «olvida lo de …» lo borra. Solo su chat privado.
   const recentFacts = new RecentFacts();
-  // Lo que ChatGPT o Grok saben de Nico (memory/importar.ts): pegado aquí, primero se enseña
-  // la lista y solo con su «sí» (o «sí menos 3») se apunta en el perfil.
-  const importsPendientes = new ImportsPendientes();
-  const showImport = async (inbound: Inbound, text: string): Promise<void> => {
-    const profile = snapshot.load();
-    const plan = planImport(
-      text,
-      profile.split(ENTRY_SEPARATOR),
-      Math.max(0, snapshot.maxChars - profile.length),
-    );
-    importsPendientes.set(chatKey(inbound), plan.nuevos);
-    await say(inbound, importPreview(plan), { quote: true });
-  };
-  /**
-   * Un .txt/.md/.json adjunto con la memoria de otro asistente. `quiet`: sin «/memoria
-   * importar» delante, solo si el archivo empieza por la cabecera (si no, sigue su camino).
-   */
-  const importFromDocument = async (inbound: Inbound, quiet: boolean): Promise<boolean> => {
-    const fileId = inbound.documentFileId;
-    if (!fileId || !isImportFile(inbound.documentName, inbound.documentMimeType)) return false;
-    const fail = async (why: string): Promise<boolean> => {
-      if (quiet) return false;
-      await say(inbound, why, { quote: true });
-      return true;
-    };
-    if ((inbound.documentSizeBytes ?? 0) > IMPORT_FILE_MAX_BYTES)
-      return fail('Ese archivo es demasiado grande para ser una memoria (más de 1 MB).');
-    const bytes = await telegram.downloadFile(fileId, IMPORT_FILE_MAX_BYTES).catch(() => null);
-    if (!bytes) return fail('Telegram no me ha dado el archivo; prueba a mandarlo otra vez.');
-    const got = importTextFromFile(inbound.documentName, inbound.documentMimeType, bytes);
-    if (quiet && !('text' in got && isImportPaste(got.text))) return false;
-    if ('error' in got) return fail(got.error);
-    await showImport(inbound, got.text);
-    return true;
-  };
-  const answerImport = async (inbound: Inbound): Promise<boolean> => {
-    const text = inbound.text;
-    if (isImportPaste(text)) {
-      await showImport(inbound, text);
-      return true;
-    }
-    // Un archivo sin texto con la memoria de ChatGPT/Grok («MEMORIA PARA ASISTENTA» arriba).
-    if (!text.trim() && inbound.documentFileId && (await importFromDocument(inbound, true)))
-      return true;
-    const pending = importsPendientes.peek(chatKey(inbound));
-    if (!pending) return false;
-    const keep = importAnswer(text, pending.length);
-    if (keep === null) return false;
-    importsPendientes.clear(chatKey(inbound));
-    let saved = 0;
-    for (const i of keep) {
-      const fact = pending[i];
-      if (fact && snapshot.appendEntry(`${IMPORT_PREFIX} ${fact}`).ok) saved++;
-    }
-    await say(inbound, importDoneLine(saved), { quote: true });
-    return true;
-  };
-  const cmdImportar = async (inbound: Inbound, args: string): Promise<void> => {
-    if (!isOwnerDm(inbound, vigilanteOwnerId)) {
-      await say(inbound, 'Este comando solo funciona en el chat privado del dueño.', {
-        quote: true,
-      });
-      return;
-    }
-    if (args.trim()) {
-      await showImport(inbound, args);
-      return;
-    }
-    // «/memoria importar» como pie de un .txt o .json (export de ChatGPT/Grok).
-    if (inbound.documentFileId) {
-      if (await importFromDocument(inbound, false)) return;
-      await say(inbound, 'Ese archivo no lo sé leer como memoria: mándame un .txt o un .json.', {
-        quote: true,
-      });
-      return;
-    }
-    await say(
-      inbound,
-      'Para traer lo que ChatGPT o Grok saben de ti: copia el mensaje de abajo, pégalo en ese asistente y reenvíame (o pégame) su respuesta tal cual, o mándamela en un .txt. Antes de apuntar nada te enseño la lista.',
-      { quote: true },
-    );
-    await say(inbound, IMPORT_PROMPT);
-  };
+  const { cmdImportar, answerImport } = createMemoryImport({
+    snapshot,
+    isOwner: (inbound) => isOwnerDm(inbound, vigilanteOwnerId),
+    download: (fileId, limit) => telegram.downloadFile(fileId, limit),
+    say,
+  });
 
   const answerOwnerFacts = async (inbound: Inbound): Promise<boolean> => {
     const text = inbound.text;
@@ -5656,7 +5611,7 @@ async function serveCommand(control?: ControlStartup): Promise<number> {
     await say(inbound, BUSY_STOPPED, { quote: true });
   };
 
-  const cmdStop = async (inbound: Inbound): Promise<void> => {
+  const cmdStop = async (inbound: Inbound, panel = 0): Promise<void> => {
     const chatKey_ = chatKey(inbound);
     const mine = [...threads.values()].filter((t) => t.chatKey === chatKey_);
     let wasActive = 0;
@@ -5699,7 +5654,12 @@ async function serveCommand(control?: ControlStartup): Promise<number> {
       threads: mine.length,
       notes,
     });
-    await say(inbound, stopReplyText(wasActive, notes), { quote: true });
+    let aviso = stopReplyText(wasActive, notes);
+    if (panel) {
+      const estadoPanel = 'Turno del panel detenido.';
+      aviso = wasActive || notes ? `${aviso} ${estadoPanel}` : estadoPanel;
+    }
+    await say(inbound, aviso, { quote: true });
   };
 
   // Comandos de directo y catálogo en daemon/comandos-directo.ts
@@ -6515,7 +6475,9 @@ async function serveCommand(control?: ControlStartup): Promise<number> {
     {
       names: ['stop'],
       run: (inbound, args) =>
-        isBusyStopToken(args.trim()) ? cmdStopBusy(inbound, args.trim()) : cmdStop(inbound),
+        isBusyStopToken(args.trim())
+          ? cmdStopBusy(inbound, args.trim())
+          : cmdStop(inbound, panelStop.parar(inbound, vigilanteOwnerId)),
     },
     { names: ['screen'], run: (inbound, args) => cmdScreen(inbound, args) },
     {

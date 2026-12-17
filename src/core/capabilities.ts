@@ -28,6 +28,8 @@ export interface DeferredSpec {
   purpose: string;
   /** Grupo lógico para cargar varias herramientas afines en una sola llamada. */
   group?: string;
+  /** Nombres alternativos del cargador, nunca se envían como nombres de llamada. */
+  aliases?: readonly string[];
 }
 
 export interface Capability {
@@ -73,7 +75,9 @@ export const CAPABILITIES: readonly Capability[] = [
     threadAllow: true,
     deferred: {
       group: 'documentos',
-      pattern: /\.pdf\b|resum[ea].*pdf|pdf.*resum|lee(?:r)? (?:el |este )?pdf/i,
+      aliases: ['pdf_summary'],
+      pattern:
+        /\.pdf\b|\bsummari[sz]e\b.*\bpdf\b|\bpdf\b.*\bsummary\b|resum[ea].*pdf|pdf.*resum|lee(?:r)? (?:el |este )?pdf/i,
       purpose: 'descargar y resumir un PDF por enlace',
     },
     note: 'Resumen de un PDF por enlace: descarga y lee el texto, no envía nada.',
@@ -87,8 +91,9 @@ export const CAPABILITIES: readonly Capability[] = [
     threadAllow: true,
     deferred: {
       group: 'organizacion',
+      aliases: ['routine', 'routines'],
       pattern:
-        /\brutina|\bcron\b|cada (?:d[íi]a|lunes|martes|mi[ée]rcoles|jueves|viernes|s[áa]bado|domingo|semana|mes|ma[ñn]ana|noche|hora)|programad[ao]|automatiza/i,
+        /\brutina|\broutines?\b|\bcron\b|cada (?:d[íi]a|lunes|martes|mi[ée]rcoles|jueves|viernes|s[áa]bado|domingo|semana|mes|ma[ñn]ana|noche|hora)|programad[ao]|automatiza/i,
       purpose: 'rutinas programadas periódicas',
     },
     note: 'Rutinas de agente programadas («cada lunes a las 9 revisa el gasto»): escribe en el registro local; cada ejecución pasa por la Gate como un turno.',
@@ -108,7 +113,9 @@ export const CAPABILITIES: readonly Capability[] = [
     threadAllow: true,
     deferred: {
       group: 'organizacion',
-      pattern: /\btareas?\b|to-?do|pendientes?|tablero|apunta(?:r)? (?:esta )?tarea/i,
+      aliases: ['task', 'tasks', 'to-do'],
+      pattern:
+        /\b(?:tareas?|tasks?|to-do|to do list|pendientes?)\b|tablero|apunta(?:r)? (?:esta )?tarea/i,
       purpose: 'tablero de tareas pendientes',
     },
   },
@@ -127,7 +134,9 @@ export const CAPABILITIES: readonly Capability[] = [
     threadAllow: true,
     deferred: {
       group: 'compras',
-      pattern: /lista de la compra|a[ñn]ade a la compra|qu[ée] falta comprar|supermercado/i,
+      aliases: ['shopping_list', 'lista_de_la_compra'],
+      pattern:
+        /\bshopping list\b|lista de la compra|a[ñn]ade a la compra|qu[ée] falta comprar|supermercado/i,
       purpose: 'lista de la compra del chat',
     },
     note: 'Lista de la compra del chat.',
@@ -175,7 +184,7 @@ export const CAPABILITIES: readonly Capability[] = [
     deferred: {
       group: 'calendario',
       pattern:
-        /\bagenda\b|calendario|qu[ée] tengo (?:hoy|ma[ñn]ana|esta semana|el )|citas?\b|reuni[óo]n|evento/i,
+        /\bagenda\b|\bmeeting schedule\b|calendario|qu[ée] tengo (?:hoy|ma[ñn]ana|esta semana|el )|\bcitas?\b|reuni[óo]n|evento/i,
       purpose: 'agenda unificada y citas',
     },
   },
@@ -234,8 +243,9 @@ export const CAPABILITIES: readonly Capability[] = [
     threadAllow: true,
     deferred: {
       group: 'organizacion',
+      aliases: ['commitments'],
       pattern:
-        /\bcompromisos?\b|apunta (la|el|esta|este)? ?(reserva|cita|entrega)|sigue (esta|la) (reserva|entrega)|qu[ée] tengo pendiente|pendientes? (con fecha|de seguimiento)/i,
+        /\b(?:compromisos?|commitments?)\b|apunta (la|el|esta|este)? ?(reserva|cita|entrega)|sigue (esta|la) (reserva|entrega)|qu[ée] tengo pendiente|pendientes? (con fecha|de seguimiento)/i,
       purpose: 'compromisos rastreados: reservas, entregas y planes con fecha hasta resolverlos',
     },
     note: 'apuntar/listar/anotar/cerrar/cancelar/reabrir libres; los avisos fuera van tras flag y árbitro.',
@@ -256,7 +266,7 @@ export const CAPABILITIES: readonly Capability[] = [
     deferred: {
       group: 'navegador',
       pattern:
-        /https?:\/\/|www\.|\b[\w-]+\.(com|es|org|net|io|eu|gob|cat)\b|web|p[áa]gina|navega|internet|google|youtube|amazon|booking|airbnb|wikipedia|busca en|mira en|reserva|compra|login|inicia(r)? sesi[óo]n|formulario|captcha|renfe|tren|vuelo|hotel|billete|cita|rellena|descarga/i,
+        /https?:\/\/|www\.|\b[\w-]+\.(com|es|org|net|io|eu|gob|cat)\b|\bwebs?\b|p[áa]gina|navega|internet|google|youtube|amazon|booking|airbnb|wikipedia|(?:busca|mira) en (?!mis (?:documentos|archivos|pdfs|notas)\b)|reserva|(?<!lista de la |lista de |a la )\bcomprar?\b|login|inicia(r)? sesi[óo]n|formulario|captcha|renfe|\btren(?:es)?\b|vuelo|hotel|billete|cita previa|pedir cita|rellena|descarga/i,
       purpose: 'navegar por webs, rellenar formularios, elegir fechas y autocompletados',
     },
   },
@@ -314,7 +324,7 @@ export const CAPABILITIES: readonly Capability[] = [
     deferred: {
       group: 'escritorio',
       pattern:
-        /\bshell\b|terminal|consola|powershell|comando|ejecuta|script|\bgit\b|\bnpm\b|\bnode\b|\bpython\b|docker|proceso/i,
+        /\bshell\b|terminal|consola|powershell|comando|ejecuta|\bscripts?\b|\bgit\b|\bnpm\b|\bnode\b|\bpython\b|docker|proceso/i,
       purpose: 'ejecutar comandos en el terminal del PC',
     },
   },
@@ -343,8 +353,13 @@ export const CAPABILITIES: readonly Capability[] = [
     desktopOnly: true,
     deferred: {
       group: 'media',
+      // Captura/reproducción (cámara, micrófono, grabar, reproducir) siempre;
+      // «foto/imagen» a secas solo fuera de un contexto OCR: extraer el texto
+      // de una imagen escaneada es trabajo de ocr_local, y cargar también
+      // media quemaba esquema sin usarlo. «Haz una foto y extrae el texto»
+      // sigue cargando media por el verbo de captura.
       pattern:
-        /audio|voz|foto|imagen|v[íi]deo|c[áa]mara|micr[óo]fono|graba|sonido|m[úu]sica|nota de voz|en vivo|live|reproduce|^(?!.*\b(?:tele|tv|televisi[óo]n)\b).*sube el volumen/i,
+        /audio|voz|v[íi]deo|c[áa]mara|micr[óo]fono|graba|sonido|m[úu]sica|nota de voz|en vivo|\blive\b|reproduce|(?:haz|saca|toma|take|shoot)\s+(?:una?\s+|a\s+|the\s+)?(?:foto|photo|imagen|image)|^(?![\s\S]*(?:\bocr\b|escanead[ao]s?|\bscanned\b|extrae(?:r)?\s+(?:el\s+)?texto|extract\s+(?:the\s+)?text|texto\s+de\s+(?:esta|la|una)\s+(?:imagen|foto)|text\s+from\s+(?:this|the|an?)\s+(?:image|photo|scan)))[\s\S]*(?:foto|imagen|photo|image)|^(?!.*\b(?:tele|tv|televisi[óo]n)\b).*sube el volumen/i,
       purpose: 'audio, voz, fotos, vídeo, cámara y micrófono',
     },
   },
@@ -354,7 +369,7 @@ export const CAPABILITIES: readonly Capability[] = [
     deferred: {
       group: 'escritorio',
       pattern:
-        /ventanas?|minimiza|maximiza|enfoca|cambia de ventana|qu[ée] hay abierto|escritorio|excel|word/i,
+        /ventanas?|minimiza|maximiza|enfoca|cambia de ventana|qu[ée] hay abierto|escritorio|\b(?:excel|word)\b/i,
       purpose: 'listar y enfocar ventanas de Windows',
     },
   },
@@ -373,7 +388,7 @@ export const CAPABILITIES: readonly Capability[] = [
     deferred: {
       group: 'escritorio',
       pattern:
-        /^(?!.*\b(?:tele|tv|televisi[óo]n)\b).*\bvolumen\b|brillo|bater[íi]a|cpu|ram|disco|espacio|red|wifi|bluetooth|suspende|apaga el pc|reinicia el pc|portapapeles|sistema/i,
+        /^(?!.*\b(?:tele|tv|televisi[óo]n)\b).*\bvolumen\b|brillo|bater[íi]a|\b(?:cpu|ram|discos?|espacio|red|redes|wifi)\b|bluetooth|suspende|apaga el pc|reinicia el pc|portapapeles|sistema/i,
       purpose: 'ajustes e información del sistema Windows',
     },
   },
@@ -402,10 +417,10 @@ export const CAPABILITIES: readonly Capability[] = [
     desktopOnly: true,
     deferred: {
       group: 'dispositivos',
-      pattern: /\biphone\b|m[óo]vil|tel[ée]fono|ios\b/i,
+      pattern: /\biphone\b|m[óo]vil|tel[ée]fono|\bios\b/i,
       purpose: 'controlar el iPhone por puente/BLE',
     },
-    note: 'puente ESP32 del iPhone en la LAN, o el Bluetooth del propio PC con Windows (PA_IPHONE_BLE=1): solo lo alcanza el PC de escritorio. texto/screenshot leen; los pasos sueltos (PA_IPHONE_GESTOS=1, o siempre con PA_IPHONE_BLE=1) piden permiso.',
+    note: 'puente ESP32 del iPhone en la LAN, o el Bluetooth del propio PC con Windows (PA_IPHONE_BLE=1): solo lo alcanza el PC de escritorio. texto/screenshot leen; los pasos sueltos (solos si hay puente configurado, o siempre con PA_IPHONE_BLE=1; PA_IPHONE_GESTOS=0 los apaga) piden permiso.',
   },
   {
     name: 'iphone_pantalla',
@@ -417,13 +432,25 @@ export const CAPABILITIES: readonly Capability[] = [
     note: 'iPhone por WebDriverAgent (PA_IPHONE_WDA=1, experimental): mirar es lectura; tocar y escribir piden aprobación.',
   },
   {
+    name: 'movil_control',
+    deferred: {
+      group: 'dispositivos',
+      pattern: /\b(?:iphone|android|m[óo]vil|tel[ée]fono|stardive|ictrl|adb)\b/i,
+      purpose: 'ver/tocar iPhone (iCTRL) o Android (ADB) por el puente de Windows',
+    },
+    note: 'puente Stardive-Windows (PA_MOVIL_PUENTE=1 + token, experimental): mirar es lectura; tocar y escribir piden aprobación cada vez, sin «Siempre».',
+  },
+  {
     name: 'iphone_orden',
     deferred: {
       group: 'dispositivos',
-      pattern: /atajo.*iphone|orden.*iphone|manda.*al iphone|en mi iphone/i,
+      // Anclado a verbos de orden o a «en el iPhone/móvil»: charlar DE whatsapp,
+      // alarmas o linternas no precarga la herramienta; pedir que se haga, sí.
+      pattern:
+        /atajo.*iphone|orden.*iphone|en (?:el|mi) (?:iphone|m[óo]vil)|(?:manda|env[íi]a|escribe)[^.!?]{0,40}\b(?:whatsapp|imessage|mensaje)\b|\bwhatsapp a\b|\bllama(?:r)? a\b|haz una llamada|abre (?:la app|el enlace|la url)\b|(?:pon|ponme|crea|a[ñn]ade|activa)[^.!?]{0,40}\b(?:recordatorio|alarma|temporizador|evento en el iphone)\b|(?:enciende|apaga|activa|desactiva)[^.!?]{0,30}\b(?:linterna|foco|no molestar)\b|(?:sube|baja|ajusta|pon)[^.!?]{0,30}\bbrillo\b|copia[^.!?]{0,60}portapapeles|(?:crea|apunta)[^.!?]{0,30}\bnota\b[^.!?]{0,30}(?:iphone|m[óo]vil)/i,
       purpose: 'enviar una orden al iPhone vía Atajos',
     },
-    note: 'órdenes al iPhone por correo (atajo «Orden de Asistenta»); cada una pide aprobación.',
+    note: 'órdenes al iPhone por correo+polling (atajo «Orden de Asistenta»): abrir app/URL, WhatsApp, iMessage, llamada, recordatorio, evento, música, alarma, temporizador, nota, linterna, foco, brillo, portapapeles y ping; cada una pide aprobación salvo ping/estado. Un recordatorio sin mencionar el iPhone es de la herramienta reminder, no de esta.',
   },
   {
     name: 'gerarai',
@@ -465,7 +492,8 @@ export const CAPABILITIES: readonly Capability[] = [
     name: 'ocr_local',
     deferred: {
       group: 'documentos',
-      pattern: /\bocr\b|escanead[ao]|extrae(?:r)? texto|lee(?:r)? (?:la )?imagen|pdf escaneado/i,
+      pattern:
+        /\bocr\b|escanead[ao]s?|\bscanned\b|extrae(?:r)?\s+(?:el\s+)?texto|extract\s+(?:the\s+)?text|lee(?:r)?\s+(?:el\s+texto\s+de\s+)?(?:la\s+|esta\s+|una\s+)?imagen|read\s+(?:the\s+text\s+(?:from|in)\s+)?(?:the\s+|this\s+|an?\s+)?(?:image|photo|scan)|texto\s+de\s+(?:esta|la|una)\s+(?:imagen|foto)|text\s+from\s+(?:this|the|an?)\s+(?:image|photo|scan)/i,
       purpose: 'OCR local de imágenes y PDFs escaneados',
     },
     note: 'OCR local opcional (PA_OCR_LOCAL=1): lee una imagen/PDF de las carpetas permitidas; la Gate decide.',
@@ -492,7 +520,10 @@ export const CAPABILITIES: readonly Capability[] = [
     name: 'aire',
     deferred: {
       group: 'espana',
-      pattern: /calidad del aire|\bpolen\b|contaminaci[óo]n|alergia|aqi\b/i,
+      // La misma familia en inglés que ya tienen tiempo (weather) y tráfico
+      // (traffic): «pollen» no cargaba aire y el turno se quedaba sin datos.
+      pattern:
+        /calidad del aire|air quality|\bpolen\b|\bpollen\b|contaminaci[óo]n|\bpollution\b|alergia|\ballerg(?:y|ies|ic)\b|aqi\b/i,
       purpose: 'calidad del aire y nivel de polen',
     },
     note: 'calidad del aire y polen (Open-Meteo/Copernicus, sin clave): solo lectura por red; la Gate decide.',
@@ -501,8 +532,9 @@ export const CAPABILITIES: readonly Capability[] = [
     name: 'tiempo',
     deferred: {
       group: 'espana',
+      aliases: ['clima', 'weather'],
       pattern:
-        /\btiempo\b|clima|lluvia|llover|temperatura|grados|previsi[óo]n|pron[óo]stico|sol\b|viento|fr[íi]o|calor/i,
+        /\bweather\b|(?<!cu[áa]nto |hace |a )\btiempo\b(?! (?:queda|falta|lleva|tarda|libre|real)\b)|clima|lluvia|llover|temperatura|grados|previsi[óo]n|pron[óo]stico|\bsol\b|viento|fr[íi]o|calor/i,
       purpose: 'previsión meteorológica',
     },
     note: 'previsión del tiempo (Open-Meteo, sin clave): solo lectura por red; la Gate decide.',
@@ -540,8 +572,9 @@ export const CAPABILITIES: readonly Capability[] = [
     name: 'gastos',
     deferred: {
       group: 'finanzas',
+      aliases: ['expenses'],
       pattern:
-        /\bgastos?\b|cu[áa]nto (?:he )?gastado|cobros?|facturas?|dinero|presupuesto|comercio/i,
+        /\b(?:gastos?|expenses?|spending)\b|cu[áa]nto (?:he gastado|gastado|gast[ée])|cobros?|facturas?|dinero|presupuesto|comercio/i,
       purpose: 'resumen de gastos y cobros detectados',
     },
     note: 'gastos por mes o comercio leídos de los cobros que el Ojo apunta del correo: lectura local (pagina=true guarda la página «Mis gastos» del panel, base local) y solo en el chat privado del dueño; la Gate decide.',
@@ -550,8 +583,9 @@ export const CAPABILITIES: readonly Capability[] = [
     name: 'ahorro',
     deferred: {
       group: 'finanzas',
+      aliases: ['subscriptions', 'suscripciones'],
       pattern:
-        /\bahorro\b|suscripci[óo]n|suscripciones|cargo duplicado|reembolso|dar de baja|cancelar suscripci/i,
+        /\bahorro\b|\bsubscriptions?\b|suscripci[óo]n|suscripciones|cargo duplicado|reembolso|dar de baja|cancelar suscripci/i,
       purpose: 'detectar suscripciones y reembolsos',
     },
     note: 'suscripciones y posibles cargos duplicados leídos del correo por el escaneo de ahorro (base local): solo lectura, nada se cancela ni se envía (las reclamaciones son borrador sin destinatario); solo el chat privado del dueño.',
@@ -588,7 +622,7 @@ export const CAPABILITIES: readonly Capability[] = [
     name: 'github_avisos',
     deferred: {
       group: 'dev',
-      pattern: /github|repos?(?:itorio)?|issues?|pull requests?|\bprs?\b|releases?/i,
+      pattern: /github|\b(?:repos?|repositorios?)\b|issues?|pull requests?|\bprs?\b|releases?/i,
       purpose: 'avisos y vigilancia de repositorios GitHub',
     },
     note: 'avisos de GitHub (github-avisos.ts): guarda repos en la base local; el sondeo es solo lectura.',
@@ -597,7 +631,9 @@ export const CAPABILITIES: readonly Capability[] = [
     name: 'trafico',
     deferred: {
       group: 'espana',
-      pattern: /\btr[áa]fico\b|\bdgt\b|carretera|atasco|retenci[óo]n|incidencias? en la/i,
+      aliases: ['traffic'],
+      pattern:
+        /\b(?:tr[áa]fico|traffic)\b|\bdgt\b|carretera|atasco|retenci[óo]n|incidencias? en la/i,
       purpose: 'incidencias de tráfico de la DGT',
     },
     note: 'incidencias de tráfico de la DGT (feed DATEX II, sin clave): lectura por red; el aviso es una rutina local.',
@@ -618,7 +654,7 @@ export const CAPABILITIES: readonly Capability[] = [
     deferred: {
       group: 'espana',
       pattern:
-        /datos_es|datos p[úu]blicos|\bine\b|congreso|licitaci[óo]n|estad[íi]stica|autob[úu]s|tren(?:es)?|renfe|catastro|aemet/i,
+        /datos_es|datos p[úu]blicos|\bine\b|congreso|licitaci[óo]n|estad[íi]stica|autob[úu]s|\btren(?:es)?\b|renfe|catastro|aemet/i,
       purpose: 'datos públicos de España (INE, BOE, transporte, licitaciones)',
     },
     note: 'datos públicos de España (reforma-digital.es, 21 servidores, sin clave): lectura por red a un host fijo; la respuesta es contenido de un tercero.',
@@ -627,8 +663,9 @@ export const CAPABILITIES: readonly Capability[] = [
     name: 'renfe_cli',
     deferred: {
       group: 'espana',
+      aliases: ['tren', 'trenes', 'train', 'trains', 'renfe'],
       pattern:
-        /\brenfe\b|\bave\b|\bavlo\b|cercan[íi]as|media distancia|tren(?:es)?\b|estaci[óo]n de tren|atocha|chamart[íi]n|sants/i,
+        /\brenfe\b|\bave\b|\bavlo\b|cercan[íi]as|media distancia|\b(?:tren(?:es)?|trains?)\b|estaci[óo]n de tren|atocha|chamart[íi]n|sants/i,
       purpose: 'horarios y estado de trenes Renfe',
     },
     note: 'trenes de Renfe (renfe-cli opcional, o datos_es de reserva): buscar y estado son lectura; el aviso de un tren es una rutina local.',
@@ -649,7 +686,7 @@ export const CAPABILITIES: readonly Capability[] = [
     deferred: {
       group: 'calendario',
       pattern:
-        /\bcalendario\b|\bagenda\b|evento|reuni[óo]n|cita\b|qu[ée] tengo (?:hoy|ma[ñn]ana|el |esta semana)/i,
+        /\b(?:calendario|calendar|meetings?)\b|\bagenda\b|evento|reuni[óo]n|\bcitas?\b|qu[ée] tengo (?:hoy|ma[ñn]ana|el |esta semana)/i,
       purpose: 'leer y añadir eventos del calendario',
     },
     note: 'calendario de Google/local: llamada de red; la Gate pregunta las escrituras.',
@@ -658,8 +695,9 @@ export const CAPABILITIES: readonly Capability[] = [
     name: 'correo',
     deferred: {
       group: 'correo',
+      aliases: ['email', 'emails', 'inbox', 'mail'],
       pattern:
-        /\bcorreos?\b|\bemails?\b|\bgmail\b|\bmails?\b|bandeja|buz[óo]n|contesta(?:r)? al|env[íi]a(?:r)? un correo|factura/i,
+        /\bcorreos?\b|\binbox\b|\bemails?\b|\bgmail\b|\bmails?\b|bandeja|buz[óo]n|contesta(?:r)? al|env[íi]a(?:r)? un correo|factura/i,
       purpose: 'leer, buscar y enviar correos (con tu OK)',
     },
     note: 'Gmail: llamada de red; la Gate marca la sesión al leer y pregunta cada envío.',
@@ -678,7 +716,7 @@ export const CAPABILITIES: readonly Capability[] = [
     deferred: {
       group: 'documentos',
       pattern:
-        /\bdocumentos?\b|archivos? indexados?|busca(?:r)? en mis (?:documentos|archivos|pdfs)/i,
+        /\bdocuments?\b|\bdocumentos?\b|archivos? indexados?|busca(?:r)? en mis (?:documentos|archivos|pdfs)/i,
       purpose: 'buscar en el índice local de documentos',
     },
     note: 'índice de documentos (docs.sqlite); solo lectura/índice.',
@@ -687,7 +725,7 @@ export const CAPABILITIES: readonly Capability[] = [
     name: 'download',
     deferred: {
       group: 'navegador',
-      pattern: /descarga(?:r)?\b|b[áa]ja(?:me|r)?\b|download\b/i,
+      pattern: /descarga(?:r)?\b|(?<!de )\bb[áa]ja(?:me|r)?\b(?! (?:el |de )?precio\b)|download\b/i,
       purpose: 'descargar archivos o vídeos por enlace',
     },
     note: 'descarga a la carpeta de descargas; la Gate pregunta por acción.',
