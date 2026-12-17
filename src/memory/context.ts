@@ -33,6 +33,7 @@ import { sliceSafe } from '../text.js';
 import { plainInline } from '../utils.js';
 import { LEARNED_TAG } from './learned-rules.js';
 import { compileTerms, memoryWords } from './lexical.js';
+import { compilePartialCoverage, withCoverageHint } from './recall-coverage.js';
 
 /** Hard ceiling for the rendered memory section, header and tail included. */
 export const MEMORY_CONTEXT_CAP = 2400;
@@ -74,7 +75,7 @@ export interface MemoryContextRender {
   hiddenByCap: number;
   /** Entries that kept their full text; the rest show as index rows. */
   fullShown: number;
-  /** Bloque volátil con los relevantes de este turno completos ('' si ninguno). */
+  /** Bloque volátil del turno: recuerdos seleccionados y/o un aviso de cobertura literal. */
   relevantBody: string;
   /** Recuerdos en relevantBody, incluido el primero si hubo que acortarlo. */
   relevantShown: number;
@@ -208,11 +209,19 @@ export function renderMemoryContext(
     // con la etiqueta exacta pesando doble: una sola palabra compartida de
     // una petición con varios temas no mete la nota entera en el turno.
     const evidence = compileRecallEvidence(opts.query, 2);
+    const partial = compilePartialCoverage(opts.query);
+    let hasPartial = false;
     const ranked: { entry: MemoryEntry; score: number }[] = [];
     for (let i = rows.length - 1; i >= 0; i--) {
       const row = rows[i];
-      if (!row || (row.full && !row.hidden)) continue;
+      if (!row) continue;
       const { entry } = row;
+      if (row.full && !row.hidden) {
+        // La nota ya está en el núcleo: solo el aviso depende del turno.
+        if (!hasPartial && passesRecallGate(evidence(entry)))
+          hasPartial = partial(plainInline(entry.text));
+        continue;
+      }
       const hit = evidence(entry);
       if (passesRecallGate(hit)) ranked.push({ entry, score: hit.score });
     }
@@ -225,13 +234,15 @@ export function renderMemoryContext(
       const room = MEMORY_RELEVANT_CAP - used - prefix.length - end.length;
       if (room <= 0 || (lines.length > 0 && entry.text.length > room)) continue;
       const text = plainInline(entry.text);
-      const line = prefix + (text.length > room ? `${sliceSafe(text, room - 1)}…` : text) + end;
+      const shown = text.length > room ? `${sliceSafe(text, room - 1)}…` : text;
+      hasPartial ||= partial(shown);
+      const line = prefix + shown + end;
       lines.push(line);
       used += line.length + 1;
       relevantShown++;
       if (relevantShown === MEMORY_RELEVANT_MAX || used >= MEMORY_RELEVANT_CAP) break;
     }
-    relevantBody = lines.join('\n');
+    relevantBody = withCoverageHint(lines.join('\n'), hasPartial, MEMORY_RELEVANT_CAP);
   }
   return {
     body,
