@@ -89,7 +89,7 @@ import { createBriefingDeps } from './briefing-deps.js';
 import type { SayFn } from './comandos-correo-ojo.js';
 import { backupFailedNotice, failedReply } from './owner-notices.js';
 import type { PreguntasPendientes } from './pregunta-pendiente.js';
-import { createProactividadWiring } from './proactividad-wiring.js';
+import { createProactividadWiring, envioProactivoTelegram } from './proactividad-wiring.js';
 import type { Thread } from './thread-tools.js';
 import { safeRemember } from './turn-helpers.js';
 
@@ -210,15 +210,18 @@ export function createSubsistemasFondo(deps: SubsistemasFondoDeps) {
     timeZone: localTimeZone,
     owner: briefingOwner,
     send: (chatId, text, buttons) =>
-      telegram
-        .send({
-          channel: 'telegram',
-          account: telegram.account,
-          chatId,
-          text,
-          ...(buttons?.length ? { buttons } : {}),
-        })
-        .then(() => true),
+      envioProactivoTelegram((onSent) =>
+        telegram.send(
+          {
+            channel: 'telegram',
+            account: telegram.account,
+            chatId,
+            text,
+            ...(buttons?.length ? { buttons } : {}),
+          },
+          onSent,
+        ),
+      ),
     arbitro: arbitroAvisos,
     composeBriefing: async () => {
       const composed = await composeDailyBriefing(briefingDeps);
