@@ -1591,6 +1591,11 @@ export class TelegramChannel implements ChannelAdapter {
     const chatId = ctx.callbackQuery?.message?.chat?.id;
     const messageId = ctx.callbackQuery?.message?.message_id;
     if (chatId === undefined || !onPress) return;
+    // Un callback de /conexiones puede contener el id de la ficha o el
+    // código de un solo uso. Ni uno ni otro deben aparecer en los logs.
+    const paraRegistro = data.startsWith(CONEXIONES_CALLBACK_PREFIX)
+      ? CONEXIONES_CALLBACK_PREFIX
+      : data.slice(0, 64);
     const view = await onPress
       .call(handlers, {
         channel: 'telegram',
@@ -1600,7 +1605,7 @@ export class TelegramChannel implements ChannelAdapter {
       })
       .catch(() => null);
     if (!view) {
-      handlers.log('warn', 'funciones button failed', { data: data.slice(0, 64) });
+      handlers.log('warn', 'funciones button failed', { data: paraRegistro });
       return;
     }
     const text = clipTelegramText(view.text);
@@ -1627,7 +1632,7 @@ export class TelegramChannel implements ChannelAdapter {
         'sendMessage timed out',
       ),
     ).catch(() => {
-      handlers.log('warn', 'funciones button result not sent', { data: data.slice(0, 64) });
+      handlers.log('warn', 'funciones button result not sent', { data: paraRegistro });
     });
   }
 
