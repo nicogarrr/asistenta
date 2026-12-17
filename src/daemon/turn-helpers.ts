@@ -7,6 +7,7 @@
 import { estimateDueAt, hasDateSignal } from '../alerts/due.js';
 import { log, redact } from '../log.js';
 import { detectMemoryWorthy } from '../memory/nudges.js';
+import { SOLO_HISTORIAL, vigentesEnComandos } from '../memory/temas-comando.js';
 import { type MemoryStore, memoryScopesFor } from '../memory.js';
 import { sliceSafe } from '../text.js';
 
@@ -101,14 +102,17 @@ export function followupFromMessage(
  * the audit flagged.
  */
 export function runMemoryCommand(memory: MemoryStore, scope: string): string {
-  const entries = memory.allIn(memoryScopesFor(scope).read);
+  const all = memory.allIn(memoryScopesFor(scope).read);
+  const entries = vigentesEnComandos(all);
+  if (entries.length) {
+    return [
+      `Recuerdo ${entries.length} ${entries.length === 1 ? 'cosa' : 'cosas'}:`,
+      ...entries.map((e) => `- [${e.id}] ${e.text}`),
+    ].join('\n');
+  }
+  if (all.length) return SOLO_HISTORIAL;
   const scopes = memory.scopes();
-  return entries.length
-    ? [
-        `Recuerdo ${entries.length} ${entries.length === 1 ? 'cosa' : 'cosas'}:`,
-        ...entries.map((e) => `- [${e.id}] ${e.text}`),
-      ].join('\n')
-    : `No recuerdo nada todavía. Lo aprenderé sobre la marcha. (${scopes.length} ${scopes.length === 1 ? 'conversación' : 'conversaciones'} con memoria)`;
+  return `No recuerdo nada todavía. Lo aprenderé sobre la marcha. (${scopes.length} ${scopes.length === 1 ? 'conversación' : 'conversaciones'} con memoria)`;
 }
 /**
  * A short, human-readable description of one tool call, for the action log.

@@ -3,8 +3,17 @@
  * tema (`/memoria salud`), solo ese. Nunca enseña otro chat: los ámbitos los
  * pone el hilo.
  */
-import type { MemoryEntry, MemoryStore } from '../memory.js';
+import { localDay } from '../datecontext.js';
+import { type MemoryEntry, type MemoryStore, memoriaCaducada } from '../memory.js';
 import { normalizarTema, TEMA_GENERAL } from './temas.js';
+
+/** Solo la vista actual. El historial sigue disponible al exportar o borrar por id. */
+export function vigentesEnComandos(entries: readonly MemoryEntry[]): MemoryEntry[] {
+  const today = localDay();
+  return entries.filter((e) => e.supersededBy === null && !memoriaCaducada(e, today));
+}
+
+export const SOLO_HISTORIAL = 'Este chat conserva el historial, pero no quedan recuerdos vigentes.';
 
 function linea(e: MemoryEntry): string {
   return `- [${e.id}] (${e.date}) ${e.text}`;
@@ -15,8 +24,7 @@ function vigentesPorTema(
   scopes: readonly string[],
 ): Map<string, MemoryEntry[]> {
   const out = new Map<string, MemoryEntry[]>();
-  for (const e of memory.allIn(scopes)) {
-    if (e.supersededBy !== null) continue;
+  for (const e of vigentesEnComandos(memory.allIn(scopes))) {
     const tema = e.tema ?? TEMA_GENERAL;
     const list = out.get(tema) ?? [];
     list.push(e);
