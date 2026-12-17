@@ -25,6 +25,26 @@ import {
   parseFeedCommand,
   proactividadText,
 } from '../proactividad.js';
+import { withTimeout } from '../utils.js';
+
+const FEED_TIMEOUT_MS = 15_000;
+
+/** Un trozo ya enviado o un corte tras el envío impiden repetir todo el aviso. */
+export async function envioProactivoTelegram(
+  enviar: (onSent: (messageId: string) => void) => Promise<string | null>,
+): Promise<boolean | null> {
+  let parcial = false;
+  try {
+    const id = await enviar(() => {
+      parcial = true;
+    });
+    return id ? true : null;
+  } catch (err) {
+    if (parcial) return null;
+    const { sendDefinitelyFailed } = await import('../channels/telegram.js');
+    return sendDefinitelyFailed(err) ? false : null;
+  }
+}
 
 export interface ProactividadWiringDeps {
   store: ProactividadStore;
@@ -34,7 +54,7 @@ export interface ProactividadWiringDeps {
     chatId: string,
     text: string,
     buttons?: Array<{ label: string; action: string }>,
-  ) => Promise<boolean>;
+  ) => Promise<boolean | null>;
   arbitro: ArbitroProactividad;
   composeBriefing: () => Promise<{
     text: string;
@@ -63,7 +83,7 @@ export interface ProactividadWiringDeps {
     inbound: Inbound,
     text: string,
     opts?: { quote?: boolean; buttons?: Array<{ label: string; action: string }> },
-  ) => Promise<unknown>;
+  ) => Promise<string | null>;
   isOwner: (inbound: Inbound) => boolean;
   ownerQuiet: () => { startHour: number; endHour: number };
   addTask: (inbound: Inbound, title: string) => { id: number | string };
@@ -77,23 +97,38 @@ export function createProactividadWiring(deps: ProactividadWiringDeps): {
 } {
   const { store } = deps;
   const composeFeedEdition = async (): Promise<FeedEdition> => {
+    // Un solo plazo para la edición, no 15 s multiplicados por el número de
+    // fuentes. Una que no responda no puede dejar el runner ocupado para siempre.
+    const deadline = Date.now() + FEED_TIMEOUT_MS;
     const safe = async <T>(
       read: () => T | Promise<T | undefined> | undefined,
       fallback: T,
     ): Promise<T> => {
       try {
-        return (await read()) ?? fallback;
+        const left = deadline - Date.now();
+        if (left <= 0) return fallback;
+        return (await withTimeout(Promise.resolve(read()), left, 'feed: fuente lenta')) ?? fallback;
       } catch {
         return fallback;
       }
     };
-    const cards = deps.owner() ? await safe(() => deps.feed.cards(), []) : [];
+    const noticias = async () => {
+      const cards = deps.owner() ? await safe(() => deps.feed.cards(), []) : [];
+      return cards.length ? safe(() => deps.feed.resumir(cards), cards) : [];
+    };
+    const [temas, goals, followups, tasks, watches] = await Promise.all([
+      noticias(),
+      safe(() => deps.feed.goals?.(), []),
+      safe(() => deps.feed.followups?.(), []),
+      safe(() => deps.feed.tasks?.(), []),
+      safe(() => deps.feed.watches?.(), []),
+    ]);
     const edition = buildFeed(store.config().feed.prompt, {
-      temas: await safe(() => deps.feed.resumir(cards), cards),
-      goals: await safe(() => deps.feed.goals?.(), []),
-      followups: await safe(() => deps.feed.followups?.(), []),
-      tasks: await safe(() => deps.feed.tasks?.(), []),
-      watches: (await safe(() => deps.feed.watches?.(), [])).map((w) => ({
+      temas,
+      goals,
+      followups,
+      tasks,
+      watches: watches.map((w) => ({
         label: w.label,
         hit:
           typeof w.lastCents === 'number' &&
@@ -101,8 +136,20 @@ export function createProactividadWiring(deps: ProactividadWiringDeps): {
           w.lastCents <= w.targetCents,
       })),
     });
-    if (!edition.empty) deps.feed.markSeen(cards.map((t) => t.url));
-    return edition;
+    // El ranking selecciona hasta cinco ideas entre TODAS las fuentes. No
+    // consumir los titulares descartados ni los de un envío sin acuse.
+    const urls = [...new Set(edition.ideas.flatMap((idea) => (idea.url ? [idea.url] : [])))];
+    return {
+      ...edition,
+      onDelivered: () => {
+        if (!urls.length) return;
+        try {
+          deps.feed.markSeen(urls);
+        } catch {
+          deps.warn('feed: no se pudieron guardar los titulares vistos');
+        }
+      },
+    };
   };
   const runner = new ProactividadRunner({
     store,
@@ -250,7 +297,11 @@ export function createProactividadWiring(deps: ProactividadWiringDeps): {
       return;
     }
     const ideas = store.saveIdeas(dayKey(Date.now(), deps.timeZone()), edition.ideas, Date.now());
-    await deps.say(inbound, edition.text, { quote: true, buttons: feedButtons(ideas) });
+    const messageId = await deps.say(inbound, edition.text, {
+      quote: true,
+      buttons: feedButtons(ideas),
+    });
+    if (messageId) edition.onDelivered?.();
   };
 
   return { runner, cmdBriefings, cmdFeed };

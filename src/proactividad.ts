@@ -546,6 +546,8 @@ function overlap(words: readonly string[], text: string): number {
 }
 
 export interface FeedEdition {
+  /** Confirmar únicamente las noticias incluidas en esta edición, nunca las de otro tic. */
+  onDelivered?: () => void;
   text: string;
   ideas: Array<Omit<FeedIdea, 'id' | 'status'>>;
   empty: boolean;
@@ -788,11 +790,12 @@ export interface ProactividadDeps {
   timeZone: () => string;
   /** Chat del DM del dueño verificado, o null (sin dueño no sale nada). */
   owner: () => string | null;
+  /** false: fallo; null: entrega incierta, no repetir a ciegas. */
   send: (
     chatId: string,
     text: string,
     buttons?: Array<{ label: string; action: string }>,
-  ) => Promise<boolean>;
+  ) => Promise<boolean | null>;
   arbitro: ArbitroProactividad;
   /** Compone el briefing de una franja (tarde/noche) con las fuentes del daemon. */
   composeBriefing: (slot: BriefingSlot) => Promise<{
@@ -806,7 +809,7 @@ export interface ProactividadDeps {
 }
 
 export type ProactividadOutcome =
-  | { lane: string; status: 'sent' | 'skipped-empty' | 'send-failed' }
+  | { lane: string; status: 'sent' | 'skipped-empty' | 'send-failed' | 'send-unconfirmed' }
   | { lane: string; status: 'blocked'; motivo: MotivoRechazo };
 
 export class ProactividadRunner {
@@ -919,16 +922,21 @@ export class ProactividadRunner {
         const edition = await d.composeFeed();
         if (edition.empty) return { text: edition.text, empty: true };
         const ideas = d.store.saveIdeas(dayKey(now, tz), edition.ideas, now);
-        return { text: edition.text, empty: false, buttons: feedButtons(ideas) };
+        return {
+          text: edition.text,
+          empty: false,
+          buttons: feedButtons(ideas),
+          onDelivered: edition.onDelivered,
+        };
       },
       onSettled: () => d.store.markSent('feed', d.now()),
     });
   }
 
   /**
-   * Árbitro primero (si dice silencio no se compone nada: componer puede
-   * marcar titulares vistos), envío después. Vacío o fallo de envío liberan
-   * la reserva; solo el envío bueno confirma y marca la franja.
+   * Árbitro primero: si dice silencio no se consultan fuentes. Un fallo
+   * libera la reserva; un acuse incierto cierra la franja sin consumir
+   * titulares para no repetir un envío que podría haber llegado.
    */
   async #deliver(
     owner: string,
@@ -940,6 +948,7 @@ export class ProactividadRunner {
         text: string;
         empty: boolean;
         buttons?: Array<{ label: string; action: string }>;
+        onDelivered?: () => void;
       }>;
       onSettled: () => void;
     },
@@ -964,13 +973,15 @@ export class ProactividadRunner {
       job.onSettled();
       return { lane: job.lane, status: 'skipped-empty' };
     }
-    const ok = await this.#deps.send(owner, composed.text, composed.buttons).catch(() => false);
-    if (!ok) {
+    const ok = await this.#deps.send(owner, composed.text, composed.buttons).catch(() => null);
+    if (ok === false) {
       decision.reserva.liberar();
       return { lane: job.lane, status: 'send-failed' };
     }
     decision.reserva.confirmar();
     job.onSettled();
+    if (ok !== true) return { lane: job.lane, status: 'send-unconfirmed' };
+    composed.onDelivered?.();
     return { lane: job.lane, status: 'sent' };
   }
 }
