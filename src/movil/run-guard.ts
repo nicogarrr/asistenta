@@ -254,6 +254,15 @@ export class GuardiaRunMovil {
     return registro ? { ...registro.run } : null;
   }
 
+  // El índice por id lo comparten ambos dispositivos. Una colisión no puede
+  // dejar sin dueño el lock del primero ni sustituir un gesto por verificar.
+  #idLibre(): string {
+    const base = this.#nuevoId().trim() || randomUUID().slice(0, 8);
+    let id = base;
+    for (let n = 2; this.#runs.has(id); n++) id = `${base}-${n}`;
+    return id;
+  }
+
   /**
    * Reserva el dispositivo y, si es acción final, su clave. Síncrono a
    * propósito: dos intentos a la vez no pueden colarse entre la consulta y
@@ -280,7 +289,7 @@ export class GuardiaRunMovil {
       if (registro) return { tipo: 'duplicada', registro: { ...registro.run } };
     }
     const run: RunMovil = {
-      runId: desc.runId ?? this.#nuevoId(),
+      runId: desc.runId?.trim() ? desc.runId : this.#idLibre(),
       recurso: desc.recurso,
       objetivo: objetivoDe(desc),
       estado: 'en-curso',

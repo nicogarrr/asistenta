@@ -135,3 +135,21 @@ describe('Gate: el móvil pregunta cada vez, sin «Siempre»', () => {
     },
   );
 });
+
+it.each(['iphone', 'android'])(
+  '%s: un sí no autoriza el siguiente gesto aunque haya control total',
+  async (plataforma) => {
+    let consultas = 0;
+    const llamada = {
+      tool: 'movil_control',
+      args: { plataforma, action: 'deslizar', x: 1, y: 10, x2: 1, y2: 2 },
+      actor: 'local',
+    };
+    const gate = new Gate({ fullControl: true, approver: () => ++consultas === 1 });
+    expect((await gate.check('s', llamada)).verdict).toBe('allow');
+    expect((await gate.check('s', llamada)).verdict).toBe('deny');
+    expect(consultas).toBe(2);
+    const desatendido = new Gate({ fullControl: true });
+    expect((await desatendido.check('s', llamada)).verdict).toBe('deny');
+  },
+);
