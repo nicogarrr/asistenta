@@ -961,6 +961,7 @@ export function createRunTurn(deps: RunTurnDeps) {
             ownerProfile,
             RegistroAplicaciones.juntoA(ownerProfile),
             thread.name,
+            contextNote,
           ).nota;
           personalNote = notaPersonalTurno(paths.state, prompt);
         }
