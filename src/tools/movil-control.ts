@@ -538,6 +538,16 @@ export function createMovilControlTool(
       // la corrección revoca el run anterior; la verificación cierra o
       // mantiene el needs de la acción final ya hecha.
       if (args.correccion) guardia.revocarPorCorreccion(plataforma);
+      if (args.run_id !== undefined && !args.run_id.trim()) {
+        return {
+          content: [
+            text(
+              'El run_id está vacío. Omítelo para empezar o usa el id del gesto pendiente. No he tocado nada.',
+            ),
+          ],
+          details: { entrega: 'no-enviado' },
+        };
+      }
       const verificar =
         args.verificacion && (accion === 'leer' || accion === 'pantalla')
           ? guardia.prepararVerificacion(plataforma, args.run_id)
