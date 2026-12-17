@@ -49,9 +49,13 @@ export interface VozTurnoDeps {
 export interface TiemposVoz {
   recibirMs: number;
   oirMs: number;
+  /** Desde el inicio de la lectura del POST hasta obtener texto no vacío; null si no lo hubo. */
+  transcripcionMs: number | null;
   pensarMs: number;
-  /** Desde que llegó el audio hasta la primera frase con voz lista. */
+  /** Campo histórico: hasta el primer evento de frase, incluso si solo lleva texto. */
   primeraVozMs: number;
+  /** Hasta la primera frase con bytes de audio en este POST. No mide /resto ni reproducción. */
+  primerAudioPcMs: number | null;
   /** Tiempo total sintetizando (suma de todas las frases). */
   vozMs: number;
   totalMs: number;
@@ -223,8 +227,10 @@ export async function turnoVoz(
   const tiempos: TiemposVoz = {
     recibirMs: medidas.recibirMs,
     oirMs: 0,
+    transcripcionMs: null,
     pensarMs: 0,
     primeraVozMs: 0,
+    primerAudioPcMs: null,
     vozMs: 0,
     totalMs: 0,
     rapida: false,
@@ -263,8 +269,10 @@ export async function turnoVoz(
     cola = cola.then(async () => {
       const a = await sintetizar(t);
       if (signal?.aborted) return;
+      const listaMs = ahora() - medidas.inicio;
+      if (a && tiempos.primerAudioPcMs === null) tiempos.primerAudioPcMs = listaMs;
       if (i === 0) {
-        tiempos.primeraVozMs = ahora() - medidas.inicio;
+        tiempos.primeraVozMs = listaMs;
         emit({ tipo: 'estado', estado: 'hablando' });
       }
       emit({ tipo: 'frase', n: i, texto: t, ...(a ? { audio: a } : {}) });
@@ -309,13 +317,15 @@ export async function turnoVoz(
     });
     return;
   }
-  tiempos.oirMs = ahora() - tOir;
+  const finOir = ahora();
+  tiempos.oirMs = finOir - tOir;
   if (!oido) {
     const t = 'No te he entendido. Prueba otra vez, más cerca del micro.';
     decir(t);
     await terminar('', t, { fallo: 'oir' });
     return;
   }
+  tiempos.transcripcionMs = finOir - medidas.inicio;
   emit({ tipo: 'oido', oido });
   emit({ tipo: 'estado', estado: 'pensando' });
 

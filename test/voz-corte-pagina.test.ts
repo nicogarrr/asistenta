@@ -109,6 +109,93 @@ describe('Interrumpir en el cliente de /voz', () => {
     },
   );
 
+  it.each(['json', 'ndjson'])(
+    '%s: muestra hitos del PC sin atribuir audio al texto ni al turno siguiente',
+    async (formato) => {
+      const conDatos = {
+        tipo: 'fin',
+        text: 'Hola',
+        tiempos: {
+          recibirMs: 100,
+          oirMs: 200,
+          transcripcionMs: 300,
+          pensarMs: 100,
+          primeraVozMs: 400,
+          primerAudioPcMs: null,
+          vozMs: 0,
+          totalMs: 400,
+        },
+      };
+      const fetchFalso = vi
+        .fn<typeof fetch>()
+        .mockResolvedValueOnce(
+          formato === 'json'
+            ? Response.json(conDatos)
+            : new Response(`${JSON.stringify(conDatos)}\n`, {
+                headers: { 'content-type': 'application/x-ndjson' },
+              }),
+        )
+        .mockRejectedValueOnce(new Error('sin red'));
+      const { click, document } = pagina(fetchFalso);
+      const tiempos = () => document.getElementById('tiempos')?.textContent;
+      await click();
+      await click();
+      expect(tiempos()).toContain('transcripción 0,3 s');
+      expect(tiempos()).toContain('1.ª frase 0,4 s');
+      expect(tiempos()).toContain('1.er audio listo: sin audio en el envío inicial');
+      await click();
+      await click();
+      expect(fetchFalso).toHaveBeenCalledTimes(2);
+      expect(tiempos()).toBe('');
+    },
+  );
+
+  it('un audio breve y la falta de transcripción se distinguen de cero y de una medida ausente', async () => {
+    const { click, document } = pagina(async () =>
+      Response.json({
+        text: 'No te he oído',
+        fallo: 'oir',
+        tiempos: {
+          recibirMs: 0,
+          oirMs: 6,
+          transcripcionMs: null,
+          pensarMs: 0,
+          primeraVozMs: 11,
+          primerAudioPcMs: 11,
+          vozMs: 5,
+          totalMs: 11,
+        },
+      }),
+    );
+    await click();
+    await click();
+    const tiempos = document.getElementById('tiempos')?.textContent;
+    expect(tiempos).toContain('sin transcripción');
+    expect(tiempos).toContain('1.er audio listo: 0,011 s');
+    expect(tiempos).toContain('recibir 0 s');
+  });
+
+  it('un servidor antiguo solo acredita el evento, no el audio', async () => {
+    const { click, document } = pagina(async () =>
+      Response.json({
+        text: 'Hola',
+        tiempos: {
+          recibirMs: 100,
+          oirMs: 200,
+          pensarMs: 100,
+          primeraVozMs: 400,
+          vozMs: 0,
+          totalMs: 400,
+        },
+      }),
+    );
+    await click();
+    await click();
+    const tiempos = document.getElementById('tiempos')?.textContent;
+    expect(tiempos).toContain('1.ª frase 0,4 s');
+    expect(tiempos).toContain('1.er audio listo: sin medir');
+  });
+
   it('un fin ya en tránsito no vuelve a pintar ni cambia el estado de la grabación siguiente', async () => {
     const tarde = Promise.withResolvers<Response>();
     const peticiones = vi.fn<typeof fetch>(async () => tarde.promise);
@@ -116,8 +203,9 @@ describe('Interrumpir en el cliente de /voz', () => {
     await click();
     await click();
     await click();
-    tarde.resolve(Response.json({ text: 'Respuesta vieja' }));
+    tarde.resolve(Response.json({ text: 'Respuesta vieja', tiempos: { primerAudioPcMs: 999 } }));
     await tick();
+    expect(document.getElementById('tiempos')?.textContent).toBe('');
     expect(document.getElementById('chat')?.textContent).not.toContain('Respuesta vieja');
     expect(document.getElementById('boton')?.textContent).toContain('Enviar');
   });

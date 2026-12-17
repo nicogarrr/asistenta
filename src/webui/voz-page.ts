@@ -570,10 +570,17 @@ ${renderBargeInScript()}
   mostrarTiempos();
   function pintarTiempos(tm) {
     if (!tm) return;
-    tiempos.textContent = 'recibir ' + seg(tm.recibirMs) + ' · oír ' + seg(tm.oirMs) + ' · pensar ' + seg(tm.pensarMs) +
-      ' · 1.ª voz ' + seg(tm.primeraVozMs) + ' · voz ' + seg(tm.vozMs) + ' · total ' + seg(tm.totalMs);
+    var texto = tm.transcripcionMs === null ? 'sin transcripción' : 'transcripción ' + seg(tm.transcripcionMs);
+    var audio = tm.primerAudioPcMs === null ? 'sin audio en el envío inicial' : seg(tm.primerAudioPcMs);
+    tiempos.textContent = 'PC desde la recepción: ' + texto + ' · 1.ª frase ' + seg(tm.primeraVozMs) +
+      ' · 1.er audio listo: ' + audio + ' · total ' + seg(tm.totalMs) +
+      '. Etapas: recibir ' + seg(tm.recibirMs) + ' · oír ' + seg(tm.oirMs) +
+      ' · pensar ' + seg(tm.pensarMs) + ' · síntesis ' + seg(tm.vozMs);
   }
-  function seg(ms) { return (Math.round((ms || 0) / 100) / 10).toString().replace('.', ',') + ' s'; }
+  function seg(ms) {
+    if (!Number.isFinite(ms) || ms < 0) return 'sin medir';
+    return (Math.round(ms) / 1000).toString().replace('.', ',') + ' s';
+  }
   function siguiente() {
     fijarFase('reposo');
     if (manos.checked) empezar(); else decir('Pulsa el botón y habla.');
@@ -673,6 +680,7 @@ ${renderBargeInScript()}
 
   function mandar(audio, mime) {
     convirtiendo = false;
+    tiempos.textContent = '';
     generacion += 1;
     var gen = generacion;
     otraVez.hidden = true;
