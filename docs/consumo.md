@@ -25,6 +25,12 @@ gastar más:
   `/modelo` manda sobre el freno, y un turno con una aprobación pendiente nunca se degrada.
   Si el modelo barato falla, ese turno se repite una vez con el principal, como en la
   ruta rápida: el freno nunca deja un turno sin respuesta.
+- **Consultas públicas delegadas**: un subagente nuevo aplica el mismo freno si su
+  encargo es una sola consulta explícitamente pública, sin contexto adjunto y con
+  una lista de herramientas expresamente vacía. Las demás conservan su enrutado
+  habitual, igual que si la alternativa es de otro proveedor o carece de precio
+  en el catálogo. No corta tareas iniciadas ni bloquea una consulta si falta
+  un modelo alternativo.
 - **Trabajo de fondo aplazado, no perdido**: el resumen de la noche de la bandeja, el
   filtro de relevancia del ojo (el correo no avanza su cursor: se reintenta luego), la
   consolidación nocturna de la memoria y la batería de evolve se aplazan hasta que el
