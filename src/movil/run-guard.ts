@@ -33,9 +33,9 @@ import { sliceSafe } from '../text.js';
  * - Códigos de un solo uso y contraseñas: prohibidos. No se escriben por el
  *   puente; los teclea la persona en su teléfono.
  *
- * Todo es memoria del proceso a propósito: es un cerrojo contra dobles
- * toques y runs cruzados, no un registro. Si el daemon reinicia, la Gate
- * sigue preguntando cada toque, que es la barrera de fondo.
+ * Los runs, locks y correcciones viven en memoria. La herramienta del
+ * daemon reserva aparte un recibo local de la acción final antes del RPC.
+ * Ni el run ni el recibo sustituyen la aprobación de cada gesto.
  */
 
 /** Finalidad declarada de la acción, estructurada (no adivinada del texto). */
@@ -95,6 +95,7 @@ export interface RunMovil {
   hito: HitoRunMovil;
   clase: ClaseAccionMovil;
   claveIdempotencia: string | null;
+  reciboFinalId?: string;
   epoca: number;
   desde: number;
 }
@@ -339,9 +340,18 @@ export class GuardiaRunMovil {
     return { ...run };
   }
 
+  asociarRecibo(runId: string, id: string): void {
+    const run = this.#runs.get(runId);
+    if (run?.clase === 'final' && this.#locks.get(run.recurso) === run) run.reciboFinalId = id;
+  }
+
   #pendiente(recurso: string, runId?: string): RunMovil | undefined {
     if (runId !== undefined) {
-      const run = this.#runs.get(runId);
+      const run =
+        this.#runs.get(runId) ??
+        (runId.startsWith('recibo-')
+          ? [...this.#runs.values()].find((r) => r.reciboFinalId === runId)
+          : undefined);
       return run?.recurso === recurso && run.estado === 'needs' ? run : undefined;
     }
     let unico: RunMovil | undefined;
@@ -359,12 +369,17 @@ export class GuardiaRunMovil {
    * misma reserva (identidad de objeto) sigue valiendo. Sin id, el pendiente
    * debe ser único tanto al pedir la lectura como al recibirla.
    */
-  prepararVerificacion(recurso: string, runId?: string) {
+  prepararVerificacion(
+    recurso: string,
+    runId?: string,
+    prepararRecibo?: (id: string) => (() => boolean) | undefined,
+  ) {
     const run = this.#pendiente(recurso, runId);
     if (!run) return undefined;
+    const confirmar = run.reciboFinalId ? prepararRecibo?.(run.reciboFinalId) : undefined;
     return (resultado: 'cambio' | 'sin-cambio') => {
       if (this.#pendiente(recurso, runId) !== run) return undefined;
-      if (resultado === 'cambio') {
+      if (resultado === 'cambio' && (!run.reciboFinalId || confirmar?.())) {
         run.estado = 'verificado';
         run.hito = 'verificado';
       }
