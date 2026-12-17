@@ -376,7 +376,31 @@ const PLAY_YT_LINK =
 const PLAY_NETFLIX_LINK =
   /^(?:pon|ponme|ponlo|ponla|ponmelo|ponmela|reproduce|reproduceme|abre|ensena|ensename)(?: (?:(?:este|el|ese) (?:titulo|enlace|link|capitulo|serie|peli|pelicula|documental)|(?:en|por) (?:la tele|la tv|la television|netflix)))*$/;
 
+// Distingue «Jazz y blues» de otro encargo en el mismo mensaje. No se
+// inspeccionan verbos dentro de un título citado ni de la URL de un vídeo.
+const CLAUSULA_SIGUIENTE =
+  /(?:[.!?]\s+|[;,\r\n]\s*|\s+(?:y(?:\s+(?:luego|despues|tambien|ademas|entonces))?|ademas|luego|despues|a continuacion)\s+)/i;
+const PIDE_OTRO_PASO =
+  /^(?:(?:y|ademas|luego|despues|tambien|entonces)\s+)?(?:(?:en|desde)\s+(?:(?:mi|el|la)\s+)?(?:iphone|ios|android|movil|telefono|pc|ordenador|navegador)\s+)?(?:(?:me|nos|puedes|podrias)\s+)*(?:lee(?:me)?|leer|mira(?:me)?|revisa|consulta|busca(?:me)?|buscar|compara|comprueba|ensena(?:me)?|dime)(?=\s+\S)/i;
+const URLS_DE_LA_ORDEN = new RegExp(TV_LINK_SOURCE, 'gi');
+const OBJETIVO_OTRO_PASO =
+  /\b(?:notas?|agenda|calendario|listas?|archivos?|documentos?|correo|notificaciones?|iphone|ios|android|movil|telefono|pc|ordenador|navegador|amazon|ofertas?|portatil(?:es)?)\b/i;
+
+export function tvTienePasosAdicionales(text: string): boolean {
+  const visible = text
+    .replace(QUOTED_TITLE_G, ' titulo ')
+    .replace(URLS_DE_LA_ORDEN, ' enlace ')
+    .normalize('NFD')
+    .replace(/\p{M}+/gu, '')
+    .replace(/[^\S\r\n]+/g, ' ');
+  return visible
+    .split(CLAUSULA_SIGUIENTE)
+    .slice(1)
+    .some((clausula) => PIDE_OTRO_PASO.test(clausula.trim()) && OBJETIVO_OTRO_PASO.test(clausula));
+}
+
 export function parseTvCommand(raw: string): TvIntent | null {
+  if (tvTienePasosAdicionales(raw)) return null;
   const found = URL_IN_TEXT.exec(raw);
   const link = found?.[0];
   // «pon https://youtu.be/ID. en la tele»: la puntuación pegada al enlace fuera.
