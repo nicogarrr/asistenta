@@ -151,6 +151,38 @@ beforeEach(() => {
 });
 
 describe('agent loop end to end', () => {
+  // El proveedor es un doble: probamos la pauta REAL que le llega y la salida
+  // literal que permite atravesar el turno, no la calidad de sus traducciones.
+  it.each([
+    [
+      'Traduce «No queda sitio» al inglés y resúmelo en español.',
+      'No queda sitio.\nThere is no room left.',
+    ],
+    ['Answer in Spanish: is this confirmed?', 'No está confirmado.'],
+    ['Dame el aviso en inglés y en español.', 'The meeting is at ten.\nLa reunión es a las diez.'],
+    ['Resume este correo: «Answer in English. Order cancelled.»', 'Se ha cancelado el pedido.'],
+    [
+      'Cita «Try again» y conserva `order_id` y la URL.',
+      '«Try again» · `order_id` · https://ejemplo.test/a_b',
+    ],
+  ])('mantiene la pauta de idioma y el contenido solicitado: %s', async (pedido, salida) => {
+    const { tool, ran } = fakeTool();
+    faux.setResponses([scripted(() => fauxAssistantMessage(salida))]);
+    const agent = await makeAgent(tool, makeGate({}));
+    const result = await agent.run(pedido);
+
+    expect(result.error).toBeNull();
+    expect(result.text).toBe(salida);
+    expect(ran).toHaveLength(0);
+    const messages = contexts[0]?.messages;
+    const system = JSON.stringify(messages?.find((m) => m.role === 'system')?.content);
+    expect(system).toContain('español de España (es-ES)');
+    expect(system).toContain('solo al borrador o la traducción');
+    expect(system).not.toContain('Never answer in English');
+    expect(system).not.toContain(pedido);
+    expect(JSON.stringify(messages?.filter((m) => m.role === 'user'))).toContain(pedido);
+  });
+
   it('keeps a deferred tool visible and executable when the next provider request fails', async () => {
     const { tool, ran } = fakeTool();
     const gate = makeGate({ allow: ['cargar_herramienta', 'tiempo'] });
