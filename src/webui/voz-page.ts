@@ -326,6 +326,28 @@ ${renderBargeInScript()}
       urlAudioActiva = null;
     }
   }
+  function descartarReintento() {
+    otraVez.hidden = true;
+    otraVez.onclick = null;
+  }
+  // Cancelar el TTS no garantiza onend. Soltar también la cola y la continuación:
+  // una frase truncada no puede dejar sonando=true ni reaparecer en el siguiente turno.
+  function vaciarSalida() {
+    cola = [];
+    alCallar = null;
+    sonando = false;
+    hablandoDirecto = false;
+    try {
+      reproductor.onended = null;
+      reproductor.onerror = null;
+      reproductor.pause();
+      reproductor.currentTime = 0;
+      reproductor.removeAttribute('src');
+      reproductor.load();
+    } catch (e) {}
+    liberarAudioUrl();
+    try { if (window.speechSynthesis) window.speechSynthesis.cancel(); } catch (e) {}
+  }
   function estaHablando() {
     if (sonando || hablandoDirecto) return true;
     try { return !!(window.speechSynthesis && window.speechSynthesis.speaking); } catch (e) { return false; }
@@ -412,24 +434,12 @@ ${renderBargeInScript()}
     pararBarge();
     generacion += 1;
     convirtiendo = false;
-    cola = [];
-    alCallar = null;
-    sonando = false;
-    hablandoDirecto = false;
+    descartarReintento();
     if (peticionActiva) {
       try { peticionActiva.abort(); } catch (e) {}
       peticionActiva = null;
     }
-    try {
-      reproductor.onended = null;
-      reproductor.onerror = null;
-      reproductor.pause();
-      reproductor.currentTime = 0;
-      reproductor.removeAttribute('src');
-      reproductor.load();
-    } catch (e) {}
-    liberarAudioUrl();
-    try { if (window.speechSynthesis) window.speechSynthesis.cancel(); } catch (e) {}
+    vaciarSalida();
     fijarFase('reposo');
     if (!soloParar) empezar();
   }
@@ -464,9 +474,11 @@ ${renderBargeInScript()}
       var url = URL.createObjectURL(new Blob([bytes], { type: audio.mime || 'audio/mpeg' }));
       urlAudioActiva = url;
       reproductor.src = url;
-      reproductor.onended = function () { liberarAudioUrl(); fin(); };
-      reproductor.onerror = function () { liberarAudioUrl(); falla(); };
-      var p = reproductor.play(); if (p && p.catch) p.catch(function () { liberarAudioUrl(); falla(); });
+      // Un play() rechazado tarde tampoco debe revocar la URL del nuevo turno.
+      function cerrar(fn) { if (urlAudioActiva === url) { liberarAudioUrl(); fn(); } }
+      reproductor.onended = function () { cerrar(fin); };
+      reproductor.onerror = function () { cerrar(falla); };
+      var p = reproductor.play(); if (p && p.catch) p.catch(function () { cerrar(falla); });
     } catch (e) { liberarAudioUrl(); falla(); }
   }
   // Cola de frases del flujo: suenan en orden según llegan, mientras el PC sigue pensando;
@@ -563,6 +575,7 @@ ${renderBargeInScript()}
       var texto = (dictadoTexto.value || '').trim();
       if (!texto) { dictadoTexto.focus(); return; }
       if (!token) { decir('Abre esto desde Telegram con /voz, o abre antes el panel con tu token en este navegador.'); return; }
+      descartarReintento();
       dictadoTexto.value = '';
       dictadoEnviar.disabled = true;
       linea('yo', texto);
@@ -740,8 +753,7 @@ ${renderBargeInScript()}
     convirtiendo = false;
     generacion += 1;
     var gen = generacion;
-    otraVez.hidden = true;
-    otraVez.onclick = null;
+    descartarReintento();
     var corte = typeof AbortController === 'function' ? new AbortController() : null;
     peticionActiva = corte;
     var reloj = null, acabado = false, porTiempo = false;
@@ -752,16 +764,30 @@ ${renderBargeInScript()}
       reloj = setTimeout(function () { porTiempo = true; corte.abort(); }, TOPE_VOZ_MS);
     }
     vigilar();
+    function cortarIntento() {
+      generacion += 1; // invalidar callbacks antes de pausar/cancelar
+      vaciarSalida();
+      fijarFase('reposo');
+    }
     function reintentable() {
+      var intento = generacion;
       otraVez.hidden = false;
-      otraVez.onclick = function () { decir('Reintentando…'); fijarFase('pensando'); mandar(audio, mime); };
+      otraVez.onclick = function () {
+        if (otraVez.hidden || intento !== generacion) return;
+        cortarIntento();
+        decir('Reintentando…'); fijarFase('pensando'); mandar(audio, mime);
+      };
+    }
+    function finConFallo() {
+      reintentable();
+      cuandoCalle(function () { fijarFase('reposo'); decir('Pulsa el botón y habla.'); });
     }
     // Nunca callada: el motivo se ve y se oye (con la voz del móvil: el PC no ha contestado).
     function fallo(texto, hablado) {
       acabado = true;
       if (reloj) clearTimeout(reloj);
       if (peticionActiva === corte) peticionActiva = null;
-      fijarFase('reposo');
+      cortarIntento();
       decir(texto);
       linea('ella', texto);
       reintentable();
@@ -784,7 +810,7 @@ ${renderBargeInScript()}
         linea('ella', e.text || '');
         pintarTiempos(e.tiempos);
         if (e.pendiente) { esperarPendiente(e.pendiente); return; }
-        if (e.fallo) { reintentable(); cuandoCalle(function () { fijarFase('reposo'); decir('Pulsa el botón y habla.'); }); return; }
+        if (e.fallo) { finConFallo(); return; }
         cuandoCalle(siguiente);
       }
     }
@@ -809,6 +835,7 @@ ${renderBargeInScript()}
           linea('ella', x.d.text || '');
           pintarTiempos(x.d.tiempos);
           if (x.d.pendiente) { esperarPendiente(x.d.pendiente); return; }
+          if (x.d.fallo) { encolar(x.d.text, x.d.audio); finConFallo(); return; }
           hablar(x.d.text || '', x.d.audio, pedirResto(x.d.audioResto));
         });
       })
@@ -838,6 +865,7 @@ ${renderBargeInScript()}
   }
 
   boton.addEventListener('click', function () {
+    descartarReintento();
     desbloquear();
     if (apertura) { cancelarApertura(); return; }
     if (grabador && grabador.state === 'recording') parar();
