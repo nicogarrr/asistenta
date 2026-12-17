@@ -6,6 +6,14 @@ import { APP_NAMES, needsAppLookup, type ResolvedApp, resolveAppId } from '../tv
 import { inspectTv } from '../tv/inspection.js';
 import { describeTvIntent, parseTvCommand, type TvIntent, tvOrderHasTime } from '../tv/natural.js';
 import type { TvPowerOutcome } from '../tv/power.js';
+import {
+  aliasReciboTv,
+  conReciboTv,
+  efectoTv,
+  envioTv,
+  prepararEfectoTv,
+  tvEstadoComprobado,
+} from '../tv/recibo-turno.js';
 import { resolveScene, runScene, summarizeScene, TV_SCENES } from '../tv/scenes.js';
 import { appSearchRecipe, type TvSearchRecipe } from '../tv/search-recipes.js';
 import { formatTvSearchResults } from '../tv/search-results.js';
@@ -54,6 +62,8 @@ export interface TvOrderRoute {
   ask?: string;
   /** Nombre de la tele nombrada, para la respuesta («Hecho (dormitorio)»). */
   label?: string;
+  /** Destino resuelto por el registro; no sale al canal ni lo escribe el modelo. */
+  receiptTarget?: string;
   run: <T>(fn: () => Promise<T>) => Promise<T>;
   /** Tele de otra marca (Roku...): ejecuta la orden entendida con su driver y da la frase. */
   intentRunner?: (intent: TvIntent) => Promise<string>;
@@ -309,23 +319,25 @@ export function createTvTool(deps: TvToolDeps): AgentTool<ReturnType<typeof Para
     // Sequential: two captures in one batch can straddle a repaint and report a
     // screen state that no longer exists, same reason as the ocr tool.
     executionMode: 'sequential',
-    execute: async (_id, args, signal) =>
-      tvStop.run(signal, async () => {
-        checkTvStop();
-        const stale = TV_READ_ONLY.has(args.action) ? null : (deps.staleOrder?.() ?? null);
-        if (stale) {
-          log.info('tv: orden de un mensaje viejo, no se ejecuta', { action: args.action });
-          return { content: [{ type: 'text', text: stale }], details: { skipped: 'stale' } };
-        }
-        try {
-          return await runTvAction(deps, args);
-        } catch (err) {
-          // No convertir una consulta ni una orden en otra acción (emparejar).
-          // Solo el comando explícito de conexión puede iniciar el setup.
+    execute: async (id, args, signal) =>
+      conReciboTv(id, () =>
+        tvStop.run(signal, async () => {
           checkTvStop();
-          throw explainTvError(err);
-        }
-      }),
+          const stale = TV_READ_ONLY.has(args.action) ? null : (deps.staleOrder?.() ?? null);
+          if (stale) {
+            log.info('tv: orden de un mensaje viejo, no se ejecuta', { action: args.action });
+            return { content: [{ type: 'text', text: stale }], details: { skipped: 'stale' } };
+          }
+          try {
+            return await runTvAction(deps, args);
+          } catch (err) {
+            // No convertir una consulta ni una orden en otra acción (emparejar).
+            // Solo el comando explícito de conexión puede iniciar el setup.
+            checkTvStop();
+            throw explainTvError(err);
+          }
+        }),
+      ),
   };
 }
 
@@ -481,6 +493,7 @@ async function searchInApp(
   if (recipe.kind === 'contentId' && !launchDeep) return null;
   const frames: TvFrame[] = [];
   await enqueueTvMutation(async () => {
+    envioTv('contenido');
     if (recipe.kind === 'params') await launchParams?.(recipe.appId, recipe.params);
     else await launchDeep?.(recipe.appId, recipe.contentId);
     if (look) {
@@ -525,6 +538,7 @@ async function runTvAction(
   args: TvArgs,
 ): Promise<AgentToolResult<Record<string, unknown>>> {
   checkTvStop();
+  prepararEfectoTv(efectoTv(args));
   switch (args.action) {
     case 'screenshot': {
       // La captura entera va por la MISMA cola que las mutaciones: dos
@@ -721,7 +735,10 @@ async function runTvAction(
             'Esta instalación no sabe abrir deeplinks todavía: abre la app con action=launch y navega con key/type.',
           );
         }
-        await enqueueTvMutation(() => deps.launchDeep?.(appId, contentId) ?? Promise.resolve());
+        await enqueueTvMutation(() => {
+          envioTv('contenido');
+          return deps.launchDeep?.(appId, contentId) ?? Promise.resolve();
+        });
         return {
           content: [
             {
@@ -732,7 +749,10 @@ async function runTvAction(
           details: { appId, contentId },
         };
       }
-      await enqueueTvMutation(() => deps.launch(appId)).catch(async (err) => {
+      await enqueueTvMutation(() => {
+        envioTv('app');
+        return deps.launch(appId);
+      }).catch(async (err) => {
         // La lista guardada pudo quedarse vieja (app desinstalada o con otro id).
         await deps.forgetApps?.().catch(() => {});
         throw err;
@@ -778,10 +798,15 @@ async function runTvAction(
       };
     }
     case 'volumeHalf': {
+      let lecturasVigentes = true;
       // Nunca sube: lee el volumen REAL y baja a floor(v/2). Sin lectura no
       // se toca nada (bajar a ciegas podria dejarla muda o, peor, nada).
       const readVolume = async (): Promise<number | null> => {
+        const inicioLectura = Date.now();
         const st = await deps.status?.().catch(() => null);
+        const instante = Date.parse(st?.checkedAt ?? '');
+        lecturasVigentes &&=
+          Number.isFinite(instante) && instante >= inicioLectura && instante <= Date.now();
         const v = st?.volume;
         return typeof v === 'number' && Number.isFinite(v) ? Math.round(v) : null;
       };
@@ -799,6 +824,7 @@ async function runTvAction(
         }
         const target = Math.floor(current / 2);
         if (target >= current) {
+          if (lecturasVigentes) tvEstadoComprobado('volumen');
           return {
             content: [
               {
@@ -814,6 +840,7 @@ async function runTvAction(
         if (deps.ghControl) {
           try {
             checkTvStop();
+            envioTv('volumen');
             await deps.ghControl('volume', target);
             via = 'glasshouse';
           } catch {
@@ -821,6 +848,7 @@ async function runTvAction(
             // solo se baja lo que falte con el mando (bajar nunca sube).
             const again = await readVolume();
             if (again !== null && again <= target) {
+              if (lecturasVigentes) tvEstadoComprobado('volumen');
               return {
                 content: [
                   { type: 'text' as const, text: `Volumen bajado de ${current} a ${again}.` },
@@ -848,6 +876,7 @@ async function runTvAction(
         const presses = Math.min(want, MAX_HALF_KEY_PRESSES);
         for (let i = 0; i < presses; i += 1) {
           checkTvStop();
+          envioTv('volumen');
           await deps.key('VOLUMEDOWN');
         }
         const to = from - presses;
@@ -948,8 +977,10 @@ async function runTvAction(
       if (route?.ask) {
         return { content: [{ type: 'text' as const, text: route.ask }], details: { asked: true } };
       }
+      aliasReciboTv(route?.label, route?.receiptTarget);
       const text = route?.text ?? raw;
       const intent = parseTvCommand(text);
+      prepararEfectoTv(efectoTv(intent));
       if (!intent && tvOrderHasTime(text)) {
         throw new Error(
           `"${text.slice(0, 80)}" lleva hora, plazo o condicion: action=command solo ejecuta ordenes para AHORA y no ha tocado la tele. No la ejecutes ya con otra accion: programala para su momento (p. ej. con la tool reminder) o preguntale a Nico.`,
@@ -1005,7 +1036,10 @@ async function runTvAction(
       }
       if (route?.intentRunner) {
         const runner = route.intentRunner;
-        const said = await enqueueTvMutation(() => runner(intent));
+        const said = await enqueueTvMutation(() => {
+          envioTv(efectoTv(intent));
+          return runner(intent);
+        });
         return {
           content: [
             {
@@ -1224,8 +1258,12 @@ async function runTvAction(
         );
       }
       const on = args.on;
-      const outcome = await enqueueTvMutation(() => deps.power(on));
+      const outcome = await enqueueTvMutation(() => {
+        envioTv(on ? 'encender' : 'apagar');
+        return deps.power(on);
+      });
       if (on && outcome?.alreadyOn) {
+        tvEstadoComprobado('encender');
         return {
           content: [{ type: 'text' as const, text: 'La tele ya estaba encendida.' }],
           details: { on, verified: true, alreadyOn: true },

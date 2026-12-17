@@ -10,6 +10,8 @@
  */
 import { createHash } from 'node:crypto';
 import type { RunStep } from '../skills/lessons.js';
+import type { ReciboTv } from '../tv/recibo-turno.js';
+import { afirmacionTvSinPrueba, sinConfirmacionTv, tvPendientes } from './hecho-tv.js';
 import type { TrailCall } from './rutas.js';
 
 /** Acciones que solo miran: no cambian nada, y sirven para comprobar lo anterior. */
@@ -210,15 +212,15 @@ const CIERRE =
   /^(?:[✅✔]\s*)?(?:(?:todo\s+)?(?:listo|hecho|ya est[áa])|(?:ya\s+)?(?:lo he\s+)?enviado)[.!;]?$/iu;
 const frases = (text: string) => text.split(/(?<=[.!?;]\s)|(?<=\n)/u);
 const afirmaEnvio = (f: string) => ENVIO_AFIRMADO.test(f.trim()) || CIERRE.test(f.trim());
-const sinEnvio = (text: string) =>
-  frases(text)
-    .filter((f) => !afirmaEnvio(f))
-    .join('');
 
 // Una voz ya reproducida no se puede corregir. Solo si hay un envío sin acuse,
 // espera al fin de frase para no recitar «he envia» + «do el WhatsApp». El
 // resto del texto (también «pendiente de comprobar») sigue pasando en directo.
 export function filtroEnvioProvisional() {
+  return filtroAfirmacionProvisional(afirmaEnvio);
+}
+
+export function filtroAfirmacionProvisional(omitir: (frase: string) => boolean) {
   let pendiente = false;
   let resto = '';
   return {
@@ -235,7 +237,9 @@ export function filtroEnvioProvisional() {
       }
       const completas = resto + texto.slice(0, fin + 1);
       resto = texto.slice(fin + 1);
-      return sinEnvio(completas);
+      return frases(completas)
+        .filter((f) => !omitir(f))
+        .join('');
     },
   };
 }
@@ -323,6 +327,7 @@ interface Resultado {
   error: string | null;
   steps: readonly RunStep[];
   trail?: readonly TrailCall[];
+  tvRecibos?: readonly ReciboTv[];
 }
 
 /** Conserva los demás resultados; un fallo móvil no invalida toda la respuesta. */
@@ -333,12 +338,26 @@ export function revisarHecho(
   if (!doneCheckOn(env) || result.error !== null) return null;
   const movil = motivoMovil(result.text, result.steps, result.trail);
   const general = motivoGeneral(result.text, result.steps);
-  if (!movil && !general) return null;
-  const contenido = movil ? sinEnvio(result.text).trim() : result.text;
+  const tv = tvPendientes(result.tvRecibos ?? []);
+  const sinPruebaTv = frases(result.text).some((f) =>
+    afirmacionTvSinPrueba(f, tv, result.tvRecibos),
+  );
+  if (!movil && !general && !sinPruebaTv) return null;
+  const contenido =
+    movil || sinPruebaTv
+      ? frases(result.text)
+          .filter(
+            (f) => !(movil && afirmaEnvio(f)) && !afirmacionTvSinPrueba(f, tv, result.tvRecibos),
+          )
+          .join('')
+          .trim()
+      : result.text;
   const notas: string[] = [];
   if (movil) notas.push(unverifiedDoneLine(movil));
+  if (sinPruebaTv) notas.push(sinConfirmacionTv(tv));
   if (
     general &&
+    (!sinPruebaTv || general === DRAG_UNVERIFIED || general === UPLOAD_UNVERIFIED) &&
     (!movil ||
       result.steps.some(
         (s) => !isRead(s) && s.tool !== 'movil_control' && s.tool !== 'iphone_orden',
