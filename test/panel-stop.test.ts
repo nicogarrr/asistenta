@@ -40,7 +40,12 @@ const post = (url: string, ruta: string, accept = 'application/json') =>
       'Content-Type': ruta === 'voz' ? 'audio/wav' : 'application/json',
       Accept: accept,
     },
-    body: ruta === 'voz' ? 'audio simulado' : JSON.stringify({ text: 'abre el documento' }),
+    body:
+      ruta === 'voz'
+        ? 'audio simulado'
+        : JSON.stringify(
+            ruta === 'chat/retry' ? { recibo: 'c'.repeat(32) } : { text: 'abre el documento' },
+          ),
   });
 
 describe('parar el panel sin conceder una identidad compartida', () => {

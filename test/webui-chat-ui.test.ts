@@ -15,7 +15,8 @@ describe('panel: chat con conversación, espera visible y reintento', () => {
     expect(html).toContain('role="log"');
     expect(html).toContain("anadirTurno('yo', 'Tú', texto)");
     expect(html).toContain('formato.textoEspera(Date.now() - inicio)');
-    expect(html).toContain('enviarChat(null, texto)');
+    expect(html).toContain('Reintentar ahora');
+    expect(html).toContain('Revisar texto');
     // Antes cada respuesta borraba la anterior.
     expect(html).not.toContain("panel.replaceChildren(nodo('p', 'texto', respuesta))");
     for (const m of html.matchAll(/<script>([\s\S]*?)<\/script>/g)) {

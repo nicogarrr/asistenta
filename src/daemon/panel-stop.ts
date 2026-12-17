@@ -1,6 +1,7 @@
 import { isQaInbox } from '../channels/qa-origin.js';
 import type { Inbound } from '../channels/types.js';
 import { isOwnerDm } from '../vigilante.js';
+import { ReintentosPanel } from './reintento-panel.js';
 
 /**
  * Un registro por daemon, no por chatKey: el panel usa telegram:dm y el DM usa
@@ -11,6 +12,7 @@ export class PanelStop {
   readonly #owner: number | null;
   readonly #turnos = new Set<AbortController>();
   #generacion = 0;
+  readonly reintentos = new ReintentosPanel();
 
   constructor(owner: number | null) {
     this.#owner = owner;
@@ -53,6 +55,7 @@ export class PanelStop {
     )
       return 0;
     this.#generacion++;
+    this.reintentos.cancelar();
     // Copia antes de notificar: abort() puede arrancar trabajo nuevo en el acto.
     const anteriores = [...this.#turnos];
     for (const corte of anteriores) corte.abort();
