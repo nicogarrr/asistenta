@@ -40,7 +40,8 @@
  *
  * El timeout usa `Promise.race` contra una senal interna. Al vencer se aborta
  * la senal y se devuelve un error; el resultado tardio del hijo se descarta, de
- * modo que nunca escribe en el hilo del padre.
+ * modo que nunca escribe en el hilo del padre. El resultado se corta antes
+ * que el ejecutor: su plaza no se libera hasta que su promesa termina.
  */
 
 import type { RunStep } from '../skills/lessons.js';
@@ -222,6 +223,8 @@ export interface SubagentInfo {
   durationMs?: number;
   toolCalls?: number;
   error?: string;
+  /** Se descartó la respuesta, pero el ejecutor aún ocupa la plaza al cerrar. */
+  draining?: true;
   /** Extracto del handoff (el texto entero lo recibe quien espero el resultado). */
   resultExcerpt?: string;
 }
@@ -319,6 +322,7 @@ export class SubagentPool {
   readonly #historyMax: number;
   readonly #now: () => number;
   #active = 0;
+  #draining = 0;
   #seq = 0;
   #timeoutMs: number;
 
@@ -363,7 +367,7 @@ export class SubagentPool {
     this.#timeoutMs = readTimeout(ms);
   }
 
-  /** En marcha + en cola ahora mismo (para presupuestos del coordinador). */
+  /** Plazas ocupadas (incluye cierres sin confirmar) y espera de admisión. */
   get load(): { active: number; queued: number } {
     return { active: this.#active, queued: this.#queue.length };
   }
@@ -483,6 +487,12 @@ export class SubagentPool {
         reason: `El mensaje supera ${SUBAGENT_MAX_SEND_CHARS} caracteres; resume la instruccion.`,
       };
     }
+    if (entry.info.draining) {
+      return {
+        ok: false,
+        reason: `El cierre de ${id} sigue sin confirmar; su plaza está ocupada.`,
+      };
+    }
     if (entry.info.status !== 'en-cola' && entry.info.status !== 'en-marcha') {
       return {
         ok: false,
@@ -508,6 +518,12 @@ export class SubagentPool {
   close(id: string, owner?: string, message?: string): { ok: boolean; reason?: string } {
     const entry = this.#owned(id, owner);
     if (!entry) return { ok: false, reason: `No hay ningun subagente «${id}» en el registro.` };
+    if (entry.info.draining) {
+      return {
+        ok: false,
+        reason: `El cierre de ${id} sigue sin confirmar; su plaza está ocupada.`,
+      };
+    }
     if (entry.info.status !== 'en-cola' && entry.info.status !== 'en-marcha') {
       return { ok: false, reason: `El subagente ${id} ya termino (${entry.info.status}).` };
     }
@@ -572,6 +588,13 @@ export class SubagentPool {
 
     const parent = request.signal;
     if (parent?.aborted) return this.#finish(entry, '', SUBAGENT_STOPPED);
+    if (this.#draining >= this.#limits.maxConcurrent) {
+      return this.#finish(
+        entry,
+        '',
+        'Pool sin capacidad: todas las plazas siguen ocupadas por cierres sin confirmar.',
+      );
+    }
     // Cola acotada: encolar sin limite es gastar sin limite en cuanto haya hueco.
     if (
       this.#active >= this.#limits.maxConcurrent &&
@@ -582,21 +605,18 @@ export class SubagentPool {
         '',
         `Cola de subagentes llena (${this.#limits.maxConcurrent} en marcha, ` +
           `${this.#limits.maxQueued} en espera); no se encola mas trabajo. ` +
-          'Espera a que termine alguno o cierra los que sobren.',
+          'Espera a que haya una plaza. Pedir el cierre no la libera al momento.',
       );
     }
-    // El /stop del hilo y el cierre individual cortan igual la espera en cola.
-    const waiting = parent ? AbortSignal.any([parent, entry.ctl.signal]) : entry.ctl.signal;
-    if (!(await this.#acquire(waiting))) {
-      return this.#finish(
-        entry,
-        '',
-        entry.closed ? (entry.closeMessage ?? SUBAGENT_CLOSED) : SUBAGENT_STOPPED,
-      );
-    }
+    const arrived = performance.now();
+    const waitingError = await this.#waitForSlot(entry, parent, timeoutMs);
+    if (waitingError !== undefined) return this.#finish(entry, '', waitingError);
+    let draining: Promise<void> | undefined;
     try {
       if (entry.closed) return this.#finish(entry, '', entry.closeMessage ?? SUBAGENT_CLOSED);
       if (parent?.aborted) return this.#finish(entry, '', SUBAGENT_STOPPED);
+      const remainingMs = Math.max(0, Math.ceil(timeoutMs - (performance.now() - arrived)));
+      if (remainingMs === 0) return this.#finish(entry, '', timeoutMessage(timeoutMs));
       entry.info.status = 'en-marcha';
       entry.info.startedAt = this.#now();
       const out = await this.#execute(entry, {
@@ -609,11 +629,49 @@ export class SubagentPool {
         contexto,
         parent,
         maxToolCalls,
-        timeoutMs,
+        timeoutMs: remainingMs,
       });
+      draining = out.draining;
+      if (draining) {
+        this.#draining++;
+        entry.info.draining = true;
+      }
       return this.#finish(entry, out.text, out.error, out.toolCalls, out.steps);
     } finally {
-      this.#release();
+      if (draining) {
+        // Abort no es confirmación. Conserva la plaza hasta que el runner
+        // realmente se asiente, aunque el parte de error haya vuelto antes.
+        void draining.then(() => {
+          delete entry.info.draining;
+          this.#draining--;
+          this.#release();
+          this.#prune();
+        });
+      } else {
+        this.#release();
+      }
+    }
+  }
+
+  async #waitForSlot(
+    entry: Entry,
+    parent: AbortSignal | undefined,
+    timeoutMs: number,
+  ): Promise<string | undefined> {
+    if (this.#active < this.#limits.maxConcurrent) {
+      await this.#acquire();
+      return undefined;
+    }
+    const expiry = new AbortController();
+    const timer = setTimeout(() => expiry.abort(), timeoutMs);
+    const signals = [entry.ctl.signal, expiry.signal, ...(parent ? [parent] : [])];
+    try {
+      if (await this.#acquire(AbortSignal.any(signals))) return undefined;
+      if (entry.closed) return entry.closeMessage ?? SUBAGENT_CLOSED;
+      if (parent?.aborted) return SUBAGENT_STOPPED;
+      return `Tiempo agotado tras ${timeoutMs} ms en la cola de subagentes.`;
+    } finally {
+      clearTimeout(timer);
     }
   }
 
@@ -658,15 +716,17 @@ export class SubagentPool {
     return result;
   }
 
-  /** Poda terminados viejos; en cola/en marcha nunca se tocan. */
+  /** Poda terminados viejos; no quita del registro a quien aún ocupa plaza. */
   #prune(): void {
+    const canPrune = ({ info }: Entry) =>
+      info.status !== 'en-cola' && info.status !== 'en-marcha' && !info.draining;
     let finished = 0;
     for (const entry of this.#entries.values()) {
-      if (entry.info.status !== 'en-cola' && entry.info.status !== 'en-marcha') finished++;
+      if (canPrune(entry)) finished++;
     }
     for (const [id, entry] of this.#entries) {
       if (finished <= this.#historyMax) break;
-      if (entry.info.status === 'en-cola' || entry.info.status === 'en-marcha') continue;
+      if (!canPrune(entry)) continue;
       this.#entries.delete(id);
       finished--;
     }
@@ -722,7 +782,13 @@ export class SubagentPool {
       maxToolCalls: number;
       timeoutMs: number;
     },
-  ): Promise<{ text: string; error?: string; toolCalls?: number; steps?: RunStep[] }> {
+  ): Promise<{
+    text: string;
+    error?: string;
+    toolCalls?: number;
+    steps?: RunStep[];
+    draining?: Promise<void>;
+  }> {
     const controller = new AbortController();
     const budget: SubagentBudget = Object.freeze({
       id: entry.info.id,
@@ -769,21 +835,24 @@ export class SubagentPool {
     // Un rechazo tardío (tras terminar el hijo) no debe quedar suelto.
     cut.catch(() => {});
 
+    let workerDone = false;
+    let workerClosed: Promise<void> | undefined;
     try {
-      const result = await Promise.race([
-        cut,
-        this.#deps.run({
-          task: opts.task,
-          depth: opts.depth,
-          budget,
-          ...(opts.role ? { role: opts.role } : {}),
-          ...(opts.specialist ? { specialist: opts.specialist } : {}),
-          ...(opts.context !== undefined ? { context: opts.context } : {}),
-          ...(opts.contexto ? { contexto: opts.contexto } : {}),
-          ...(opts.tools ? { tools: Object.freeze([...opts.tools]) } : {}),
-        }),
-        timeout,
-      ]);
+      const worker = this.#deps.run({
+        task: opts.task,
+        depth: opts.depth,
+        budget,
+        ...(opts.role ? { role: opts.role } : {}),
+        ...(opts.specialist ? { specialist: opts.specialist } : {}),
+        ...(opts.context !== undefined ? { context: opts.context } : {}),
+        ...(opts.contexto ? { contexto: opts.contexto } : {}),
+        ...(opts.tools ? { tools: Object.freeze([...opts.tools]) } : {}),
+      });
+      const markWorkerSettled = () => {
+        workerDone = true;
+      };
+      workerClosed = worker.then(markWorkerSettled, markWorkerSettled);
+      const result = await Promise.race([cut, worker, timeout]);
       const toolCalls =
         typeof result.toolCalls === 'number' && Number.isFinite(result.toolCalls)
           ? result.toolCalls
@@ -808,6 +877,7 @@ export class SubagentPool {
     } catch (error) {
       return {
         text: '',
+        ...(!workerDone && workerClosed ? { draining: workerClosed } : {}),
         // Si la senal ya esta abortada, el fallo es del corte (timeout, /stop
         // o cierre) aunque el hijo haya rechazado con su propio AbortError.
         error: entry.closed
