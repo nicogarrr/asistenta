@@ -543,6 +543,15 @@ export class Store {
     return r?.value ?? null;
   }
 
+  /** Consumir una autorización de una sola lectura sin pisar un turno posterior. */
+  kvReemplazarSi(key: string, anterior: string, value: string): boolean {
+    return (
+      this.#db
+        .prepare('UPDATE kv SET value = ?, updated_at = ? WHERE key = ? AND value = ?')
+        .run(value, new Date().toISOString(), key, anterior).changes === 1
+    );
+  }
+
   kvSet(key: string, value: string): void {
     this.#db
       .prepare(

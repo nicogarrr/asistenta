@@ -1,5 +1,6 @@
 import type { RunStep } from '../skills/lessons.js';
 import type { EfectoTv, EstadoTv } from '../tv/recibo-turno.js';
+import { idPasoMovil } from './hecho.js';
 
 // Catálogo cerrado. Ni el nombre de la app ni la respuesta del modelo o de la
 // página son un justificante. Los id de llamada y de recibo solo viven en RAM.
@@ -113,6 +114,7 @@ export type Acuse = {
   fallo: boolean;
   tv?: EstadoTv;
   movil?: RunStep['movil'];
+  reciboFinal?: string;
   respuesta?: boolean;
 };
 
@@ -131,14 +133,28 @@ export function hayRespuesta(tool: string, accion: string, resultado: unknown): 
   return false;
 }
 
+// Excluye duplicados (pueden referirse a otro turno), recibos sin guardar,
+// resultados de lectura y adaptadores sin el contrato de un gesto final.
+export function reciboDelGesto(resultado: unknown): string | undefined {
+  const d = (resultado as { details?: Record<string, unknown> } | null)?.details;
+  if (!d || d.duplicada || d.recibo_pendiente_actualizar || d.estado_run !== 'needs') return;
+  if (d.hito !== 'verificacion-pendiente' || typeof d.run_id !== 'string' || !d.run_id) return;
+  if (d.entrega !== 'hecho' && d.entrega !== 'desconocido') return;
+  if (typeof d.recibo_final === 'string' && /^recibo-[a-f0-9]{32}$/.test(d.recibo_final))
+    return d.recibo_final;
+}
+
+type Comprobante = { indice: number; id?: string };
+type Guardar = (corte: Corte, comprobante?: Comprobante) => void;
+
 export class PasosEncargo {
-  readonly #guardar: (corte: Corte) => void;
+  readonly #guardar: Guardar;
   readonly #corte: Corte;
   readonly #llamadas = new Map<string, Paso | null>();
   readonly #previos = new WeakMap<Paso, ReadonlySet<Paso | null>>();
   readonly #pendientes = new Map<string, Paso | null>();
 
-  constructor(equipos: Equipo[], guardar: (corte: Corte) => void) {
+  constructor(equipos: Equipo[], guardar: Guardar) {
     this.#guardar = guardar;
     this.#corte = {
       pasos: equipos.map((equipo) => ({ equipo, estado: 'pendiente' })),
@@ -177,6 +193,7 @@ export class PasosEncargo {
     if (!paso) return;
     this.#llamadas.set(id, null);
     const { movil, tv } = acuse;
+    let comprobante: Comprobante | undefined;
     if (acuse.bloqueado) paso.estado = 'denegado';
     else if (!acuse.fallo) {
       if (paso.equipo === 'tv' && tv === 'confirmado') paso.estado = 'verificado';
@@ -184,6 +201,14 @@ export class PasosEncargo {
       else if (paso.operacion === 'gesto' && movil?.estado === 'no-enviado')
         paso.estado = 'omitido';
       else if (paso.operacion === 'gesto' && movil?.estado === 'pendiente' && movil.id) {
+        comprobante = {
+          indice: this.#corte.pasos.indexOf(paso),
+          id:
+            !this.#pendientes.has(movil.id) &&
+            idPasoMovil('iphone', true, acuse.reciboFinal) === movil.id
+              ? acuse.reciboFinal
+              : undefined,
+        };
         this.#pendientes.set(movil.id, this.#pendientes.has(movil.id) ? null : paso);
       } else if (acuse.respuesta) {
         paso.estado = 'respuesta';
@@ -194,6 +219,6 @@ export class PasosEncargo {
         }
       }
     }
-    this.#guardar(this.#corte);
+    this.#guardar(this.#corte, comprobante);
   }
 }

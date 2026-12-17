@@ -43,7 +43,7 @@ import {
   parseExtractedFacts,
   type Summarize,
 } from './history.js';
-import { hayRespuesta, type PasosEncargo } from './pasos-encargo.js';
+import { hayRespuesta, type PasosEncargo, reciboDelGesto } from './pasos-encargo.js';
 import { buildSystemPrompt } from './prompt.js';
 import { createProviderHandle } from './provider.js';
 import { currentQaClock, observeQaModel } from './qa-timing.js';
@@ -2511,6 +2511,7 @@ export class PersonalAgent {
           fallo: event.isError || !!warn,
           tv: recibo?.estado,
           movil,
+          reciboFinal: movil?.estado === 'pendiente' ? reciboDelGesto(event.result) : undefined,
           respuesta: hayRespuesta(event.toolName, action, event.result),
         });
         if (hooks?.onToolEnd) {

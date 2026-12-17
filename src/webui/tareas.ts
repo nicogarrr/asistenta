@@ -1,5 +1,7 @@
 import { join } from 'node:path';
 import type { Store } from '../db.js';
+import { puenteActivo } from '../movil/puente.js';
+import { RecibosFinalesMovil } from '../movil/recibos.js';
 import { crearEncargos, type PanelEncargos, type VistaEncargo } from '../recuperacion/encargos.js';
 import {
   type BoardTask,
@@ -40,10 +42,16 @@ export function crearLecturaTareas(
   panel: PanelEncargos,
   gateOwner: number | null,
 ) {
-  const encargos = crearEncargos(store, panel, gateOwner);
-  function leer(owner: number | null): PanelTareas {
+  const encargos = crearEncargos(store, panel, gateOwner, Date.now, () => {
+    if (!puenteActivo()) return;
+    return new RecibosFinalesMovil(
+      join(estado, 'movil', 'recibos.sqlite3'),
+      (process.env.PA_MOVIL_PUENTE_TOKEN ?? '').trim(),
+    );
+  });
+  function leer(owner: number | null, pestana?: string): PanelTareas {
     const datos = panelTareas(new TaskBoard(join(estado, 'tareas.json')), owner ?? undefined);
-    const recientes = encargos.ver(owner);
+    const recientes = encargos.ver(owner, pestana);
     if (recientes.length) datos.encargos = recientes;
     return datos;
   }

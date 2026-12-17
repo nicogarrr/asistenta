@@ -2300,6 +2300,7 @@ async function serveCommand(control?: ControlStartup): Promise<number> {
   const panelStop = new PanelStop(gateOwnerId);
   const panelPlan = panelStartPlan(process.env, () => ensurePanelToken(paths.state));
   const tareas = crearLecturaTareas(paths.state, store, panelPlan, gateOwnerId);
+  panelStop.alRevocar = tareas.encargos.revocar;
   let panelStarted: Promise<string | PanelListenProblem> | undefined;
   // Cierre del panel al parar: un servidor abierto dejaba vivo el proceso tras un cierre
   // limpio, la tarea de Windows seguía «en ejecución» y la autoactualización no podía
@@ -2355,7 +2356,9 @@ async function serveCommand(control?: ControlStartup): Promise<number> {
               return null;
             }
           },
-          tareas: () => tareas.leer(vigilanteOwnerId),
+          tareas: (pestana) => tareas.leer(vigilanteOwnerId, pestana),
+          reciboLocal: (pestana, solicitud, signal) =>
+            tareas.encargos.comprobar(vigilanteOwnerId, pestana, solicitud, signal),
           // Panel editable (F1, PA_PANEL_EDIT=1): metas, tareas y rutinas sin
           // modelo y sin un segundo sistema. Las metas pasan por la MISMA
           // herramienta `objetivo` que /metas (tope de 3 activas, programación,
@@ -2547,15 +2550,7 @@ async function serveCommand(control?: ControlStartup): Promise<number> {
             panelActividadAsync(undefined, { ...q, acciones: actions.recent(2000) }),
           // Compartimos el corte, no el hilo ni los permisos del DM.
           registrarTurno: (corte) => panelStop.registrar(corte),
-          chat: async (
-            said: string,
-            opts?: {
-              voz?: boolean;
-              onDelta?: (d: string) => void;
-              onOcupado?: () => void;
-              signal?: AbortSignal;
-            },
-          ) => {
+          chat: async (said, opts) => {
             // Un turno de voz o Atajos también desplaza al anterior, sin adquirir su recibo.
             const intentoPanel = panelStop.reintentos.iniciar();
             const estado = tareas.encargos.consulta(said, vigilanteOwnerId, opts?.signal);
@@ -2597,7 +2592,12 @@ async function serveCommand(control?: ControlStartup): Promise<number> {
                   compactions: t.agent.compactions,
                 }),
               runTurn: (t, said, out) =>
-                runTurn(t, panelInbound, said, { out, panel: true, panelTranscript }),
+                runTurn(t, panelInbound, said, {
+                  out,
+                  panel: true,
+                  panelTranscript,
+                  pestana: opts?.pestana,
+                }),
               // /aprendido y /olvida <n> como en Telegram (borrar sigue siendo escrito).
               command: (t, said) =>
                 learnedRulesCommand(
