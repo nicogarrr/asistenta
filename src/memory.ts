@@ -43,6 +43,7 @@ import {
   normalizarTema,
   TEMA_GENERAL,
 } from './memory/temas.js';
+import { isValidISODate, memoriaCaducada } from './memory/validity.js';
 import { isOwnerPrivateScope } from './owner-scope.js';
 import { paths } from './paths.js';
 import { foldAccents } from './text.js';
@@ -101,9 +102,12 @@ export interface MemoryEntry {
 
 const DIA = /^\d{4}-\d{2}-\d{2}$/;
 
-/** true si el hecho tiene caducidad y `hoy` (YYYY-MM-DD) ya la pasó. */
-export function memoriaCaducada(entry: Pick<MemoryEntry, 'caduca'>, hoy: string): boolean {
-  return entry.caduca !== undefined && entry.caduca < hoy;
+export { memoriaCaducada } from './memory/validity.js';
+
+/** Los identificadores son locales al ámbito, no únicos en toda la memoria. */
+export interface ScopedMemoryEntry {
+  scope: string;
+  entry: MemoryEntry;
 }
 
 export interface MemoryDoc {
@@ -1405,8 +1409,8 @@ export class MemoryStore {
     if (clean.length > MAX_ENTRY_CHARS) {
       throw new Error(`memory is ${clean.length} chars, limit is ${MAX_ENTRY_CHARS}`);
     }
-    if (opts.caduca !== undefined && !DIA.test(opts.caduca)) {
-      throw new Error(`caduca must be YYYY-MM-DD, got «${opts.caduca.slice(0, 20)}»`);
+    if (opts.caduca !== undefined && !isValidISODate(opts.caduca)) {
+      throw new Error('caduca must be a real date (YYYY-MM-DD)');
     }
 
     return withFileLock(this.#lockFile(scope), () => this.#rememberLocked(scope, clean, opts));
@@ -1474,7 +1478,13 @@ export class MemoryStore {
     }
     // La corrección se queda en el tema del hecho viejo salvo que se diga otro.
     const tema = opts.tema ?? old.tema;
-    return this.remember(scope, text, { ...opts, ...(tema ? { tema } : {}), supersedes: [oldId] });
+    // Una corrección de texto no convierte una preferencia temporal en permanente.
+    return this.remember(scope, text, {
+      ...opts,
+      caduca: opts.caduca ?? old.caduca,
+      ...(tema ? { tema } : {}),
+      supersedes: [oldId],
+    });
   }
 
   /**
@@ -1604,24 +1614,34 @@ export class MemoryStore {
     limit: number = DEFAULT_RECALL,
     opts: RecallOptions = {},
   ): MemoryEntry[] {
+    return this.recallWithScope(scopes, query, limit, opts).map((hit) => hit.entry);
+  }
+
+  /** Conserva el origen durante el ranking, sin reabrir una nota por resultado. */
+  recallWithScope(
+    scopes: readonly string[],
+    query: string,
+    limit: number = DEFAULT_RECALL,
+    opts: RecallOptions = {},
+  ): ScopedMemoryEntry[] {
     const cap = Math.max(1, Math.min(MAX_RECALL, Math.floor(limit)));
     const day = opts.today ?? today();
     const evidence = compileRecallEvidence(query);
-    const hits: { entry: MemoryEntry; score: number }[] = [];
+    const hits: (ScopedMemoryEntry & { score: number })[] = [];
     // El orden estable resuelve empates: primero el ámbito propio y, dentro
     // de cada uno, las aclaraciones más recientes.
-    for (const entries of this.allByScope(scopes).values()) {
+    for (const [scope, entries] of this.allByScope(scopes)) {
       for (let i = entries.length - 1; i >= 0; i--) {
         const entry = entries[i];
         if (!entry || entry.supersededBy !== null) continue;
         if (!opts.includeExpired && memoriaCaducada(entry, day)) continue;
         const hit = evidence(entry);
         // Abstención: sin evidencia que cubra la pregunta, vacío.
-        if (passesRecallGate(hit)) hits.push({ entry, score: hit.score });
+        if (passesRecallGate(hit)) hits.push({ scope, entry, score: hit.score });
       }
     }
     hits.sort((a, b) => b.score - a.score);
-    return hits.slice(0, cap).map((hit) => hit.entry);
+    return hits.slice(0, cap).map(({ scope, entry }) => ({ scope, entry }));
   }
 
   /** Every scope that has a file, including digest-stemmed ones. */

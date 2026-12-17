@@ -17,19 +17,21 @@ import { CROSS_SCOPE_MAX, type RecallEvent, type RecallMode } from '../memory/re
 import { type Embedder, type EmbeddingCacheStore, hybridRank } from '../memory/semantic.js';
 import type { SessionHit, SessionStore } from '../memory/sessions.js';
 import { looksLikeSecret, type MemorySnapshot } from '../memory/snapshot.js';
-import { explicarOrigen, localizarHecho, superficieDeAmbito } from '../memory/superficies.js';
+import { explicarOrigen, superficieDeAmbito } from '../memory/superficies.js';
 import { normalizarTema } from '../memory/temas.js';
-import { isValidISODate, renderTimeline, UNKNOWN_DAY } from '../memory/timeline.js';
+import { renderTimeline, UNKNOWN_DAY } from '../memory/timeline.js';
+import { isValidISODate, marcaCaducidad } from '../memory/validity.js';
 import {
-  isRecallHit,
+  compileRecallEvidence,
   looksLikeCredential,
   type MemoryEntry,
   type MemoryStore,
   memoriaCaducada,
   memoryScopesFor,
   parseTemaLine,
+  passesRecallGate,
+  type ScopedMemoryEntry,
   scopesOutside,
-  scoreEntry,
 } from '../memory.js';
 import { sliceSafe } from '../text.js';
 
@@ -86,7 +88,9 @@ const MemoryParams = lazySchema(() =>
     to: Type.Optional(Type.String({ description: 'End YYYY-MM-DD.' })),
     cursor: Type.Optional(Type.String({ description: 'Cursor.' })),
     tags: Type.Optional(Type.Array(Type.String())),
-    caduca: Type.Optional(Type.String({ description: 'Expiry YYYY-MM-DD.' })),
+    caduca: Type.Optional(
+      Type.String({ description: 'Last valid day YYYY-MM-DD. Update keeps it unless changed.' }),
+    ),
     tema: Type.Optional(Type.String({ description: 'Topic (auto if omitted).' })),
   }),
 );
@@ -202,10 +206,46 @@ function activeOnly(entries: MemoryEntry[]): MemoryEntry[] {
  * One entry as an answer line. A replaced entry always carries its mark and a
  * link to the replacement, so history can never pass for a current fact.
  */
-function renderEntry(e: MemoryEntry): string {
-  return e.supersededBy
-    ? `- [${e.id}] (${e.date}) SUSTITUIDA por [${e.supersededBy}], ya no vigente: ${e.text}`
-    : `- [${e.id}] (${e.date}) ${e.text}`;
+function renderEntry(e: MemoryEntry, today: string): string {
+  const mark = e.supersededBy ? ` SUSTITUIDA por [${e.supersededBy}], ya no vigente:` : '';
+  return `- [${e.id}] (${e.date})${marcaCaducidad(e, today)}${mark} ${e.text}`;
+}
+
+function scopedEntries(store: MemoryStore, scopes: readonly string[]): ScopedMemoryEntry[] {
+  return [...store.allByScope(scopes)].flatMap(([scope, entries]) =>
+    entries.map((entry) => ({ scope, entry })),
+  );
+}
+
+/**
+ * El ranking puede esperar a un modelo local. Antes de responder, releer en
+ * lote solo ámbitos que sigan autorizados. Si el usuario corrigió u olvidó
+ * algo, ni el texto viejo ni su identificador salen en la respuesta.
+ */
+function revalidate(
+  store: MemoryStore,
+  candidates: ScopedMemoryEntry[],
+  allowed: readonly string[],
+  today: string,
+): ScopedMemoryEntry[] {
+  const scopes = [...new Set(candidates.map((hit) => hit.scope))].filter((s) =>
+    allowed.includes(s),
+  );
+  if (!scopes.length) return [];
+  const current = store.allByScope(scopes);
+  const hits: ScopedMemoryEntry[] = [];
+  for (const { scope, entry } of candidates) {
+    const live = current.get(scope)?.find((e) => e.id === entry.id);
+    if (
+      live &&
+      live.text === entry.text &&
+      live.supersededBy === null &&
+      !memoriaCaducada(live, today)
+    ) {
+      hits.push({ scope, entry: live });
+    }
+  }
+  return hits;
 }
 
 const TOPE_LINEA_ENLACE = 160;
@@ -313,9 +353,12 @@ export function textoEnlaces(store: MemoryStore, read: readonly string[], query:
 /** The empty answer says WHICH empty it is: no match, nothing stored, or all replaced. */
 function emptyMemoryText(store: MemoryStore, read: readonly string[], query: string): string {
   if (query) return 'No hay nada guardado que coincida con eso.';
-  return store.allIn(read).length === 0
-    ? 'Este chat no tiene memoria guardada todavía.'
-    : 'No queda nada vigente: todo está sustituido. include_superseded=true muestra la historia.';
+  const entries = store.allIn(read);
+  if (!entries.length) return 'Este chat no tiene memoria guardada todavía.';
+  if (entries.some((entry) => entry.caduca)) {
+    return 'No queda nada vigente: hay notas caducadas o sustituidas. Usa list con include_superseded=true para ver el historial.';
+  }
+  return 'No queda nada vigente: todo está sustituido. include_superseded=true muestra la historia.';
 }
 
 /**
@@ -370,6 +413,23 @@ export function createMemoryTool(
       const snapshot =
         typeof snapshotOrGetter === 'function' ? snapshotOrGetter() : snapshotOrGetter;
 
+      if (
+        (args.action === 'remember' || args.action === 'update') &&
+        args.caduca !== undefined &&
+        !isValidISODate(args.caduca.trim())
+      ) {
+        return {
+          content: [
+            {
+              type: 'text',
+              text: 'No he guardado el cambio: usa una fecha de caducidad real (AAAA-MM-DD).',
+            },
+          ],
+          details: { saved: false, updated: false },
+          isError: true,
+        };
+      }
+
       switch (args.action) {
         case 'remember': {
           const text = String(args.text ?? '').trim();
@@ -389,7 +449,12 @@ export function createMemoryTool(
             });
             log.info('memory stored', { scope, id: entry.id });
             return {
-              content: [{ type: 'text', text: `Recordado (${entry.id}): ${entry.text}` }],
+              content: [
+                {
+                  type: 'text',
+                  text: `Recordado (${entry.id})${marcaCaducidad(entry, localDay())}: ${entry.text}`,
+                },
+              ],
               details: {
                 id: entry.id,
                 date: entry.date,
@@ -438,7 +503,7 @@ export function createMemoryTool(
               content: [
                 {
                   type: 'text',
-                  text: `Actualizado (${entry.id}, sustituye a ${oldId}): ${entry.text}`,
+                  text: `Actualizado (${entry.id}, sustituye a ${oldId})${marcaCaducidad(entry, localDay())}: ${entry.text}`,
                 },
               ],
               details: { updated: true, id: entry.id, replaces: oldId },
@@ -457,31 +522,35 @@ export function createMemoryTool(
           let fallback = false;
           // Default is current facts only: a replaced entry never comes back
           // as if it were still true. include_superseded adds it WITH its mark.
-          let hits: MemoryEntry[];
-          let crossHits: MemoryEntry[] = [];
+          let hits: ScopedMemoryEntry[];
+          let crossHits: ScopedMemoryEntry[] = [];
+          let today = localDay();
           if (query) {
-            const today = localDay();
-            const rankIn = async (scopes: readonly string[]): Promise<MemoryEntry[]> => {
-              if (!semantic) return store.recallIn(scopes, query);
+            const evidence = semantic ? compileRecallEvidence(query) : undefined;
+            const rankIn = async (scopes: readonly string[]): Promise<ScopedMemoryEntry[]> => {
+              if (!scopes.length) return [];
+              if (!semantic || !evidence) return store.recallWithScope(scopes, query);
               try {
                 return await hybridRank({
                   query,
-                  items: activeOnly(store.allIn(scopes)).filter((e) => !memoriaCaducada(e, today)),
-                  text: (e) => `${e.text} ${e.tags.join(' ')}`,
-                  lexical: scoreEntry,
-                  lexicalGate: isRecallHit,
+                  items: scopedEntries(store, scopes).filter(
+                    ({ entry }) => entry.supersededBy === null && !memoriaCaducada(entry, today),
+                  ),
+                  text: ({ entry }) => `${entry.text} ${entry.tags.join(' ')}`,
+                  lexical: ({ entry }) => evidence(entry).score,
+                  lexicalGate: ({ entry }) => passesRecallGate(evidence(entry)),
                   embedder: semantic,
                   limit: 10,
                   cache: opts.embeddingCache,
                   scope: scopes[0] ?? 'default',
-                  entryId: (e) => e.id,
+                  entryId: ({ entry }) => entry.id,
                 });
               } catch (err) {
                 fallback = true;
                 log.warn('semantic recall unavailable, lexical fallback', {
                   err: safeError(err),
                 });
-                return store.recallIn(scopes, query);
+                return store.recallWithScope(scopes, query);
               }
             };
             if (semantic) mode = 'hybrid';
@@ -496,7 +565,7 @@ export function createMemoryTool(
               try {
                 const entityIds = graph.findInText(query).map((e) => e.id);
                 const links = graph.linksFor(entityIds, 'fact', 30);
-                const inHits = new Set(hits.map((e) => e.id));
+                const inHits = new Set(hits.map((hit) => `${hit.scope}:${hit.entry.id}`));
                 const wanted: Array<{ scope: string; id: string }> = [];
                 for (const l of links) {
                   // El ámbito lleva ':' dentro ('telegram:1'): se corta por el
@@ -505,16 +574,16 @@ export function createMemoryTool(
                   if (cut <= 0) continue;
                   const sc = l.sourceId.slice(0, cut);
                   const id = l.sourceId.slice(cut + 1);
-                  if (!read.includes(sc) || inHits.has(id)) continue;
+                  if (!read.includes(sc) || inHits.has(l.sourceId)) continue;
                   wanted.push({ scope: sc, id });
-                  inHits.add(id); // un hecho enlazado a dos entidades entra una vez
+                  inHits.add(l.sourceId); // un hecho enlazado a dos entidades entra una vez
                   if (wanted.length >= GRAPH_RECALL_MAX) break;
                 }
                 for (const w of wanted) {
                   const entry = activeOnly(store.allIn([w.scope])).find(
                     (e) => e.id === w.id && !memoriaCaducada(e, today),
                   );
-                  if (entry) hits.push(entry);
+                  if (entry) hits.push({ scope: w.scope, entry });
                 }
               } catch (err) {
                 log.warn('entity graph recall unavailable, continuing without graph', {
@@ -526,10 +595,23 @@ export function createMemoryTool(
             // hechos de sus otros chats, con tope y marcados. Nunca al revés:
             // lo del dueño no sale en un grupo.
             const crossMax = opts.crossScopeMax ?? CROSS_SCOPE_MAX;
-            const seen = new Set(hits.map((e) => `${e.id}\n${e.text}`));
-            crossHits = (await rankIn(scopesOutside(read, opts.ownerRead?.() ?? [])))
-              .filter((e) => !seen.has(`${e.id}\n${e.text}`))
-              .slice(0, crossMax);
+            const outside = scopesOutside(read, opts.ownerRead?.() ?? []);
+            const external = await rankIn(outside);
+            if (scopeOf() !== scope) {
+              return {
+                content: [{ type: 'text', text: 'Ha cambiado el chat. Repite la consulta.' }],
+                details: { count: 0 },
+              };
+            }
+            today = localDay();
+            hits = revalidate(store, hits, read, today);
+            const seen = new Set(hits.map(({ entry }) => `${entry.id}\n${entry.text}`));
+            if (external.length) {
+              const allowed = scopesOutside(read, opts.ownerRead?.() ?? []);
+              crossHits = revalidate(store, external, allowed, today)
+                .filter(({ entry }) => !seen.has(`${entry.id}\n${entry.text}`))
+                .slice(0, crossMax);
+            }
             opts.onRecall?.({
               source: 'memory',
               mode,
@@ -539,23 +621,18 @@ export function createMemoryTool(
               crossScope: crossHits.length,
             });
           } else {
-            hits = args.include_superseded ? store.allIn(read) : activeOnly(store.allIn(read));
+            hits = scopedEntries(store, read).filter(
+              ({ entry }) =>
+                (args.include_superseded || entry.supersededBy === null) &&
+                !memoriaCaducada(entry, today),
+            );
           }
-          const fuera = scopesOutside(read, opts.ownerRead?.() ?? []);
-          const lines = [
-            ...hits.map((e) => {
-              const origen = localizarHecho(store, read, e.id);
-              return origen && origen.scope !== scope
-                ? `${renderEntry(e)} (origen: tu ${superficieDeAmbito(origen.scope, opts.ownerId?.() ?? null)}, ${origen.scope})`
-                : renderEntry(e);
-            }),
-            ...crossHits.map((e) => {
-              const origen = localizarHecho(store, fuera, e.id);
-              return origen
-                ? `${renderEntry(e)} (origen: tu ${superficieDeAmbito(origen.scope, opts.ownerId?.() ?? null)}, ${origen.scope})`
-                : `${renderEntry(e)} (de otro chat)`;
-            }),
-          ];
+          const lines = [...hits, ...crossHits].map(({ scope: origin, entry }) => {
+            const row = renderEntry(entry, today);
+            return origin === scope
+              ? row
+              : `${row} (origen: tu ${superficieDeAmbito(origin, opts.ownerId?.() ?? null)}, ${origin})`;
+          });
           if (lines.length === 0) {
             // Lo que no cabía en la memoria está en el archivo: mejor eso que «no hay nada».
             const archivo = query ? store.buscarArchivo(read, query) : [];
@@ -566,7 +643,7 @@ export function createMemoryTool(
                     type: 'text',
                     text: [
                       'En la memoria vigente no hay nada; en el archivo (lo antiguo que ya no cabía):',
-                      ...archivo.map(renderEntry),
+                      ...archivo.map((e) => renderEntry(e, today)),
                     ].join('\n'),
                   },
                 ],
@@ -582,7 +659,7 @@ export function createMemoryTool(
             content: [{ type: 'text', text: lines.join('\n') }],
             details: {
               count: lines.length,
-              ids: [...hits, ...crossHits].map((e) => e.id),
+              ids: [...hits, ...crossHits].map(({ entry }) => entry.id),
               ...(crossHits.length > 0 ? { crossScope: crossHits.length } : {}),
             },
           };
@@ -605,7 +682,7 @@ export function createMemoryTool(
             };
           }
           return {
-            content: [{ type: 'text', text: renderEntry(entry) }],
+            content: [{ type: 'text', text: renderEntry(entry, localDay()) }],
             details: { found: true, superseded: entry.supersededBy !== null },
           };
         }
@@ -686,6 +763,7 @@ export function createMemoryTool(
         }
 
         case 'list': {
+          const today = localDay();
           const entries = args.include_superseded
             ? store.allIn(read)
             : activeOnly(store.allIn(read));
@@ -694,7 +772,7 @@ export function createMemoryTool(
               {
                 type: 'text',
                 text: entries.length
-                  ? entries.map(renderEntry).join('\n')
+                  ? entries.map((e) => renderEntry(e, today)).join('\n')
                   : emptyMemoryText(store, read, ''),
               },
             ],
