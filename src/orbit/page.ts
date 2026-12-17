@@ -61,7 +61,7 @@ export function orbitPage(): string {
 <main id="paneles" aria-label="Paneles de Orbit" aria-busy="false" tabindex="0"></main>
 <div id="cursor" aria-hidden="true"></div>
 <div id="barra" role="group" aria-label="Controles de Orbit">
-  <input id="orden" placeholder="¿Qué quieres abrir?" aria-label="Orden para Orbit" enterkeyhint="go">
+  <input id="orden" autocomplete="off" placeholder="¿Qué quieres abrir?" aria-label="Orden para Orbit" enterkeyhint="go">
   <button id="enviar" type="button" aria-controls="paneles">Abrir</button>
   <button id="hablar" type="button" aria-pressed="false">Hablar</button>
   <button id="cerrar" type="button" aria-controls="paneles" aria-keyshortcuts="Escape">Cerrar todo</button>
@@ -70,6 +70,7 @@ export function orbitPage(): string {
 (function(){
   var tk = new URLSearchParams(location.search).get('t') || '';
   var estado = document.getElementById('estado');
+  var bienvenida = estado.textContent;
   var paneles = document.getElementById('paneles');
   var entrada = document.getElementById('orden');
   var hablar = document.getElementById('hablar');
@@ -124,6 +125,17 @@ export function orbitPage(): string {
     paneles.replaceChildren();
     decir('Cierro todo.');
   }
+  // El navegador puede conservar el DOM al volver con Atrás. Al salir o
+  // perder la sesión no dejamos ni el resultado anterior ni la orden escrita.
+  function limpiarVista(){
+    terminarOrden(true);
+    terminarEscucha(true);
+    silenciar();
+    paneles.replaceChildren();
+    entrada.value = '';
+    estado.textContent = bienvenida;
+    apagarCamara();
+  }
   function fallo(mensaje){
     decir(mensaje + (paneles.children.length ? ' Se muestran los paneles anteriores.' : ''));
   }
@@ -160,9 +172,10 @@ export function orbitPage(): string {
       });
       if (pendiente !== actual) return;
       if (!respuesta.ok) {
-        if (respuesta.status === 401) {
-          paneles.replaceChildren();
-          decir('Sesión no válida. Abre el último enlace de Orbit que muestra Asistenta.');
+        if (respuesta.status === 401 || respuesta.status === 403) {
+          limpiarVista();
+          var motivo = respuesta.status === 401 ? 'Sesión no válida.' : 'Acceso denegado.';
+          decir(motivo + ' Abre el último enlace de Orbit que muestra Asistenta.');
         } else if (respuesta.status === 400) {
           fallo('No he entendido la orden. Prueba con «tareas» o «música».');
         } else {
@@ -200,6 +213,7 @@ export function orbitPage(): string {
     if (abortar && previa) { try { previa.abort(); } catch(e) {} }
   }
   hablar.onclick = function(){
+    if (document.hidden) return;
     if (escucha) { terminarEscucha(true); estado.textContent = 'Dictado cancelado.'; return; }
     if (!Rec) { decir('Este navegador no transcribe voz; escribe la orden o usa el dictado del teclado.'); return; }
     terminarOrden(true);
@@ -253,6 +267,7 @@ export function orbitPage(): string {
     if (anterior.detector) anterior.detector.close();
   }
   botonCamara.onclick = async function(){
+    if (document.hidden) return;
     if (camara) { apagarCamara('Cámara apagada.'); return; }
     if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
       estadoCamara.textContent = 'Sin cámara disponible. Usa el teclado o el ratón.';
@@ -280,14 +295,14 @@ export function orbitPage(): string {
     }
   };
   document.addEventListener('visibilitychange', function(){
-    if (document.hidden && camara) apagarCamara('Cámara apagada al ocultar esta pestaña.');
+    if (!document.hidden) return;
+    if (escucha) {
+      terminarEscucha(true);
+      estado.textContent = 'Dictado cancelado al ocultar esta pestaña.';
+    }
+    if (camara) apagarCamara('Cámara apagada al ocultar esta pestaña.');
   });
-  window.addEventListener('pagehide', function(){
-    terminarOrden(true);
-    terminarEscucha(true);
-    apagarCamara();
-    silenciar();
-  });
+  window.addEventListener('pagehide', limpiarVista);
 
   async function manos(actual){
     try {
