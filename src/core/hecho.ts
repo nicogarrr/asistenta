@@ -212,6 +212,13 @@ const CIERRE =
   /^(?:[✅✔]\uFE0F?\s*)?(?:(?:todo\s+)?(?:listo|hecho|ya est[áa])|(?:ya\s+)?(?:lo he\s+)?enviado)[.!;]?$/iu;
 const ENVIO_AFIRMADO_EN =
   /^(?:[✅✔]\uFE0F?\s*)?(?:done[,.:]?\s+)?(?:(?:i(?:['’]ve| have)?\s+)?(?:already\s+)?sent\s+(?:(?:the|your|an?)\s+)?(?:imessage|whatsapp(?: message)?|message)|(?:(?:your|the)\s+)?(?:imessage|whatsapp(?: message)?|message):?\s+(?:(?:has been|was|is)\s+)?sent)(?:\s+(?:successfully|to [\p{L}\d'-]+(?: [\p{L}\d'-]+){0,3}))?[.!;]?$/iu;
+// «Llegó»/«went through» también afirman un efecto. Limitar a canales
+// móviles identificados: una entrega ajena no es evidencia ni debe ocultarse.
+const ENTREGA_AFIRMADA_ES =
+  /^(?:[✅✔]\uFE0F?\s*)?(?:ya\s+)?(?:(?:les?\s+)?(?:ha\s+llegado|llegó)\s+(?:(?:el|tu)\s+)?(?:imessage|whatsapp)|(?:(?:el|tu)\s+)?(?:imessage|whatsapp)(?:\s+ya)?\s+(?:ha\s+llegado|llegó|se\s+ha\s+entregado|fue\s+entregado|está\s+entregado))(?:\s+(?:correctamente|a [\p{L}\d'-]+(?: [\p{L}\d'-]+){0,3}))?[.!;]?$/iu;
+const ENTREGA_AFIRMADA_EN =
+  /^(?:[✅✔]\uFE0F?\s*)?(?:(?:your|the)\s+)?(?:imessage|whatsapp(?: message)?)\s+(?:(?:has\s+gone|went)\s+through|(?:has been|was|is)\s+delivered)(?:\s+(?:successfully|to [\p{L}\d'-]+(?: [\p{L}\d'-]+){0,3}))?[.!;]?$/iu;
+
 const CIERRE_EN = /^(?:[✅✔]\uFE0F?\s*)?(?:all\s+)?(?:done|sent)[.!;]?$/iu;
 
 // El formato del canal no es prueba de entrega; no convierte la cita de un
@@ -250,6 +257,8 @@ const afirmaEnvio = (f: string) => {
     !afirmacionOtraVia(frase) &&
     (ENVIO_AFIRMADO.test(frase) ||
       ENVIO_AFIRMADO_EN.test(frase) ||
+      ENTREGA_AFIRMADA_ES.test(frase) ||
+      ENTREGA_AFIRMADA_EN.test(frase) ||
       CIERRE.test(frase) ||
       CIERRE_EN.test(frase))
   );
