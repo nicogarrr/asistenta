@@ -6,6 +6,7 @@ import {
   threadAllowToolNames,
 } from './capabilities.js';
 import { lazySchema, Type } from './lazy-schema.js';
+import { stripVoiceMarker } from './router.js';
 
 /**
  * Conditional tool loading (P8 + optimización de tokens y caché).
@@ -227,7 +228,10 @@ export class ToolLoadout {
   }
 
   /** Precarga por patrón en el orden del catálogo, con el mismo límite que el cargador. */
-  loadFor(text: string): string[] {
+  loadFor(prompt: string): string[] {
+    // «Por voz desde /voz» no pide cámara ni micrófono. Dejar la marca en
+    // la consulta renovaba media en cada turno y podía expulsar otra herramienta.
+    const text = stripVoiceMarker(prompt);
     const matches: string[] = [];
     // Una captura del teléfono no necesita los esquemas del PC y de tres
     // controladores de iPhone. Conserva los destinos explícitos y el cargador.

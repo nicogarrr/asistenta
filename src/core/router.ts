@@ -175,6 +175,11 @@ export function iterationBudgetFor(level: RequestLevel, base: number): number {
  */
 const VOZ_MARCA = /\[Por voz desde \/voz[^\]]*\]\s*/;
 
+/** Texto a clasificar o precargar, sin confundir la instrucción del canal con la tarea. */
+export function stripVoiceMarker(prompt: string): string {
+  return VOZ_MARCA.test(prompt) ? prompt.replace(VOZ_MARCA, ' ').trim() : prompt;
+}
+
 export interface FastRoute {
   /** true = este turno puede ir al modelo rápido (PA_MODELO_RAPIDO). */
   fast: boolean;
@@ -272,7 +277,7 @@ export function sensitiveRouteReason(prompt: string): string | null {
  * 3.000 caracteres no es tarea de modelo rápido.
  */
 export function complexRouteReason(prompt: string): string | null {
-  const body = VOZ_MARCA.test(prompt) ? prompt.replace(VOZ_MARCA, ' ').trim() : prompt.trim();
+  const body = stripVoiceMarker(prompt).trim();
   if (body.includes('```')) return 'lleva código: va al principal';
   if (body.length > 600) return 'texto largo: va al principal';
   const sentences = body.split(/[.!?\n]+/).filter((s) => s.trim().length > 0).length;
