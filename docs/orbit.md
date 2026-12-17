@@ -12,11 +12,20 @@ imagen no sale de tu equipo.
 pa orbit            # o: node dist/cli.js orbit [--puerto N]
 ```
 
-Abre la URL que imprime (solo `127.0.0.1`, con token), permite la cámara y
-di o escribe: «tareas, correo, resultados y música». Cada intención abre su
-panel a la vez; «cierra todo» —o un barrido horizontal rápido de la mano—
-los cierra. La **pinza** (pulgar e índice juntos) hace clic donde apunta tu
-índice; sin cámara o sin gestos, ratón, tacto y texto hacen lo mismo.
+Abre la URL que imprime (solo `127.0.0.1`, con token). Escribe «tareas,
+correo, resultados y música» y pulsa **Abrir** o Intro. Para dictar una
+orden, pulsa **Hablar**. Según el navegador, el reconocimiento de voz
+puede usar un servicio externo. El texto no necesita cámara ni micrófono.
+
+- **Cerrar todo**, Escape o «cierra todo» cierran los paneles. Cerrar o
+  enviar otra orden descarta resultados anteriores aún en tránsito; no
+  deshace operaciones que ya se hayan ejecutado.
+- **Activar cámara** pide acceso al vídeo y descarga MediaPipe y el modelo
+  de manos. La **pinza** hace clic donde apunta el índice y un barrido
+  horizontal rápido cierra los paneles. Para detener la captura, pulsa
+  **Apagar cámara** u oculta la pestaña. Volver no la enciende.
+- Si una consulta falla, Orbit avisa si sigues viendo los paneles
+  anteriores. Si la sesión caduca, abre el último enlace de la consola.
 
 ## Qué es real y qué no, hoy
 
@@ -44,3 +53,4 @@ los cierra. La **pinza** (pulgar e índice juntos) hace clic donde apunta tu
 - `src/orbit/server.ts` — HTTP local con token.
 - `src/orbit/cli.ts` — `pa orbit`.
 - `test/orbit.test.ts` — plan, paralelismo, gestos y servidor con token.
+- `test/orbit-page.test.ts` — carreras, cierres, errores y permisos con la página y dispositivos simulados.
