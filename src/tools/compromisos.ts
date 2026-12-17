@@ -176,8 +176,19 @@ export function createCompromisosTool(deps: {
           }
           case 'avisos': {
             const debidos = store.avisosDebidos(scope);
-            if (debidos.length === 0) return reply('Nada vencido ni a punto de vencer ahora.');
-            return reply(['Piden ojo ahora:', ...debidos.map(linea)].join('\n'));
+            const dudas = store.avisosEnDuda(scope);
+            if (!debidos.length && !dudas.length)
+              return reply('Nada vencido ni a punto de vencer ahora.');
+            const idsEnDuda = new Set(dudas.map(({ id }) => id));
+            const claros = debidos.filter(({ id }) => !idsEnDuda.has(id));
+            return reply(
+              [
+                ...(claros.length ? ['Piden ojo ahora:', ...claros.map(linea)] : []),
+                ...(dudas.length
+                  ? ['Intentos de aviso sin confirmación:', ...dudas.map(linea)]
+                  : []),
+              ].join('\n'),
+            );
           }
           default: {
             const c = mine(args.id);
