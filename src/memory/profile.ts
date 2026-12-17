@@ -54,6 +54,20 @@ export interface ProfileFact {
   relacion?: { nombre: string; tipo: 'persona' | 'grupo'; relacion: string };
 }
 
+/** Representación canónica de un hecho en <perfil>, antes de recortar el bloque. */
+export function profileFactPromptLine(fact: ProfileFact): string {
+  const tags = fact.tags.map((tag) => `#${tag}`).join(' ');
+  const meta = [
+    fact.categoria,
+    fact.procedencia?.tipo,
+    fact.confianza === undefined ? null : `confianza ${Math.round(fact.confianza * 100)}%`,
+  ]
+    .filter(Boolean)
+    .join(', ');
+  const head = `- [${fact.id}] (${fact.updatedAt.slice(0, 10)}${meta ? `; ${meta}` : ''})`;
+  return tags ? `${head} ${tags} ${fact.text}` : `${head} ${fact.text}`;
+}
+
 /** Tope duro del fichero: más allá, la memoria deja de ser un perfil legible. */
 export const PROFILE_MAX_FACTS = 200;
 
@@ -450,18 +464,7 @@ export class OwnerProfile {
   render(): string {
     return this.load()
       .filter((fact) => fact.supersededBy === null)
-      .map((fact) => {
-        const tags = fact.tags.map((tag) => `#${tag}`).join(' ');
-        const meta = [
-          fact.categoria,
-          fact.procedencia?.tipo,
-          fact.confianza === undefined ? null : `confianza ${Math.round(fact.confianza * 100)}%`,
-        ]
-          .filter(Boolean)
-          .join(', ');
-        const head = `- [${fact.id}] (${fact.updatedAt.slice(0, 10)}${meta ? `; ${meta}` : ''})`;
-        return tags ? `${head} ${tags} ${fact.text}` : `${head} ${fact.text}`;
-      })
+      .map(profileFactPromptLine)
       .join('\n');
   }
 
