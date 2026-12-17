@@ -2554,7 +2554,8 @@ async function serveCommand(control?: ControlStartup): Promise<number> {
             },
           ) => {
             // Desde /voz: la respuesta se dice en voz alta, así que corta (1–3 frases).
-            const text = opts?.voz ? vozPanelPrompt(said) : said;
+            const panelTranscript = opts?.voz === true ? said : undefined;
+            const text = panelTranscript !== undefined ? vozPanelPrompt(panelTranscript) : said;
             const thread = await getOrCreateThread(
               `telegram:dm:${String(vigilanteOwnerId ?? 'local')}`,
               'main',
@@ -2580,12 +2581,14 @@ async function serveCommand(control?: ControlStartup): Promise<number> {
               remember: (t, said) =>
                 lastTurns.remember(t.key, {
                   text: said,
+                  panelTranscript,
                   images: undefined,
                   agent: t.agent,
                   mark: t.agent.messages.length,
                   compactions: t.agent.compactions,
                 }),
-              runTurn: (t, said, out) => runTurn(t, panelInbound, said, { out, panel: true }),
+              runTurn: (t, said, out) =>
+                runTurn(t, panelInbound, said, { out, panel: true, panelTranscript }),
               // /aprendido y /olvida <n> como en Telegram (borrar sigue siendo escrito).
               command: (t, said) =>
                 learnedRulesCommand(
@@ -2679,7 +2682,12 @@ async function serveCommand(control?: ControlStartup): Promise<number> {
                   compactions: t.agent.compactions,
                 });
               },
-              runTurn: (t, said, out) => runTurn(t, panelInbound, said, { out, panel: true }),
+              runTurn: (t, said, out) =>
+                runTurn(t, panelInbound, said, {
+                  out,
+                  panel: true,
+                  panelTranscript: last.panelTranscript,
+                }),
             });
           },
           // Aprobaciones pendientes del broker (Telegram y panel ven la misma).
