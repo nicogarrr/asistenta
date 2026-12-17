@@ -28,6 +28,10 @@ export const SAMPLE_RATE = 16_000;
 /** Audio budget beyond idle for the current phrase only, including its trailing silence. */
 const FINAL_UTTERANCE_GRACE_MS = 2_000;
 
+// A weak syllable can fall out of the normal pre-roll before a sustained one
+// starts. Only retain a bounded prefix in an already listening session.
+const MAX_EARLY_MS = 1500;
+
 export type CloseReason = 'inactividad' | 'cierre' | 'apagado' | 'fallo';
 
 export interface ConversationOptions {
@@ -300,6 +304,7 @@ export class ConversationSession {
   #skipSamples = 0;
   #preRoll: Float32Array[] = [];
   #preRollSamples = 0;
+  #early?: { blocks: Float32Array[]; samples: number; gap: number; bursts: number; skip: number };
   #speech: Float32Array[] = [];
   #speechSamples = 0;
   #voicedSamples = 0;
@@ -488,8 +493,7 @@ export class ConversationSession {
     const playback = this.#playback;
     this.#playback = null;
     playback?.controller.abort();
-    this.#speech = [];
-    this.#preRoll = [];
+    this.#resetUtterance();
     try {
       this.#onClose(reason, detail);
     } catch {
@@ -517,6 +521,7 @@ export class ConversationSession {
     const voiced = rms(pcm) >= this.#o.gateRms;
 
     if (!this.#inSpeech) {
+      this.#trackEarly(voiced, pcm.length);
       if (voiced) {
         this.#pendingStart += pcm.length;
         this.#pushPreRoll(pcm);
@@ -578,6 +583,46 @@ export class ConversationSession {
     return true;
   }
 
+  // Keep the first syllables when voice arrives in short bursts before the
+  // normal start. Never count them towards the gate or the minimum voiced time.
+  #trackEarly(voiced: boolean, samples: number): void {
+    if (
+      this.#state !== 'escuchando' ||
+      this.#o.preRollMs <= 0 ||
+      this.#gating ||
+      this.#transcribing
+    ) {
+      this.#early = undefined;
+      return;
+    }
+    if (voiced) {
+      if (this.#early) this.#early.gap = 0;
+      return;
+    }
+    if (this.#pendingStart) {
+      // Up to 100 ms before the first short burst; not the whole preceding silence.
+      this.#early ??= {
+        blocks: [],
+        samples: 0,
+        gap: 0,
+        bursts: 0,
+        skip: Math.max(
+          0,
+          this.#preRollSamples - this.#pendingStart - msToSamples(Math.min(100, this.#o.preRollMs)),
+        ),
+      };
+      this.#early.bursts++;
+    }
+    if (!this.#early) return;
+    this.#early.gap += samples;
+    if (
+      this.#early.gap > msToSamples(this.#o.preRollMs) ||
+      this.#early.gap >= msToSamples(this.#o.endSilenceMs)
+    ) {
+      this.#early = undefined;
+    }
+  }
+
   #pushPreRoll(pcm: Float32Array): void {
     this.#preRoll.push(pcm);
     this.#preRollSamples += pcm.length;
@@ -587,11 +632,30 @@ export class ConversationSession {
       this.#preRoll.length > 1 &&
       this.#preRollSamples - (this.#preRoll[0]?.length ?? 0) >= cap
     ) {
-      this.#preRollSamples -= this.#preRoll.shift()?.length ?? 0;
+      const old = this.#preRoll.shift();
+      if (!old) break;
+      this.#preRollSamples -= old.length;
+      const early = this.#early;
+      if (!early) continue;
+      const part = old.subarray(early.skip);
+      early.skip = Math.max(0, early.skip - old.length);
+      if (!part.length) continue;
+      const limit = msToSamples(MAX_EARLY_MS);
+      if (part.length > limit) {
+        this.#early = undefined;
+        continue;
+      }
+      while (early.samples + part.length > limit) {
+        early.samples -= early.blocks.shift()?.length ?? 0;
+      }
+      // A tiny view into a long recording must not keep its whole buffer alive.
+      early.blocks.push(part.byteLength === part.buffer.byteLength ? part : part.slice());
+      early.samples += part.length;
     }
   }
 
   #resetUtterance(): void {
+    this.#early = undefined;
     this.#inSpeech = false;
     this.#speech = [];
     this.#speechSamples = 0;
@@ -615,10 +679,16 @@ export class ConversationSession {
   async #finishUtterance(): Promise<void> {
     const generation = this.#generation;
     const voiced = this.#voicedSamples;
-    const total = this.#speechSamples;
-    const joined = new Float32Array(total);
+    // Require two short starts (not one stray click). Preserve the original
+    // endpoint and audio budget: a full-length command takes priority over its lead.
+    const extra = this.#early;
+    const keep =
+      extra &&
+      extra.bursts >= 2 &&
+      extra.samples + this.#speechSamples <= msToSamples(this.#o.maxUtteranceMs);
+    const joined = new Float32Array(this.#speechSamples + (keep ? extra.samples : 0));
     let at = 0;
-    for (const part of this.#speech) {
+    for (const part of keep ? extra.blocks.concat(this.#speech) : this.#speech) {
       joined.set(part, at);
       at += part.length;
     }
