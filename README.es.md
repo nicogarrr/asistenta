@@ -26,6 +26,12 @@
 
 > **Estado actual (revisado el 13 dic 2026) — léelo primero:** la CI sigue **sin estar verde**: las pull requests fusionadas recientes siguen sin check verde, y la issue [#2478](https://github.com/nicogarrr/asistenta/issues/2478) (trabajos que fallan en 1–4 segundos sin ejecutar ningún paso) es el fallo de infraestructura conocido detrás. Las insignias de CI y Windows de arriba son enlaces, no una señal de verde, y los guards (env-example, orphan-modules, frescura de docs y demás) no protegen una pull request mientras la CI esté caída: ejecútalos en local. Que salga en rojo no significa por sí solo que el cambio esté roto. Ver [Preguntas frecuentes](#preguntas-frecuentes-y-problemas).
 
+## Novedades (16 dic 2026)
+
+- **Orbit, interfaz espacial tipo Jarvis (`pa orbit`).** Paneles flotantes sobre tu webcam: di «tareas, correo, resultados y música» y se abren en paralelo; pinza para clicar, barrido de mano para cerrar todo. Gratis: tu cámara, seguimiento de mano MediaPipe en tu navegador y la imagen no sale de tu PC. Música abre la búsqueda de Spotify; tareas, correo y resultados dicen tal cual que aún no están cableados en directo en vez de inventarse tus datos. Guía: [docs/orbit.md](docs/orbit.md).
+- **Stardive dentro de Asistenta: control del móvil desde Windows.** Android por ADB e iPhone con el runner iCTRL, tras `PA_MOVIL_PUENTE=1` con token local, cada toque aprobado por ti, un run por dispositivo y las acciones finales (enviar/pagar/borrar) sin repetirse por accidente. Voz sin otra API de pago: dictado Hex/Gboard o Whisper local. El puente vive en `deploy/stardive/`; el runner iOS se firma e instala aparte y la sesión con un teléfono real sigue pendiente de validación física. Guía: [docs/iphone-stardive.md](docs/iphone-stardive.md).
+- **Memoria y herramientas más finas.** El bench del agente llegó a 86/86 decisiones de turno y carga exacta de herramientas, con recuperación local y vuelta tras cortes sin repetir acciones.
+
 ## Un vistazo rápido
 
 <p><img src="docs/img/panel.jpg" alt="Panel web local de Asistenta con una aprobación de correo pendiente, el chat, los objetivos y las rutinas, con datos de ejemplo" width="100%" /></p>
@@ -49,6 +55,8 @@
 
 ## Lo que la hace distinta
 
+- **Orbit: hablas, gesticulas y aparecen paneles.** `pa orbit` pone paneles flotantes sobre tu webcam —orden por voz, pinza para clicar, barrido para cerrar—, gratis y en local. Ver [Novedades](#novedades-16-dic-2026).
+- **Tu móvil, desde tu PC.** Control de Android (ADB) e iPhone (iCTRL/Stardive) con tu aprobación en cada toque y sin dobles envíos por accidente. Ver [Novedades](#novedades-16-dic-2026).
 - **Usa tu PC de verdad.** Ve la pantalla y maneja ratón y teclado: abre programas, hace clic y escribe por ti (Computer Use).
 - **La tele, desde el chat.** Enciende tu tele LG con Wake-on-LAN y maneja apps, volumen y canales. Las órdenes simples con `/tv` van al momento y sin gastar tokens del modelo.
 - **Modo altavoz.** `/altavoz pc` o `/altavoz tele`: cada nota de voz que mandas suena sola al llegar, en el PC o en la tele.
