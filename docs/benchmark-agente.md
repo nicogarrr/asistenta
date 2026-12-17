@@ -7,6 +7,9 @@ ejecuta con `npm run bench:independiente` (añade `-- --details` para ver el
 esperado y lo obtenido en cada fallo). No se necesitan credenciales ni
 modelos.
 
+Para una sola pasada reproducible de turno, proactividad, memoria, voz y
+Stardive simulado, usa el [túnel de viento local](tunel-viento.md).
+
 ## Comparación local
 
 Medición en Windows con Node 24.21.0. Se ejecutaron los mismos scripts sobre
