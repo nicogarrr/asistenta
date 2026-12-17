@@ -89,6 +89,24 @@ function catalogKey(name: string): string {
     .replace(/[\s-]+/g, '_');
 }
 
+// «Ponme Movistar Plus, el partido de ayer y en mi iPhone…»: precargar TV
+// solo para reproducción y sin otro destino en esa misma orden. No ejecuta
+// nada ni modifica las decisiones de la Gate.
+function pidePartidoMovistar(text: string): boolean {
+  if (!/movistar/i.test(text)) return false;
+  return text
+    .split(/\by\b|[;\n]/i)
+    .some(
+      (orden) =>
+        /(?:^|[.:!?\]]\s*)(?:pon(?:me)?|reproduce)\s+(?:en\s+)?movistar(?:\s*\+|\s+plus\b)[\s,:]+(?:(?:el|la|un|una)\s+)?(?:partido|repetici[oó]n)\b/i.test(
+          orden.trim(),
+        ) &&
+        !/\b(?:iphone|android|m[óo]vil|tel[ée]fono|pc|ordenador|port[áa]til|navegador|chrome|tablet)\b/i.test(
+          orden,
+        ),
+    );
+}
+
 export class ToolLoadout {
   readonly #base: AgentTool[];
   readonly #deferred = new Map<string, { tool: AgentTool; spec: DeferredSpec }>();
@@ -244,7 +262,11 @@ export class ToolLoadout {
     const alternate = /\b(?:wda|webdriveragent|ble|bluetooth|esp32|airplay|hidagent)\b/i.test(text);
     for (const [name, { spec }] of this.#deferred) {
       if (spec.pattern.global || spec.pattern.sticky) spec.pattern.lastIndex = 0;
-      if (!spec.pattern.test(text)) continue;
+      if (
+        !spec.pattern.test(text) &&
+        !(name === 'tv' && spec === DEFERRED_DEFAULTS.tv && pidePartidoMovistar(text))
+      )
+        continue;
       if (remoteScreen && !desktop && name === 'computer') continue;
       if (mobile && !alternate && (name === 'iphone' || name === 'iphone_pantalla')) continue;
       matches.push(name);

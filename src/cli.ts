@@ -226,6 +226,7 @@ import {
 import { learnFromRun } from './daemon/learn-from-run.js';
 import { createMemoryImport } from './daemon/memory-import.js';
 import { runPanelChat } from './daemon/panel-chat.js';
+import { PanelStop } from './daemon/panel-stop.js';
 import { ParcelCheckIn, parcelAnswerReply } from './daemon/parcel-checkin.js';
 import { createPurchaseApprovals } from './daemon/purchase-approvals.js';
 import { durableMessageThread, openReplyThreadStore } from './daemon/reply-threads.js';
@@ -2296,6 +2297,7 @@ async function serveCommand(control?: ControlStartup): Promise<number> {
     const iphone = process.env.PA_IPHONE_CORREO?.trim() || account.address;
     return { iphone, remitente: account.address };
   };
+  const panelStop = new PanelStop(gateOwnerId);
   const panelPlan = panelStartPlan(process.env, () => ensurePanelToken(paths.state));
   let panelStarted: Promise<string | PanelListenProblem> | undefined;
   // Cierre del panel al parar: un servidor abierto dejaba vivo el proceso tras un cierre
@@ -2542,14 +2544,22 @@ async function serveCommand(control?: ControlStartup): Promise<number> {
           // Vista Actividad: lo que hizo el agente, leído del registro encadenado de llamadas.
           actividad: (q) =>
             panelActividadAsync(undefined, { ...q, acciones: actions.recent(2000) }),
-          // Chat del panel: corre en el hilo principal del propietario, con el
-          // mismo agente, contexto y Gate que Telegram (sin enviar nada al chat).
+          // Compartimos el corte, no el hilo ni los permisos del DM.
+          registrarTurno: (corte) => panelStop.registrar(corte),
           chat: async (
             said: string,
-            opts?: { voz?: boolean; onDelta?: (d: string) => void; onOcupado?: () => void },
+            opts?: {
+              voz?: boolean;
+              onDelta?: (d: string) => void;
+              onOcupado?: () => void;
+              signal?: AbortSignal;
+            },
           ) => {
+            // Un turno de voz o Atajos también desplaza al anterior, sin adquirir su recibo.
+            const intentoPanel = panelStop.reintentos.iniciar();
             // Desde /voz: la respuesta se dice en voz alta, así que corta (1–3 frases).
-            const text = opts?.voz ? vozPanelPrompt(said) : said;
+            const panelTranscript = opts?.voz === true ? said : undefined;
+            const text = panelTranscript !== undefined ? vozPanelPrompt(panelTranscript) : said;
             const thread = await getOrCreateThread(
               `telegram:dm:${String(vigilanteOwnerId ?? 'local')}`,
               'main',
@@ -2574,13 +2584,17 @@ async function serveCommand(control?: ControlStartup): Promise<number> {
             return runPanelChat(thread, text, {
               remember: (t, said) =>
                 lastTurns.remember(t.key, {
+                  intentoPanel,
+                  panelVigente: panelStop.vigente(opts?.signal),
                   text: said,
+                  panelTranscript,
                   images: undefined,
                   agent: t.agent,
                   mark: t.agent.messages.length,
                   compactions: t.agent.compactions,
                 }),
-              runTurn: (t, said, out) => runTurn(t, panelInbound, said, { out, panel: true }),
+              runTurn: (t, said, out) =>
+                runTurn(t, panelInbound, said, { out, panel: true, panelTranscript }),
               // /aprendido y /olvida <n> como en Telegram (borrar sigue siendo escrito).
               command: (t, said) =>
                 learnedRulesCommand(
@@ -2588,9 +2602,14 @@ async function serveCommand(control?: ControlStartup): Promise<number> {
                   ownerReadScopes(t.key, memory.scopes(), vigilanteOwnerId),
                   said,
                 ),
+              ...(opts?.signal ? { signal: opts.signal } : {}),
               ...(opts?.onDelta ? { onDelta: opts.onDelta } : {}),
               ...(opts?.onOcupado ? { onOcupado: opts.onOcupado } : {}),
-            });
+            }).then((respuesta) =>
+              !opts?.signal || opts.voz || opts.signal.aborted
+                ? respuesta
+                : panelStop.reintentos.terminar(intentoPanel, respuesta),
+            );
           },
           // Atajos del iPhone (/api/atajo): una respuesta que tarda más de lo que espera
           // Atajos llega luego al chat privado del dueño.
@@ -2636,14 +2655,16 @@ async function serveCommand(control?: ControlStartup): Promise<number> {
           // «Reintentar» del panel: lo mismo que /reintentar en el hilo principal, sin
           // enviar nada a Telegram. Un mensaje con fotos solo se repite desde Telegram
           // (el panel no tiene las fotos): se dice así, no «no hay nada que repetir».
-          retry: async () => {
+          retry: async (signal, recibo) => {
             const thread = await getOrCreateThread(
               `telegram:dm:${String(vigilanteOwnerId ?? 'local')}`,
               'main',
               'principal',
             );
             const last = lastTurns.get(thread.key);
-            if (!last) return null;
+            if (!last || last.panelVigente?.() === false) return null;
+            const intentoPanel = panelStop.reintentos.tomar(last.intentoPanel, recibo);
+            if (!intentoPanel) return null;
             if (last.images?.length) return 'con-fotos';
             const base = inboundFor(thread);
             const panelInbound: Inbound = {
@@ -2659,7 +2680,20 @@ async function serveCommand(control?: ControlStartup): Promise<number> {
               messageId: `${thread.key}#panel`,
               receivedAt: new Date().toISOString(),
             };
-            return runPanelChat(thread, last.text, {
+            let desplazado = false;
+            const respuesta = await runPanelChat(thread, last.text, {
+              signal,
+              // La cola pudo avanzar mientras esperábamos. Nunca rebobinar otro turno.
+              command: (t) => {
+                if (
+                  lastTurns.get(t.key) === last &&
+                  last.panelVigente?.() !== false &&
+                  panelStop.reintentos.vigente(intentoPanel)
+                )
+                  return null;
+                desplazado = true;
+                return 'Ese turno ya no se puede repetir.';
+              },
               remember: (t) => {
                 rewindLastTurn(last, {
                   agent: t.agent,
@@ -2668,13 +2702,21 @@ async function serveCommand(control?: ControlStartup): Promise<number> {
                 });
                 lastTurns.remember(t.key, {
                   ...last,
+                  intentoPanel,
+                  panelVigente: panelStop.vigente(signal),
                   agent: t.agent,
                   mark: t.agent.messages.length,
                   compactions: t.agent.compactions,
                 });
               },
-              runTurn: (t, said, out) => runTurn(t, panelInbound, said, { out, panel: true }),
+              runTurn: (t, said, out) =>
+                runTurn(t, panelInbound, said, {
+                  out,
+                  panel: true,
+                  panelTranscript: last.panelTranscript,
+                }),
             });
+            return desplazado ? null : panelStop.reintentos.terminar(intentoPanel, respuesta);
           },
           // Aprobaciones pendientes del broker (Telegram y panel ven la misma).
           approvals: () => approvals.list(),
@@ -5587,7 +5629,7 @@ async function serveCommand(control?: ControlStartup): Promise<number> {
     await say(inbound, BUSY_STOPPED, { quote: true });
   };
 
-  const cmdStop = async (inbound: Inbound): Promise<void> => {
+  const cmdStop = async (inbound: Inbound, panel = 0): Promise<void> => {
     const chatKey_ = chatKey(inbound);
     const mine = [...threads.values()].filter((t) => t.chatKey === chatKey_);
     let wasActive = 0;
@@ -5630,7 +5672,12 @@ async function serveCommand(control?: ControlStartup): Promise<number> {
       threads: mine.length,
       notes,
     });
-    await say(inbound, stopReplyText(wasActive, notes), { quote: true });
+    let aviso = stopReplyText(wasActive, notes);
+    if (panel) {
+      const estadoPanel = 'Turno del panel detenido.';
+      aviso = wasActive || notes ? `${aviso} ${estadoPanel}` : estadoPanel;
+    }
+    await say(inbound, aviso, { quote: true });
   };
 
   // Comandos de directo y catálogo en daemon/comandos-directo.ts
@@ -6446,7 +6493,9 @@ async function serveCommand(control?: ControlStartup): Promise<number> {
     {
       names: ['stop'],
       run: (inbound, args) =>
-        isBusyStopToken(args.trim()) ? cmdStopBusy(inbound, args.trim()) : cmdStop(inbound),
+        isBusyStopToken(args.trim())
+          ? cmdStopBusy(inbound, args.trim())
+          : cmdStop(inbound, panelStop.parar(inbound, vigilanteOwnerId)),
     },
     { names: ['screen'], run: (inbound, args) => cmdScreen(inbound, args) },
     {

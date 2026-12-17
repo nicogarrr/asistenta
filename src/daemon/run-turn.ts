@@ -42,7 +42,13 @@ import {
   modelErrorMark,
   outageRecovery,
 } from '../core/friendly-error.js';
-import { doneCheckLine } from '../core/hecho.js';
+import {
+  doneCheckOn,
+  filtroAfirmacionProvisional,
+  filtroEnvioProvisional,
+  revisarHecho,
+} from '../core/hecho.js';
+import { afirmacionTvSinPrueba, type PendienteTv } from '../core/hecho-tv.js';
 import { measureQaTurn } from '../core/qa-timing.js';
 import { type RouteStore, routeAfterTurn, routesOn } from '../core/rutas.js';
 import { dailyBudgetExceeded, recordUsage, usageToday } from '../core/usage.js';
@@ -83,14 +89,20 @@ import { windowsDeps } from '../ocrdoc/windows.js';
 import { paths } from '../paths.js';
 import { pdfSummaryIntent } from '../pdfmd/chat-intent.js';
 import { ocrScannedForModel } from '../pdfmd/scanned.js';
-import { aprendizajeTurnoPermitido, notaPersonalTurno } from '../personal/contexto.js';
+import {
+  aprendizajeTurnoPermitido,
+  notaPersonalTurno,
+  textoOriginalAprendizaje,
+} from '../personal/contexto.js';
 import type { ProactividadRunner } from '../proactividad.js';
 import type { ProjectContextStore } from '../project-context.js';
 import type { LastTurns } from '../retry-turn.js';
 import { ocrAvailable, ocrImage } from '../screen/ocr.js';
 import type { RepeatTracker } from '../skills/repeats.js';
 import type { SkillStore } from '../skills/store.js';
+import { conVistaPrincipal } from '../tasks/vista-principal.js';
 import { sliceSafe } from '../text.js';
+import type { ReciboTv } from '../tv/recibo-turno.js';
 import { isOwnerDm } from '../vigilante.js';
 import { SttSilence, transcribeVoiceNote } from '../voice/stt.js';
 import {
@@ -281,6 +293,8 @@ export function createRunTurn(deps: RunTurnDeps) {
       out?: TurnOutput;
       /** Turno del chat del panel (loopback + token): lo escribe el dueño, puede enseñar reglas. */
       panel?: boolean;
+      /** Texto de la transcripción del panel, solo si lo recibió /voz. */
+      panelTranscript?: string;
       /**
        * El texto NO es del dueño (p. ej. el resultado de un `delegate` en segundo plano):
        * el turno va marcado como contenido de fuera y no enseña reglas.
@@ -867,7 +881,12 @@ export function createRunTurn(deps: RunTurnDeps) {
       // su chat privado, activa la instrucción; nunca una web, un correo o una herramienta.
       // Lo dicho por el dueño: texto o transcripción de su nota de voz
       // (apuntesQuery); un audio reenviado no enseña, solo su pie.
-      const ownerSaid = inbound.forwardedFrom ? text : apuntesQuery;
+      const panelOwner = opts.panel === true && opts.out !== undefined && thread.name === 'main';
+      const ownerSaid = textoOriginalAprendizaje(
+        inbound.forwardedFrom ? text : apuntesQuery,
+        panelOwner,
+        opts.panelTranscript,
+      );
       const learnHint = correctionHint({
         // Puerta única: pausa/revocación de «aprendizaje» apagan también
         // las reglas de correcciones, no solo lecciones y feedback.
@@ -876,7 +895,7 @@ export function createRunTurn(deps: RunTurnDeps) {
           aprendizajeTurnoPermitido(paths.state, 'correccion', ownerSaid),
         ownerDm: isOwnerDm(inbound, vigilanteOwnerId),
         // El panel solo lo usa el dueño (loopback + token) y siempre en su hilo principal.
-        panelOwner: opts.panel === true && opts.out !== undefined && thread.name === 'main',
+        panelOwner,
         ownerText: opts.external ? '' : ownerSaid,
       });
       const contextNote = [
@@ -961,6 +980,7 @@ export function createRunTurn(deps: RunTurnDeps) {
             ownerProfile,
             RegistroAplicaciones.juntoA(ownerProfile),
             thread.name,
+            contextNote,
           ).nota;
           personalNote = notaPersonalTurno(paths.state, prompt);
         }
@@ -1017,20 +1037,32 @@ export function createRunTurn(deps: RunTurnDeps) {
           : '';
       const routeMatch = routeAsked ? learnedRoutes.match(routeAsked) : null;
       const filterDelta = chatStreamFilter();
+      const envio = filtroEnvioProvisional();
+      let pendientesTv: readonly PendienteTv[] = [];
+      let recibosTv: readonly ReciboTv[] = [];
+      const revisorTv = filtroAfirmacionProvisional((f) =>
+        afirmacionTvSinPrueba(f, pendientesTv, recibosTv),
+      );
       const runHooks: RunHooks = {
+        ...(out?.signal ? { signal: out.signal } : {}),
         ...(routeMatch ? { route: routeMatch } : {}),
         // /voz: el texto según llega, para empezar a hablar con la primera
         // frase. En Telegram, el mismo delta alimenta el borrador en flujo.
         ...(out?.delta || draftStream
           ? {
               onTextDelta: (raw: string) => {
-                const delta = filterDelta(raw);
+                const delta = revisorTv.delta(envio.delta(filterDelta(raw)));
                 if (!delta) return;
                 out?.delta?.(delta);
                 draftStream?.delta(delta);
               },
             }
           : {}),
+        onTvPendientes: (pendientes, recibos) => {
+          pendientesTv = pendientes;
+          recibosTv = recibos;
+          revisorTv.actualizar(pendientes.length > 0 && doneCheckOn());
+        },
         onToolCall: (info) => {
           lastSummary = info.summary;
           toolNames.push(info.tool);
@@ -1041,6 +1073,8 @@ export function createRunTurn(deps: RunTurnDeps) {
           safeRemember(() => sessions.addTurn(sessionId, 'assistant', info.summary));
         },
         onToolEnd: (info) => {
+          if (info.envioPendiente !== undefined)
+            envio.actualizar(info.envioPendiente && doneCheckOn());
           setbacks.toolEnded(info);
           // «🧩 Lo hizo el especialista Tele.»: el panel lo añade él solo; en Telegram, abajo.
           if (info.specialist) {
@@ -1054,14 +1088,24 @@ export function createRunTurn(deps: RunTurnDeps) {
           }
         },
       };
+      // Preparar el turno puede haber esperado apuntes u otros datos: ni una
+      // petición de voz interrumpida ni una generación antigua arrancan el agente.
+      if (out?.signal?.aborted || thread.generation !== generation) return;
       result = await measureQaTurn(
         opts.panel || opts.out || opts.external || opts.autoRetry !== undefined
           ? undefined
           : inbound,
-        () => thread.agent.run(prompt, images, runHooks),
+        () =>
+          conVistaPrincipal(thread, inbound, gateOwnerId, vigilanteOwnerId, opts, () =>
+            thread.agent.run(prompt, images, runHooks),
+          ),
         (numeric) => log.info('qa timing', numeric),
       );
 
+      if (out?.signal?.aborted) {
+        result = null; // No dejar una respuesta incompleta ni generar un seguimiento.
+        return;
+      }
       if (thread.generation !== generation) {
         await discardDraft();
         return;
@@ -1075,10 +1119,11 @@ export function createRunTurn(deps: RunTurnDeps) {
 
       // Revisor del «hecho» (core/hecho.ts, idea de POKI): si dice que está hecho pero la
       // última acción falló o dejó un aviso que nadie miró, la respuesta lo dice.
-      const doneNote = doneCheckLine(result);
-      if (doneNote) {
+      const revision = revisarHecho(result);
+      const doneNote = revision?.note ?? null;
+      if (revision) {
         log.info('done claim not verified', { thread: thread.name });
-        result = { ...result, text: `${result.text}\n\n${doneNote}`.trim() };
+        result = { ...result, text: revision.text };
       }
       if (routeAsked && aprendizajeTurnoPermitido(paths.state, 'automatico', routeAsked)) {
         const routeLine = routeAfterTurn(learnedRoutes, routeAsked, result, doneNote);
@@ -1472,6 +1517,7 @@ export function createRunTurn(deps: RunTurnDeps) {
         safeRemember(() => followups.track(thread.key, 'date', promised.subject, promised.dueAt));
       }
     } catch (err) {
+      if (out?.signal?.aborted) return;
       log.error('turn threw', { thread: thread.name, err });
       await discardDraft();
       await tell(inbound, friendlyError(err, 'Algo falló: '), {

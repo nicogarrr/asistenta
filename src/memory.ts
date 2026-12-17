@@ -651,7 +651,7 @@ function lockIsStale(lock: string): boolean {
  * anyway with a warning: losing one fact is better than a memory that can never
  * be written again because of a lock nobody releases.
  */
-function withFileLock<T>(file: string, fn: () => T): T {
+function withFileLock<T>(file: string, fn: () => T, onBusy?: () => T): T {
   const lock = `${file}.lock`;
   const deadline = Date.now() + LOCK_WAIT_MS;
   let fd: number | null = null;
@@ -662,6 +662,9 @@ function withFileLock<T>(file: string, fn: () => T): T {
       break;
     } catch (err) {
       if ((err as NodeJS.ErrnoException).code !== 'EEXIST') throw err;
+      // El mantenimiento aplazable nunca se abre paso por el timeout
+      // de una edición interactiva. Queda para la siguiente pasada.
+      if (onBusy) return onBusy();
       if (lockIsStale(lock)) {
         try {
           unlinkSync(lock);
@@ -838,6 +841,24 @@ export function abrirMemoriaPrincipal(
 /** Firma de un hecho para saber si alguien lo cambió (texto, metadatos y tema). */
 function firmaHecho(e: MemoryEntry): string {
   return `${serializeEntry(e)}\u0000${e.tema ?? ''}`;
+}
+
+/** Índice efímero de un solo ámbito. Un id ambiguo nunca valida una escritura. */
+export function currentMemorySource(
+  entries: readonly MemoryEntry[],
+  day: string,
+): (source: MemoryEntry) => boolean {
+  const versions = new Map<string, MemoryEntry | null>();
+  for (const e of entries) {
+    versions.set(
+      e.id,
+      versions.has(e.id) || e.supersededBy !== null || memoriaCaducada(e, day) ? null : e,
+    );
+  }
+  return (source) => {
+    const current = versions.get(source.id);
+    return !!current && firmaHecho(current) === firmaHecho(source);
+  };
 }
 
 /**
@@ -1333,20 +1354,27 @@ export class MemoryStore {
     if (!this.porTema) return 0;
     let movidos = 0;
     for (const scope of this.scopes()) {
-      withFileLock(this.#lockFile(scope), () => {
-        const doc = this.#load(scope);
-        let cambia = false;
-        for (const e of doc.entries) {
-          if (e.tema !== TEMA_GENERAL) continue;
-          const nuevo = clasificarTema(e.text, e.tags);
-          if (nuevo !== TEMA_GENERAL) {
-            e.tema = nuevo;
-            cambia = true;
-            movidos++;
+      withFileLock(
+        this.#lockFile(scope),
+        () => {
+          const doc = this.#load(scope);
+          let count = 0;
+          for (const e of doc.entries) {
+            if (e.tema !== TEMA_GENERAL) continue;
+            const nuevo = clasificarTema(e.text, e.tags);
+            if (nuevo !== TEMA_GENERAL) {
+              e.tema = nuevo;
+              count++;
+            }
           }
-        }
-        if (cambia) this.#saveTemas(scope, doc);
-      });
+          // Si alguien editó las notas a mano, reintentaremos la próxima noche.
+          if (count && this.#conCambiosExternos(scope, doc) === doc) {
+            this.#saveTemas(scope, doc);
+            movidos += count;
+          }
+        },
+        () => undefined,
+      );
     }
     return movidos;
   }
@@ -1395,7 +1423,7 @@ export class MemoryStore {
     return this.#load(scope).entries.find((e) => e.id === id) ?? null;
   }
 
-  remember(scope: string, text: string, opts: RememberOptions = {}): MemoryEntry {
+  #checkedText(text: string, opts: RememberOptions): string {
     const clean = text.trim();
     if (!clean) throw new Error('refusing to store an empty memory');
     if (looksLikeCredential(clean)) {
@@ -1413,11 +1441,62 @@ export class MemoryStore {
       throw new Error('caduca must be a real date (YYYY-MM-DD)');
     }
 
+    return clean;
+  }
+
+  remember(scope: string, text: string, opts: RememberOptions = {}): MemoryEntry {
+    const clean = this.#checkedText(text, opts);
     return withFileLock(this.#lockFile(scope), () => this.#rememberLocked(scope, clean, opts));
   }
 
-  #rememberLocked(scope: string, clean: string, opts: RememberOptions): MemoryEntry {
-    const doc = this.#load(scope);
+  /**
+   * La agrupación y el embedder ya terminaron. Bajo el candado, compara con
+   * las versiones leídas ANTES de esperar; una baja, edición o caducidad
+   * cancela solo este grupo. No se bloquea al usuario por mantenimiento.
+   */
+  mergeCurrent(scope: string, sources: readonly MemoryEntry[], tag: string): boolean {
+    const canonical = sources[0];
+    if (
+      !canonical ||
+      sources.length < 2 ||
+      PINNED_MEMORY_TAGS.includes(tag) ||
+      sources.some(
+        (e) =>
+          e.caduca !== canonical.caduca ||
+          e.tema !== canonical.tema ||
+          e.tags.some((t) => PINNED_MEMORY_TAGS.includes(t)),
+      )
+    ) {
+      return false;
+    }
+    const ids = new Set(sources.map((e) => e.id));
+    if (ids.size !== sources.length) return false;
+    const opts: RememberOptions = {
+      tags: [...new Set([...sources.flatMap((e) => e.tags), tag])],
+      supersedes: [...ids],
+      tema: canonical.tema,
+      caduca: canonical.caduca,
+    };
+    const clean = this.#checkedText(canonical.text, opts);
+    return withFileLock<boolean>(
+      this.#lockFile(scope),
+      () => {
+        const doc = this.#load(scope);
+        if (this.porTema && this.#conCambiosExternos(scope, doc) !== doc) return false;
+        if (!sources.every(currentMemorySource(doc.entries, today()))) return false;
+        this.#rememberLocked(scope, clean, opts, doc);
+        return true;
+      },
+      () => false,
+    );
+  }
+
+  #rememberLocked(
+    scope: string,
+    clean: string,
+    opts: RememberOptions,
+    doc = this.#load(scope),
+  ): MemoryEntry {
     const id = opts.id ?? this.#newId(doc);
     const tags = normalizeTags(opts.tags);
     const supersedes = [...(opts.supersedes ?? [])];
@@ -1514,9 +1593,25 @@ export class MemoryStore {
     }
   }
 
-  forget(scope: string, id: string): boolean {
+  /**
+   * Con revisión: borra solo la versión que se seleccionó en ese ámbito.
+   * Sin revisión se conserva el borrado por ID de los demás llamadores.
+   */
+  forget(scope: string, id: string, expected?: MemoryEntry): boolean {
     return withFileLock(this.#lockFile(scope), () => {
       const doc = this.#load(scope);
+      if (expected) {
+        const matches = doc.entries.filter((e) => e.id === id);
+        const current = matches[0];
+        if (
+          matches.length !== 1 ||
+          !current ||
+          firmaHecho(current) !== firmaHecho(expected) ||
+          (this.porTema && this.#conCambiosExternos(scope, doc) !== doc)
+        ) {
+          return false;
+        }
+      }
       const before = doc.entries.length;
       doc.entries = doc.entries.filter((e) => e.id !== id);
       if (doc.entries.length === before) return false;

@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { encodePng } from '../src/entregables/png.js';
 import { type PuenteFetch, PuenteMovil, puenteActivo } from '../src/movil/puente.js';
 import { Gate } from '../src/permissions.js';
 import { createMovilControlTool } from '../src/tools/movil-control.js';
@@ -18,7 +19,14 @@ function puenteFalso(opts: { rechaza?: boolean } = {}) {
     const accion = (llamadas.at(-1)?.body.accion as string) ?? '';
     const cuerpo =
       accion === 'pantalla'
-        ? { ok: true, entrega: 'hecho', texto: 'Pantalla.', imagen_png_base64: 'aG9sYQ==' }
+        ? {
+            ok: true,
+            entrega: 'hecho',
+            texto: 'Pantalla.',
+            imagen_png_base64: encodePng(1, 1, new Uint8Array([0x3e, 0x8d, 0xaf])).toString(
+              'base64',
+            ),
+          }
         : accion === 'leer'
           ? { ok: true, entrega: 'hecho', texto: '«Enviar» centro (100, 200) [pulsable]' }
           : { ok: true, entrega: 'hecho', texto: 'Hecho.' };
@@ -34,6 +42,43 @@ describe('puente móvil: doble llave', () => {
     expect(puenteActivo({ PA_MOVIL_PUENTE: 'true', PA_MOVIL_PUENTE_TOKEN: 'x' })).toBe(false);
     expect(puenteActivo({ PA_MOVIL_PUENTE: '1', PA_MOVIL_PUENTE_TOKEN: 'x' })).toBe(true);
   });
+});
+
+describe('diagnóstico del estado de Stardive', () => {
+  const estado = { plataforma: 'iphone', action: 'estado' } as const;
+
+  it('un puente configurado que no responde da una comprobación de Python, no un diagnóstico de instalación', async () => {
+    expect(puenteActivo({ PA_MOVIL_PUENTE: '1', PA_MOVIL_PUENTE_TOKEN: 'ficticio' })).toBe(true);
+    const { puente, llamadas } = puenteFalso({ rechaza: true });
+    const r = await createMovilControlTool(() => puente).execute('estado', estado);
+    const mensaje = (r.content[0] as { text: string }).text;
+    expect(r.details).toMatchObject({ entrega: 'no-enviado' });
+    expect(mensaje).toContain('no responde');
+    expect(mensaje).toContain('python --version');
+    expect(mensaje).toContain('3.10');
+    expect(mensaje).not.toMatch(/falta Python|iPhone conectado/i);
+    expect(llamadas.map((l) => l.body.accion)).toEqual(['estado']);
+    expect(llamadas[0]?.headers['X-Stardive-Confirmado']).toBeUndefined();
+  });
+
+  it.each([
+    [200, { ok: true, texto: 'iPhone ficticio conectado' }, 'hecho'],
+    [401, { ok: false, texto: 'Autenticación rechazada' }, 'no-enviado'],
+  ])(
+    'cuando el puente responde HTTP %s, no recomienda comprobar Python',
+    async (status, body, entrega) => {
+      const puente = new PuenteMovil('http://127.0.0.1:8790', 'ficticio', async () => ({
+        status,
+        ok: status === 200,
+        text: async () => JSON.stringify(body),
+      }));
+      const r = await createMovilControlTool(() => puente).execute('estado', estado);
+      expect(r.details).toMatchObject({ entrega });
+      const mensaje = (r.content[0] as { text: string }).text;
+      expect(mensaje).toContain(body.texto);
+      expect(mensaje).not.toContain('python --version');
+    },
+  );
 });
 
 describe('herramienta movil_control', () => {

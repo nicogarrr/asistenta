@@ -53,5 +53,6 @@ No hay que bajar nada a mano: al arrancar, Asistenta descarga Supertonic sola (v
 - Empieza a hablar con la primera frase mientras Asistenta sigue pensando el resto (la respuesta llega en flujo, frase a frase), y por voz contesta corto (1–3 frases).
 - Whisper y la voz se cargan al arrancar (a los 20 s) y al abrir /voz, no con la primera nota. `PA_VOZ_PRECALENTAR=0` lo apaga.
 - Si algo falla o tarda demasiado, lo dice por escrito y en voz alta («Perdona, no te he oído bien…», «Sigo pensándolo…»); nunca se queda en silencio.
-- Se ve en qué está: «Escuchando…», «Pensando…», «Hablando…». La casilla «Ver tiempos» enseña cuánto tardó cada etapa (recibir, oír, pensar, primera voz, total); el log apunta lo mismo en `voz movil: tiempos`.
+- «Ver tiempos» separa lo que dura cada etapa (recibir, oír, pensar y sintetizar) de los hitos que el PC cronometra desde que empieza a leer el audio: transcripción con texto (`transcripcionMs`), primera frase aunque sea solo texto (`primeraVozMs`), primer audio no vacío listo en esa respuesta (`primerAudioPcMs`) y total. El registro `voz movil: tiempos` usa las mismas medidas.
+- Si falta la transcripción o el audio, su hito vale `null`, no cero. Una disculpa también puede ser el primer audio. El contador no incluye lo que llega después por `/api/voz/resto` ni mide cuándo terminas de hablar o cuándo oyes la respuesta en el móvil.
 - **`/voz diagnostico`** en Telegram hace una ida y vuelta de una frase en el PC (voz → oír → pensar → voz) y contesta con los milisegundos de cada etapa y la más lenta.

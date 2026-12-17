@@ -48,6 +48,7 @@ import {
   STALE_BUTTON,
   takeFullReply,
   takeMoreToken,
+  telegramLinkArgs,
 } from './telegram-shared.js';
 import { videoToHear, withVideoMark } from './telegram-video.js';
 import type { ChannelAdapter, ChannelAudio, ChannelHandlers, Inbound, Outbound } from './types.js';
@@ -696,6 +697,16 @@ export class TelegramChannel implements ChannelAdapter {
     // Un reenvío lo escribió otra persona: sin marca, «¿quedamos el jueves?» de un amigo
     // parecía una petición del dueño y un «/…» reenviado se tomaba por comando suyo.
     const forwarded = forwardedLabel(msg);
+    // Un código reenviado o en un pie no es una orden directa. No convertirlo en
+    // texto corriente para el modelo, un álbum o el historial de audio.
+    if ((forwarded || msg.caption !== undefined) && telegramLinkArgs(text) !== null) {
+      if (!isGroup) {
+        await ctx
+          .reply('Para vincular, abre el enlace directamente desde GerarAI > Ajustes > Telegram.')
+          .catch(() => {});
+      }
+      return;
+    }
     if (forwarded && inbound.text) inbound.text = `${forwarded}\n${inbound.text}`;
     if (forwarded) inbound.forwardedFrom = forwarded;
     const hidden = hiddenLinks(msg);
@@ -709,14 +720,14 @@ export class TelegramChannel implements ChannelAdapter {
     // dirección. El texto de un reenvío ya va marcado arriba; aquí no hay texto propio.
     const located = sharedLocationText(msg);
     if (located && !inbound.text) inbound.text = forwarded ? `${forwarded}\n${located}` : located;
-    const replyQuote = msg.reply_to_message
-      ? replyQuoteNote(msg.reply_to_message, ctx.me?.id)
-      : externalReplyNote(msg);
-    if (replyQuote) inbound.replyQuote = replyQuote;
-    // Cita parcial: Nico selecciona un trozo del mensaje y responde a ese trozo. Sin
-    // esto, «¿y esto?» sobre una línea de una lista larga se contestaba sobre toda.
-    const quotePart = quotedPartNote(msg);
-    if (quotePart) inbound.replyQuotePart = quotePart;
+    // No llevar al modelo ni la cita entera de un enlace ni el código seleccionado.
+    const original = msg.reply_to_message;
+    if (telegramLinkArgs(original?.text ?? original?.caption ?? '') === null) {
+      const replyQuote = original ? replyQuoteNote(original, ctx.me?.id) : externalReplyNote(msg);
+      if (replyQuote) inbound.replyQuote = replyQuote;
+      const quotePart = quotedPartNote(msg);
+      if (quotePart) inbound.replyQuotePart = quotePart;
+    }
 
     if (incomingAudio) {
       inbound.audioFileId = incomingAudio.file_id;
@@ -1125,6 +1136,11 @@ export class TelegramChannel implements ChannelAdapter {
     if ('location' in msg || 'venue' in msg) return;
     const key = `${ctx.chat.id}:${msg.message_id}`;
     const text = (msg.text ?? '').trim();
+    // «Mandar corregido» convierte la edición en un turno del modelo: no cachear códigos.
+    if (telegramLinkArgs(msg.text ?? msg.caption ?? '') !== null) {
+      this.#editedTexts.delete(key);
+      return;
+    }
     const resendable = text !== '' && msg.caption === undefined;
     if (resendable) {
       this.#editedTexts.set(key, {
@@ -3065,6 +3081,7 @@ function splitAt(
     }
   }
   cut = outsideMdLink(points, cut);
+  cut = outsideBareUrl(points, cut, units, prefix, utf16);
   cut = beforeArtificialFence(points, cut);
   const head = points.slice(0, cut).join('');
   const tail = points.slice(cut).join('');
@@ -3151,6 +3168,46 @@ function outsideMdLink(points: string[], cut: number): number {
     if (cut < end) return start > 0 ? start : cut;
   }
   return cut;
+}
+
+/** Fin de una URL desnuda; los paréntesis también pueden formar parte de la URL. */
+const URL_BOUNDARY = /[\s<>"`]/u;
+
+/**
+ * Un enlace directo (p. ej. descarga larga) puede empezar antes de media ventana y
+ * acabar después del máximo. Saltarse el umbral de media ventana conserva la URL
+ * clicable/copiable, pero solo si cabe entera en el siguiente trozo. No alteramos
+ * los cortes de código ni el avance para una URL que no cabe en ningún mensaje.
+ */
+function outsideBareUrl(
+  points: string[],
+  cut: number,
+  units: number,
+  prefix: string,
+  utf16: boolean,
+): number {
+  let start = cut;
+  while (start > 0 && !URL_BOUNDARY.test(points[start - 1] ?? '')) start--;
+  let end = cut;
+  const limit = Math.min(points.length, cut + units + 1);
+  while (end < limit && !URL_BOUNDARY.test(points[end] ?? '')) end++;
+  const token = points.slice(start, end).join('');
+  const scheme = /\bhttps?:\/\/./iu.exec(token);
+  if (!scheme) return cut;
+
+  let from = start + Array.from(token.slice(0, scheme.index)).length;
+  const before = points[from - 1];
+  if (before === '<' && points[end] === '>') {
+    from--;
+    end++;
+  } else if (before === '(' && points[end - 1] === ')') {
+    from--;
+  }
+  if (from <= 0 || from >= cut || end <= cut) return cut;
+  const span = points.slice(from, end);
+  if ((utf16 ? span.join('').length : span.length) > units) return cut;
+  if (openFence(prefix + points.slice(0, from).join(''))) return cut;
+  return from;
 }
 
 const AUDIO_FILE_NAME = /\.(?:mp3|m4a|aac|ogg|oga|opus|wav|flac|amr|wma)$/i;

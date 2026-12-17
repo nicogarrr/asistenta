@@ -374,34 +374,75 @@ function similar(a: string, b: string): boolean {
   return inter / (wa.size + wb.size - inter) >= 0.7 || sameOrOpposite(a, b);
 }
 
-/** Reglas aprendidas activas del chat, de la más nueva a la más vieja. */
-export function learnedRules(memory: MemoryStore, scopes: readonly string[]): MemoryEntry[] {
-  // Con varios ámbitos, allIn los pone uno tras otro: dado la vuelta, las del último
-  // ámbito salían primero aunque fueran viejas y el tope borraba las nuevas. Cada
-  // ámbito de nuevo a viejo y luego por fecha y hora (las reglas viejas sin hora cuentan
-  // como de primera hora); con la misma fecha y hora, gana el primer ámbito.
-  const today = localDay();
+interface ReglaGuardada {
+  scope: string;
+  entry: MemoryEntry;
+  clave: string;
+}
+
+/** Orden de presentación con procedencia, sin ocultar las copias a las escrituras. */
+function reglasGuardadas(memory: MemoryStore, scopes: readonly string[]): ReglaGuardada[] {
+  // Primero por fecha y hora (las antiguas sin hora cuentan como primera hora).
+  // En empate conserva el orden de ámbitos y el orden de inserción inverso.
+  const day = localDay();
   const when = (e: MemoryEntry): string => `${e.date} ${e.time ?? ''}`;
-  return (
-    [...new Set(scopes)]
-      .flatMap((scope) =>
-        memory
-          .all(scope)
-          .filter(
-            (e) =>
-              e.supersededBy === null && e.tags.includes(LEARNED_TAG) && !memoriaCaducada(e, today),
-          )
-          .reverse(),
-      )
-      .sort((a, b) => (when(a) === when(b) ? 0 : when(a) < when(b) ? 1 : -1))
-      // La misma regla guardada en dos superficies del dueño (panel y Telegram
-      // antes de la memoria única) es una regla: se queda la más nueva.
-      .filter((e, i, all) => all.findIndex((o) => norm(o.text) === norm(e.text)) === i)
-  );
+  return [...new Set(scopes)]
+    .flatMap((scope) =>
+      memory
+        .all(scope)
+        .filter(
+          (e) =>
+            e.supersededBy === null && e.tags.includes(LEARNED_TAG) && !memoriaCaducada(e, day),
+        )
+        .reverse()
+        .map((entry) => ({ scope, entry, clave: norm(entry.text) })),
+    )
+    .sort((a, b) => {
+      const first = when(a.entry);
+      const second = when(b.entry);
+      return first === second ? 0 : first < second ? 1 : -1;
+    });
+}
+
+function reglasVisibles(registros: readonly ReglaGuardada[]): ReglaGuardada[] {
+  const ya = new Set<string>();
+  return registros.filter(({ clave }) => {
+    if (ya.has(clave)) return false;
+    ya.add(clave);
+    return true;
+  });
+}
+
+/** Reglas aprendidas activas del chat (una fila por regla, más nueva primero). */
+export function learnedRules(memory: MemoryStore, scopes: readonly string[]): MemoryEntry[] {
+  return reglasVisibles(reglasGuardadas(memory, scopes)).map(({ entry }) => entry);
+}
+
+/** La coincidencia se decide en la vista; solo añade copias de la misma clave exacta. */
+function quitarCopias(
+  memory: MemoryStore,
+  records: readonly ReglaGuardada[],
+  keys: ReadonlySet<string>,
+): { borradas: number; omitidas: number } {
+  let borradas = 0;
+  let omitidas = 0;
+  for (const { scope, entry, clave } of records) {
+    if (!keys.has(clave)) continue;
+    try {
+      if (memory.forget(scope, entry.id, entry)) {
+        borradas++;
+        continue;
+      }
+    } catch {
+      // Una copia inaccesible no invalida las demás; no se confirma su borrado.
+    }
+    omitidas++;
+  }
+  return { borradas, omitidas };
 }
 
 export type LearnOutcome =
-  | { status: 'saved' | 'updated'; rule: string; id: string }
+  | { status: 'saved' | 'updated'; rule: string; id: string; copiasSinBorrar?: number }
   | { status: 'unsafe' | 'invalid'; rule: string };
 
 /** Guarda la regla en la memoria del chat; misma regla o mismo tema = se actualiza (gana la nueva). */
@@ -421,26 +462,38 @@ export function saveLearnedRule(
   const tTag = topicTag(topic);
   const tags = tTag ? [LEARNED_TAG, tTag] : [LEARNED_TAG];
   const looked = readScopes.includes(scope) ? readScopes : [scope, ...readScopes];
-  const existing = learnedRules(memory, looked);
-  const matches = existing.filter(
-    (e) => (tTag !== null && e.tags.includes(tTag)) || similar(e.text, rule),
+  const records = reglasGuardadas(memory, looked);
+  const keys = new Set(
+    reglasVisibles(records)
+      .filter(({ entry: e }) => (tTag !== null && e.tags.includes(tTag)) || similar(e.text, rule))
+      .map(({ clave }) => clave),
   );
   try {
-    if (matches.length) {
+    if (keys.size) {
       // Entra como nueva (fecha de hoy, primera en /aprendido) y sustituye a TODAS las que
       // decían lo mismo: corregir en su sitio la dejaba con la fecha vieja, el tope la
       // olvidaba antes que reglas más viejas y otra parecida se quedaba duplicada.
       const e = memory.remember(scope, rule, { tags, stampTime: true });
-      for (const m of matches) memory.forgetIn(looked, m.id);
-      return { status: 'updated', rule, id: e.id };
+      const { omitidas } = quitarCopias(memory, records, keys);
+      return {
+        status: 'updated',
+        rule,
+        id: e.id,
+        ...(omitidas ? { copiasSinBorrar: omitidas } : {}),
+      };
     }
     const e = memory.remember(scope, rule, { tags, stampTime: true });
     // Tope: la más vieja se olvida para que la memoria no crezca sin fin. Se cuenta en
     // todo lo que lee /aprendido: contado solo en este ámbito salían más de 30 y las
     // sobrantes no se podían ver ni borrar.
-    const all = learnedRules(memory, looked);
-    for (const old of all.slice(MAX_LEARNED_RULES)) memory.forgetIn(looked, old.id);
-    return { status: 'saved', rule, id: e.id };
+    const all = reglasGuardadas(memory, looked);
+    const fueraDelTope = new Set(
+      reglasVisibles(all)
+        .slice(MAX_LEARNED_RULES)
+        .map(({ clave }) => clave),
+    );
+    const { omitidas } = quitarCopias(memory, all, fueraDelTope);
+    return { status: 'saved', rule, id: e.id, ...(omitidas ? { copiasSinBorrar: omitidas } : {}) };
   } catch {
     return { status: 'invalid', rule };
   }
@@ -496,7 +549,10 @@ function lineFor(outcome: LearnOutcome, order: readonly MemoryEntry[]): string |
     // Solo con un número que «olvida la regla N» acepta (sale en /aprendido). Una regla que otra
     // del mismo turno ya sustituyó no tiene número.
     const how = n >= 1 && n <= MAX_LEARNED_RULES ? ` (${forgetRuleHint(n)})` : '';
-    return `📝 Aprendido: ${outcome.rule}${how}`;
+    const aviso = outcome.copiasSinBorrar
+      ? ' No he podido retirar todas las copias anteriores.'
+      : '';
+    return `📝 Aprendido: ${outcome.rule}${how}${aviso}`;
   }
   if (outcome.status === 'unsafe') {
     return '📝 No lo aprendo: lo que toca permisos o seguridad solo lo cambias tú en la configuración.';
@@ -544,7 +600,14 @@ export function forgetLearnedRule(
   arg: string,
 ): string {
   const n = Number.parseInt(arg.trim(), 10);
-  const rules = learnedRules(memory, scopes);
+  const records = reglasGuardadas(memory, scopes);
+  const rules = reglasVisibles(records).map(({ entry }) => entry);
+  const borrar = (target: MemoryEntry): string => {
+    const { borradas, omitidas } = quitarCopias(memory, records, new Set([norm(target.text)]));
+    if (omitidas && borradas) return 'He borrado parte, pero no todas las copias de la regla.';
+    if (!borradas) return 'No he podido borrarla; puede que ya estuviera borrada o haya cambiado.';
+    return `🗑️ Olvidada: ${target.text}`;
+  };
   const max = Math.min(rules.length, MAX_LEARNED_RULES);
   // «/olvida emojis»: por texto, si solo una de las que se ven lo lleva. Antes solo valía
   // el número y había que mirar /aprendido primero.
@@ -562,9 +625,7 @@ export function forgetLearnedRule(
       );
     if (found.length === 1) {
       const hit = found[0] as { r: MemoryEntry; i: number };
-      return memory.forgetIn(scopes, hit.r.id)
-        ? `🗑️ Olvidada: ${hit.r.text}`
-        : 'No he podido borrarla; puede que ya estuviera borrada.';
+      return borrar(hit.r);
     }
     if (found.length > 1) {
       return [
@@ -581,10 +642,7 @@ export function forgetLearnedRule(
       : 'No hay reglas aprendidas que borrar.';
   }
   const target = rules[n - 1] as MemoryEntry;
-  const ok = memory.forgetIn(scopes, target.id);
-  return ok
-    ? `🗑️ Olvidada: ${target.text}`
-    : 'No he podido borrarla; puede que ya estuviera borrada.';
+  return borrar(target);
 }
 
 /**

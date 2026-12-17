@@ -3,6 +3,11 @@ import type { AgentTool } from '@earendil-works/pi-agent-core';
 import { lazySchema, Type } from '../core/lazy-schema.js';
 import type { AccionMovil, PlataformaMovil, PuenteMovil, RespuestaMovil } from '../movil/puente.js';
 import {
+  esIdReciboMovil,
+  type ReciboFinalMovil,
+  type RecibosFinalesMovil,
+} from '../movil/recibos.js';
+import {
   clasificarAccionMovil,
   type DescripcionAccionMovil,
   esCodigoProhibido,
@@ -168,8 +173,8 @@ function esperaCancelable(ms: number, signal?: AbortSignal): Promise<boolean> {
 }
 
 /** Siguiente paso accionable si el dispositivo está ocupado o en needs. */
-function lineaEstadoRun(guardia: GuardiaRunMovil, plataforma: PlataformaMovil): string {
-  const estado = guardia.estado(plataforma);
+function lineaEstadoRun(estado: ReturnType<GuardiaRunMovil['estado']>): string {
+  const plataforma = estado.recurso;
   const partes: string[] = [];
   if (estado.titular) {
     partes.push(
@@ -217,6 +222,37 @@ function respuestaDuplicada(registro: RunMovil) {
       objetivo: registro.objetivo,
       clave_idempotencia: registro.claveIdempotencia,
     },
+  };
+}
+
+function respuestaRecibo(recibo: ReciboFinalMovil) {
+  const pendiente = recibo.estado === 'pendiente';
+  return {
+    content: [
+      text(
+        pendiente
+          ? `No repito la acción final: existe el recibo ${recibo.id}, pendiente de comprobar. Lee la pantalla antes de decidir; si refleja el cambio, verifica con ese run_id. Si no refleja el cambio, no reenvíes.`
+          : `No repito la acción final: el recibo ${recibo.id} ya está verificado.`,
+      ),
+    ],
+    details: {
+      entrega: 'no-enviado',
+      estado_run: pendiente ? 'needs' : 'verificado',
+      duplicada: true,
+      run_id: recibo.id,
+      recibo_final: recibo.id,
+    },
+  };
+}
+
+function falloReserva() {
+  return {
+    content: [
+      text(
+        'No se pudo reservar el recibo local de esta acción final: no he tocado nada. Lee la pantalla y no repitas el gesto por este fallo.',
+      ),
+    ],
+    details: { entrega: 'no-enviado', recibo_no_disponible: true },
   };
 }
 
@@ -281,16 +317,25 @@ async function ejecutarMovimiento(
   clase: 'mover' | 'final',
   cuentaAtrasMs: number,
   signal?: AbortSignal,
+  recibos?: RecibosFinalesMovil,
 ) {
   // Idempotencia antes de la cuenta atrás: si ya consta, ni se espera
   // ni se toca. La reserva atómica va tras la cuenta atrás, para que
   // cancelar en ella no gaste la clave.
   const duplicada = guardia.consultarDuplicada(desc);
-  if (duplicada) {
-    return duplicada.estado === 'en-curso'
-      ? respuestaBusy(plataforma, duplicada)
-      : respuestaDuplicada(duplicada);
+  if (duplicada?.estado === 'en-curso') return respuestaBusy(plataforma, duplicada);
+  // No usar el id efímero del run como parte del recibo: cambiarlo o
+  // reiniciar no debe desbloquear el mismo gesto si no se declaró objetivo.
+  const claveRecibo = recibos ? guardia.claveIdempotencia({ ...desc, runId: undefined }) : null;
+  if (recibos && claveRecibo) {
+    try {
+      const previo = recibos.consultar(claveRecibo);
+      if (previo) return respuestaRecibo(previo);
+    } catch {
+      return falloReserva();
+    }
   }
+  if (duplicada) return respuestaDuplicada(duplicada);
   if (clase === 'final') {
     const epoca = guardia.epocaActual(plataforma);
     const sigue = await esperaCancelable(cuentaAtrasMs, signal);
@@ -331,6 +376,20 @@ async function ejecutarMovimiento(
   }
   let r: RespuestaMovil;
   let posterior: ReturnType<typeof resumenVista> | undefined;
+  let idRecibo: string | undefined;
+  let despacho = false;
+  let reciboGuardado = true;
+  const completarRecibo = (entrega: RespuestaMovil['entrega']): boolean => {
+    if (!recibos || !idRecibo) return true;
+    try {
+      recibos.completar(idRecibo, entrega);
+      return true;
+    } catch {
+      // Si falla este cierre conservamos el recibo previo. Un fallo de
+      // disco después del RPC no permite repetirlo ni anula su resultado.
+      return false;
+    }
+  };
   try {
     const cliente = puente();
     if (args.vista !== undefined) {
@@ -352,6 +411,29 @@ async function ejecutarMovimiento(
         };
       }
     }
+    if (signal?.aborted || guardia.epocaActual(plataforma) !== intento.run.epoca) {
+      guardia.completar(intento.run.runId, 'no-enviado');
+      return {
+        content: [text('Cancelado antes de enviar: no he tocado nada.')],
+        details: { entrega: 'no-enviado' },
+      };
+    }
+    if (recibos && claveRecibo) {
+      try {
+        const reserva = recibos.reservar(plataforma, claveRecibo);
+        if (reserva.tipo === 'duplicado') {
+          guardia.completar(intento.run.runId, 'no-enviado');
+          return respuestaRecibo(reserva.recibo);
+        }
+        idRecibo = reserva.recibo.id;
+        guardia.asociarRecibo(intento.run.runId, idRecibo);
+      } catch {
+        guardia.completar(intento.run.runId, 'no-enviado');
+        return falloReserva();
+      }
+    }
+    // Ningún await entre la reserva confirmada y el primer RPC mutante.
+    despacho = true;
     r = await cliente.llamar(
       {
         plataforma,
@@ -366,6 +448,7 @@ async function ejecutarMovimiento(
       },
       signal,
     );
+    reciboGuardado = completarRecibo(r.entrega);
     // La reserva sigue activa durante la lectura. Si falla, el gesto sigue enviado.
     if (
       r.ok &&
@@ -384,7 +467,15 @@ async function ejecutarMovimiento(
   } catch {
     // El puente no debería lanzar, pero si lo hace el lock se suelta y
     // el run queda en needs: sin saber si se tocó, no se reintenta.
-    const run = guardia.completar(intento.run.runId, 'desconocido');
+    const entrega = despacho ? 'desconocido' : 'no-enviado';
+    completarRecibo(entrega);
+    const run = guardia.completar(intento.run.runId, entrega);
+    if (!despacho) {
+      return {
+        content: [text('No se pudo preparar el puente. No he tocado nada.')],
+        details: { entrega },
+      };
+    }
     return {
       content: [
         text(
@@ -396,6 +487,7 @@ async function ejecutarMovimiento(
         estado_run: run?.estado ?? 'needs',
         hito: run?.hito,
         run_id: intento.run.runId,
+        ...(idRecibo ? { recibo_final: idRecibo } : {}),
       },
     };
   }
@@ -406,6 +498,8 @@ async function ejecutarMovimiento(
     estado_run: run?.estado,
     hito: run?.hito,
     run_id: intento.run.runId,
+    ...(idRecibo && r.entrega !== 'no-enviado' ? { recibo_final: idRecibo } : {}),
+    ...(!reciboGuardado ? { recibo_pendiente_actualizar: true } : {}),
     ...(intento.run.claveIdempotencia ? { clave_idempotencia: intento.run.claveIdempotencia } : {}),
   };
   if (!r.ok) {
@@ -445,7 +539,11 @@ async function ejecutarMovimiento(
 
 export function createMovilControlTool(
   puente: () => PuenteMovil,
-  opts: { cuentaAtrasMs?: number; guardia?: GuardiaRunMovil } = {},
+  opts: {
+    cuentaAtrasMs?: number;
+    guardia?: GuardiaRunMovil;
+    recibos?: RecibosFinalesMovil;
+  } = {},
 ): AgentTool<ReturnType<typeof Params>> {
   const guardia = opts.guardia ?? guardiaMovilCompartida;
   return {
@@ -548,11 +646,31 @@ export function createMovilControlTool(
           details: { entrega: 'no-enviado' },
         };
       }
-      const verificar =
-        args.verificacion && (accion === 'leer' || accion === 'pantalla')
-          ? guardia.prepararVerificacion(plataforma, args.run_id)
-          : undefined;
       const clase = clasificarAccionMovil(desc);
+      if (clase !== 'mirar' && esIdReciboMovil(args.run_id)) {
+        return {
+          content: [text('El recibo solo identifica una lectura; no permite mover el móvil.')],
+          details: { entrega: 'no-enviado' },
+        };
+      }
+      const epocaLectura = guardia.epocaActual(plataforma);
+      let reciboInaccesible = false;
+      const prepararRecibo = (id: string, runVivo = false) => {
+        try {
+          return opts.recibos?.prepararLectura(plataforma, id, runVivo);
+        } catch {
+          reciboInaccesible = true;
+          return undefined;
+        }
+      };
+      const deseaVerificar = args.verificacion && (accion === 'leer' || accion === 'pantalla');
+      const verificar = deseaVerificar
+        ? guardia.prepararVerificacion(plataforma, args.run_id, (id) => prepararRecibo(id, true))
+        : undefined;
+      const verificarRecuperado =
+        deseaVerificar && !verificar && esIdReciboMovil(args.run_id)
+          ? prepararRecibo(args.run_id)
+          : undefined;
 
       if (clase !== 'mirar') {
         return ejecutarMovimiento(
@@ -565,6 +683,7 @@ export function createMovilControlTool(
           clase,
           opts.cuentaAtrasMs ?? CUENTA_ATRAS_RIESGO_MS,
           signal,
+          opts.recibos,
         );
       }
       const r = await puente().llamar(
@@ -587,28 +706,65 @@ export function createMovilControlTool(
             text(
               accion === 'leer'
                 ? `No se pudo leer la pantalla: ${r.texto}`
-                : r.entrega === 'no-enviado'
-                  ? `No se ha hecho: ${r.texto}`
-                  : `Sin saber si se ha hecho: ${r.texto}`,
+                : accion === 'pantalla'
+                  ? `No se pudo obtener la captura: ${r.texto}`
+                  : r.entrega === 'no-enviado'
+                    ? `No se ha hecho: ${r.texto}`
+                    : `Sin saber si se ha hecho: ${r.texto}`,
             ),
           ],
-          details: { entrega: r.entrega },
+          details: {
+            entrega: r.entrega,
+            ...(r.problemaLectura ? { problema_lectura: r.problemaLectura } : {}),
+          },
         };
       }
       // Una lectura fallida o un estado de conexión no verifican un gesto.
       // Solo vale la operación que ya estaba pendiente al empezar la lectura.
       let verificado: string | undefined;
+      let reciboVerificado: string | undefined;
       if (
-        verificar &&
+        deseaVerificar &&
         args.verificacion &&
         !signal?.aborted &&
+        guardia.epocaActual(plataforma) === epocaLectura &&
         (accion === 'leer' || (accion === 'pantalla' && r.imagenPngBase64))
       ) {
-        const run = verificar(args.verificacion);
-        if (run?.estado === 'verificado') verificado = run.runId;
+        try {
+          const run = verificar?.(args.verificacion);
+          if (run?.estado === 'verificado') {
+            verificado = run.runId;
+            reciboVerificado = run.reciboFinalId;
+          }
+          if (args.verificacion === 'cambio' && verificarRecuperado?.()) {
+            verificado = args.run_id;
+            reciboVerificado = args.run_id;
+          }
+        } catch {
+          reciboInaccesible = true;
+        }
       }
-      const lectura = { entrega: r.entrega, ...(verificado ? { verificado } : {}) };
-      const estadoLinea = lineaEstadoRun(guardia, plataforma);
+      const estado = guardia.estado(plataforma);
+      let estadoLinea = lineaEstadoRun(estado);
+      if (opts.recibos) {
+        try {
+          const vivos = new Set(estado.needs.map((run) => run.reciboFinalId));
+          for (const recibo of opts.recibos.pendientes(plataforma)) {
+            if (vivos.has(recibo.id)) continue;
+            estadoLinea += `\nneeds: recibo ${recibo.id} pendiente de comprobar. Lee la pantalla; no repitas la acción.`;
+          }
+        } catch {
+          reciboInaccesible = true;
+        }
+        if (reciboInaccesible)
+          estadoLinea +=
+            '\nNo se pudieron consultar los recibos locales. No repitas acciones finales.';
+      }
+      const lectura = {
+        entrega: r.entrega,
+        ...(verificado ? { verificado } : {}),
+        ...(reciboVerificado ? { recibo_final: reciboVerificado } : {}),
+      };
       if (accion === 'pantalla' && r.imagenPngBase64) {
         return {
           content: [

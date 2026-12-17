@@ -27,6 +27,7 @@ import {
   tvTypeText,
 } from '../tv/lgtv.js';
 import { tvPower } from '../tv/power.js';
+import { destinoReciboTv } from '../tv/recibo-turno.js';
 import type { KnownTv } from '../tv/registry.js';
 import { rokuDriver, rokuInstalledApps, rokuStatus } from '../tv/roku.js';
 import {
@@ -105,6 +106,7 @@ export function tvToolDeps(store: Store, opts: TvToolDepsOptions = {}): TvToolDe
   }> => {
     const target = currentTvTarget();
     if (target) {
+      destinoReciboTv(target.host);
       return {
         host: target.host,
         clientKey: target.clientKey,
@@ -145,6 +147,7 @@ export function tvToolDeps(store: Store, opts: TvToolDepsOptions = {}): TvToolDe
         'La tele no esta emparejada. Emparejala una vez con: pa tv setup <ip-de-la-television>',
       );
     }
+    destinoReciboTv(host);
     return { host, clientKey, allowPlaintext: (await vaultGet('tv:secure')) === '0' };
   };
 
@@ -254,6 +257,7 @@ export function tvToolDeps(store: Store, opts: TvToolDepsOptions = {}): TvToolDe
         return {
           text: found.text,
           label: tvTargetLabel(other),
+          receiptTarget: other.host,
           run: direct,
           // Ambos usan sus GET de estado; estos no abren el canal de mando,
           // no se ven afectados por una clave de emparejado ni la modifican.
@@ -303,16 +307,20 @@ export function tvToolDeps(store: Store, opts: TvToolDepsOptions = {}): TvToolDe
         // Sus apps de verdad (guardadas por tele): «qué apps tiene la del dormitorio».
         ...(driver.apps ? { apps: () => driver.apps?.() ?? Promise.resolve([]) } : {}),
         label: tvTargetLabel(other),
+        receiptTarget: other.host,
         run: direct,
         // Apagada del todo: «abre Netflix» la enciende por red antes (como la LG).
-        intentRunner: (intent) => runIntentWaking(driver, intent),
+        intentRunner: (intent) => {
+          destinoReciboTv(other.host);
+          return runIntentWaking(driver, intent);
+        },
       };
     }
     if (!tv || tv.host === active) {
       // La activa: el cableado de siempre (claves sueltas), sin contexto.
       return {
         text: found.text,
-        ...(tv ? { label: tvTargetLabel(tv) } : {}),
+        ...(tv ? { label: tvTargetLabel(tv), receiptTarget: tv.host } : {}),
         // Si cambió de IP, ensureActiveTv (auto-select.ts) ya la reencuentra en paired().
         run: direct,
       };
@@ -327,6 +335,7 @@ export function tvToolDeps(store: Store, opts: TvToolDepsOptions = {}): TvToolDe
     return {
       text: found.text,
       label: tvTargetLabel(tv),
+      receiptTarget: tv.host,
       run: <T>(fn: () => Promise<T>) =>
         withTvTarget(tv, () =>
           routeOpts?.readOnly

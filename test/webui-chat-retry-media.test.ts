@@ -11,6 +11,7 @@ const base: WebUiDeps = {
   memory: () => [],
   auditVerify: () => ({}),
 };
+const body = JSON.stringify({ recibo: 'b'.repeat(32) });
 const headers = { Authorization: 'Bearer test-only', 'Content-Type': 'application/json' };
 
 describe('panel: «Reintentar» también trae las capturas y archivos del turno repetido', () => {
@@ -28,7 +29,7 @@ describe('panel: «Reintentar» también trae las capturas y archivos del turno 
       }),
     });
     try {
-      const r = await fetch(`${ui.url}/api/chat/retry`, { method: 'POST', headers, body: '{}' });
+      const r = await fetch(`${ui.url}/api/chat/retry`, { method: 'POST', headers, body });
       expect(r.status).toBe(200);
       expect(await r.json()).toEqual({
         text: 'otra vez',
@@ -43,7 +44,7 @@ describe('panel: «Reintentar» también trae las capturas y archivos del turno 
   it('sin capturas ni archivos, la respuesta sigue siendo solo el texto', async () => {
     const ui = await startWebUi({ ...base, retry: async () => ({ text: 'hola' }) });
     try {
-      const r = await fetch(`${ui.url}/api/chat/retry`, { method: 'POST', headers, body: '{}' });
+      const r = await fetch(`${ui.url}/api/chat/retry`, { method: 'POST', headers, body });
       expect(await r.json()).toEqual({ text: 'hola' });
     } finally {
       await ui.close();

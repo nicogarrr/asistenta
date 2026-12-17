@@ -15,6 +15,8 @@
  * Sin probar en iPhone/Android reales: los tests usan un puente simulado.
  */
 
+import { crc32 } from 'node:zlib';
+
 export type PlataformaMovil = 'iphone' | 'android';
 export type AccionMovil =
   | 'estado'
@@ -54,6 +56,7 @@ export interface RespuestaMovil {
   texto: string;
   entrega: 'hecho' | 'no-enviado' | 'desconocido';
   imagenPngBase64?: string;
+  problemaLectura?: 'sin-controles' | 'sin-captura' | 'captura-invalida';
 }
 
 export type PuenteFetch = (
@@ -90,6 +93,51 @@ function lecturaDisponible(datos: Record<string, unknown>, texto: string): boole
     valor !== 'Sin elementos. Prueba pantalla.' &&
     valor !== 'Sin elementos con texto en pantalla.'
   );
+}
+
+// Comprueba el contenedor, no los píxeles ni qué muestra la interfaz.
+const FIRMA_PNG = Buffer.from('89504e470d0a1a0a', 'hex');
+const MAX_CAPTURA_BASE64 = 32 * 1024 * 1024;
+const MAX_PIXELES_CAPTURA = 32 * 1024 * 1024;
+
+function capturaEstructural(dato: unknown): dato is string {
+  if (
+    typeof dato !== 'string' ||
+    dato.length > MAX_CAPTURA_BASE64 ||
+    dato.length % 4 !== 0 ||
+    !dato.startsWith('iVBORw0KGgo')
+  ) {
+    return false;
+  }
+  const bytes = Buffer.from(dato, 'base64');
+  if (!bytes.subarray(0, 8).equals(FIRMA_PNG)) return false;
+  let desde = 8;
+  let tieneDatos = false;
+  // No descomprimimos IDAT ni confiamos en longitudes para reservar memoria.
+  for (let n = 0; n < 8192 && desde + 12 <= bytes.length; n++) {
+    const longitud = bytes.readUInt32BE(desde);
+    const fin = desde + 12 + longitud;
+    if (fin > bytes.length) return false;
+    const tipo = bytes.toString('latin1', desde + 4, desde + 8);
+    if (desde === 8) {
+      if (tipo !== 'IHDR' || longitud !== 13) return false;
+      const pixeles = bytes.readUInt32BE(desde + 8) * bytes.readUInt32BE(desde + 12);
+      if (pixeles === 0 || pixeles > MAX_PIXELES_CAPTURA) return false;
+    } else if (tipo === 'IHDR') {
+      return false;
+    }
+    if (crc32(bytes.subarray(desde + 4, fin - 4)) !== bytes.readUInt32BE(fin - 4)) return false;
+    if (tipo === 'IDAT' && longitud > 0) tieneDatos = true;
+    if (tipo === 'IEND') {
+      // Buffer tolera Base64 malformado. Exigir el original canónico evita
+      // pasar caracteres ignorados al renderizador, con codificación nativa.
+      return (
+        longitud === 0 && tieneDatos && fin === bytes.length && bytes.toString('base64') === dato
+      );
+    }
+    desde = fin;
+  }
+  return false;
 }
 
 export class PuenteMovil {
@@ -135,11 +183,20 @@ export class PuenteMovil {
           : AbortSignal.timeout(this.timeoutMs),
       });
     } catch (err) {
+      const rechazado = esRechazo(err);
+      if (rechazado && peticion.accion === 'estado') {
+        return {
+          ok: false,
+          entrega: 'no-enviado',
+          texto:
+            'El puente Stardive no responde. En el PC Windows del puente, comprueba que esté iniciado. Si el lanzador no arranca, prueba «python --version»: necesita Python 3.10 o posterior disponible como «python» en el PATH.',
+        };
+      }
       const msg = err instanceof Error ? err.message : String(err);
       return {
         ok: false,
-        entrega: esRechazo(err) ? 'no-enviado' : 'desconocido',
-        texto: esRechazo(err)
+        entrega: rechazado ? 'no-enviado' : 'desconocido',
+        texto: rechazado
           ? `El puente Stardive no responde en ${this.url} (arráncalo en Windows: npm run movil -- --android o --iphone IP:8200).`
           : `Sin respuesta del puente Stardive: ${msg}. Mira la pantalla antes de repetir.`,
       };
@@ -179,15 +236,30 @@ export class PuenteMovil {
       return {
         ok: false,
         entrega: 'desconocido',
-        texto: 'Sin controles visibles. Usa pantalla para comprobar el resultado.',
+        texto: 'El puente respondió sin controles visibles. Prueba con pantalla.',
+        problemaLectura: 'sin-controles',
       };
     }
-    return {
-      ok: true,
-      entrega: 'hecho',
-      texto: texto || 'Hecho.',
-      imagenPngBase64:
-        typeof datos.imagen_png_base64 === 'string' ? datos.imagen_png_base64 : undefined,
-    };
+    if (peticion.accion === 'pantalla') {
+      const dato = datos.imagen_png_base64;
+      if (!capturaEstructural(dato)) {
+        const falta = dato == null || dato === '';
+        return {
+          ok: false,
+          entrega: 'desconocido',
+          texto: falta
+            ? 'El puente respondió sin captura. Prueba con leer.'
+            : 'El puente respondió con una captura que no tiene una estructura PNG válida. Prueba con leer.',
+          problemaLectura: falta ? 'sin-captura' : 'captura-invalida',
+        };
+      }
+      return {
+        ok: true,
+        entrega: 'hecho',
+        texto: texto || 'Pantalla recibida.',
+        imagenPngBase64: dato,
+      };
+    }
+    return { ok: true, entrega: 'hecho', texto: texto || 'Hecho.' };
   }
 }

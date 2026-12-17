@@ -157,6 +157,20 @@ class AndroidAdb:
 
 
 # ---------------------------------------------------------------- iPhone iCTRL
+_TEXTO_AX = re.compile(r'''(?:^|,\s*)(?:label|value):\s*(?:'([^']*)'|"([^"]*)"|([^,]*))''')
+_CONTENIDO_SIN_MARCO = {"StaticText", "TextField", "TextView", "ActivityIndicator", "ProgressIndicator"}
+
+
+def _texto_util_ax(tipo: str, descripcion: str) -> bool:
+    # El nombre de la app o de su ventana es contexto, no evidencia de
+    # la vista. Una etiqueta o un value vacío tampoco la acredita.
+    if tipo in ("Application", "Window"):
+        return False
+    return any(campo and campo.strip()
+               for marca in _TEXTO_AX.finditer(descripcion)
+               for campo in marca.groups())
+
+
 class IphoneIctrl:
     """Delega en el cliente de referencia de iCTRL (cifrado y pairing suyos)."""
 
@@ -208,29 +222,56 @@ class IphoneIctrl:
         num = r"(-?\d+(?:\.\d+)?)"
         frame = re.compile(r"\{\{" + num + r",\s*" + num + r"\},\s*\{" + num + r",\s*" + num + r"\}\}$")
         lines = []
+        longitud = 0
+        disponible = False
         for line in source.splitlines():
-            match = frame.search(line)
-            if not match or "SecureTextField" in line:
+            if "SecureTextField" in line:
                 continue
-            x, y, w, h = map(float, match.groups())
-            if w > 0 and h > 0 and x+w/2 >= 0 and y+h/2 >= 0:
-                lines.append(f"{line[:match.start()].strip()[:160]} centro ({x+w/2:g}, {y+h/2:g})")
-        if "SecureTextField" not in source and not any("label:" in line or "value:" in line for line in lines):
-            # Algunas vistas web solo exponen contenedores. El OCR de iCTRL
-            # usa Vision en el propio teléfono y devuelve centros en puntos.
-            try:
-                items = self._call("screen_text").get("items", [])
-            except Fallo:
-                items = []
+            match = frame.search(line)
+            descripcion = (line[:match.start()] if match else line).strip()[:160]
+            tipo = descripcion.partition(",")[0].strip()
+            if match:
+                x, y, w, h = map(float, match.groups())
+                cx, cy = x + w / 2, y + h / 2
+                if not (w > 0 and h > 0 and 0 <= cx <= 65535 and 0 <= cy <= 65535):
+                    continue
+                util = not disponible and _texto_util_ax(tipo, descripcion)
+                salida = f"{descripcion} centro ({cx:g}, {cy:g})"
+            elif tipo in _CONTENIDO_SIN_MARCO and "{{" not in descripcion and _texto_util_ax(tipo, descripcion):
+                # La vista ya se pidió visible_only: sirve para leer, pero
+                # no se inventa una coordenada para un futuro gesto.
+                util = True
+                salida = f"{descripcion} (sin coordenadas)"
+            else:
+                continue
+            longitud += len(salida) + bool(lines)
+            lines.append(salida)
+            if longitud > MAX_LEER:
+                break  # un control que no se muestra completo no cuenta
+            disponible |= util
+        if not disponible:
             ocr = []
-            for item in items[:200]:
-                x, y = item.get("center_x"), item.get("center_y")
-                if isinstance(x, (int, float)) and isinstance(y, (int, float)) and item.get("label"):
-                    ocr.append(f"«{str(item['label'])[:100]}» centro ({x:g}, {y:g})")
+            if "SecureTextField" not in source:
+                # Vision es una lectura de respaldo, nunca una segunda
+                # acción. No se activa si el árbol contiene un campo seguro.
+                try:
+                    items = self._call("screen_text").get("items", [])
+                except Fallo:
+                    items = []
+                for item in items[:200] if isinstance(items, list) else ():
+                    if not isinstance(item, dict):
+                        continue
+                    x, y = item.get("center_x"), item.get("center_y")
+                    label = item.get("label")
+                    if (type(x) in (int, float) and type(y) in (int, float) and
+                            0 <= x <= 65535 and 0 <= y <= 65535 and
+                            isinstance(label, str) and label.strip()):
+                        ocr.append(f"«{label.strip()[:100]}» centro ({x:g}, {y:g})")
             if ocr:
                 lines = ["OCR local del iPhone. Comprueba la posición antes de tocar.", *ocr]
-        return {"texto": "\n".join(lines)[:MAX_LEER] or "Sin elementos. Prueba pantalla.",
-                "lectura_disponible": bool(lines)}
+                disponible = True
+        return {"texto": "\n".join(lines)[:MAX_LEER] if disponible else "Sin elementos. Prueba pantalla.",
+                "lectura_disponible": disponible}
 
     def tocar(self, x, y, etiqueta=""):
         self._call("tap", {"x": float(x), "y": float(y)})
@@ -276,18 +317,22 @@ class Mock:
     def atras(self): return {"texto": "Atrás mock."}
 
 
+def _backend_para(backends: dict, plataforma: object):
+    backend = backends.get(plataforma) if isinstance(plataforma, str) else None
+    if backend is None:
+        raise Fallo(f"plataforma no configurada en el puente: {plataforma!r} "
+                    "(iphone|android; revisa los argumentos al arrancar)")
+    return backend
+
+
 def despachar(backends: dict, peticion: dict) -> dict:
-    plataforma = peticion.get("plataforma")
     accion = peticion.get("accion")
     if accion in ("tocar", "deslizar"):
         for key in (("x", "y") if accion == "tocar" else ("x", "y", "x2", "y2")):
             value = peticion.get(key)
             if type(value) not in (int, float) or not 0 <= value <= 65535:
                 raise Fallo("Coordenadas inválidas.")
-    backend = backends.get(plataforma)
-    if backend is None:
-        raise Fallo(f"plataforma no configurada en el puente: {plataforma!r} "
-                    "(iphone|android; revisa los argumentos al arrancar)")
+    backend = _backend_para(backends, peticion.get("plataforma"))
     if accion in ("estado", "pantalla", "leer", "inicio", "atras"):
         return getattr(backend, accion)()
     if accion == "tocar":
@@ -305,8 +350,24 @@ def despachar(backends: dict, peticion: dict) -> dict:
     raise Fallo(f"acción desconocida: {accion!r}")
 
 
+def _recurso_serial(backend: object) -> str | int:
+    # Los adaptadores reales de un mismo transporte pueden compartir el
+    # servidor ADB o la caché iCTRL, aunque sean instancias distintas.
+    if isinstance(backend, AndroidAdb):
+        return "adb"
+    if isinstance(backend, IphoneIctrl):
+        return "ictrl"
+    return id(backend)
+
+
 def crear_handler(backends: dict, token: str):
-    busy = threading.Lock()
+    # El CLI crea como máximo un adaptador ADB y uno iCTRL. Cada recurso
+    # conserva su cerrojo exclusivo, incluso durante lecturas de varios
+    # comandos. Las rutas aliadas comparten cerrojo. No se encolan RPC.
+    backends = {nombre: backends[nombre] for nombre in ("iphone", "android")
+                if backends.get(nombre) is not None}
+    cerrojos = {_recurso_serial(backend): threading.Lock() for backend in backends.values()}
+
     class Handler(BaseHTTPRequestHandler):
         def log_message(self, *args):  # sin ruido; nunca registrar el token
             pass
@@ -339,8 +400,11 @@ def crear_handler(backends: dict, token: str):
                                         "texto": "acción que mueve el teléfono sin "
                                                  "confirmación de la Gate de asistenta"})
             try:
+                plataforma = peticion.get("plataforma")
+                busy = cerrojos[_recurso_serial(_backend_para(backends, plataforma))]
                 if not busy.acquire(blocking=False):
-                    raise Fallo("Puente ocupado. Vuelve a leer la pantalla.")
+                    raise Fallo(f"Puente ocupado en {plataforma}. No se envió esta acción; "
+                                "espera a que termine el otro RPC y vuelve a leer la pantalla.")
                 try:
                     resultado = despachar(backends, peticion)
                 finally:

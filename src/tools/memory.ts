@@ -13,6 +13,7 @@ import {
   type NotaBoveda,
   resolverEnlace,
 } from '../memory/obsidian.js';
+import { compilePartialCoverage, withCoverageHint } from '../memory/recall-coverage.js';
 import { CROSS_SCOPE_MAX, type RecallEvent, type RecallMode } from '../memory/recall-metrics.js';
 import { type Embedder, type EmbeddingCacheStore, hybridRank } from '../memory/semantic.js';
 import type { SessionHit, SessionStore } from '../memory/sessions.js';
@@ -627,7 +628,8 @@ export function createMemoryTool(
                 !memoriaCaducada(entry, today),
             );
           }
-          const lines = [...hits, ...crossHits].map(({ scope: origin, entry }) => {
+          const results = [...hits, ...crossHits];
+          const lines = results.map(({ scope: origin, entry }) => {
             const row = renderEntry(entry, today);
             return origin === scope
               ? row
@@ -655,11 +657,16 @@ export function createMemoryTool(
               details: { count: 0 },
             };
           }
+          const partial = compilePartialCoverage(query);
+          const text = withCoverageHint(
+            lines.join('\n'),
+            results.some(({ entry }) => partial(entry.text)),
+          );
           return {
-            content: [{ type: 'text', text: lines.join('\n') }],
+            content: [{ type: 'text', text }],
             details: {
               count: lines.length,
-              ids: [...hits, ...crossHits].map(({ entry }) => entry.id),
+              ids: results.map(({ entry }) => entry.id),
               ...(crossHits.length > 0 ? { crossScope: crossHits.length } : {}),
             },
           };

@@ -17,7 +17,7 @@ describe('panel: el chat no se queda en «Pensando…» para siempre', () => {
   it('/api/chat y /api/chat/retry piden un tope de 90 s', () => {
     const html = renderPage();
     expect(html).toContain("enviar('/api/chat', { text: texto }, 90000");
-    expect(html).toContain("enviar('/api/chat/retry', {}, 90000)");
+    expect(html).toContain("enviar('/api/chat/retry', { recibo: recibo }, 90000)");
   });
 
   it('un POST con tope se corta a los 90 s con un error claro', async () => {
@@ -60,7 +60,7 @@ describe('panel: el chat no se queda en «Pensando…» para siempre', () => {
       sinConexion?: boolean;
     };
     expect(error.message).toContain('más de 90 s sin contestar');
-    expect(error.message).toContain('«Reintentar»');
+    expect(error.message).toContain('Comprueba el resultado');
     expect(error.tiempoAgotado).toBe(true);
     expect(error.sinConexion).toBeUndefined();
   });

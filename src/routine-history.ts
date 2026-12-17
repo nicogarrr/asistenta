@@ -17,6 +17,8 @@ export type RoutineDelivery =
   | 'reenviada'
   /** Se guardó en un fichero (F6). */
   | 'fichero'
+  /** La tarea produjo una salida, pero la escritura pudo fallar incluso a medias. */
+  | 'fichero-sin-confirmar'
   /** No se mandó: igual que la anterior («solo si cambia») o un fallo repetido. */
   | 'sin-cambios'
   /** Entrega a ningún sitio (F6). */
@@ -33,6 +35,8 @@ export interface RoutineRun {
   /** Duración del trabajo en ms. */
   ms: number;
   entrega: RoutineDelivery;
+  /** Solo cuando además del aviso al chat se intentó guardar una copia local. */
+  copiaFichero?: 'guardada' | 'sin-confirmar';
   /** Primeras líneas de la salida (o del error). */
   salida: string;
 }
@@ -178,11 +182,23 @@ const ENTREGA_ES: Record<RoutineDelivery, string> = {
   pendiente: 'Telegram no la aceptó, pendiente de reenvío',
   reenviada: 'enviada con retraso',
   fichero: 'guardada en fichero',
+  'fichero-sin-confirmar': 'ejecutada, guardado en fichero sin confirmar',
   'sin-cambios': 'no enviada: sin cambios',
   ninguno: 'no enviada (entrega: ninguno)',
   reintento: 'sin conexión con el modelo, se reintenta',
   parada: 'parada por ti (/cron parar)',
 };
+
+/** La entrega al chat y el guardado local son acuses independientes. */
+export function formatDelivery(
+  run: RoutineRun,
+  etiqueta = ENTREGA_ES[run.entrega] ?? run.entrega,
+): string {
+  if (run.copiaFichero === 'guardada') return `${etiqueta} · copia guardada en fichero`;
+  if (run.copiaFichero === 'sin-confirmar')
+    return `${etiqueta} · guardado en fichero sin confirmar`;
+  return etiqueta;
+}
 
 function duracionEs(ms: number): string {
   if (ms < 1000) return 'menos de 1 s';
@@ -196,7 +212,7 @@ export function formatRun(run: RoutineRun): string {
   const salida = run.salida
     ? ` — ${run.salida.length > 120 ? `${Array.from(run.salida).slice(0, 119).join('')}…` : run.salida}`
     : '';
-  return `${icono} ${fechaCortaEs(new Date(run.at))} · ${duracionEs(run.ms)} · ${ENTREGA_ES[run.entrega] ?? run.entrega}${salida}`;
+  return `${icono} ${fechaCortaEs(new Date(run.at))} · ${duracionEs(run.ms)} · ${formatDelivery(run)}${salida}`;
 }
 
 /** Respuesta de «/cron historial <rutina>». */

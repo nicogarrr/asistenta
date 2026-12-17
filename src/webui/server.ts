@@ -2,6 +2,7 @@ import { createHash, timingSafeEqual } from 'node:crypto';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { gzipSync } from 'node:zlib';
 import { approvals } from '../approvals/broker.js';
+import { esReciboPanel } from '../daemon/reintento-panel.js';
 import { leerLugar } from '../iphone/atajos.js';
 import { log } from '../log.js';
 import { idMemoriaValido } from '../memoria-panel.js';
@@ -18,6 +19,7 @@ import {
 import { ATAJO_FALLO, ATAJO_MAX_TEXTO, atajoModo, responderAtajo } from './atajo.js';
 import { avatarPng } from './avatar.js';
 import { type AvatarEstado, avatarEstado } from './avatar-estado.js';
+import { DETENIDO, hastaCorte } from './corte-turno.js';
 import { panelFunciones } from './funciones-view.js';
 import { renderManifest, renderPage } from './page.js';
 import type { PanelEditResultado } from './panel-edit.js';
@@ -25,7 +27,7 @@ import { conectarPushAprobaciones, ServicioPush } from './push.js';
 import { iconoPng, RUTAS_ICONO, renderServiceWorkerPwa } from './pwa.js';
 import { resumenTareasPanel } from './tareas.js';
 import { renderVozPage } from './voz-page.js';
-import { tomarResto } from './voz-rapida.js';
+import { liberarTrasResto, tomarResto } from './voz-rapida.js';
 import {
   type EventoVoz,
   type FraseVoz,
@@ -40,6 +42,15 @@ const PANEL_FILE_URL =
 
 /** Decisiones que acepta una aprobacion del panel. */
 export type ApprovalDecision = 'once' | 'session' | 'always' | 'deny';
+
+type RespuestaChatPanel = {
+  text: string;
+  images?: string[];
+  files?: { name: string; url: string }[];
+  /** Solo viajan juntos cuando se puede repetir este intento. */
+  outage?: boolean;
+  recibo?: string;
+};
 
 /** Lo que devuelven olvidar/corregir un recuerdo desde el panel. */
 export interface MemoriaPanelResultado {
@@ -147,12 +158,19 @@ export interface WebUiDeps {
   mapaMemoria?(scope?: string): unknown | Promise<unknown>;
   /** Tarjeta Funciones → «Lo que más usas» (uso-funciones.ts usoPanel). Si falta, 503. */
   uso?(): unknown | Promise<unknown>;
+  /** Solo peticiones interactivas autenticadas; no incluye automatizaciones ni Atajos. */
+  registrarTurno?(corte: AbortController): () => void;
   /** Chat libre desde el panel. Si falta, la ruta responde 503. */
   chat?(
     text: string,
     /** Desde /voz: respuesta corta para decirla y el texto según se escribe (`onDelta`). */
-    opts?: { voz?: boolean; onDelta?: (delta: string) => void; onOcupado?: () => void },
-  ): Promise<{ text: string; images?: string[]; files?: { name: string; url: string }[] }>;
+    opts?: {
+      voz?: boolean;
+      onDelta?: (delta: string) => void;
+      onOcupado?: () => void;
+      signal?: AbortSignal;
+    },
+  ): Promise<RespuestaChatPanel>;
   /**
    * Atajos del iPhone (`POST /api/atajo`): manda al chat privado del dueño en Telegram
    * una respuesta que tardó más de lo que Atajos espera. Si falta, el atajo dice que
@@ -183,20 +201,15 @@ export interface WebUiDeps {
   /** `POST /api/atajo/datos`: Salud o calendario a la memoria; devuelve la frase. */
   atajoDatos?(body: Record<string, unknown>): Promise<string>;
   /**
-   * «Reintentar» del panel: repite el último mensaje del hilo principal sin la
+   * «Reintentar» del panel: exige el recibo de ese intento y repite sin la
    * respuesta anterior (como /reintentar). `null` = no hay nada que repetir (409);
    * `'con-fotos'` = el último mensaje llevaba fotos y solo se repite desde Telegram (409).
    * Si falta, la ruta responde 503.
    */
-  retry?(): Promise<
-    | {
-        text: string;
-        images?: string[];
-        files?: { name: string; url: string }[];
-      }
-    | null
-    | 'con-fotos'
-  >;
+  retry?(
+    signal: AbortSignal | undefined,
+    recibo: string,
+  ): Promise<RespuestaChatPanel | null | 'con-fotos'>;
   /** Aprobaciones pendientes. Si falta, la ruta responde 503. */
   approvals?(): unknown;
   /** Aplica una decision a una aprobacion. Si falta, la ruta responde 503. */
@@ -279,6 +292,18 @@ const DEFAULT_HOST = '127.0.0.1';
 const MAX_BODY_BYTES = 64 * 1024;
 /** Una nota de /voz: un minuto de opus/aac son ~0,5 MB; 8 MB deja margen sin abrir la puerta. */
 const MAX_VOICE_BYTES = 8 * 1024 * 1024;
+
+// No usar req.close: el audio puede haberse recibido entero mientras el móvil
+// todavía espera. Solo un cierre de la RESPUESTA antes de end() es un corte.
+function corteDeVoz(res: ServerResponse): AbortController {
+  const corte = new AbortController();
+  if (res.destroyed) corte.abort();
+  else
+    res.once('close', () => {
+      if (!res.writableEnded) corte.abort();
+    });
+  return corte;
+}
 
 async function readRawBody(req: IncomingMessage, max: number): Promise<Buffer> {
   const chunks: Buffer[] = [];
@@ -775,9 +800,22 @@ async function respondApi(
   route: ApiRoute,
   url: URL,
 ): Promise<void> {
+  // Antes de leer el cuerpo: /stop puede llegar en plena subida de la nota.
+  const corte =
+    route.kind === 'voz'
+      ? corteDeVoz(res)
+      : deps.registrarTurno && (route.kind === 'chat' || route.kind === 'chatRetry')
+        ? new AbortController()
+        : undefined;
+  const liberar = corte && deps.registrarTurno?.(corte);
+  let restoId: string | undefined;
   let payload: unknown;
   try {
     const body = route.method === 'POST' && route.kind !== 'voz' ? await readJsonBody(req) : {};
+    if (route.kind !== 'voz' && corte?.signal.aborted) {
+      sendJson(res, 200, DETENIDO);
+      return;
+    }
     switch (route.kind) {
       case 'goals':
         if (!deps.goals) throw new HttpError(503, 'Objetivos no disponibles');
@@ -909,7 +947,9 @@ async function respondApi(
         const tChat = Date.now();
         let answer: Awaited<ReturnType<NonNullable<WebUiDeps['chat']>>>;
         try {
-          answer = await deps.chat(text);
+          answer = corte
+            ? await hastaCorte(deps.chat(text, { signal: corte.signal }), corte.signal)
+            : await deps.chat(text);
         } catch (error) {
           log.warn('panel chat: falló', { ms: Date.now() - tChat });
           throw error;
@@ -932,7 +972,8 @@ async function respondApi(
         break;
       }
       case 'vozResto': {
-        const audio = await tomarResto(url.searchParams.get('id') ?? '');
+        const audio = await tomarResto(url.searchParams.get('id') ?? '', corteDeVoz(res).signal);
+        if (res.destroyed) return;
         if (!audio) throw new HttpError(404, 'Ese audio ya no está');
         payload = audio;
         break;
@@ -944,13 +985,17 @@ async function respondApi(
           ?.trim()
           .toLowerCase();
         if (!mime?.startsWith('audio/')) throw new HttpError(415, 'Eso no es audio');
-        const inicio = Date.now();
+        // Mismo reloj monotónico durante todo el POST, sin mezclarlo con el del móvil.
+        const ahora = () => Math.floor(performance.now());
+        const inicio = ahora();
         const audio = await readRawBody(req, MAX_VOICE_BYTES);
         if (audio.length === 0) throw new HttpError(400, 'No ha llegado audio');
-        const medidas = { inicio, recibirMs: Date.now() - inicio };
+        const medidas = { inicio, recibirMs: ahora() - inicio };
         const chat = deps.chat;
         const vozDeps: VozTurnoDeps = {
+          corte,
           transcribe: deps.transcribe,
+          ahora,
           chat: (t, o) => chat(t, o),
           ...(deps.speak ? { speak: deps.speak } : {}),
         };
@@ -961,8 +1006,13 @@ async function respondApi(
           res.setHeader('Content-Type', 'application/x-ndjson; charset=utf-8');
           res.setHeader('Cache-Control', 'no-store');
           res.flushHeaders?.();
+          let enviado = false;
           const emit = (e: EventoVoz): void => {
-            if (res.writableEnded) return;
+            if (enviado || res.destroyed || res.writableEnded || corte?.signal.aborted) return;
+            if (e.tipo === 'fin') {
+              enviado = true;
+              restoId = e.pendiente;
+            }
             const linea =
               e.tipo === 'fin'
                 ? (() => {
@@ -982,17 +1032,23 @@ async function respondApi(
               text: PERDONA_PENSAR,
               fallo: 'pensar',
               tiempos: {
-                ...medidas,
+                recibirMs: medidas.recibirMs,
                 oirMs: 0,
+                transcripcionMs: null,
                 pensarMs: 0,
                 primeraVozMs: 0,
+                primerAudioPcMs: null,
                 vozMs: 0,
-                totalMs: Date.now() - inicio,
+                totalMs: ahora() - inicio,
                 rapida: false,
               },
             });
           }
-          res.end();
+          if (!res.destroyed) {
+            if (!enviado && corte?.signal.aborted)
+              res.write(`${JSON.stringify({ tipo: 'fin', ...DETENIDO })}\n`);
+            res.end();
+          }
           return;
         }
         // JSON de siempre: la primera frase con su audio y el resto en /api/voz/resto.
@@ -1009,7 +1065,15 @@ async function respondApi(
           medidas,
           'json',
         );
+        if (res.destroyed) return;
+        if (corte?.signal.aborted) {
+          payload = DETENIDO;
+          break;
+        }
         if (!fin) throw new Error('el turno de voz no terminó');
+        restoId =
+          fin.pendiente ??
+          (typeof fin.respuesta?.audioResto === 'string' ? fin.respuesta.audioResto : undefined);
         const respuesta: Record<string, unknown> = {
           oido: fin.oido,
           ...(fin.respuesta ? panelReply(fin.respuesta) : {}),
@@ -1039,8 +1103,17 @@ async function respondApi(
       }
       case 'chatRetry': {
         if (!deps.retry) throw new HttpError(503, 'Reintentar no disponible');
-        const answer = await deps.retry();
-        if (answer === null) throw new HttpError(409, 'No hay un mensaje reciente que repetir');
+        if (!esReciboPanel(body.recibo)) {
+          throw new HttpError(
+            409,
+            'El intento no se puede identificar. No he repetido el mensaje.',
+          );
+        }
+        const answer = corte
+          ? await hastaCorte(deps.retry(corte.signal, body.recibo), corte.signal)
+          : await deps.retry(undefined, body.recibo);
+        if (answer === null)
+          throw new HttpError(409, 'Ese intento ya no está disponible. No se repitió el mensaje.');
         if (answer === 'con-fotos') {
           throw new HttpError(
             409,
@@ -1354,8 +1427,10 @@ async function respondApi(
     });
     sendJson(res, 500, { error: 'Error interno' });
     return;
+  } finally {
+    if (corte && liberar) liberarTrasResto(restoId, corte, liberar);
   }
-  sendJson(res, 200, payload);
+  sendJson(res, 200, corte?.signal.aborted ? DETENIDO : payload);
 }
 
 const ATAJO_SIN_TOKEN =
@@ -1867,6 +1942,9 @@ function panelReply(answer: Record<string, unknown> & { text: string }): Record<
   if (images.length > 0) out.images = images;
   if (files.length > 0) out.files = files;
   // El turno falló por la red o el modelo caído: la página lo reintenta sola.
-  if (answer.outage === true) out.outage = true;
+  if (answer.outage === true && esReciboPanel(answer.recibo)) {
+    out.outage = true;
+    out.recibo = answer.recibo;
+  }
   return out;
 }
