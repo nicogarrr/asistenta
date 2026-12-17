@@ -28,6 +28,12 @@
 
 > The assistant speaks Spanish: the screenshots below show its real Spanish interface.
 
+## What's new (16 Dec 2026)
+
+- **Orbit, a Jarvis-style spatial interface (`pa orbit`).** Floating panels over your webcam: say "tasks, email, scores and music" and they open in parallel; pinch to click, sweep your hand to close everything. Free: your camera, MediaPipe hand tracking in your browser, image never leaves your PC. Music opens Spotify search; tasks/email/scores panels say plainly they are not wired live yet instead of inventing your data. Guide (Spanish): [docs/orbit.md](docs/orbit.md).
+- **Stardive inside Asistenta: phone control from Windows.** Android over ADB and iPhone through the iCTRL runner, behind `PA_MOVIL_PUENTE=1` with a local token, every tap approved by you, one run per device and final actions (send/pay/delete) never repeated by accident. Voice without another paid API: Hex/Gboard dictation or local Whisper. The bridge is in `deploy/stardive/`; the iOS runner is signed and installed separately, and a real-phone session is still pending physical validation. Guide (Spanish): [docs/iphone-stardive.md](docs/iphone-stardive.md).
+- **Sharper memory and tools.** The agent bench went to 86/86 turn decisions and exact tool loading, with local recall and recovery that avoids repeating actions after a cut.
+
 ## A quick look
 
 <p><img src="docs/img/panel.jpg" alt="Asistenta's local web panel with a pending email approval, the chat, goals and routines, with sample data" width="100%" /></p>
@@ -51,6 +57,8 @@
 
 ## What makes it different
 
+- **Orbit: talk and gesture, panels appear.** `pa orbit` puts floating panels over your webcam — voice order, pinch to click, hand sweep to close — free and local. See [What's new](#whats-new-16-dec-2026).
+- **Your phone, from your PC.** Android (ADB) and iPhone (iCTRL/Stardive) control with your approval on every tap and no accidental double-sends. See [What's new](#whats-new-16-dec-2026).
 - **It drives your PC for real.** It sees the screen and uses the mouse and keyboard: opens apps, clicks and types for you (Computer Use).
 - **Your TV, from the chat.** It wakes your LG TV with Wake-on-LAN and handles apps, volume and channels. Simple orders with `/tv` run instantly, without spending model tokens.
 - **Speaker mode.** `/altavoz pc` or `/altavoz tele`: every voice note you send plays as it arrives, on the PC or the TV.
