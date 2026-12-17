@@ -24,17 +24,18 @@ ninguna cuenta**: cada consentimiento sigue siendo un paso tuyo.
 
 1. En [Google Cloud Console](https://console.cloud.google.com), tu proyecto
    «Asistenta» (créalo si no existe): «APIs y servicios» → «Biblioteca» →
-   habilita **Gmail API**, **Google Calendar API** y **Google Drive API**
-   (y **People API** si quieres contactos).
+   habilita solo las API que vayas a usar: **Gmail API**, **Google Calendar API**
+   o **Google Drive API**.
 2. «Pantalla de consentimiento de OAuth» → **Publicar app** (en producción).
    Si queda «en prueba», Google corta el permiso cada 7 días.
 3. «Credenciales» → «ID de cliente de OAuth» tipo **App de escritorio** →
    descarga el JSON. Si ya conectaste Google antes, este cliente ya existe y
    te saltas el paso.
-4. En el PC: `pa google conectar C:\ruta\al\client_secret.json` y acepta en el
-   navegador de ese PC. El cliente queda en la bóveda.
-5. Pon `PA_CONECTORES_OAUTH=1` en el `.env`, reinicia, y consiente **uno a
-   uno** (solo la casilla de ese conector, scope de solo lectura):
+4. Si no está guardado, usa `pa google importar "C:\ruta\al\client_secret.json"`
+   en el PC. Solo guarda el cliente, sin navegador ni permisos.
+5. Pon `PA_CONECTORES_OAUTH=1` en el `.env`, reinicia y elige qué leer.
+   Si quieres varias funciones, nómbralas juntas, por ejemplo
+   `pa conexiones oauth conectar gmail drive`. Para una sola:
    - `pa conexiones oauth conectar gmail` → `gmail.readonly`
    - `pa conexiones oauth conectar calendario` → `calendar.readonly`
    - `pa conexiones oauth conectar drive` → `drive.readonly`
