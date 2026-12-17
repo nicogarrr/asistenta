@@ -32,7 +32,8 @@ Cada toque que mueve el teléfono pide aprobación en ese momento: ningún permi
 
 - Windows puede leer la ventana activa con `computer` y `{"action":"screenshot","mapOnly":true}`. Devuelve texto y números de control sin capturar píxeles. La siguiente acción por `element` vuelve a localizar el control. Para una interfaz visual usa una captura normal. El texto de los controles puede contener datos privados.
 - Las peticiones que mencionan un móvil se dejan al agente para evitar enviar automáticamente una foto del escritorio. Al pedir una pantalla remota se evita cargar de entrada el controlador del PC salvo que también se indique el escritorio.
-- En el móvil, tras una acción final lee la pantalla. Si el resultado es visible, indica `verificacion=cambio` y el `run_id` en la siguiente lectura. Una consulta de conexión o una lectura fallida no confirma nada. Si hay varias operaciones pendientes es obligatorio distinguirlas por identificador. La protección contra duplicados reside en memoria y se pierde al reiniciar el proceso.
+- En el móvil, tras una acción final lee la pantalla. Si el resultado es visible, indica `verificacion=cambio` y el `run_id` en la siguiente lectura. Una consulta de conexión o una lectura fallida no confirma nada. Si hay varias operaciones pendientes al empezar o terminar la lectura es obligatorio distinguirlas por identificador. Una lectura tardía no confirma otro gesto aunque se reutilice el mismo `run_id`.
+- La reserva contra duplicados dura 15 minutos desde el cierre del intento y solo existe en memoria. Reiniciar el puente de Windows no la borra, pero reiniciar el proceso de Asistenta sí. Si se perdió la respuesta, comprueba el resultado en el teléfono antes de volver a dar la orden.
 - Una corrección durante la cuenta atrás cancela la acción pendiente. Si el envío ya salió del PC, parar no puede deshacerlo. Comprueba el resultado antes de continuar.
 
 ## Lecturas compactas y control de cambios
