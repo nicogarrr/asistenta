@@ -135,11 +135,20 @@ export class PuenteMovil {
           : AbortSignal.timeout(this.timeoutMs),
       });
     } catch (err) {
+      const rechazado = esRechazo(err);
+      if (rechazado && peticion.accion === 'estado') {
+        return {
+          ok: false,
+          entrega: 'no-enviado',
+          texto:
+            'El puente Stardive no responde. En el PC Windows del puente, comprueba que esté iniciado. Si el lanzador no arranca, prueba «python --version»: necesita Python 3.10 o posterior disponible como «python» en el PATH.',
+        };
+      }
       const msg = err instanceof Error ? err.message : String(err);
       return {
         ok: false,
-        entrega: esRechazo(err) ? 'no-enviado' : 'desconocido',
-        texto: esRechazo(err)
+        entrega: rechazado ? 'no-enviado' : 'desconocido',
+        texto: rechazado
           ? `El puente Stardive no responde en ${this.url} (arráncalo en Windows: npm run movil -- --android o --iphone IP:8200).`
           : `Sin respuesta del puente Stardive: ${msg}. Mira la pantalla antes de repetir.`,
       };
