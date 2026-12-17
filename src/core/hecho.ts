@@ -207,11 +207,53 @@ export function envioMovilPendiente(
 // No reescribir citas, explicaciones ni resultados de la tele o el PC. Solo
 // afirmaciones directas de envío y cierres absolutos en su propia frase.
 const ENVIO_AFIRMADO =
-  /^(?:[✅✔]\s*)?(?:(?:listo|hecho|ya est[áa])[,.:]?\s+)?(?:ya\s+)?(?:(?:(?:te|le|les)\s+)?he\s+(?:enviado|mandado)\s+(?:(?:el|un|tu)\s+)?(?:whatsapp|imessage|mensaje)|(?:(?:el|tu)\s+)?(?:whatsapp|imessage|mensaje):?\s+(?:ya\s+)?(?:est[áa]\s+)?(?:enviado|mandado))(?:\s+(?:correctamente|a [\p{L}\d'-]+(?: [\p{L}\d'-]+){0,3}))?[.!;]?$/iu;
+  /^(?:[✅✔]\uFE0F?\s*)?(?:(?:listo|hecho|ya est[áa])[,.:]?\s+)?(?:ya\s+)?(?:(?:(?:te|le|les)\s+)?he\s+(?:enviado|mandado)\s+(?:(?:el|un|tu)\s+)?(?:whatsapp|imessage|mensaje)|(?:(?:el|tu)\s+)?(?:whatsapp|imessage|mensaje):?\s+(?:ya\s+)?(?:est[áa]\s+)?(?:enviado|mandado))(?:\s+(?:correctamente|a [\p{L}\d'-]+(?: [\p{L}\d'-]+){0,3}))?[.!;]?$/iu;
 const CIERRE =
-  /^(?:[✅✔]\s*)?(?:(?:todo\s+)?(?:listo|hecho|ya est[áa])|(?:ya\s+)?(?:lo he\s+)?enviado)[.!;]?$/iu;
-const frases = (text: string) => text.split(/(?<=[.!?;]\s)|(?<=\n)/u);
-const afirmaEnvio = (f: string) => ENVIO_AFIRMADO.test(f.trim()) || CIERRE.test(f.trim());
+  /^(?:[✅✔]\uFE0F?\s*)?(?:(?:todo\s+)?(?:listo|hecho|ya est[áa])|(?:ya\s+)?(?:lo he\s+)?enviado)[.!;]?$/iu;
+const ENVIO_AFIRMADO_EN =
+  /^(?:[✅✔]\uFE0F?\s*)?(?:done[,.:]?\s+)?(?:(?:i(?:['’]ve| have)?\s+)?(?:already\s+)?sent\s+(?:(?:the|your|an?)\s+)?(?:imessage|whatsapp(?: message)?|message)|(?:(?:your|the)\s+)?(?:imessage|whatsapp(?: message)?|message):?\s+(?:(?:has been|was|is)\s+)?sent)(?:\s+(?:successfully|to [\p{L}\d'-]+(?: [\p{L}\d'-]+){0,3}))?[.!;]?$/iu;
+const CIERRE_EN = /^(?:[✅✔]\uFE0F?\s*)?(?:all\s+)?(?:done|sent)[.!;]?$/iu;
+
+// El formato del canal no es prueba de entrega; no convierte la cita de un
+// mensaje ni el resultado explícito de correo/Telegram en una orden móvil.
+const OTRA_VIA =
+  /\b(?:por|v[ií]a|en|on|through|over|by|using)\s+(?:telegram|slack|teams|discord|e-?mail|correo)\b/iu;
+const MARCA_CANAL_MOVIL = /\b(?:imessage|whatsapp)\b/iu;
+const ES_CORREO =
+  /\b(?:he\s+(?:enviado|mandado)|sent)\s+(?:(?:el|un|tu|the|your|an?)\s+)?(?:correo|e-?mail)\b/iu;
+const ES_CITA = /^\s*(?:>|['"\x60«“]|(?:ejemplo|borrador|cita|example|draft|quote)\s*:)/iu;
+const LISTA = /^(?:[-+*]|\d{1,3}[.)])\s+/u;
+const ENFASIS_INICIAL = /^((?:[✅✔]\uFE0F?\s*)?)(\*\*|__|\*|_)(?=\S)/u;
+const MARCA_NUMERADA = /^\s*\d{1,3}[.)]\s*$/u;
+function frases(text: string): string[] {
+  const partes: string[] = [];
+  for (const frase of text.split(/(?<=[.!?;][*_]{0,2}\s)|(?<=\n)/u)) {
+    const ultima = partes.at(-1);
+    if (ultima && MARCA_NUMERADA.test(ultima)) partes[partes.length - 1] = ultima + frase;
+    else partes.push(frase);
+  }
+  return partes;
+}
+const textoAfirmado = (f: string) =>
+  f
+    .trim()
+    .replace(LISTA, '')
+    .replace(ENFASIS_INICIAL, '$1')
+    .replace(/[*_]{1,2}(?=[.!?;]?$)/u, '')
+    .trim();
+const afirmacionOtraVia = (f: string) =>
+  (OTRA_VIA.test(f) || ES_CORREO.test(f)) && !MARCA_CANAL_MOVIL.test(f);
+const afirmaEnvio = (f: string) => {
+  const frase = textoAfirmado(f);
+  return (
+    !ES_CITA.test(frase) &&
+    !afirmacionOtraVia(frase) &&
+    (ENVIO_AFIRMADO.test(frase) ||
+      ENVIO_AFIRMADO_EN.test(frase) ||
+      CIERRE.test(frase) ||
+      CIERRE_EN.test(frase))
+  );
+};
 
 // Una voz ya reproducida no se puede corregir. Solo si hay un envío sin acuse,
 // espera al fin de frase para no recitar «he envia» + «do el WhatsApp». El
@@ -223,22 +265,44 @@ export function filtroEnvioProvisional() {
 export function filtroAfirmacionProvisional(omitir: (frase: string) => boolean) {
   let pendiente = false;
   let resto = '';
+  let cierreOmitido = '';
   return {
     actualizar(esperar: boolean) {
       pendiente = esperar;
       resto = '';
+      cierreOmitido = '';
     },
     delta(texto: string) {
       if (!pendiente) return texto;
+      // Una apertura Markdown descartada no debe dejar «**» sueltos si el
+      // cierre viene partido en uno o varios deltas justo detrás del punto.
+      if (cierreOmitido) {
+        let i = 0;
+        while (i < texto.length && i < cierreOmitido.length && texto[i] === cierreOmitido[i]) i++;
+        cierreOmitido = i === texto.length ? cierreOmitido.slice(i) : '';
+        texto = texto.slice(i);
+      }
       const fin = Math.max(...['.', '!', '?', ';', '\n'].map((c) => texto.lastIndexOf(c)));
       if (fin < 0) {
         resto += texto;
         return '';
       }
-      const completas = resto + texto.slice(0, fin + 1);
-      resto = texto.slice(fin + 1);
-      return frases(completas)
-        .filter((f) => !omitir(f))
+      const hasta = fin + 1 + (texto.slice(fin + 1).match(/^[*_]{1,2}(?=\s|$)/u)?.[0].length ?? 0);
+      const completas = resto + texto.slice(0, hasta);
+      resto = texto.slice(hasta);
+      const unidades = frases(completas);
+      if (MARCA_NUMERADA.test(unidades.at(-1) ?? '')) resto = (unidades.pop() ?? '') + resto;
+      return unidades
+        .filter((f, i) => {
+          if (!omitir(f)) return true;
+          if (i === unidades.length - 1 && !resto) {
+            const apertura = ENFASIS_INICIAL.exec(f.trim().replace(LISTA, ''))?.[2];
+            const final = f.trimEnd().match(/(?:[.!?;]([*_]{1,2})|([*_]{1,2})[.!?;])$/u);
+            const cierre = final?.[1] ?? final?.[2] ?? '';
+            if (apertura?.startsWith(cierre)) cierreOmitido = apertura.slice(cierre.length);
+          }
+          return false;
+        })
         .join('');
     },
   };
@@ -251,14 +315,22 @@ function motivoMovil(
 ): string | null {
   const pendiente = pendienteMovil(steps, trail);
   if (!pendiente) return null;
-  if (frases(text).some(afirmaEnvio)) return pendiente;
+  const partes = frases(text);
+  if (partes.some(afirmaEnvio)) return pendiente;
   if (
     /\b(?:no (?:he|se ha) (?:enviado|mandado)|pendiente de (?:confirmaci[oó]n|verificar)|sin confirmar)\b/i.test(
       text,
     )
   )
     return null;
-  return claimsExternalAction(text) || claimsDone(text) ? pendiente : null;
+  return partes.some(
+    (f) =>
+      !ES_CITA.test(textoAfirmado(f)) &&
+      !afirmacionOtraVia(f) &&
+      (claimsExternalAction(f) || claimsDone(f)),
+  )
+    ? pendiente
+    : null;
 }
 
 export function unverifiedDone(text: string, steps: readonly RunStep[]): string | null {
