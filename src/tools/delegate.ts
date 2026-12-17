@@ -278,7 +278,8 @@ export function subagentListText(pool: SubagentPool, owner?: string): string {
     const cost = e.toolCalls !== undefined ? ` · ${e.toolCalls}/${e.maxToolCalls} llamadas` : '';
     const dur = e.durationMs !== undefined ? ` · ${fmtDur(e.durationMs)}` : '';
     const err = e.error ? ` · ${e.error}` : '';
-    return `- ${e.id} [${e.status}] ${e.label} (${who})${cost}${dur}${err}`;
+    const status = e.draining ? 'en cancelación; plaza ocupada' : e.status;
+    return `- ${e.id} [${status}] ${e.label} (${who})${cost}${dur}${err}`;
   });
   return [
     'Subagentes de esta conversación (en marcha y recientes):',
@@ -292,6 +293,7 @@ export interface ParteSubagente {
   id: string;
   etiqueta: string;
   estado: SubagentInfo['status'];
+  enCancelacion?: true;
   quien: string;
   /** Segundos desde que arrancó (o desde que entró en cola si aún no arrancó). */
   antiguedadSegundos: number;
@@ -306,8 +308,9 @@ export interface ParteSubagente {
 
 export function parteSubagente(info: SubagentInfo, ahoraMs: number = Date.now()): ParteSubagente {
   const desde = info.startedAt ?? info.queuedAt;
-  const siguiente =
-    info.status === 'en-cola'
+  const siguiente = info.draining
+    ? 'cierre solicitado, pero sigue ocupando plaza; no repitas la tarea'
+    : info.status === 'en-cola'
       ? 'esperando hueco en el pool; no hay que hacer nada'
       : info.status === 'en-marcha'
         ? 'en marcha; con enviar puedes instruirlo y con cerrar cortarlo, sin sondear'
@@ -320,6 +323,7 @@ export function parteSubagente(info: SubagentInfo, ahoraMs: number = Date.now())
     id: info.id,
     etiqueta: info.label,
     estado: info.status,
+    ...(info.draining ? { enCancelacion: true } : {}),
     quien: info.specialist ? `especialista ${info.specialist}` : (info.role ?? 'explorer'),
     antiguedadSegundos: Math.max(0, Math.round((ahoraMs - desde) / 1000)),
     presupuesto: {
@@ -369,7 +373,8 @@ export function parteText(
       : x.resultado
         ? ` · resultado: ${x.resultado}`
         : '';
-    return `- ${x.id} [${x.estado}] ${x.etiqueta} (${x.quien})${gasto}${dur}${extra}\n  Siguiente: ${x.siguiente}.`;
+    const status = x.enCancelacion ? 'en cancelación' : x.estado;
+    return `- ${x.id} [${status}] ${x.etiqueta} (${x.quien})${gasto}${dur}${extra}\n  Siguiente: ${x.siguiente}.`;
   });
   return {
     texto: [
@@ -448,7 +453,7 @@ export function createDelegateTool(
                 content: [
                   {
                     type: 'text' as const,
-                    text: `Subagente ${args.id} cerrado; su resultado se descarta y los demás siguen.`,
+                    text: `Cierre solicitado para ${args.id}; su resultado se descarta y los demás siguen.`,
                   },
                 ],
                 details: { depth: depthOf(), id: args.id } as DelegateDetails,
