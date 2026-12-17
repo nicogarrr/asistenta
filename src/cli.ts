@@ -2347,9 +2347,7 @@ async function serveCommand(control?: ControlStartup): Promise<number> {
               return null;
             }
           },
-          tareas: (pestana) => tareas.leer(vigilanteOwnerId, pestana),
-          reciboLocal: (pestana, solicitud, signal) =>
-            tareas.encargos.comprobar(vigilanteOwnerId, pestana, solicitud, signal),
+          ...tareas.panel(() => vigilanteOwnerId, panelGoals.read),
           // Panel editable (F1, PA_PANEL_EDIT=1): metas, tareas y rutinas sin
           // modelo y sin un segundo sistema. Las metas pasan por la MISMA
           // herramienta `objetivo` que /metas (tope de 3 activas, programación,
