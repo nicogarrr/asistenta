@@ -268,7 +268,9 @@ export function buildContextNote(
     try {
       const texts = [
         ...(snapshot?.load().split(ENTRY_SEPARATOR) ?? []),
-        ...memoryEntries.filter((e) => !e.supersededBy).map((e) => e.text),
+        ...memoryEntries
+          .filter((e) => e.supersededBy === null && !memoriaCaducada(e, today))
+          .map((e) => e.text),
       ];
       const dates = upcomingDatesNote(upcomingDates(texts, new Date(), 1));
       if (dates) parts.push(dates);
