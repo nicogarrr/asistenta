@@ -276,18 +276,22 @@ class Mock:
     def atras(self): return {"texto": "Atrás mock."}
 
 
+def _backend_para(backends: dict, plataforma: object):
+    backend = backends.get(plataforma) if isinstance(plataforma, str) else None
+    if backend is None:
+        raise Fallo(f"plataforma no configurada en el puente: {plataforma!r} "
+                    "(iphone|android; revisa los argumentos al arrancar)")
+    return backend
+
+
 def despachar(backends: dict, peticion: dict) -> dict:
-    plataforma = peticion.get("plataforma")
     accion = peticion.get("accion")
     if accion in ("tocar", "deslizar"):
         for key in (("x", "y") if accion == "tocar" else ("x", "y", "x2", "y2")):
             value = peticion.get(key)
             if type(value) not in (int, float) or not 0 <= value <= 65535:
                 raise Fallo("Coordenadas inválidas.")
-    backend = backends.get(plataforma)
-    if backend is None:
-        raise Fallo(f"plataforma no configurada en el puente: {plataforma!r} "
-                    "(iphone|android; revisa los argumentos al arrancar)")
+    backend = _backend_para(backends, peticion.get("plataforma"))
     if accion in ("estado", "pantalla", "leer", "inicio", "atras"):
         return getattr(backend, accion)()
     if accion == "tocar":
@@ -305,8 +309,24 @@ def despachar(backends: dict, peticion: dict) -> dict:
     raise Fallo(f"acción desconocida: {accion!r}")
 
 
+def _recurso_serial(backend: object) -> str | int:
+    # Los adaptadores reales de un mismo transporte pueden compartir el
+    # servidor ADB o la caché iCTRL, aunque sean instancias distintas.
+    if isinstance(backend, AndroidAdb):
+        return "adb"
+    if isinstance(backend, IphoneIctrl):
+        return "ictrl"
+    return id(backend)
+
+
 def crear_handler(backends: dict, token: str):
-    busy = threading.Lock()
+    # El CLI crea como máximo un adaptador ADB y uno iCTRL. Cada recurso
+    # conserva su cerrojo exclusivo, incluso durante lecturas de varios
+    # comandos. Las rutas aliadas comparten cerrojo. No se encolan RPC.
+    backends = {nombre: backends[nombre] for nombre in ("iphone", "android")
+                if backends.get(nombre) is not None}
+    cerrojos = {_recurso_serial(backend): threading.Lock() for backend in backends.values()}
+
     class Handler(BaseHTTPRequestHandler):
         def log_message(self, *args):  # sin ruido; nunca registrar el token
             pass
@@ -339,8 +359,11 @@ def crear_handler(backends: dict, token: str):
                                         "texto": "acción que mueve el teléfono sin "
                                                  "confirmación de la Gate de asistenta"})
             try:
+                plataforma = peticion.get("plataforma")
+                busy = cerrojos[_recurso_serial(_backend_para(backends, plataforma))]
                 if not busy.acquire(blocking=False):
-                    raise Fallo("Puente ocupado. Vuelve a leer la pantalla.")
+                    raise Fallo(f"Puente ocupado en {plataforma}. No se envió esta acción; "
+                                "espera a que termine el otro RPC y vuelve a leer la pantalla.")
                 try:
                     resultado = despachar(backends, peticion)
                 finally:
