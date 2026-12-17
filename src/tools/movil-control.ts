@@ -281,6 +281,7 @@ function resumenVista(plataforma: PlataformaMovil, contenido: string, buscar?: s
     texto.length > MOVIL_MAX_LEER ? `${sliceSafe(texto, MOVIL_MAX_LEER)}\n[…recortado]` : texto;
   return {
     vista,
+    coincidencias: visibles.length,
     texto:
       'Vista ' +
       vista +
@@ -721,6 +722,10 @@ export function createMovilControlTool(
       }
       // Una lectura fallida o un estado de conexión no verifican un gesto.
       // Solo vale la operación que ya estaba pendiente al empezar la lectura.
+      // Aplica el filtro antes de cerrar tanto el run vivo como el recibo
+      // recuperado: un cambio fuera de buscar no acredita lo que se pidió ver.
+      const resumen =
+        accion === 'leer' ? resumenVista(plataforma, r.texto, args.buscar) : undefined;
       let verificado: string | undefined;
       let reciboVerificado: string | undefined;
       if (
@@ -728,7 +733,7 @@ export function createMovilControlTool(
         args.verificacion &&
         !signal?.aborted &&
         guardia.epocaActual(plataforma) === epocaLectura &&
-        (accion === 'leer' || (accion === 'pantalla' && r.imagenPngBase64))
+        ((resumen && resumen.coincidencias > 0) || (accion === 'pantalla' && r.imagenPngBase64))
       ) {
         try {
           const run = verificar?.(args.verificacion);
@@ -774,11 +779,16 @@ export function createMovilControlTool(
           details: lectura,
         };
       }
-      if (accion === 'leer') {
-        const resumen = resumenVista(plataforma, r.texto, args.buscar);
+      if (resumen) {
+        const sinEvidencia = deseaVerificar && resumen.coincidencias === 0;
+        const aviso = sinEvidencia ? '\nNo he verificado el gesto. No lo repitas.' : '';
         return {
-          content: [text(resumen.texto + estadoLinea)],
-          details: { ...lectura, vista: resumen.vista },
+          content: [text(resumen.texto + aviso + estadoLinea)],
+          details: {
+            ...lectura,
+            vista: resumen.vista,
+            ...(sinEvidencia ? { problema_lectura: 'sin-coincidencias' } : {}),
+          },
         };
       }
       const corto =

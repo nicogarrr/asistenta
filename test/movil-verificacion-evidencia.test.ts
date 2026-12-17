@@ -67,6 +67,30 @@ it.each([
   expect(toques()).toBe(1);
 });
 
+it.each(['iphone', 'android'] as const)(
+  'en %s un cambio fuera de buscar no verifica; el resultado visible sí',
+  async (plataforma) => {
+    const { tool, guardia, toques } = simular({ ok: true, texto: 'Otra notificación' });
+    const final = { ...gesto, plataforma, finalidad: 'enviar', objetivo: 'prueba' } as const;
+    const toque = step('tocar', await tool.execute('m', final));
+    const filtro = { ...leer, plataforma, buscar: '  RESULTADO SIMULADO  ' };
+    const sinCoincidencia = await tool.execute('l', filtro);
+    expect(sinCoincidencia.details).not.toHaveProperty('verificado');
+    expect(sinCoincidencia.details).toMatchObject({ problema_lectura: 'sin-coincidencias' });
+    expect(sinCoincidencia.content[0]).toMatchObject({
+      text: expect.stringContaining('Sin coincidencias'),
+    });
+    expect(guardia.estado(plataforma).needs.map((r) => r.runId)).toEqual(['a']);
+    expect(unverifiedDone('Hecho', [toque, step('leer', sinCoincidencia)])).toContain('pendiente');
+    expect((await tool.execute('repetir', final)).details).toMatchObject({ duplicada: true });
+
+    const visible = await tool.execute('ver', filtro);
+    expect(visible.details).toMatchObject({ verificado: 'a' });
+    expect(guardia.estado(plataforma).needs).toEqual([]);
+    expect(toques()).toBe(1);
+  },
+);
+
 it.each(['desconocido', 'no-enviado'])(
   'una entrega %s contradictoria con ok no permite repetir el toque',
   async (entrega) => {

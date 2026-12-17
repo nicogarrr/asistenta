@@ -45,6 +45,8 @@ Con el puente simulado, pide primero una lectura de Android con filtro. Los camp
 
     {"plataforma":"android","action":"leer","buscar":"aceptar"}
 
+Si intentas verificar con `leer` y `buscar` y no aparece ninguna coincidencia, el gesto sigue pendiente aunque otra parte de la pantalla haya cambiado. Esto incluye los recibos recuperados al reiniciar. Vuelve a leer sin filtro y comprueba el resultado antes de declarar `verificacion=cambio`. No repitas el gesto. Encontrar texto no demuestra por sí solo que se haya entregado un mensaje.
+
 La respuesta incluye la referencia vista calculada sobre el texto completo recibido del puente. Copia esa referencia en el siguiente gesto. La herramienta vuelve a leer tras la aprobación y frena el gesto si cambia el contenido, incluso fuera del filtro.
 
     {"plataforma":"android","action":"tocar","x":100,"y":200,"etiqueta":"Aceptar","vista":"<referencia de leer>","look":true}
