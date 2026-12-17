@@ -11,7 +11,9 @@ const fuentes = () =>
 
 /** Todo lo que el señuelo puede importar. Nada de db, credenciales, tools, memoria ni canales. */
 const PERMITIDOS = new Set([
-  'node:http',
+  // node:http por require (sin cargar undici al arrancar); solo reexporta
+  // createServer/request y no abre nada por su cuenta.
+  '../node-http.js',
   'node:crypto',
   './canarios.js',
   './aviso.js',
@@ -25,7 +27,11 @@ const PERMITIDOS = new Set([
  * esquiva (p. ej. con strings partidos). Atrapa los atajos habituales de un cambio sin querer.
  */
 const importsDe = (src: string) => [
-  ...[...src.matchAll(/\bfrom\s+['"]([^'"]+)['"]/g)].map((m) => m[1] ?? ''),
+  // `import type … from 'node:http'` se borra al compilar: no carga nada ni
+  // rompe el aislamiento, así que no cuenta como dependencia.
+  ...[...src.replace(/^\s*import\s+type\b[^;]*;/gm, '').matchAll(/\bfrom\s+['"]([^'"]+)['"]/g)].map(
+    (m) => m[1] ?? '',
+  ),
   // import 'x' sin from (efecto lateral)
   ...[...src.matchAll(/(?:^|\n)\s*import\s+['"]([^'"]+)['"]/g)].map((m) => m[1] ?? ''),
 ];

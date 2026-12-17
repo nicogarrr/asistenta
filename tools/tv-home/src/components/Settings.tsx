@@ -1,4 +1,5 @@
-import {useEffect, useRef, useState, type RefObject} from 'react';
+import {useEffect, useLayoutEffect, useRef, useState, type RefObject} from 'react';
+import {CUSTOM} from '../service/glasshouse';
 import {APP_VERSION, type HomeConfig} from '../lib/config';
 import {resetOrder, CATS, type CatId} from '../lib/order';
 import {SCREENS} from '../lib/screens';
@@ -10,16 +11,18 @@ import {searchCity, type GeoResult} from '../service/weather';
 // Back closes (or leaves a sub-pane). No blur (TV GPU).
 
 const ACCENT = '#7ca8ff';
+const NO_CITIES: GeoResult[] = [];
 
-type Row =
+type Row = (
 	| {kind: 'choice'; label: string; values: string[]; labels: string[]; get: (c: HomeConfig) => string; set: (c: HomeConfig, v: string) => HomeConfig}
 	| {kind: 'action'; label: string; hint: string; action: 'reset' | 'apps'}
 	| {kind: 'location'; label: string}
 	| {kind: 'tmdbkey'; label: string}
 	| {kind: 'name'; label: string}
-	| {kind: 'info'; label: string; value: string};
+	| {kind: 'info'; label: string; value: string}
+) & {standalone?: boolean};
 
-const ROWS: Row[] = [
+const ALL_ROWS: Row[] = [
 	{
 		kind: 'choice', label: 'Formato de hora', values: ['24', '12'], labels: ['24 h', '12 h'],
 		get: (c) => (c.clock24 ? '24' : '12'), set: (c, v) => ({...c, clock24: v === '24'})
@@ -35,7 +38,7 @@ const ROWS: Row[] = [
 		get: (c) => (c.showWeather ? 'on' : 'off'), set: (c, v) => ({...c, showWeather: v === 'on'})
 	},
 	{
-		kind: 'choice', label: 'Salvapantallas', values: ['ambient', 'system'], labels: ['Reloj de la app', 'Arte de la tele'],
+		kind: 'choice', standalone: true, label: 'Salvapantallas', values: ['ambient', 'system'], labels: ['Reloj de la app', 'Arte de la tele'],
 		get: (c) => c.tvScreensaver, set: (c, v) => ({...c, tvScreensaver: v as HomeConfig['tvScreensaver']})
 	},
 	{
@@ -43,7 +46,7 @@ const ROWS: Row[] = [
 		get: (c) => (c.analogClock ? 'on' : 'off'), set: (c, v) => ({...c, analogClock: v === 'on'})
 	},
 	{
-		kind: 'choice', label: 'Fotos del momento', values: ['on', 'off'], labels: ['Sí', 'No'],
+		kind: 'choice', standalone: true, label: 'Fotos del momento', values: ['on', 'off'], labels: ['Sí', 'No'],
 		get: (c) => (c.ambientPhotos ? 'on' : 'off'), set: (c, v) => ({...c, ambientPhotos: v === 'on'})
 	},
 	{
@@ -67,18 +70,26 @@ const ROWS: Row[] = [
 		get: (c) => (c.oledGuard ? 'on' : 'off'), set: (c, v) => ({...c, oledGuard: v === 'on'})
 	},
 	{
-		kind: 'choice', label: 'Recomendaciones', values: ['on', 'off'], labels: ['Sí', 'No'],
+		kind: 'choice', standalone: true, label: 'Recomendaciones', values: ['on', 'off'], labels: ['Sí', 'No'],
 		get: (c) => (c.picksEnabled ? 'on' : 'off'), set: (c, v) => ({...c, picksEnabled: v === 'on'})
 	},
 	{kind: 'tmdbkey', label: 'Clave de TMDB'},
 	{
-		kind: 'choice', label: 'Iconos reales (root)', values: ['off', 'on'], labels: ['No', 'Sí'],
+		kind: 'choice', standalone: true, label: 'Iconos reales (root)', values: ['off', 'on'], labels: ['No', 'Sí'],
 		get: (c) => (c.liveIcons ? 'on' : 'off'), set: (c, v) => ({...c, liveIcons: v === 'on'})
 	},
 	{kind: 'action', label: 'Gestionar apps', hint: 'OK para abrir', action: 'apps'},
 	{kind: 'action', label: 'Orden de apps', hint: 'OK para restablecer', action: 'reset'},
 	{kind: 'info', label: 'Versión', value: `v${APP_VERSION}`}
 ];
+
+// En Custom, Glasshouse gestiona el inventario, el orden y el salvapantallas.
+// No ofrecer acceso root ni pedir una clave dentro del origen compartido.
+const ROWS: Row[] = CUSTOM ? [
+	...ALL_ROWS.filter((r) => !r.standalone && r.kind !== 'action' && r.kind !== 'tmdbkey' && r.kind !== 'info'),
+	{kind: 'info', label: 'Apps y entradas', value: 'Glasshouse → Home'},
+	{kind: 'info', label: 'Versión', value: 'Custom 1 · v' + APP_VERSION}
+] : ALL_ROWS;
 
 const LOCATION_ROW = ROWS.findIndex((r) => r.kind === 'location');
 const APPS_ROW = ROWS.findIndex((r) => r.kind === 'action' && r.action === 'apps');
@@ -93,7 +104,7 @@ function AppsPane ({lists, hidden, row}: {lists: Record<CatId, AppItem[]>; hidde
 
 	let i = -1;
 	return (
-		<div className="flex max-h-[52vh] flex-col gap-1 overflow-hidden overflow-y-auto pr-2">
+		<div className="flex max-h-[calc(var(--tv-height)*0.52)] flex-col gap-1 overflow-hidden overflow-y-auto pr-2">
 			{CATS.map((cat) => (
 				<div key={cat}>
 					<div className="px-6 pb-1 pt-3 text-sm font-semibold uppercase tracking-widest" style={{color: SCREENS[cat].accent}}>
@@ -132,21 +143,32 @@ function AppsPane ({lists, hidden, row}: {lists: Record<CatId, AppItem[]>; hidde
 // Location pane: focus the input → the TV's on-screen keyboard opens; typing
 // searches Open-Meteo's geocoder (debounced). ↓/OK drops focus into the results
 // list; OK there saves the city. Back steps out (results → input → settings).
-function LocationPane ({inputRef, query, setQuery, results, searching, mode, resultRow, currentName}: {
+function LocationPane ({inputRef, query, setQuery, results, searching, failed, mode, resultRow, currentName}: {
 	inputRef: RefObject<HTMLInputElement>;
 	query: string;
 	setQuery: (v: string) => void;
 	results: GeoResult[];
 	searching: boolean;
+	failed: boolean;
 	mode: 'type' | 'pick';
 	resultRow: number;
 	currentName: string;
 }) {
+	const selectedRow = useRef<HTMLDivElement>(null);
+	useLayoutEffect(() => {
+		const item = selectedRow.current;
+		if (!item || mode !== 'pick') return;
+		// El mando puede alcanzar opciones fuera del recorte de la lista.
+		item.focus({preventScroll: true});
+		item.scrollIntoView({block: 'nearest'});
+	}, [mode, resultRow, results]);
+
 	return (
 		<div className="flex flex-col gap-3">
-			<div className="px-1 text-base text-white/45">Ahora: <span className="text-white/80">{currentName}</span></div>
+			<div className="truncate px-1 text-xl text-white/70">Ahora: <span className="text-white/95">{currentName}</span></div>
 			<input
 				ref={inputRef}
+				aria-label="Ciudad"
 				value={query}
 				onChange={(e) => setQuery(e.target.value)}
 				placeholder="Busca una ciudad…"
@@ -158,23 +180,24 @@ function LocationPane ({inputRef, query, setQuery, results, searching, mode, res
 					border: `1px solid ${mode === 'type' ? `${ACCENT}aa` : 'rgba(255,255,255,0.14)'}`
 				}}
 			/>
-			<div className="flex max-h-[38vh] min-h-[6rem] flex-col gap-1 overflow-y-auto pr-1">
-				{searching && <div className="px-6 py-3 text-lg text-white/45">Buscando…</div>}
-				{!searching && !!query.trim() && results.length === 0 && (
-					<div className="px-6 py-3 text-lg text-white/45">Sin resultados</div>
+			<div role={results.length ? 'listbox' : undefined} aria-label={results.length ? 'Ciudades' : undefined}
+				className="flex max-h-[calc(var(--tv-height)*0.38)] min-h-[6rem] flex-col gap-1 overflow-y-auto pr-1">
+				{!!query.trim() && results.length === 0 && (
+					<div role="status" className="px-6 py-3 text-xl text-white/80">
+						{searching ? 'Buscando…' : failed ? 'No se pudo buscar. Pulsa OK para reintentar.' : 'Sin resultados'}
+					</div>
 				)}
 				{results.map((g, i) => {
 					const focused = mode === 'pick' && i === resultRow;
 					return (
 						<div
-							key={`${g.label}-${g.latitude}-${g.longitude}`}
-							className="flex items-center rounded-2xl px-6 py-3"
-							style={{
-								background: focused ? `${ACCENT}1f` : 'transparent',
-								border: `1px solid ${focused ? `${ACCENT}66` : 'transparent'}`
-							}}
+							key={`${g.label}-${g.latitude}-${g.longitude}-${i}`}
+							ref={focused ? selectedRow : null}
+							role="option" aria-selected={focused} tabIndex={focused ? 0 : -1}
+							className="flex shrink-0 items-center rounded-2xl px-6 py-3 outline-none"
+							style={focused ? {background: '#daf1ff', color: '#0e1728'} : {color: '#e4e9f4'}}
 						>
-							<span className="text-lg font-medium text-white/90">{g.label}</span>
+							<span className="break-words text-xl font-medium">{g.label}</span>
 						</div>
 					);
 				})}
@@ -195,49 +218,69 @@ export default function Settings ({config, onChange, onClose, onOrderReset, list
 	const [pane, setPane] = useState<'main' | 'apps' | 'location' | 'tmdb' | 'name'>('main');
 	const [row, setRow] = useState(0);
 	const [resetDone, setResetDone] = useState(false);
+	// No mover la fila bajo el mando si llega un inventario mientras se edita.
+	const [editingLists, setEditingLists] = useState(lists);
 	const rowEls = useRef<(HTMLDivElement | null)[]>([]);
 
 	// location-pane state
 	const [query, setQuery] = useState('');
-	const [results, setResults] = useState<GeoResult[]>([]);
-	const [searching, setSearching] = useState(false);
+	const [lookup, setLookup] = useState<{query: string; results: GeoResult[]; failed: boolean} | null>(null);
+	const [attempt, setAttempt] = useState(0);
+	// No pintar ni aceptar con OK la respuesta de otra búsqueda durante el debounce.
+	const current = lookup?.query === query ? lookup : null;
+	const results = current?.results ?? NO_CITIES;
+	const retry = () => { setLookup(null); setAttempt((n) => n + 1); };
 	const [locMode, setLocMode] = useState<'type' | 'pick'>('type');
 	const [resultRow, setResultRow] = useState(0);
 	const inputRef = useRef<HTMLInputElement>(null);
 
 	// internal tiles (this settings screen) can't be hidden — you'd be locked out
 	const manageable = {
-		game: lists.game.filter((a) => a.launchType !== 'internal'),
-		stream: lists.stream.filter((a) => a.launchType !== 'internal'),
-		media: lists.media.filter((a) => a.launchType !== 'internal'),
-		misc: lists.misc.filter((a) => a.launchType !== 'internal')
+		game: editingLists.game.filter((a) => a.launchType !== 'internal'),
+		stream: editingLists.stream.filter((a) => a.launchType !== 'internal'),
+		media: editingLists.media.filter((a) => a.launchType !== 'internal'),
+		misc: editingLists.misc.filter((a) => a.launchType !== 'internal')
 	};
 	const flatApps = CATS.flatMap((cat) => manageable[cat]);
 	const rowCount = pane === 'main' ? ROWS.length : flatApps.length;
 
-	const openLocation = () => { setPane('location'); setLocMode('type'); setQuery(''); setResults([]); setResultRow(0); };
+	const openLocation = () => { setPane('location'); setLocMode('type'); setQuery(''); setLookup(null); setResultRow(0); };
 	const openTmdb = () => { setPane('tmdb'); setQuery(config.tmdbKey); };
 	const closeTmdb = () => { setPane('main'); setRow(TMDBKEY_ROW); setQuery(''); };
 	const openName = () => { setPane('name'); setQuery(config.userName); };
 	const closeName = () => { setPane('main'); setRow(NAME_ROW); setQuery(''); };
-	const closeLocation = () => { setPane('main'); setRow(LOCATION_ROW); setQuery(''); setResults([]); setLocMode('type'); };
+	const closeLocation = () => { setPane('main'); setRow(LOCATION_ROW); setQuery(''); setLookup(null); setLocMode('type'); };
 
 	// La fila enfocada queda siempre a la vista dentro del panel con scroll.
 	useEffect(() => {
 		if (pane === 'main') rowEls.current[row]?.scrollIntoView({block: 'nearest'});
 	}, [row, pane]);
 
-	// Debounced geocoder search while typing.
+	// Cada búsqueda pertenece a una sola edición del texto. No arrastrar
+	// respuestas al cambiar de consulta, salir del panel o reintentar.
 	useEffect(() => {
-		if (pane !== 'location') return;
-		if (!query.trim()) { setResults([]); setSearching(false); return; }
-		setSearching(true);
+		if (pane !== 'location' || !query.trim()) return;
 		let alive = true;
-		const id = window.setTimeout(() => {
-			searchCity(query).then((res) => { if (alive) { setResults(res); setSearching(false); } });
+		let deadline = 0;
+		const controller = new AbortController();
+		const id = window.setTimeout(async () => {
+			deadline = window.setTimeout(() => controller.abort(), 10_000);
+			try {
+				const matches = await searchCity(query, controller.signal);
+				if (alive) setLookup({query, results: matches, failed: false});
+			} catch {
+				if (alive) setLookup({query, results: [], failed: true});
+			} finally {
+				window.clearTimeout(deadline);
+			}
 		}, 350);
-		return () => { alive = false; window.clearTimeout(id); };
-	}, [query, pane]);
+		return () => {
+			alive = false;
+			window.clearTimeout(id);
+			window.clearTimeout(deadline);
+			controller.abort();
+		};
+	}, [query, pane, attempt]);
 
 	// Keep the input focused whenever we're in typing mode (opens the TV keyboard).
 	useEffect(() => {
@@ -253,6 +296,12 @@ export default function Settings ({config, onChange, onClose, onOrderReset, list
 			// While typing, Backspace edits text — don't treat it as Back.
 			const isBack = e.keyCode === 461 || e.key === 'GoBack' || e.key === 'Escape'
 				|| (e.key === 'Backspace' && !typing);
+
+			// Mantener OK no debe ocultar y volver a mostrar una app ni confirmar
+			// una segunda acción. Las flechas sí pueden repetir para recorrer listas.
+			if (e.repeat && (isBack || e.key === 'Enter')) {
+				e.preventDefault(); e.stopPropagation(); return;
+			}
 
 			// Typing mode: let characters + the IME through; only steal Back and the
 			// "go to results" keys.
@@ -276,10 +325,13 @@ export default function Settings ({config, onChange, onClose, onOrderReset, list
 					return;   // el resto: input nativo
 				}
 				if (isBack) { e.preventDefault(); e.stopPropagation(); closeLocation(); return; }
-				if ((e.key === 'Enter' || e.key === 'ArrowDown') && results.length) {
+				if (!e.isComposing && (e.key === 'Enter' || e.key === 'ArrowDown')) {
 					e.preventDefault(); e.stopPropagation();
-					inputRef.current?.blur();
-					setLocMode('pick'); setResultRow(0);
+					if (e.key === 'Enter' && current?.failed) retry();
+					if (results.length) {
+						inputRef.current?.blur();
+						setLocMode('pick'); setResultRow(0);
+					}
 				}
 				return;   // everything else: native input handling
 			}
@@ -327,7 +379,7 @@ export default function Settings ({config, onChange, onClose, onOrderReset, list
 			if (def.kind === 'action') {
 				if (e.key !== 'Enter') return;
 				if (def.action === 'reset') { resetOrder(); onOrderReset(); setResetDone(true); }
-				else { setPane('apps'); setRow(0); }
+				else { setEditingLists(lists); setPane('apps'); setRow(0); }
 				return;
 			}
 			const cur = def.values.indexOf(def.get(config));
@@ -338,7 +390,7 @@ export default function Settings ({config, onChange, onClose, onOrderReset, list
 		// capture phase so the app-wide nav handler never sees these keys
 		window.addEventListener('keydown', onKey, true);
 		return () => window.removeEventListener('keydown', onKey, true);
-	}, [pane, row, rowCount, config, onChange, onClose, onOrderReset, flatApps, onToggleHide, locMode, results, resultRow]);
+	}, [pane, row, rowCount, config, onChange, onClose, onOrderReset, lists, flatApps, onToggleHide, locMode, current, results, resultRow]);
 
 	const title = pane === 'main' ? 'Ajustes' : pane === 'apps' ? 'Gestionar apps' : pane === 'tmdb' ? 'Clave de TMDB' : pane === 'name' ? 'Tu nombre' : 'Elige tu ciudad';
 	const hint = pane === 'tmdb'
@@ -348,12 +400,15 @@ export default function Settings ({config, onChange, onClose, onOrderReset, list
 		: pane === 'apps'
 		? '↑↓ elegir · OK mostrar u ocultar · Back volver'
 		: pane === 'location'
-			? (locMode === 'type' ? 'Escribe una ciudad · ↓ resultados · Back volver' : '↑↓ elegir · OK seleccionar · Back editar')
+			? (locMode === 'type' ? '↓ Ver resultados · Atrás Volver' : '↑↓ Elegir · OK Guardar · Atrás Editar')
 			: '↑↓ elegir · ‹ › cambiar · OK abrir · Back cerrar';
 
 	return (
 		<div className="absolute inset-0 z-30 flex items-center justify-center" style={{background: 'rgba(0,0,0,0.72)'}}>
-			<div className="m3-card w-[720px] px-10 py-8" style={{animation: 'rise-in 0.35s var(--m3-ease-emphasized) both'}}>
+			<div className="m3-card px-10 py-8" style={{
+				width: pane === 'location' ? 960 : 720, backgroundColor: '#0d1220',
+				animation: 'rise-in 0.35s var(--m3-ease-emphasized) both'
+			}}>
 				<h2 className="mb-6 text-[34px] font-normal tracking-tight" style={{color: ACCENT}}>{title}</h2>
 
 				{pane === 'name' ? (
@@ -390,11 +445,11 @@ export default function Settings ({config, onChange, onClose, onOrderReset, list
 					<AppsPane lists={manageable} hidden={hidden} row={row} />
 				) : pane === 'location' ? (
 					<LocationPane
-						inputRef={inputRef} query={query} setQuery={setQuery} results={results}
-						searching={searching} mode={locMode} resultRow={resultRow} currentName={config.location.name}
+						inputRef={inputRef} query={query} setQuery={(value) => { setLookup(null); setQuery(value); }} results={results}
+						searching={!current} failed={!!current?.failed} mode={locMode} resultRow={resultRow} currentName={config.location.name}
 					/>
 				) : (
-					<div className="flex max-h-[58vh] flex-col gap-2 overflow-y-auto pr-2">
+					<div className="flex max-h-[calc(var(--tv-height)*0.58)] flex-col gap-2 overflow-y-auto pr-2">
 						{ROWS.map((def, i) => {
 							const focused = i === row;
 							return (
@@ -443,7 +498,7 @@ export default function Settings ({config, onChange, onClose, onOrderReset, list
 					</div>
 				)}
 
-				<p className="mt-6 text-center text-base text-white/40">{hint}</p>
+				<p className="mt-6 text-center text-lg text-white/75">{hint}</p>
 			</div>
 		</div>
 	);

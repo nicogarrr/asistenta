@@ -60,6 +60,25 @@ describe('panel: humo del script de la página', () => {
         .filter((r) => r !== '/api/' && r !== '/api/miniapp'),
     );
     expect(rutas.size).toBeGreaterThan(6);
+    // Rutas de edición que el script arma por concatenación: prefijo + id + '/acción' (POST),
+    // o prefijo + 'acción' sin id. Se leen del propio script y se prueban completas.
+    const compuestas = new Set<string>();
+    const prefijosCompuestos = new Set<string>(); // «/api/goals/»: solo existe con su acción
+    const anotar = (prefijo: string, resto: string) => {
+      prefijosCompuestos.add(prefijo);
+      compuestas.add(`${prefijo}${resto}`);
+    };
+    for (const m of script.matchAll(/'(\/api\/[a-z]+\/)' \+ [^'\n]*? \+ '(\/[a-z]+)'/g)) {
+      anotar(m[1] ?? '', `1${m[2]}`);
+    }
+    for (const m of script.matchAll(/rutaMeta \+ '(\/[a-z]+)'/g)) {
+      anotar('/api/goals/', `1${m[1]}`);
+    }
+    for (const m of script.matchAll(/'(\/api\/[a-z]+\/)' \+ \([^)]*?'([a-z]+)' : '([a-z]+)'\)/g)) {
+      anotar(m[1] ?? '', m[2] ?? '');
+      anotar(m[1] ?? '', m[3] ?? '');
+    }
+    expect(compuestas.size).toBeGreaterThan(4);
     const panel = await startWebUi({
       token: 't',
       status: () => ({}),
@@ -68,7 +87,12 @@ describe('panel: humo del script de la página', () => {
       auditVerify: () => ({}),
     });
     try {
+      for (const ruta of compuestas) {
+        const res = await fetch(new URL(ruta, panel.url), { method: 'POST' });
+        expect(`POST ${ruta} ${res.status}`).toBe(`POST ${ruta} 401`);
+      }
       for (const ruta of rutas) {
+        if (prefijosCompuestos.has(ruta)) continue;
         const metodo = posts.has(ruta) ? 'POST' : 'GET';
         // Ruta acabada en «/» = prefijo con id (p. ej. «/api/approvals/» + id).
         const url = new URL(ruta.endsWith('/') ? `${ruta}apr_x` : ruta, panel.url);

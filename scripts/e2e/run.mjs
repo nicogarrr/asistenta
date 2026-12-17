@@ -22,7 +22,7 @@ import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } fr
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { runBattery, validateBattery } from './runner.mjs';
-import { evaluate, markdown, summarize, trend } from './stats.mjs';
+import { evaluate, markdown, summarize, summarizeTiming, trend } from './stats.mjs';
 
 /**
  * Nombre de fichero seguro para un flujo dentro de --out: el texto visible se limita a
@@ -89,6 +89,7 @@ async function main() {
       ),
   });
   const summary = summarize(results, { critical });
+  const timingSummary = summarizeTiming(results);
   const thresholds = {
     minGlobal: num(args['min-global'], 0.95),
     minCritical: num(args['min-critical'], 1),
@@ -102,6 +103,7 @@ async function main() {
     commit = undefined;
   }
   const meta = { label: args.label, target: args.target, when: new Date().toISOString(), commit };
+  if (mod.measurement) meta.measurement = mod.measurement;
   if (only) {
     meta.partialOnly = only;
     meta.skippedFlows = [...new Set(cases.map((c) => c.flow))].filter((f) => f !== only).sort();
@@ -112,7 +114,10 @@ async function main() {
     // fichero se sanea: un --only con «../» no escribe fuera de --out.
     const slug = partialFileSlug(only);
     writeFileSync(join(out, `partial-${slug}.json`), `${JSON.stringify(report, null, 2)}\n`);
-    writeFileSync(join(out, `partial-${slug}.md`), markdown(summary, verdict, meta, null));
+    writeFileSync(
+      join(out, `partial-${slug}.md`),
+      markdown(summary, verdict, meta, null, timingSummary),
+    );
     console.log(
       `\n${verdict.ok ? 'CUMPLE PARCIAL' : 'NO CUMPLE PARCIAL'} (solo: ${only}): ${summary.global.passes}/${summary.global.runs}; no sustituye al informe global. Informe en ${join(out, `partial-${slug}.md`)}`,
     );
@@ -121,9 +126,13 @@ async function main() {
   } else {
     const latestJson = join(out, 'latest.json');
     const previous = existsSync(latestJson) ? JSON.parse(readFileSync(latestJson, 'utf8')) : null;
-    const tr = previous ? trend(previous.summary, summary) : null;
+    // El modelo solicitado no demuestra que respondió el mismo proveedor o
+    // que no hubo fallback. Sin identidad efectiva no hay tendencia de N2 real.
+    const mode = meta.measurement?.mode;
+    const comparable = mode !== 'real' && previous?.meta?.measurement?.mode === mode;
+    const tr = previous && comparable ? trend(previous.summary, summary) : null;
     writeFileSync(latestJson, `${JSON.stringify(report, null, 2)}\n`);
-    writeFileSync(join(out, 'latest.md'), markdown(summary, verdict, meta, tr));
+    writeFileSync(join(out, 'latest.md'), markdown(summary, verdict, meta, tr, timingSummary));
     appendFileSync(
       join(out, 'history.jsonl'),
       `${JSON.stringify({ meta, verdict: verdict.ok, global: summary.global, flaky: summary.flaky })}\n`,

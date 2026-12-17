@@ -7,6 +7,7 @@ import { LEARN_END_RESPUESTA, LearnRecorder } from '../src/learn.js';
 // Ahora basta con decir «ya está», y al guardarla pregunta si la prueba.
 const cli = readFileSync('src/cli.ts', 'utf8');
 const web = readFileSync('src/teach-demo-web.ts', 'utf8');
+const pantallaTemas = readFileSync('src/daemon/comandos-pantalla-temas.ts', 'utf8');
 
 describe('/learn se cierra hablando normal', () => {
   it('«ya está», «listo», «he terminado»… cierran; una frase de la demo no', () => {
@@ -56,10 +57,11 @@ describe('/learn se cierra hablando normal', () => {
       'Replaying con /routine',
     ]) {
       expect(cli).not.toContain(viejo);
+      expect(pantallaTemas).not.toContain(viejo);
     }
     expect(web).not.toContain('cuando acabes, /learn end.');
-    expect(cli).toContain('cuando termines, dime «ya está».');
+    expect(pantallaTemas).toContain('cuando termines, dime «ya está».');
     expect(web).toContain('cuando acabes, dime «ya está».');
-    expect(cli).toContain('guardada. ¿La repito ahora? Dime «sí».');
+    expect(pantallaTemas).toContain('guardada. ¿La repito ahora? Dime «sí».');
   });
 });

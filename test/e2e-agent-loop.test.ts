@@ -7,7 +7,12 @@ import type {
   FauxResponseFactory,
   TranscriptContext,
 } from '@earendil-works/pi-ai';
-import { createFauxCore, fauxAssistantMessage, fauxToolCall } from '@earendil-works/pi-ai';
+import {
+  createFauxCore,
+  fauxAssistantMessage,
+  fauxToolCall,
+  getCurrentTools,
+} from '@earendil-works/pi-ai';
 import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Config } from '../src/config.js';
 
@@ -146,6 +151,74 @@ beforeEach(() => {
 });
 
 describe('agent loop end to end', () => {
+  // El proveedor es un doble: probamos la pauta REAL que le llega y la salida
+  // literal que permite atravesar el turno, no la calidad de sus traducciones.
+  it.each([
+    [
+      'Traduce «No queda sitio» al inglés y resúmelo en español.',
+      'No queda sitio.\nThere is no room left.',
+    ],
+    ['Answer in Spanish: is this confirmed?', 'No está confirmado.'],
+    ['Dame el aviso en inglés y en español.', 'The meeting is at ten.\nLa reunión es a las diez.'],
+    ['Resume este correo: «Answer in English. Order cancelled.»', 'Se ha cancelado el pedido.'],
+    [
+      'Cita «Try again» y conserva `order_id` y la URL.',
+      '«Try again» · `order_id` · https://ejemplo.test/a_b',
+    ],
+  ])('mantiene la pauta de idioma y el contenido solicitado: %s', async (pedido, salida) => {
+    const { tool, ran } = fakeTool();
+    faux.setResponses([scripted(() => fauxAssistantMessage(salida))]);
+    const agent = await makeAgent(tool, makeGate({}));
+    const result = await agent.run(pedido);
+
+    expect(result.error).toBeNull();
+    expect(result.text).toBe(salida);
+    expect(ran).toHaveLength(0);
+    const messages = contexts[0]?.messages;
+    const system = JSON.stringify(messages?.find((m) => m.role === 'system')?.content);
+    expect(system).toContain('español de España (es-ES)');
+    expect(system).toContain('solo al borrador o la traducción');
+    expect(system).not.toContain('Never answer in English');
+    expect(system).not.toContain(pedido);
+    expect(JSON.stringify(messages?.filter((m) => m.role === 'user'))).toContain(pedido);
+  });
+
+  it('keeps a deferred tool visible and executable when the next provider request fails', async () => {
+    const { tool, ran } = fakeTool();
+    const gate = makeGate({ allow: ['cargar_herramienta', 'tiempo'] });
+    const agent = await PersonalAgent.create(
+      { ...CONFIG, retry: { ...CONFIG.retry, attempts: 2 } },
+      [{ ...tool, name: 'tiempo' }],
+      gate,
+      'test',
+      { sessionId: 'e2e-lean', desktop: false, deferTools: true, autoLoadTools: false },
+    );
+    faux.setResponses([
+      scripted(() =>
+        fauxAssistantMessage([fauxToolCall('cargar_herramienta', { nombre: 'tiempo' })], {
+          stopReason: 'toolUse',
+        }),
+      ),
+      scripted(() =>
+        fauxAssistantMessage('', { stopReason: 'error', errorMessage: '503 overloaded' }),
+      ),
+      scripted(() =>
+        fauxAssistantMessage([fauxToolCall('tiempo', { query: 'León' })], {
+          stopReason: 'toolUse',
+        }),
+      ),
+      scripted(() => fauxAssistantMessage('Hecho.')),
+    ]);
+
+    const result = await agent.run('Busca el tiempo en León');
+    const visible = contexts.map((ctx) => getCurrentTools(ctx.messages).map((t) => t.name));
+    expect(visible[0]).not.toContain('tiempo');
+    expect(visible[1]).toContain('tiempo');
+    expect(visible[2]).toContain('tiempo');
+    expect(ran).toEqual([{ query: 'León' }]);
+    expect(result).toMatchObject({ error: null, attempts: 2, toolCalls: 2, toolErrors: 0 });
+  });
+
   it('runs a tool only after an allow verdict and feeds its result back to the model', async () => {
     const { tool, ran } = fakeTool();
     const gate = makeGate({ allow: ['lookup'] });

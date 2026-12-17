@@ -42,7 +42,7 @@ export interface SpecialistSpec {
 }
 
 const COMMON_RULES =
-  'No tienes historial previo ni permisos heredados. Haz solo la tarea pedida, sin inventar datos, y responde en castellano con un resumen corto y claro.';
+  'No tienes historial previo ni permisos heredados. Haz solo la tarea pedida, sin inventar datos. Da primero el resultado, de forma breve y clara. Respeta el idioma pedido para cada parte.';
 
 function spec(s: SpecialistSpec): SpecialistSpec {
   return Object.freeze({

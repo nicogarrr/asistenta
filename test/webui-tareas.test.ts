@@ -23,11 +23,11 @@ describe('panel: tareas de la semana (solo lectura)', () => {
   it('solo enseña lo del dueño, con día, hora y estado; atrasadas aparte', () => {
     const r = panelTareas(tablero(), 7);
     expect(r.tareas).toEqual([
-      { dia: 'jueves 29', hora: '10:00', titulo: 'llamar al banco', estado: 'pendiente' },
-      { dia: 'viernes 30', titulo: 'fontanero', estado: 'pendiente' },
+      { id: 1, dia: 'jueves 29', hora: '10:00', titulo: 'llamar al banco', estado: 'pendiente' },
+      { id: 2, dia: 'viernes 30', titulo: 'fontanero', estado: 'pendiente' },
     ]);
     expect(r.atrasadas.map((t) => t.titulo)).toEqual(['devolver libro']);
-    expect(JSON.stringify(r)).not.toMatch(/grupo|otra persona|telegram|"id"/);
+    expect(JSON.stringify(r)).not.toMatch(/grupo|otra persona|telegram/);
   });
 
   it('una tarea que se repite trae «cada semana» para el panel', () => {
@@ -35,6 +35,7 @@ describe('panel: tareas de la semana (solo lectura)', () => {
     board.add('telegram:dm:7', 'sacar la basura', '2026-10-31', undefined, 'semanal');
     const fila = panelTareas(board, 7).tareas.find((t) => t.titulo === 'sacar la basura');
     expect(fila).toEqual({
+      id: 6,
       dia: 'sábado 31',
       titulo: 'sacar la basura',
       estado: 'pendiente',
@@ -76,7 +77,7 @@ describe('panel: tareas de la semana (solo lectura)', () => {
     }
   });
 
-  it('la tarjeta es solo lectura: sin botones para borrar ni cambiar', () => {
+  it('la tarjeta trae Hecho y Posponer por fila (botones creados en JS, no en el HTML estático)', () => {
     const html = renderPage();
     const i = html.indexOf('id="titulo-tareas"');
     expect(i).toBeGreaterThan(-1);
@@ -84,6 +85,7 @@ describe('panel: tareas de la semana (solo lectura)', () => {
     expect(tarjeta.match(/<button/g)).toHaveLength(1);
     expect(tarjeta).toContain('data-refrescar="tareas"');
     expect(html).toContain("pedir('/api/tareas')");
-    expect(html).not.toMatch(/enviar\('\/api\/tareas/);
+    expect(html).toContain("'/api/tareas/' + t.id + '/completar'");
+    expect(html).toContain("'/api/tareas/' + t.id + '/posponer'");
   });
 });

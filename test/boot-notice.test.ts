@@ -168,6 +168,20 @@ describe('aviso de arranque', () => {
     expect(bootProblemText(['modelo'])).not.toContain('\n');
   });
 
+  it('aviso del modelo: explica el efecto sin atribuirlo a una clave ni arrancar el servicio', () => {
+    const text = bootProblemText(['modelo']);
+    expect(text).toContain('no ha podido iniciar el modelo');
+    expect(text).toContain('no puede responder');
+    expect(text).toContain('«pa iniciar --solo-comprobar --sin-red»');
+    expect(text).toContain('«Modelo»');
+    expect(text).not.toMatch(/clave|token/i);
+    // Cuando el error sí dice que falta la clave, el aviso lo nombra y da el arreglo.
+    const sinClave = bootProblemText(['modelo-clave']);
+    expect(sinClave).toContain('Falta la clave del modelo');
+    expect(sinClave).toContain('instalar.bat');
+    expect(sinClave).not.toContain('\n');
+  });
+
   it('el daemon lo cablea tras «daemon ready» y PA_BOOT_NOTICE está en .env.example', () => {
     const cli = readFileSync(new URL('../src/cli.ts', import.meta.url), 'utf8');
     const ready = cli.indexOf("log.info('daemon ready'");

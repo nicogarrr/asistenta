@@ -19,17 +19,17 @@ describe('/voz diagnostico: ida y vuelta de una frase con los ms de cada etapa (
     const etapas = await diagnosticoVoz({
       speak: async (t) => {
         orden.push(`voz:${t}`);
-        await espera(20);
+        await espera(10);
         return mp3(t);
       },
       transcribe: async (audio) => {
         orden.push(`oir:${audio.toString()}`);
-        await espera(40);
+        await espera(90);
         return 'hola asistenta qué día es hoy';
       },
       pensar: async (t) => {
         orden.push(`pensar:${t}`);
-        await espera(30);
+        await espera(25);
         return 'Hoy es sábado.';
       },
       voz: 'supertonic-f2',

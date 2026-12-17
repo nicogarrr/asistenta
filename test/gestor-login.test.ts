@@ -606,18 +606,18 @@ describe('browser fill con secret_key', () => {
     };
     await gate.check('scope', call);
     expect(asked).toBe(1);
-    gate.settle('scope', call, false); // el tool ya terminó: la memo aplica
-    // La memo del Gate cubre la repetición EXACTA aprobada (semántica
-    // preexistente para cualquier credencial), pero otra clave vuelve a
-    // preguntar.
+    gate.settle('scope', call, false); // el tool ya terminó
+    // Ni la memo cubre una credencial: cualquier secret_key es material de
+    // credencial y cada uso pide un sí fresco (permissions.ts, carve-outs),
+    // también la repetición exacta y también bajo fullControl.
     await gate.check('scope', call);
-    expect(asked).toBe(1);
+    expect(asked).toBe(2);
     await gate.check('scope', {
       tool: 'browser',
       args: { action: 'fill', selector: '#user', secret_key: 'site:booking.com:username' },
       actor: 'test',
     });
-    expect(asked).toBe(2);
+    expect(asked).toBe(3);
   });
 
   it('el Gate sigue preguntando por el campo de credencial (la clave nombra password)', async () => {
@@ -647,7 +647,7 @@ describe('gestion preparar con logins', () => {
       scopeOf: () => 'scope',
       vaultNames: async () => vaultNames,
       playbooks: new PlaybookStore({ dir: tmp() }),
-      routines: { getRoutine: () => null },
+      routines: { getRoutine: () => null, markRoutineRun: () => undefined },
     });
   }
   const base = {

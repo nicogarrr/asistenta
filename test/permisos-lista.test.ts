@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { formatPermisosLista, permisosListaReply } from '../src/channels/permisos-lista.js';
-import { Gate } from '../src/permissions.js';
+import { Gate, runPermisosCommand, scopeKey } from '../src/permissions.js';
 
 const YES = () => true;
 const DAY = Date.UTC(2026, 9, 30, 12, 0, 0);
@@ -29,10 +29,34 @@ describe('/permisos lista: herramienta, dónde vale y desde cuándo (solo lectur
     b.setScope('s', 'fetch', 'always');
     const text = permisosListaReply([], dbPath, 'telegram:111');
     const today = new Date().toLocaleDateString('es-ES', { timeZone: 'Europe/Madrid' });
-    expect(text).toContain('Permisos «siempre» (2):');
+    expect(text).toContain('Grupos de permisos «siempre» (2):');
     expect(text).toContain(`• exec — este chat — desde ${today}`);
     expect(text).toContain(`• fetch — chat telegram:222 — desde ${today}`);
     expect(text).toContain('/permisos revocar');
+  });
+
+  it('agrupa dos permisos exactos sin presentarlos como un grant general ni revelar sus argumentos', () => {
+    const chat = 'telegram:111';
+    const gate = gateIn(chat);
+    const keys = ['Abrir detalles ficticios A', 'Abrir detalles ficticios B'].map((selector) =>
+      scopeKey('browser', 'click', { action: 'click', selector }),
+    );
+    gate.registerSession('s');
+    for (const key of keys) gate.setScope('s', key, 'always');
+
+    const text = permisosListaReply([gate], dbPath, chat);
+    expect(text).toContain('Grupos de permisos «siempre» (1):');
+    expect(text).toContain('no implica permiso para todas sus acciones');
+    expect(text).toContain('se quitan sus permisos del ámbito indicado');
+    expect(text).not.toContain('Abrir detalles ficticios');
+    expect(gate.scopeFor('s', 'browser')).toBe('unset');
+    for (const key of keys) expect(gate.scopeFor('s', key)).toBe('always');
+
+    runPermisosCommand([gate], dbPath, 'revocar browser este chat', chat);
+    expect(permisosListaReply([gate], dbPath, chat)).toBe(
+      'No me has dado ningún permiso «siempre».',
+    );
+    for (const key of keys) expect(gate.scopeFor('s', key)).toBe('unset');
   });
 
   it('solo nombres de herramienta: nunca la clave guardada con sus argumentos', () => {
@@ -42,9 +66,10 @@ describe('/permisos lista: herramienta, dónde vale y desde cuándo (solo lectur
     );
     expect(text).toBe(
       [
-        'Permisos «siempre» (1):',
+        'Grupos de permisos «siempre» (1):',
         '• exec — este chat — desde 30/10/2026',
-        'Para quitar uno, dime cuál, por ejemplo /permisos revocar exec (o añade «este chat» para quitarlo solo aquí).',
+        'Cada línea agrupa los permisos de una herramienta en un chat. Que aparezca aquí no implica permiso para todas sus acciones. La fecha es la del primero que se guardó.',
+        'Al revocar una herramienta se quitan sus permisos del ámbito indicado. Para hacerlo, escribe, por ejemplo /permisos revocar exec (o añade «este chat» para quitarlos solo aquí).',
       ].join('\n'),
     );
   });

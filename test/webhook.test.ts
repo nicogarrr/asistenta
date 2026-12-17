@@ -42,7 +42,13 @@ describe('webhookConfig (F3)', () => {
         PA_WEBHOOK_TOKEN: TOKEN,
         PA_WEBHOOK_ROUTINES: 'a, b',
       }),
-    ).toEqual({ port: 8787, token: TOKEN, allow: ['a', 'b'], perMinute: 10 });
+    ).toEqual({
+      port: 8787,
+      token: TOKEN,
+      allow: ['a', 'b'],
+      perMinute: 10,
+      signed: false,
+    });
   });
 
   it('tokenMatches compara aunque las longitudes difieran', () => {
@@ -89,9 +95,9 @@ describe('startWebhookServer', () => {
     const { fired, call } = await server({ allow: ['resumen'] });
     const auth = { authorization: `Bearer ${TOKEN}` };
     expect((await call('/hook/compra', { headers: auth })).status).toBe(403);
-    expect((await call('/hook/resumen', { headers: auth, body: 'a'.repeat(9000) })).status).toBe(
-      413,
-    );
+    expect(
+      (await call('/hook/resumen', { headers: auth, body: 'a'.repeat(33 * 1024) })).status,
+    ).toBe(413);
     expect(fired).toEqual([]);
   });
 

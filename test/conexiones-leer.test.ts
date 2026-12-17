@@ -281,7 +281,20 @@ describe('conexiones_leer', () => {
     await e.texto({ accion: 'prs', ficha: gh, repo: 'a/b/../../x' });
     expect(e.llamadas).toHaveLength(0);
     const props = Object.keys((e.tool.parameters as { properties: object }).properties);
-    expect(props.sort()).toEqual(['accion', 'asunto', 'de', 'ficha', 'repo', 'sin_leer']);
+    expect(props.sort()).toEqual([
+      'accion',
+      'asunto',
+      'consulta',
+      'de',
+      'destino',
+      'ficha',
+      // drive_oauth: id del archivo que dio la búsqueda (tras flag y consentimiento).
+      'id',
+      'repo',
+      'resumen',
+      'sin_leer',
+      'tipo',
+    ]);
   });
 });
 
@@ -316,6 +329,14 @@ describe('conexiones_leer: puerta y exfiltración', () => {
         'lee',
       );
     }
+    // Proponer solo registra una propuesta local con aprobación única: nunca envía a terceros.
+    expect(
+      gate.classifyEffect({
+        tool: NOMBRE_CONEXIONES_LEER,
+        args: { accion: 'proponer', tipo: 'enviar_correo' },
+        actor: 'test',
+      }),
+    ).toBe('escribe-local');
   });
 
   it('lo leído cuenta como privado del turno (contamina), con etiqueta legible', () => {
@@ -327,13 +348,26 @@ describe('conexiones_leer: puerta y exfiltración', () => {
     );
   });
 
-  it('guarda textual: cli.ts registra la herramienta con el mismo registro que el panel', () => {
+  it('guarda textual: el daemon registra la herramienta con el mismo registro que el panel', () => {
     const cli = readFileSync(join(import.meta.dirname, '..', 'src', 'cli.ts'), 'utf8');
-    expect(cli).toContain('createConexionesLeerTool({ registro: conexiones })');
-    expect(cli.match(/new RegistroConexiones\(/g)).toHaveLength(2); // CLI de una vez + daemon
-    expect(cli.indexOf('const conexiones = new RegistroConexiones(')).toBeLessThan(
-      cli.indexOf('const threadTools = (thread: Thread)'),
+    const comandosDirectoSrc = readFileSync(
+      join(import.meta.dirname, '..', 'src', 'daemon', 'comandos-directo.ts'),
+      'utf8',
     );
-    expect(cli).toContain('registro: conexiones,');
+    const tools = readFileSync(
+      join(import.meta.dirname, '..', 'src', 'daemon', 'thread-tools.ts'),
+      'utf8',
+    );
+    expect(tools).toContain('createConexionesLeerTool({');
+    expect(tools).toContain('registro: conexiones,');
+    expect(tools).toContain('broker: approvals,');
+    // Fichas vinculadas OAuth: la bóveda Google se inyecta para resolver el token.
+    expect(tools).toContain('googleVault: { get: vaultGet, set: vaultSet, delete: vaultDelete }');
+    expect(cli.match(/new RegistroConexiones\(/g)).toHaveLength(2); // CLI de una vez + daemon
+    // El registro nace en cli.ts y se inyecta al registro de herramientas.
+    expect(cli.indexOf('const conexiones = new RegistroConexiones(')).toBeLessThan(
+      cli.indexOf('const threadTools = createThreadTools({'),
+    );
+    expect(comandosDirectoSrc).toContain('registro: conexiones,');
   });
 });

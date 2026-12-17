@@ -7,6 +7,20 @@ import { sliceSafe } from '../text.js';
  * grammY (~35 módulos con node-fetch) en cada arranque de `pa`; telegram.ts lo reexporta.
  */
 
+/**
+ * /link manual o enlace de GerarAI (/start ga_ + 32 bytes en base64url sin relleno).
+ * null = otro comando (incluida la bienvenida); '' = vinculación incompleta: mostrar
+ * el uso de /link sin conservar el texto ni aceptar otra longitud de código.
+ */
+export function telegramLinkArgs(text: string): string | null {
+  const match = /^\/(link|start)(?:@\w+)?(?:\s+([\s\S]*))?$/i.exec(text.trim());
+  if (!match) return null;
+  const args = match[2] ?? '';
+  if (match[1]?.toLowerCase() === 'link') return args;
+  if (!args.startsWith('ga_')) return null;
+  return /^ga_[A-Za-z0-9_-]{43}$/.test(args) ? args.slice(3) : '';
+}
+
 /** Entrada de la caché de respuestas completas, con su instante de caducidad. */
 interface CachedReply {
   text: string;
@@ -38,7 +52,7 @@ const BUTTON_COMMANDS: ReadonlyMap<string, ReadonlySet<string>> = new Map([
   // «🔕 Silenciar 1 día» en un aviso de precio: calla la página 24 h, no borra nada.
   ['vigila', new Set(['enlace', 'silenciar', 'avisar'])],
   // Solo lectura: enseña la ficha de precio de una página vigilada.
-  // …y «🔕 Silenciar 1 día» / «🔔 Avisar otra vez» de un aviso del vigilante de precios.
+  // …y «🔕 Silenciar 1 día» / «🔔 Avisar otra vez» de una página vigilada.
   ['precio', new Set(['', 'silenciar', 'avisar'])],
   // Botones de un recordatorio que acaba de avisar: no borran nada (+1h crea otro).
   ['recordatorios', new Set(['hecho', 'pospone', 'manana'])],
@@ -112,6 +126,9 @@ const BUTTON_COMMANDS: ReadonlyMap<string, ReadonlySet<string>> = new Map([
   // «👍 Sporting» / «👎 Sporting» bajo «Tus temas» del resumen de la mañana (arg = la clave
   // de 8 hex del tema): solo ajustan qué temas entran; el daemon exige dueño en privado.
   ['noticias', new Set(['mas', 'menos'])],
+  // 📰 /feed: «✅ Haz la N» convierte esa idea en tarea de hoy y «descarta» la
+  // quita de la edición (arg = id de la idea); el daemon exige dueño en privado.
+  ['feed', new Set(['haz', 'descarta'])],
   // /metas: los botones de cada meta. «activar» y «cancelar» solo piden confirmación; lo que
   // cambia algo es «activarsi» / «cancelarsi» (segundo toque). arg = prefijo de 8 del id.
   [

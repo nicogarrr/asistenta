@@ -1,10 +1,3 @@
-/**
- * Una respuesta a un mensaje que la conversación no tiene (de antes de un reinicio, de otra
- * persona en un grupo, un reenvío viejo) solo pasaba el id: «¿qué significa esto?» no sabía
- * a qué se refería. Ahora el texto respondido llega marcado como cita, y solo cuando ese
- * mensaje no está ya en la conversación. El texto del dueño (comandos, «sí») no cambia.
- * Bot API falsa.
- */
 import { readFileSync } from 'node:fs';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
@@ -40,6 +33,8 @@ vi.mock('grammy', () => ({
 import { TelegramChannel } from '../src/channels/telegram.js';
 import type { Inbound } from '../src/channels/types.js';
 import { withReplyQuote } from '../src/cli.js';
+
+const runTurnSrc = readFileSync(new URL('../src/daemon/run-turn.ts', import.meta.url), 'utf8');
 
 async function receive(message: Record<string, unknown>) {
   const got: Inbound[] = [];
@@ -124,8 +119,7 @@ describe('respuesta a un mensaje: cita marcada', () => {
   });
 
   it('el turno decide «en la conversación» por el hilo del mensaje respondido', () => {
-    const src = readFileSync(new URL('../src/cli.ts', import.meta.url), 'utf8');
-    expect(src).toContain('inbound.replyQuote,\n');
-    expect(src).toContain('inbound.replyToMessageId}`) === thread.key,');
+    expect(runTurnSrc).toContain('inbound.replyQuote,\n');
+    expect(runTurnSrc).toContain('inbound.replyToMessageId}`) === thread.key,');
   });
 });

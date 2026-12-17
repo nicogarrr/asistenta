@@ -9,15 +9,19 @@ import { log } from '../log.js';
  * La cola vive en memoria (core/background-delegate.ts): un reinicio del daemon
  * (la autoactualización, un apagón) cortaba la subtarea a medias y su resultado
  * no llegaba nunca, sin aviso. Este diario deja cada subtarea en disco al
- * arrancarla y la quita al terminar (bien, mal o cortada con /stop); al arrancar
- * el daemon las retoma solas (ver cli.ts). El hijo es de solo lectura, así que
- * repetirla es seguro: el mismo criterio que el reintento por caída de red.
+ * arrancarla y la quita al confirmar su entrega o al cortarla con /stop.
+ * El hijo es de solo lectura y puede retomarse. Un envío a Telegram, no:
+ * si pudo salir o agotó los reintentos, se conserva para revisión (ver cli.ts).
  */
 export interface PersistedBackgroundJob {
   /** Id propio de cada ejecución: dos subtareas iguales a la vez no se pisan. */
   id: string;
   /** Hilo dueño (chatKey + '#' + nombre): a él vuelve el resultado al retomarla. */
   threadKey: string;
+  /** Solo el id a citar, nunca el mensaje, sus adjuntos ni su autorización. */
+  originMessageId?: string;
+  /** Telegram agotó sus intentos o pudo recibir alguna parte. No repetir al arrancar. */
+  delivery?: 'failed' | 'uncertain';
   /** La tarea tal cual se delegó; es lo único que hace falta para repetirla. */
   task: string;
   /** Cuándo se arrancó (epoch ms): pasado el tope de edad ya no se retoma. */
@@ -28,7 +32,7 @@ export interface PersistedBackgroundJob {
   tools?: string[];
   /**
    * Nota de resultado ya calculada, aún sin entrega confirmada. Mientras exista, la
-   * entrada se conserva: al arrancar se entrega sin repetir la subtarea.
+   * entrada se conserva. Solo se reanuda si aún no empezó el envío.
    */
   result?: string;
 }
@@ -53,6 +57,8 @@ function isJob(value: unknown): value is NewBackgroundJob {
     j.task.length > 0 &&
     typeof j.startedAt === 'number' &&
     (j.id === undefined || (typeof j.id === 'string' && j.id.length > 0)) &&
+    (j.originMessageId === undefined || typeof j.originMessageId === 'string') &&
+    (j.delivery === undefined || j.delivery === 'failed' || j.delivery === 'uncertain') &&
     (j.role === undefined || (typeof j.role === 'string' && ROLES.includes(j.role))) &&
     (j.tools === undefined ||
       (Array.isArray(j.tools) && j.tools.every((t) => typeof t === 'string'))) &&
@@ -106,12 +112,12 @@ export class BackgroundJobJournal {
   }
 
   /** Guarda el resultado de la ejecución `id`; la entrada sigue hasta `remove`. */
-  complete(id: string, result: string): void {
+  complete(id: string, result: string, delivery?: PersistedBackgroundJob['delivery']): boolean {
     const all = this.all();
     const idx = all.findIndex((e) => e.id === id);
-    if (idx === -1) return;
-    all[idx] = { ...(all[idx] as PersistedBackgroundJob), result };
-    this.#write(all);
+    if (idx === -1) return false;
+    all[idx] = { ...(all[idx] as PersistedBackgroundJob), result, delivery };
+    return this.#write(all);
   }
 
   remove(id: string): void {
@@ -121,12 +127,14 @@ export class BackgroundJobJournal {
     this.#write(next);
   }
 
-  #write(entries: PersistedBackgroundJob[]): void {
+  #write(entries: PersistedBackgroundJob[]): boolean {
     try {
       writeFileReplacing(this.#path, JSON.stringify(entries));
+      return true;
     } catch (err) {
       // Una subtarea sin diario se pierde en un reinicio, como antes de existir.
       log.warn('background job journal write failed', { err });
+      return false;
     }
   }
 }

@@ -89,11 +89,18 @@ describe('títulos en negrita con texto del usuario literal', () => {
   });
 
   it('cli.ts envía /recordatorios y /agenda con formato marks y títulos', () => {
-    const cli = readFileSync(new URL('../src/cli.ts', import.meta.url), 'utf8');
-    expect(cli).toMatch(
+    const comandosVariosSrc = readFileSync(
+      new URL('../src/daemon/comandos-varios.ts', import.meta.url),
+      'utf8',
+    );
+    const comandosRutinasSrc = readFileSync(
+      new URL('../src/daemon/comandos-rutinas.ts', import.meta.url),
+      'utf8',
+    );
+    expect(comandosVariosSrc).toMatch(
       /marksWithTitles\(formatReminderRows\(rows\(\)\), isReminderTitle\)[\s\S]{0,80}format: 'marks'/,
     );
-    expect(cli).toMatch(
+    expect(comandosRutinasSrc).toMatch(
       /marksWithTitles\(text, isAgendaTitle\), \{ quote: true, format: 'marks' \}/,
     );
   });

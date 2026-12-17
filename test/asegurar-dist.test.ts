@@ -39,12 +39,16 @@ describe('compilar dist/ antes de los tests', () => {
 
   it('sin dist/cli.js compila (tsc y copia de scripts) y lo dice', () => {
     tocar(join(raiz, 'src', 'a.ts'), 100);
-    const launch = vi.fn(() => ({ status: 0 }));
+    const launch = vi.fn((..._args: unknown[]) => ({ status: 0 }));
     const log = vi.fn();
     expect(asegurarDist(raiz, launch, log)).toBe('compilado');
     expect(launch).toHaveBeenCalledTimes(2);
-    expect(String(launch.mock.calls[0]?.[1]?.[0])).toMatch(/typescript.bin.tsc$/);
-    expect(String(launch.mock.calls[1]?.[1]?.[0])).toMatch(/copy-page-scripts\.mjs$/);
+    expect(String((launch.mock.calls[0]?.[1] as string[] | undefined)?.[0])).toMatch(
+      /typescript.bin.tsc$/,
+    );
+    expect(String((launch.mock.calls[1]?.[1] as string[] | undefined)?.[0])).toMatch(
+      /copy-page-scripts\.mjs$/,
+    );
     expect(log).toHaveBeenCalledOnce();
   });
 
@@ -97,7 +101,7 @@ describe('compilar dist/ antes de los tests', () => {
 
   it('tsc se llama con los argumentos exactos: -p tsconfig.build.json (el otro tiene noEmit)', () => {
     tocar(join(raiz, 'src', 'a.ts'), 100);
-    const launch = vi.fn(() => ({ status: 0 }));
+    const launch = vi.fn((..._args: unknown[]) => ({ status: 0 }));
     asegurarDist(raiz, launch, vi.fn());
     const args = launch.mock.calls[0]?.[1] as string[];
     expect(args.slice(1)).toEqual(['-p', 'tsconfig.build.json']);

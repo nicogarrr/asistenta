@@ -26,7 +26,7 @@ it('inactive chat expires at deadline without reading that chat and corrupt-inde
 });
 it('restore failures are distinct from deliberate leave-volume and warn in both playback paths', () => {
   expect(readFileSync('src/tools/system.ts', 'utf8')).toContain('restoreStatus');
-  for (const f of ['src/cli.ts', 'src/tools/media.ts'])
+  for (const f of ['src/daemon/comandos-directo.ts', 'src/tools/media.ts'])
     expect(readFileSync(f, 'utf8')).toContain('playbackRestoreText(res)');
 });
 

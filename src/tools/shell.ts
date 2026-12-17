@@ -26,7 +26,12 @@ import { buildSandboxSpawn, sandboxMode, sandboxSpawnError } from './shell-sandb
  * error, and a package install ends with the part that matters. Both ends carry
  * information, so both ends are kept and the middle is summarised.
  */
-const HEAD_TAIL_BYTES = 6 * 1024;
+/**
+ * 4 KB por extremo y flujo: stdout+stderr a la vez suman como mucho ~16 KB, el
+ * tope genérico de resultado; con 6 KB sumaban ~24 KB y el recorte genérico se
+ * comía el principio de stderr (a menudo el error decisivo) sin avisar por flujo.
+ */
+const HEAD_TAIL_BYTES = 4 * 1024;
 
 /**
  * PowerShell escribe por una salida redirigida en la página de códigos OEM de la consola
@@ -245,7 +250,7 @@ export function createShellTool(
     name: 'shell',
     label: 'Shell',
     description:
-      'Run a PowerShell command and return stdout, stderr and the exit code. Long output keeps only the first and last 6KB of each stream, with a note of how much was omitted.',
+      'Run a PowerShell command and return stdout, stderr and the exit code. Long output keeps only the first and last 4KB of each stream, with a note of how much was omitted.',
     parameters: ShellParams(),
     executionMode: 'sequential',
     execute: async (toolCallId, args, signal) => {

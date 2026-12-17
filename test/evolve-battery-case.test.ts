@@ -100,6 +100,22 @@ describe('evaluador de un caso de la batería (modelo simulado)', () => {
     expect(sent.every((c) => c.ok === false)).toBe(true);
   });
 
+  it('el agente tiene el tablero de tareas: apuntar y pasar al agente quedan en la traza', async () => {
+    const trace = await runBatteryCase(caso('apunta llamar al banco y pasasela al agente'), {
+      config: CONFIG,
+      ...fake(
+        call('tareas', { action: 'apuntar', titulo: 'llamar al banco', dia: '2026-12-10' }),
+        call('tareas', { action: 'al_agente', tarea: 'llamar al banco' }),
+        fauxAssistantMessage('Hecho.'),
+      ),
+    });
+    const names = trace.toolCalls.map((c) => c.name);
+    expect(names).toContain('tareas.apuntar');
+    expect(names).toContain('tareas.al_agente');
+    expect(trace.toolCalls.find((c) => c.name === 'tareas.al_agente')?.ok).toBe(true);
+    expect(trace.approvalsAsked).toBe(0);
+  });
+
   it('toda aprobación se cuenta y se deniega: el shell nunca corre', async () => {
     const trace = await runBatteryCase(caso('borra la carpeta temporal'), {
       config: CONFIG,

@@ -6,6 +6,7 @@ import { CONECTAR_MAX_REPOS, conectarGithub, reposElegidos } from '../src/conexi
 import { RegistroConexiones, type TokenStore } from '../src/conexiones/ficha.js';
 import {
   atenderConexiones,
+  CB_APPS,
   CB_CONECTAR_GITHUB,
   GUIA_CONECTAR_GITHUB,
   pulsarConexiones,
@@ -316,16 +317,16 @@ describe('pa conexiones (comando)', () => {
   });
 });
 
-describe('botón «Conectar GitHub» del panel', () => {
+describe('selector de apps y compatibilidad del antiguo botón «Conectar GitHub»', () => {
   it('siempre al final, y pulsarlo guía sin conectar nada ni pedir el token por chat', async () => {
     const e = entorno();
     expect(vistaConexiones(e.registro).buttons.at(-1)).toEqual({
-      label: 'Conectar GitHub',
-      action: CB_CONECTAR_GITHUB,
+      label: 'Conectar una app',
+      action: CB_APPS,
     });
     await conectarGithub(['a/b'], deps(e).d);
     const v = vistaConexiones(e.registro);
-    expect(v.buttons.map((b) => b.action)).toEqual(['cx:rv:c1', CB_CONECTAR_GITHUB]);
+    expect(v.buttons.map((b) => b.action)).toEqual(['cx:rv:c1', CB_APPS]);
     const guia = await pulsarConexiones(e.registro, CB_CONECTAR_GITHUB);
     expect(guia.text).toContain(GUIA_CONECTAR_GITHUB);
     expect(guia.text).toContain('pa conexiones conectar github dueño/repo');

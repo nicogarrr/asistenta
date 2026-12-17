@@ -334,6 +334,40 @@ describe('gestion action=macro', () => {
     expect(body).toContain('perform that check');
   });
 
+  it('marks lastRunAt on a validated replay, never on a rejected one', async () => {
+    const { run, store } = setup();
+    expect(store.getRoutine('scope', 'macro/enviar')?.lastRunAt).toBeNull();
+    const bad = await run({
+      action: 'macro',
+      macro: 'macro/enviar',
+      parametros: [{ nombre: 'correo', valor: 'no-es-correo' }],
+    });
+    expect(bad.isError).toBe(true);
+    expect(store.getRoutine('scope', 'macro/enviar')?.lastRunAt).toBeNull();
+    const ok = await run({
+      action: 'macro',
+      macro: 'macro/enviar',
+      parametros: [
+        { nombre: 'fichero', valor: '/tmp/informe.pdf' },
+        { nombre: 'correo', valor: 'qa@example.com' },
+      ],
+    });
+    expect(ok.isError).toBeFalsy();
+    const first = store.getRoutine('scope', 'macro/enviar')?.lastRunAt;
+    expect(first).toBeTruthy();
+    // A foreign macro is refused before anything runs: its row stays untouched.
+    const foreign = await run({
+      action: 'macro',
+      macro: 'macro/ajena',
+      parametros: [
+        { nombre: 'fichero', valor: 'x' },
+        { nombre: 'correo', valor: 'a@b.co' },
+      ],
+    });
+    expect(foreign.isError).toBe(true);
+    expect(store.getRoutine('otro-chat', 'macro/ajena')?.lastRunAt).toBeNull();
+  });
+
   it('rejects a name without the namespace, an unknown macro and a foreign one', async () => {
     const { run, text } = setup();
     const noNs = await run({ action: 'macro', macro: 'enviar' });

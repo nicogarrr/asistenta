@@ -23,8 +23,12 @@ describe('orden a la tele que espera en la cola', () => {
 
   it('el daemon pasa la hora de llegada del mensaje', () => {
     const cli = readFileSync(new URL('../src/cli.ts', import.meta.url), 'utf8');
+    const threadToolsSrc = readFileSync(
+      new URL('../src/daemon/thread-tools.ts', import.meta.url),
+      'utf8',
+    );
     expect(cli).toMatch(/staleTvOrderNotice\(inbound\.sentAt, inbound\.receivedAt\)/);
-    expect(cli).toMatch(
+    expect(threadToolsSrc).toMatch(
       /staleTvOrderNotice\(inboundFor\(thread\)\.sentAt, inboundFor\(thread\)\.receivedAt\)/,
     );
   });

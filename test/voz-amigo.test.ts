@@ -8,7 +8,11 @@ import { formatReminderRows, pickReminder } from '../src/tools/reminder.js';
 // Nico (1 nov, 01:20): «más natural aún, como estamos hablando nosotros». Las
 // respuestas preguntan como un amigo, sin enseñar sintaxis de comandos, y la
 // respuesta en texto normal completa el comando sin tener que reescribirlo.
-const cli = readFileSync('src/cli.ts', 'utf8');
+const cli =
+  readFileSync('src/cli.ts', 'utf8') +
+  readFileSync('src/daemon/comandos-vigila.ts', 'utf8') +
+  readFileSync('src/daemon/comandos-varios.ts', 'utf8') +
+  readFileSync('src/daemon/comandos-personales.ts', 'utf8');
 type Cmd = { name: string; args: string };
 const parse = (text: string): Cmd | null =>
   text.startsWith('/') ? { name: text.slice(1).split(' ')[0] ?? '', args: '' } : null;

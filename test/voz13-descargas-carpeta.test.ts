@@ -12,13 +12,17 @@ import {
 
 // Nico (1 nov): que Asistenta hable como un amigo, sin claves de la bóveda ni comandos.
 const cli = readFileSync(new URL('../src/cli.ts', import.meta.url), 'utf8');
+const comandosCorreoOjoSrc = readFileSync(
+  new URL('../src/daemon/comandos-correo-ojo.ts', import.meta.url),
+  'utf8',
+);
 
 describe('Descargas sin carpeta: pregunta dónde está en vez de nombrar la bóveda', () => {
   it('no menciona ojo:downloadsDir ni la bóveda al usuario', () => {
     expect(cli).not.toContain('Puedes fijar la carpeta en la bóveda con ojo:downloadsDir');
     expect(DOWNLOADS_DIR_ASK).not.toMatch(/b[oó]veda|downloadsDir|\/\w/);
     expect(DOWNLOADS_DIR_ASK).toContain('dime dónde');
-    expect(cli).toContain('if (on && !st.running) askDownloadsDir(inbound);');
+    expect(comandosCorreoOjoSrc).toContain('if (on && !st.running) askDownloadsDir(inbound);');
   });
 
   it('una ruta escrita tal cual es la respuesta; lo demás no', () => {
@@ -43,7 +47,7 @@ describe('Descargas sin carpeta: pregunta dónde está en vez de nombrar la bóv
     const dir = mkdtempSync(`${tmpdir()}/descargas-`);
     expect(resolveDownloadsDir({ override: dir })).toBe(dir);
     expect(resolveDownloadsDir({ override: `${dir}/no-existe` })).toBeNull();
-    expect(cli).toContain("await vaultSet('ojo:downloadsDir', dir);");
+    expect(comandosCorreoOjoSrc).toContain("await vaultSet('ojo:downloadsDir', dir);");
     expect(downloadsDirMissingText(' X:\\nada ')).toBe(
       'No encuentro la carpeta «X:\\nada». ¿Me dices otra vez dónde está, con la ruta entera?',
     );

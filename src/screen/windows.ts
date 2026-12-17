@@ -7,6 +7,7 @@ import { childEnv } from '../child-env.js';
 import { log } from '../log.js';
 import { sliceSafe } from '../text.js';
 import type { ScreenBackend } from '../tools/computer.js';
+import { TypePartialCancel, UiaOutcomeUnknown, VerifiedTypeTargetLost } from '../tools/computer.js';
 import {
   escapeForSendKeys,
   highFunctionKeyVirtualKeys,
@@ -14,18 +15,34 @@ import {
   splitAsciiSegments,
   winChordVirtualKeys,
 } from './keys.js';
-import { PsHost, PsHostLost, PsScriptError, recordPsLatency } from './ps-host.js';
+import {
+  type PsHost,
+  PsHostLost,
+  PsScriptError,
+  recordPsLatency,
+  sharedPsHost,
+} from './ps-host.js';
 import { psString } from './ps-string.js';
 import {
+  decideRefind,
   type ElementLookup,
-  elementScript,
+  elementIdentityResolvePs,
+  expectedElementOf,
+  focusScript,
   type MarkBox,
   mapDpiFix,
   mapScript,
   marksScript,
-  parseElement,
+  parseFocus,
   parseMap,
+  parseRefind,
+  parseUiaPatternResult,
+  refindScript,
+  resolveElementLookup,
+  type UiaControlPatternAction,
+  type UiaPatternResult,
   type UiMap,
+  uiaControlPatternScript,
 } from './ui-map.js';
 import { jpegGeometry, parseCaptureGeometry, physicalScript } from './windows-geometry.js';
 
@@ -60,7 +77,7 @@ async function spawnPowerShell(script: string): Promise<PsResult> {
  */
 export function defaultRunner(
   env: NodeJS.ProcessEnv = process.env,
-  host: PsHost | null = env.PA_PS_HOST === '0' ? null : new PsHost(),
+  host: PsHost | null = env.PA_PS_HOST === '0' ? null : sharedPsHost(),
   spawnRun: (script: string) => Promise<PsResult> = spawnPowerShell,
 ): (script: string) => Promise<PsResult> {
   let failures = 0;
@@ -120,6 +137,47 @@ export function mouseButtonFlags(button: string): { down: string; up: string } {
   return flags;
 }
 
+/** Read a non-negative millisecond override from env, clamped to `max`. */
+function envMs(env: NodeJS.ProcessEnv, name: string, fallback: number, max: number): number {
+  const raw = Number(env[name]);
+  if (!Number.isFinite(raw) || raw < 0) return fallback;
+  return Math.min(max, Math.round(raw));
+}
+
+/**
+ * Pausa tras colocar el cursor antes de un clic y entre clics repetidos (ms).
+ * `PA_COMPUTER_CLICK_SETTLE_MS`, por defecto 0: `SetCursorPos` es síncrono y el
+ * `Start-Sleep` fijo de 40 ms delante y detrás era tiempo muerto en cada clic.
+ */
+export function clickSettleMs(env = process.env): number {
+  return envMs(env, 'PA_COMPUTER_CLICK_SETTLE_MS', 0, 1000);
+}
+
+/**
+ * Pausa tras colocar el cursor antes de una muesca de rueda y entre muescas (ms).
+ * `PA_COMPUTER_SCROLL_SETTLE_MS`, por defecto 0: los eventos de rueda se encolan.
+ */
+export function scrollSettleMs(env = process.env): number {
+  return envMs(env, 'PA_COMPUTER_SCROLL_SETTLE_MS', 0, 1000);
+}
+
+/**
+ * Pausa tras colocar el cursor antes de pulsar el botón en un arrastre (ms).
+ * `PA_COMPUTER_DRAG_SETTLE_MS`, por defecto 0.
+ */
+export function dragSettleMs(env = process.env): number {
+  return envMs(env, 'PA_COMPUTER_DRAG_SETTLE_MS', 0, 1000);
+}
+
+/**
+ * Pausa entre los movimientos interpolados de un arrastre (ms).
+ * `PA_COMPUTER_DRAG_STEP_MS`, por defecto 10 (antes 25): da tiempo a que el
+ * destino vea el arrastre sin los ~300 ms fijos de antes.
+ */
+export function dragStepMs(env = process.env): number {
+  return envMs(env, 'PA_COMPUTER_DRAG_STEP_MS', 10, 200);
+}
+
 export class WindowsScreen implements ScreenBackend {
   private readonly runPowerShell: (script: string) => Promise<{ stdout: string; stderr: string }>;
   constructor(runPowerShell?: (script: string) => Promise<{ stdout: string; stderr: string }>) {
@@ -132,6 +190,14 @@ export class WindowsScreen implements ScreenBackend {
    * edge the same screen reads at ~1.5k. The computer tool sets this from config.
    */
   #maxEdge = 0;
+  /**
+   * Real desktop size reported by the last successful capture. `screenSize()`
+   * used to spend an extra `PA_SIZE` round trip right before that same capture;
+   * the native width/height the JPEG was taken from are already the answer.
+   * Cache is replaced (invalidated) whenever a capture reports new geometry, so
+   * `assertSameDesktop` still sees a resolution/monitor change.
+   */
+  #nativeSize: { width: number; height: number; originX?: number; originY?: number } | null = null;
 
   /** Applies screenshot scaling to every subsequent capture. 0 disables it. */
   setScaling(maxEdge: number): void {
@@ -147,29 +213,82 @@ export class WindowsScreen implements ScreenBackend {
     /** Real desktop size, needed to convert image coordinates into real ones. */
     nativeWidth: number;
     nativeHeight: number;
+    /** Virtual desktop origin (can be negative on multi-monitor setups). */
+    originX?: number;
+    originY?: number;
   }> {
     const dir = this.#temp();
     const out = join(dir, `shot-${Date.now()}-${Math.random().toString(36).slice(2, 8)}.jpg`);
-    const { stdout } = await this.#physicalPs(captureScript(out, this.#maxEdge, opts.marks ?? []));
-    if (!existsSync(out)) {
-      throw new Error('screen capture produced no file (is there an interactive desktop session?)');
+    try {
+      const { stdout } = await this.#physicalPs(
+        captureScript(out, this.#maxEdge, opts.marks ?? []),
+      );
+      if (!existsSync(out)) {
+        throw new Error(
+          'screen capture produced no file (is there an interactive desktop session?)',
+        );
+      }
+      const jpeg = readFileSync(out);
+      const geometry = parseCaptureGeometry(stdout);
+      const actual = jpegGeometry(jpeg);
+      if (actual.width !== geometry.width || actual.height !== geometry.height) {
+        throw new Error('JPEG y geometría no coinciden; no se puede mapear el cursor.');
+      }
+      this.#nativeSize = {
+        width: geometry.nativeWidth,
+        height: geometry.nativeHeight,
+        ...(geometry.originX !== undefined ? { originX: geometry.originX } : {}),
+        ...(geometry.originY !== undefined ? { originY: geometry.originY } : {}),
+      };
+      return { image: jpeg, mimeType: 'image/jpeg', ...geometry };
+    } finally {
+      try {
+        rmSync(out, { force: true });
+      } catch {
+        // mejor esfuerzo: dispose() limpia el directorio temporal completo al cerrar
+      }
     }
-    const jpeg = readFileSync(out);
-    const geometry = parseCaptureGeometry(stdout);
-    const actual = jpegGeometry(jpeg);
-    if (actual.width !== geometry.width || actual.height !== geometry.height) {
-      throw new Error('JPEG y geometría no coinciden; no se puede mapear el cursor.');
-    }
-    return { image: jpeg, mimeType: 'image/jpeg', ...geometry };
   }
 
-  async screenSize(): Promise<{ width: number; height: number }> {
+  async screenSize(): Promise<{
+    width: number;
+    height: number;
+    originX?: number;
+    originY?: number;
+  }> {
+    // The capture we just made already knows the native desktop size: reuse it
+    // instead of a `PA_SIZE` round trip. A capture with different geometry
+    // replaces this, which is what keeps resolution-change detection honest.
+    const cached = this.#nativeSize;
+    if (cached) {
+      return {
+        width: cached.width,
+        height: cached.height,
+        ...(cached.originX !== undefined ? { originX: cached.originX } : {}),
+        ...(cached.originY !== undefined ? { originY: cached.originY } : {}),
+      };
+    }
     const { stdout } = await this.#physicalPs(
-      `$b=[PaDesktop]::Bounds(); Write-Output "PA_SIZE $($b[2])x$($b[3])"`,
+      `$b=[PaDesktop]::VirtualBounds(); Write-Output "PA_SIZE $($b[2])x$($b[3])@$($b[0]),$($b[1])"`,
     );
-    const match = /^PA_SIZE ([1-9]\d*)x([1-9]\d*)\s*$/m.exec(stdout);
+    const match = /^PA_SIZE ([1-9]\d*)x([1-9]\d*)(?:@(-?\d+),(-?\d+))?\s*$/m.exec(stdout);
     if (!match) throw new Error('No se pudo verificar el tamaño físico de pantalla.');
-    return { width: Number(match[1]), height: Number(match[2]) };
+    const width = Number(match[1]);
+    const height = Number(match[2]);
+    const originX = match[3] !== undefined ? Number(match[3]) : undefined;
+    const originY = match[4] !== undefined ? Number(match[4]) : undefined;
+    this.#nativeSize = {
+      width,
+      height,
+      ...(originX !== undefined ? { originX } : {}),
+      ...(originY !== undefined ? { originY } : {}),
+    };
+    return {
+      width,
+      height,
+      ...(originX !== undefined ? { originX } : {}),
+      ...(originY !== undefined ? { originY } : {}),
+    };
   }
 
   async click(
@@ -185,10 +304,10 @@ export class WindowsScreen implements ScreenBackend {
     const clicks = Math.max(1, Math.min(5, Math.trunc(Number.isFinite(requested) ? requested : 1)));
     // SetCursorPos + mouse_event rather than SendInput: it does not require this
     // process to be the foreground window.
-    const sequence = Array.from(
-      { length: clicks },
-      () =>
-        `[M]::mouse_event(${flags.down},0,0,0,[IntPtr]::Zero); [M]::mouse_event(${flags.up},0,0,0,[IntPtr]::Zero); Start-Sleep -Milliseconds 40`,
+    const settle = clickSettleMs();
+    const tap = `[M]::mouse_event(${flags.down},0,0,0,[IntPtr]::Zero); [M]::mouse_event(${flags.up},0,0,0,[IntPtr]::Zero)`;
+    const sequence = Array.from({ length: clicks }, () =>
+      settle > 0 ? `${tap}; Start-Sleep -Milliseconds ${settle}` : tap,
     ).join('\n');
 
     await this.#physicalPs(`
@@ -196,7 +315,7 @@ $ErrorActionPreference='Stop'
 Add-Type -AssemblyName System.Windows.Forms
 ${ADD_TYPE_MOUSE}
 if (-not [PaDesktop]::SetCursorPos(${x}, ${y})) { throw 'No se pudo mover el cursor físico.' }
-Start-Sleep -Milliseconds 40
+${settle > 0 ? `Start-Sleep -Milliseconds ${settle}` : ''}
 ${sequence}
 `);
   }
@@ -210,17 +329,17 @@ ${sequence}
     const n = Math.max(-WHEEL_MAX_NOTCHES, Math.min(WHEEL_MAX_NOTCHES, Math.trunc(notches)));
     if (n === 0) return;
     const delta = -120 * Math.sign(n);
-    const steps = Array.from(
-      { length: Math.abs(n) },
-      () =>
-        `[M]::mouse_event(0x0800,0,0,[uint32]${delta >>> 0},[IntPtr]::Zero); Start-Sleep -Milliseconds 30`,
+    const settle = scrollSettleMs();
+    const notch = `[M]::mouse_event(0x0800,0,0,[uint32]${delta >>> 0},[IntPtr]::Zero)`;
+    const steps = Array.from({ length: Math.abs(n) }, () =>
+      settle > 0 ? `${notch}; Start-Sleep -Milliseconds ${settle}` : notch,
     ).join('\n');
     await this.#physicalPs(`
 $ErrorActionPreference='Stop'
 Add-Type -AssemblyName System.Windows.Forms
 ${ADD_TYPE_MOUSE}
 if (-not [PaDesktop]::SetCursorPos(${x}, ${y})) { throw 'No se pudo mover el cursor físico.' }
-Start-Sleep -Milliseconds 40
+${settle > 0 ? `Start-Sleep -Milliseconds ${settle}` : ''}
 ${steps}
 `);
   }
@@ -233,13 +352,29 @@ if (-not [PaDesktop]::SetCursorPos(${x}, ${y})) { throw 'No se pudo mover el cur
 `);
   }
 
+  /**
+   * Dónde está el cursor físico ahora, en el mismo contexto DPI físico que las
+   * capturas y los clics: la toma de control del lote compara peras con peras.
+   * Null (no error) si la lectura no se puede interpretar.
+   */
+  async cursorPos(): Promise<{ x: number; y: number } | null> {
+    const { stdout } = await this.#physicalPs(
+      `$p=[PaDesktop]::CursorPos(); Write-Output "PA_CURSOR $($p[0]),$($p[1])"`,
+    );
+    const match = /^PA_CURSOR (-?\d+),(-?\d+)\s*$/m.exec(stdout);
+    if (!match) return null;
+    return { x: Number(match[1]), y: Number(match[2]) };
+  }
+
   async drag(x: number, y: number, toX: number, toY: number): Promise<void> {
+    const settle = dragSettleMs();
+    const stepMs = dragStepMs();
     const script = `
 $ErrorActionPreference='Stop'
 Add-Type -AssemblyName System.Windows.Forms
 ${ADD_TYPE_MOUSE}
 if (-not [PaDesktop]::SetCursorPos(${x}, ${y})) { throw 'No se pudo mover el cursor físico.' }
-Start-Sleep -Milliseconds 80
+${settle > 0 ? `Start-Sleep -Milliseconds ${settle}` : ''}
 [M]::mouse_event(0x0002,0,0,0,[IntPtr]::Zero)
 try {
   $steps = 12
@@ -248,7 +383,7 @@ try {
     $nx = [int](${x} + (${toX} - ${x}) * $t)
     $ny = [int](${y} + (${toY} - ${y}) * $t)
     if (-not [PaDesktop]::SetCursorPos($nx, $ny)) { throw 'No se pudo arrastrar el cursor físico.' }
-    Start-Sleep -Milliseconds 25
+    ${stepMs > 0 ? `Start-Sleep -Milliseconds ${stepMs}` : ''}
   }
 } finally {
   [M]::mouse_event(0x0004,0,0,0,[IntPtr]::Zero)
@@ -279,7 +414,10 @@ try {
    * first and put back afterwards, and only once the target app has gone idle
    * after Ctrl+V — never over something the app or Nico put there meanwhile.
    */
-  async type(text: string): Promise<void> {
+  async type(
+    text: string,
+    opts: { signal?: AbortSignal; target?: { mapId: string; n: number } } = {},
+  ): Promise<void> {
     const total = Array.from(text).length;
     let done = 0;
     for (const segment of splitAsciiSegments(text)) {
@@ -289,8 +427,22 @@ try {
       const pieces =
         segment.kind === 'ascii' ? chunkText(segment.text, SENDKEYS_CHUNK) : [segment.text];
       for (const piece of pieces) {
+        // /stop a mitad de un texto largo: se corta ENTRE trozos, nunca a mitad de
+        // un SendKeys (no deja teclas a medias), y el recuento parcial dice al
+        // modelo por dónde seguir en vez de reescribir el texto entero.
+        if (opts.signal?.aborted) {
+          throw new TypePartialCancel(
+            `cancelada: la ejecución se paró mientras se escribía (parada solicitada)\n` +
+              `Parcial: se habían escrito ${done} de ${total} caracteres antes de la parada; ` +
+              'no vuelvas a escribir el texto entero: haz una captura y sigue desde donde se paró.',
+            done,
+            total,
+          );
+        }
         try {
-          if (segment.kind === 'ascii') {
+          if (opts.target) {
+            await this.#typeVerifiedPiece(piece, segment.kind === 'ascii', opts.target, done);
+          } else if (segment.kind === 'ascii') {
             const escaped = escapeForSendKeys(piece);
             await this.#ps(`
 $ErrorActionPreference='Stop'
@@ -301,6 +453,8 @@ Add-Type -AssemblyName System.Windows.Forms
             await this.#pasteText(piece);
           }
         } catch (err) {
+          if (err instanceof VerifiedTypeTargetLost) throw err;
+          if (opts.target && err instanceof UiaOutcomeUnknown) throw err;
           // A SendKeys killed mid-way (capitals and symbols go with Shift) or a paste
           // killed after its Ctrl+V can leave Shift/Ctrl held, and every later key on
           // Nico's PC turns into a shortcut — same as key() (#546). Best effort; the
@@ -331,6 +485,54 @@ Add-Type -AssemblyName System.Windows.Forms
         done += Array.from(piece).length;
       }
     }
+  }
+
+  async #typeVerifiedPiece(
+    piece: string,
+    ascii: boolean,
+    target: { mapId: string; n: number },
+    done: number,
+  ): Promise<void> {
+    if (!expectedElementOf(target.mapId, target.n)) throw new VerifiedTypeTargetLost(done);
+    const resolve = elementIdentityResolvePs(target.mapId, target.n - 1, 'UITYP');
+    const send = ascii
+      ? `Add-Type -AssemblyName System.Windows.Forms
+if (-not (Test-PaKeyboardTarget -RequirePreparedFocus)) { Write-Output 'UITYP LOST'; return }
+[System.Windows.Forms.SendKeys]::SendWait(${psString(escapeForSendKeys(piece))})
+Write-Output 'UITYP OK'`
+      : pasteScript(
+          Buffer.from(piece, 'utf8').toString('base64'),
+          pasteSettleMs(),
+          pasteNoHistory(),
+          true,
+        );
+    const uncertain = (cause?: unknown) =>
+      new UiaOutcomeUnknown(
+        `No se pudo confirmar la escritura del fragmento; ya se enviaron ${done} caracteres anteriores. Comprueba el campo antes de repetir; no reescribas el texto entero.`,
+        { cause },
+      );
+    let stdout: string;
+    try {
+      ({ stdout } = await this.#physicalPs(`${resolve}
+${send}`));
+    } catch (err) {
+      try {
+        await this.#ps(releaseModifiersScript());
+      } catch {}
+      throw uncertain(err);
+    }
+    const lines = stdout
+      .split(/\r?\n/)
+      .map((line) => line.trim())
+      .filter((line) => line.startsWith('UITYP '));
+    if (lines.length === 1 && lines[0] === 'UITYP OK') return;
+    if (
+      lines.length === 1 &&
+      /^UITYP (LOST|NOMAP|NOSIG|GONE|AMBIGUOUS|DISABLED)$/.test(lines[0] ?? '')
+    ) {
+      throw new VerifiedTypeTargetLost(done);
+    }
+    throw uncertain();
   }
 
   async #pasteText(text: string): Promise<void> {
@@ -385,10 +587,47 @@ Add-Type -AssemblyName System.Windows.Forms
     return parseMap(stdout, mapId);
   }
 
-  /** Dónde está AHORA el elemento `n` del mapa (y, con `focus`, le da el foco). */
+  /**
+   * Dónde está AHORA el elemento `n` del mapa (y, con `focus`, le da el foco). La
+   * política de identidad vive en `resolveElementLookup` (TS): lectura de hechos,
+   * veredicto a precisión completa y, solo si procede, foco protegido o reencuentro
+   * acotado al contenedor original; cualquier duda falla cerrado (sin clic a ciegas).
+   */
   async elementLookup(mapId: string, n: number, op: 'point' | 'focus'): Promise<ElementLookup> {
-    const { stdout } = await this.#physicalPs(elementScript(mapId, n, op));
-    return parseElement(stdout, mapDpiFix(mapId));
+    return resolveElementLookup(
+      (script) => this.#physicalPs(script),
+      mapId,
+      n,
+      op,
+      expectedElementOf(mapId, n),
+      mapDpiFix(mapId),
+    );
+  }
+
+  /** Fresh signed-target lookup for UIPAT fallback, with no cached coordinates. */
+  async strictElementLookup(
+    mapId: string,
+    n: number,
+    op: 'point' | 'focus',
+  ): Promise<ElementLookup> {
+    if (!expectedElementOf(mapId, n)) return { state: 'gone', reason: 'unsigned' };
+    if (op === 'focus') {
+      const { stdout } = await this.#physicalPs(focusScript(mapId, n));
+      return parseFocus(stdout, mapDpiFix(mapId));
+    }
+    const { stdout } = await this.#physicalPs(refindScript(mapId, n, 'point'));
+    return decideRefind(parseRefind(stdout, mapDpiFix(mapId)));
+  }
+
+  /** Ejecuta un Control Pattern nativo de UIA sobre el elemento `n` sin mover el ratón físico. */
+  async controlPattern(
+    mapId: string,
+    n: number,
+    action: UiaControlPatternAction,
+  ): Promise<UiaPatternResult> {
+    if (!expectedElementOf(mapId, n)) return { state: 'gone', reason: 'unsigned' };
+    const { stdout } = await this.#physicalPs(uiaControlPatternScript(mapId, n, action));
+    return parseUiaPatternResult(stdout, action.pattern);
   }
 
   async #physicalPs(script: string): Promise<{ stdout: string; stderr: string }> {
@@ -541,7 +780,9 @@ ${marksScript(marks)}if ($scale -lt 1.0) {
 }
 $bmp.Save(${path}, [System.Drawing.Imaging.ImageFormat]::Jpeg)
 $bmp.Dispose()
-Write-Output ('PA_CAPTURE ' + (@{width=$tw;height=$th;nativeWidth=$w;nativeHeight=$h} | ConvertTo-Json -Compress))
+$geo = @{width=$tw;height=$th;nativeWidth=$w;nativeHeight=$h}
+if ($b[0] -ne 0 -or $b[1] -ne 0) { $geo.originX=$b[0]; $geo.originY=$b[1] }
+Write-Output ('PA_CAPTURE ' + ($geo | ConvertTo-Json -Compress))
 `;
 }
 
@@ -627,7 +868,12 @@ export function pasteNoHistory(env: NodeJS.ProcessEnv = process.env): boolean {
   return env.PA_COMPUTER_PASTE_NO_HISTORY?.trim() !== '0';
 }
 
-export function pasteScript(payloadB64: string, settleMs: number, noHistory = false): string {
+export function pasteScript(
+  payloadB64: string,
+  settleMs: number,
+  noHistory = false,
+  verifyTarget = false,
+): string {
   return `
 $ErrorActionPreference='Stop'
 Add-Type -AssemblyName System.Windows.Forms
@@ -654,7 +900,7 @@ try {
 $text = [System.Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('${payloadB64}'))
 ${noHistory ? NO_HISTORY_WITH_FALLBACK : PLAIN_SET}
 Start-Sleep -Milliseconds 120
-[System.Windows.Forms.SendKeys]::SendWait('^v')
+${verifyTarget ? "$paTargetOk = Test-PaKeyboardTarget -RequirePreparedFocus\nif ($paTargetOk) { [System.Windows.Forms.SendKeys]::SendWait('^v') }" : "[System.Windows.Forms.SendKeys]::SendWait('^v')"}
 try {
   $fgPid = [uint32]0
   [void][PaFg]::GetWindowThreadProcessId([PaFg]::GetForegroundWindow(), [ref]$fgPid)
@@ -670,6 +916,7 @@ if ($stillOurs) {
     try { [System.Windows.Forms.Clipboard]::Clear() } catch {}
   }
 }
+${verifyTarget ? "if ($paTargetOk) { Write-Output 'UITYP OK' } else { Write-Output 'UITYP LOST' }" : ''}
 `;
 }
 

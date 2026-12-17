@@ -32,6 +32,27 @@ export function setAsideCorrupt(path: string): string {
   return backup;
 }
 
+const WIN32_RENAME_MAX_ATTEMPTS = 6;
+
+function isRetryableWin32Rename(error: unknown): boolean {
+  if (process.platform !== 'win32') return false;
+  const code = (error as NodeJS.ErrnoException | undefined)?.code;
+  return code === 'EPERM' || code === 'EBUSY' || code === 'EACCES';
+}
+
+function renameReplacing(tmp: string, path: string): void {
+  const maxAttempts = process.platform === 'win32' ? WIN32_RENAME_MAX_ATTEMPTS : 1;
+  for (let attempt = 1; ; attempt++) {
+    try {
+      renameSync(tmp, path);
+      return;
+    } catch (error) {
+      if (attempt >= maxAttempts || !isRetryableWin32Rename(error)) throw error;
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, attempt * 25);
+    }
+  }
+}
+
 /**
  * Escribe `path` vía tmp único + rename. Si algo falla (en Windows el rename falla si
  * otro programa tiene el destino abierto), borra el tmp antes de relanzar el error:
@@ -42,7 +63,7 @@ export function writeFileReplacing(path: string, data: string, options?: { mode?
   try {
     if (options?.mode === undefined) writeFileSync(tmp, data);
     else writeFileSync(tmp, data, { mode: options.mode });
-    renameSync(tmp, path);
+    renameReplacing(tmp, path);
   } catch (error) {
     try {
       rmSync(tmp, { force: true });

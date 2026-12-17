@@ -4,8 +4,8 @@ Asistenta se instala como cualquier programa (siguiente, siguiente, listo), corr
 
 ## Instalar
 
-1. Abre `Asistenta-Instalador-<versión>.exe`.
-2. Windows avisará con SmartScreen («Windows protegió su PC»): el instalador no está firmado, porque un certificado de firma cuesta dinero. Pulsa «Más información» y luego «Ejecutar de todas formas».
+1. Descarga el `.exe` y `Asistenta-Instalador.sha256` de la [misma versión en GitHub Releases](https://github.com/nicogarrr/asistenta/releases). Si falta uno, no instales desde esa versión.
+2. Antes de abrir el `.exe`, [comprueba su SHA-256](#descargar-el-exe-ya-hecho). El instalador no está firmado, así que SmartScreen puede avisar con «Windows protegió su PC»: no elijas «Ejecutar de todas formas». Si la huella no coincide, el nombre no aparece en el fichero o Windows bloquea la ejecución, no continúes ni desactives la protección. La huella confirma que el archivo coincide con el publicado; no sustituye una firma digital.
 3. Elige la carpeta (de serie `%LOCALAPPDATA%\Asistenta`, sin pedir permisos de administrador).
 4. Deja marcada «Arrancar Asistenta al encender el PC» si quieres que se encienda sola (usa el mismo arranque automático de siempre: tarea programada y vigilante).
 5. Al terminar, «Configurar Asistenta ahora» te pide el token de Telegram y la clave del modelo, igual que `instalar.bat`. Después Asistenta se queda en segundo plano.
@@ -35,7 +35,11 @@ La carpeta instalada no viene de git: se actualiza con el instalador que GitHub 
 & "$env:LOCALAPPDATA\Asistenta\node\node.exe" "$env:LOCALAPPDATA\Asistenta\app\dist\cli.js" autoupdate now
 ```
 
-Si hay versión nueva y su huella SHA-256 coincide, la instala encima sin ventanas (tu `.env` y tus datos se quedan) y Asistenta vuelve sola. Sin internet no toca nada.
+Si hay una versión nueva con instalador y su huella coincide, el comando inicia el instalador en segundo plano. «Instalando» indica que ha arrancado, no que haya terminado. Antes de dar la actualización por hecha, usa «Ver estado» en el icono y comprueba la versión en «Agregar o quitar programas». Si la descarga o la verificación fallan, el comando no inicia la instalación.
+
+### Si la actualización no termina
+
+La copia instalada con `.exe` no tiene un rollback automático de la aplicación. No desinstales ni marques «Borrar también mis datos, claves y configuración» para intentar reparar el arranque. Conserva `.env` (en `app` bajo la carpeta de instalación) y la carpeta de datos (`%USERPROFILE%\.local\share\personal-agent`, o `PA_STATE_DIR` si la cambiaste). No compartas esos archivos. Si necesitas reparar la instalación, verifica el instalador de la versión que quieres recuperar antes de volver a instalar en la misma carpeta. Una versión anterior puede no ser compatible con datos escritos por la nueva: no la reinstales encima sin comprobar esa compatibilidad y tener una copia de seguridad.
 
 ## Desinstalar
 
@@ -43,7 +47,15 @@ Desde «Agregar o quitar programas» o «Desinstalar Asistenta». Quita el progr
 
 ## Descargar el .exe ya hecho
 
-Cada vez que se publica una versión en GitHub (pestaña «Releases» del repositorio), GitHub construye el instalador y lo adjunta a esa versión: descarga `Asistenta-Instalador-<versión>.exe` desde allí, sin compilar nada. Al lado va `Asistenta-Instalador.sha256` con su huella SHA-256 por si quieres comprobarlo. La etiqueta de la versión tiene que coincidir con la de `package.json` (por ejemplo `v0.2.0` y `0.2.0`); si no, GitHub no construye nada.
+En [GitHub Releases](https://github.com/nicogarrr/asistenta/releases), busca ambos archivos adjuntos a la misma versión: `Asistenta-Instalador-<versión>.exe` y `Asistenta-Instalador.sha256`. La publicación de la etiqueta no garantiza que los dos archivos ya estén disponibles.
+
+Abre PowerShell en la carpeta de descarga y ejecuta lo siguiente, sustituyendo el nombre del ejemplo por el del archivo descargado:
+
+```powershell
+Get-FileHash -Algorithm SHA256 -LiteralPath '.\Asistenta-Instalador-0.2.0.exe'
+```
+
+Compara el valor de `Hash` con los 64 caracteres de la línea que lleva exactamente el mismo nombre de archivo en `Asistenta-Instalador.sha256` (las mayúsculas no importan). Si la línea falta o no coincide, no abras el instalador. Esta comprobación confirma que el archivo coincide con la huella publicada, no que esté firmado.
 
 ## Construir el .exe (para quien desarrolla)
 

@@ -1,0 +1,7 @@
+{
+  "appId": "es.asistenta.app",
+  "appName": "Asistenta",
+  "backgroundColor": "#0b0f14",
+  "server": { "allowNavigation": ["*.ts.net"] },
+  "webDir": "www"
+}

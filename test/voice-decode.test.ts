@@ -12,6 +12,8 @@ import {
   ffmpegDecoderAvailable,
 } from '../src/voice/decode.js';
 
+import { SttError, SttSilence, transcribeVoiceNote } from '../src/voice/stt.js';
+
 /**
  * Two tiers, mirroring how the repo treats ffmpeg everywhere else (wake.test.ts):
  * input validation runs everywhere; the real decodes run only where the bundled
@@ -226,4 +228,21 @@ describe('decodeForWhisper (mime routing)', () => {
     },
     20_000,
   );
+});
+
+describe('silencio real en PCM sintético, sin cargar el modelo', () => {
+  it('marca la señal PCM silenciosa, no un archivo vacío o ilegible', async () => {
+    const opts = { env: { PA_STT_MODEL: 'small' } };
+    const silent = pcmToWavPcm16(new Float32Array(16_000), 16_000);
+    await expect(
+      transcribeVoiceNote(silent, { mimeType: 'audio/wav' }, opts),
+    ).rejects.toBeInstanceOf(SttSilence);
+    const emptyFile = await transcribeVoiceNote(
+      Buffer.alloc(0),
+      { mimeType: 'audio/wav' },
+      opts,
+    ).catch((err: unknown) => err);
+    expect(emptyFile).toBeInstanceOf(SttError);
+    expect(emptyFile).not.toBeInstanceOf(SttSilence);
+  });
 });

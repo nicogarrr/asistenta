@@ -40,7 +40,9 @@ describe('/modelo avisa al cambiar a un modelo más limitado', () => {
   });
 
   it('el daemon añade los avisos a la respuesta de /modelo con la ficha de cada modelo', () => {
-    const cli = readFileSync(join(import.meta.dirname, '../src/cli.ts'), 'utf8');
+    const cli =
+      readFileSync(join(import.meta.dirname, '../src/cli.ts'), 'utf8') +
+      readFileSync(join(import.meta.dirname, '../src/daemon/comandos-varios.ts'), 'utf8');
     expect(cli).toContain('const prevModel = thread.agent.modelId;');
     expect(cli).toContain('modeloWarningText(prevModel, r.model)');
     expect(cli).toContain('envOverrides: id === config.model');

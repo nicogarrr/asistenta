@@ -1,14 +1,17 @@
 {
   "name": "custom-home",
   "private": true,
-  "version": "0.4.2",
+  "version": "0.4.4",
   "type": "module",
   "scripts": {
     "dev": "vite",
     "build": "vite build",
+    "build:glasshouse": "vite build --mode glasshouse --outDir dist-glasshouse && python3 scripts/glasshouse-zip.py",
+    "test:glasshouse": "npm run build:glasshouse && node --test test/glasshouse.mjs",
     "preview": "vite preview",
     "deploy": "node scripts/deploy.mjs",
     "test": "sh service/homehook/test-homehook.sh",
+    "test:bundle": "npm run build && node --test test/bundle.test.mjs",
     "test:greeting": "node --test test/greeting.test.mjs"
   },
   "dependencies": {

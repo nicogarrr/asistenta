@@ -41,6 +41,7 @@ export async function setupEmailChannel(
   const cursorFile = join(deps.stateDir, 'correo-canal.json');
   const channel = new EmailChannel(read.address, {
     config,
+    stateDir: deps.stateDir,
     poll: () => deps.poll(read, cursorFile),
     send: (req) => deps.send(send, req),
     audit: deps.audit,

@@ -23,10 +23,11 @@ describe('aviso de cola: un mensaje que espera detrás de una tarea larga', () =
   it('el daemon lo da al encolar un mensaje y marca cuándo empieza cada turno', async () => {
     const { readFileSync } = await import('node:fs');
     const cli = readFileSync(new URL('../src/cli.ts', import.meta.url), 'utf8');
+    const runTurnSrc = readFileSync(new URL('../src/daemon/run-turn.ts', import.meta.url), 'utf8');
     const queue = cli.indexOf('void queueMessageTurn(');
     const note = cli.lastIndexOf('busyNoteFor(thread, Date.now())', queue);
     expect(note).toBeGreaterThan(0);
     expect(queue - note).toBeLessThan(800);
-    expect(cli).toMatch(/thread\.active = true;\n\s*thread\.activeSince = Date\.now\(\);/);
+    expect(runTurnSrc).toMatch(/thread\.active = true;\n\s*thread\.activeSince = Date\.now\(\);/);
   });
 });

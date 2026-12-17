@@ -1,0 +1,13 @@
+{
+  "query": "sevilla",
+  "count": 1,
+  "stations": [
+    {
+      "code": "51003",
+      "name": "Sevilla-Santa Justa",
+      "province": "Sevilla",
+      "group": false,
+      "main": true
+    }
+  ]
+}

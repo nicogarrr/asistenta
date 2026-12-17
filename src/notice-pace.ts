@@ -8,10 +8,11 @@
  * No lee contenido de avisos ni de correo; solo cuenta descartes con su hora.
  */
 import type { DatabaseSync } from 'node:sqlite';
+import { type Pace, PRESUPUESTO_AVISOS } from './arbitro-avisos.js';
 import { ATTENTION_LIMITS } from './ojo-events.js';
 import { foldAccents } from './text.js';
 
-export type Pace = 'normal' | 'menos' | 'minimo';
+export type { Pace };
 const ORDER: Pace[] = ['normal', 'menos', 'minimo'];
 const HOUR = 3_600_000;
 export const PACE_LIMITS: Record<Pace, { noticesPerDay: number; cooldownMs: number }> = {
@@ -90,5 +91,6 @@ export function paceAnswer(text: string): Pace | null {
 export function paceText(pace: Pace): string {
   const l = PACE_LIMITS[pace];
   const gap = l.cooldownMs / HOUR;
-  return `Ritmo de avisos: ${pace}. Máximo ${l.noticesPerDay} aviso(s) del filtro de correo/citas cada 24 h, con al menos ${gap >= 1 ? `${gap} h` : '30 min'} entre ellos. Los recordatorios de plazos y pagos no cambian. ${PACE_CHANGE_HINT}`;
+  const global = PRESUPUESTO_AVISOS[pace];
+  return `Ritmo de avisos: ${pace}. Máximo ${l.noticesPerDay} aviso(s) del filtro de correo/citas cada 24 h, con al menos ${gap >= 1 ? `${gap} h` : '30 min'} entre ellos, y máximo ${global} avisos proactivos en total entre todos los carriles (vigilante, resumen, metas…) cada 24 h. Los recordatorios críticos de plazos y pagos no cambian. ${PACE_CHANGE_HINT}`;
 }

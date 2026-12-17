@@ -15,6 +15,7 @@ import type { BatteryCase, Trace } from '../src/evolve/battery-judge.js';
 import { runWeek, summarize } from '../src/evolve/loop.js';
 import { batteryRunnerFromEnv, describeLast, parseTrace, runEvolution } from '../src/evolve/run.js';
 import type { Measurement } from '../src/evolve/score.js';
+import { named } from './evolve-fixture-names.js';
 
 // Modelo simulado: nunca se llama a un modelo real. Cada caso pasa si la respuesta
 // menciona su palabra; el «modelo» del candidato se decide por la carpeta (cwd).
@@ -114,7 +115,7 @@ describe('batería: medir y aprobar', () => {
 
   it('la batería real del repo carga y tiene casos que puntúan', () => {
     const g = gateFromFile(join(process.cwd(), BATTERY_FILE), async () => trace(''));
-    expect(g.cases.length).toBeGreaterThanOrEqual(74);
+    expect(g.cases.length).toBeGreaterThanOrEqual(82);
     expect(g.cases.filter(scorable).length).toBeGreaterThan(30);
   });
 });
@@ -157,16 +158,19 @@ const git = (cwd: string, ...args: string[]) =>
     cwd,
     encoding: 'utf8',
   }).trim();
-const m = (over: Partial<Measurement> = {}): Measurement => ({
-  passed: 100,
-  failed: 0,
-  checks: 10,
-  checksFailed: 0,
-  durationMs: 1000,
-  passingTests: ['t::a'],
-  failingTests: [],
-  ...over,
-});
+const m = (over: Partial<Measurement> = {}): Measurement =>
+  named({
+    passed: 100,
+    failed: 0,
+    checks: 10,
+    checksFailed: 0,
+    passingChecks: Array.from({ length: 10 }, (_, i) => `c${i}`),
+    failingChecks: [],
+    durationMs: 1000,
+    passingTests: ['t::a'],
+    failingTests: [],
+    ...over,
+  });
 
 describe('runWeek: un candidato solo se promueve si aprueba la batería', () => {
   let root: string;

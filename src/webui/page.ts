@@ -8,6 +8,13 @@
  */
 
 import {
+  type AvatarConfig,
+  avatarConfig,
+  avatarSvg,
+  escapeHtml,
+  renderAvatarScript,
+} from './avatar.js';
+import {
   agruparMemoria,
   anuncioPendientes,
   desfaseReloj,
@@ -26,20 +33,12 @@ import {
   tituloPestana,
 } from './client-format.js';
 import { renderMiniAppScript } from './miniapp.js';
+import { renderOnboardingHtml, renderOnboardingScript } from './onboarding.js';
 
-// El logo de Asistenta (scripts/windows-app/icono.mjs: «A» blanca en placa grafito y punto azul).
-const ICON_SVG = [
-  '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">',
-  '<rect width="512" height="512" rx="112" fill="#111827"/>',
-  '<rect x="4" y="4" width="504" height="504" rx="108" fill="none" stroke="#ffffff"',
-  ' stroke-opacity=".16" stroke-width="8"/>',
-  '<path d="M150 396 256 120l106 276" fill="none" stroke="#ffffff" stroke-width="58"',
-  ' stroke-linejoin="round"/>',
-  '<circle cx="256" cy="318" r="30" fill="#4f8cff"/>',
-  '</svg>',
-].join('');
-
-const ICON_DATA_URI = `data:image/svg+xml,${encodeURIComponent(ICON_SVG)}`;
+// El avatar (nombre, inicial y colores) es configurable con PA_AVATAR_* (avatar.ts).
+function iconDataUri(cfg: AvatarConfig): string {
+  return `data:image/svg+xml,${encodeURIComponent(avatarSvg(cfg))}`;
+}
 
 /**
  * Script con las funciones puras de client-format.ts, copiadas tal cual al
@@ -48,6 +47,9 @@ const ICON_DATA_URI = `data:image/svg+xml,${encodeURIComponent(ICON_SVG)}`;
 export function renderFormatScript(): string {
   return `var asistentaFormato = (function () {
   'use strict';
+  // tsx (npm run dev) envuelve funciones internas en __name(fn, nombre).
+  // Al copiarlas sin el módulo original solo necesitamos la función.
+  function __name(fn) { return fn; }
   var resumenAprobacion = ${resumenAprobacion.toString()};
   var recordatorioAprobacion = ${recordatorioAprobacion.toString()};
   var desfaseReloj = ${desfaseReloj.toString()};
@@ -85,22 +87,26 @@ export function renderFormatScript(): string {
 })();`;
 }
 
-export function renderPage(): string {
+export function renderPage(cfg: AvatarConfig = avatarConfig()): string {
+  const nombre = escapeHtml(cfg.nombre);
   return `<!doctype html>
 <html lang="es">
 <head>
   <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
   <meta name="color-scheme" content="dark" />
-  <meta name="theme-color" content="#0b0f14" />
-  <meta name="description" content="Panel local de Asistenta: chat, aprobaciones y estado." />
+  <meta name="theme-color" content="${cfg.fondo}" />
+  <meta name="description" content="Panel local de ${nombre}: chat, voz, aprobaciones y estado." />
+  <meta name="mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
-  <meta name="apple-mobile-web-app-title" content="Asistenta" />
+  <meta name="apple-mobile-web-app-title" content="${nombre}" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
-  <title>Asistenta · Panel local</title>
+  <title>${nombre} · Panel local</title>
   <link rel="manifest" href="/manifest.webmanifest" />
-  <link rel="icon" type="image/svg+xml" href="${ICON_DATA_URI}" />
-  <link rel="apple-touch-icon" sizes="180x180" href="${ICON_DATA_URI}" />
+  <link rel="icon" type="image/svg+xml" href="${iconDataUri(cfg)}" />
+  <link rel="icon" type="image/png" sizes="192x192" href="/icon-192.png" />
+  <link rel="apple-touch-icon" sizes="180x180" href="/icon-180.png" />
+  <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
   <style>
     :root {
       color-scheme: dark;
@@ -151,20 +157,47 @@ export function renderPage(): string {
       max-width: 1240px;
       margin: 0 auto 18px;
     }
-    .marca { display: flex; align-items: center; gap: 12px; }
+    .marca {
+      display: flex; align-items: center; gap: 12px; min-height: 48px;
+      color: var(--texto); text-decoration: none; border-radius: 12px;
+    }
+    .marca .subtitulo span { color: var(--acento); text-decoration: underline; }
     .marca-icono {
       width: 42px;
       height: 42px;
       border-radius: 13px;
       border: 1px solid #264357;
-      background: linear-gradient(145deg, #102433, #0c131b);
-      color: var(--acento);
-      display: grid;
-      place-items: center;
-      font-size: 20px;
-      font-weight: 700;
-      letter-spacing: -0.04em;
       box-shadow: 0 8px 24px #0006;
+    }
+    /* Un solo dock: cuatro destinos táctiles y Estado en la cabecera. */
+    .nav-movil { display: none; }
+    @media (max-width: 780px) {
+      html { scroll-padding-bottom: calc(80px + env(safe-area-inset-bottom, 0px)); }
+      .nav-movil {
+        display: grid;
+        grid-template-columns: repeat(4, 1fr);
+        position: fixed;
+        left: 0; right: 0; bottom: 0;
+        z-index: 30;
+        background: rgba(13, 20, 29, 0.96);
+        border-top: 1px solid var(--borde);
+        padding: 6px 8px calc(6px + env(safe-area-inset-bottom, 0px));
+        gap: 6px;
+      }
+      .nav-movil a {
+        display: grid; place-items: center; gap: 1px;
+        min-width: 0; min-height: 48px; padding: 5px 2px;
+        overflow-wrap: anywhere;
+        text-align: center;
+        color: var(--texto);
+        text-decoration: none;
+        border-radius: 12px;
+        background: #1b2735;
+        border: 1px solid #2a3a4d;
+        font-size: 13px; font-weight: 600;
+      }
+      .nav-movil a span { font-size: 19px; line-height: 1.1; }
+      .nav-movil a:active { background: var(--panel-2); }
     }
     h1 { margin: 0; font-size: 20px; letter-spacing: -0.02em; }
     .subtitulo { margin: 1px 0 0; color: var(--suave); font-size: 13px; }
@@ -398,7 +431,9 @@ export function renderPage(): string {
     .aprobacion h3 { margin: 0; font-size: 14px; word-break: break-word; }
     /* Rejilla de columnas iguales: 2×2 en escritorio, una columna en el móvil; nunca un botón suelto en su fila. */
     .aprobacion .botones {
-      display: grid; grid-template-columns: repeat(auto-fill, minmax(11.5rem, 1fr));
+      /* A 390px queda una columna de ~308px: min(...,100%) evita desbordar
+         si la tarjeta se estrecha más (zoom, texto grande). */
+      display: grid; grid-template-columns: repeat(auto-fill, minmax(min(11.5rem, 100%), 1fr));
       gap: 6px; margin-top: 9px;
     }
     .aprobacion .pregunta { margin: 0; font-size: 15px; font-weight: 600; line-height: 1.4; word-break: break-word; }
@@ -406,11 +441,12 @@ export function renderPage(): string {
     .aprobacion .caduca { margin: 6px 0 0; font-size: 13px; color: var(--texto); font-variant-numeric: tabular-nums; }
     .aprobacion .caduca.urgente { color: var(--mal); }
     .aprobacion .recordatorio { margin: 6px 0 0; font-size: 13px; font-weight: 600; color: var(--mal); }
-    .aprobacion .botones button { padding: 8px 12px; font-size: 14px; min-height: 40px; }
+    .aprobacion .botones button { padding: 8px 12px; font-size: 14px; min-height: 44px; }
     .aprobacion .botones button.permitir { border-color: #1d4f35; background: #0f241a; color: var(--ok); }
     .aprobacion .botones button.siempre { border-color: #6b4f1d; color: #fcd34d; background: transparent; }
     .aprobacion .botones button.denegar { border-color: #5b2424; background: #241111; color: var(--mal); }
     .aprobacion .resultado { margin: 8px 0 0; font-size: 13px; }
+    .aprobacion[data-estado-decision] .botones { display: none; }
     /* Caducada: atenuada con color, no con opacidad, para que el texto siga legible (≥4,5:1). */
     .aprobacion.caducada { border-style: dashed; background: var(--panel-2); }
     .aprobacion.caducada .pregunta { color: var(--suave); }
@@ -418,7 +454,7 @@ export function renderPage(): string {
     .aprobacion.caducada .botones button:disabled { opacity: 1; color: var(--suave); border-color: var(--borde); border-style: dashed; background: transparent; cursor: not-allowed; }
     .sesion .muted { margin: 2px 0 0; font-size: 13px; }
     .sesion .extracto { margin: 6px 0 0; font-size: 13px; line-height: 1.4; word-break: break-word; }
-    .aprobacion .botones button { white-space: nowrap; }
+    .aprobacion .botones button { white-space: normal; overflow-wrap: anywhere; }
     .tarjeta-cuerpo.sin-tope { max-height: none; }
     .tarjeta.pendiente { border-color: #6b4f1d; box-shadow: 0 0 0 1px #6b4f1d55, 0 14px 40px #0004; }
     .contador {
@@ -439,7 +475,7 @@ export function renderPage(): string {
     .veredicto { margin-bottom: 10px; }
     [hidden] { display: none !important; }
     @media (max-width: 780px) {
-      body { padding: 14px; }
+      body { padding: 14px 14px calc(80px + env(safe-area-inset-bottom, 0px)); }
       .rejilla { grid-template-columns: 1fr; }
       .tarjeta-cuerpo { max-height: none; }
       .buscador input,
@@ -483,6 +519,43 @@ export function renderPage(): string {
     .mapa-detalle { margin-top: 10px; border: 1px solid var(--borde); border-radius: 12px; padding: 10px 12px; background: var(--panel-2); }
     .mapa-detalle .texto { margin: 0 0 4px; font-size: 15px; }
     .mapa-detalle ul { list-style: none; margin: 6px 0 0; padding: 0; display: grid; gap: 4px; }
+    .marca-icono[data-avatar] { color: var(--avatar-color, var(--acento)); border-color: var(--avatar-color, #264357); }
+    .guia {
+      border: 1px solid var(--borde);
+      border-radius: 18px;
+      background: var(--panel);
+      color: var(--texto);
+      max-width: min(520px, calc(100vw - 32px));
+      width: 100%;
+      padding: 22px;
+      box-shadow: 0 24px 64px #000a;
+    }
+    .guia::backdrop { background: rgba(3, 7, 12, 0.72); }
+    .guia-cabecera { display: flex; align-items: center; gap: 14px; }
+    .guia-avatar { width: 54px; height: 54px; font-size: 26px; border-radius: 17px; flex: none; }
+    .guia h2 { margin: 0; font-size: 19px; }
+    .guia-progreso-texto { margin: 2px 0 0; color: var(--suave); font-size: 13px; }
+    .guia-barra { height: 6px; border-radius: 3px; background: var(--panel-2); margin: 16px 0 4px; overflow: hidden; }
+    .guia-barra span { display: block; height: 100%; width: 20%; background: var(--avatar-color, var(--acento)); transition: width 200ms ease; }
+    .guia-paso h3 { margin: 14px 0 6px; font-size: 17px; }
+    .guia-paso p { margin: 0 0 10px; color: var(--texto); }
+    .guia-nota { color: var(--suave); font-size: 13px; }
+    .guia-enlace { font-weight: 600; }
+    .guia-avatar-controles { display: grid; gap: 12px; margin-top: 12px; }
+    .guia-avatar-controles label { display: grid; gap: 5px; font-size: 13px; color: var(--suave); }
+    .guia-avatar-controles input, .guia-avatar-controles select {
+      font: inherit; font-size: 15px; color: var(--texto);
+      background: var(--panel-2); border: 1px solid var(--borde);
+      border-radius: 10px; padding: 9px 11px;
+    }
+    .guia-opciones { display: flex; flex-wrap: wrap; gap: 8px; }
+    .guia-opciones button { min-width: 44px; min-height: 44px; font-size: 19px; padding: 6px; }
+    .guia-opciones button[aria-pressed="true"] { border-color: var(--avatar-color, var(--acento)); box-shadow: 0 0 0 2px var(--avatar-color, var(--acento)); }
+    .guia-opciones button.guia-color { border-radius: 50%; width: 40px; height: 40px; min-width: 40px; }
+    .guia-botones { display: flex; align-items: center; gap: 10px; margin-top: 18px; flex-wrap: wrap; }
+    .guia button { max-width: 100%; white-space: normal; overflow-wrap: anywhere; min-height: 44px; }
+    .guia-hueco { flex: 1; }
+    .guia-primario { background: #14532d; border-color: #166534; font-weight: 600; }
     @media (prefers-reduced-motion: reduce) {
       * { transition: none !important; }
     }
@@ -491,15 +564,17 @@ export function renderPage(): string {
 <body>
   <a class="skip" href="#contenido">Saltar al contenido</a>
   <header class="cabecera">
-    <div class="marca">
-      <span class="marca-icono" aria-hidden="true">A</span>
+    <a class="marca" href="#tarjeta-estado">
+      <img class="marca-icono" src="/icon-192.png" alt="" width="42" height="42" />
       <div>
-        <h1>Asistenta</h1>
-        <p class="subtitulo">Panel local · chat y control</p>
+        <h1>${nombre}</h1>
+        <p class="subtitulo">Panel local · <span>Ver estado</span></p>
       </div>
-    </div>
+    </a>
     <div class="acciones">
       <span id="actualizado" class="actualizado" role="status" aria-live="polite">Sin actualizar</span>
+      <button id="instalar" type="button" data-instalar hidden>📲 Instalar app</button>
+      <button type="button" data-abrir-guia>Guía</button>
       <button id="refrescar" type="button">Actualizar todo</button>
     </div>
   </header>
@@ -532,7 +607,7 @@ export function renderPage(): string {
         </div>
       </article>
 
-      <article class="tarjeta" aria-labelledby="titulo-chat">
+      <article id="tarjeta-chat" class="tarjeta" aria-labelledby="titulo-chat">
         <header class="tarjeta-cabecera">
           <h2 id="titulo-chat">Chat</h2>
         </header>
@@ -553,12 +628,22 @@ export function renderPage(): string {
               <button id="enviar-chat" type="submit">Enviar</button>
             </div>
           </form>
-          <p id="conexion-chat" class="aviso-conexion" role="status" hidden>Sin conexión con el asistente: tu mensaje no se ha enviado. Pulsa Reintentar cuando vuelva.</p>
+          <p id="conexion-chat" class="aviso-conexion" role="status" hidden>Sin conexión con el asistente. No sé si llegó tu petición. Comprueba el resultado antes de volver a enviarla.</p>
           <div id="panel-chat" class="chat-respuesta" role="log" aria-live="polite" aria-label="Conversación"></div>
         </div>
       </article>
 
-      <article class="tarjeta" aria-labelledby="titulo-objetivos">
+      <article id="tarjeta-seguimiento" class="tarjeta" aria-labelledby="titulo-seguimiento">
+        <header class="tarjeta-cabecera">
+          <h2 id="titulo-seguimiento">Seguimiento</h2>
+          <button class="mini" type="button" data-refrescar="seguimiento" aria-label="Refrescar Seguimiento">Refrescar</button>
+        </header>
+        <div id="panel-seguimiento" class="tarjeta-cuerpo">
+          <p class="muted">Cargando…</p>
+        </div>
+      </article>
+
+      <article id="tarjeta-objetivos" class="tarjeta" aria-labelledby="titulo-objetivos">
         <header class="tarjeta-cabecera">
           <h2 id="titulo-objetivos">Objetivos</h2>
           <button class="mini" type="button" data-refrescar="objetivos" aria-label="Refrescar Objetivos">Refrescar</button>
@@ -639,7 +724,7 @@ export function renderPage(): string {
         </div>
       </article>
 
-      <article class="tarjeta" aria-labelledby="titulo-estado">
+      <article id="tarjeta-estado" class="tarjeta" aria-labelledby="titulo-estado">
         <header class="tarjeta-cabecera">
           <h2 id="titulo-estado">Estado</h2>
           <button class="mini" type="button" data-refrescar="estado" aria-label="Refrescar Estado">Refrescar</button>
@@ -733,6 +818,19 @@ export function renderPage(): string {
     </div>
   </main>
 
+  <nav class="nav-movil" aria-label="Secciones principales">
+    <a href="#tarjeta-chat"><span aria-hidden="true">💬</span>Chat</a>
+    <a href="/voz"><span aria-hidden="true">🎙️</span>Voz</a>
+    <a href="#tarjeta-objetivos"><span aria-hidden="true">🎯</span>Objetivos</a>
+    <a href="#tarjeta-aprobaciones"><span aria-hidden="true">✅</span>Aprobar</a>
+  </nav>
+${renderOnboardingHtml()}
+  <script>
+${renderAvatarScript(cfg)}
+  </script>
+  <script>
+${renderOnboardingScript()}
+  </script>
   <script>
 ${renderFormatScript()}
   </script>
@@ -771,6 +869,15 @@ ${renderMiniAppScript()}
 
       // El de la URL vale ya en esta visita aunque el navegador no deje guardarlo
       // (modo privado estricto, almacenamiento bloqueado).
+      // Solo memoria de esta pestaña. Tras reiniciar el daemon sigue abierta;
+      // tras recargar o cambiar de clave no recupera capacidades antiguas.
+      function nuevaVista() {
+        try {
+          var bytes = window.crypto.getRandomValues(new Uint8Array(16));
+          return Array.from(bytes, function (n) { return n.toString(16).padStart(2, '0'); }).join('');
+        } catch (e) { return ''; }
+      }
+      var vistaEncargo = nuevaVista();
       var token = tokenDeUrl;
       if (!token) {
         try {
@@ -921,6 +1028,8 @@ ${renderMiniAppScript()}
           return sinRed;
         }
         var cabeceras = { Authorization: 'Bearer ' + token };
+        if (typeof vistaEncargo === 'string' && vistaEncargo && (ruta === '/api/chat' || ruta === '/api/tareas' || ruta === '/api/encargos/recibo'))
+          cabeceras['X-Asistenta-Vista'] = vistaEncargo;
         if (opciones.cuerpo !== undefined) cabeceras['Content-Type'] = 'application/json';
         // Las lecturas tienen tope de 30 s; una orden (POST) solo si trae el suyo (el chat,
         // 90 s): «hola» se quedó 2 min en «Pensando…» en el iPhone (6 nov).
@@ -929,7 +1038,7 @@ ${renderMiniAppScript()}
           var lento = new Error(
             'Asistenta lleva más de ' +
               Math.round(tope / 1000) +
-              ' s sin contestar: puede que siga pensando o que se haya colgado. Pulsa «Reintentar».'
+              ' s sin contestar. Comprueba el resultado antes de volver a intentarlo.'
           );
           lento.tiempoAgotado = true;
           return lento;
@@ -945,6 +1054,7 @@ ${renderMiniAppScript()}
         try {
           respuesta = await fetch(ruta, {
             method: opciones.metodo,
+            redirect: cabeceras['X-Asistenta-Vista'] ? 'error' : 'follow',
             headers: cabeceras,
             body: opciones.cuerpo === undefined ? undefined : JSON.stringify(opciones.cuerpo),
             cache: 'no-store',
@@ -1103,10 +1213,13 @@ ${renderMiniAppScript()}
         return '';
       }
 
-      // Mensaje de la última decisión, para que sobreviva al repintado de la lista.
+      // Una respuesta vieja no puede reponer la tarjeta que ya se decidió.
       var ultimaDecision = '';
+      var consultaAprobaciones = 0;
+      var decisionesEnCurso = new Set();
 
       async function aprobar(id, decision, tarjeta) {
+        if (decisionesEnCurso.has(id) || tarjeta.getAttribute('data-estado-decision')) return;
         if (
           decision.id === 'always' &&
           !window.confirm(
@@ -1115,30 +1228,68 @@ ${renderMiniAppScript()}
         ) {
           return;
         }
+        // El diálogo o una respuesta lenta pueden cruzar el vencimiento entre dos ticks.
+        var marca = tarjeta.querySelector('[data-caduca]');
+        function caducada() {
+          if (!marca) return false;
+          var limite = Number(marca.getAttribute('data-caduca'));
+          return tarjeta.classList.contains('caducada') || !Number.isFinite(limite) || limite <= ahoraPC();
+        }
+        if (caducada()) {
+          actualizarCaducidades();
+          devolverFoco(marca);
+          return;
+        }
+
+        var contenedor = document.getElementById('panel-aprobaciones');
+        consultaAprobaciones += 1;
+        if (contenedor.getAttribute('aria-busy') === 'true') finCarga(contenedor, true);
+        decisionesEnCurso.add(id);
         var botones = tarjeta.querySelectorAll('button');
         for (var i = 0; i < botones.length; i += 1) botones[i].disabled = true;
+        var resultado = tarjeta.querySelector('.resultado');
+        resultado.className = 'resultado';
+        resultado.textContent = 'Esperando confirmación…';
         try {
-          await enviar('/api/approvals/' + encodeURIComponent(id), { decision: decision.id });
-          mostrarAviso('');
-          ultimaDecision = decision.hecho + ': «' + tarjeta.getAttribute('data-titulo') + '».';
-          await cargarAprobaciones();
-          // La tarjeta decidida desaparece y el foco del teclado con ella: pasa al aviso
-          // «Aprobado: …», nunca al botón de otra aprobación (no se decide dos veces).
-          var contenedor = document.getElementById('panel-aprobaciones');
-          devolverFoco(contenedor.querySelector('.resultado.chip') || contenedor);
+          var respuesta = await enviar('/api/approvals/' + encodeURIComponent(id), { decision: decision.id }, 30000);
+          if (!respuesta || respuesta.ok !== true) throw new Error('Decisión sin confirmar');
         } catch (error) {
-          var pulsado = null;
+          var vencida = caducada();
+          var sinConfirmar = !error || (!error.estado && !error.sinToken);
+          // No ofrecer otra decisión si la primera pudo llegar o la solicitud ya no existe.
+          var reintentar = !vencida && !sinConfirmar && (error.estado === 500 || error.estado === 503);
+          resultado.className = 'resultado error';
+          if (vencida) resultado.textContent = 'La solicitud caducó. Actualiza la lista para comprobar el resultado.';
+          else if (sinConfirmar) resultado.textContent = 'No se confirmó la decisión. Actualiza la lista antes de volver a decidir.';
+          else resultado.textContent = error.message || 'No se pudo aplicar la decisión.';
+          if (!reintentar) {
+            tarjeta.setAttribute('data-estado-decision', 'bloqueada');
+            if (marca && !vencida) marca.remove();
+            actualizarCaducidades();
+            devolverFoco(resultado);
+            return;
+          }
           for (var j = 0; j < botones.length; j += 1) {
             botones[j].disabled = false;
-            if (botones[j].textContent === decision.texto) pulsado = botones[j];
+            if (botones[j].textContent === decision.texto) devolverFoco(botones[j]);
           }
-          var resultado = tarjeta.querySelector('.resultado');
-          resultado.className = 'resultado error';
-          resultado.textContent =
-            error && error.message ? error.message : 'No se pudo aplicar la decisión.';
-          // El botón pulsado se desactivó y perdió el foco: vuelve a él para reintentar.
-          devolverFoco(pulsado);
+          return;
+        } finally {
+          decisionesEnCurso.delete(id);
         }
+        mostrarAviso('');
+        tarjeta.setAttribute('data-estado-decision', 'confirmada');
+        if (marca) marca.remove();
+        ultimaDecision = decision.hecho + ': «' + tarjeta.getAttribute('data-titulo') + '».';
+        resultado.textContent = ultimaDecision;
+        // Si hay otra decisión en vuelo, su tarjeta no se debe reemplazar.
+        if (decisionesEnCurso.size) {
+          devolverFoco(resultado);
+          return;
+        }
+        await cargarAprobaciones();
+        // El foco nunca pasa al botón de otra aprobación.
+        devolverFoco(contenedor.querySelector('.resultado.chip') || contenedor);
       }
 
       // Cuenta atrás de cada aprobación; al caducar se desactivan sus botones.
@@ -1159,6 +1310,16 @@ ${renderMiniAppScript()}
             }
           }
         }
+        // Ni el contador ni el lector deben anunciar como activa una solicitud vencida.
+        var total = document.querySelector('#panel-aprobaciones .total-aprobaciones');
+        if (total) {
+          var n = document.querySelectorAll('#panel-aprobaciones .aprobacion:not(.caducada):not([data-estado-decision])').length;
+          if (!total.textContent || n !== pendientesPrevios) {
+            marcarPendientes(n);
+            total.hidden = n === 0;
+            total.textContent = n + (n === 1 ? ' aprobación pendiente' : ' aprobaciones pendientes');
+          }
+        }
         recordarAprobaciones(ahora);
       }
       window.setInterval(actualizarCaducidades, 1000);
@@ -1173,7 +1334,8 @@ ${renderMiniAppScript()}
         var alguno = false;
         for (var i = 0; i < tarjetas.length; i += 1) {
           var t = tarjetas[i];
-          var texto = formato.recordatorioAprobacion(
+          var ocupada = t.getAttribute('data-estado-decision') || decisionesEnCurso.has(t.getAttribute('data-id'));
+          var texto = ocupada ? '' : formato.recordatorioAprobacion(
             { createdAt: Number(t.getAttribute('data-creada')), expiresAt: Number(t.getAttribute('data-expira')) },
             ahora
           );
@@ -1340,7 +1502,8 @@ ${renderMiniAppScript()}
       function pintarAprobaciones(contenedor, datos) {
         var foco = document.activeElement;
         var focoDentro = !!foco && foco !== contenedor && contenedor.contains(foco);
-        if (focoDentro && !ultimaDecision && foco.classList && foco.classList.contains('resultado')) ultimaDecision = foco.textContent;
+        if (focoDentro && !ultimaDecision && foco.classList && foco.classList.contains('resultado') &&
+            foco.classList.contains('chip')) ultimaDecision = foco.textContent;
         pintarListaAprobaciones(contenedor, datos);
         if (focoDentro && !contenedor.contains(document.activeElement)) {
           var tarjetaAprobaciones = contenedor.closest ? contenedor.closest('.tarjeta') : null;
@@ -1355,7 +1518,7 @@ ${renderMiniAppScript()}
           ultimaDecision = '';
         }
         var lista = listaDeAprobaciones(datos);
-        marcarPendientes(lista ? lista.length : 0);
+        if (!lista || !lista.length) marcarPendientes(0);
         if (!lista) {
           contenedor.appendChild(renderValor(datos, 0));
           return;
@@ -1364,13 +1527,7 @@ ${renderMiniAppScript()}
           contenedor.appendChild(nodo('p', 'muted', 'No hay aprobaciones pendientes.'));
           return;
         }
-        contenedor.appendChild(
-          nodo(
-            'p',
-            'muted',
-            lista.length + (lista.length === 1 ? ' aprobación pendiente' : ' aprobaciones pendientes')
-          )
-        );
+        contenedor.appendChild(nodo('p', 'muted total-aprobaciones', ''));
         for (var i = 0; i < lista.length; i += 1) {
           var item = lista[i];
           var id = idAprobacion(item);
@@ -1434,32 +1591,40 @@ ${renderMiniAppScript()}
         actualizarCaducidades();
       }
 
-      async function cargarAprobaciones() {
+      async function cargarAprobaciones(silencio) {
         var contenedor = document.getElementById('panel-aprobaciones');
-        pintarCarga(contenedor);
+        function enUso() {
+          var foco = document.activeElement;
+          return foco && contenedor.contains(foco) && (foco.tagName === 'BUTTON' || foco.tagName === 'SUMMARY');
+        }
+        if (decisionesEnCurso.size) return false;
+        if (silencio && (enUso() || contenedor.getAttribute('aria-busy') === 'true')) return true;
+        var esta = ++consultaAprobaciones;
+        if (!silencio) pintarCarga(contenedor);
         try {
-          pintarAprobaciones(contenedor, await pedir('/api/approvals'));
-          finCarga(contenedor, true);
+          var datos = await pedir('/api/approvals');
+          if (esta !== consultaAprobaciones) return true;
+          // El usuario también puede haber llegado al botón mientras se esperaba la respuesta.
+          if (!silencio || !enUso()) {
+            pintarAprobaciones(contenedor, datos);
+            finCarga(contenedor, true);
+          }
         } catch (error) {
-          avisoConexion(false);
-          pintarError(contenedor, error, cargarAprobaciones); return false;
+          if (esta !== consultaAprobaciones) return true;
+          if (silencio) {
+            if (!(error && error.sinToken)) avisoConexion(true);
+          } else {
+            avisoConexion(false);
+            pintarError(contenedor, error, cargarAprobaciones);
+          }
+          return false;
         }
         avisoConexion(false);
         return true;
       }
 
-      // Recarga periódica: sin «Cargando…» y sin repintar si el usuario está pulsando un botón.
       async function cargarAprobacionesEnSilencio() {
-        var contenedor = document.getElementById('panel-aprobaciones');
-        if (contenedor.contains(document.activeElement) && document.activeElement.tagName === 'BUTTON') return;
-        try {
-          pintarAprobaciones(contenedor, await pedir('/api/approvals'));
-          finCarga(contenedor, true);
-        } catch (error) {
-          if (!(error && error.sinToken)) avisoConexion(true);
-          return;
-        }
-        avisoConexion(false);
+        return cargarAprobaciones(true);
       }
 
       // Si el asistente deja de responder, la recarga automática lo dice y lo quita al volver.
@@ -1480,6 +1645,8 @@ ${renderMiniAppScript()}
       // Conversación de esta pestaña: el panel no guarda historial en el servidor.
       var MAX_TURNOS_CHAT = 20;
 
+      // Un fallo de fetch también puede ser una respuesta perdida DESPUÉS de
+      // actuar. No guardar un mensaje para mandarlo a ciegas al volver la red.
       function anadirTurno(clase, quien, texto) {
         var panel = document.getElementById('panel-chat');
         var turno = nodo('div', 'turno ' + clase);
@@ -1535,23 +1702,29 @@ ${renderMiniAppScript()}
           if (typeof pintarArchivos === 'function') pintarArchivos(espera, datos);
           avisoConexion(false);
           if (datos && datos.outage && typeof programarReintento === 'function') {
-            programarReintento(espera, 0);
+            programarReintento(espera, 0, datos.recibo);
           }
         } catch (error) {
-          if (error && error.sinConexion) avisoConexion(true, true);
+          if (error && error.sinConexion) {
+            avisoConexion(true, true);
+          }
           espera.className = 'turno asistente fallo';
           cuerpo.className = 'texto error';
-          cuerpo.textContent =
-            error && error.message ? error.message : 'No se pudo enviar el mensaje.';
-          var reintentar = nodo('button', 'mini', 'Reintentar');
+          cuerpo.textContent = error && error.sinConexion
+            ? 'No se ha podido confirmar la entrega. Comprueba el resultado antes de volver a enviar.'
+            : error && error.message ? error.message : 'No se pudo enviar el mensaje.';
+          var reintentar = nodo('button', 'mini', 'Revisar texto');
           reintentar.type = 'button';
           reintentar.addEventListener('click', function () {
             if (chatOcupado) return;
-            reintentar.disabled = true;
-            // Sin conexión el mensaje no llegó: se manda otra vez. Si llegó y falló el
-            // turno, se repite sin la respuesta anterior (como /reintentar).
-            if (error && error.sinConexion) enviarChat(null, texto);
-            else repetirUltimo();
+            // Sin recibo no sabemos qué se ejecutó. No repetir el turno de
+            // otra pestaña ni pisar un borrador: la persona decide si lo envía.
+            if (campo.value && campo.value !== texto) {
+              cuerpo.textContent = 'Ya tienes un borrador. Envíalo o bórralo antes de recuperar el texto.';
+              return;
+            }
+            campo.value = texto;
+            campo.focus();
           });
           espera.appendChild(reintentar);
           if (!campo.value) campo.value = texto;
@@ -1619,31 +1792,32 @@ ${renderMiniAppScript()}
       }
 
       // intentoAuto: número del reintento solo (sin red); sin él, lo pidió Nico.
-      async function repetirUltimo(intentoAuto) {
-        if (chatOcupado) return;
+      async function repetirUltimo(intentoAuto, recibo) {
+        if (chatOcupado || !reciboValido(recibo)) return;
         chatOcupado = true;
-        cancelarReintento();
+        var auto = typeof intentoAuto === 'number';
+        cancelarReintento(auto);
         // Sin reloj: «Pensando… 0 s» se quedaba congelado hasta la respuesta.
         var espera = anadirTurno('asistente esperando', 'Asistenta', 'Pensando…');
         espera.setAttribute('data-reintento', 'true');
         var cuerpo = espera.querySelector('.texto');
         try {
-          var datos = await enviar('/api/chat/retry', {}, 90000);
+          var datos = await enviar('/api/chat/retry', { recibo: recibo }, 90000);
           var respuesta = datos && typeof datos.text === 'string' ? datos.text : '';
           espera.className = 'turno asistente';
           cuerpo.textContent = respuesta.trim() ? respuesta : '(Sin respuesta de texto.)';
           if (typeof pintarArchivos === 'function') pintarArchivos(espera, datos);
           avisoConexion(false);
           chatOcupado = false;
-          if (datos && datos.outage) {
-            var auto = typeof intentoAuto === 'number';
-            // Un reintento solo que vuelve a fallar no deja otro turno: cambia el aviso.
+          if (datos && datos.outage && reciboValido(datos.recibo)) {
+            // Si aún falla, se actualiza un solo aviso para toda la secuencia.
             if (auto && notaReintento && typeof espera.remove === 'function') espera.remove();
-            programarReintento(espera, auto ? intentoAuto : 0);
-          }
-          devolverFoco(espera);
+            programarReintento(espera, auto ? intentoAuto : 0, datos.recibo);
+          } else cancelarReintento();
+          devolverFoco(notaReintento || espera);
         } catch (error) {
           chatOcupado = false;
+          cancelarReintento();
           espera.className = 'turno asistente fallo';
           cuerpo.className = 'texto error';
           cuerpo.textContent = error && error.message ? error.message : 'No se pudo repetir el mensaje.';
@@ -1659,44 +1833,64 @@ ${renderMiniAppScript()}
           otraVez.addEventListener('click', function () {
             if (chatOcupado) return;
             otraVez.disabled = true;
-            repetirUltimo();
+            // El mismo recibo solo servirá si el servidor no llegó a consumirlo.
+            repetirUltimo(undefined, recibo);
           });
           espera.appendChild(otraVez);
           devolverFoco(otraVez);
         }
       }
 
-      // Sin internet o con el modelo caído el turno no llegaba al modelo y el panel se
-      // quedaba ahí: como en Telegram, ahora lo reintenta solo (1, 2, 5, 10 y 15 min).
-      // Un mensaje nuevo o «Reintentar» lo cancela; cerrar la página también.
+      // Solo un fallo recuperable confirmado por el daemon, nunca un último
+      // mensaje implícito. El recibo vive en la función, no en la URL o el DOM.
       var ESPERAS_SIN_RED = [60, 120, 300, 600, 900];
       var reintentoSolo = null;
       var notaReintento = null;
-      function cancelarReintento() {
-        if (reintentoSolo === null) return;
-        window.clearTimeout(reintentoSolo);
-        reintentoSolo = null;
+      function reciboValido(valor) {
+        return typeof valor === 'string' && /^[a-f0-9]{32}$/.test(valor);
       }
-      function programarReintento(turno, intento) {
-        cancelarReintento();
+      function cancelarReintento(enCurso) {
+        if (reintentoSolo !== null) window.clearTimeout(reintentoSolo);
+        reintentoSolo = null;
+        if (!notaReintento) return;
+        if (enCurso) notaReintento.textContent = 'Reintentando…';
+        else {
+          notaReintento.remove();
+          notaReintento = null;
+        }
+      }
+      function programarReintento(turno, intento, recibo) {
+        if (!reciboValido(recibo)) {
+          cancelarReintento();
+          return;
+        }
+        cancelarReintento(intento > 0);
         var segundos = ESPERAS_SIN_RED[intento];
         var texto =
           segundos === undefined
-            ? 'Sigo sin poder hablar con el modelo, así que dejo de reintentarlo yo solo. Pulsa Reintentar o escríbemelo cuando vuelva la conexión.'
+            ? 'Sigo sin poder hablar con el modelo, así que dejo de reintentarlo yo solo. '
             : 'Lo reintento yo solo en ' +
               (segundos < 60 ? segundos + ' s' : segundos / 60 + ' min') +
-              ' (si me escribes otra cosa, lo dejo).';
-        if (intento > 0 && notaReintento) notaReintento.textContent = texto;
-        else {
-          notaReintento = nodo('p', 'muted reintento-solo', texto);
+              ' (si me escribes otra cosa, lo dejo). ';
+        if (!notaReintento) {
+          notaReintento = nodo('p', 'muted reintento-solo', '');
           notaReintento.setAttribute('role', 'status');
           turno.appendChild(notaReintento);
         }
+        notaReintento.textContent = texto;
+        var ahora = nodo('button', 'mini', 'Reintentar ahora');
+        ahora.type = 'button';
+        ahora.addEventListener('click', function () {
+          if (!chatOcupado && ahora.parentNode === notaReintento && notaReintento)
+            repetirUltimo(undefined, recibo);
+        });
+        notaReintento.appendChild(ahora);
         if (segundos === undefined) return;
-        reintentoSolo = window.setTimeout(function () {
-          reintentoSolo = null;
-          repetirUltimo(intento + 1);
+        var este = window.setTimeout(function () {
+          if (reintentoSolo !== este) return;
+          repetirUltimo(intento + 1, recibo);
         }, segundos * 1000);
+        reintentoSolo = este;
       }
 
       // Al pulsar «Reintentar» el botón se desactiva y el foco del teclado se pierde
@@ -1713,18 +1907,48 @@ ${renderMiniAppScript()}
       // true mientras un mensaje o un «Reintentar» del chat espera respuesta.
       var chatOcupado = false;
 
+      // Un botón que manda un POST de edición y recarga su tarjeta: mientras
+      // espera se desactiva; si falla, el aviso dice por qué (403 = edición
+      // apagada con PA_PANEL_EDIT=1, 409 = doble toque o estado que no admite
+      // la acción). La recarga repinta los botones, así que no hace falta
+      // reactivarlos a mano cuando sale bien.
+      function accionPanel(boton, ruta, cuerpo, recargar) {
+        boton.setAttribute('type', 'button');
+        boton.addEventListener('click', async function () {
+          boton.disabled = true;
+          try {
+            var r = await enviar(ruta, cuerpo || {});
+            if (r && r.mensaje) mostrarAviso(r.mensaje);
+            await recargar();
+          } catch (error) {
+            mostrarAviso(error && error.message ? error.message : 'No se pudo hacer el cambio.');
+            boton.disabled = false;
+          }
+        });
+      }
+
+      function botonPanel(texto, ruta, cuerpo, recargar) {
+        var boton = nodo('button', 'mini', texto);
+        accionPanel(boton, ruta, cuerpo, recargar);
+        return boton;
+      }
+
       async function cargarObjetivos() {
         var contenedor = document.getElementById('panel-objetivos');
         pintarCarga(contenedor);
         try {
           var objetivos = await pedir('/api/goals');
           if (!Array.isArray(objetivos)) throw new Error('Respuesta de objetivos inválida');
-          contenedor.replaceChildren(nodo('p', 'muted', 'Solo lectura: para cambiar un objetivo, pídelo en el chat o en Telegram.'));
+          contenedor.replaceChildren(nodo('p', 'muted', 'Pausar, reanudar, marcar pasos y cancelar (con un segundo toque) se hace aquí; activar sigue siendo en Telegram (/metas).'));
           if (!objetivos.length) contenedor.appendChild(nodo('p', 'muted', 'No hay objetivos del propietario.'));
           var claseEstado = { active: 'ok', done: 'ok', blocked: 'mal', cancelled: 'mal' };
           var estados = { proposed: 'Propuesto', active: 'Activo', paused: 'Pausado', blocked: 'Bloqueado', done: 'Terminado', cancelled: 'Cancelado' };
           objetivos.forEach(function (objetivo) {
             var tarjeta = nodo('section', 'sesion');
+            if (typeof objetivo.id === 'string' && /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(objetivo.id)) {
+              tarjeta.id = 'seguimiento-objetivo-' + objetivo.id;
+              tarjeta.tabIndex = -1;
+            }
             // Un objetivo sin título o sin estado no debe dejar un encabezado vacío ni «undefined».
             var titulo = typeof objetivo.title === 'string' && objetivo.title.trim() ? objetivo.title : '(sin título)';
             tarjeta.appendChild(nodo('h3', null, titulo));
@@ -1733,25 +1957,94 @@ ${renderMiniAppScript()}
             var progreso = formato.progresoPlan(objetivo.plan);
             linea.appendChild(nodo('span', 'muted', (progreso ? ' ' + progreso + ' · ' : ' ') + 'Hilo: ' + (objetivo.thread || '—')));
             tarjeta.appendChild(linea);
-            if (objetivo.status === 'blocked' && objetivo.blockedReason) tarjeta.appendChild(nodo('p', 'error', 'Bloqueado: ' + objetivo.blockedReason));
-                        var detalles = document.createElement('details');
+            var bloqueada = objetivo.status === 'blocked';
+            if (bloqueada) {
+              var pregunta = typeof objetivo.blockedReason === 'string' ? objetivo.blockedReason.trim() : '';
+              tarjeta.appendChild(nodo('p', 'error', 'Necesito tu respuesta' + (pregunta ? ': ' + pregunta : '.')));
+            }
+            var detalles = document.createElement('details');
             detalles.appendChild(nodo('summary', null, 'Plan y contexto'));
             detalles.appendChild(nodo('p', 'muted', 'ID: ' + (objetivo.id || '—') + ' · Ámbito: ' + (objetivo.scope || '—')));
             var lista = document.createElement('ul');
             // Un objetivo sin plan (o con un paso raro) no debe tumbar toda la tarjeta.
             var pasos = Array.isArray(objetivo.plan) ? objetivo.plan : [];
-            pasos.forEach(function (paso) {
+            pasos.forEach(function (paso, indice) {
               if (!paso || typeof paso !== 'object') return;
-              lista.appendChild(nodo('li', null, (paso.done ? '✓ Hecho: ' : '○ Pendiente: ') + (paso.text || '')));
+              var item = nodo('li', null, (paso.done ? '✓ Hecho: ' : '○ Pendiente: ') + (paso.text || ''));
+              // Marcar un paso: solo en metas en marcha o en pausa (una
+              // bloqueada espera tu respuesta en el chat, no un toque aquí).
+              if (
+                !paso.done &&
+                (objetivo.status === 'active' || objetivo.status === 'paused')
+              ) {
+                item.appendChild(document.createTextNode(' '));
+                item.appendChild(
+                  botonPanel(
+                    'Hecho',
+                    '/api/goals/' + encodeURIComponent(objetivo.id) + '/avance',
+                    { paso: indice + 1 },
+                    cargarObjetivos,
+                  ),
+                );
+              }
+              lista.appendChild(item);
             });
             if (lista.children.length) detalles.appendChild(lista);
             else detalles.appendChild(nodo('p', 'muted', 'Sin plan todavía.'));
-            if (objetivo.blockedReason) detalles.appendChild(nodo('p', 'texto', 'Bloqueo: ' + objetivo.blockedReason));
+            if (!bloqueada && objetivo.blockedReason) detalles.appendChild(nodo('p', 'texto', 'Bloqueo: ' + objetivo.blockedReason));
             if (objetivo.lastOutcome) detalles.appendChild(nodo('p', 'texto', 'Último resultado: ' + objetivo.lastOutcome));
             detalles.appendChild(nodo('p', 'muted', 'Actualizado: ' + (formato.formatearCampo('updatedAt', objetivo.updatedAt) || objetivo.updatedAt)));
             tarjeta.appendChild(detalles);
+            // Pausar / reanudar / cancelar: las mismas acciones que /metas, sin
+            // modelo. Cancelar pide un segundo toque, como en Telegram: el
+            // primero solo arma el botón; el segundo manda confirmado: true.
+            // Una bloqueada no se reanuda desde aquí: espera tu respuesta en el
+            // chat (el toque no cuenta como respuesta).
+            var acciones = nodo('p', null);
+            var rutaMeta = '/api/goals/' + encodeURIComponent(objetivo.id);
+            if (objetivo.status === 'active') {
+              acciones.appendChild(botonPanel('⏸ Pausar', rutaMeta + '/pausar', {}, cargarObjetivos));
+              acciones.appendChild(document.createTextNode(' '));
+            }
+            if (objetivo.status === 'paused') {
+              acciones.appendChild(botonPanel('▶️ Reanudar', rutaMeta + '/reanudar', {}, cargarObjetivos));
+              acciones.appendChild(document.createTextNode(' '));
+            }
+            if (objetivo.status === 'proposed') {
+              acciones.appendChild(nodo('span', 'muted', 'Actívala en Telegram (/metas). '));
+            }
+            if (
+              objetivo.status === 'proposed' ||
+              objetivo.status === 'active' ||
+              objetivo.status === 'paused' ||
+              objetivo.status === 'blocked'
+            ) {
+              var cancelar = nodo('button', 'mini', '🗑️ Cancelar');
+              cancelar.addEventListener('click', async function () {
+                if (cancelar.getAttribute('data-armado') !== 'si') {
+                  cancelar.setAttribute('data-armado', 'si');
+                  cancelar.textContent = '¿Seguro? Toca otra vez para cancelar';
+                  return;
+                }
+                cancelar.disabled = true;
+                try {
+                  var r = await enviar(rutaMeta + '/cancelar', { confirmado: true });
+                  if (r && r.mensaje) mostrarAviso(r.mensaje);
+                  await cargarObjetivos();
+                } catch (error) {
+                  mostrarAviso(
+                    error && error.message ? error.message : 'No se pudo cancelar el objetivo.',
+                  );
+                  cancelar.disabled = false;
+                }
+              });
+              cancelar.setAttribute('type', 'button');
+              acciones.appendChild(cancelar);
+            }
+            if (acciones.children.length) tarjeta.appendChild(acciones);
             if (objetivo.panelChatAvailable) {
-              var enlace = nodo('a', null, 'Ir al chat principal del panel');
+              var enlace = nodo('a', null, bloqueada ? 'Responder en el chat del panel' : 'Ir al chat principal del panel');
+              if (bloqueada) enlace.setAttribute('aria-label', 'Responder en el chat del panel a «' + titulo + '»');
               enlace.href = '#titulo-chat';
               // Lleva el foco al cuadro del chat, no solo la vista: así se escribe sin buscarlo.
               enlace.addEventListener('click', function (evento) {
@@ -1762,7 +2055,26 @@ ${renderMiniAppScript()}
                 campoChat.focus();
               });
               tarjeta.appendChild(enlace);
-              tarjeta.appendChild(nodo('p', 'muted', 'El chat no modifica este objetivo automáticamente.'));
+              tarjeta.appendChild(nodo('p', 'muted', bloqueada
+                ? 'Escribe tu decisión e indica el nombre de la meta. Abrir el chat no la reanuda.'
+                : 'El chat no modifica este objetivo automáticamente.'));
+            } else if (bloqueada) {
+              if (objetivo.telegramAnswer) {
+                var bot = objetivo.telegramAnswer.bot;
+                if (typeof bot === 'string' && /^[A-Za-z][A-Za-z0-9_]{4,31}$/.test(bot)) {
+                  var abrirTelegram = nodo('a', null, 'Abrir Telegram');
+                  abrirTelegram.href = 'https://t.me/' + bot;
+                  abrirTelegram.setAttribute('target', '_blank');
+                  abrirTelegram.setAttribute('rel', 'noopener noreferrer');
+                  abrirTelegram.setAttribute('aria-label', 'Abrir Telegram para responder a «' + titulo + '»');
+                  tarjeta.appendChild(abrirTelegram);
+                }
+                tarjeta.appendChild(nodo('p', 'muted',
+                  'En el chat privado de Asistenta en Telegram, usa «Responder» sobre el aviso de esta meta en su hilo original. Si has seleccionado otro tema con /topic, vuelve a ese hilo antes de responder.'));
+              } else {
+                tarjeta.appendChild(nodo('p', 'muted',
+                  'Este hilo no se puede abrir desde el panel. Busca el aviso en la conversación original; el chat principal del panel no sirve para responder a esta meta.'));
+              }
             } else tarjeta.appendChild(nodo('p', 'muted', 'Continúa en el hilo original de Telegram: ' + objetivo.thread + '. El chat del panel solo abre el principal.'));
             contenedor.appendChild(tarjeta);
           });
@@ -2514,11 +2826,109 @@ ${renderMiniAppScript()}
         return true;
       }
 
+      var consultaSeguimiento = 0;
+      function pintarSeguimiento(contenedor, datos) {
+        if (!datos || !datos.grupos || !Array.isArray(datos.incompletas))
+          throw new Error('Respuesta de Seguimiento inválida');
+        var secciones = [
+          ['decision', 'Necesita tu decisión'],
+          ['espera', 'Esperando'],
+          ['comprobado', 'Hecho con evidencia']
+        ];
+        var fuentes = { tareas: 'Tareas', objetivos: 'Objetivos', encargos: 'Entre dispositivos' };
+        var avisoRegistro = nodo('p', 'muted', '');
+        avisoRegistro.setAttribute('role', 'status');
+        var contenido = [];
+        var pendientes = datos.incompletas.filter(function (f) { return Object.hasOwn(fuentes, f); });
+        if (pendientes.length)
+          contenido.push(nodo('p', 'aviso', 'Vista incompleta. Sin acceso a: ' + pendientes.map(function (f) { return fuentes[f]; }).join(', ') + '.'));
+        var n = 0;
+        secciones.forEach(function (seccion) {
+          var bloque = datos.grupos[seccion[0]];
+          if (!bloque || !Array.isArray(bloque.filas) || !Number.isSafeInteger(bloque.total) || bloque.total < bloque.filas.length)
+            throw new Error('Respuesta de Seguimiento inválida');
+          n += bloque.total;
+          if (!bloque.filas.length) return;
+          contenido.push(nodo('h3', null, seccion[1]));
+          var lista = nodo('ul', 'tareas');
+          bloque.filas.forEach(function (fila) {
+            if (!fila || typeof fila.titulo !== 'string' || typeof fila.detalle !== 'string' || typeof fila.ancla !== 'string' ||
+                !/^seguimiento-(?:tarea-[1-9][0-9]{0,15}|objetivo-[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}|encargo-[a-f0-9]{24})$/.test(fila.ancla))
+              return;
+            var elemento = nodo('li', 'texto');
+            var enlace = nodo('a', null, fila.titulo);
+            enlace.setAttribute('href', '#' + fila.ancla);
+            enlace.addEventListener('click', function (evento) {
+              var registro = document.getElementById(fila.ancla);
+              if (!registro) {
+                evento.preventDefault();
+                avisoRegistro.textContent = 'El registro ya no está a la vista. Refresca su tarjeta y Seguimiento.';
+                return;
+              }
+              if (registro.tagName === 'DETAILS') registro.open = true;
+              avisoRegistro.textContent = '';
+              registro.focus();
+            });
+            elemento.appendChild(enlace);
+            elemento.appendChild(nodo('p', 'muted', fila.detalle));
+            if (typeof fila.fecha === 'number' && fila.fecha > 0) {
+              var cuando = new Date(fila.fecha);
+              if (Number.isFinite(cuando.getTime())) {
+                var hora = nodo('time', 'muted', cuando.toLocaleString('es-ES', { dateStyle: 'short', timeStyle: 'short' }));
+                hora.dateTime = cuando.toISOString();
+                elemento.appendChild(hora);
+              }
+            }
+            lista.appendChild(elemento);
+          });
+          contenido.push(lista);
+          if (bloque.total > lista.children.length)
+            contenido.push(nodo('p', 'muted', 'Mostrando ' + lista.children.length + ' de ' + bloque.total + '.'));
+        });
+        if (!n && !pendientes.length)
+          contenido.push(nodo('p', 'muted', 'No hay elementos en Seguimiento.'));
+        contenido.push(avisoRegistro);
+        contenedor.replaceChildren.apply(contenedor, contenido);
+      }
+
+      async function cargarSeguimiento() {
+        var contenedor = document.getElementById('panel-seguimiento');
+        var consulta = ++consultaSeguimiento;
+        var clave = token;
+        pintarCarga(contenedor);
+        try {
+          var datos = await pedir('/api/seguimiento');
+          if (consulta !== consultaSeguimiento || clave !== token) return true;
+          pintarSeguimiento(contenedor, datos);
+          finCarga(contenedor, true);
+          return datos.incompletas.length === 0;
+        } catch (error) {
+          if (consulta !== consultaSeguimiento || clave !== token) return true;
+          pintarError(contenedor, error, cargarSeguimiento);
+          return false;
+        }
+      }
+
       // silencio = true: recarga al volver a la pestaña, sin «Cargando…» y sin tapar lo que ya se ve si falla.
       function filaTarea(t) {
         var texto = t.dia + (t.hora ? ' ' + t.hora : '') + ' · ' + t.titulo + (t.repite ? ' (' + t.repite + ')' : '');
         var fila = nodo('li', 'texto', texto + ' ');
+        if (Number.isSafeInteger(t.id) && t.id > 0) {
+          fila.id = 'seguimiento-tarea-' + t.id;
+          fila.tabIndex = -1;
+        }
         fila.appendChild(insignia('', t.estado));
+        if (t.agente) fila.appendChild(nodo('span', 'muted', ' · ' + t.agente));
+        if (typeof t.id === 'number' && t.estado !== 'hecho') {
+          fila.appendChild(document.createTextNode(' '));
+          fila.appendChild(botonPanel('Hecho', '/api/tareas/' + t.id + '/completar', {}, cargarTareas));
+          fila.appendChild(document.createTextNode(' '));
+          fila.appendChild(botonPanel('Posponer', '/api/tareas/' + t.id + '/posponer', {}, cargarTareas));
+          if (!t.agenteFase || t.agenteFase === 'done' || t.agenteFase === 'failed') {
+            fila.appendChild(document.createTextNode(' '));
+            fila.appendChild(botonPanel('Al agente', '/api/tareas/' + t.id + '/agente', {}, cargarTareas));
+          }
+        }
         return fila;
       }
 
@@ -2528,8 +2938,55 @@ ${renderMiniAppScript()}
         try {
           var datos = await pedir('/api/tareas');
           if (!datos || !Array.isArray(datos.tareas) || !Array.isArray(datos.atrasadas)) throw new Error('Respuesta de tareas inválida');
-          contenedor.replaceChildren(nodo('p', 'muted', 'Solo lectura: para apuntar o cambiar una tarea, pídelo en el chat.'));
-          if (!datos.tareas.length && !datos.atrasadas.length) contenedor.appendChild(nodo('p', 'muted', 'No tienes tareas esta semana.'));
+          contenedor.replaceChildren();
+          if (Array.isArray(datos.encargos) && datos.encargos.length) {
+            contenedor.appendChild(nodo('h3', null, 'Entre dispositivos'));
+            datos.encargos.forEach(function (orden, i) {
+              var detalle = nodo('details', 'sesion');
+              if (typeof orden.referencia === 'string' && /^[a-f0-9]{24}$/.test(orden.referencia)) {
+                detalle.id = 'seguimiento-encargo-' + orden.referencia;
+                detalle.tabIndex = -1;
+              }
+              detalle.open = i === 0;
+              var hora = new Date(orden.inicio).toLocaleString('es-ES', { dateStyle: 'short', timeStyle: 'short' });
+              detalle.appendChild(nodo('summary', 'texto', 'Encargo del ' + hora));
+              var historial = nodo('ol', 'tareas');
+              orden.pasos.forEach(function (paso, j) {
+                var fila = nodo('li', 'texto', paso);
+                historial.appendChild(fila);
+                var local = orden.local;
+                if (!local || local.paso !== j + 1 || typeof local.ref !== 'string' || !/^[a-f0-9]{32}$/.test(local.ref)) return;
+                var nota = nodo('p', 'muted', 'Solo consulta el registro de este PC. No verifica la entrega en Mensajes o WhatsApp ni vuelve a tocar el iPhone.');
+                nota.id = 'alcance-recibo-' + i;
+                fila.appendChild(nota);
+                var boton = nodo('button', 'mini', 'Comprobar el recibo local');
+                boton.type = 'button';
+                boton.setAttribute('aria-describedby', nota.id);
+                fila.appendChild(boton);
+                var estado = nodo('p', 'muted', '');
+                estado.setAttribute('role', 'status');
+                fila.appendChild(estado);
+                boton.addEventListener('click', async function () {
+                  if (boton.disabled) return;
+                  boton.disabled = true;
+                  estado.textContent = 'Consultando el registro local…';
+                  try {
+                    var r = await enviar('/api/encargos/recibo', { tipo: 'recibo-iphone-local', ref: local.ref, confirmado: true }, 10000);
+                    if (!r || (r.estado !== 'verificado' && r.estado !== 'pendiente')) throw new Error();
+                    estado.textContent = r.estado === 'verificado' ? 'El recibo figura como verificado en el registro local.' : 'El recibo sigue pendiente en el registro local.';
+                  } catch (e) {
+                    estado.textContent = 'No se ha podido comprobar el recibo. No se ha repetido la acción.';
+                  }
+                });
+              });
+              detalle.appendChild(historial);
+              if (orden.parcial) detalle.appendChild(nodo('p', 'muted', 'Historial parcial: se muestran los primeros pasos.'));
+              contenedor.appendChild(detalle);
+            });
+            contenedor.appendChild(nodo('p', 'muted', 'Si falta confirmación o registro, compruébalo antes de repetir. Por voz, di «Estado del último encargo».'));
+          }
+          if (datos.tareas.length || datos.atrasadas.length) contenedor.appendChild(nodo('p', 'muted', 'Para añadir una tarea o cambiarle la fecha, pídelo en el chat.'));
+          else contenedor.appendChild(nodo('p', 'muted', 'No tienes tareas esta semana.'));
           if (datos.atrasadas.length) {
             contenedor.appendChild(nodo('h3', null, 'Atrasadas'));
             var lista1 = nodo('ul', 'tareas');
@@ -2783,7 +3240,7 @@ ${renderMiniAppScript()}
             ['Recordatorios', datos.recordatorios, 'No hay recordatorios.'],
             ['Páginas y precios vigilados', datos.vigilancias, 'No vigilo ninguna página.'],
             ['Disparadores', datos.disparadores, 'No hay disparadores.'],
-            ['Ojo de águila', datos.ojo, '']
+            ['Ojo de águila', datos.ojo, 'El ojo de águila no vigila nada.']
           ].forEach(function (grupo) {
             var filas = Array.isArray(grupo[1]) ? grupo[1] : [];
             var seccion = nodo('section', 'sesion programado');
@@ -2815,7 +3272,7 @@ ${renderMiniAppScript()}
           // «Reintentar») y desaparece, va al título de la tarjeta y no al principio de la página.
           var foco = document.activeElement;
           var focoDentro = silencio === true && !!foco && foco !== contenedor && contenedor.contains(foco);
-          contenedor.replaceChildren(nodo('p', 'muted', 'Solo lectura: para crear o cambiar una rutina, pídemelo en el chat, por ejemplo «cada mañana a las 8 el resumen del día».'));
+          contenedor.replaceChildren(nodo('p', 'muted', 'Pausar y reanudar se hacen aquí; para crear o cambiar una rutina, pídemelo en el chat, por ejemplo «cada mañana a las 8 el resumen del día».'));
           if (!rutinas.length) contenedor.appendChild(nodo('p', 'muted', 'No hay rutinas programadas.'));
           rutinas.forEach(function (rutina) {
             var tarjeta = nodo('section', 'sesion rutina');
@@ -2824,6 +3281,14 @@ ${renderMiniAppScript()}
             if (rutina.comando) titulo.appendChild(insignia('', 'comando'));
             if (!rutina.activa) titulo.appendChild(insignia('mal', 'Pausada'));
             tarjeta.appendChild(titulo);
+            tarjeta.appendChild(
+              botonPanel(
+                rutina.activa ? '⏸ Pausar' : '▶️ Reanudar',
+                '/api/routines/' + (rutina.activa ? 'pausar' : 'reanudar'),
+                { nombre: rutina.nombre },
+                cargarRutinas,
+              ),
+            );
             if (rutina.activa) tarjeta.appendChild(nodo('p', 'texto', 'Próxima: ' + rutina.proxima));
             tarjeta.appendChild(nodo('p', 'muted', 'Horario: ' + rutina.horario));
             tarjeta.appendChild(nodo('p', 'muted', 'Última: ' + (rutina.ultima || 'todavía no se ha ejecutado')));
@@ -2953,6 +3418,7 @@ ${renderMiniAppScript()}
       }
 
       var refrescos = {
+        seguimiento: cargarSeguimiento,
         objetivos: cargarObjetivos,
         rutinas: cargarRutinas,
         programado: cargarProgramado,
@@ -2978,6 +3444,7 @@ ${renderMiniAppScript()}
         marca.textContent = 'Actualizando…';
         document.body.setAttribute('aria-busy', 'true');
         Promise.all([
+          cargarSeguimiento(),
           cargarObjetivos(),
           cargarRutinas(),
           cargarFunciones(),
@@ -3017,7 +3484,11 @@ ${renderMiniAppScript()}
         var campo = document.getElementById('campo-token');
         var valor = campo.value.trim();
         if (!valor) return;
+        vistaEncargo = nuevaVista();
         token = valor;
+        var seguimiento = document.getElementById('panel-seguimiento');
+        seguimiento.replaceChildren();
+        finCarga(seguimiento, false);
         try {
           window.localStorage.setItem(CLAVE_TOKEN, valor);
         } catch (error) {}
@@ -3082,6 +3553,8 @@ ${renderMiniAppScript()}
 
       var formularioChat = document.getElementById('form-chat');
       formularioChat.addEventListener('submit', enviarChat);
+      // Si el navegador conserva la página al navegar atrás, no reactivar un temporizador viejo.
+      window.addEventListener('pagehide', function () { cancelarReintento(); });
       document.getElementById('texto-chat').addEventListener('keydown', function (evento) {
         if (evento.key === 'Enter' && !evento.shiftKey && !evento.isComposing) {
           evento.preventDefault();
@@ -3139,24 +3612,47 @@ ${renderMiniAppScript()}
 </html>`;
 }
 
-export function renderManifest(): string {
+export function renderManifest(cfg: AvatarConfig = avatarConfig()): string {
   return JSON.stringify({
-    name: 'Asistenta',
-    short_name: 'Asistenta',
-    description: 'Panel local de Asistenta: chat, aprobaciones y estado.',
+    name: cfg.nombre,
+    short_name: cfg.nombre.slice(0, 12),
+    description: `Panel local de ${cfg.nombre}: chat, voz, aprobaciones y estado.`,
     lang: 'es',
     id: '/',
     start_url: '/',
     scope: '/',
     display: 'standalone',
-    background_color: '#0b0f14',
-    theme_color: '#0b0f14',
+    display_override: ['standalone', 'minimal-ui'],
+    orientation: 'any',
+    categories: ['productivity', 'utilities'],
+    background_color: cfg.fondo,
+    theme_color: cfg.fondo,
+    // PNG 192/512 reales (generados en avatar.ts): un SVG en data URI no
+    // cuenta para la instalabilidad de Chrome/Android.
     icons: [
+      { src: '/icon-192.png', sizes: '192x192', type: 'image/png', purpose: 'any' },
+      { src: '/icon-512.png', sizes: '512x512', type: 'image/png', purpose: 'any' },
+      { src: '/icon-maskable-512.png', sizes: '512x512', type: 'image/png', purpose: 'maskable' },
+    ],
+    shortcuts: [
       {
-        src: ICON_DATA_URI,
-        sizes: 'any',
-        type: 'image/svg+xml',
-        purpose: 'any',
+        name: 'Hablar',
+        short_name: 'Voz',
+        description: `Hablar con ${cfg.nombre} desde el móvil`,
+        url: '/voz',
+        icons: [{ src: '/icon-192.png', sizes: '192x192', type: 'image/png' }],
+      },
+      {
+        name: 'Chat',
+        short_name: 'Chat',
+        url: '/#tarjeta-chat',
+        icons: [{ src: '/icon-192.png', sizes: '192x192', type: 'image/png' }],
+      },
+      {
+        name: 'Estado',
+        short_name: 'Estado',
+        url: '/#tarjeta-estado',
+        icons: [{ src: '/icon-192.png', sizes: '192x192', type: 'image/png' }],
       },
     ],
   });
@@ -3165,8 +3661,16 @@ export function renderManifest(): string {
 export function renderServiceWorker(): string {
   return `'use strict';
 
-const CACHE = 'asistenta-webui-v1';
-const CORE = ['/', '/manifest.webmanifest'];
+const CACHE = 'asistenta-webui-v2';
+const CORE = [
+  '/',
+  '/voz',
+  '/manifest.webmanifest',
+  '/icon-192.png',
+  '/icon-512.png',
+  '/icon-maskable-512.png',
+  '/icon-180.png'
+];
 
 self.addEventListener('install', function (event) {
   event.waitUntil(
@@ -3225,14 +3729,15 @@ self.addEventListener('fetch', function (event) {
     return;
   }
 
-  // La pagina se intenta fresca; si no hay red, se sirve la copia del install.
+  // La página se intenta fresca; sin red, la copia del install de ESA ruta
+  // (/voz sin red abre la pantalla de voz, no el panel).
   if (peticion.mode === 'navigate') {
     event.respondWith(
       fetch(peticion).catch(function () {
         return caches
-          .match('/')
+          .match(url.pathname)
           .then(function (copia) {
-            return copia || caches.match('/manifest.webmanifest');
+            return copia || caches.match('/');
           })
           .then(function (copia) {
             return (
@@ -3248,7 +3753,12 @@ self.addEventListener('fetch', function (event) {
     return;
   }
 
-  if (url.pathname === '/manifest.webmanifest') {
+  // Manifest e iconos: copia primero (el avatar cambia solo al reconfigurar,
+  // y la caché se renueva con cada versión del service worker).
+  if (
+    url.pathname === '/manifest.webmanifest' ||
+    url.pathname.indexOf('/icon-') === 0
+  ) {
     event.respondWith(
       caches.match(peticion).then(function (copia) {
         return copia || fetch(peticion);

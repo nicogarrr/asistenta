@@ -11,7 +11,7 @@ import {
   resumenOrden,
   validarOrden,
 } from '../src/iphone/ordenes.js';
-import { Gate } from '../src/permissions.js';
+import { ACTION_SCOPED_TOOLS, approvalScopeKey, Gate } from '../src/permissions.js';
 import { createIphoneOrdenTool, type IphoneOrdenDeps } from '../src/tools/iphone-orden.js';
 import { startWebUi } from '../src/webui/server.js';
 
@@ -145,11 +145,15 @@ describe('herramienta iphone_orden', () => {
     expect(enviados).toEqual([]);
   });
 
-  it('si el correo falla, no queda pendiente', async () => {
+  it('si el correo falla, queda pendiente para el polling (30 min)', async () => {
     const s = tmpStore();
     const { run } = toolCon(s, { enviar: async () => ({ ok: false, error: 'SMTP caído' }) });
-    expect(await run({ action: 'recordatorio', texto: 'pan' })).toContain('SMTP caído');
-    expect(s.pendientes()).toEqual([]);
+    const out = await run({ action: 'recordatorio', texto: 'pan' });
+    expect(out).toContain('SMTP caído');
+    expect(out).toContain('polling');
+    expect(s.recogerPendientes().map((o) => o.accion)).toEqual(['recordatorio']);
+    // Recogida una vez: la segunda recogida no la vuelve a entregar.
+    expect(s.recogerPendientes()).toEqual([]);
   });
 
   it('falta un dato: lo dice y no manda', async () => {
@@ -179,19 +183,80 @@ describe('herramienta iphone_orden', () => {
     expect(out).toContain('#1 poner «Rosalía»');
   });
 
-  it('la Gate pregunta cada orden; estado y configurar son lectura', () => {
+  it('la Gate pregunta cada orden; estado, configurar y ping son lectura', () => {
     const gate = new Gate();
     const c = (args: Record<string, unknown>) =>
       gate.classifyEffect({ tool: 'iphone_orden', args, actor: 'test' });
     expect(c({ action: 'whatsapp', para: 'Mamá', texto: 'hola' })).toBeNull();
+    expect(c({ action: 'llamada', para: 'Mamá' })).toBeNull();
     expect(c({ action: 'abrir_app', app: 'Mail' })).toBeNull();
+    expect(c({ action: 'linterna', modo: 'encender' })).toBeNull();
     expect(c({ action: 'estado' })).toBe('lee');
     expect(c({ action: 'configurar' })).toBe('lee');
+    expect(c({ action: 'ping' })).toBe('lee');
+  });
+
+  it('«Siempre» del iPhone vale por acción+argumentos, no por herramienta', () => {
+    for (const tool of ['iphone_orden', 'iphone', 'iphone_pantalla']) {
+      expect(ACTION_SCOPED_TOOLS.has(tool)).toBe(true);
+    }
+    const a = approvalScopeKey({
+      tool: 'iphone_orden',
+      args: { action: 'abrir_app', app: 'Mail' },
+    });
+    const b = approvalScopeKey({
+      tool: 'iphone_orden',
+      args: { action: 'abrir_app', app: 'Maps' },
+    });
+    const c = approvalScopeKey({
+      tool: 'iphone_orden',
+      args: { action: 'whatsapp', para: 'Mamá', texto: 'hola' },
+    });
+    expect(a).toMatch(/^iphone_orden:abrir_app:/);
+    expect(a).not.toBe(b);
+    expect(c).toMatch(/^iphone_orden:whatsapp:/);
+    expect(c).not.toBe('iphone_orden');
+  });
+});
+
+describe('catálogo ampliado', () => {
+  it('valida las acciones nuevas y descarta campos que no viajan', () => {
+    expect(validarOrden('abrir_url', { url: 'https://example.com/x' })).toEqual({
+      params: { url: 'https://example.com/x' },
+    });
+    expect(validarOrden('abrir_url', { url: 'tel:+34600000000' })).toHaveProperty('error');
+    expect(validarOrden('abrir_url', { url: 'no es url' })).toHaveProperty('error');
+    expect(validarOrden('temporizador', { minutos: '1,5' })).toEqual({
+      params: { minutos: '1.5' },
+    });
+    expect(validarOrden('temporizador', { minutos: '0' })).toHaveProperty('error');
+    expect(validarOrden('brillo', { nivel: '40%' })).toEqual({ params: { nivel: '40' } });
+    expect(validarOrden('brillo', { nivel: '140' })).toHaveProperty('error');
+    expect(validarOrden('linterna', { modo: 'ALTERNAR' })).toEqual({
+      params: { modo: 'alternar' },
+    });
+    expect(validarOrden('foco', { modo: 'alternar' })).toHaveProperty('error');
+    expect(validarOrden('ping', { texto: 'sobra' })).toEqual({ params: {} });
+    expect(resumenOrden({ accion: 'llamada', para: 'Mamá' })).toBe('llamar a Mamá');
+    expect(resumenOrden({ accion: 'ping' })).toContain('ping');
+  });
+
+  it('polling: entrega una vez, caduca a los 30 min y sigue pendiente hasta confirmar', () => {
+    let ahora = 1_000_000;
+    const s = tmpStore(() => ahora);
+    const o = s.crear('linterna', { modo: 'encender' });
+    expect(s.recogerPendientes()).toEqual([o]);
+    expect(s.recogerPendientes()).toEqual([]);
+    expect(s.pendientes().map((p) => p.id)).toEqual([o.id]);
+    const vieja = s.crear('abrir_app', { app: 'Mail' });
+    ahora += 31 * 60_000;
+    expect(s.recogerPendientes()).toEqual([]);
+    expect(s.pendiente(vieja.id)).not.toBeNull();
   });
 });
 
 describe('recetas de /atajos', () => {
-  it('llevan remitente, clave, URL de resultado y las 6 acciones', () => {
+  it('llevan remitente, clave, URLs de resultado y polling, y todas las acciones', () => {
     const t = recetasOrdenes({
       remitente: 'asistenta@gmail.com',
       clave: 'abc23xyz',
@@ -201,11 +266,29 @@ describe('recetas de /atajos', () => {
       'asistenta@gmail.com',
       'ASIS-abc23xyz',
       'https://pc.ts.net/api/atajo/resultado',
+      'https://pc.ts.net/api/atajo/ordenes',
       'Ejecutar inmediatamente',
     ]) {
       expect(t).toContain(s);
     }
-    for (const a of ['abrir_app', 'whatsapp', 'imessage', 'recordatorio', 'evento', 'musica'])
+    for (const a of [
+      'abrir_app',
+      'abrir_url',
+      'whatsapp',
+      'imessage',
+      'llamada',
+      'recordatorio',
+      'evento',
+      'musica',
+      'alarma',
+      'temporizador',
+      'nota',
+      'linterna',
+      'foco',
+      'brillo',
+      'portapapeles',
+      'ping',
+    ])
       expect(t).toContain(a);
   });
 });
@@ -213,6 +296,7 @@ describe('recetas de /atajos', () => {
 describe('POST /api/atajo/resultado', () => {
   const TOKEN = 'token-orden-123';
   const recibidos: Record<string, unknown>[] = [];
+  const storePolling = tmpStore();
   let ui: Awaited<ReturnType<typeof startWebUi>>;
   beforeAll(async () => {
     ui = await startWebUi({
@@ -224,6 +308,10 @@ describe('POST /api/atajo/resultado', () => {
       atajoResultado: async (body) => {
         recibidos.push(body);
         return { status: 200, texto: 'Apuntado.' };
+      },
+      atajoOrdenes: () => {
+        const ordenes = storePolling.recogerPendientes();
+        return ordenes;
       },
     });
   });
@@ -253,5 +341,21 @@ describe('POST /api/atajo/resultado', () => {
     expect(res.status).toBe(401);
     expect(await res.text()).toMatch(/token/i);
     expect(recibidos).toEqual([]);
+  });
+
+  it('GET /api/atajo/ordenes: mismo token, entrega una sola vez', async () => {
+    storePolling.crear('ping', {});
+    const get = (token = TOKEN) =>
+      fetch(new URL('/api/atajo/ordenes', ui.url), {
+        headers: { Authorization: `Bearer ${token}` },
+      });
+    const sinToken = await get('malo');
+    expect(sinToken.status).toBe(401);
+    const res = await get();
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as { ordenes: Array<{ accion: string }> };
+    expect(body.ordenes.map((o) => o.accion)).toEqual(['ping']);
+    const otra = (await (await get()).json()) as { ordenes: unknown[] };
+    expect(otra.ordenes).toEqual([]);
   });
 });

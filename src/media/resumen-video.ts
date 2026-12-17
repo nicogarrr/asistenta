@@ -23,6 +23,7 @@ import { childEnv } from '../child-env.js';
 import { normalizeHostname } from '../text.js';
 import { COOKIE_BROWSERS } from './cookie-browsers.js';
 import { isYoutubeVideoUrl, type Runner, type RunResult } from './transcript.js';
+import { ytdlpProxyArgs } from './ytdlp-guard.js';
 
 const FFMPEG: string | null =
   typeof ffmpegStatic === 'string'
@@ -277,7 +278,14 @@ export async function getVideoText(rawUrl: string, deps: VideoTextDeps = {}): Pr
     : '';
   const dir = await mkdtemp(join(tmpdir(), 'asistenta-resumen-'));
   try {
-    const common = ['--no-playlist', '--no-warnings', '--no-progress', '--socket-timeout', '30'];
+    const common = [
+      ...(await ytdlpProxyArgs()),
+      '--no-playlist',
+      '--no-warnings',
+      '--no-progress',
+      '--socket-timeout',
+      '30',
+    ];
     // 1) Metadatos (y subtítulos si es YouTube), sin bajar el vídeo.
     const probeArgs = (withCookies: boolean) => [
       '--skip-download',

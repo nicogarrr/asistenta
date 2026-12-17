@@ -1,9 +1,9 @@
-// touch() existía pero nadie lo llamaba: «Llevas N d sin tocar» salía aunque
-// Nico acabara de hablar de ello en ese mismo chat.
 import { readFileSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
 import { describe, expect, it, vi } from 'vitest';
 import { FollowupTracker } from '../src/alerts/followups.js';
+
+const runTurnSrc = readFileSync(new URL('../src/daemon/run-turn.ts', import.meta.url), 'utf8');
 
 vi.mock('../src/log.js', () => ({
   log: { debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() },
@@ -40,7 +40,6 @@ describe('hablar de un pendiente reinicia su reloj', () => {
   });
 
   it('el daemon lo llama con cada mensaje del chat', () => {
-    const cli = readFileSync(new URL('../src/cli.ts', import.meta.url), 'utf8');
-    expect(cli).toContain('followups.touchMentioned(chatKey(inbound), inbound.text)');
+    expect(runTurnSrc).toContain('followups.touchMentioned(chatKey(inbound), inbound.text)');
   });
 });

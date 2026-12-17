@@ -59,6 +59,21 @@ export const STATE_ENTRIES: readonly StateEntry[] = [
   { name: 'goals.db', what: 'objetivos', backup: 'db' },
   { name: 'tareas.json', what: 'tablero semanal de tareas', backup: 'file' },
   {
+    name: 'avatar.json',
+    what: 'avatar elegido en el panel (nombre/estilo/emoji/color); manda sobre PA_AVATAR_*; una sola elección normalizada, no crece',
+    backup: 'file',
+  },
+  {
+    name: 'personal.json',
+    what: 'lo personal con consentimiento: entrevista, perfil vivo, feedback y evals; acotado por categorías, `pa personal borrar` lo vacía',
+    backup: 'file',
+  },
+  {
+    name: 'budget-brake.json',
+    what: 'estado del freno de presupuesto diario (día del override manual)',
+    backup: 'file',
+  },
+  {
     name: 'iphone-ordenes.json',
     what: 'órdenes al iPhone por correo: clave del asunto y órdenes sin confirmar',
     backup: 'file',
@@ -69,8 +84,23 @@ export const STATE_ENTRIES: readonly StateEntry[] = [
     backup: 'file',
   },
   {
+    name: 'selftest',
+    what: 'informes de pa selftest (latest.json/.md, history.jsonl, sello del aviso selftest-aviso.json: máx. 1 aviso/hora)',
+    backup: 'dir',
+  },
+  {
+    name: 'recall-metrics',
+    what: 'telemetría de recall (recuentos por semana, sin consulta ni contenido): recall-weekly-<semana>.json',
+    backup: 'dir',
+  },
+  {
     name: 'boot-notice.json',
     what: 'hora y resultado del último aviso de arranque (solo si algo falla, una vez por problema; PA_BOOT_NOTICE; lo enseña pa autostart status)',
+    backup: 'file',
+  },
+  {
+    name: 'senuelo-aviso.json',
+    what: 'hora del último aviso del señuelo (máx. 1 por hora; solo existe con PA_SENUELO=1)',
     backup: 'file',
   },
   { name: 'voice.db', what: 'estado de voz', backup: 'db' },
@@ -200,16 +230,48 @@ export const STATE_ENTRIES: readonly StateEntry[] = [
     backup: 'file',
   },
   {
-    name: 'precios-amazon.json',
-    what: 'vigilante de errores de precio de Amazon.es: historial por ASIN, avisos enviados y último barrido',
-    backup: 'file',
-  },
-  {
     name: 'mercadona.json',
     what: 'pedido semanal de Mercadona: día del aviso, productos elegidos antes y el pedido en curso',
     backup: 'file',
   },
   { name: 'actions.jsonl', what: 'registro de acciones hechas por el agente', backup: 'file' },
+  {
+    name: 'mensajes-journal.jsonl',
+    what: 'diario de mensajes entrantes/salientes (dedup que sobrevive a reinicios)',
+    backup: 'file',
+    retention: 'se compacta solo al pasar 10.000 entradas (message-journal.ts)',
+  },
+  {
+    name: 'telegram-updates.jsonl',
+    what: 'diario de updates de Telegram reclamados (no reprocesar tras un corte)',
+    backup: 'file',
+    retention: 'se compacta solo al pasar 5.000 claves vivas (update-journal.ts)',
+  },
+  {
+    name: 'contradicciones.json',
+    what: 'cola de revisión de contradicciones de memoria pendientes del dueño',
+    backup: 'file',
+  },
+  {
+    name: 'equipo-builds.json',
+    what: 'diario de builds del equipo de subagentes (PA_EQUIPO)',
+    backup: 'file',
+  },
+  {
+    name: 'fiabilidad.json',
+    what: 'onboarding, dispositivos emparejados y última entrega del feed (pa fiabilidad)',
+    backup: 'file',
+  },
+  {
+    name: 'dispositivos.json',
+    what: 'registro de dispositivos emparejados (pa dispositivos)',
+    backup: 'file',
+  },
+  {
+    name: 'feed.json',
+    what: 'elementos del feed que deja el daemon para pa fiabilidad feed',
+    backup: 'file',
+  },
   {
     name: 'dropped-reminders.jsonl',
     what: 'recordatorios que no se pudieron entregar y se descartaron',
@@ -286,6 +348,13 @@ export const STATE_ENTRIES: readonly StateEntry[] = [
     what: 'secretos cifrados',
     backup: false,
     why: 'un duplicado en la misma máquina no protege nada y multiplica dónde viven los secretos',
+    growth: 'no crece: un solo fichero que se reescribe',
+  },
+  {
+    name: 'secrets.json',
+    what: 'almacén portable de secretos (Linux/macOS/modo portable)',
+    backup: false,
+    why: 'contiene secretos en texto plano; copiarlo a backups o espejos en la nube los expondría',
     growth: 'no crece: un solo fichero que se reescribe',
   },
   {

@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
@@ -171,6 +171,125 @@ describe('diagnose', () => {
     expect(report.data.state.heartbeatAgeMs).toBe(3_000);
     expect(report.data.state.uptimeMs).toBe(3 * 3_600_000);
     expect(report.data.state.alive).toBe(true);
+  });
+
+  it('scrubs provider credentials and legacy diagnostic evidence in both report formats', async () => {
+    const legacyActions = action({
+      action: 'browser',
+      result: 'error',
+      target: 'https://files.example.test/private-customer-path?token=action-query-fixture',
+      detail: 'lookup failed; password=action-password-fixture',
+      minutesAgo: 2,
+    });
+    writeFileSync(actionsPath(), legacyActions);
+    writeFileSync(
+      logPath(),
+      line('error', 'provider response', {
+        err: { message: 'authentication failed: Bearer daemon-token-fixture', code: 'EACCES' },
+      }),
+    );
+    writeFileSync(
+      join(dir, 'ultimo-cierre.estado'),
+      JSON.stringify({
+        at: new Date(NOW).toISOString(),
+        reason: 'startup-failed',
+        error: {
+          message: 'connection refused; password=exit-password-fixture',
+          stack: 'https://logs.example.test/exit-private-fixture\n    at run (main.ts:12:3)',
+        },
+      }),
+    );
+
+    const report = await diagnose({
+      stateDir: dir,
+      now: () => NOW,
+      config: () => ({
+        provider: 'openai',
+        model: 'fixture-model',
+        baseUrl:
+          'https://fixture.alice%40example.test:provider-password-fixture@api.example.test:8443/tenant-fixture?key=provider-query-fixture',
+      }),
+    });
+    for (const output of [report.text, JSON.stringify(report.data)]) {
+      for (const hidden of [
+        'fixture.alice',
+        'provider-password-fixture',
+        'tenant-fixture',
+        'provider-query-fixture',
+        'private-customer-path',
+        'action-query-fixture',
+        'action-password-fixture',
+        'daemon-token-fixture',
+        'exit-password-fixture',
+        'exit-private-fixture',
+      ])
+        expect(output).not.toContain(hidden);
+      for (const useful of [
+        'fixture-model',
+        'api.example.test:8443',
+        'EACCES',
+        'lookup failed',
+        'main.ts:12:3',
+      ]) {
+        expect(output).toContain(useful);
+      }
+    }
+    expect(report.data.context.baseUrl).toBe('https://api.example.test:8443');
+    expect(report.data.actions.inWindow).toBe(1);
+    expect(report.data.log.grouped[0]?.count).toBe(1);
+  });
+
+  it.each(['not a URL token=malformed-fixture', 'file:///private/malformed-fixture'])(
+    'does not echo unsupported provider endpoints',
+    async (baseUrl) => {
+      const report = await diagnose({
+        stateDir: dir,
+        now: () => NOW,
+        config: () => ({ provider: 'openai', model: 'fixture-model', baseUrl }),
+      });
+      expect(report.data.context.baseUrl).toBeNull();
+      expect(report.text).toContain('fixture-model');
+      expect(report.text).not.toContain('malformed-fixture');
+      expect(report.text).not.toContain('en null');
+    },
+  );
+
+  it('omits all values of legacy credential headers without changing the source file', async () => {
+    const raw = line('error', 'request failed', {
+      err: {
+        message: [
+          'Cookie: session=cookie-first-fixture; csrf=cookie-second-fixture',
+          'Set-Cookie=[redacted]; identity=cookie-existing-mask-fixture',
+          '\tcontinued=cookie-folded-fixture',
+          'Proxy-Authorization: Basic cHJveHktZml4dHVyZQ==',
+          'ECONNRESET',
+        ].join('\n'),
+      },
+    });
+    writeFileSync(logPath(), raw);
+
+    const report = await diagnose({ stateDir: dir, now: () => NOW });
+    for (const output of [report.text, JSON.stringify(report.data)]) {
+      expect(output).not.toMatch(/cookie-(?:first|second|existing-mask|folded)-fixture/);
+      expect(output).not.toContain('cHJveHktZml4dHVyZQ');
+      expect(output).toContain('ECONNRESET');
+    }
+    expect(readFileSync(logPath(), 'utf8')).toBe(raw);
+  });
+
+  it('scrubs the config reader failure in the text and structured problems', async () => {
+    const report = await diagnose({
+      stateDir: dir,
+      now: () => NOW,
+      config: () => {
+        throw new Error('provider setup failed; password=config-reader-fixture');
+      },
+    });
+    expect(report.data.context.baseUrl).toBeNull();
+    for (const output of [report.text, JSON.stringify(report.data.problems)]) {
+      expect(output).toContain('provider setup failed');
+      expect(output).not.toContain('config-reader-fixture');
+    }
   });
 
   it('reports standing approvals from the database without opening it when absent', async () => {

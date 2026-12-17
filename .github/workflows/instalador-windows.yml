@@ -35,8 +35,8 @@ jobs:
       GH_REPO: ${{ github.repository }}
       TAG: ${{ github.event.release.tag_name || inputs.etiqueta }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
           node-version: 24
           cache: npm
@@ -52,7 +52,9 @@ jobs:
         id: ya
         if: env.TAG != ''
         run: |
-          if gh release view "$TAG" --json assets --jq '.assets[].name' | grep -qx 'Asistenta-Instalador.sha256'; then
+          ASSETS=$(gh release view "$TAG" --json assets)
+          ESTADO=$(node scripts/windows-app/release-pair.mjs existing <<< "$ASSETS")
+          if [ "$ESTADO" = listo ]; then
             echo "Esta versión ya trae el instalador: no lo rehago."
             echo "trae=1" >> "$GITHUB_OUTPUT"
           fi
@@ -68,13 +70,13 @@ jobs:
       - name: SHA-256 del instalador
         if: steps.ya.outputs.trae != '1'
         working-directory: var
-        run: sha256sum Asistenta-Instalador-*.exe | tee Asistenta-Instalador.sha256
+        run: node ../scripts/windows-app/release-pair.mjs checksum
       - name: Adjuntar a la versión
         if: env.TAG != '' && steps.ya.outputs.trae != '1'
         run: gh release upload "$TAG" var/Asistenta-Instalador-*.exe var/Asistenta-Instalador.sha256 --clobber
       - name: Guardar como artefacto
         if: env.TAG == ''
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: Asistenta-Instalador
           path: |

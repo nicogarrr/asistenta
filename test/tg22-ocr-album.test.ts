@@ -6,7 +6,7 @@
  */
 import { describe, expect, it } from 'vitest';
 import type { Inbound } from '../src/channels/types.js';
-import { ocrEachFile, ocrFiles } from '../src/cli.js';
+import { ocrEachFile, ocrFiles } from '../src/daemon/album.js';
 
 const base = { text: '', messageId: '5', chatId: '1' } as Inbound;
 

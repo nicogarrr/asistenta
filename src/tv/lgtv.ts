@@ -1,3 +1,4 @@
+import { checkTvStop, tvStop } from './stop.js';
 // Cliente SSAP de la tele LG (re-emparejado: ver register/onNewClientKey).
 /**
  * Cliente SSAP minimo para LG webOS TV: pairing PROMPT una vez (la tele
@@ -148,6 +149,8 @@ export interface TvClientDeps {
   onNewClientKey?: (clientKey: string) => void | Promise<void>;
   /** Espera tras el aviso de re-emparejamiento (por defecto 60 s). */
   promptWaitMs?: number;
+  /** Una lectura no espera un aviso de emparejamiento ni usa una clave distinta. */
+  forbidRepair?: boolean;
   /** Socket de input de botones (tvKey); por defecto ws real. Inyectable en tests. */
   inputFactory?: TvInputSocketFactory;
   /** Timeout total de envio de una tecla (por defecto 5 s; PA_TV_KEY_TIMEOUT_MS). */
@@ -436,7 +439,13 @@ async function register(
   clientKey: string | undefined,
   timeoutMs: number,
   promptWaitMs = PROMPT_WAIT_MS,
+  forbidRepair = false,
 ): Promise<string> {
+  const needsSetup = () =>
+    new Error(
+      'La tele no acepta el emparejamiento guardado. Para volver a emparejar: pa tv setup <ip>.',
+    );
+  if (forbidRepair && !clientKey) throw needsSetup();
   // Con client-key guardada, una respuesta PROMPT significa que la tele la ha
   // olvidado y muestra el aviso de emparejamiento: se espera a que Nico lo
   // acepte (con un mensaje claro si no lo hace) en vez de agotar el timeout
@@ -462,6 +471,7 @@ async function register(
         msg.type === 'response' &&
         msg.payload?.pairingType === 'PROMPT'
       ) {
+        if (forbidRepair) return { ok: false, error: needsSetup() };
         prompted = true;
         ctl.restart?.(promptWaitMs);
         return undefined;
@@ -476,6 +486,7 @@ async function register(
       }
       if (msg.type === 'registered') {
         const key = msg.payload?.['client-key'];
+        if (forbidRepair && key !== clientKey) return { ok: false, error: needsSetup() };
         if (
           typeof key === 'string' &&
           key.length > 0 &&
@@ -498,7 +509,7 @@ async function register(
             'client-key': clientKey,
             forcePairing: false,
             manifest: TV_MANIFEST,
-            pairingType: 'PROMPT',
+            ...(forbidRepair ? {} : { pairingType: 'PROMPT' }),
           },
         }),
       ),
@@ -584,6 +595,8 @@ export async function tvRequest(
   deps: TvClientDeps = {},
 ): Promise<Record<string, unknown>> {
   const safeHost = assertTvHost(host, deps.allowNonLanHost ?? false);
+  if (deps.forbidRepair && !clientKey)
+    throw new Error('Falta el emparejamiento guardado. Usa pa tv setup <ip>.');
   if (deps.pool) return deps.pool.request(safeHost, clientKey, uri, payload, deps);
   const opened = await openSocketRetrying(
     safeHost,
@@ -598,6 +611,7 @@ export async function tvRequest(
       clientKey,
       cmdTimeout,
       deps.promptWaitMs ?? PROMPT_WAIT_MS,
+      deps.forbidRepair,
     );
     if (registeredKey !== clientKey && deps.onNewClientKey) {
       // Re-emparejada: guardar la clave nueva. Si guardarla falla, la orden
@@ -730,7 +744,7 @@ export class TvSessionPool {
   }
 
   private keyOf(host: string, clientKey: string, deps: TvClientDeps): string {
-    return `${host}|${deps.allowPlaintext ? 'ws' : 'wss'}|${clientKey}`;
+    return `${host}|${deps.allowPlaintext ? 'ws' : 'wss'}|${clientKey}|${deps.forbidRepair ? 'read' : 'control'}`;
   }
 
   private drop(s: PooledSession, key?: string): void {
@@ -794,6 +808,7 @@ export class TvSessionPool {
         clientKey,
         deps.commandTimeoutMs ?? tvCommandTimeoutMs(),
         deps.promptWaitMs ?? PROMPT_WAIT_MS,
+        deps.forbidRepair,
       );
       if (registeredKey !== clientKey) {
         if (deps.onNewClientKey) {
@@ -989,6 +1004,7 @@ export class TvSessionPool {
         if (attempt === 0) continue;
         throw new Error('la tele cerro el socket de input antes de tiempo');
       }
+      checkTvStop();
       try {
         input.ws.send(`type:button\nname:${keyName}\n\n`);
       } catch {
@@ -1146,7 +1162,10 @@ export async function tvKey(
       ws.close();
       reject(err);
     };
+    const signal = tvStop.getStore();
     ws.on('open', () => {
+      if (settled) return;
+      if (signal?.aborted) return fail(new Error('Tecla cancelada.'));
       try {
         ws.send(`type:button\nname:${keyName}\n\n`);
       } catch {
@@ -1260,8 +1279,13 @@ export async function tvKeys(
       reject(err);
     };
     let i = 0;
+    const signal = tvStop.getStore();
     const sendNext = (): void => {
       if (settled) return;
+      if (signal?.aborted) {
+        fail(new Error('Ráfaga cancelada. Comprueba qué teclas llegaron.'));
+        return;
+      }
       try {
         ws.send(`type:button\nname:${keyNames[i]}\n\n`);
       } catch {

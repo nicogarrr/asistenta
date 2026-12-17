@@ -79,6 +79,7 @@ function montarCarga(respuesta: () => Promise<unknown>) {
     'pintarCarga',
     'finCarga',
     'pintarError',
+    'botonPanel',
     fuente,
   )(
     { getElementById: () => contenedor },
@@ -94,6 +95,7 @@ function montarCarga(respuesta: () => Promise<unknown>) {
     () => {
       llamadas.error += 1;
     },
+    (texto: string) => nodo('button', 'mini', texto),
   ) as (silencio?: boolean) => Promise<boolean>;
   return { cargar, llamadas, textos: () => hijos.flatMap(textos) };
 }

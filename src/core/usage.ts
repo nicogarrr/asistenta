@@ -22,7 +22,8 @@ import { type ModelCaps, resolveModelCaps } from './models.js';
  * se lanza una excepcion desde `recordUsage`.
  */
 
-export type UsageKind = 'turn' | 'summary' | 'extraction';
+export type UsageKind = 'turn' | 'summary' | 'extraction' | 'subagent';
+type SubagentCoverage = 'partial' | 'unknown';
 
 /** Composición estimada del contexto de un turno (heurística, no del proveedor). */
 export interface ContextEstimate {
@@ -37,9 +38,13 @@ export interface UsageInput {
   model: string;
   inputTokens: number;
   outputTokens: number;
-  /** Tokens de entrada servidos desde cache; se facturan a precio de entrada. */
+  /** Tokens de entrada servidos desde cache; se facturan a cacheReadPerMTok (o inputPerMTok). */
   cacheReadTokens?: number;
+  /** Tokens escritos en cache (Anthropic cobra ~1,25x); sin precio declarado, 0. */
+  cacheWriteTokens?: number;
   kind: UsageKind;
+  /** Una marca por delegación. Unknown es un marcador, no un consumo nulo. */
+  subagentCoverage?: SubagentCoverage;
   /**
    * PA_PRICE_* describen PA_MODEL. Otro modelo (el de /modelo, el de respaldo o
    * uno de PA_MODELS) se cobra con los precios de su ficha en el catálogo.
@@ -59,7 +64,9 @@ export interface UsageRecord {
   inputTokens: number;
   outputTokens: number;
   cacheReadTokens: number;
+  cacheWriteTokens?: number;
   kind: UsageKind;
+  subagentCoverage?: SubagentCoverage;
   /** Coste visible, redondeado a centimos. */
   costEur: number;
   /** Precision interna en microeuros, para no perder llamadas de < 1 centimo. */
@@ -72,10 +79,13 @@ export interface UsageTotals {
   inputTokens: number;
   outputTokens: number;
   cacheReadTokens: number;
+  cacheWriteTokens?: number;
   totalTokens: number;
   costEur: number;
-  /** Numero de registro/llamadas sumadas. */
+  /** Número de registros de consumo sumados, sin marcadores de uso desconocido. */
   calls: number;
+  partialSubagents?: number;
+  unmeasuredSubagents?: number;
 }
 
 const ZERO_TOTALS: UsageTotals = {
@@ -118,23 +128,40 @@ function finiteNumber(value: unknown): number | undefined {
   return undefined;
 }
 
+function usageKind(value: unknown): UsageKind {
+  return value === 'summary' || value === 'extraction' || value === 'subagent' ? value : 'turn';
+}
+
+function coverageOf(kind: UsageKind, value: unknown): SubagentCoverage | undefined {
+  return kind === 'subagent' && (value === 'partial' || value === 'unknown') ? value : undefined;
+}
+
 /** Coste sin redondear (EUR); lo usan las escrituras y los agregados. */
 function rawCost(
-  usage: Pick<UsageInput, 'inputTokens' | 'outputTokens' | 'cacheReadTokens'>,
+  usage: Pick<UsageInput, 'inputTokens' | 'outputTokens' | 'cacheReadTokens' | 'cacheWriteTokens'>,
   caps: ModelCaps,
 ): number {
-  const input = nonNegativeInt(usage.inputTokens) + nonNegativeInt(usage.cacheReadTokens);
+  const input = nonNegativeInt(usage.inputTokens);
+  const cacheRead = nonNegativeInt(usage.cacheReadTokens);
+  const cacheWrite = nonNegativeInt(usage.cacheWriteTokens);
   const output = nonNegativeInt(usage.outputTokens);
-  return (input * caps.inputPerMTok) / 1_000_000 + (output * caps.outputPerMTok) / 1_000_000;
+  const cacheRate = caps.cacheReadPerMTok ?? caps.inputPerMTok;
+  const writeRate = caps.cacheWritePerMTok ?? 0;
+  return (
+    (input * caps.inputPerMTok +
+      cacheRead * cacheRate +
+      cacheWrite * writeRate +
+      output * caps.outputPerMTok) /
+    1_000_000
+  );
 }
 
 /**
  * Coste de un consumo con las capacidades/precios dados, redondeado a centimos.
- * Las lecturas de cache se cobran al precio de entrada: el catalogo no tiene
- * una tarifa de cache separada.
+ * Las lecturas de cache usan `cacheReadPerMTok` si existe, o `inputPerMTok`.
  */
 export function eurFor(
-  usage: Pick<UsageInput, 'inputTokens' | 'outputTokens' | 'cacheReadTokens'>,
+  usage: Pick<UsageInput, 'inputTokens' | 'outputTokens' | 'cacheReadTokens' | 'cacheWriteTokens'>,
   caps: ModelCaps,
 ): number {
   return roundCents(rawCost(usage, caps));
@@ -154,8 +181,9 @@ export function recordUsage(input: UsageInput): UsageRecord {
   const inputTokens = nonNegativeInt(input?.inputTokens);
   const outputTokens = nonNegativeInt(input?.outputTokens);
   const cacheReadTokens = nonNegativeInt(input?.cacheReadTokens);
-  const kind: UsageKind =
-    input?.kind === 'summary' || input?.kind === 'extraction' ? input.kind : 'turn';
+  const cacheWriteTokens = nonNegativeInt(input?.cacheWriteTokens);
+  const kind = usageKind(input?.kind);
+  const coverage = coverageOf(kind, input?.subagentCoverage);
 
   let rawEur = 0;
   try {
@@ -164,10 +192,12 @@ export function recordUsage(input: UsageInput): UsageRecord {
         ? input.priceOverrides
         : // Sin PA_MODEL configurado, PA_PRICE_* sigue valiendo para todo (como antes).
           !model || !process.env.PA_MODEL?.trim() || model === process.env.PA_MODEL.trim();
-    rawEur = rawCost(
-      { inputTokens, outputTokens, cacheReadTokens },
-      resolveModelCaps({ model }, { envOverrides }),
-    );
+    if (coverage !== 'unknown') {
+      rawEur = rawCost(
+        { inputTokens, outputTokens, cacheReadTokens, cacheWriteTokens },
+        resolveModelCaps({ model }, { envOverrides }),
+      );
+    }
   } catch {
     // Un catalogo roto no puede impedir registrar los tokens.
     rawEur = 0;
@@ -182,7 +212,9 @@ export function recordUsage(input: UsageInput): UsageRecord {
     inputTokens,
     outputTokens,
     cacheReadTokens,
+    ...(cacheWriteTokens ? { cacheWriteTokens } : {}),
     kind,
+    ...(coverage ? { subagentCoverage: coverage } : {}),
     costEur: roundCents(rawEur),
     costMicros: Math.round(rawEur * 1_000_000),
     ...(sanitizeContext(input?.context) ? { context: sanitizeContext(input?.context) } : {}),
@@ -218,7 +250,9 @@ function parseRecord(value: unknown): UsageRecord | null {
   const inputTokens = nonNegativeInt(raw.inputTokens);
   const outputTokens = nonNegativeInt(raw.outputTokens);
   const cacheReadTokens = nonNegativeInt(raw.cacheReadTokens);
-  const kind: UsageKind = raw.kind === 'summary' || raw.kind === 'extraction' ? raw.kind : 'turn';
+  const cacheWriteTokens = nonNegativeInt(raw.cacheWriteTokens);
+  const kind = usageKind(raw.kind);
+  const coverage = coverageOf(kind, raw.subagentCoverage);
   const storedMicros = finiteNumber(raw.costMicros);
   const storedCost = finiteNumber(raw.costEur);
   let costMicros: number;
@@ -231,8 +265,10 @@ function parseRecord(value: unknown): UsageRecord | null {
     // Linea sin coste: se recalcula con el catalogo/precios actuales.
     try {
       costMicros = Math.round(
-        rawCost({ inputTokens, outputTokens, cacheReadTokens }, resolveModelCaps({ model })) *
-          1_000_000,
+        rawCost(
+          { inputTokens, outputTokens, cacheReadTokens, cacheWriteTokens },
+          resolveModelCaps({ model }),
+        ) * 1_000_000,
       );
     } catch {
       costMicros = 0;
@@ -246,7 +282,9 @@ function parseRecord(value: unknown): UsageRecord | null {
     inputTokens,
     outputTokens,
     cacheReadTokens,
+    ...(cacheWriteTokens ? { cacheWriteTokens } : {}),
     kind,
+    ...(coverage ? { subagentCoverage: coverage } : {}),
     costEur: roundCents(costMicros / 1_000_000),
     costMicros,
     ...(sanitizeContext(raw.context) ? { context: sanitizeContext(raw.context) } : {}),
@@ -278,20 +316,34 @@ function aggregate(records: UsageRecord[]): UsageTotals {
   let inputTokens = 0;
   let outputTokens = 0;
   let cacheReadTokens = 0;
+  let cacheWriteTokens = 0;
   let costMicros = 0;
+  let calls = 0;
+  let partialSubagents = 0;
+  let unmeasuredSubagents = 0;
   for (const record of records) {
+    if (record.subagentCoverage === 'unknown') {
+      unmeasuredSubagents++;
+      continue;
+    }
+    if (record.subagentCoverage === 'partial') partialSubagents++;
+    calls++;
     inputTokens += record.inputTokens;
     outputTokens += record.outputTokens;
     cacheReadTokens += record.cacheReadTokens;
+    cacheWriteTokens += record.cacheWriteTokens ?? 0;
     costMicros += record.costMicros;
   }
   return {
     inputTokens,
     outputTokens,
     cacheReadTokens,
-    totalTokens: inputTokens + outputTokens + cacheReadTokens,
+    ...(cacheWriteTokens ? { cacheWriteTokens } : {}),
+    totalTokens: inputTokens + outputTokens + cacheReadTokens + cacheWriteTokens,
     costEur: roundCents(costMicros / 1_000_000),
-    calls: records.length,
+    calls,
+    ...(partialSubagents ? { partialSubagents } : {}),
+    ...(unmeasuredSubagents ? { unmeasuredSubagents } : {}),
   };
 }
 
@@ -373,6 +425,8 @@ export interface UsageReport {
   today: UsageReportTotals;
   /** Media por turno de la composición estimada (solo turnos que la registraron). */
   contextAvg?: ContextEstimate & { turns: number };
+  /** Uso observado y cobertura de delegaciones de solo lectura en ese periodo. */
+  subagents?: UsageReportTotals;
 }
 
 /** Tope del periodo de un informe: un mes de ficheros diarios. */
@@ -381,7 +435,8 @@ export const USAGE_REPORT_MAX_DAYS = 31;
 function reportTotals(records: UsageRecord[]): UsageReportTotals {
   const base = aggregate(records);
   let costMicros = 0;
-  for (const record of records) costMicros += record.costMicros;
+  for (const record of records)
+    if (record.subagentCoverage !== 'unknown') costMicros += record.costMicros;
   return { ...base, costMicros };
 }
 
@@ -405,6 +460,7 @@ export function usageReport(days = 7, now: Date = new Date()): UsageReport {
   const all = perDay.flatMap((d) => d.records);
   const models = new Map<string, UsageRecord[]>();
   for (const record of all) {
+    if (record.subagentCoverage === 'unknown') continue;
     const key = record.model || 'desconocido';
     const list = models.get(key);
     if (list) list.push(record);
@@ -419,6 +475,7 @@ export function usageReport(days = 7, now: Date = new Date()): UsageReport {
         a.model.localeCompare(b.model),
     );
   const days_ = perDay.map((d) => ({ day: d.day, totals: reportTotals(d.records) }));
+  const subagents = all.filter((r) => r.kind === 'subagent');
   const withCtx = all.filter((r) => r.context);
   const contextAvg =
     withCtx.length > 0
@@ -443,6 +500,7 @@ export function usageReport(days = 7, now: Date = new Date()): UsageReport {
     byModel,
     total: reportTotals(all),
     today: days_[0]?.totals ?? reportTotals([]),
+    ...(subagents.length ? { subagents: reportTotals(subagents) } : {}),
     ...(contextAvg ? { contextAvg } : {}),
   };
 }

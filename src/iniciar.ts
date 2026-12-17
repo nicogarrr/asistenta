@@ -5,6 +5,8 @@
  * Códigos de salida: 0 = todo bien (o arrancó y terminó bien), 1 = algo impide
  * arrancar, 2 = uso incorrecto.
  */
+
+import { onboardingGuiadoOn, renderPrimerUso } from './onboarding/primer-uso.js';
 import {
   formatPreflight,
   type PreflightDeps,
@@ -47,6 +49,8 @@ export interface IniciarIo {
   color: boolean;
   /** Dónde guardar el resultado para `pa autostart status` (sin ruta no se guarda). */
   recordPath?: string;
+  /** Entorno para el flag del primer uso guiado (por defecto, el del proceso). */
+  env?: NodeJS.ProcessEnv;
 }
 
 export async function iniciarCommand(argv: readonly string[], io: IniciarIo): Promise<number> {
@@ -64,6 +68,9 @@ export async function iniciarCommand(argv: readonly string[], io: IniciarIo): Pr
     return code;
   }
   io.write(`${formatPreflight(checks, { color: io.color })}\n`);
+  // Primer uso guiado tras flag (apagado por defecto): los pasos que faltan,
+  // sin crear cuentas y sin pedir secretos por el chat. El JSON no cambia.
+  if (onboardingGuiadoOn(io.env ?? process.env)) io.write(renderPrimerUso(checks));
   if (code !== 0) {
     io.writeErr('No arranco hasta que se arregle lo marcado con ❌.\n');
     return code;

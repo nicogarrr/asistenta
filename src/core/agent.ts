@@ -1,35 +1,53 @@
-import type { Agent, AgentMessage, AgentTool } from '@earendil-works/pi-agent-core';
+import { join } from 'node:path';
+import type { Agent, AgentMessage, AgentTool, ThinkingLevel } from '@earendil-works/pi-agent-core';
 import type { AssistantMessage, Model, MutableModels } from '@earendil-works/pi-ai';
 import { appendCallAudit, hashArgs } from '../audit/calls.js';
 import { takePageAfterFailedCall } from '../browser/page-after-call.js';
 import type { Config } from '../config.js';
+import { splitContextNote } from '../daemon/context-note.js';
 import { localDay } from '../datecontext.js';
 import { envSwitchOn } from '../env-flags.js';
 import { log, redact } from '../log.js';
 import { busyBegin } from '../ocupada.js';
+import { STATE_DIR } from '../paths.js';
 import type { Gate, ToolCall as GateCall } from '../permissions.js';
 import { desktopEnabled } from '../platform.js';
 import { actionLabel, type RunStep } from '../skills/lessons.js';
 import { extractDoneSummary, isTerminalToolName } from '../tools/done.js';
+import { createEquipoTool, EQUIPO_TOOL_NAME } from '../tools/equipo.js';
 import { createMultiTool, MULTI_TOOL_NAME } from '../tools/multi.js';
+import { type ReciboTv, TrazaTv } from '../tv/recibo-turno.js';
 import { stableStringify } from '../utils.js';
 import { IterationBudget } from './budget.js';
+import { type BudgetBrakeRun, shouldDegradeTurn } from './budget-brake.js';
+import { circuitModelKey, classifyCircuitError, sharedCircuitBreaker } from './circuit-breaker.js';
+import { EquipoJournal } from './equipo-journal.js';
 import { FileWriteTracker } from './filewrites.js';
-import { stepWarning } from './hecho.js';
+import {
+  dragOutcomeWarning,
+  envioMovilPendiente,
+  pasoMovil,
+  stepWarning,
+  uploadOutcomeWarning,
+} from './hecho.js';
+import { type PendienteTv, tvPendientes } from './hecho-tv.js';
 import type { ContextComposition } from './history.js';
 import {
   compactHistory,
   compactionFor,
   compactTokensFromEnv,
   contextComposition,
-  DEFAULT_COMPACTION,
   estimateAll,
+  estimateTokens,
   extractionPrompt,
   parseExtractedFacts,
   type Summarize,
 } from './history.js';
+import { hasCatalogPricing } from './models.js';
+import { hayRespuesta, type PasosEncargo, reciboDelGesto } from './pasos-encargo.js';
 import { buildSystemPrompt } from './prompt.js';
 import { createProviderHandle } from './provider.js';
+import { currentQaClock, observeQaModel } from './qa-timing.js';
 import {
   isContextOverflow,
   isQuotaError,
@@ -39,7 +57,15 @@ import {
   retryRecoveryNote,
   sleep,
 } from './retry.js';
-import { classifyRequest, fastRouteFor, iterationBudgetFor } from './router.js';
+import {
+  classifyRequest,
+  complexRouteReason,
+  fastReplyEscalation,
+  fastRouteFor,
+  iterationBudgetFor,
+  type RequestLevel,
+  sensitiveRouteReason,
+} from './router.js';
 import { type RouteMatch, refsOf, routesOn, type TrailCall } from './rutas.js';
 import {
   collapseRouteMessages,
@@ -50,6 +76,7 @@ import {
   startReplay,
 } from './rutas-replay.js';
 import { ToolLoadout } from './toolset.js';
+import { recordUsage } from './usage.js';
 
 /**
  * Owns one Agent instance with the permission gate wired into it.
@@ -74,6 +101,10 @@ export interface AgentRunResult {
   outputTokens: number;
   /** Entrada servida desde cache del proveedor (medida, 0 si no la reporta). */
   cacheReadTokens: number;
+  cacheWriteTokens?: number;
+  usageByModel?: ModelUsage[];
+  /** Se cuenta al empezar, incluso si la herramienta no llegó a contestar. */
+  possibleEffects?: number;
   /** Structured trail of the run (no tool output text), for learning from failures. */
   steps: RunStep[];
   /**
@@ -87,6 +118,10 @@ export interface AgentRunResult {
    * core/rutas.ts). Solo en memoria; nunca se registra.
    */
   trail?: TrailCall[];
+  /** Recibos opacos y de este turno, sin correspondencia con capturas externas. */
+  tvRecibos?: readonly ReciboTv[];
+  /** Modelo real que completó el turno (principal, rápido o respaldo) para atribución de /uso. */
+  usedModel?: string;
   /** Si el turno repitió una ruta aprendida: cuál y cómo fue. */
   route?: { id: string; status: 'ok' | 'mismatch' | 'running'; steps: number; reason?: string };
 }
@@ -122,7 +157,12 @@ function delegateDenied(tool: string, result: unknown): string | undefined {
  * and there is no safe way to scrub them downstream.
  */
 export interface RunHooks {
+  /** Solo para la invocación actual: no abortar otro turno que comparta agente. */
+  signal?: AbortSignal;
+  /** Observador de estado del turno. No es una autorización ni un ejecutor. */
+  encargo?: PasosEncargo;
   onToolCall?: (info: { tool: string; summary: string; count: number }) => void;
+  onTvPendientes?: (pendientes: readonly PendienteTv[], recibos: readonly ReciboTv[]) => void;
   /**
    * Fin de una herramienta: si salió bien y si fue el control de permisos quien la
    * paró (eso no es un fallo de la herramienta). Sin argumentos ni salida.
@@ -131,6 +171,8 @@ export interface RunHooks {
     tool: string;
     ok: boolean;
     blocked: boolean;
+    /** Solo herramientas de móvil: aún no se puede anunciar un envío. */
+    envioPendiente?: boolean;
     /** Solo `delegate` que llegó a correr: nombre canónico del especialista que lo hizo. */
     specialist?: string;
     /** `delegate` cuyo especialista pidió permiso y no se le dio ninguno: no hizo nada. */
@@ -163,12 +205,14 @@ export interface RunHooks {
 /** Frase de progreso por herramienta sin lógica propia (nunca el identificador interno). */
 const TOOL_PHRASES: Readonly<Record<string, string>> = {
   google: 'mirando tu Google (calendario, contactos o Drive)',
+  tarea_navegador: 'haciendo tu tarea en el navegador',
   spotify: 'manejando Spotify',
   tv: 'hablando con la tele',
   actualizarme: 'comprobando mi actualización',
   iphone: 'hablando con tu iPhone',
   iphone_pantalla: 'mirando la pantalla de tu iPhone',
   iphone_orden: 'preparando una orden para tu iPhone',
+  movil_control: 'mirando la pantalla de tu móvil',
   ocr_local: 'leyendo el texto de una imagen',
   media: 'trabajando con audio o cámara',
   download: 'descargando un enlace',
@@ -184,20 +228,27 @@ const TOOL_PHRASES: Readonly<Record<string, string>> = {
   compra: 'mirando tu lista de la compra',
   repartos: 'mirando tus repartos',
   festivos: 'consultando los festivos',
+  prepara_viaje: 'preparando tu viaje',
+  renfe_cli: 'consultando trenes de Renfe',
   conexiones_leer: 'mirando tus cuentas conectadas',
   tiempo: 'consultando el tiempo',
   aire: 'consultando la calidad del aire',
   entregable: 'preparando un documento',
   gastos: 'mirando tus gastos',
+  ahorro: 'mirando tus suscripciones y cargos',
   expertos: 'consultando a un experto',
   divisas: 'consultando el cambio de divisas',
   pagina_viva: 'vigilando una página',
   github_avisos: 'mirando tus avisos de GitHub',
   trafico: 'consultando el tráfico',
   luz: 'consultando el precio de la luz',
+  datos_es: 'consultando datos públicos',
   cuentas: 'mirando tus cuentas',
   correo_reglas: 'mirando tus reglas de correo',
   objetivo: 'mirando tu objetivo',
+  compromisos: 'mirando tus compromisos',
+  gerarai: 'leyendo tus informes guardados',
+  equipo: 'coordinando al equipo',
   gestion: 'preparando un trámite',
   web: 'buscando en la web',
   resumen_video: 'resumiendo un vídeo',
@@ -384,7 +435,7 @@ export function detectLoop(history: string[]): LoopKind {
 }
 
 /** Capturas (o fotos) más recientes que van en cada petición al modelo. */
-export const IMAGES_SENT = 3;
+export const IMAGES_SENT = 2;
 
 /**
  * Las capturas que ya no van en ninguna petición, fuera también del historial guardado.
@@ -466,11 +517,73 @@ export function truncateOldImages(messages: AgentMessage[], keep = 3): AgentMess
  * one-line confirmations) are never touched, and the message itself stays in place so the
  * call/result pairing is intact. Like truncateOldImages, it only rewrites the request copy.
  */
+/**
+ * Separa la nota de contexto en parte estable (se queda en el mensaje `system` inicial
+ * para que `messages[0]` + `tools` + historial previo acierten la caché KV del proveedor
+ * bit a bit) y parte volátil (`Ahora: HH:MM`, tareas abiertas, episodios/apuntes del turno),
+ * que se añade al final del último mensaje de usuario solo en la copia de la petición.
+ *
+ * Nunca muta `agent.state.messages`: el historial persistido queda limpio y sin marcas
+ * caducadas de turnos anteriores.
+ */
+export function optimizeContextForPromptCache(
+  messages: AgentMessage[],
+  isContextNote: (m: AgentMessage) => boolean,
+): AgentMessage[] {
+  let lastNoteIdx = -1;
+  for (let i = messages.length - 1; i >= 0; i--) {
+    const m = messages[i];
+    if (m && isContextNote(m)) {
+      lastNoteIdx = i;
+      break;
+    }
+  }
+  if (lastNoteIdx < 0) return messages;
+  const noteMsg = messages[lastNoteIdx] as { role?: unknown; content?: unknown };
+  if (typeof noteMsg.content !== 'string') return messages;
+  const { stable, dynamic } = splitContextNote(noteMsg.content);
+  if (!dynamic) return messages;
+  let lastUserIdx = -1;
+  for (let i = messages.length - 1; i >= 0; i--) {
+    const m = messages[i] as { role?: unknown } | undefined;
+    if (m?.role === 'user') {
+      lastUserIdx = i;
+      break;
+    }
+  }
+  if (lastUserIdx < 0) return messages;
+  const suffix = `\n\n<turn_context>\n${dynamic}\n</turn_context>`;
+  const out: AgentMessage[] = [];
+  for (let i = 0; i < messages.length; i++) {
+    const m = messages[i] as AgentMessage;
+    if (i === lastNoteIdx) {
+      if (stable) out.push({ ...(m as object), content: stable } as AgentMessage);
+      continue;
+    }
+    if (i === lastUserIdx) {
+      const content = (m as { content?: unknown }).content;
+      if (typeof content === 'string') {
+        out.push({ ...(m as object), content: `${content}${suffix}` } as AgentMessage);
+      } else if (Array.isArray(content)) {
+        out.push({
+          ...(m as object),
+          content: [...content, { type: 'text', text: suffix.trimStart() }],
+        } as AgentMessage);
+      } else {
+        out.push(m);
+      }
+      continue;
+    }
+    out.push(m);
+  }
+  return out;
+}
+
 export function pruneOldToolResults(
   messages: AgentMessage[],
-  keepRecent = 6,
-  minChars = 2000,
-  headChars = 300,
+  keepRecent = 2,
+  minChars = 1200,
+  headChars = 260,
 ): AgentMessage[] {
   let seen = 0;
   const out: AgentMessage[] = [];
@@ -524,9 +637,166 @@ export function resolveIterationBudget(
  * tool without one (or one whose caps add up, like a 50-message mail listing) from
  * putting an unbounded blob in every later call. About 6k tokens.
  */
-export const MAX_TOOL_RESULT_CHARS = 24_000;
+export const MAX_TOOL_RESULT_CHARS = 16_000;
 
 const MAX_TRACKED_STEPS = 200;
+const TOOL_TIMEOUT_EXCLUDED = new Set(['preguntar', 'delegate']);
+const DEFAULT_TOOL_TIMEOUT_MS = 120_000;
+const MULTI_TOOL_TIMEOUT_CAP_MS = 360_000;
+const wrappedTimeoutTools = new WeakSet<object>();
+
+function toolTimeoutBudgetMs(name: string, baseTimeoutMs: number): number | null {
+  if (TOOL_TIMEOUT_EXCLUDED.has(name)) return null;
+  const raw =
+    name === MULTI_TOOL_NAME
+      ? Math.min(baseTimeoutMs * 3, MULTI_TOOL_TIMEOUT_CAP_MS)
+      : baseTimeoutMs;
+  return Number.isFinite(raw) && raw > 0 ? raw : null;
+}
+
+/**
+ * Gracia tras abortar una herramienta por timeout: si se detiene (o termina) dentro
+ * de ella, el resultado igualmente es desconocido — la herramienta pudo hacer su
+ * efecto antes de parar. Si sigue en marcha, su desenlace tardío queda en el log.
+ */
+const TOOL_ABORT_GRACE_MS = 1_500;
+
+/**
+ * El mensaje que lee el modelo cuando una herramienta supera su timeout. NUNCA dice
+ * «se canceló»: herramientas como browser o memory ignoran la señal de aborto y
+ * terminan DESPUÉS con efecto real (caso demostrado: un remember que se completó
+ * tras cerrarse el turno). Resultado desconocido => no reintentar a ciegas, que
+ * podría duplicar el efecto; si importa, comprobar primero el estado real.
+ */
+function toolTimeoutMessage(name: string, timeoutMs: number, sigueEnMarcha: boolean): string {
+  const s = Math.round(timeoutMs / 1000);
+  return sigueEnMarcha
+    ? `La herramienta ${name} tardó demasiado (${s}s) y sigue en marcha: su resultado es desconocido. No afirmes que se canceló ni la reintentes a ciegas (podrías duplicar su efecto); si importa, comprueba primero el estado real.`
+    : `La herramienta ${name} tardó demasiado (${s}s). La llamada terminó, pero su resultado es desconocido: no afirmes que se canceló ni la reintentes a ciegas; si importa, comprueba primero el estado real.`;
+}
+
+/**
+ * ¿Un resultado de herramienta con `isError: true`? pi-agent-core considera esa
+ * resolución un fallo aunque la promesa no rechace (browser usa ese canal), así
+ * que con el timeout ya disparado se trata como resultado desconocido, igual que
+ * un rechazo. El payload NO se inspecciona más allá del flag.
+ */
+function isErrorResult(result: unknown): boolean {
+  return (
+    typeof result === 'object' &&
+    result !== null &&
+    (result as { isError?: unknown }).isError === true
+  );
+}
+
+/** Envuelve `tool.execute` con un timeout genérico ligado a la señal padre. */
+function withToolTimeout(tool: AgentTool, baseTimeoutMs: number): AgentTool {
+  if (wrappedTimeoutTools.has(tool)) return tool;
+  const timeoutMs = toolTimeoutBudgetMs(tool.name, baseTimeoutMs);
+  if (timeoutMs === null) return tool;
+  const origExecute = tool.execute;
+  const wrapped: AgentTool = {
+    ...tool,
+    execute: async (toolCallId, params, parentSignal, onUpdate) => {
+      if (parentSignal?.aborted) {
+        throw new Error('Operación cancelada.');
+      }
+      const ctl = new AbortController();
+      const onParentAbort = (): void => ctl.abort();
+      parentSignal?.addEventListener('abort', onParentAbort, { once: true });
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      let timedOut = false;
+      const execPromise = Promise.resolve().then(() =>
+        origExecute(toolCallId, params, ctl.signal, onUpdate),
+      );
+      execPromise.catch(() => undefined);
+      const timeoutPromise = new Promise<never>((_resolve, reject) => {
+        timer = setTimeout(() => {
+          timedOut = true;
+          ctl.abort();
+          const sigue = Promise.race([
+            execPromise.then(
+              () => false,
+              () => false,
+            ),
+            new Promise<boolean>((resolve) => {
+              const grace = setTimeout(() => resolve(true), TOOL_ABORT_GRACE_MS);
+              grace.unref?.();
+            }),
+          ]);
+          void sigue.then((sigueEnMarcha) => {
+            if (sigueEnMarcha) {
+              void execPromise.then(
+                (result: unknown) =>
+                  // El estatus importa: una resolución con isError:true no es
+                  // «terminó», es «falló» — y nunca se copia el payload al log.
+                  isErrorResult(result)
+                    ? log.warn('tool reported an error after its timeout was reported unknown', {
+                        tool: tool.name,
+                        toolCallId,
+                      })
+                    : log.warn('tool finished after its timeout was reported unknown', {
+                        tool: tool.name,
+                        toolCallId,
+                      }),
+                // Sin `err`: redact solo filtra patrones reconocibles y un mensaje
+                // de error puede arrastrar texto privado arbitrario al log (mismo
+                // criterio que con el payload isError: solo metadatos).
+                () =>
+                  log.warn('tool failed after its timeout was reported unknown', {
+                    tool: tool.name,
+                    toolCallId,
+                  }),
+              );
+            }
+            reject(new Error(toolTimeoutMessage(tool.name, timeoutMs, sigueEnMarcha)));
+          });
+        }, timeoutMs);
+        timer.unref();
+      });
+      // Si la herramienta termina BIEN dentro de la gracia devolvemos su
+      // resultado y el timeoutPromise rechaza después sin nadie esperándolo:
+      // sin este handler noop sería un unhandled rejection en el daemon.
+      timeoutPromise.catch(() => undefined);
+      try {
+        const result = await Promise.race([execPromise, timeoutPromise]);
+        // La misma carrera del rechazo crudo, en la otra representación: una
+        // promesa que RESUELVE con isError:true durante la gracia. Entregarla
+        // tal cual escondería el «resultado desconocido» (browser falla así).
+        // Disparado el timeout, manda su mensaje; el éxito real sí se conserva.
+        if (timedOut && isErrorResult(result)) return await timeoutPromise;
+        return result;
+      } catch (err) {
+        // Una herramienta que respeta el aborto rechaza ANTES de que llegue el
+        // mensaje de timeout (con su error crudo, en inglés). Disparado ya el
+        // timeout, la palabra la tiene su mensaje: el resultado es desconocido
+        // aunque la herramienta se haya detenido. Un error ANTES del timeout sí
+        // se devuelve tal cual.
+        if (timedOut) return await timeoutPromise;
+        throw err;
+      } finally {
+        if (timer !== undefined) clearTimeout(timer);
+        parentSignal?.removeEventListener('abort', onParentAbort);
+      }
+    },
+  };
+  wrappedTimeoutTools.add(wrapped);
+  return wrapped;
+}
+
+/** Saludos y cortesías breves que no requieren herramientas ni razonamiento previo. */
+const PURE_GREETING_RE = /^\s*(hola|buenas|hey|gracias|ok|vale|s[ií]|no|perfecto|genial)[!.\s]*$/iu;
+
+/**
+ * Mapea la complejidad de la petición al esfuerzo de razonamiento del modelo.
+ * Conserva al menos `'low'` para preguntas reales de nivel 1 (que pueden usar
+ * herramientas/memoria) y reserva `'off'` solo para saludos puros sin imágenes.
+ */
+function effortForRequest(level: RequestLevel, hasImages: boolean, prompt = ''): ThinkingLevel {
+  if (level === 1 && !hasImages && PURE_GREETING_RE.test(prompt)) return 'off';
+  if (level <= 2) return 'low';
+  return 'high';
+}
 
 /** El texto de un resultado de herramienta (solo para buscar avisos, nunca se guarda). */
 function resultTextOf(result: unknown): string {
@@ -685,6 +955,7 @@ export async function completeInBackground(
       });
     }
   }
+  options?.signal?.throwIfAborted();
   return complete(main, context, options);
 }
 
@@ -734,6 +1005,14 @@ export class PersonalAgent {
   readonly #modelById?: (id: string, sessionId?: string) => Model<string> | undefined;
   /** Modelo elegido con /modelo para esta conversación; undefined = PA_MODEL. */
   #modelChoice: string | undefined;
+  /**
+   * Freno de presupuesto diario (F2): lo pone el daemon (cli.ts) y se consulta
+   * en cada run. Devuelve el modelo barato y el motivo cuando el freno está
+   * activo, o null cuando no lo está (o no hay modelo barato). El agente
+   * decide con shouldDegradeTurn si ese turno se degrada: /modelo y una
+   * aprobación pendiente mandan sobre el freno.
+   */
+  readonly #budgetBrake?: () => BudgetBrakeRun | null;
 
   private constructor(
     agent: Agent,
@@ -748,6 +1027,7 @@ export class PersonalAgent {
       fallbackChainFor?: (sessionId?: string) => Model<string>[];
       rotateKey?: () => boolean;
     } = {},
+    budgetBrake?: () => BudgetBrakeRun | null,
   ) {
     this.#agent = agent;
     this.#config = config;
@@ -760,6 +1040,7 @@ export class PersonalAgent {
     this.#modelById = modelById;
     this.#fallbackChainFor = resilience.fallbackChainFor;
     this.#rotateKey = resilience.rotateKey;
+    this.#budgetBrake = budgetBrake;
   }
 
   /** /modelo: los modelos configurados (PA_MODEL, PA_FALLBACK_MODEL y PA_MODELS), sin repetir. */
@@ -866,6 +1147,17 @@ export class PersonalAgent {
        */
       factMemory?: { existing: () => string[]; write: (facts: string[]) => number };
       deferTools?: boolean;
+      /**
+       * Precarga automática de herramientas diferidas por patrón del mensaje
+       * (`ToolLoadout.loadFor`). En harness `lean` se apaga: el modelo decide qué
+       * cargar con `cargar_herramienta`. Por defecto true (comportamiento previo).
+       */
+      autoLoadTools?: boolean;
+      /**
+       * Freno de presupuesto diario (F2): lo pone el daemon (cli.ts). Se
+       * consulta en cada run; null = freno inactivo o sin modelo barato.
+       */
+      budgetBrake?: () => BudgetBrakeRun | null;
     } = {},
   ): Promise<PersonalAgent> {
     const {
@@ -887,20 +1179,45 @@ export class PersonalAgent {
     // Se añade aquí, y no en cli.ts, porque necesita la puerta y el presupuesto del agente.
     const multiOn =
       process.env.PA_MULTI === '1' && !baseTools.some((t) => t.name === MULTI_TOOL_NAME);
+    // `equipo` (PA_EQUIPO=1): orquestador EXPLORER->PLANNER->IMPLEMENTER para builds
+    // grandes, sobre la `delegate` del hilo (mismo pool y mismos límites). No escribe:
+    // devuelve plan y propuestas; aplicar sigue siendo cosa del agente con su `write`.
+    // Se añade aquí, y no en cli.ts, porque necesita el presupuesto y la guarda del run.
+    const equipoOn =
+      process.env.PA_EQUIPO === '1' && !baseTools.some((t) => t.name === EQUIPO_TOOL_NAME);
     const multiSession = opts.sessionId ?? 'default';
-    const tools: AgentTool[] = multiOn
-      ? [
-          ...baseTools,
-          createMultiTool({
-            tools: () => tools,
-            check: (c) => gate.check(multiSession, c),
-            settle: (c, isError, text) => gate.settle(multiSession, c, isError, text),
-            actor,
-            consume: () => personal.budget.consume(1),
-            guard: (tool, args) => personal.runStepGuard(tool, args),
-          }),
-        ]
-      : baseTools;
+    const rawTools: AgentTool[] = [
+      ...(multiOn
+        ? [
+            ...baseTools,
+            createMultiTool({
+              tools: () => tools,
+              check: (c) => gate.check(multiSession, c),
+              settle: (c, isError, text, pageUrl) =>
+                gate.settle(multiSession, c, isError, text, pageUrl),
+              actor,
+              consume: () => personal.budget.consume(1),
+              guard: (tool, args) => personal.runStepGuard(tool, args),
+            }),
+          ]
+        : baseTools),
+      ...(equipoOn
+        ? [
+            createEquipoTool({
+              tools: () => tools,
+              consume: () => personal.budget.consume(1),
+              guard: (tool, args) => personal.runStepGuard(tool, args),
+              // Diario en el dir de estado: un reinicio retoma el build por donde iba.
+              journal: new EquipoJournal(join(STATE_DIR, 'equipo-builds.json')),
+              // La clave del diario mezcla la sesión: dos chats con el mismo
+              // objetivo no comparten el build en marcha.
+              sesion: opts.sessionId,
+            }),
+          ]
+        : []),
+    ];
+    const toolTimeoutMs = config.toolTimeoutMs ?? DEFAULT_TOOL_TIMEOUT_MS;
+    const tools: AgentTool[] = rawTools.map((t) => withToolTimeout(t, toolTimeoutMs));
     const loadout = opts.deferTools ? new ToolLoadout(tools) : undefined;
     let seenVersion = 0;
     // The session id is captured per instance, never read from a module global: a
@@ -927,9 +1244,15 @@ export class PersonalAgent {
       },
       // Rutas aprendidas: mientras una ruta va bien, el siguiente paso sale de la receta
       // y no del proveedor (core/rutas-replay.ts).
-      streamFn: (m, context, options) =>
-        scriptedStep(replayOf(), m, options?.signal, context.messages) ??
-        streamFn(m, context, options),
+      streamFn: (m, context, options) => {
+        // Pi puede volver al modelo después de descartar una herramienta cuyo
+        // permiso llegó tarde. No arrancar ni esa petición ni un paso de receta.
+        if (personal.#externalAbort) options?.signal?.throwIfAborted();
+        return (
+          scriptedStep(replayOf(), m, options?.signal, context.messages) ??
+          observeQaModel(() => streamFn(m, context, options))
+        );
+      },
       sessionId: `pa-${sessionId}`,
       // Screenshots older than the latest few are stale by definition. Truncating
       // them per request (and, since fiable2, in the stored transcript at the start of
@@ -938,7 +1261,11 @@ export class PersonalAgent {
       transformContext: async (messages) =>
         truncateOldImages(
           pruneOldToolResults(
-            collapseRouteMessages(messages, replayOf()?.template, replayOf()?.status === 'running'),
+            collapseRouteMessages(
+              optimizeContextForPromptCache(messages, (m) => personal.#contextNotes.has(m)),
+              replayOf()?.template,
+              replayOf()?.status === 'running',
+            ),
           ),
           IMAGES_SENT,
         ),
@@ -947,7 +1274,11 @@ export class PersonalAgent {
         ? (ctx) => {
             if (loadout.version === seenVersion) return undefined;
             seenVersion = loadout.version;
-            return { context: { ...ctx.context, tools: loadout.active() } };
+            // pi conserva el contexto de este paso, pero al reintentar prompt()
+            // reconstruye el catálogo desde state. Ambos deben ver el mismo lote.
+            const active = loadout.active(false);
+            personal.#agent.state.tools = active;
+            return { context: { ...ctx.context, tools: active } };
           }
         : undefined,
       // This provider is intermittently flaky: the identical request returns
@@ -981,6 +1312,7 @@ export class PersonalAgent {
         }
         const decision = await gate.check(personal.sessionId, call);
         if (decision.verdict === 'allow') {
+          loadout?.markUsed(toolCall.name);
           calls.set(toolCall.id, call);
           callAudit.set(toolCall.id, { at: Date.now(), argsHash: hashArgs(call.args) });
         }
@@ -1064,6 +1396,7 @@ export class PersonalAgent {
       fallbackFor,
       modelById,
       { fallbackChainFor, rotateKey },
+      opts.budgetBrake,
     );
     // Summaries come from the same model, with no tools and a short answer cap.
     // Resúmenes y extracción de hechos: con PA_UTILITY_MODEL van al modelo barato y,
@@ -1095,6 +1428,17 @@ export class PersonalAgent {
           ]),
         },
       );
+      if (reply.usage) {
+        recordUsage({
+          sessionId,
+          model: reply.model || modelFor(`pa-${sessionId}`).id,
+          inputTokens: reply.usage.input ?? 0,
+          outputTokens: reply.usage.output ?? 0,
+          cacheReadTokens: reply.usage.cacheRead ?? 0,
+          cacheWriteTokens: reply.usage.cacheWrite ?? 0,
+          kind: 'summary',
+        });
+      }
       return reply.content
         .map((b) => (b.type === 'text' ? b.text : ''))
         .join('')
@@ -1139,11 +1483,23 @@ export class PersonalAgent {
             ]),
           },
         );
+        if (reply.usage) {
+          recordUsage({
+            sessionId,
+            model: reply.model || modelFor(`pa-${sessionId}`).id,
+            inputTokens: reply.usage.input ?? 0,
+            outputTokens: reply.usage.output ?? 0,
+            cacheReadTokens: reply.usage.cacheRead ?? 0,
+            cacheWriteTokens: reply.usage.cacheWrite ?? 0,
+            kind: 'extraction',
+          });
+        }
         const raw = reply.content.map((b) => (b.type === 'text' ? b.text : '')).join('');
         return parseExtractedFacts(raw);
       };
     }
     personal.#loadout = loadout;
+    personal.#autoLoadTools = opts.autoLoadTools !== false;
     personal.#baseTools = tools as AgentTool[];
     return personal;
   }
@@ -1199,8 +1555,9 @@ export class PersonalAgent {
    * array, so the next message sees them without a restart.
    */
   registerFactoryTool(tool: AgentTool): void {
-    if (this.#loadout) this.#loadout.registerExtra(tool);
-    else if (!this.#baseTools.some((t) => t.name === tool.name)) this.#baseTools.push(tool);
+    const wrapped = withToolTimeout(tool, this.#config.toolTimeoutMs ?? DEFAULT_TOOL_TIMEOUT_MS);
+    if (this.#loadout) this.#loadout.registerExtra(wrapped);
+    else if (!this.#baseTools.some((t) => t.name === wrapped.name)) this.#baseTools.push(wrapped);
   }
 
   unregisterFactoryTool(name: string): void {
@@ -1259,27 +1616,57 @@ export class PersonalAgent {
     return compactionFor(env, this.#agent.state.model?.contextWindow);
   }
 
-  async #compact(): Promise<void> {
+  async #compact(opts: { force?: boolean } = {}): Promise<boolean> {
+    const force = opts.force === true;
     const raw = compactTokensFromEnv(process.env.PA_COMPACT_TOKENS);
-    if (!this.#summarize || !Number.isFinite(raw) || raw <= 0) return;
-    const trigger = this.compaction.triggerTokens;
-    if (this.#summaryCooldown > 0) {
+    if (!this.#summarize) return false;
+    if (!force && (!Number.isFinite(raw) || raw <= 0)) return false;
+    if (!force && this.#summaryCooldown > 0) {
       this.#summaryCooldown--;
-      return;
+      return false;
     }
+    // Incluye el overhead real de systemPrompt + schemas de herramientas al decidir si
+    // compactar: con pi 1.8.0 `messages[0]` ya lleva el systemPrompt (y las notas están
+    // en `messages`), así que solo se descuenta de `triggerTokens` lo que `estimateAll`
+    // no incluye ya.
+    const est = this.contextEstimate();
+    const systemInMessages = this.#agent.state.messages.reduce(
+      (n, m) =>
+        n +
+        ((m as { role?: unknown }).role === 'system' && !this.#contextNotes.has(m)
+          ? estimateTokens(m)
+          : 0),
+      0,
+    );
+    const overhead = Math.max(0, est.system - systemInMessages) + est.tools;
+    const baseOpts = this.compaction;
+    const effectiveOpts = force
+      ? {
+          triggerTokens: 1,
+          keepRecentTokens: Math.min(
+            8_000,
+            Math.max(2_000, Math.floor(baseOpts.keepRecentTokens / 2)),
+          ),
+        }
+      : {
+          triggerTokens: Math.max(4_000, baseOpts.triggerTokens - overhead),
+          keepRecentTokens: baseOpts.keepRecentTokens,
+        };
     this.#summaryAbort = new AbortController();
     try {
       const r = await compactHistory(
         this.#agent.state.messages,
         this.#summarize,
-        this.compaction,
+        effectiveOpts,
         this.#extractFacts,
       );
-      if (!r.compacted && r.before > trigger) this.#summaryCooldown = SUMMARY_COOLDOWN_TURNS;
+      if (!r.compacted && r.before > effectiveOpts.triggerTokens)
+        this.#summaryCooldown = SUMMARY_COOLDOWN_TURNS;
       if (r.compacted) {
         this.#agent.state.messages = r.messages;
         this.#compactions++;
-        log.info('history summarised', { before: r.before, after: r.after });
+        this.#summaryCooldown = 0;
+        log.info('history summarised', { before: r.before, after: r.after, force });
         if (r.factsFailed) {
           log.warn('fact extraction failed; compaction proceeded without it');
         }
@@ -1287,11 +1674,14 @@ export class PersonalAgent {
           const written = this.#factMemory.write(r.facts);
           log.info('compaction facts stored', { extracted: r.facts.length, written });
         }
+        return true;
       }
+      return false;
     } catch (err) {
       // A /stop during the summary is the user's choice, not a failing model.
       if (!this.#summaryAbort.signal.aborted) this.#summaryCooldown = SUMMARY_COOLDOWN_TURNS;
       log.warn('history summary failed; keeping the full transcript', { err: String(err) });
+      return false;
     }
   }
   /**
@@ -1307,11 +1697,27 @@ export class PersonalAgent {
     const before = estimateAll(this.#agent.state.messages);
     if (!this.#summarize)
       return { compacted: false, before, after: before, reason: 'sin modelo para resumir' };
+    // Con pi 1.8.0 planCut nunca corta dentro del bloque system inicial, así que un
+    // historial no-system que cabe entero en la cola reciente acabaría partiendo el
+    // ÚLTIMO turno (y resumiendo un «hola»). El system (prompt y notas) se conserva
+    // igual y no cuenta como historial: si no hay nada más allá de la cola, no hay nada
+    // que resumir, sin gastar una llamada al modelo.
+    const nonSystemTokens = this.#agent.state.messages.reduce(
+      (n, m) => n + ((m as { role?: unknown }).role === 'system' ? 0 : estimateTokens(m)),
+      0,
+    );
+    if (nonSystemTokens <= this.compaction.keepRecentTokens)
+      return {
+        compacted: false,
+        before,
+        after: before,
+        reason: 'no hay bastante historial que resumir',
+      };
     this.#summaryAbort = new AbortController();
     const r = await compactHistory(
       this.#agent.state.messages,
       this.#summarize,
-      { ...DEFAULT_COMPACTION, triggerTokens: 1 },
+      { ...this.compaction, triggerTokens: 1 },
       this.#extractFacts,
     );
     if (!r.compacted)
@@ -1330,6 +1736,8 @@ export class PersonalAgent {
   }
 
   #loadout?: ToolLoadout;
+  /** Precarga automática por patrón; se apaga en harness lean (control al modelo). */
+  #autoLoadTools = true;
   /** Base array captured at create(); the non-deferred path mutates it in place. */
   #baseTools: AgentTool[] = [];
 
@@ -1363,13 +1771,19 @@ export class PersonalAgent {
     hooks?: RunHooks,
   ): Promise<AgentRunResult> {
     // Mientras dura el turno, la autoactualización no reinicia el daemon.
+    const signal = hooks?.signal;
+    signal?.throwIfAborted();
+    const cortar = () => this.abort('external');
     const endBusy = busyBegin('turnos', prompt.replace(/\s+/g, ' ').trim(), this.busyOwner);
-    const replay = hooks?.route && routesOn() ? startReplay(hooks.route) : null;
-    if (replay) await loadReplay();
-    this.#replay = replay;
-    if (replay)
-      log.info('learned route replay', { route: replay.routeId, steps: replay.steps.length });
     try {
+      const replay = hooks?.route && routesOn() ? startReplay(hooks.route) : null;
+      if (replay) await loadReplay();
+      this.#replay = replay;
+      if (replay)
+        log.info('learned route replay', { route: replay.routeId, steps: replay.steps.length });
+      // Tras cargar la ruta, no antes: #runTurn reinicia su controlador.
+      signal?.throwIfAborted();
+      signal?.addEventListener('abort', cortar, { once: true });
       const result = await this.#runTurn(prompt, images, hooks);
       if (!replay) return result;
       return {
@@ -1382,9 +1796,173 @@ export class PersonalAgent {
         },
       };
     } finally {
+      signal?.removeEventListener('abort', cortar);
       this.#replay = null;
       endBusy();
     }
+  }
+
+  #applyRouteForTurn(
+    prompt: string,
+    hasImages: boolean,
+    primaryModel: Model<string>,
+    requested: ReturnType<typeof classifyRequest>,
+  ): { onFast: boolean; restorePrimary: boolean } {
+    let onFast = false;
+    let onBrake = false;
+    let restorePrimary = false;
+    const brake =
+      requested.override && requested.level > 1 ? null : (this.#budgetBrake?.() ?? null);
+    if (brake) {
+      const workText = brake.workText ?? prompt;
+      // PA_MULTI/PA_EQUIPO pueden añadir herramientas aunque la lista pedida sea vacía.
+      const delegateHasTools =
+        brake.workText !== undefined &&
+        (this.#baseTools.length > 0 || this.#agent.state.tools.length > 0);
+      const degrade = shouldDegradeTurn({
+        brakeActive: true,
+        cheapModel: brake.model,
+        modelChoice: this.#modelChoice,
+        awaitingApproval: this.awaitingApproval,
+        // Ni con freno baja una tarea sensible/compleja (pagar, borrar, enviar…).
+        neverDegradeReason: delegateHasTools
+          ? 'delegación con herramientas habilitadas: se conserva el principal para esta consulta'
+          : (sensitiveRouteReason(workText) ?? complexRouteReason(workText)),
+      });
+      const candidate = degrade.degrade
+        ? this.#modelById?.(degrade.model as string, `pa-${this.#sessionId}`)
+        : undefined;
+      // Delegar una lectura no da permiso para enviarla a otro proveedor.
+      const newDestination =
+        brake.workText !== undefined &&
+        candidate !== undefined &&
+        (candidate.provider !== primaryModel.provider ||
+          candidate.baseUrl !== primaryModel.baseUrl);
+      const noCatalogPrice =
+        brake.workText !== undefined &&
+        candidate !== undefined &&
+        !hasCatalogPricing(candidate.baseUrl, candidate.id);
+      const cheap =
+        candidate &&
+        !newDestination &&
+        !noCatalogPrice &&
+        candidate.id !== primaryModel.id &&
+        (!hasImages || candidate.input?.includes('image')) &&
+        !sharedCircuitBreaker.isOpen(circuitModelKey(candidate))
+          ? candidate
+          : undefined;
+      if (cheap) {
+        this.#agent.state.model = cheap;
+        onFast = true;
+        restorePrimary = true;
+        onBrake = true;
+      }
+      log.info('model route', {
+        model: cheap ? cheap.id : primaryModel.id,
+        fast: Boolean(cheap),
+        brake: true,
+        reason: cheap
+          ? brake.reason
+          : newDestination
+            ? 'modelo del freno en otro proveedor: se conserva el principal para esta lectura'
+            : noCatalogPrice
+              ? 'modelo del freno sin precio en catálogo: se conserva el principal para esta lectura'
+              : degrade.degrade
+                ? 'modelo barato no apto (mismo id, sin visión o circuito abierto)'
+                : degrade.reason,
+      });
+    }
+    const fastId = this.#config.fastModel?.trim() ?? '';
+    if (
+      !onBrake &&
+      !this.awaitingApproval &&
+      fastId &&
+      fastId !== this.#config.model &&
+      this.#modelChoice === undefined
+    ) {
+      const route = fastRouteFor(prompt, { hasImages });
+      const candidate = route.fast ? this.#modelById?.(fastId, `pa-${this.#sessionId}`) : undefined;
+      // Nunca enviar imágenes a un modelo rápido sin soporte de visión.
+      const fast =
+        candidate &&
+        candidate.id !== primaryModel.id &&
+        (!hasImages || candidate.input?.includes('image')) &&
+        !sharedCircuitBreaker.isOpen(circuitModelKey(candidate))
+          ? candidate
+          : undefined;
+      if (fast) {
+        this.#agent.state.model = fast;
+        onFast = true;
+        restorePrimary = true;
+      }
+      log.info('model route', {
+        model: fast ? fastId : primaryModel.id,
+        fast: Boolean(fast),
+        reason: route.reason,
+      });
+    }
+    return { onFast, restorePrimary };
+  }
+
+  #selectCircuitFallback(chain: Model<string>[]): {
+    chainAt: number;
+    fellBack: boolean;
+    restorePrimary: boolean;
+  } {
+    const current = this.#agent.state.model;
+    const curKey = circuitModelKey(current);
+    if (!sharedCircuitBreaker.isOpen(curKey)) {
+      return { chainAt: -1, fellBack: false, restorePrimary: false };
+    }
+    if (chain.length > 0) {
+      const candidates = [current, ...chain];
+      const pickedKey = sharedCircuitBreaker.pickAvailable(candidates.map(circuitModelKey));
+      if (pickedKey && pickedKey !== curKey) {
+        const idx = chain.findIndex((m) => circuitModelKey(m) === pickedKey);
+        if (idx >= 0) {
+          const next = chain[idx] as Model<string>;
+          this.#agent.state.model = next;
+          log.warn('circuit breaker open: skipping primary model to fallback', {
+            from: current.id,
+            to: next.id,
+          });
+          return { chainAt: idx, fellBack: true, restorePrimary: true };
+        }
+      }
+      return { chainAt: -1, fellBack: false, restorePrimary: false };
+    }
+    if (this.#fallbackFor) {
+      const fb = this.#fallbackFor(`pa-${this.#sessionId}`);
+      const fbKey = circuitModelKey(fb);
+      if (fbKey !== curKey && sharedCircuitBreaker.pickAvailable([curKey, fbKey]) === fbKey) {
+        this.#agent.state.model = fb;
+        log.warn('circuit breaker open: skipping primary model to fallback', {
+          from: current.id,
+          to: fb.id,
+        });
+        return { chainAt: -1, fellBack: true, restorePrimary: true };
+      }
+    }
+    return { chainAt: -1, fellBack: false, restorePrimary: false };
+  }
+
+  #pickNextChainIndex(chain: Model<string>[], startAfter: number): number {
+    const remaining = chain.slice(startAfter + 1);
+    if (remaining.length === 0) return -1;
+    const pickedKey = sharedCircuitBreaker.pickAvailable(remaining.map(circuitModelKey));
+    const rel = remaining.findIndex((m) => circuitModelKey(m) === pickedKey);
+    return startAfter + 1 + (rel >= 0 ? rel : 0);
+  }
+
+  #recordCircuitOutcome(model: Model<string>, error: string | null): void {
+    if (this.#externalAbort) return;
+    const key = circuitModelKey(model);
+    if (!error) {
+      sharedCircuitBreaker.recordSuccess(key);
+      return;
+    }
+    const kind = classifyCircuitError(error);
+    if (kind) sharedCircuitBreaker.recordFailure(key, kind);
   }
 
   async #runTurn(
@@ -1412,16 +1990,21 @@ export class PersonalAgent {
       iterationBudget: this.#runToolCallCeiling,
     });
     const shared: AttemptState = {
+      attempts: 0,
       toolCalls: 0,
       blocked: 0,
       toolErrors: 0,
       inputTokens: 0,
       outputTokens: 0,
       cacheReadTokens: 0,
+      cacheWriteTokens: 0,
+      usageByModel: new Map(),
+      possibleEffects: 0,
       steps: [],
       startActions: new Map(),
       startArgs: new Map(),
       trail: [],
+      tvRecibos: [],
       fingerprints: [],
       sameTool: '',
       sameToolCount: 0,
@@ -1438,6 +2021,27 @@ export class PersonalAgent {
     // back again (loudly) if the quota is still dead.
     let fellBack = false;
     const primaryModel = this.#agent.state.model;
+    const prevThinkingLevel = this.#agent.state.thinkingLevel;
+    let thinkingAdjusted = false;
+    const hasImages = Boolean(images?.length);
+    const syncThinkingLevel = (): void => {
+      if (this.#config.variant?.trim()) return;
+      const activeModel = this.#agent.state.model;
+      if (activeModel?.reasoning === true) {
+        const nextLevel = effortForRequest(routing.level, hasImages, prompt);
+        this.#agent.state.thinkingLevel = nextLevel;
+        thinkingAdjusted = true;
+        log.debug('thinking level adjusted', {
+          model: activeModel.id,
+          requestLevel: routing.level,
+          hasImages,
+          thinkingLevel: nextLevel,
+        });
+      } else if (thinkingAdjusted) {
+        this.#agent.state.thinkingLevel = prevThinkingLevel;
+        thinkingAdjusted = false;
+      }
+    };
     // Ruta rápida (PA_MODELO_RAPIDO): lo fácil va al modelo rápido solo en ESTE run y
     // se restaura en finally; /modelo manda sobre ella.
     let onFast = false;
@@ -1455,30 +2059,45 @@ export class PersonalAgent {
       const slim = forgetUnsentImages(this.#agent.state.messages);
       if (slim) this.#agent.state.messages = slim;
       await this.#compact();
-      const fastId = this.#config.fastModel?.trim() ?? '';
-      if (fastId && fastId !== this.#config.model && this.#modelChoice === undefined) {
-        const route = fastRouteFor(prompt);
-        const fast = route.fast ? this.#modelById?.(fastId, `pa-${this.#sessionId}`) : undefined;
-        if (fast) {
-          this.#agent.state.model = fast;
-          onFast = true;
-          restorePrimary = true;
-        }
-        log.info('model route', {
-          model: fast ? fastId : primaryModel.id,
-          fast: Boolean(fast),
-          reason: route.reason,
-        });
+      const routed = this.#applyRouteForTurn(prompt, hasImages, primaryModel, routing);
+      onFast = routed.onFast;
+      restorePrimary = routed.restorePrimary;
+      if (!onFast) {
+        const cb = this.#selectCircuitFallback(chain);
+        chainAt = cb.chainAt;
+        fellBack = cb.fellBack;
+        restorePrimary = restorePrimary || cb.restorePrimary;
       }
       if (this.#loadout) {
-        const added = this.#loadout.loadFor(prompt);
-        if (added.length) log.info('tools loaded for this message', { added });
+        // En lean no se precarga por patrón: el modelo pide lo que necesita con
+        // cargar_herramienta. En full/deferred sí se mantiene la precarga previa.
+        if (this.#autoLoadTools) {
+          const added = this.#loadout.loadFor(prompt);
+          if (added.length) log.info('tools loaded for this message', { added });
+        }
+        // Una ruta aprendida ejecuta pasos de `browser` sin preguntar al modelo:
+        // asegura `browser` en el loadout activo aunque autoLoadTools esté apagado.
+        if (this.#replay) {
+          this.#loadout.load('browser');
+        }
         this.#agent.state.tools = this.#loadout.active();
       }
       // Where this run's messages begin: a retry rewinds only its own attempt.
       const runStart = this.#agent.state.messages.length;
       let attemptStart = runStart;
-      let result = await this.#attempt(prompt, images, hooks, shared);
+      syncThinkingLevel();
+      let result = await this.#attempt(
+        prompt,
+        images,
+        hooks,
+        shared,
+        onFast && routing.level === 2,
+      );
+      let outcomeRecorded = false;
+      if (!result.error) {
+        this.#recordCircuitOutcome(this.#agent.state.model, null);
+        outcomeRecorded = true;
+      }
       const retryInput = (): {
         text: string;
         images: typeof images;
@@ -1493,24 +2112,55 @@ export class PersonalAgent {
           : { text: prompt + retryRecoveryNote(shared.steps), images };
       };
 
-      // El modelo rápido falló (caído, sin cuota, contexto corto, lo que sea): este
-      // turno se repite UNA vez con el principal, sin gastar los reintentos de este.
+      // El modelo rápido falló (caído, sin cuota, contexto corto, lo que sea) o su
+      // respuesta no basta (vacía, negativa sin herramientas): este turno se repite
+      // UNA vez con el principal, sin gastar los reintentos de este.
+      const escalation = onFast
+        ? fastReplyEscalation({
+            error: result.error,
+            text: result.text,
+            toolCalls: result.toolCalls,
+            actionTask: routing.level === 2,
+          })
+        : null;
       const escalateFast =
-        onFast &&
-        Boolean(result.error) &&
+        Boolean(escalation) &&
         !this.#externalAbort &&
         !this.#runAbort.signal.aborted &&
         Date.now() < shared.deadline;
       if (escalateFast) {
+        // Una negativa o un «hecho» sin herramientas no es evidencia para el
+        // principal. Conserva cualquier mensaje nuevo de usuario o herramienta.
+        const messages = this.#agent.state.messages;
+        if (
+          !result.toolCalls &&
+          messages.length > attemptStart &&
+          messages.at(-1)?.role === 'assistant'
+        ) {
+          this.#agent.state.messages = messages.slice(0, -1);
+        }
+        if (result.error) this.#recordCircuitOutcome(this.#agent.state.model, result.error);
         onFast = false;
         this.#agent.state.model = primaryModel;
-        log.warn('fast model failed: this run goes to the main model', {
+        const cb = this.#selectCircuitFallback(chain);
+        if (cb.fellBack) {
+          chainAt = cb.chainAt;
+          fellBack = true;
+        }
+        log.warn('fast model not enough: this run goes to the main model', {
           from: this.#config.fastModel,
-          to: primaryModel.id,
+          to: this.#agent.state.model.id,
+          reason: escalation,
           error: result.error?.slice(0, 120),
         });
+        syncThinkingLevel();
         const next = retryInput();
+        outcomeRecorded = false;
         result = await this.#attempt(next.text, next.images, hooks, shared);
+        if (!result.error) {
+          this.#recordCircuitOutcome(this.#agent.state.model, null);
+          outcomeRecorded = true;
+        }
       }
 
       // Un solo reintento por desbordamiento de contexto, pero ese reintento sigue
@@ -1524,53 +2174,87 @@ export class PersonalAgent {
           Date.now() < shared.deadline &&
           isTransientProviderError(result.error)
         ) {
-          attempt++;
+          const nextAttempt = attempt + 1;
           failsHere++;
           // Sin cuota (429): primero otra clave del mismo proveedor, mismo modelo.
           // Si no queda ninguna (o no hay más), a la reserva: en cuanto el modelo en
           // uso se queda sin cuota, o tras dos fallos seguidos (caído), al siguiente
           // de la cadena (PA_FALLBACK_MODEL, luego PA_FALLBACK_MODELS).
           const quota = isQuotaError(result.error);
+          let switchedTarget = false;
           if (quota && this.#rotateKey?.()) {
             extraAttempts++;
             failsHere = 0;
-          } else if (chain.length > chainAt + 1 && (quota || failsHere >= 2)) {
-            chainAt++;
-            if (chainAt > 0) extraAttempts++;
-            failsHere = 0;
-            fellBack = true;
-            const next = chain[chainAt] as Model<string>;
-            this.#agent.state.model = next;
-            log.warn(
-              quota
-                ? 'model out of quota: falling back for this run'
-                : 'model keeps failing: falling back for this run',
-              { to: next.id, step: chainAt + 1, of: chain.length },
-            );
-          } else if (!chain.length && !fellBack && this.#fallbackFor && (quota || attempt >= 2)) {
-            fellBack = true;
-            this.#agent.state.model = this.#fallbackFor(`pa-${this.#sessionId}`);
-            log.warn(
-              quota
-                ? 'primary model quota exhausted: falling back for this run'
-                : 'primary model keeps failing: falling back for this run',
-              { from: this.#config.model, to: this.#config.fallbackModel },
-            );
+            switchedTarget = true;
+            outcomeRecorded = true;
+          } else {
+            if (!outcomeRecorded) {
+              this.#recordCircuitOutcome(this.#agent.state.model, result.error);
+              outcomeRecorded = true;
+            }
+            const nextIdx = quota || failsHere >= 2 ? this.#pickNextChainIndex(chain, chainAt) : -1;
+            if (nextIdx >= 0) {
+              chainAt = nextIdx;
+              if (chainAt > 0) extraAttempts++;
+              failsHere = 0;
+              fellBack = true;
+              switchedTarget = true;
+              const next = chain[chainAt] as Model<string>;
+              this.#agent.state.model = next;
+              log.warn(
+                quota
+                  ? 'model out of quota: falling back for this run'
+                  : 'model keeps failing: falling back for this run',
+                { to: next.id, step: chainAt + 1, of: chain.length },
+              );
+            } else if (
+              !chain.length &&
+              !fellBack &&
+              this.#fallbackFor &&
+              (quota || nextAttempt >= 2)
+            ) {
+              fellBack = true;
+              switchedTarget = true;
+              this.#agent.state.model = this.#fallbackFor(`pa-${this.#sessionId}`);
+              log.warn(
+                quota
+                  ? 'primary model quota exhausted: falling back for this run'
+                  : 'primary model keeps failing: falling back for this run',
+                { from: this.#config.model, to: this.#config.fallbackModel },
+              );
+            }
           }
-          const delay = Math.max(
-            retryDelay(attempt, this.#config.retry),
-            Math.min(retryAfterMs(result.error) ?? 0, this.#config.retry.maxDelayMs),
-          );
+          const retryAfter = switchedTarget ? 0 : (retryAfterMs(result.error) ?? 0);
+          // Retry-After es un mínimo, no se puede recortar al máximo local.
+          // Si no cabe, devolvemos el último fallo sin gastar otra llamada.
+          if (retryAfter > this.#config.retry.maxDelayMs) break;
+          const delay = switchedTarget
+            ? 0
+            : Math.max(retryDelay(nextAttempt, this.#config.retry), retryAfter);
+          if (Date.now() + delay >= shared.deadline) break;
           log.warn('retrying after a transient provider failure', {
-            attempt,
+            attempt: nextAttempt,
             of: this.#config.retry.attempts,
             delayMs: delay,
             error: result.error?.slice(0, 120),
           });
-          await sleep(delay, this.#runAbort.signal);
-          if (this.#externalAbort || this.#runAbort.signal.aborted) break;
+          if (delay > 0) await sleep(delay, this.#runAbort.signal);
+          if (
+            this.#externalAbort ||
+            this.#runAbort.signal.aborted ||
+            Date.now() >= shared.deadline
+          ) {
+            break;
+          }
+          attempt = nextAttempt;
+          syncThinkingLevel();
           const next = retryInput();
+          outcomeRecorded = false;
           result = await this.#attempt(next.text, next.images, hooks, shared);
+          if (!result.error) {
+            this.#recordCircuitOutcome(this.#agent.state.model, null);
+            outcomeRecorded = true;
+          }
         }
 
         // Desbordamiento de contexto: no es un fallo terminal. Se compacta una vez y
@@ -1591,16 +2275,27 @@ export class PersonalAgent {
           // Rewind before compacting so the summary never sees the dead attempt,
           // and the retry does not add a second copy of the prompt.
           const next = retryInput();
-          await this.#compact();
+          const compacted = await this.#compact({ force: true });
+          if (!compacted || this.#runAbort.signal.aborted || Date.now() >= shared.deadline) break;
           attemptStart = this.#agent.state.messages.length;
+          outcomeRecorded = false;
           result = await this.#attempt(next.text, next.images, hooks, shared);
+          if (!result.error) {
+            this.#recordCircuitOutcome(this.#agent.state.model, null);
+            outcomeRecorded = true;
+          }
           continue;
         }
         break;
       }
 
-      return { ...result, attempts: attempt + 1 };
+      if (!outcomeRecorded && result.error) {
+        this.#recordCircuitOutcome(this.#agent.state.model, result.error);
+      }
+
+      return { ...result, usedModel: this.#agent.state.model?.id };
     } finally {
+      if (thinkingAdjusted) this.#agent.state.thinkingLevel = prevThinkingLevel;
       if (fellBack || restorePrimary) this.#agent.state.model = primaryModel;
       // Un /steer que llegó tras el último paso no debe aplicarse al turno siguiente.
       this.#agent.clearSteeringQueue();
@@ -1612,7 +2307,27 @@ export class PersonalAgent {
     images: Array<{ type: 'image'; mimeType: string; data: string }> | undefined,
     hooks: RunHooks | undefined,
     shared: AttemptState,
+    provisional = false,
   ): Promise<AgentRunResult> {
+    shared.attempts++;
+    const tvTraza = new TrazaTv();
+    const emitirPendientesTv = () =>
+      hooks?.onTvPendientes?.(
+        [
+          ...tvPendientes(shared.tvRecibos),
+          ...tvTraza.enCurso().map((efecto) => ({ efecto, estado: 'pendiente' as const })),
+        ],
+        shared.tvRecibos,
+      );
+    const publish = (delta: string) => {
+      if (!delta) return;
+      if (this.#stream) process.stdout.write(delta);
+      try {
+        hooks?.onTextDelta?.(delta);
+      } catch (err) {
+        log.warn('text delta hook failed', { err: String(err) });
+      }
+    };
     let text = '';
     let stopReason = 'stop';
     let error: string | null = null;
@@ -1671,13 +2386,14 @@ export class PersonalAgent {
             'describe qué ves en pantalla y pide ayuda o prueba otra estrategia.';
           log.warn('stuck loop detected, aborting', { kind: loop, toolCalls: shared.toolCalls });
           this.#agent.abort();
-        } else if (shared.toolCalls >= this.#runToolCallCeiling) {
-          guardReason =
-            `Te detuve porque superaste el presupuesto de ${this.#runToolCallCeiling} acciones ` +
-            'sin terminar. Resume lo conseguido hasta ahora y qué falta.';
-          log.warn('tool budget exhausted, aborting', { toolCalls: shared.toolCalls });
-          this.#agent.abort();
         }
+      }
+      if (!guardReason && shared.toolCalls >= this.#runToolCallCeiling) {
+        guardReason =
+          `Te detuve porque superaste el presupuesto de ${this.#runToolCallCeiling} acciones ` +
+          'sin terminar. Resume lo conseguido hasta ahora y qué falta.';
+        log.warn('tool budget exhausted, aborting', { toolCalls: shared.toolCalls });
+        this.#agent.abort();
       }
     };
     this.#stepGuard = (tool, args) => {
@@ -1685,29 +2401,54 @@ export class PersonalAgent {
       guardStep(tool, args);
       return guardReason;
     };
+    const qaClock = currentQaClock();
+    const qaTools = qaClock ? new Map<string, () => void>() : undefined;
     const off = this.#agent.subscribe((event) => {
+      if (qaClock && qaTools) {
+        if (event.type === 'tool_execution_start') {
+          // IDs stay in memory for pairing only. No args, names or results are recorded.
+          qaTools.set(event.toolCallId, qaClock.start('tool'));
+        } else if (event.type === 'tool_execution_end') {
+          qaTools.get(event.toolCallId)?.();
+          qaTools.delete(event.toolCallId);
+        }
+      }
       touch();
       if (event.type === 'message_update' && event.assistantMessageEvent.type === 'text_delta') {
         const delta = event.assistantMessageEvent.delta;
         // Algun proveedor manda el evento sin texto: no hay nada que acumular ni
         // que anunciar. El delta se emite tal cual, sin agrupar ni esperar.
         if (typeof delta === 'string' && delta.length > 0) {
+          if (qaClock && /\S/u.test(delta)) qaClock.noteAssistantText();
           text += delta;
-          if (this.#stream) process.stdout.write(delta);
-          if (hooks?.onTextDelta) {
-            try {
-              hooks.onTextDelta(delta);
-            } catch (err) {
-              log.warn('text delta hook failed', { err: String(err) });
-            }
-          }
+          if (!provisional) publish(delta);
         }
       }
       if (event.type === 'tool_execution_start') {
+        let efectoTv: ReciboTv['efecto'] | undefined;
+        if (event.toolName === 'tv') {
+          efectoTv = tvTraza.iniciar(event.toolCallId, event.args);
+          emitirPendientesTv();
+        }
+        // Ya no es una respuesta sin herramientas. La voz y el borrador
+        // pueden continuar en directo incluso si la tarea tarda varios pasos.
+        if (provisional) {
+          provisional = false;
+          publish(text);
+        }
         shared.fileWrites.start(event.toolCallId, event.toolName, event.args);
         shared.toolCalls++;
+        if (!pureLookup(event.toolName, event.args)) shared.possibleEffects++;
         activeTools++;
-        shared.startActions.set(event.toolCallId, actionLabel(event.args));
+        const accion = actionLabel(event.args);
+        shared.startActions.set(event.toolCallId, accion);
+        hooks?.encargo?.antes(
+          event.toolCallId,
+          event.toolName,
+          accion,
+          (event.args as { plataforma?: unknown } | null)?.plataforma === 'iphone',
+          efectoTv,
+        );
         if (
           event.args &&
           typeof event.args === 'object' &&
@@ -1724,6 +2465,12 @@ export class PersonalAgent {
       }
       if (event.type === 'tool_execution_end') {
         shared.fileWrites.end(event.toolCallId, event.isError);
+        let recibo: ReciboTv | undefined;
+        if (event.toolName === 'tv') {
+          recibo = tvTraza.cerrar(event.toolCallId);
+          if (recibo && shared.tvRecibos.length < MAX_TRACKED_STEPS) shared.tvRecibos.push(recibo);
+          emitirPendientesTv();
+        }
         activeTools = Math.max(0, activeTools - 1);
         const action = shared.startActions.get(event.toolCallId) ?? '';
         shared.startActions.delete(event.toolCallId);
@@ -1739,26 +2486,58 @@ export class PersonalAgent {
         }
         const startArgs = shared.startArgs.get(event.toolCallId);
         shared.startArgs.delete(event.toolCallId);
+        const warn = event.isError
+          ? ''
+          : dragOutcomeWarning(event.toolName, action, event.result) ||
+            uploadOutcomeWarning(event.toolName, action, event.result) ||
+            stepWarning(resultTextOf(event.result));
         if (startArgs && shared.trail.length < MAX_TRACKED_STEPS) {
-          const trailWarn = event.isError ? '' : stepWarning(resultTextOf(event.result));
           const trailRefs = event.toolName === 'browser' ? refsOf(resultTextOf(event.result)) : {};
           shared.trail.push({
             tool: event.toolName,
             args: startArgs,
             ok: !event.isError && !gateBlocked,
-            ...(trailWarn ? { warn: trailWarn } : {}),
+            ...(warn ? { warn } : {}),
             ...(Object.keys(trailRefs).length ? { refs: trailRefs } : {}),
           });
         }
+        // Traza del subagente: sus pasos (tool/accion/ok, sin texto) entran en
+        // la traza del padre ANTES del paso delegate, para que recordLessons
+        // vea fallos->recuperaciones dentro del especialista.
+        if (event.toolName === 'delegate' && !event.isError) {
+          const childSteps = (
+            event.result as { details?: { steps?: RunStep[] } } | null | undefined
+          )?.details?.steps;
+          if (Array.isArray(childSteps)) {
+            for (const s of childSteps) {
+              if (shared.steps.length >= MAX_TRACKED_STEPS) break;
+              if (s && typeof s.tool === 'string')
+                shared.steps.push({ tool: s.tool, action: s.action ?? '', ok: s.ok === true });
+            }
+          }
+        }
+        let movil: RunStep['movil'];
         if (!gateBlocked && shared.steps.length < MAX_TRACKED_STEPS) {
-          const warn = event.isError ? '' : stepWarning(resultTextOf(event.result));
+          movil =
+            event.toolName === 'movil_control' && !event.isError
+              ? pasoMovil(action, event.result, startArgs?.plataforma)
+              : undefined;
           shared.steps.push({
+            ...(movil ? { movil } : {}),
             tool: event.toolName,
             action,
             ok: !event.isError,
             ...(warn ? { warn } : {}),
           });
         }
+        hooks?.encargo?.despues(event.toolCallId, {
+          bloqueado: gateBlocked,
+          fallo: event.isError || !!warn,
+          tv: recibo?.estado,
+          movil,
+          reciboFinal: movil?.estado === 'pendiente' ? reciboDelGesto(event.result) : undefined,
+          respuesta: hayRespuesta(event.toolName, action, event.result),
+        });
         if (hooks?.onToolEnd) {
           try {
             const specialist = event.isError
@@ -1771,6 +2550,9 @@ export class PersonalAgent {
               tool: event.toolName,
               ok: !event.isError,
               blocked: gateBlocked,
+              ...(event.toolName === 'iphone_orden' || event.toolName === 'movil_control'
+                ? { envioPendiente: envioMovilPendiente(shared.steps, shared.trail) }
+                : {}),
               ...(specialist ? { specialist } : {}),
               ...(specialistDenied ? { specialistDenied } : {}),
             });
@@ -1791,9 +2573,7 @@ export class PersonalAgent {
       if (event.type === 'message_end' && event.message.role === 'assistant') {
         stopReason = event.message.stopReason;
         error = event.message.errorMessage ?? null;
-        shared.inputTokens += event.message.usage?.input ?? 0;
-        shared.outputTokens += event.message.usage?.output ?? 0;
-        shared.cacheReadTokens += event.message.usage?.cacheRead ?? 0;
+        addUsage(shared, this.#agent.state.model.id, event.message.usage);
         // A failed turn that only lives in the transcript is invisible in the logs,
         // which is how a stuck run looks identical to a working one. Log it.
         if (error) {
@@ -1802,16 +2582,19 @@ export class PersonalAgent {
       }
     });
 
+    let stalledByWatchdog = false;
     const idleCeilingMs = this.#config.idleTimeoutMs;
+    const watchdogPollMs = Math.max(20, Math.min(10_000, Math.floor(idleCeilingMs / 2)));
     const watchdog = setInterval(() => {
       const idleMs = Date.now() - lastActivity;
       // A running tool or a pending human approval is not a stall: the silence is
       // expected. Only a quiet run with nothing in flight gets aborted.
       if (idleMs > idleCeilingMs && activeTools === 0 && this.#approvalsWaiting === 0) {
         log.warn('no agent activity for too long, aborting the stall', { idleMs, idleCeilingMs });
+        stalledByWatchdog = true;
         this.#agent.abort();
       }
-    }, 10_000);
+    }, watchdogPollMs);
     watchdog.unref();
 
     // Lo que QUEDA del plazo de la corrida: un reintento no reinicia el reloj
@@ -1828,7 +2611,14 @@ export class PersonalAgent {
     timer.unref();
 
     try {
-      await this.#agent.prompt(prompt, images?.length ? images : undefined);
+      if (this.#runAbort.signal.aborted || Date.now() >= shared.deadline) {
+        stopReason = 'aborted';
+        error = this.#runAbort.signal.aborted ? 'aborted' : 'timeout';
+      } else {
+        await tvTraza.ejecutar(() =>
+          this.#agent.prompt(prompt, images?.length ? images : undefined),
+        );
+      }
     } catch (err) {
       error = err instanceof Error ? err.message : String(err);
       // The prompt itself is never logged: it can contain card numbers, addresses
@@ -1840,12 +2630,27 @@ export class PersonalAgent {
       off();
     }
     this.#stepGuard = null;
+    if (stalledByWatchdog && !this.#externalAbort && !guardReason) {
+      error = 'idle_stall: model stopped streaming (timeout)';
+    }
 
+    // Evita que Telegram, voz o el panel publiquen una acción ficticia antes
+    // de que el modelo principal reciba el turno.
+    const accepted =
+      !provisional ||
+      !fastReplyEscalation({
+        error,
+        text,
+        toolCalls: shared.toolCalls,
+        actionTask: true,
+      });
+    if (provisional && accepted && !guardReason && stopReason !== 'aborted') publish(text);
     // Cierre del flujo normal. Solo se anuncia un intento que termino bien: en
     // un error o aborto ya puede haber deltas sueltos, pero darlo por completo
     // seria mentir al canal. El informe del guard corre por su propia
     // suscripcion y no pasa por estos hooks.
     if (
+      accepted &&
       hooks?.onTextEnd &&
       text.length > 0 &&
       !error &&
@@ -1868,7 +2673,7 @@ export class PersonalAgent {
       // The guard aborted a stuck or over-budget run. Give the model one last turn
       // with no tools so it must report instead of acting: that turns a silent
       // spin into a message the user can act on.
-      const report = await this.#reportAfterGuard(guardReason);
+      const report = await this.#reportAfterGuard(guardReason, shared);
       if (report) {
         finalText = report;
         error = null;
@@ -1876,7 +2681,7 @@ export class PersonalAgent {
         error = guardReason;
       }
     }
-    if (this.#stream && finalText) process.stdout.write('\n');
+    if (accepted && this.#stream && finalText) process.stdout.write('\n');
     return {
       text: finalText,
       toolCalls: shared.toolCalls,
@@ -1884,17 +2689,23 @@ export class PersonalAgent {
       toolErrors: shared.toolErrors,
       steps: shared.steps,
       trail: shared.trail,
+      ...(shared.tvRecibos.length ? { tvRecibos: shared.tvRecibos } : {}),
       stopReason,
       error,
-      attempts: 1,
+      attempts: shared.attempts,
       inputTokens: shared.inputTokens,
       outputTokens: shared.outputTokens,
       cacheReadTokens: shared.cacheReadTokens,
+      cacheWriteTokens: shared.cacheWriteTokens,
+      usageByModel: [...shared.usageByModel.values()],
+      possibleEffects: shared.possibleEffects,
       filesWritten: shared.fileWrites.count,
     };
   }
 
-  async #reportAfterGuard(reason: string): Promise<string> {
+  async #reportAfterGuard(reason: string, shared: AttemptState): Promise<string> {
+    const remaining = shared.deadline - Date.now();
+    if (remaining <= 0 || this.#runAbort.signal.aborted) return '';
     const agent = this.#agent;
     const previousTools = agent.state.tools;
     let summary = '';
@@ -1909,8 +2720,12 @@ export class PersonalAgent {
         if (event.type === 'message_update' && event.assistantMessageEvent.type === 'text_delta') {
           summary += event.assistantMessageEvent.delta;
         }
+        if (event.type === 'message_end' && event.message.role === 'assistant') {
+          addUsage(shared, this.#agent.state.model.id, event.message.usage);
+        }
       });
       let reportTimer: ReturnType<typeof setTimeout> | undefined;
+      let timedOut = false;
       try {
         // Bounded: if the provider is down (the likely reason we are here), this
         // must fail fast instead of hanging the chat queue forever.
@@ -1921,13 +2736,28 @@ export class PersonalAgent {
             // una promesa rechazada sin manejar.
             .catch(() => undefined),
           new Promise<void>((resolve) => {
-            reportTimer = setTimeout(() => {
-              agent.abort();
-              resolve();
-            }, 60_000);
+            reportTimer = setTimeout(
+              () => {
+                timedOut = true;
+                agent.abort();
+                resolve();
+              },
+              Math.min(60_000, remaining),
+            );
             reportTimer.unref();
           }),
         ]);
+        if (timedOut) {
+          let idleTimer: ReturnType<typeof setTimeout> | undefined;
+          await Promise.race([
+            agent.waitForIdle().catch(() => undefined),
+            new Promise<void>((resolve) => {
+              idleTimer = setTimeout(resolve, 3_000);
+              idleTimer.unref();
+            }),
+          ]);
+          clearTimeout(idleTimer);
+        }
       } finally {
         clearTimeout(reportTimer);
         off();
@@ -1964,7 +2794,60 @@ export class PersonalAgent {
 }
 
 /** Counters shared across the retry attempts of one run. */
+interface ModelUsage {
+  model: string;
+  inputTokens: number;
+  outputTokens: number;
+  cacheReadTokens: number;
+  cacheWriteTokens: number;
+}
+
+// Cada respuesta se factura al modelo que la produjo, incluidos los intentos
+// fallidos y el informe final del guardia.
+function addUsage(shared: AttemptState, model: string, usage: AssistantMessage['usage']) {
+  if (!usage) return;
+  const row = shared.usageByModel.get(model) ?? {
+    model,
+    inputTokens: 0,
+    outputTokens: 0,
+    cacheReadTokens: 0,
+    cacheWriteTokens: 0,
+  };
+  for (const target of [row, shared]) {
+    target.inputTokens += usage.input ?? 0;
+    target.outputTokens += usage.output ?? 0;
+    target.cacheReadTokens += usage.cacheRead ?? 0;
+    target.cacheWriteTokens += usage.cacheWrite ?? 0;
+  }
+  shared.usageByModel.set(model, row);
+}
+
+// Lista cerrada. Una herramienta nueva, mixta o delegada requiere comprobar
+// el resultado antes de repetir el turno completo tras un corte de red.
+const LOOKUPS = new Set([
+  'cargar_herramienta',
+  'festivos',
+  'divisas',
+  'weather',
+  'web',
+  'boe',
+  'aire',
+  'luz',
+  'gasolineras',
+  'trafico',
+]);
+function pureLookup(tool: string, args: unknown): boolean {
+  if (LOOKUPS.has(tool)) return true;
+  if (tool !== 'memory' || !args || typeof args !== 'object') return false;
+  const action = (args as { action?: unknown }).action;
+  return action === 'recall' || action === 'get' || action === 'list' || action === 'profile';
+}
+
 interface AttemptState {
+  possibleEffects: number;
+  cacheWriteTokens: number;
+  usageByModel: Map<string, ModelUsage>;
+  attempts: number;
   toolCalls: number;
   blocked: number;
   toolErrors: number;
@@ -1977,6 +2860,7 @@ interface AttemptState {
   /** Argumentos de cada llamada en curso, para el rastro de rutas (core/rutas.ts). */
   startArgs: Map<string, Record<string, unknown>>;
   trail: TrailCall[];
+  tvRecibos: ReciboTv[];
   fingerprints: string[];
   /** Last tool executed, and how many times in a row. */
   sameTool: string;

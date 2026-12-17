@@ -1,10 +1,11 @@
 import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join, relative } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   APP_ITEMS,
+  build,
   NODE_SHA256,
   nodeZip,
   nodeZipUrl,
@@ -28,6 +29,26 @@ const tmp = () => {
 afterEach(() => {
   for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true });
 });
+// Las dos entradas de NSIS y la cadena real de accesos directos. No se
+// necesita dist/pa.js (la bandeja admite cli.js) ni mapas de fuentes.
+const entradas = [
+  'dist/cli.js',
+  'dist/instancias.js',
+  'scripts/windows-app/asistenta.vbs',
+  'scripts/windows-app/bandeja.ps1',
+  'scripts/windows-app/configurar.mjs',
+  'scripts/instalar.mjs',
+];
+
+function programa(root: string) {
+  for (const file of entradas) {
+    mkdirSync(dirname(join(root, file)), { recursive: true });
+    writeFileSync(join(root, file), 'fixture');
+  }
+  writeFileSync(join(root, 'package.json'), '{"version":"0.1.0"}');
+  writeFileSync(join(root, 'package-lock.json'), '{}');
+}
+
 const vars = { VERSION: '0.1.0', STAGE: '/tmp/x', OUTFILE: '/tmp/x.exe', SIZE_KB: 1 };
 
 describe('instalador .exe: preparación', () => {
@@ -39,19 +60,36 @@ describe('instalador .exe: preparación', () => {
   it('copia el programa y nunca el .env ni los datos; sin compilar avisa en llano', () => {
     const root = tmp();
     expect(() => stagePlan(root, '/s')).toThrow(/npm run build/);
-    mkdirSync(join(root, 'dist'));
-    writeFileSync(join(root, 'dist', 'cli.js'), '');
-    for (const f of ['package.json', 'package-lock.json', '.env', '.env.example'])
-      writeFileSync(join(root, f), '{}');
+    programa(root);
+    for (const f of ['.env', '.env.example']) writeFileSync(join(root, f), '{}');
     mkdirSync(join(root, '.data'));
     const plan = stagePlan(root, '/s');
-    const to = plan.map((p: { to: string }) => p.to.replace('/s/app/', '')).sort();
-    expect(to).toEqual(['.env.example', 'dist', 'package-lock.json', 'package.json']);
+    const to = plan.map((p: { to: string }) => relative('/s/app', p.to)).sort();
+    expect(to).toEqual(['.env.example', 'dist', 'package-lock.json', 'package.json', 'scripts']);
     expect(
       APP_ITEMS.some(
         (i: { path: string }) => i.path.startsWith('.env') && i.path !== '.env.example',
       ),
     ).toBe(false);
+  });
+  describe.each(entradas)('%s', (entrada) => {
+    it.each(['ausente', 'vacía', 'directorio'])('frena antes de preparar: %s', async (estado) => {
+      const root = tmp();
+      programa(root);
+      const file = join(root, entrada);
+      rmSync(file);
+      if (estado === 'vacía') writeFileSync(file, '');
+      if (estado === 'directorio') mkdirSync(file);
+      const anterior = join(root, 'var', 'instalador', 'app');
+      mkdirSync(anterior, { recursive: true });
+      writeFileSync(join(anterior, 'anterior.txt'), 'conservar');
+      const run = vi.fn(() => 1);
+      const fetchFn = vi.fn();
+      await expect(build({ root, run, fetch: fetchFn, say: vi.fn() })).rejects.toThrow(entrada);
+      expect(run).not.toHaveBeenCalled();
+      expect(fetchFn).not.toHaveBeenCalled();
+      expect(readFileSync(join(anterior, 'anterior.txt'), 'utf8')).toBe('conservar');
+    });
   });
   it('dependencias de producción para Windows x64', () => {
     expect(PROD_INSTALL_ARGS).toEqual(

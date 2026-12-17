@@ -67,7 +67,8 @@ describe('/voz nunca se queda callada (voz7)', () => {
     });
     expect(frases(ev)).toEqual([{ texto: PERDONA_PENSAR, audio: true }]);
     expect(fin(ev).fallo).toBe('pensar');
-    expect(fin(ev).text).toContain('Reintentar');
+    expect(fin(ev).text).toContain('No he podido confirmar el resultado');
+    expect(fin(ev).text).not.toMatch(/pulsa.*reintentar|prueba otra vez/i);
   });
 
   it('el agente tarda más que su tope: «sigo pensándolo» ya, y la respuesta llega después', async () => {
@@ -113,7 +114,7 @@ describe('/voz nunca se queda callada (voz7)', () => {
     expect(fallo).toContain("linea('ella', texto)");
     expect(html).toContain('Escuchando…');
     expect(html).toContain("decir('Pensando…')");
-    expect(html).toContain("decir('Hablando…')");
+    expect(html).toContain("decir('Hablando… (toca para interrumpir)')");
     expect(html).toContain("Accept: 'application/x-ndjson'");
     expect(html).toContain('id="vertiempos"');
   });

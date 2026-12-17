@@ -12,6 +12,8 @@ import { parseTriggerAdd } from '../src/triggers.js';
 // normal o las opciones dichas con palabras, siempre con un ejemplo real.
 const MARCADOR = /<[a-záéíóúñ][^<>\n]{0,40}>|\bUso:|\b[a-z]+\|[a-z]+\b|\[[a-z]+=/i;
 const cli = readFileSync('src/cli.ts', 'utf8');
+const comandosCorreoOjoSrc = readFileSync('src/daemon/comandos-correo-ojo.ts', 'utf8');
+const comandosPantallaTemasSrc = readFileSync('src/daemon/comandos-pantalla-temas.ts', 'utf8');
 const store = readFileSync('src/services/store.ts', 'utf8');
 const teach = readFileSync('src/teach-demo-web.ts', 'utf8');
 
@@ -55,7 +57,11 @@ describe('respuestas naturales, sin <marcadores> (4): avisos, rutinas, habilidad
     }
     expect(teach).not.toContain('Uso: /learn web <https://sitio>');
     expect(store).not.toContain('"estado de <nombre>"');
-    expect(cli).toContain("'¿Qué aviso descarto? Dime el número que sale entre corchetes.'");
-    expect(cli).toContain("'¿Cómo llamo a la rutina? Dímelo y empiezo a grabar.'");
+    expect(comandosCorreoOjoSrc).toContain(
+      "'¿Qué aviso descarto? Dime el número que sale entre corchetes.'",
+    );
+    expect(comandosPantallaTemasSrc).toContain(
+      "'¿Cómo llamo a la rutina? Dímelo y empiezo a grabar.'",
+    );
   });
 });

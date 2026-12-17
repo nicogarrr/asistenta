@@ -107,6 +107,11 @@ export async function leerCorreo(
 ): Promise<CorreoResumen[]> {
   const ficha = registro.ver(fichaId);
   if (ficha?.conector !== 'gmail') throw new ConexionDenegada('Esa ficha no es de Gmail.');
+  if (ficha.vinculada === 'google_oauth') {
+    throw new ConexionDenegada(
+      'Esa ficha de Gmail va vinculada a Google OAuth (API solo-lectura), no a IMAP: se lee con «pa conexiones oauth gmail».',
+    );
+  }
   if (!direccionValida(ficha.cuenta))
     throw new ConexionDenegada('La cuenta de Gmail no es válida.');
   // Texto libre NO: buscar dentro de los cuerpos revelaría su contenido por acierto o fallo.

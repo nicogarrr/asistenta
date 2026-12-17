@@ -6,6 +6,7 @@ import {
   isSummary,
   UNVERIFIED_WARNING,
 } from '../core/history.js';
+import { isOwnerPrivateScope } from '../owner-scope.js';
 import { sliceSafe } from '../text.js';
 
 /**
@@ -299,7 +300,7 @@ export interface HiloDaemon {
 
 /**
  * /api/contexto desde el mapa de hilos del daemon. Con dueño configurado solo se
- * detallan sus hilos privados (`telegram:dm:<dueño>`); los de otros chats se cuentan.
+ * detallan sus hilos privados (`telegram:dm:<dueño>` o la clave real `telegram:<cuenta>:<dueño>`); los de otros chats se cuentan.
  * El resumen automático cuenta como apagado con PA_COMPACT_TOKENS=0 (como en agent.ts).
  */
 export function panelContextoDeHilos(
@@ -309,11 +310,10 @@ export function panelContextoDeHilos(
   env: NodeJS.ProcessEnv = process.env,
 ): PanelContexto {
   const resumenActivo = compactTokensFromEnv(env.PA_COMPACT_TOKENS) > 0;
-  const propio = ownerId === undefined ? null : `telegram:dm:${String(ownerId)}`;
   const fuentes: ContextoFuente[] = [];
   let otros = 0;
   for (const h of hilos) {
-    if (propio !== null && h.chatKey !== propio) {
+    if (ownerId !== undefined && !isOwnerPrivateScope(h.chatKey, ownerId)) {
       otros++;
       continue;
     }

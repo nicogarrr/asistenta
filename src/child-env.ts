@@ -10,10 +10,11 @@
  */
 
 /** Names that carry credentials (bot tokens, API keys, passwords), never system vars. */
+const SECRET_ENV_PATTERN =
+  /(TOKEN|SECRET|PASSWORD|PASSWD|API_?KEY|ACCESS_?KEY|PRIVATE_?KEY|CREDENTIAL|COOKIE|^BOOKS_TG_API_HASH$|^PA_MCP_SERVERS$|_(?:PASS|AUTH|CLAVE|SIGNING|ICS_URL)$)/i;
+
 export function isSecretEnvName(name: string): boolean {
-  return /(TOKEN|SECRET|PASSWORD|PASSWD|API_?KEY|ACCESS_?KEY|PRIVATE_?KEY|CREDENTIAL|COOKIE)/i.test(
-    name,
-  );
+  return SECRET_ENV_PATTERN.test(name);
 }
 
 /** Copia de `base` sin credenciales, más las variables propias del hijo (`extra`). */

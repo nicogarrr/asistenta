@@ -27,6 +27,7 @@ const settle = async (): Promise<void> => {
 function build(
   over: {
     transcribe?: (s: Float32Array) => Promise<string>;
+    speakerGate?: () => Promise<boolean>;
     turn?: (t: string) => Promise<void>;
     idleMs?: number;
     tailMs?: number;
@@ -38,6 +39,7 @@ function build(
   const closed: Array<{ reason: CloseReason; detail?: string }> = [];
   const session = new ConversationSession({
     idleMs: over.idleMs,
+    speakerGate: over.speakerGate,
     tailMs: over.tailMs ?? 0,
     transcribeTimeoutMs: over.transcribeTimeoutMs,
     transcriber: async (samples) => {
@@ -179,6 +181,80 @@ describe('ConversationSession: ciclo y cierre', () => {
     feedN(session, quiet, 400);
     expect(closed).toEqual([]);
   });
+
+  it('el silencio y un pico sin inicio de frase no alargan la escucha', () => {
+    for (const last of [quiet, voice]) {
+      const { session, closed, lengths } = build();
+      feedN(session, quiet, 449);
+      session.feed(last());
+      expect(session.state()).toBe('cerrada');
+      feedN(session, voice, 5);
+      feedN(session, quiet, 9);
+      expect(closed.map((c) => c.reason)).toEqual(['inactividad']);
+      expect(lengths).toEqual([]);
+    }
+  });
+
+  it('un inicio de 200 ms no supera el mínimo de voz ni deja una nueva ventana', () => {
+    const { session, closed, lengths } = build({ idleMs: 2000 });
+    feedN(session, quiet, 16);
+    feedN(session, voice, 2);
+    feedN(session, quiet, 9);
+    expect(lengths).toEqual([]);
+    expect(closed.map((c) => c.reason)).toEqual(['inactividad']);
+  });
+
+  it('el ruido sostenido no renueva el margen ni fuerza una transcripción parcial', () => {
+    const { session, closed, lengths } = build();
+    feedN(session, quiet, 440);
+    feedN(session, voice, 29);
+    expect(closed).toEqual([]); // 46,9 s
+    session.feed(voice()); // 45 s + 2 s de margen máximo
+    expect(closed.map((c) => c.reason)).toEqual(['inactividad']);
+    expect(lengths).toEqual([]);
+  });
+
+  it.each([
+    ['eh', 'inactividad'],
+    ['vale, para', 'cierre'],
+  ])('al vencer el plazo, «%s» no abre otro turno', async (text, reason) => {
+    const { session, closed, lengths, heard } = build({
+      idleMs: 2000,
+      transcribe: async () => text,
+    });
+    feedN(session, quiet, 10);
+    feedN(session, voice, 5);
+    feedN(session, quiet, 9);
+    await settle();
+    expect(lengths).toHaveLength(1);
+    expect(heard).toEqual([]);
+    expect(closed.map((c) => c.reason)).toEqual([reason]);
+  });
+
+  it.each(['acepta', 'rechaza', 'error', 'apagado', 'agota el margen'])(
+    'la verificación de la última frase sigue siendo obligatoria: %s',
+    async (verdict) => {
+      const gate = Promise.withResolvers<boolean>();
+      const { session, closed, heard, lengths } = build({ speakerGate: () => gate.promise });
+      feedN(session, quiet, 440);
+      feedN(session, voice, 5);
+      feedN(session, quiet, 9); // 45,4 s: la verificación está pendiente
+      feedN(session, voice, 5);
+      expect(lengths).toEqual([]);
+      expect(closed).toEqual([]);
+      if (verdict === 'apagado') session.close('apagado');
+      if (verdict === 'agota el margen') feedN(session, quiet, 11);
+      if (verdict === 'error') gate.reject(new Error('verificador no disponible'));
+      else gate.resolve(verdict !== 'rechaza');
+      await settle();
+      const accepted = verdict === 'acepta';
+      expect(lengths).toHaveLength(accepted ? 1 : 0);
+      expect(heard).toEqual(accepted ? ['qué hora es'] : []);
+      expect(closed.map((c) => c.reason)).toEqual(
+        accepted ? [] : [verdict === 'apagado' ? 'apagado' : 'inactividad'],
+      );
+    },
+  );
 
   it('una frase de cierre cierra SIN lanzar un turno', async () => {
     const { session, heard, closed } = build({ transcribe: async () => 'Adiós.' });
@@ -407,6 +483,34 @@ describe('WakeWordListener: tap de audio y hold', () => {
     };
     return { capture, emit: (p: Float32Array) => push(p) };
   }
+
+  it.each([435, 436, 440, 447])(
+    'con hold activo, la frase iniciada tras %i bloques llega entera una sola vez',
+    async (silence) => {
+      const { session, heard, lengths, closed } = build();
+      const { capture, emit } = fakeCapture();
+      const listener = new WakeWordListener({
+        capture,
+        onAudio: (pcm) => session.feed(pcm),
+        transcriber: async () => '',
+      });
+      await listener.start();
+      try {
+        listener.hold(true);
+        for (let i = 0; i < silence; i++) emit(quiet());
+        for (let i = 0; i < 5; i++) emit(voice());
+        for (let i = 0; i < 9; i++) emit(quiet());
+        await settle();
+        expect(lengths).toEqual([CHUNK * (3 + 5 + 9)]); // pre-roll + voz + silencio
+        expect(heard).toEqual(['qué hora es']);
+        emit(quiet());
+        expect(closed).toEqual([]);
+        expect(session.state()).toBe('escuchando');
+      } finally {
+        await listener.stop();
+      }
+    },
+  );
 
   it('el tap recibe el audio con hold activo y la palabra no se transcribe', async () => {
     const { capture, emit } = fakeCapture();

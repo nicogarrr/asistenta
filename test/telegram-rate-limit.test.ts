@@ -35,7 +35,7 @@ vi.mock('grammy', () => ({
   InputFile: class {},
 }));
 
-import { TelegramChannel } from '../src/channels/telegram.js';
+import { sendDefinitelyFailed, TelegramChannel } from '../src/channels/telegram.js';
 
 beforeEach(() => {
   vi.useFakeTimers();
@@ -62,7 +62,10 @@ it('shares a 429 cooldown with concurrent sends to other chats', async () => {
   expect(harness.state.calls).toHaveLength(3);
   expect(harness.state.calls.slice(1).every((call) => call.at >= start + 7_000)).toBe(true);
   const [one, two] = harness.state.calls.slice(1);
-  expect(one && two && two.at - one.at).toBeGreaterThanOrEqual(1_100);
+  // Carriles: el cooldown del 429 es global, pero el espaciado de 1,1 s es
+  // POR CHAT; chats distintos solo se separan el hueco global (50 ms).
+  expect(one && two && two.at - one.at).toBeGreaterThanOrEqual(50);
+  expect(one && two && two.at - one.at).toBeLessThan(1_100);
 });
 
 it('fails fast rather than holding the global gate beyond the retry budget', async () => {
@@ -79,4 +82,31 @@ it('fails fast rather than holding the global gate beyond the retry budget', asy
   await expect(
     channel.send({ channel: 'telegram', account: 'main', chatId: '43', text: 'later' }),
   ).resolves.toBe('2');
+});
+
+it('does not send a text after its deadline when the same chat queue is full', async () => {
+  const channel = new TelegramChannel({ token: 'test', allowedUserIds: [7] });
+  const attempt = (index: number) =>
+    channel
+      .send({
+        channel: 'telegram',
+        account: 'main',
+        chatId: '42',
+        text: `Texto de prueba ${index}`,
+      })
+      .then(
+        (id) => ({ id }),
+        (error: unknown) => ({ error }),
+      );
+  const results = Array.from({ length: 83 }, (_, index) => attempt(index));
+  // 82 arranques caben entre 0 y 90 s con huecos de 1,1 s; el último no cabe.
+  await vi.advanceTimersByTimeAsync(90_000);
+  expect(harness.state.calls).toHaveLength(82);
+  await vi.advanceTimersByTimeAsync(5_000);
+  const outcomes = await Promise.all(results);
+  expect(outcomes.slice(0, 82).every((outcome) => 'id' in outcome && outcome.id)).toBe(true);
+  const last = outcomes.at(-1);
+  expect(last).toHaveProperty('error.name', 'TelegramQueueDeadlineError');
+  expect(last && 'error' in last && sendDefinitelyFailed(last.error)).toBe(true);
+  expect(harness.state.calls).toHaveLength(82);
 });

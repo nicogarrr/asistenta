@@ -1,7 +1,8 @@
 import { isCommandRoutine } from '../command-routine.js';
 import { horarioEnLista } from '../cron/cadencia.js';
 import { isGoalRoutine } from '../goals/runner.js';
-import type { RoutineRun } from '../routine-history.js';
+import { isOwnerPrivateScope } from '../owner-scope.js';
+import { formatDelivery, type RoutineRun } from '../routine-history.js';
 import { dentroDeEs, fechaCortaEs, isReminder, reminderText } from '../tools/reminder.js';
 
 /** Lo mínimo que el panel necesita de cada rutina programada (RoutineRunner.status()). */
@@ -23,13 +24,13 @@ export interface PanelNextUp {
 
 /**
  * Ámbitos que el panel (solo del dueño) puede enseñar: su chat privado de Telegram
- * (cualquier hilo) y lo local. Nunca grupos ni el privado de otra persona.
+ * (cualquier hilo; con la forma antigua `telegram:dm:<id>` o la clave real
+ * `telegram:<cuenta>:<id>`) y lo local. Nunca grupos ni el privado de otra persona.
  */
-export function panelScopeVisible(scope: string, ownerId?: string | number): boolean {
+export function panelScopeVisible(scope: string, ownerId?: string | number | null): boolean {
   if (scope === 'local' || scope === '') return true;
   if (ownerId === undefined || ownerId === null || String(ownerId) === '') return false;
-  const base = `telegram:dm:${String(ownerId)}`;
-  return scope === base || scope.startsWith(`${base}#`);
+  return isOwnerPrivateScope(scope, ownerId);
 }
 
 function cuando(next: Date, now: Date): string {
@@ -108,11 +109,9 @@ export interface PanelRoutineRun {
 /** Ejecuciones por rutina que enseña el panel. */
 export const PANEL_RUNS = 5;
 
-const ENTREGA_PANEL: Record<string, string> = {
-  chat: 'enviada',
+// Solo las etiquetas que se acortan respecto a /cron historial.
+const ENTREGA_PANEL: Partial<Record<RoutineRun['entrega'], string>> = {
   pendiente: 'pendiente de reenvío',
-  reenviada: 'enviada con retraso',
-  fichero: 'guardada en fichero',
   'sin-cambios': 'sin cambios, no enviada',
   ninguno: 'no enviada',
   reintento: 'sin conexión, se reintenta',
@@ -173,7 +172,7 @@ export function panelRoutines(
                 .map((e) => ({
                   cuando: fechaCortaEs(new Date(e.at)),
                   ok: e.ok,
-                  entrega: ENTREGA_PANEL[e.entrega] ?? e.entrega,
+                  entrega: formatDelivery(e, ENTREGA_PANEL[e.entrega]),
                   salida: e.salida,
                 })),
             }

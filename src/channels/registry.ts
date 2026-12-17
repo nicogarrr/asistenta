@@ -1,6 +1,23 @@
 import { EventEmitter } from 'node:events';
 import { log } from '../log.js';
-import type { ApprovalRequest, ChannelAdapter, ChannelHandlers, Outbound } from './types.js';
+import { capabilitiesFor } from './capabilities.js';
+import { parseApprovalReply } from './gateway.js';
+import type { MessageJournal } from './message-journal.js';
+import type {
+  ApprovalRequest,
+  ChannelAdapter,
+  ChannelHandlers,
+  Inbound,
+  Outbound,
+} from './types.js';
+
+/**
+ * Canales donde el journal decide dedup de entrantes: reentregan (webhook,
+ * puente, sondeo) y su messageId es estable entre reinicios. Telegram ya
+ * tiene su journal de updates y el canal QA renumera al arrancar: en esos
+ * el journal solo apunta, no descarta.
+ */
+const JOURNAL_DEDUP_CHANNELS = new Set(['whatsapp', 'signal', 'correo']);
 
 /**
  * Adapter registry and the approval broker.
@@ -14,7 +31,14 @@ export class ChannelRegistry {
   readonly #adapters = new Map<string, ChannelAdapter>();
   readonly #pending = new Map<string, ApprovalRequest>();
   readonly #events = new EventEmitter();
+  readonly #journal?: MessageJournal;
+  readonly #env: NodeJS.ProcessEnv;
   #handlers: ChannelHandlers | null = null;
+
+  constructor(opts: { journal?: MessageJournal; env?: NodeJS.ProcessEnv } = {}) {
+    this.#journal = opts.journal;
+    this.#env = opts.env ?? process.env;
+  }
 
   register(adapter: ChannelAdapter): void {
     // One adapter per (channel, account): a second one on the same credentials is
@@ -29,31 +53,106 @@ export class ChannelRegistry {
 
   async startAll(handlers: ChannelHandlers): Promise<void> {
     this.#handlers = handlers;
+    for (const adapter of this.#adapters.values()) await this.#startOne(adapter, handlers);
+  }
+
+  async #startOne(adapter: ChannelAdapter, handlers: ChannelHandlers): Promise<void> {
     const onTvButton = handlers.onTvButton?.bind(handlers);
     const onFuncionesButton = handlers.onFuncionesButton?.bind(handlers);
     const onUpdateButton = handlers.onUpdateButton?.bind(handlers);
     const onCompraButton = handlers.onCompraButton?.bind(handlers);
     const onConexionesButton = handlers.onConexionesButton?.bind(handlers);
     const onLocationUpdate = handlers.onLocationUpdate?.bind(handlers);
-    for (const adapter of this.#adapters.values()) {
-      await adapter.start({
-        onMessage: (inbound) => handlers.onMessage(inbound),
-        onApprovalNeeded: (req) => this.dispatchApproval(req),
-        onPollingLost: (channel, message) => handlers.onPollingLost?.(channel, message),
-        onPollingRecovered: (channel) => handlers.onPollingRecovered?.(channel),
-        // Los botones del mando de la tele (/tv) llegan por aquí. Antes este objeto
-        // no los pasaba y el adaptador veía `onTvButton` vacío: cada pulsación
-        // contestaba «Este botón ya no sirve» y no mandaba nada a la tele.
-        onTvButton,
-        onFuncionesButton,
-        onUpdateButton,
-        onCompraButton,
-        onConexionesButton,
-        onLocationUpdate,
-        log: (level, msg, fields) => log[level](`[${adapter.name}] ${msg}`, fields ?? {}),
-      });
-      log.info('channel started', { channel: adapter.name });
+    await adapter.start({
+      onMessage: (inbound) => this.#onInbound(handlers, inbound),
+      onApprovalNeeded: (req) => this.dispatchApproval(req),
+      onPollingLost: (channel, message) => handlers.onPollingLost?.(channel, message),
+      onPollingRecovered: (channel) => handlers.onPollingRecovered?.(channel),
+      // Los botones del mando de la tele (/tv) llegan por aquí. Antes este objeto
+      // no los pasaba y el adaptador veía `onTvButton` vacío: cada pulsación
+      // contestaba «Este botón ya no sirve» y no mandaba nada a la tele.
+      onTvButton,
+      onFuncionesButton,
+      onUpdateButton,
+      onCompraButton,
+      onConexionesButton,
+      onLocationUpdate,
+      log: (level, msg, fields) => log[level](`[${adapter.name}] ${msg}`, fields ?? {}),
+    });
+    log.info('channel started', { channel: adapter.name });
+  }
+
+  /**
+   * Puerta de entrada común: journal + dedup donde toca y respuestas de
+   * aprobación por código (WhatsApp/Signal) consumidas aquí, sin abrir
+   * turno. Un «APROBAR <id>» de un id que no está pendiente sí pasa al
+   * agente: puede ser conversación, no una aprobación.
+   */
+  async #onInbound(handlers: ChannelHandlers, inbound: Inbound): Promise<void> {
+    if (this.#journal) {
+      const entry = {
+        channel: inbound.channel,
+        account: inbound.account,
+        chatId: inbound.chatId,
+        messageId: inbound.messageId,
+        text: inbound.text,
+      };
+      if (JOURNAL_DEDUP_CHANNELS.has(inbound.channel)) {
+        if (this.#journal.claimInbound(entry) === 'duplicado') {
+          log.warn('mensaje duplicado descartado por el journal', {
+            channel: inbound.channel,
+            messageId: inbound.messageId,
+          });
+          return;
+        }
+      } else {
+        this.#journal.recordInbound(entry);
+      }
     }
+    const reply = parseApprovalReply(inbound, this.#env);
+    if (reply && this.#pending.has(reply.id)) {
+      const ok = this.resolveApproval(reply.id, reply.approved);
+      log.info('aprobación por código', {
+        channel: inbound.channel,
+        id: reply.id,
+        approved: reply.approved,
+        applied: ok,
+      });
+      return;
+    }
+    await handlers.onMessage(inbound);
+  }
+
+  /**
+   * Añade un canal con el daemon ya en marcha (sin reiniciar): lo registra y lo arranca con
+   * los mismos manejadores que los demás. Si no arranca, no queda registrado a medias y el
+   * error sube. Falla si aún no se ha hecho startAll o si ese (canal, cuenta) ya existe.
+   * LÍMITES CONOCIDOS: (1) si addLive coincide con startAll en marcha, el canal podría arrancar
+   * dos veces; hoy nada lo llama (sin cableado en cli.ts), así que quien lo cablee debe esperar
+   * a startAll. (2) removeLive no limpia aprobaciones pendientes de ese canal.
+   * Idea de Hermes Agent 1.0 (MIT, © 2025 Nous Research); implementación propia.
+   */
+  async addLive(adapter: ChannelAdapter): Promise<void> {
+    const handlers = this.#handlers;
+    if (!handlers) throw new Error('los canales aún no han arrancado: usa register y startAll');
+    this.register(adapter);
+    try {
+      await this.#startOne(adapter, handlers);
+    } catch (err) {
+      this.#adapters.delete(`${adapter.name}:${adapter.account}`);
+      await adapter.stop().catch(() => {});
+      throw err;
+    }
+  }
+
+  /** Quita un canal en marcha: lo para y lo borra del registro. false si no existía. */
+  async removeLive(name: string, account: string): Promise<boolean> {
+    const key = `${name}:${account}`;
+    const adapter = this.#adapters.get(key);
+    if (!adapter) return false;
+    this.#adapters.delete(key);
+    await adapter.stop().catch((err) => log.warn('channel stop failed', { channel: name, err }));
+    return true;
   }
 
   async stopAll(strict = false): Promise<void> {
@@ -153,9 +252,16 @@ export class ChannelRegistry {
    * expiry, which is the correct outcome for a refused-by-inaction gate.
    */
   private async dispatchApproval(req: ApprovalRequest): Promise<void> {
-    const targets = this.all().filter((a) => a.isReady());
+    const ready = this.all().filter((a) => a.isReady());
+    // Tabla de capacidades: el correo nunca aprueba. Un canal no catalogado
+    // (QA, panel) se respeta como hasta ahora.
+    const targets = ready.filter((a) => capabilitiesFor(a.name, this.#env)?.approvals !== 'nunca');
     if (targets.length === 0) {
-      log.warn('approval requested with no ready channel', { id: req.id, tool: req.tool });
+      log.warn('approval requested with no approval-capable channel', {
+        id: req.id,
+        tool: req.tool,
+        ready: ready.map((a) => a.name),
+      });
       return;
     }
     await this.#handlers?.onApprovalNeeded?.(req);

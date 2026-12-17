@@ -137,6 +137,23 @@ export interface WatchdogOptions {
   lastTurn?: () => string | null;
   /** Human name used in the reports. */
   daemonName?: string;
+  /**
+   * Diario de recuperación (src/recuperacion/): recibe cada reinicio, cada
+   * fallo al reiniciar y cada informe, para que al arrancar se sepa qué pasó.
+   * Opcional y a prueba de fallos: si el diario lanza, el watchdog sigue.
+   * Los informes repetidos con el mismo motivo se apuntan una sola vez.
+   */
+  journal?: (event: WatchdogJournalEvent) => void;
+}
+
+/** Lo que el watchdog deja en el diario de recuperación. */
+export interface WatchdogJournalEvent {
+  kind: 'reinicio' | 'fallo-reinicio' | 'informe';
+  at: number;
+  reason: string;
+  staleMs: number;
+  restarts: number;
+  pid: number | null;
 }
 
 export type HeartbeatSource = 'content' | 'mtime' | 'missing';
@@ -263,7 +280,11 @@ export class Watchdog {
     daemonName: string;
     /** Whether a pid is expected at all. Without one there is nothing to kill. */
     pidExpected: boolean;
+    journal: ((event: WatchdogJournalEvent) => void) | undefined;
   };
+
+  /** Último informe apuntado en el diario, para no repetirlo en cada check. */
+  #lastJournalReport: string | null = null;
 
   /** Timestamps of restarts still inside the window. */
   #futureBeat: { at: number; seenAt: number } | null = null;
@@ -300,7 +321,35 @@ export class Watchdog {
       lastTurn: options.lastTurn ?? (() => null),
       daemonName: options.daemonName ?? 'Asistenta',
       pidExpected: options.readPid !== undefined || options.pidFile !== undefined,
+      journal: options.journal,
     };
+  }
+
+  /** Apunta en el diario sin que un diario roto tumbe al watchdog. */
+  #journal(kind: WatchdogJournalEvent['kind'], verdict: WatchdogVerdict): void {
+    if (!this.#opts.journal) return;
+    if (kind === 'informe') {
+      // check() corre cada pocos segundos: el mismo informe no se repite
+      // hasta que el motivo cambie o el daemon vuelva a latir.
+      if (this.#lastJournalReport === verdict.reason) return;
+      this.#lastJournalReport = verdict.reason;
+    } else {
+      this.#lastJournalReport = null;
+    }
+    try {
+      this.#opts.journal({
+        kind,
+        at: this.#opts.now(),
+        reason: verdict.reason,
+        staleMs: verdict.staleMs,
+        restarts: verdict.restarts,
+        pid: verdict.pid,
+      });
+    } catch (err) {
+      log.warn('watchdog: no pude apuntar en el diario de recuperación', {
+        err: err instanceof Error ? err.message : String(err),
+      });
+    }
   }
 
   /** The threshold in force, so a launcher can print it in `--status`. */
@@ -328,6 +377,10 @@ export class Watchdog {
       // mode) and none of them may fall through into the restart path: a watchdog that
       // restarts after deciding to report is a watchdog that decided nothing.
       this.#lastAction = verdict.action;
+      if (verdict.action === 'report' && !this.#opts.statusOnly) {
+        this.#journal('informe', verdict);
+      }
+      if (verdict.healthy) this.#lastJournalReport = null;
       return verdict;
     }
     try {
@@ -339,11 +392,23 @@ export class Watchdog {
       this.#gaveUp = false;
       this.#lastError = null;
       this.#lastAction = 'restart';
-      return { ...verdict, healthy: false, restarts: this.#window.length, action: 'restart' };
+      const done = {
+        ...verdict,
+        healthy: false,
+        restarts: this.#window.length,
+        action: 'restart' as const,
+      };
+      this.#journal('reinicio', done);
+      return done;
     } catch (err) {
       this.#lastError = err instanceof Error ? err.message : String(err);
       this.#lastAction = 'report';
       log.error('watchdog restart failed', { err: this.#lastError });
+      this.#journal('fallo-reinicio', {
+        ...verdict,
+        restarts: this.#window.length,
+        reason: `intenté reiniciarla y no pude: ${this.#lastError}`,
+      });
       return {
         ...verdict,
         healthy: false,

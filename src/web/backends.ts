@@ -1,6 +1,13 @@
 import { sliceSafe } from '../text.js';
 import { fetchPage, type HostResolver, isFetchableResolved } from '../tools/fetch.js';
-import type { WebBackend, WebFetchResult, WebSearchItem, WebSearchResult } from './router.js';
+import {
+  requireSearchActive,
+  type WebBackend,
+  type WebFetchResult,
+  WebSearchHttpError,
+  type WebSearchItem,
+  type WebSearchResult,
+} from './router.js';
 
 /**
  * Backends gratuitos del enrutador web. Cada uno declara coste 0; el router
@@ -18,8 +25,13 @@ import type { WebBackend, WebFetchResult, WebSearchItem, WebSearchResult } from 
 /** HTTP inyectable para tests; en produccion es fetch de Node. */
 export type HttpGet = (
   url: string,
-  init: { headers: Record<string, string>; signal: AbortSignal; redirect?: 'manual' },
-) => Promise<{ status: number; text(): Promise<string> }>;
+  init: {
+    headers: Record<string, string>;
+    signal: AbortSignal;
+    redirect?: 'manual';
+    credentials?: 'omit';
+  },
+) => Promise<{ status: number; body?: ReadableStream<Uint8Array> | null; text(): Promise<string> }>;
 
 export type HttpPost = (
   url: string,
@@ -77,8 +89,10 @@ export function createTinyfishBackend(opts: {
     // precio del proveedor; si TinyFish cambia su precio hay que actualizar
     // esta declaracion.
     costPerCallEur: 0,
-    search: async (query, { maxResults }): Promise<WebSearchResult> => {
+    search: async (query, { maxResults, signal: parent }): Promise<WebSearchResult> => {
+      requireSearchActive(parent);
       const controller = new AbortController();
+      const signal = parent ? AbortSignal.any([controller.signal, parent]) : controller.signal;
       const timer = setTimeout(() => controller.abort(), timeoutMs);
       try {
         // La API no admite "cuantos resultados": pagina con `page` y devuelve
@@ -90,17 +104,18 @@ export function createTinyfishBackend(opts: {
         });
         const res = await httpGet(`${opts.searchUrl ?? TINYFISH_SEARCH_URL}?${params}`, {
           headers,
-          signal: controller.signal,
+          signal,
           // redirect: 'manual' es parte de la seguridad, no una optimizacion:
           // Node NO quita cabeceras custom en redirects cross-origin, y un
           // 302/307 de la API reenviaria X-API-Key a otro host. Un 3xx aqui es
           // error (abajo, status !== 200), nunca se sigue.
           redirect: 'manual',
         });
-        if (res.status !== 200) {
-          throw new Error(`tinyfish search HTTP ${res.status}`);
-        }
-        const parsed = JSON.parse(await res.text()) as {
+        requireSearchActive(signal);
+        if (res.status !== 200) throw new WebSearchHttpError('tinyfish', res.status);
+        const body = await res.text();
+        requireSearchActive(signal);
+        const parsed = JSON.parse(body) as {
           results?: Array<{ title?: string; url?: string; snippet?: string; site_name?: string }>;
         };
         const items: WebSearchItem[] = (parsed.results ?? [])
@@ -118,6 +133,7 @@ export function createTinyfishBackend(opts: {
         };
       } finally {
         clearTimeout(timer);
+        controller.abort();
       }
     },
     fetch: async (url, { maxChars }): Promise<WebFetchResult> => {
@@ -175,8 +191,48 @@ export function createTinyfishBackend(opts: {
 
 const DDG_HTML_URL = 'https://html.duckduckgo.com/html/';
 
+/** Tope de bytes descargados ANTES de parsear en el transporte público. */
+export const PUBLIC_SEARCH_MAX_BYTES = 128 * 1024;
+
+async function readPublicSearchHtml(
+  body: ReadableStream<Uint8Array> | null | undefined,
+  signal: AbortSignal,
+): Promise<string> {
+  if (!body) throw new Error('No se pudo leer la respuesta pública como flujo acotado.');
+  const reader = body.getReader();
+  const decoder = new TextDecoder();
+  let cancellation: Promise<void> | undefined;
+  const cancel = () => {
+    cancellation ??= reader.cancel().catch(() => undefined);
+    return cancellation;
+  };
+  const onAbort = () => {
+    void cancel();
+  };
+  signal.addEventListener('abort', onAbort, { once: true });
+  let bytes = 0;
+  let html = '';
+  try {
+    requireSearchActive(signal);
+    for (;;) {
+      const { done, value } = await reader.read();
+      requireSearchActive(signal);
+      if (done) return html + decoder.decode();
+      bytes += value.byteLength;
+      if (bytes > PUBLIC_SEARCH_MAX_BYTES) {
+        throw new Error('La respuesta pública supera el máximo de descarga.');
+      }
+      html += decoder.decode(value, { stream: true });
+    }
+  } finally {
+    signal.removeEventListener('abort', onAbort);
+    await cancel();
+    reader.releaseLock();
+  }
+}
+
 export function createDuckDuckGoBackend(
-  opts: { httpGet?: HttpGet; timeoutMs?: number } = {},
+  opts: { httpGet?: HttpGet; timeoutMs?: number; publicOnly?: true } = {},
 ): WebBackend {
   const httpGet = opts.httpGet ?? defaultGet;
   const timeoutMs = opts.timeoutMs ?? 30_000;
@@ -184,8 +240,10 @@ export function createDuckDuckGoBackend(
     id: 'ddg',
     ops: ['search'],
     costPerCallEur: 0,
-    search: async (query, { maxResults }): Promise<WebSearchResult> => {
+    search: async (query, { maxResults, signal: parent }): Promise<WebSearchResult> => {
+      requireSearchActive(parent);
       const controller = new AbortController();
+      const signal = parent ? AbortSignal.any([controller.signal, parent]) : controller.signal;
       const timer = setTimeout(() => controller.abort(), timeoutMs);
       try {
         const params = new URLSearchParams({ q: query, kl: 'es-es' });
@@ -195,19 +253,28 @@ export function createDuckDuckGoBackend(
               'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0 Safari/537.36',
             'Accept-Language': 'es-ES,es;q=0.9,en;q=0.8',
           },
-          signal: controller.signal,
+
+          signal,
+          ...(opts.publicOnly ? { redirect: 'manual', credentials: 'omit' } : {}),
         });
         if (res.status !== 200) {
-          throw new Error(`ddg HTTP ${res.status}`);
+          if (opts.publicOnly) await res.body?.cancel().catch(() => undefined);
+          requireSearchActive(signal);
+          throw new WebSearchHttpError('ddg', res.status);
         }
-        const html = await res.text();
+        const html = opts.publicOnly
+          ? await readPublicSearchHtml(res.body, signal)
+          : await res.text();
+        requireSearchActive(signal);
         const items = parseDuckDuckGoHtml(html).slice(0, maxResults);
+        requireSearchActive(signal);
         return {
           items,
           chars: items.reduce((s, i) => s + i.title.length + i.snippet.length, 0),
         };
       } finally {
         clearTimeout(timer);
+        controller.abort();
       }
     },
   };

@@ -9,7 +9,13 @@ import {
   createDuckDuckGoBackend,
   createTinyfishBackend,
 } from '../web/backends.js';
-import { aggregateMetrics, readMetrics, type WebBackend, WebRouter } from '../web/router.js';
+import {
+  aggregateMetrics,
+  readMetrics,
+  requireSearchActive,
+  type WebBackend,
+  WebRouter,
+} from '../web/router.js';
 import { isFetchableResolved } from './fetch.js';
 
 /**
@@ -79,7 +85,8 @@ export function createWebTool(
       'Busca en la web o lee una URL con el enrutador propio: varios backends declarados gratis con fallback automatico, tope de coste (por defecto 0 €: un backend declarado con coste nunca se llama) y medicion por peticion. Usa search para buscar, fetch para leer una pagina concreta y stats para ver la medicion.',
     parameters: WebParams(),
     executionMode: 'parallel',
-    execute: async (_id, args) => {
+    execute: async (_id, args, signal) => {
+      if (args.action === 'search') requireSearchActive(signal);
       const router = new WebRouter({
         backends: await buildBackends(),
         maxCostEur: config.webMaxCostEur,
@@ -89,7 +96,10 @@ export function createWebTool(
       if (args.action === 'search') {
         const query = args.query?.trim();
         if (!query) throw new Error('web search: falta "query" (que busco).');
-        const routed = await router.routeSearch(query, { maxResults: args.maxResults ?? 8 });
+        const routed = await router.routeSearch(query, {
+          maxResults: args.maxResults ?? 8,
+          ...(signal ? { signal } : {}),
+        });
         log.info('web search', { via: routed.via, items: routed.result.items.length });
         const lines = routed.result.items.map(
           (it, i) => `${i + 1}. ${it.title}\n   ${it.url}\n   ${it.snippet}`,

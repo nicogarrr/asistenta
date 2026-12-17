@@ -43,7 +43,7 @@ function agentCallNames(): Set<string> {
       if (name) defined.push(name);
     }
     if (defined.length === 0) continue;
-    const union = /action: Type\.Union\(\[([\s\S]*?)\]/.exec(src)?.[1] ?? '';
+    const union = /action: Type\.Union\(\s*\[([\s\S]*?)\]/.exec(src)?.[1] ?? '';
     const actions = [...union.matchAll(/Literal\('([\w-]+)'\)/g)].map((a) => a[1] as string);
     for (const n of defined) {
       names.add(n);
@@ -107,7 +107,7 @@ describe('batería: nombres de herramienta reales', () => {
   });
 
   it('cada herramienta que ofrece el evaluador existe en el asistente con ese nombre', () => {
-    const runner = [...INERT_TOOLS, ...WORKSPACE_TOOLS, 'memory', 'reminder'];
+    const runner = [...INERT_TOOLS, ...WORKSPACE_TOOLS, 'memory', 'reminder', 'tareas'];
     expect(runner.filter((n) => !names.has(n))).toEqual([]);
   });
 

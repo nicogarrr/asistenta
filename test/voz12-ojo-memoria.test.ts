@@ -9,14 +9,23 @@ import {
 } from '../src/ojo-respuestas.js';
 
 // Nico (1 nov): que Asistenta hable como un amigo, sin mandarle a comandos.
-const cli = readFileSync(new URL('../src/cli.ts', import.meta.url), 'utf8');
+const cli =
+  readFileSync(new URL('../src/cli.ts', import.meta.url), 'utf8') +
+  readFileSync(new URL('../src/daemon/comandos-personales.ts', import.meta.url), 'utf8') +
+  readFileSync(new URL('../src/daemon/comandos-correo-ojo.ts', import.meta.url), 'utf8');
+const comandosCorreoOjoSrc = readFileSync(
+  new URL('../src/daemon/comandos-correo-ojo.ts', import.meta.url),
+  'utf8',
+);
 
 describe('el ojo encendido y /memoria olvidar sin mandar a comandos', () => {
   it('Descargas y Pantalla encendidas se apagan con «apágalo»', () => {
     expect(OJO_OFF_HINT).toBe('Si quieres que lo apague, dime «apágalo».');
     expect(cli).not.toMatch(/\/ojo (descargas|pantalla) off lo apaga/);
-    expect(cli).toContain("if (on) askOjoOff(inbound, 'descargas');");
-    expect(cli).toContain("if (getScreenEnabled(memoryDb)) askOjoOff(inbound, 'pantalla');");
+    expect(comandosCorreoOjoSrc).toContain("if (on) askOjoOff(inbound, 'descargas');");
+    expect(comandosCorreoOjoSrc).toContain(
+      "if (getScreenEnabled(memoryDb)) askOjoOff(inbound, 'pantalla');",
+    );
     for (const t of ['apágalo', 'Apaga', 'quítalo!', 'desactívalo'])
       expect(ojoOffAnswer(t), t).toBe(true);
     for (const t of ['sí', 'enciéndelo', 'apaga la luz']) expect(ojoOffAnswer(t), t).toBe(false);

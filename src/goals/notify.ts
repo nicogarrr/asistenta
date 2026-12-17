@@ -274,7 +274,7 @@ export class GoalNotifier {
   async flush(goal: Goal): Promise<void> {
     const rows = this.#db
       .prepare(
-        'SELECT * FROM goal_notifications WHERE goal_id = ? AND delivered = 0 ORDER BY created_at, nkey',
+        'SELECT * FROM goal_notifications WHERE goal_id = ? AND delivered = 0 ORDER BY created_at, rowid',
       )
       .all(goal.id) as Row[];
     for (const row of rows) {

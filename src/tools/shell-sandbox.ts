@@ -13,6 +13,9 @@
  */
 
 import { execFile } from 'node:child_process';
+import { randomBytes } from 'node:crypto';
+import { existsSync } from 'node:fs';
+import { join } from 'node:path';
 
 export type SandboxMode = 'off' | 'docker';
 
@@ -111,8 +114,11 @@ export interface SandboxSpawn {
 
 /** Docker en Windows quiere rutas con barras normales para -v. */
 function dockerPath(p: string): string {
-  return p.replace(/\\/g, '/');
+  return p.replace(/\\/g, '/').replace(/\/+$/, '');
 }
+
+/** Rutas sensibles del repo protegidas contra mutación RW dentro del contenedor. */
+export const SANDBOX_PROTECTED_PATHS = ['.env', '.git', 'dist'] as const;
 
 export function buildSandboxSpawn(opts: {
   mode: SandboxMode;
@@ -124,7 +130,19 @@ export function buildSandboxSpawn(opts: {
 }): SandboxSpawn {
   const pwshArgs = ['-NoProfile', '-NonInteractive', '-Command', opts.command];
   if (opts.mode === 'off') return { file: opts.shellFile, args: pwshArgs };
-  const container = opts.name ?? `pa-shell-${Date.now().toString(36)}`;
+  const container =
+    opts.name ?? `pa-shell-${Date.now().toString(36)}-${randomBytes(4).toString('hex')}`;
+  const wsDocker = dockerPath(opts.workspace);
+  const wsExists = existsSync(opts.workspace);
+  const roMounts: string[] = [];
+  for (const rel of SANDBOX_PROTECTED_PATHS) {
+    // Si la carpeta de trabajo existe en disco, solo se sobreponen las rutas sensibles
+    // presentes (para no hacer que Docker cree directorios vacíos en carpetas normales).
+    // Si la ruta es sintética (tests puros), se incluyen todas las sobreposiciones RO.
+    if (!wsExists || existsSync(join(opts.workspace, rel))) {
+      roMounts.push('-v', `${wsDocker}/${rel}:/work/${rel}:ro`);
+    }
+  }
   return {
     file: 'docker',
     container,
@@ -156,7 +174,8 @@ export function buildSandboxSpawn(opts: {
       '-e',
       'HOME=/tmp',
       '-v',
-      `${dockerPath(opts.workspace)}:/work`,
+      `${wsDocker}:/work`,
+      ...roMounts,
       '-w',
       '/work',
       opts.image ?? DEFAULT_SANDBOX_IMAGE,

@@ -233,7 +233,7 @@ describe('barge-in: autoeco', () => {
     expect(session.stats().lastError).toContain('mí mismo');
   });
 
-  it('dos autoecos seguidos apagan el corte en la sesión', async () => {
+  it('dos autoecos seguidos pausan el corte temporalmente (fase 2: se rearma solo)', async () => {
     const { session } = build({ transcribe: async () => 'son las tres y media de la tarde' });
     for (let i = 0; i < 2; i++) {
       const speech = fakeSpeech();
@@ -247,7 +247,7 @@ describe('barge-in: autoeco', () => {
       feedN(session, quiet, 10);
       await settle();
     }
-    expect(session.stats().lastError).toContain('dejo de dejarme interrumpir');
+    expect(session.stats().lastError).toContain('pauso las interrupciones temporalmente');
     const speech = fakeSpeech();
     void session.speak(speech.run, { stop: speech.stop });
     feedN(session, echo, 8);

@@ -124,3 +124,25 @@ describe('TelegramChannel.send con format marks', () => {
     expect(state.sent).toEqual([{ text: '**literal** <x>', parseMode: undefined }]);
   });
 });
+
+describe('la respuesta completa llega al adaptador Telegram', () => {
+  it('no recorta una respuesta legítima en inglés ni modifica el enlace bajo ella', async () => {
+    const reply =
+      'I will send the report tomorrow. Thank you.\n\n[Informe](https://example.org/report)';
+    await channel().send(out(cleanForTelegram(reply, { keepMarks: true }), 'marks'));
+    expect(state.sent).toEqual([
+      {
+        text: 'I will send the report tomorrow. Thank you.\n\n<a href="https://example.org/report">Informe</a>',
+        parseMode: 'HTML',
+      },
+    ]);
+  });
+
+  it('conserva las líneas literales de código con ~~~ aunque Telegram rechace el HTML', async () => {
+    state.htmlErrors.push("Bad Request: can't parse entities: Unsupported start tag");
+    const reply =
+      '~~~text\nLet me use the browser to check this.Hay tren a las 9:00.\n\n\n **x**\n~~~\n\nHecho.';
+    await channel().send(out(cleanForTelegram(reply, { keepMarks: true }), 'marks'));
+    expect(state.sent).toEqual([{ text: reply, parseMode: undefined }]);
+  });
+});

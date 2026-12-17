@@ -1091,7 +1091,7 @@ export class BandejaQueue {
   readonly #store: BandejaStore;
   readonly #deps: ProcesarDeps;
   readonly #queue: number[] = [];
-  readonly #waiters = new Map<number, Array<() => void>>();
+  readonly #completion = new Map<number, PromiseWithResolvers<void>>();
   #running = false;
   #current: number | null = null;
   readonly #idle: Array<() => void> = [];
@@ -1149,25 +1149,31 @@ export class BandejaQueue {
   }
 
   /**
-   * Mete una cosa en la cola; la promesa se cumple cuando termina (bien o mal).
+   * Mete una cosa en la cola. Las peticiones del mismo id comparten una promesa
+   * hasta que termina (bien o mal), sin añadir callbacks por cada duplicado.
    * `first`: «⚡ Míralo ya» se pone delante de lo que espera (antes esperaba detrás de
    * cinco podcasts de 3 h); la que está en marcha no se corta.
    */
   enqueue(id: number, opts: { first?: boolean } = {}): Promise<void> {
-    const done = new Promise<void>((resolve) => {
-      const list = this.#waiters.get(id) ?? [];
-      list.push(resolve);
-      this.#waiters.set(id, list);
-    });
-    if (this.#current !== id) {
-      const at = this.#queue.indexOf(id);
-      if (opts.first) {
-        if (at >= 0) this.#queue.splice(at, 1);
-        this.#queue.unshift(id);
-      } else if (at < 0) this.#queue.push(id);
+    const existing = this.#completion.get(id);
+    if (existing) {
+      if (opts.first && this.#current !== id) {
+        const at = this.#queue.indexOf(id);
+        if (at > 0) {
+          this.#queue.splice(at, 1);
+          this.#queue.unshift(id);
+        }
+      }
+      // Si el pump anterior se cortó, un duplicado también vuelve a arrancarlo.
+      if (!this.#running) void this.#pump();
+      return existing.promise;
     }
+    const done = Promise.withResolvers<void>();
+    this.#completion.set(id, done);
+    if (opts.first) this.#queue.unshift(id);
+    else this.#queue.push(id);
     void this.#pump();
-    return done;
+    return done.promise;
   }
 
   /**
@@ -1220,8 +1226,9 @@ export class BandejaQueue {
         this.#current = id;
         await this.#runOne(id);
         this.#current = null;
-        for (const w of this.#waiters.get(id) ?? []) w();
-        this.#waiters.delete(id);
+        const done = this.#completion.get(id);
+        this.#completion.delete(id);
+        done?.resolve();
       }
     } finally {
       this.#running = false;

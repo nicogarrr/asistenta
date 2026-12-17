@@ -10,6 +10,8 @@ import { isTvOrder, TV_CHAT_USAGE, tvChatCommand } from '../src/tv/tv-chat-comma
 // tele» ni «/ordenador on» de ejemplo. La tele, el altavoz, el ordenador y los
 // disparadores preguntan normal y la siguiente respuesta del chat completa la orden.
 const cli = readFileSync('src/cli.ts', 'utf8');
+const comandosRutinasSrc = readFileSync('src/daemon/comandos-rutinas.ts', 'utf8');
+const comandosVariosSrc = readFileSync('src/daemon/comandos-varios.ts', 'utf8');
 const BARRA = /\/(?:tv|altavoz|ordenador|disparador|disparadores|learn)\b/;
 
 describe('tele, altavoz, ordenador y disparadores hablan como un amigo', () => {
@@ -81,14 +83,14 @@ describe('tele, altavoz, ordenador y disparadores hablan como un amigo', () => {
     expect(parseAltavozArgs('apágalo')).toEqual({ kind: 'set', mode: 'off' });
     expect(parseAltavozArgs('por ninguno')).toEqual({ kind: 'set', mode: 'off' });
     expect(parseAltavozArgs('qué tal')).toEqual({ kind: 'error' });
-    expect(cli).toContain(
+    expect(comandosVariosSrc).toContain(
       "preguntas.ask(key, 'altavoz', { accepts: (t) => parseAltavozArgs(t).kind === 'set' })",
     );
   });
 
   it('/disparador del sin número: enseña la lista y «el 2» lo borra', () => {
-    expect(cli).toContain('`¿Cuál quito? Dime su número.\\n');
-    expect(cli).toContain("'No tienes disparadores que quitar.'");
+    expect(comandosRutinasSrc).toContain('`¿Cuál quito? Dime su número.\\n');
+    expect(comandosRutinasSrc).toContain("'No tienes disparadores que quitar.'");
     expect(cli).toContain("preguntas.ask(chatKey(inbound), 'tv', { accepts: isTvOrder })");
     expect(cli).toContain("ask: (opts) => preguntas.ask(chatKey(inbound), 'ordenador', opts)");
   });

@@ -6,7 +6,10 @@ const mod = followups as unknown as Record<string, unknown>;
 
 describe('vigilante y resumen diario: solo seguimientos del privado del dueño', () => {
   it('cli.ts ya no lee los seguimientos de todos los chats para lo que va al privado', () => {
-    const src = readFileSync(new URL('../src/cli.ts', import.meta.url), 'utf8');
+    // Troceo de cli: el resumen diario vive en daemon/briefing-deps.ts.
+    const src =
+      readFileSync(new URL('../src/cli.ts', import.meta.url), 'utf8') +
+      readFileSync(new URL('../src/daemon/briefing-deps.ts', import.meta.url), 'utf8');
     expect(src).not.toMatch(/followups\.list\(undefined/);
     // Vigilante, resumen diario y la pregunta de «¿qué tal fue?» (close-loop): los tres al privado.
     expect(src.match(/ownerDmFollowups\(followups, ownerDmFollowupKey\(\)\)/g)?.length).toBe(3);

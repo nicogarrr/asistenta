@@ -104,7 +104,9 @@ describe('gaps-15: recordatorios por tema (OpenClaw «standing intents»)', () =
   });
 
   it('cli: va antes de llegada.ts, solo en el privado del dueño, y el aviso no corta la respuesta', () => {
-    const src = readFileSync(join(__dirname, '..', 'src', 'cli.ts'), 'utf8');
+    const src =
+      readFileSync(join(__dirname, '..', 'src', 'cli.ts'), 'utf8') +
+      readFileSync(join(__dirname, '..', 'src', 'daemon', 'comandos-varios.ts'), 'utf8');
     // gaps-16: el bloque llama al ayudante común (texto y voz); solo corta si ERA una nueva.
     const i = src.indexOf('if (await atenderIntencionesDe(inbound, inbound.text, say)) return;');
     expect(i).toBeGreaterThan(0);

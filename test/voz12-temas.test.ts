@@ -4,6 +4,10 @@ import { backToMainAnswer, topicReadyText } from '../src/temas.js';
 
 // Nico (1 nov): que Asistenta hable como un amigo, sin mandarle a comandos.
 const cli = readFileSync(new URL('../src/cli.ts', import.meta.url), 'utf8');
+const pantallaTemas = readFileSync(
+  new URL('../src/daemon/comandos-pantalla-temas.ts', import.meta.url),
+  'utf8',
+);
 
 describe('/topic sin mandar a «/topic main»', () => {
   it('al abrir otra conversación dice cómo volver en palabras', () => {
@@ -25,7 +29,7 @@ describe('/topic sin mandar a «/topic main»', () => {
     for (const t of ['vuelve a la página principal', 'la principal', 'vuelve']) {
       expect(backToMainAnswer(t), t).toBe(false);
     }
-    expect(cli).toContain(
+    expect(pantallaTemas).toContain(
       "if (!current || current === 'main' || !backToMainAnswer(inbound.text)) return false;",
     );
     expect(cli).toContain('if (await backToMainByWords(inbound)) return;');

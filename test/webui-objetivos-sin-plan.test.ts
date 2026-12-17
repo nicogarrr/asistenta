@@ -62,6 +62,7 @@ async function pintar(objetivos: unknown) {
     getElementById: (id: string) =>
       id === 'panel-objetivos' ? contenedor : id === 'texto-chat' ? campo : null,
     createElement: (t: string) => el(t),
+    createTextNode: (x: string) => el('#text', '', x),
   };
   const nodo = (t: string, c: string | null, x?: string) => el(t, c ?? '', x ?? '');
   const formato = { progresoPlan: () => '', formatearCampo: () => '' };
@@ -74,6 +75,7 @@ async function pintar(objetivos: unknown) {
     'pintarCarga',
     'finCarga',
     'pintarError',
+    'botonPanel',
     `${html.slice(a, b)}\nreturn cargarObjetivos;`,
   )(
     document,
@@ -84,6 +86,7 @@ async function pintar(objetivos: unknown) {
     () => {},
     () => {},
     (_c: Fake, e: unknown) => errores.push(e),
+    (t: string) => nodo('button', 'mini', t),
   );
   const ok = await fn();
   return { contenedor, campo, errores, ok };

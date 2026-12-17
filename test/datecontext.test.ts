@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { buildNowNote, localTimeZone } from '../src/datecontext.js';
+import { buildNowNote, localTimeZone, wallClock } from '../src/datecontext.js';
 
 const MADRID = 'Europe/Madrid';
 
@@ -41,6 +41,17 @@ describe('buildNowNote', () => {
 });
 
 describe('localTimeZone', () => {
+  it('el reloj reutiliza el formato sin fijar el huso ni el desfase de verano', () => {
+    const antes = new Date('2026-03-29T00:59:00Z');
+    const despues = new Date('2026-03-29T01:00:00Z');
+    expect(wallClock(antes, MADRID)).toMatchObject({ hour: 1, minute: 59 });
+    expect(wallClock(antes, 'Asia/Kathmandu')).toMatchObject({ hour: 6, minute: 44 });
+    expect(wallClock(despues, MADRID)).toMatchObject({ hour: 3, minute: 0 });
+    expect(wallClock(despues, 'America/New_York')).toMatchObject({ day: 28, hour: 21 });
+    expect(wallClock(despues, 'UTC')).toMatchObject({ day: 29, hour: 1 });
+    expect(wallClock(antes, MADRID)).toMatchObject({ hour: 1, minute: 59 });
+  });
+
   it('usa PA_TIMEZONE si es válida y cae al sistema si no', () => {
     expect(localTimeZone({ PA_TIMEZONE: 'Europe/Madrid' })).toBe('Europe/Madrid');
     expect(localTimeZone({ PA_TIMEZONE: 'No/Existe' })).toBe(localTimeZone({}));

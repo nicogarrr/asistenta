@@ -60,6 +60,82 @@ describe('panel goals read-only', () => {
       db.close();
     }
   });
+  it('only links the exact panel scope or the connected Telegram account of the verified owner', async () => {
+    const db = new DatabaseSync(':memory:');
+    try {
+      const store = new GoalStore({ db });
+      const ambitos = [
+        ['panel', 'telegram:dm:12#main'],
+        ['mismo bot', 'telegram:main:12#main'],
+        ['mismo bot con hilo', 'telegram:main:12:8#t8'],
+        ['otro bot del propietario', 'telegram:otra:12#main'],
+        ['otro hilo del panel', 'telegram:dm:12#viaje'],
+        ['otro usuario', 'telegram:main:123#main'],
+        ['grupo con id negativo', 'telegram:main:-12#main'],
+        ['grupo anterior', 'telegram:group:12#main'],
+      ] as const;
+      for (const [title, scope] of ambitos) {
+        const g = store.propose({
+          scope,
+          title,
+          verbatim: 'dato privado sin exponer',
+          plan: [{ text: 'Paso', done: false }],
+          cadence: '0 9 * * *',
+        });
+        store.activate(g.id, null);
+        store.block(g.id, '¿A o B?');
+      }
+      const bot = { account: 'main', username: 'AsistentaPrueba_bot' };
+      const resultado = ownerGoals(store, 12, bot);
+      expect(resultado).toHaveLength(5);
+      expect(resultado.filter((g) => g.panelChatAvailable).map((g) => g.title)).toEqual(['panel']);
+      expect(
+        resultado
+          .filter((g) => g.telegramAnswer)
+          .map((g) => g.title)
+          .sort(),
+      ).toEqual(['mismo bot', 'mismo bot con hilo']);
+      expect(resultado.find((g) => g.title === 'mismo bot')?.telegramAnswer).toEqual({
+        bot: bot.username,
+      });
+      expect(
+        ownerGoals(store, 12, { ...bot, username: '../otro' }).find((g) => g.title === 'mismo bot')
+          ?.telegramAnswer,
+      ).toEqual({ bot: null });
+      expect(ownerGoals(store, 123, bot).map((g) => g.title)).toEqual(['otro usuario']);
+      expect(() => ownerGoals(store, undefined, bot)).toThrow();
+
+      const ui = await startWebUi({
+        token: 'test-only',
+        status: () => ({}),
+        sessions: () => [],
+        memory: () => [],
+        auditVerify: () => ({}),
+        goals: () => ownerGoals(store, 12, bot),
+      });
+      try {
+        const request = (token: string) =>
+          fetch(`${ui.url}/api/goals?owner=123`, {
+            headers: { Authorization: `Bearer ${token}` },
+          });
+        const ajeno = await request('token-distinto');
+        expect(ajeno.status).toBe(401);
+        expect(await ajeno.text()).not.toContain('AsistentaPrueba_bot');
+        const res = await request('test-only');
+        expect(res.status).toBe(200);
+        const texto = await res.text();
+        expect(texto).not.toContain('otro usuario');
+        expect(texto).not.toContain('grupo');
+        expect(texto).not.toContain('dato privado sin exponer');
+        expect(JSON.parse(texto)).toEqual(resultado);
+      } finally {
+        await ui.close();
+      }
+    } finally {
+      db.close();
+    }
+  });
+
   it('requires Bearer, ignores caller scope and never accepts writes', async () => {
     let calls = 0;
     const deps: WebUiDeps = {

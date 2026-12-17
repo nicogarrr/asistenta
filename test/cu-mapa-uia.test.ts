@@ -22,16 +22,17 @@ import { Gate } from '../src/permissions.js';
 import {
   type ElementLookup,
   elementScript,
+  focusScript,
   formatMap,
   mapScript,
-  parseElement,
+  parseElementFact,
   parseMap,
   sharedElementLabel,
   shareMap,
   type UiMap,
 } from '../src/screen/ui-map.js';
 import type { Screenshot } from '../src/screen/verify.js';
-import { createComputerTool, MAP_STALE_MS, type ScreenBackend } from '../src/tools/computer.js';
+import { createComputerTool, type ScreenBackend } from '../src/tools/computer.js';
 
 const DUMP = readFileSync(join(__dirname, 'fixtures', 'uia-guardar-como.txt'), 'utf8');
 
@@ -184,18 +185,34 @@ describe('scripts de PowerShell', () => {
     expect(mapScript('m', 0)).toContain('($rows.Count - $barRows) -lt 80');
   });
 
-  it('elementScript: índice desde 1, comprueba el mapa y solo enfoca con focus', () => {
-    expect(elementScript('m1', 3, 'point')).toContain('$els[2]');
-    expect(elementScript('m1', 3, 'point')).not.toContain('SetFocus');
-    expect(elementScript('m1', 3, 'focus')).toContain('$el.SetFocus()');
-    expect(elementScript('m1', 3, 'point')).toContain("$global:paMapId -ne 'm1'");
+  it('elementScript: índice desde 1, comprueba el mapa y es SOLO-LECTURA (el foco es otra operación)', () => {
+    expect(elementScript('m1', 3)).toContain('$els[2]');
+    expect(elementScript('m1', 3)).not.toContain('SetFocus');
+    expect(elementScript('m1', 3)).toContain("$global:paMapId -ne 'm1'");
+    expect(focusScript('m1', 3)).toContain('$el.SetFocus()');
+    expect(focusScript('m1', 3)).toContain('UIFOC GONE');
   });
 
-  it('parseElement', () => {
-    expect(parseElement('UIEL OK 10 20\r\n')).toEqual({ state: 'ok', x: 10, y: 20 });
-    expect(parseElement('UIEL GONE')).toEqual({ state: 'gone' });
-    expect(parseElement('UIEL NOMAP')).toEqual({ state: 'nomap' });
-    expect(parseElement('basura')).toEqual({ state: 'nomap' });
+  it('parseElementFact', () => {
+    expect(
+      parseElementFact('UIEL OK 10 20 {"t":"Button","n":"Guardar","a":"","sr":true,"en":true}\r\n'),
+    ).toEqual({
+      state: 'ok',
+      x: 10,
+      y: 20,
+      fact: {
+        x: 10,
+        y: 20,
+        type: 'Button',
+        name: 'Guardar',
+        automationId: '',
+        sameRoot: true,
+        enabled: true,
+      },
+    });
+    expect(parseElementFact('UIEL GONE')).toEqual({ state: 'gone' });
+    expect(parseElementFact('UIEL NOMAP')).toEqual({ state: 'nomap' });
+    expect(parseElementFact('basura')).toEqual({ state: 'nomap' });
   });
 });
 
@@ -228,25 +245,14 @@ describe('computer: screenshot con map y acciones por elemento', () => {
     expect(out.details).toMatchObject({ element: 8, x: 1455, y: 936 });
   });
 
-  it('click element: sin mapa vivo usa el rectángulo del mapa reciente', async () => {
+  it('click element: sin mapa vivo NO cae a coordenadas guardadas, aunque el mapa sea reciente', async () => {
     const f = fake();
     const tool = createComputerTool(cfg(), f.backend);
     await tool.execute('1', { action: 'screenshot', map: true });
     f.resetIds();
-    await tool.execute('2', { action: 'click', element: 8 });
-    expect(f.calls.at(-1)).toBe('click:1355,936');
-  });
-
-  it('click element: sin mapa vivo y mapa viejo, no clica', async () => {
-    const f = fake();
-    const tool = createComputerTool(cfg(), f.backend);
-    const now = vi.spyOn(Date, 'now');
-    now.mockReturnValue(1_000_000);
-    await tool.execute('1', { action: 'screenshot', map: true });
-    f.resetIds();
-    now.mockReturnValue(1_000_000 + MAP_STALE_MS + 1);
-    await expect(tool.execute('2', { action: 'click', element: 8 })).rejects.toThrow(/más de 60 s/);
-    now.mockRestore();
+    await expect(tool.execute('2', { action: 'click', element: 8 })).rejects.toThrow(
+      /no puedo verificar el elemento 8 .*sin el mapa vivo/,
+    );
     expect(f.calls.some((c) => c.startsWith('click'))).toBe(false);
   });
 
@@ -307,7 +313,7 @@ describe('computer: screenshot con map y acciones por elemento', () => {
     await tool.execute('1', { action: 'screenshot', map: true });
     f.resetIds();
     await expect(tool.execute('2', { action: 'type', element: 6, text: 'x' })).rejects.toThrow(
-      /sin el mapa vivo: haz click con element: 6/,
+      /no se pudo verificar el elemento 6 en el mapa vivo/,
     );
     expect(f.calls.some((c) => c.startsWith('type'))).toBe(false);
   });

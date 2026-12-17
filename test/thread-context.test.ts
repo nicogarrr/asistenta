@@ -8,6 +8,8 @@ import {
 } from '../src/daemon/panel-chat.js';
 import { ThreadOutputs, threadContext } from '../src/daemon/thread-context.js';
 
+const runTurnSrc = readFileSync(new URL('../src/daemon/run-turn.ts', import.meta.url), 'utf8');
+
 const PNG = Buffer.from('89504e470d0a1a0a0000000d49484452', 'hex');
 
 describe('contexto por conversación: capturas de un turno del panel', () => {
@@ -105,15 +107,18 @@ describe('runPanelChat devuelve las imágenes del turno', () => {
 });
 
 describe('cableado en cli.ts', () => {
-  const src = readFileSync(new URL('../src/cli.ts', import.meta.url), 'utf8');
+  const threadToolsSrc = readFileSync(
+    new URL('../src/daemon/thread-tools.ts', import.meta.url),
+    'utf8',
+  );
   it('Computer Use y el navegador mandan capturas por el contexto del hilo', () => {
-    expect(src).toMatch(/\.\.\.computerPlugin\.tools\(\{\s*config,\s*screen,\s*ctx,/);
-    expect(src).toMatch(
+    expect(threadToolsSrc).toMatch(/\.\.\.computerPlugin\.tools\(\{\s*config,\s*screen,\s*ctx,/);
+    expect(threadToolsSrc).toMatch(
       /createBrowserTool\(browserFor\(thread\.key\), scope, \(png\) =>\s*ctx\.sendPhoto\(/,
     );
   });
   it('runTurn ata la salida del turno al hilo y la suelta en el finally', () => {
-    expect(src).toContain('threadOutputs.bind(thread.key, out);');
-    expect(src).toContain('threadOutputs.release(thread.key, out);');
+    expect(runTurnSrc).toContain('threadOutputs.bind(thread.key, out);');
+    expect(runTurnSrc).toContain('threadOutputs.release(thread.key, out);');
   });
 });

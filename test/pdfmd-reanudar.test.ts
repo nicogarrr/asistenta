@@ -27,7 +27,7 @@ describe('openProgress', () => {
     expect(b.resumed).toBe(2);
     expect(b.get(1)?.text).toBe('dos');
     expect(b.get(2)).toBeUndefined();
-    expect(b.count()).toBe(2);
+    expect(b.savedCount()).toBe(2);
   });
   it('otro PDF no comparte progreso', async () => {
     const dir = tmp();
@@ -41,6 +41,10 @@ describe('openProgress', () => {
     const b = await openProgress(dir, bytes);
     expect(b.resumed).toBe(1);
     expect(b.get(1)).toBeUndefined();
+    await b.put(1, res('dos rehecha'));
+    const c = await openProgress(dir, bytes);
+    expect(c.get(1)?.text).toBe('dos rehecha');
+    expect(c.resumed).toBe(2);
   });
   it('al terminar se borra', async () => {
     const dir = tmp();
@@ -67,6 +71,7 @@ describe('openProgress', () => {
     const a = await openProgress(join(file, 'sub'), bytes);
     await a.put(0, res('uno'));
     expect(a.get(0)?.text).toBe('uno');
+    expect(a.savedCount()).toBe(0);
   });
 });
 
@@ -121,6 +126,34 @@ describe('/ocr de un PDF largo que se corta sigue por donde iba', () => {
     expect(md).toContain('texto de p3.png');
     expect(readdirSync(progressDir)).toEqual([]);
   }, 20_000);
+  it.each(['unwritable', 'oversized'] as const)(
+    'no promete reanudar páginas que solo quedaron en memoria (%s)',
+    async (why) => {
+      const bytes = await scannedPdf(2);
+      const dir = tmp();
+      const progressDir = why === 'unwritable' ? join(dir, 'file', 'sub') : dir;
+      if (why === 'unwritable') writeFileSync(join(dir, 'file'), 'no es una carpeta');
+      const output = await runOcrJob(
+        bytes,
+        { name: 'largo.pdf', progressDir },
+        'md',
+        (workDir) => ({
+          workDir,
+          digitalPages: async () => ['', ''],
+          renderPage: async (_pdf, _i, out) => writeFileSync(out, 'p'),
+          ocr: (png) =>
+            png.endsWith('p1.png')
+              ? Promise.resolve(res(why === 'oversized' ? 'a'.repeat(600 * 1024) : 'hola'))
+              : new Promise<OcrResult>(() => {}),
+        }),
+        undefined,
+        250,
+      );
+      expect(output.ok).toBe(false);
+      expect(output.message).not.toMatch(/queda guardado/);
+      expect((await openProgress(progressDir, bytes)).resumed).toBe(0);
+    },
+  );
   it('sin carpeta de progreso todo sigue como antes', async () => {
     const bytes = await scannedPdf(1);
     const r = await runOcrJob(bytes, { name: 'a.pdf' }, 'md', (workDir) => ({

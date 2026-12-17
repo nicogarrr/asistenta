@@ -71,7 +71,7 @@ export default function Ambient ({picks = []}: {picks?: Pick[]}) {
 		[picks, ambientPhotos]
 	);
 	const [now, setNow] = useState(() => new Date());
-	// drift offset in vw/vh around center; new spot each minute, eased by CSS
+	// drift offset in % of the TV stage around center; new spot each minute, eased by CSS
 	const [pos, setPos] = useState({x: 0, y: 0});
 
 	useEffect(() => {
@@ -99,7 +99,7 @@ export default function Ambient ({picks = []}: {picks?: Pick[]}) {
 			<div
 				className="absolute left-1/2 top-1/2 flex flex-col items-center gap-6 rounded-[64px] px-16 py-12"
 				style={{
-					transform: `translate(calc(-50% + ${pos.x}vw), calc(-50% + ${pos.y}vh))`,
+					transform: `translate(calc(-50% + var(--tv-width) * ${pos.x / 100}), calc(-50% + var(--tv-height) * ${pos.y / 100}))`,
 					transition: 'transform 3s ease-in-out',
 					// reloj de cristal (como el "big glass clock" de free-my-tv):
 					// legible sobre cualquier foto; blur estático salvo el drift de cada minuto

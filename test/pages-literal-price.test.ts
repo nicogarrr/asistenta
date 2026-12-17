@@ -14,7 +14,7 @@ describe('vigilancia de páginas: precio ambiguo guardado literal', () => {
   const mk = () => {
     const db = new DatabaseSync(':memory:');
     const store = new PageWatchStore(db, () => 1_000);
-    const w = store.add('chat1', 'https://gasolinera.example/precios', 'Gasóleo');
+    const w = store.add('chat1', 'https://gasolinera.example/gasoleo-hoy', 'Gasóleo');
     return { db, store, id: w.id };
   };
 

@@ -15,7 +15,7 @@ export interface TickThread {
   key: string;
   name: string;
   agent: Pick<PersonalAgent, 'attachContext' | 'run'>;
-  gate: Pick<Gate, 'clearSession'>;
+  gate: Pick<Gate, 'clearSession' | 'markAutonomous'>;
   /** Cola de turnos del hilo: el tick se encadena aquí, nunca se solapa con una conversación. */
   tail: Promise<unknown>;
   /** /stop la incrementa: un tick encolado antes de /stop no corre. */
@@ -31,6 +31,12 @@ export interface ThreadTickDeps<T extends TickThread> {
   contextNoteFor: (thread: T, prompt: string) => string;
   /** Contabilidad que nunca debe tumbar el tick (safeRemember de cli.ts). */
   safeRemember: (fn: () => void) => void;
+  /**
+   * Aprendizaje post-run (lecciones/refine, daemon/learn-from-run.ts): el
+   * trabajo autónomo también aprende de sus fallos→recuperaciones, no solo
+   * el chat. Nunca debe tumbar el tick.
+   */
+  learn?: (thread: T, result: AgentRunResult) => void;
 }
 
 export interface GoalTickExecuteDeps<T extends TickThread> extends ThreadTickDeps<T> {
@@ -58,7 +64,7 @@ export function threadLabel(threadName: string): string {
 export function createGoalTickExecute<T extends TickThread>(
   deps: GoalTickExecuteDeps<T>,
 ): (goal: Goal, prompt: string) => Promise<GoalTickResult> {
-  const { threadFor, sessions, contextNoteFor, safeRemember, actions } = deps;
+  const { threadFor, sessions, contextNoteFor, safeRemember, actions, learn } = deps;
   return async (goal, prompt) => {
     const { chatKey: goalChatKey, thread: goalThreadName } = splitGoalScope(goal.scope);
     const thread = await threadFor(goalChatKey, goalThreadName, threadLabel(goalThreadName));
@@ -77,9 +83,12 @@ export function createGoalTickExecute<T extends TickThread>(
         );
       });
       let result: AgentRunResult | null = null;
+      // Un tick de objetivo corre sin que nadie mire: no publica ni fusiona (autonomous-ship.ts).
+      thread.gate.markAutonomous(thread.key);
       try {
         thread.agent.attachContext(contextNoteFor(thread, prompt));
         result = await thread.agent.run(prompt);
+        if (learn && result) safeRemember(() => learn(thread, result as AgentRunResult));
         safeRemember(() =>
           sessions.addTurn(sessionId, 'assistant', sliceSafe(result?.text ?? '', 500)),
         );
@@ -90,7 +99,13 @@ export function createGoalTickExecute<T extends TickThread>(
           result: result?.error ? 'error' : 'ok',
           detail: `${result?.toolCalls ?? 0} tools`,
         });
-        return { text: result?.text ?? '', error: result?.error ?? null };
+        return {
+          text: result?.text ?? '',
+          error: result?.error ?? null,
+          ...(result?.error && (result.possibleEffects ?? result.toolCalls) > 0
+            ? { toolCalls: result.toolCalls }
+            : {}),
+        };
       } catch (err) {
         return { text: '', error: err instanceof Error ? err.message : String(err) };
       } finally {

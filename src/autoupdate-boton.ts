@@ -32,9 +32,12 @@ export const UPDATE_LATER_CALLBACK = `${UPDATE_CALLBACK_PREFIX}luego`;
 export const UPDATE_LATER_NOTICE = 'Vale, luego. Te lo vuelvo a ofrecer mañana.';
 
 /** «Actualizar» / «Luego»: la oferta diaria del modo PA_AUTOUPDATE_MODO=preguntar. */
-export function offerButtons(): UpdateButton[] {
+export const UPDATE_CONFIRM_PREFIX = `${UPDATE_CALLBACK_PREFIX}aceptar:`;
+export const UPDATE_COMMIT_RE = /^[0-9a-f]{40}$/;
+
+export function offerButtons(commit: string): UpdateButton[] {
   return [
-    { label: '✅ Actualizar', action: UPDATE_CALLBACK },
+    { label: '✅ Actualizar', action: `${UPDATE_CONFIRM_PREFIX}${commit}` },
     { label: '⏰ Luego', action: UPDATE_LATER_CALLBACK },
   ];
 }
@@ -61,7 +64,7 @@ export interface UpdateButtonDeps {
   env: NodeJS.ProcessEnv;
   now(): number;
   /** Lanza `pa autoupdate boton` aparte; `onExit` cuando ese proceso acaba. Lanza si no puede. */
-  launch(onExit: () => void): void;
+  launch(onExit: () => void, expectedCommit?: string): void;
 }
 
 /** `notice` va en el aviso del botón (≤200); `reply`, si hay, como mensaje al chat. */
@@ -76,9 +79,14 @@ export function createUpdateButton(
 ): (press: { data: string; isOwner: boolean }) => UpdateButtonReply {
   let runningSince: number | null = null;
   return ({ data, isOwner }) => {
-    if (data === UPDATE_LATER_CALLBACK) return { notice: UPDATE_LATER_NOTICE };
-    if (data !== UPDATE_CALLBACK) return { notice: UPDATE_STALE };
     if (!isOwner) return { notice: UPDATE_OWNER_ONLY };
+    if (data === UPDATE_LATER_CALLBACK) return { notice: UPDATE_LATER_NOTICE };
+    const expectedCommit = data.startsWith(UPDATE_CONFIRM_PREFIX)
+      ? data.slice(UPDATE_CONFIRM_PREFIX.length)
+      : undefined;
+    if (data !== UPDATE_CALLBACK && (!expectedCommit || !UPDATE_COMMIT_RE.test(expectedCommit))) {
+      return { notice: UPDATE_STALE };
+    }
     if (deps.platform !== 'win32') return { notice: 'Solo en Windows.', reply: UPDATE_NOT_WINDOWS };
     const off = updateOffText(deps.stateDir, deps.env);
     if (off) return { notice: UPDATE_OFF_NOTICE, reply: off };
@@ -92,7 +100,7 @@ export function createUpdateButton(
     try {
       deps.launch(() => {
         if (runningSince === started) runningSince = null;
-      });
+      }, expectedCommit);
     } catch {
       runningSince = null;
       return { notice: 'No he podido buscar.', reply: UPDATE_LAUNCH_FAILED };

@@ -120,6 +120,13 @@ export interface AlertInboxOptions {
   sources?: readonly string[];
   /** Entrega al dueno. false = no hay chat del dueno todavia: el emisor reintenta. */
   send: (text: string) => Promise<boolean>;
+  /**
+   * Después de entregar la alerta al dueño (nunca antes, nunca si no se
+   * entregó): apuntarla en memoria o en un frente de trabajo. Es un apunte,
+   * no una entrega: si falla o tarda, la respuesta 202 ya salió y la alerta
+   * no se pierde ni se reintenta por eso.
+   */
+  onDelivered?: (alert: Alert) => void | Promise<void>;
   now?: () => number;
   /**
    * Fichero donde se recuerdan las alertas ya entregadas (24 h). Sin él, la memoria
@@ -328,6 +335,15 @@ export function startAlertInbox(opts: AlertInboxOptions): AlertInbox | null {
           severity: alert.severity,
         });
         reply(res, 202, { ok: true });
+        if (opts.onDelivered) {
+          try {
+            const done = opts.onDelivered(alert);
+            if (done instanceof Promise)
+              done.catch((err) => log.warn('alert inbox: onDelivered fallo', { err }));
+          } catch (err) {
+            log.warn('alert inbox: onDelivered fallo', { err });
+          }
+        }
       } catch (err) {
         log.warn('alert inbox: fallo de entrega', { err });
         // El envío pudo salir a medias: el cupo se queda gastado, pero la firma se libera

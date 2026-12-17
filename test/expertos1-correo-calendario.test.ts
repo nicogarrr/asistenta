@@ -300,7 +300,7 @@ describe('e2e: especialista de correo con PersonalAgent y Gate reales', () => {
 
 describe('cableado real en cli.ts', () => {
   it('cada hilo delega con SUS herramientas finales (modo y mutex incluidos)', () => {
-    const source = readFileSync(new URL('../src/cli.ts', import.meta.url), 'utf8');
+    const source = readFileSync(new URL('../src/daemon/thread-tools.ts', import.meta.url), 'utf8');
     const start = source.indexOf('const threadTools = (thread: Thread): AgentTool[] => {');
     const end = source.indexOf('const gateFor = (', start);
     const block = source.slice(start, end);

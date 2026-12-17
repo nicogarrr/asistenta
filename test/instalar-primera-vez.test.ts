@@ -41,11 +41,22 @@ describe('primera instalación en Windows', () => {
     for (const f of ['README.md', 'README.es.md']) {
       const readme = readFileSync(join(import.meta.dirname, '..', f), 'utf8');
       expect(readme, f).toContain('https://git-scm.com');
-      expect(readme, f).toContain('«Ejecutar de todas formas»');
     }
-    // README.md está en inglés: también el nombre del botón en un Windows en inglés.
-    expect(readFileSync(join(import.meta.dirname, '..', 'README.md'), 'utf8')).toContain(
-      '"Run anyway"',
-    );
+    // El aviso se nombra solo dentro de una prohibición con una salida segura
+    // (instalador .exe verificado por huella); la instrucción vieja de
+    // saltarse SmartScreen no puede reaparecer.
+    const es = readFileSync(join(import.meta.dirname, '..', 'README.es.md'), 'utf8');
+    expect(es).toContain('no pulses «Ejecutar de todas formas»');
+    expect(es).not.toContain('pulsa «Más información» y luego «Ejecutar de todas formas»');
+    // El instalador .exe solo se presenta de forma condicional: misma versión
+    // oficial con .exe y huella, huella coincidente y Windows sin avisar; si
+    // falta algo o Windows bloquea, la orden es parar, nunca continuar.
+    expect(es).toContain('la huella coincide');
+    expect(es).toContain('si falta alguno o Windows bloquea, no instales');
+    const en = readFileSync(join(import.meta.dirname, '..', 'README.md'), 'utf8');
+    expect(en).toContain('do not click "Run anyway"');
+    expect(en).not.toContain('click "More info" and then "Run anyway"');
+    expect(en).toContain('the hash matches');
+    expect(en).toContain('if any is missing or Windows blocks it, do not install');
   });
 });

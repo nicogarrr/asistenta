@@ -1,12 +1,15 @@
-import { isOutageError } from '../core/friendly-error.js';
+import { outageRecovery } from '../core/friendly-error.js';
 import { log } from '../log.js';
+import { conDiarioRecuperacion, type RecoveryJournal } from '../recuperacion/journal.js';
 import type { RoutineRunContext } from '../routines.js';
 import { sliceSafe } from '../text.js';
 import { type ThreadTickDeps, type TickThread, threadLabel } from './goal-tick.js';
-import { RoutineOutageError } from './routine-fire.js';
+import { RoutineOutageError, RoutinePartialError } from './routine-fire.js';
 import { RoutineStoppedError, type RoutineStops } from './rutina-parar.js';
 
 export interface RoutineTaskStopOpts<T extends TickThread> {
+  /** Diario de recuperación (PA_RECUPERACION): apunta inicio/fin/fallo de la rutina. */
+  journal?: RecoveryJournal | null;
   /** Registro de ejecuciones en curso para «/cron parar <rutina>». */
   stops: RoutineStops;
   /** Corta el turno en marcha de ese hilo (agent.abort + sus delegados). */
@@ -28,7 +31,7 @@ export function createRoutineTask<T extends TickThread>(
   deps: ThreadTickDeps<T>,
   stopOpts?: RoutineTaskStopOpts<T>,
 ): (prompt: string, ctx: RoutineRunContext) => Promise<string> {
-  const { threadFor, sessions, contextNoteFor, safeRemember } = deps;
+  const { threadFor, sessions, contextNoteFor, safeRemember, learn } = deps;
   return async (prompt, ctx) => {
     const [chatPart, threadRaw] = ctx.scope.split('#');
     if (!chatPart) return '';
@@ -51,9 +54,11 @@ export function createRoutineTask<T extends TickThread>(
           'goal-tick',
         );
       });
+      thread.gate.markAutonomous(thread.key);
       try {
         thread.agent.attachContext(contextNoteFor(thread, prompt));
         const result = await thread.agent.run(prompt);
+        if (learn) safeRemember(() => learn(thread, result));
         text = result.text ?? '';
         // Parada a medias: lo escrito hasta ahí no se manda como si fuera el informe.
         if (stop?.stopped) throw new RoutineStoppedError(ctx.routine.name);
@@ -61,7 +66,9 @@ export function createRoutineTask<T extends TickThread>(
           log.warn('routine run error', { routine: ctx.routine.name, error: result.error });
         safeRemember(() => sessions.addTurn(sessionId, 'assistant', sliceSafe(text, 500)));
         // Sin red o con el modelo caído: el disparo la reintenta más tarde (routine-fire).
-        if (!text.trim() && result.error && isOutageError(result.error)) {
+        const recovery = outageRecovery(result);
+        if (recovery === 'verify') throw new RoutinePartialError();
+        if (recovery === 'retry' && result.error) {
           throw new RoutineOutageError(result.error);
         }
       } finally {
@@ -71,7 +78,19 @@ export function createRoutineTask<T extends TickThread>(
       }
       return text;
     };
-    const next = thread.tail.then(task).finally(() => stop?.end());
+    const next = thread.tail
+      .then(() =>
+        conDiarioRecuperacion(
+          stopOpts?.journal,
+          {
+            id: `rutina-${ctx.routine.name}-${Date.now()}`,
+            detail: `rutina ${ctx.routine.name}`,
+            payload: { kind: 'rutina', nombre: ctx.routine.name, scope: ctx.scope },
+          },
+          task,
+        ),
+      )
+      .finally(() => stop?.end());
     thread.tail = next.catch(() => {});
     return next;
   };

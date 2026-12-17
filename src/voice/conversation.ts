@@ -15,7 +15,7 @@ import { plainVoiceError } from './plain-error.js';
  *
  * Barge-in is on by default (echo-safe 'altavoces' mode): talking over the agent
  * aborts the current synthesis and the microphone stream becomes the next utterance.
- * Declared limits: while the agent thinks the microphone stream is dropped; the VAD is
+ * While the agent thinks the microphone only feeds steering when enabled. The VAD is
  * energy based, so a noisy room can hold an utterance open until the 30 s ceiling;
  * whisper can invent text on noise, so empty, filler-only and known-hallucination
  * transcripts are discarded.
@@ -24,6 +24,13 @@ import { plainVoiceError } from './plain-error.js';
  */
 
 export const SAMPLE_RATE = 16_000;
+
+/** Audio budget beyond idle for the current phrase only, including its trailing silence. */
+const FINAL_UTTERANCE_GRACE_MS = 2_000;
+
+// A weak syllable can fall out of the normal pre-roll before a sustained one
+// starts. Only retain a bounded prefix in an already listening session.
+const MAX_EARLY_MS = 1500;
 
 export type CloseReason = 'inactividad' | 'cierre' | 'apagado' | 'fallo';
 
@@ -40,7 +47,7 @@ export interface ConversationOptions {
   preRollMs?: number;
   /** Voiced audio below this is a click, not speech. Default 300 ms. */
   minVoicedMs?: number;
-  /** Listening time without an utterance before the session closes. Default 45 s. */
+  /** Listening time without a turn. Default 45 s; a detected phrase can finish within 2 s more. */
   idleMs?: number;
   /** Audio ignored after the agent stops speaking (room echo). Default 800 ms. */
   tailMs?: number;
@@ -100,6 +107,16 @@ export interface ConversationOptions {
   speakerGate?: (samples: Float32Array) => Promise<boolean>;
   /** Called once per utterance rejected by the speaker gate (metrics). */
   onSpeakerRejected?: () => void;
+  /**
+   * Real turns before barge-in auto-re-enables after 2 consecutive self-echo hits.
+   * Default 2 turns (also re-enables earlier once `bargeEchoCooldownMs` of audio elapses).
+   */
+  bargeEchoCooldownTurns?: number;
+  /**
+   * Audio-clock ms before barge-in auto-re-enables after 2 consecutive self-echo hits.
+   * Default 60 000 ms (60 s).
+   */
+  bargeEchoCooldownMs?: number;
 }
 
 export type ConversationState =
@@ -271,6 +288,8 @@ export class ConversationSession {
       | 'onSpeakerRejected'
       | 'onSteer'
       | 'onStop'
+      | 'bargeEchoCooldownTurns'
+      | 'bargeEchoCooldownMs'
     >
   >;
   #transcriber: ConversationOptions['transcriber'];
@@ -285,6 +304,7 @@ export class ConversationSession {
   #skipSamples = 0;
   #preRoll: Float32Array[] = [];
   #preRollSamples = 0;
+  #early?: { blocks: Float32Array[]; samples: number; gap: number; bursts: number; skip: number };
   #speech: Float32Array[] = [];
   #speechSamples = 0;
   #voicedSamples = 0;
@@ -297,6 +317,14 @@ export class ConversationSession {
   #lastError = '';
   #generation = 0;
   #bargeIn: BargeInLevel;
+  readonly #configuredBargeIn: BargeInLevel;
+  readonly #bargeEchoCooldownTurns: number;
+  readonly #bargeEchoCooldownMs: number;
+  #bargeCooldownActive = false;
+  #bargeCooldownTurnsLeft = 0;
+  #bargeCooldownUntilSamples = 0;
+  /** Monotonic audio clock across all states (listening, thinking, speaking). */
+  #audioClockSamples = 0;
   #bargeIns = 0;
   /** Interrupciones cuya frase sembrada acabó en turno real (o cierre pedido). */
   #bargeTrue = 0;
@@ -309,10 +337,13 @@ export class ConversationSession {
   #bargeUnclassified = 0;
   /** Which turn is allowed to resume listening when it ends (an interrupted one is not). */
   #turnSeq = 0;
-  #speakStop: (() => void) | null = null;
-  #speakInterrupted = false;
-  /** Cancela la síntesis de la reproducción en curso al interrumpir o cerrar. */
-  #speakAbort: AbortController | null = null;
+  /** El control y el resultado pertenecen a cada reproducción, incluso si
+   * la síntesis interrumpida tarda en terminar y ya suena otra respuesta. */
+  #playback: {
+    stop: (() => void) | undefined;
+    interrupted: boolean;
+    controller: AbortController;
+  } | null = null;
   #echoSum = 0;
   /** True once the first sound of this phrase was heard; silence never calibrates. */
   #echoStarted = false;
@@ -342,8 +373,8 @@ export class ConversationSession {
    * act on the next one. #generation only covers session close.
    */
   #speakSeq = 0;
-  /** Playback that owns the in-flight VAD check; null when the slot is free. */
-  #vadCheckSeq: number | null = null;
+  /** Preserve the calibrated echo threshold while a VAD verdict is pending. */
+  #vadThreshold: number | null = null;
   /** Monotonic id per check: a timed-out check's late answer is dead too. */
   #vadCheckId = 0;
   #vadErrors = 0;
@@ -368,6 +399,9 @@ export class ConversationSession {
       maxFailures: opts.maxFailures ?? 3,
     };
     this.#bargeIn = resolveBargeIn(opts.bargeIn);
+    this.#configuredBargeIn = this.#bargeIn;
+    this.#bargeEchoCooldownTurns = Math.max(1, opts.bargeEchoCooldownTurns ?? 2);
+    this.#bargeEchoCooldownMs = Math.max(0, opts.bargeEchoCooldownMs ?? 60_000);
     this.#bargeVad = opts.bargeVad;
     this.#bargeVadProb = opts.bargeVadProb ?? 0.5;
     this.#bargeVadRecheckMs = Math.max(0, opts.bargeVadRecheckMs ?? 1000);
@@ -383,6 +417,15 @@ export class ConversationSession {
 
   state(): ConversationState {
     return this.#state;
+  }
+
+  /** Current barge-in status (active level, originally configured level, and temporary echo-cooldown pause). */
+  bargeInState(): { level: BargeInLevel; configured: BargeInLevel; paused: boolean } {
+    return {
+      level: this.#bargeIn,
+      configured: this.#configuredBargeIn,
+      paused: this.#bargeCooldownActive,
+    };
   }
 
   stats(): {
@@ -445,13 +488,12 @@ export class ConversationSession {
     this.#state = 'cerrada';
     this.#generation++;
     this.#speakSeq++;
-    this.#vadCheckSeq = null;
+    this.#vadThreshold = null;
     // Cerrar también cancela la síntesis en curso; el audio lo para el llamador.
-    const abort = this.#speakAbort;
-    this.#speakAbort = null;
-    abort?.abort();
-    this.#speech = [];
-    this.#preRoll = [];
+    const playback = this.#playback;
+    this.#playback = null;
+    playback?.controller.abort();
+    this.#resetUtterance();
     try {
       this.#onClose(reason, detail);
     } catch {
@@ -459,8 +501,12 @@ export class ConversationSession {
     }
   }
 
-  /** Feed microphone audio (16 kHz mono float). Audio outside 'escuchando' is dropped on purpose. */
+  /** Feed microphone audio (16 kHz mono float). Only the current state may consume it. */
   feed(pcm: Float32Array): void {
+    if (pcm.length > 0 && this.#state !== 'cerrada') {
+      this.#audioClockSamples += pcm.length;
+      this.#maybeRearmBargeIn();
+    }
     if (this.#state === 'hablando') {
       this.#feedWhileSpeaking(pcm);
       return;
@@ -471,17 +517,11 @@ export class ConversationSession {
       this.#skipSamples = Math.max(0, this.#skipSamples - pcm.length);
       return;
     }
-    // Every listened sample counts, voiced or not: only a REAL turn resets the clock
-    // (see #resumeListening), so a room that keeps making noise cannot hold the
-    // microphone open by feeding whisper discarded transcripts.
-    if (!thinking) this.#idleSamples += pcm.length;
-    if (!thinking && this.#idleSamples >= msToSamples(this.#o.idleMs)) {
-      this.close('inactividad');
-      return;
-    }
+    if (!thinking && !this.#advanceListeningClock(pcm.length)) return;
     const voiced = rms(pcm) >= this.#o.gateRms;
 
     if (!this.#inSpeech) {
+      this.#trackEarly(voiced, pcm.length);
       if (voiced) {
         this.#pendingStart += pcm.length;
         this.#pushPreRoll(pcm);
@@ -499,6 +539,11 @@ export class ConversationSession {
       return;
     }
 
+    this.#appendSpeech(pcm, voiced);
+    if (this.#phraseComplete()) void (thinking ? this.#finishSteer() : this.#finishUtterance());
+  }
+
+  #appendSpeech(pcm: Float32Array, voiced: boolean): void {
     this.#speech.push(pcm);
     this.#speechSamples += pcm.length;
     if (voiced) {
@@ -507,9 +552,75 @@ export class ConversationSession {
     } else {
       this.#silentSamples += pcm.length;
     }
-    const ended = this.#silentSamples >= msToSamples(this.#o.endSilenceMs);
-    const tooLong = this.#speechSamples >= msToSamples(this.#o.maxUtteranceMs);
-    if (ended || tooLong) void (thinking ? this.#finishSteer() : this.#finishUtterance());
+  }
+
+  #phraseComplete(): boolean {
+    return (
+      this.#silentSamples >= msToSamples(this.#o.endSilenceMs) ||
+      this.#speechSamples >= msToSamples(this.#o.maxUtteranceMs)
+    );
+  }
+
+  /** Only a real turn resets this clock. Don't discard the last phrase while
+   * collecting its closing silence or checking its speaker, but never start
+   * another one after idle. The grace deadline cannot slide with room noise. */
+  #advanceListeningClock(samples: number): boolean {
+    this.#idleSamples += samples;
+    const overrun = this.#idleSamples - msToSamples(this.#o.idleMs);
+    if (overrun < 0) return true;
+    if (overrun < msToSamples(FINAL_UTTERANCE_GRACE_MS)) {
+      if (this.#gating) return false; // Discard new audio while checking the last phrase.
+      if (this.#inSpeech) return true;
+    }
+    this.close('inactividad');
+    return false;
+  }
+
+  /** A discarded final phrase must not buy another window (or an echo tail). */
+  #closeIfIdle(): boolean {
+    if (this.#idleSamples < msToSamples(this.#o.idleMs)) return false;
+    this.close('inactividad');
+    return true;
+  }
+
+  // Keep the first syllables when voice arrives in short bursts before the
+  // normal start. Never count them towards the gate or the minimum voiced time.
+  #trackEarly(voiced: boolean, samples: number): void {
+    if (
+      this.#state !== 'escuchando' ||
+      this.#o.preRollMs <= 0 ||
+      this.#gating ||
+      this.#transcribing
+    ) {
+      this.#early = undefined;
+      return;
+    }
+    if (voiced) {
+      if (this.#early) this.#early.gap = 0;
+      return;
+    }
+    if (this.#pendingStart) {
+      // Up to 100 ms before the first short burst; not the whole preceding silence.
+      this.#early ??= {
+        blocks: [],
+        samples: 0,
+        gap: 0,
+        bursts: 0,
+        skip: Math.max(
+          0,
+          this.#preRollSamples - this.#pendingStart - msToSamples(Math.min(100, this.#o.preRollMs)),
+        ),
+      };
+      this.#early.bursts++;
+    }
+    if (!this.#early) return;
+    this.#early.gap += samples;
+    if (
+      this.#early.gap > msToSamples(this.#o.preRollMs) ||
+      this.#early.gap >= msToSamples(this.#o.endSilenceMs)
+    ) {
+      this.#early = undefined;
+    }
   }
 
   #pushPreRoll(pcm: Float32Array): void {
@@ -521,11 +632,30 @@ export class ConversationSession {
       this.#preRoll.length > 1 &&
       this.#preRollSamples - (this.#preRoll[0]?.length ?? 0) >= cap
     ) {
-      this.#preRollSamples -= this.#preRoll.shift()?.length ?? 0;
+      const old = this.#preRoll.shift();
+      if (!old) break;
+      this.#preRollSamples -= old.length;
+      const early = this.#early;
+      if (!early) continue;
+      const part = old.subarray(early.skip);
+      early.skip = Math.max(0, early.skip - old.length);
+      if (!part.length) continue;
+      const limit = msToSamples(MAX_EARLY_MS);
+      if (part.length > limit) {
+        this.#early = undefined;
+        continue;
+      }
+      while (early.samples + part.length > limit) {
+        early.samples -= early.blocks.shift()?.length ?? 0;
+      }
+      // A tiny view into a long recording must not keep its whole buffer alive.
+      early.blocks.push(part.byteLength === part.buffer.byteLength ? part : part.slice());
+      early.samples += part.length;
     }
   }
 
   #resetUtterance(): void {
+    this.#early = undefined;
     this.#inSpeech = false;
     this.#speech = [];
     this.#speechSamples = 0;
@@ -541,6 +671,7 @@ export class ConversationSession {
     if (this.#state === 'cerrada') return;
     this.#resetUtterance();
     if (realTurn) this.#idleSamples = 0;
+    else if (this.#closeIfIdle()) return;
     this.#skipSamples = msToSamples(this.#o.tailMs);
     this.#state = 'escuchando';
   }
@@ -548,16 +679,23 @@ export class ConversationSession {
   async #finishUtterance(): Promise<void> {
     const generation = this.#generation;
     const voiced = this.#voicedSamples;
-    const total = this.#speechSamples;
-    const joined = new Float32Array(total);
+    // Require two short starts (not one stray click). Preserve the original
+    // endpoint and audio budget: a full-length command takes priority over its lead.
+    const extra = this.#early;
+    const keep =
+      extra &&
+      extra.bursts >= 2 &&
+      extra.samples + this.#speechSamples <= msToSamples(this.#o.maxUtteranceMs);
+    const joined = new Float32Array(this.#speechSamples + (keep ? extra.samples : 0));
     let at = 0;
-    for (const part of this.#speech) {
+    for (const part of keep ? extra.blocks.concat(this.#speech) : this.#speech) {
       joined.set(part, at);
       at += part.length;
     }
     this.#resetUtterance();
     if (voiced < msToSamples(this.#o.minVoicedMs)) {
       this.#dropSeededUnclassified();
+      this.#closeIfIdle();
       return;
     }
 
@@ -567,6 +705,7 @@ export class ConversationSession {
     if (this.#transcribing || this.#gating) {
       this.#dropSeededUnclassified();
       this.#lastError = 'la transcripción anterior sigue en curso; descarto esta frase';
+      this.#closeIfIdle();
       return;
     }
 
@@ -589,6 +728,7 @@ export class ConversationSession {
       if (!allowed) {
         this.#dropSeededUnclassified();
         this.#onSpeakerRejected?.();
+        this.#closeIfIdle();
         return;
       }
     }
@@ -724,11 +864,18 @@ export class ConversationSession {
       this.#bargeFalseEcho++;
       this.#echoLoops++;
       this.#lastError = 'me he oído a mí mismo; descarto esa frase';
-      // Twice in a row: the speakers feed the microphone. Stop interrupting.
-      if (this.#echoLoops >= 2) {
+      // Twice in a row: pause barge-in temporarily and auto-re-enable after cooldown.
+      if (this.#echoLoops >= 2 && this.#bargeIn !== 'off') {
         this.#bargeIn = 'off';
+        this.#echoLoops = 0;
+        this.#bargeCooldownActive = true;
+        this.#bargeCooldownTurnsLeft = this.#bargeEchoCooldownTurns;
+        this.#bargeCooldownUntilSamples =
+          this.#bargeEchoCooldownMs > 0
+            ? this.#audioClockSamples + msToSamples(this.#bargeEchoCooldownMs)
+            : Number.POSITIVE_INFINITY;
         this.#lastError =
-          'me oigo a mí mismo por los altavoces; dejo de dejarme interrumpir en esta sesión';
+          'me oigo a mí mismo por los altavoces; pauso las interrupciones temporalmente';
       }
       this.#resumeListening();
       return;
@@ -751,9 +898,27 @@ export class ConversationSession {
       this.#lastError = this.#noteError(err);
     }
     if (generation !== this.#generation) return;
+    // A completed real turn advances the echo-cooldown counter so barge-in resumes automatically.
+    this.#maybeRearmBargeIn(true);
     // Interrupted (barge-in) or superseded by a newer turn: that one owns the state now.
     if (mine !== this.#turnSeq || this.#state !== 'respondiendo') return;
     this.#resumeListening(true);
+  }
+
+  /** Re-enables barge-in automatically once the echo cooldown (turns or audio time) has elapsed. */
+  #maybeRearmBargeIn(completedTurn = false): void {
+    if (!this.#bargeCooldownActive || this.#configuredBargeIn === 'off') return;
+    if (completedTurn && this.#bargeCooldownTurnsLeft > 0) {
+      this.#bargeCooldownTurnsLeft--;
+    }
+    const timeReady = this.#audioClockSamples >= this.#bargeCooldownUntilSamples;
+    const turnsReady = this.#bargeCooldownTurnsLeft <= 0;
+    if (!timeReady && !turnsReady) return;
+    this.#bargeCooldownActive = false;
+    this.#bargeCooldownTurnsLeft = 0;
+    this.#bargeCooldownUntilSamples = 0;
+    this.#bargeIn = this.#configuredBargeIn;
+    this.#echoLoops = 0;
   }
 
   /**
@@ -770,47 +935,45 @@ export class ConversationSession {
   ): Promise<SpeakOutcome> {
     const fromListening = this.#state === 'escuchando';
     if (!fromListening && this.#state !== 'respondiendo') return 'fin';
-    const generation = this.#generation;
+    this.#maybeRearmBargeIn();
     if (fromListening) this.#resetUtterance();
     const returnTo: ConversationState = fromListening ? 'escuchando' : 'respondiendo';
     const turn = this.#turnSeq;
-    const abort = new AbortController();
-    this.#speakAbort = abort;
+    const playback = { controller: new AbortController(), interrupted: false, stop: opts.stop };
+    this.#playback = playback;
     this.#speakSeq++;
     this.#state = 'hablando';
-    this.#speakStop = opts.stop ?? null;
     this.#spokenWords = new Set(
       normaliseSpeech(opts.text ?? '')
         .split(' ')
         .filter(Boolean),
     );
-    this.#speakInterrupted = false;
     this.#restartCalibration();
     this.#speakBuf = [];
     this.#speakBufSamples = 0;
     const ctl: SpeakControl = {
-      phraseStart: () => this.#restartCalibration(),
-      interrupted: () => this.#speakInterrupted,
-      signal: abort.signal,
+      phraseStart: () => {
+        if (this.#playback === playback) this.#restartCalibration();
+      },
+      interrupted: () => playback.interrupted,
+      signal: playback.controller.signal,
     };
     try {
       await run(ctl);
     } catch (err) {
       // Una síntesis cancelada por corte/cierre no es un fallo que reportar.
-      if (!this.#speakInterrupted && !abort.signal.aborted) {
+      if (!playback.controller.signal.aborted) {
         this.#lastError = this.#noteError(err);
       }
     }
-    const interrupted = this.#speakInterrupted;
-    this.#speakStop = null;
-    this.#speakInterrupted = false;
-    if (this.#speakAbort === abort) this.#speakAbort = null;
+    // A close or interruption detached this playback already. Do not clear the
+    // next one's stop hook, pending VAD check or phrase calibration.
+    if (this.#playback !== playback) return playback.interrupted ? 'interrumpido' : 'fin';
+    this.#playback = null;
     // The playback is over: its VAD check, if any is still in flight, is dead
     // and must not touch the next playback's state, counters or interruptions.
     this.#speakSeq++;
-    this.#vadCheckSeq = null;
-    if (generation !== this.#generation) return interrupted ? 'interrumpido' : 'fin';
-    if (interrupted) return 'interrumpido'; // the session already went back to listening
+    this.#vadThreshold = null;
     if (this.#state === 'hablando' && turn === this.#turnSeq) {
       this.#state = returnTo;
       if (fromListening) this.#resumeListening();
@@ -854,6 +1017,12 @@ export class ConversationSession {
     ) {
       this.#speakBufSamples -= this.#speakBuf.shift()?.length ?? 0;
     }
+    // Keep the candidate's beginning and real closing silence while Silero
+    // scores it. Never start STT or join a later phrase before the verdict.
+    if (this.#vadThreshold !== null) {
+      if (!this.#phraseComplete()) this.#appendSpeech(pcm, level_rms >= this.#vadThreshold);
+      return;
+    }
     // altavoces: the room's echo of our own voice is measured over CALIBRATE_MS from the
     // first SOUND of the phrase. Never from the moment playback was requested: the player
     // takes hundreds of ms to start, and that window is silence (measuring it made the
@@ -880,21 +1049,20 @@ export class ConversationSession {
 
     // Candidate over the energy bar. With a VAD scorer the sound is NOT cut yet:
     // the buffered audio is scored by shape first, and only speech interrupts.
-    // While a check runs the buffer keeps rolling, so a confirmed cut still seeds
-    // the utterance from its real beginning.
-    if (this.#bargeVad) {
-      if (this.#vadCheckSeq !== null) return;
-      if (this.#speakClockSamples < this.#vadRearmAt) {
-        // Cooldown after a rejection: a continuous noise gets one check per
-        // recheck window, and only after a fresh full sustain.
-        this.#loudSamples = 0;
-        return;
-      }
-      this.#startVadCheck();
+    if (this.#bargeVad && this.#speakClockSamples < this.#vadRearmAt) {
+      // Cooldown after a rejection: require a fresh full sustain.
+      this.#loudSamples = 0;
       return;
     }
-
-    this.#interruptWhileSpeaking();
+    // Freeze the onset here. The rolling buffer and loud-sample counter can
+    // both lose a short command by the time the async VAD accepts it.
+    this.#resetUtterance();
+    this.#speech = [...this.#speakBuf];
+    this.#speechSamples = this.#speakBufSamples;
+    this.#voicedSamples = this.#loudSamples;
+    this.#inSpeech = true;
+    if (this.#bargeVad) this.#startVadCheck(threshold);
+    else this.#interruptWhileSpeaking();
   }
 
   /**
@@ -907,12 +1075,12 @@ export class ConversationSession {
    * included: the tail after playback is already heard through the normal
    * listening path.
    */
-  #startVadCheck(): void {
+  #startVadCheck(threshold: number): void {
     const vad = this.#bargeVad;
     if (!vad) return;
     const seq = this.#speakSeq;
     const checkId = ++this.#vadCheckId;
-    this.#vadCheckSeq = seq;
+    this.#vadThreshold = threshold;
     let settled = false;
     /**
      * Every late answer - resolution, rejection, error, timeout - dies here,
@@ -925,7 +1093,7 @@ export class ConversationSession {
       if (!live()) return;
       settled = true;
       clearTimeout(timer);
-      this.#vadCheckSeq = null;
+      this.#vadThreshold = null;
       if (this.#state !== 'hablando') return;
       if (prob >= this.#bargeVadProb) {
         this.#vadErrors = 0;
@@ -934,6 +1102,7 @@ export class ConversationSession {
       }
       this.#vadErrors = 0;
       this.#bargeVadRejected++;
+      this.#resetUtterance();
       this.#loudSamples = 0;
       this.#vadRearmAt = this.#speakClockSamples + msToSamples(this.#bargeVadRecheckMs);
     };
@@ -941,7 +1110,7 @@ export class ConversationSession {
       if (!live()) return;
       settled = true;
       clearTimeout(timer);
-      this.#vadCheckSeq = null;
+      this.#vadThreshold = null;
       this.#vadErrors++;
       this.#lastError = `el detector de voz falló (${why}); interrumpo como antes`;
       if (this.#vadErrors >= 3) {
@@ -958,10 +1127,12 @@ export class ConversationSession {
       () => onErr(`no respondió en ${this.#bargeVadTimeoutMs}ms`),
       this.#bargeVadTimeoutMs,
     );
-    void vad(this.#joinSpeakBuf()).then(
-      (prob) => onProb(prob),
-      (err) => onErr(err instanceof Error ? err.message : String(err)),
-    );
+    const fail = (err: unknown): void => onErr(err instanceof Error ? err.message : String(err));
+    try {
+      void vad(this.#joinSpeakBuf()).then(onProb, fail);
+    } catch (err) {
+      fail(err);
+    }
   }
 
   #joinSpeakBuf(): Float32Array {
@@ -976,33 +1147,28 @@ export class ConversationSession {
 
   /** Interruption: stop the sound NOW and make what was heard the start of an utterance. */
   #interruptWhileSpeaking(): void {
-    this.#speakInterrupted = true;
+    const playback = this.#playback;
+    if (!playback) return;
+    playback.interrupted = true;
+    this.#playback = null;
     this.#bargeIns++;
     this.#speakSeq++;
-    this.#vadCheckSeq = null;
+    this.#vadThreshold = null;
     this.#turnSeq++;
-    const stop = this.#speakStop;
-    const abort = this.#speakAbort;
-    this.#speakStop = null;
-    // Primero se cancela la síntesis en curso; después se corta el reproductor.
-    abort?.abort();
-    this.#resetUtterance();
-    this.#speech = [...this.#speakBuf];
-    this.#speechSamples = this.#speakBufSamples;
-    this.#voicedSamples = this.#loudSamples;
-    this.#silentSamples = 0;
-    this.#inSpeech = true;
     this.#bargeSeeded = true;
     this.#speakBuf = [];
     this.#speakBufSamples = 0;
     this.#idleSamples = 0;
     this.#skipSamples = 0;
     this.#state = 'escuchando';
+    // Publicar el estado antes de abortar: un callback puede cerrar la sesión.
+    playback.controller.abort();
     try {
-      stop?.();
+      playback.stop?.();
     } catch {
       // The sound is already being cut by the caller's own abort; never throw into the audio path.
     }
+    if (this.#bargeSeeded && this.#phraseComplete()) void this.#finishUtterance();
   }
 
   #withTimeout<T>(p: Promise<T>): Promise<T> {

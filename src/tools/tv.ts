@@ -6,10 +6,20 @@ import { APP_NAMES, needsAppLookup, type ResolvedApp, resolveAppId } from '../tv
 import { inspectTv } from '../tv/inspection.js';
 import { describeTvIntent, parseTvCommand, type TvIntent, tvOrderHasTime } from '../tv/natural.js';
 import type { TvPowerOutcome } from '../tv/power.js';
+import {
+  aliasReciboTv,
+  conReciboTv,
+  efectoTv,
+  envioTv,
+  prepararEfectoTv,
+  tvEstadoComprobado,
+} from '../tv/recibo-turno.js';
 import { resolveScene, runScene, summarizeScene, TV_SCENES } from '../tv/scenes.js';
 import { appSearchRecipe, type TvSearchRecipe } from '../tv/search-recipes.js';
 import { formatTvSearchResults } from '../tv/search-results.js';
+import type { TvSetupResult } from '../tv/setup.js';
 import { describeTvStatus, type TvStatus } from '../tv/status.js';
+import { checkTvStop, tvStop } from '../tv/stop.js';
 
 /** Pantallas de inicio de webOS: «apagar todo» no las cierra (no son una app abierta). */
 const HOME_APPS = new Set(['com.webos.app.home', 'com.webos.app.launcher']);
@@ -52,16 +62,25 @@ export interface TvOrderRoute {
   ask?: string;
   /** Nombre de la tele nombrada, para la respuesta («Hecho (dormitorio)»). */
   label?: string;
+  /** Destino resuelto por el registro; no sale al canal ni lo escribe el modelo. */
+  receiptTarget?: string;
   run: <T>(fn: () => Promise<T>) => Promise<T>;
   /** Tele de otra marca (Roku...): ejecuta la orden entendida con su driver y da la frase. */
   intentRunner?: (intent: TvIntent) => Promise<string>;
   /** Tele de otra marca: sus apps instaladas de verdad (Roku /query/apps, Samsung). */
   apps?: () => Promise<Array<{ id: string; title: string }>>;
+  /** Estado de otro driver, por su vía de solo lectura (sin canal de mando). */
+  status?: () => Promise<string>;
 }
 
 export interface TvToolDeps {
   /** Varias teles: a cuál va una orden en palabras. Sin esto, siempre la activa. */
-  routeOrder?: (text: string) => Promise<TvOrderRoute>;
+  routeOrder?: (text: string, options?: { readOnly?: boolean }) => Promise<TvOrderRoute>;
+  /**
+   * Primera conexión (descubrir + emparejar + guardar). Si no se pasa, se usa
+   * el flujo real (src/tv/setup.ts). Inyectable en tests.
+   */
+  setupTv?: () => Promise<TvSetupResult>;
   /** Frame actual de la tele. Lanza si no esta emparejada o apagada. */
   /** ext opcional: los mocks pueden omitirla (cae a jpg); el adapter real la deriva de la firma. */
   shot: () => Promise<{ image: Buffer; mimeType: string; ext?: string }>;
@@ -70,7 +89,10 @@ export interface TvToolDeps {
    * Apps instaladas. La lista va guardada por tele (src/tv/app-cache.ts):
    * `fresh` la vuelve a pedir a la tele.
    */
-  apps: (opts?: { fresh?: boolean }) => Promise<Array<{ id: string; title: string }>>;
+  apps: (opts?: {
+    fresh?: boolean;
+    readOnly?: boolean;
+  }) => Promise<Array<{ id: string; title: string }>>;
   /** Tira la lista de apps guardada (un lanzamiento falló: puede estar vieja). */
   forgetApps?: () => Promise<void>;
   /**
@@ -168,89 +190,41 @@ const Params = lazySchema(() =>
       Type.Literal('scene'),
       Type.Literal('picture'),
     ]),
-    appId: Type.Optional(
-      Type.String({
-        description:
-          'Para launch: el id de la app (sacalo de action=apps) o su nombre ("Netflix", "YouTube", "Disney+"): se resuelve al id instalado. Para search: busca DENTRO de esa app (YouTube, Netflix: directo, sin teclado).',
-      }),
-    ),
+    appId: Type.Optional(Type.String({ description: 'launch/search: id o nombre.' })),
     contentId: Type.Optional(
       Type.String({
-        description:
-          'Para launch: deeplink al contenido exacto. Netflix: "m=https://www.netflix.com/watch/ID" (el ID sale de la URL del título). YouTube: "v=VIDEO_ID". Otras apps no lo documentan.',
+        description: 'launch: Netflix "m=https://www.netflix.com/watch/ID", YouTube "v=VIDEO_ID".',
       }),
     ),
     name: Type.Optional(
       Type.String({
-        description: 'Para key: HOME, BACK, ENTER, LEFT, RIGHT, UP, DOWN, VOLUP, VOLDOWN.',
+        description: 'key: HOME|BACK|ENTER|LEFT|RIGHT|UP|DOWN|VOLUP|VOLDOWN.',
       }),
     ),
     names: Type.Optional(
-      Type.Array(Type.String(), {
-        description:
-          'Para key: varias teclas seguidas por UNA conexión (navegar menús mucho más rápido), p.ej. ["RIGHT","RIGHT","DOWN","ENTER"]. Máx 40. Si está, se ignora name.',
-      }),
+      Type.Array(Type.String(), { description: 'key ráfaga (máx 40; ignora name).' }),
     ),
     look: Type.Optional(
-      Type.Boolean({
-        description:
-          'Para key/type/search con appId: true devuelve además una captura de la tele tras la acción, para verificar dónde quedó el foco sin gastar otro turno. Por defecto true en ráfagas y type, false en una tecla suelta.',
-      }),
+      Type.Boolean({ description: 'Captura tras acción (default true ráfaga/type).' }),
     ),
-    message: Type.Optional(Type.String({ description: 'Para toast: el texto a mostrar.' })),
-    on: Type.Optional(
-      Type.Boolean({
-        description:
-          'Para power/screen/mute/adTracking: true enciende/activa, false apaga/desactiva.',
-      }),
-    ),
-    level: Type.Optional(
-      Type.Number({ description: 'Para volume: nivel absoluto, entero 0-100.' }),
-    ),
-    input: Type.Optional(
-      Type.String({ description: 'Para input: hdmi1, hdmi2, hdmi3, hdmi4 o tv.' }),
-    ),
-    url: Type.Optional(
-      Type.String({ description: 'Para url: pagina http(s) a abrir en el navegador de la tele.' }),
-    ),
+    message: Type.Optional(Type.String({ description: 'toast.' })),
+    on: Type.Optional(Type.Boolean({ description: 'power/screen/mute/adTracking.' })),
+    level: Type.Optional(Type.Number({ description: 'volume/scene 0-100.' })),
+    input: Type.Optional(Type.String({ description: 'hdmi1-4|tv.' })),
+    url: Type.Optional(Type.String({ description: 'http(s).' })),
     command: Type.Optional(
-      Type.String({
-        description: 'Para media: play, pause, playPause, stop, rewind o fastForward.',
-      }),
+      Type.String({ description: 'media: play|pause|playPause|stop|rewind|fastForward.' }),
     ),
-    steps: Type.Optional(
-      Type.Number({
-        description:
-          'Para volumeStep: pasos relativos del mando, entero -15..15 sin 0 ("sube un poco" = 3, "baja 5" = -5). Va por SSAP, no necesita Glasshouse.',
-      }),
-    ),
-    channel: Type.Optional(
-      Type.String({ description: 'Para channel: up, down o el numero del canal (1-9999).' }),
-    ),
-    scene: Type.Optional(
-      Type.String({
-        description:
-          'Para scene: la rutina. "cine" (enciende si hace falta, quita el silencio, volumen 20 o level, abre appId si se pide y muestra un aviso); "noche" (volumen 8 o level y aviso, sin encender una tele apagada); "apagar-todo" (aviso y apagar la tele si esta encendida).',
-      }),
-    ),
+    steps: Type.Optional(Type.Number({ description: 'volumeStep -15..15 (!=0).' })),
+    channel: Type.Optional(Type.String({ description: 'up|down|1-9999.' })),
+    scene: Type.Optional(Type.String({ description: 'cine|noche|apagar-todo.' })),
     text: Type.Optional(
-      Type.String({
-        description:
-          'Para apps con varias teles: la tele cuya lista quieres ("la del dormitorio"). Para command: la orden tal cual en castellano ("apaga la tele", "abre Netflix", "volumen a 20", "canal 5", "sube el volumen", "silencio", "pausa", "pon el HDMI 2", "que esta viendo"). Para type: el texto a escribir de una vez en el campo enfocado de la tele (buscadores, máx 200): mucho más rápido que teclear letra a letra con key.',
-      }),
+      Type.String({ description: 'command (ES), type (<=200), guide, apps (tele).' }),
     ),
     pictureMode: Type.Optional(
-      Type.String({
-        description:
-          'Para picture: modo de imagen de LG (standard, eco, cinema, vivid, sports, game, filmMaker...). «Pon la imagen en estandar» = standard.',
-      }),
+      Type.String({ description: 'picture: standard|eco|cinema|vivid|sports|game|filmMaker.' }),
     ),
-    mode: Type.Optional(
-      Type.String({
-        description:
-          'Para adblock: off (nada), ads (publi y telemetria) o full (tambien tienda/updates LG).',
-      }),
-    ),
+    mode: Type.Optional(Type.String({ description: 'adblock: off|ads|full.' })),
   }),
 );
 
@@ -292,10 +266,14 @@ export function tvLastOrderAt(): number | null {
   return lastTvOrderAt;
 }
 
-function enqueueTvMutation<T>(fn: () => Promise<T>): Promise<T> {
+function enqueueTvMutation<T>(
+  fn: () => Promise<T>,
+  mode: 'orden' | 'lectura' = 'orden',
+): Promise<T> {
   const timed = async (): Promise<T> => {
+    checkTvStop();
     const out = await fn();
-    lastTvOrderAt = Date.now();
+    if (mode === 'orden') lastTvOrderAt = Date.now();
     return out;
   };
   const run = tvMutationQueue.then(timed, timed);
@@ -328,89 +306,38 @@ export function createTvTool(deps: TvToolDeps): AgentTool<ReturnType<typeof Para
     name: 'tv',
     label: 'Televisor LG',
     description: [
-      'Mira y controla el televisor LG de la casa, que esta emparejada por SSAP.',
-      '',
-      'action=screenshot es lo importante: devuelve la pantalla de la tele ahora mismo, 960x540.',
-      'Usalo ANTES de actuar sobre la tele, igual que computer action=screenshot antes de tocar el PC:',
-      'lanzar una app a ciegas es la forma rapida de dejar al usuario con una pantalla que no entiende.',
-      '',
-      'action=state devuelve lo que la tele mostraba la ULTIMA vez que se miro, sin despertarla:',
-      'sirve para responder "que estaba viendo" sin gastar una captura. No confirma nada del presente.',
-      '',
-      'action=status mira la tele EN VIVO sin captura ni cambiar nada: si esta encendida, en reposo o no responde,',
-      'que app o entrada (HDMI) tiene delante y el volumen. Para "esta encendida?" o "que esta viendo?" usa esto antes que screenshot.',
-      '',
-      'action=inspect consulta inventario, app actual y metricas disponibles SIN cambiar la tele ni capturar imagenes.',
-      'Es una lectura puntual no atomica: no mide mejoras ni certifica que una app se pueda borrar.',
-      'Un dato no disponible NO significa cero, tele apagada ni lista de apps vacia.',
-      'action=apps lista los ids y titulos instalados (los nuestras tienen id tipo org.webosbrew.hbchannel).',
-      '',
-      'LA TELE DE NICO (webOS rooteada): el Home NO es el de LG. Tiene el "Home de Nico"',
-      '(app tld.my.customhome, hecho por nosotros) que sustituye al launcher; un watcher',
-      '(homehook) lo reabre si el Home de LG pasa al frente, asi que la tecla HOME lleva a',
-      'SU Home, no al de LG. Su pantalla: arriba "Para ti" (recomendaciones TMDB; OK abre',
-      'la app del proveedor), abajo un dock de iconos (OK abre, Back pregunta si salir al',
-      'Home de LG, OK largo reordena). Para abrir una app NO navegues el Home a ciegas:',
-      'usa action=launch con el id, que es directo y no depende de donde este el foco.',
-      'Ids verificados en SU tele: Netflix=netflix, Movistar Plus+=com.telefonica.app.nux,',
-      'Nuvio TV=space.nuvio.webos, YouTube AdFree=org.webosbrew.youtube.adfree (su YouTube,',
-      'sin anuncios), IBO Player=iboplayer.lg, Moonlight=com.limelight.webos,',
-      'Asistenta=com.tvweb.dashboard. com.webos.app.home es el Home de LG (casi nunca lo',
-      'querra; si sale, el homehook lo tapa solo al instante).',
-      'action=launch arranca una app, action=key pulsa el mando, action=toast muestra un aviso,',
-      'action=power apaga o enciende (si esta apagada del todo y hay MAC guardada, por red).',
-      'action=type escribe texto en el campo enfocado (buscadores); key con names es una rafaga de teclas.',
-      'Rafagas y type devuelven una captura de la tele (look=true por defecto): mirala para verificar',
-      'donde quedo el foco ANTES de seguir o de dar algo por hecho; navegar a ciegas falla.',
-      'Para buscar contenido (Netflix, Movistar Plus+, YouTube), EN ESTE ORDEN: 1) action=search',
-      '(invisible; con appId busca dentro de esa app, YouTube/Netflix sin teclado); 2) si sabes el titulo exacto, launch con contentId (YouTube:',
-      'v=VIDEO_ID; el ID lo sacas de una busqueda web); 3) solo si las otras no valen: screenshot,',
-      'rafaga hasta el buscador, type, ENTER, verificando con la captura. OJO: apps con teclado propio',
-      '(YouTube) pueden NO aceptar type: si el texto no aparece en la captura, no reintentes type,',
-      'cambia de via. Y si una via falla, prueba la siguiente SIN PREGUNTAR: nunca devuelvas la tarea',
-      'al usuario ("buscalo tu", "prefieres A o B?") pudiendo probar otra via tu mismo.',
-      'action=launch con contentId abre el contenido exacto de una vez (Netflix/YouTube, ver contentId).',
-      'action=search busca texto en la búsqueda universal de la tele (apps y contenido registrado),',
-      'sin tocar nada; lo que devuelve depende de lo que cada app registre en webOS.',
-      'action=guide con text dice QUÉ ECHAN en Movistar Plus+ y en qué canal (fuente pública, sin',
-      'login): úsala cuando pidan un partido, una peli o un programa de Movistar. Luego para verlo:',
-      'abre la app con launch y busca el CANAL por su nombre exacto con type, verificando con look.',
-      'action=volumeHalf lee el volumen real y lo deja en la mitad (nunca sube; si no puede leerlo, no toca nada).',
-      'action=volumeStep sube/baja el volumen por pasos del mando (steps), action=channel cambia de canal (up/down/numero).',
-      'action=command entiende una orden natural en castellano (text) y la ejecuta: "apaga la tele", "abre Netflix",',
-      '"volumen a 20", "canal 5", "sube el volumen", "silencio", "pausa", "pon el HDMI 2". Si no la entiende, lo dice.',
-      'Con varias teles, nombra cual en la orden ("apaga la tele del dormitorio"); sin nombre va a la activa.',
-      'action=scene scene=cine es el "modo cine": encender si hace falta, quitar silencio, volumen (level, por defecto 20),',
-      'abrir la app que pidan (appId, p.ej. Netflix) y un aviso; devuelve el resultado de cada paso.',
-      'scene=noche baja el volumen (level, por defecto 8) sin encender; scene=apagar-todo avisa y apaga la tele.',
-      'Via Glasshouse (si esta configurado): action=volume con level (0-100, nivel absoluto - "sube el',
-      'volumen a 13" es volume level=13), action=mute, action=input (hdmi1-4/tv), action=url (abrir web),',
-      'action=closeApp, action=screen (panel negro con audio), action=media (play/pause/stop...),',
-      'action=adblock (off/ads/full) y action=adTracking (limitar seguimiento).',
-      '',
-      'LIMITE IMPORTANTE: el contenido con DRM (Netflix, Prime, Disney+, DAZN, Max) puede salir en',
-      'NEGRO (LG bloquea la captura de video protegido en TVs de 2020 en adelante), pero un frame',
-      'negro o minusculo NO prueba DRM ni que la tele este apagada: el tamano comprimido no es',
-      'evidencia concluyente. Afirma solo lo que veas en la imagen; si no se ve, dilo y ya.',
-      'action=power envia la ORDEN (encender pantalla o apagar) sin confirmacion del estado fisico:',
-      'encender no arranca una tele apagada del todo (sin SSAP no llega nada).',
+      'Controla la TV LG (SSAP).',
+      'Lectura: screenshot (960x540; captura en vivo sin guardarla; úsalo antes de actuar), status (vivo: energía, app/HDMI, volumen), state (última captura guardada tras una acción, sin despertar), inspect (métricas puntuales; no disponible != 0), apps (ids).',
+      'Home propio (tld.my.customhome): abre apps con launch (no navegues a ciegas). Ids: Netflix=netflix, Movistar+=com.telefonica.app.nux, Nuvio=space.nuvio.webos, YouTube=org.webosbrew.youtube.adfree, IBO=iboplayer.lg, Moonlight=com.limelight.webos, Asistenta=com.tvweb.dashboard.',
+      'Control: launch (appId/contentId), key (name o ráfaga names), type (texto), toast, power (sin confirmar estado físico; encender sin WoL no despierta). Ráfagas/type traen captura (look=true): verifica foco.',
+      'Para buscar contenido (Netflix/Movistar+/YouTube): 1) action=search (con appId); 2) launch con contentId (YouTube v=VIDEO_ID); 3) screenshot, ráfaga, type, ENTER. Apps con teclado propio (YouTube) pueden rechazar type: si no entra, no reintentes type, cambia de vía. Si falla una vía, prueba la siguiente SIN PREGUNTAR: nunca devuelvas la tarea.',
+      'guide (text) consulta Movistar+ (luego launch + busca canal con type). command (orden ES; el emparejamiento requiere pedir conexión explícitamente). scene: cine/noche/apagar-todo. volumeHalf, volumeStep, channel.',
+      'Glasshouse: volume, mute, input, url, closeApp, screen, media, adblock, adTracking, picture.',
+      'DRM (Netflix/Prime/Disney+/DAZN/Max) puede dar negro; frame negro/pequeño no prueba DRM ni apagado: di solo lo visible.',
     ].join(' '),
     parameters: Params(),
     // Sequential: two captures in one batch can straddle a repaint and report a
     // screen state that no longer exists, same reason as the ocr tool.
     executionMode: 'sequential',
-    execute: async (_id, args) => {
-      const stale = TV_READ_ONLY.has(args.action) ? null : (deps.staleOrder?.() ?? null);
-      if (stale) {
-        log.info('tv: orden de un mensaje viejo, no se ejecuta', { action: args.action });
-        return { content: [{ type: 'text', text: stale }], details: { skipped: 'stale' } };
-      }
-      try {
-        return await runTvAction(deps, args);
-      } catch (err) {
-        throw explainTvError(err);
-      }
-    },
+    execute: async (id, args, signal) =>
+      conReciboTv(id, () =>
+        tvStop.run(signal, async () => {
+          checkTvStop();
+          const stale = TV_READ_ONLY.has(args.action) ? null : (deps.staleOrder?.() ?? null);
+          if (stale) {
+            log.info('tv: orden de un mensaje viejo, no se ejecuta', { action: args.action });
+            return { content: [{ type: 'text', text: stale }], details: { skipped: 'stale' } };
+          }
+          try {
+            return await runTvAction(deps, args);
+          } catch (err) {
+            // No convertir una consulta ni una orden en otra acción (emparejar).
+            // Solo el comando explícito de conexión puede iniciar el setup.
+            checkTvStop();
+            throw explainTvError(err);
+          }
+        }),
+      ),
   };
 }
 
@@ -469,35 +396,49 @@ export function explainTvError(err: unknown): unknown {
   return err;
 }
 
+/**
+ * Primera conexión desde la tool: usa el flujo inyectado (tests) o el real
+ * (descubrir + emparejar + guardar). Nunca lanza: null si no se pudo ni mirar.
+ */
+async function performTvSetup(deps: TvToolDeps): Promise<TvSetupResult | null> {
+  try {
+    if (deps.setupTv) return await deps.setupTv();
+    const { runTvConnectionSetup } = await import('../tv/setup.js');
+    return await runTvConnectionSetup();
+  } catch (err) {
+    log.warn('tv: no he podido buscar/emparejar la tele', { err: String(err) });
+    return null;
+  }
+}
+
 interface TvFrame {
-  state: TvMemoryState;
+  state: Omit<TvMemoryState, 'framePath'> & { framePath?: string };
   blank: boolean;
   lines: string[];
   imageBlock: { type: 'image'; mimeType: string; data: string };
 }
 
-// Dispara la captura y actualiza la memoria de la sesión. La app se lee
+// Dispara la captura; la memoria solo se actualiza tras una acción de control. La app se lee
 // DESPUÉS del disparo (ventana menor), pero ni así es pareja atómica con el
 // frame: otra acción puede cambiarla entre ambas.
-async function captureFrame(deps: TvToolDeps): Promise<TvFrame> {
+async function captureFrame(deps: TvToolDeps, persist = true): Promise<TvFrame> {
   const { image, mimeType, ext = 'jpg' } = await deps.shot();
   const fg = await deps.foreground().catch(() => null);
-  const path = deps.saveFrame(image, ext);
-  const state: TvMemoryState = {
+  const path = persist ? deps.saveFrame(image, ext) : undefined;
+  const state = {
     appId: fg?.appId ?? 'desconocida',
     category: fg?.category ?? [],
     at: new Date().toISOString(),
-    framePath: path,
     bytes: image.length,
   };
-  deps.setState(state);
+  if (path !== undefined) deps.setState({ ...state, framePath: path });
   const blank = image.length < SUSPECT_BLANK_BYTES;
   const lines = [
     `Tele 960x540 (${image.length} bytes).`,
     fg
       ? `App en primer plano al terminar la captura: ${fg.appId}${fg.category.length ? ` (${fg.category.join(', ')})` : ''} (lectura no atomica con el frame).`
       : 'No he podido leer la app en primer plano.',
-    `Guardado en ${path}.`,
+    ...(path !== undefined ? [`Guardado en ${path}.`] : []),
   ];
   if (blank) {
     lines.push(
@@ -507,7 +448,7 @@ async function captureFrame(deps: TvToolDeps): Promise<TvFrame> {
     );
   }
   return {
-    state,
+    state: path !== undefined ? { ...state, framePath: path } : state,
     blank,
     lines,
     imageBlock: { type: 'image', mimeType, data: image.toString('base64') },
@@ -552,6 +493,7 @@ async function searchInApp(
   if (recipe.kind === 'contentId' && !launchDeep) return null;
   const frames: TvFrame[] = [];
   await enqueueTvMutation(async () => {
+    envioTv('contenido');
     if (recipe.kind === 'params') await launchParams?.(recipe.appId, recipe.params);
     else await launchDeep?.(recipe.appId, recipe.contentId);
     if (look) {
@@ -595,18 +537,20 @@ async function runTvAction(
   deps: TvToolDeps,
   args: TvArgs,
 ): Promise<AgentToolResult<Record<string, unknown>>> {
+  checkTvStop();
+  prepararEfectoTv(efectoTv(args));
   switch (args.action) {
     case 'screenshot': {
       // La captura entera va por la MISMA cola que las mutaciones: dos
       // agentes nunca intercalan key/shot (auditor: key-start,shot,key-end).
       return enqueueTvMutation(async () => {
-        const frame = await captureFrame(deps);
+        const frame = await captureFrame(deps, false);
         log.info('tv screenshot', { appId: frame.state.appId, bytes: frame.state.bytes });
         return {
           content: [{ type: 'text' as const, text: frame.lines.join(' ') }, frame.imageBlock],
           details: { ...frame.state, blank: frame.blank },
         };
-      });
+      }, 'lectura');
     }
     case 'search': {
       // Búsqueda universal de webOS: solo lectura, nada cambia en la tele.
@@ -712,7 +656,7 @@ async function runTvAction(
           content: [
             {
               type: 'text' as const,
-              text: 'Nunca he mirado la tele en esta sesion. Usa action=screenshot para mirarla de verdad.',
+              text: 'No hay una captura guardada. Usa action=screenshot para verla en vivo sin guardarla.',
             },
           ],
           details: { known: false },
@@ -744,7 +688,7 @@ async function runTvAction(
       };
     }
     case 'inspect': {
-      const report = await inspectTv(deps);
+      const report = await inspectTv({ ...deps, apps: () => deps.apps({ readOnly: true }) });
       return {
         content: [{ type: 'text' as const, text: JSON.stringify(report) }],
         details: report,
@@ -753,7 +697,9 @@ async function runTvAction(
     case 'apps': {
       // Con varias teles: «qué apps tiene la del dormitorio» (text) o una
       // Roku/Samsung activa leen SU lista; antes siempre se preguntaba a la LG.
-      const route = deps.routeOrder ? await deps.routeOrder((args.text ?? '').trim()) : undefined;
+      const route = deps.routeOrder
+        ? await deps.routeOrder((args.text ?? '').trim(), { readOnly: true })
+        : undefined;
       if (route?.ask) {
         return { content: [{ type: 'text' as const, text: route.ask }], details: { asked: true } };
       }
@@ -764,8 +710,8 @@ async function runTvAction(
       const list = routeApps
         ? await routeApps()
         : route
-          ? await route.run(() => deps.apps())
-          : await deps.apps();
+          ? await route.run(() => deps.apps({ readOnly: true }))
+          : await deps.apps({ readOnly: true });
       const label = route?.label ? ` (tele: ${route.label})` : '';
       const text = list.length
         ? `${label ? `Apps${label}:\n` : ''}${list.map((a) => `${a.id}\t${a.title}`).join('\n')}`
@@ -789,7 +735,10 @@ async function runTvAction(
             'Esta instalación no sabe abrir deeplinks todavía: abre la app con action=launch y navega con key/type.',
           );
         }
-        await enqueueTvMutation(() => deps.launchDeep?.(appId, contentId) ?? Promise.resolve());
+        await enqueueTvMutation(() => {
+          envioTv('contenido');
+          return deps.launchDeep?.(appId, contentId) ?? Promise.resolve();
+        });
         return {
           content: [
             {
@@ -800,7 +749,10 @@ async function runTvAction(
           details: { appId, contentId },
         };
       }
-      await enqueueTvMutation(() => deps.launch(appId)).catch(async (err) => {
+      await enqueueTvMutation(() => {
+        envioTv('app');
+        return deps.launch(appId);
+      }).catch(async (err) => {
         // La lista guardada pudo quedarse vieja (app desinstalada o con otro id).
         await deps.forgetApps?.().catch(() => {});
         throw err;
@@ -829,7 +781,10 @@ async function runTvAction(
       const key = steps > 0 ? 'VOLUMEUP' : 'VOLUMEDOWN';
       // Una sola entrada en la cola: nadie intercala teclas a mitad.
       await enqueueTvMutation(async () => {
-        for (let i = 0; i < Math.abs(steps); i += 1) await deps.key(key);
+        for (let i = 0; i < Math.abs(steps); i += 1) {
+          checkTvStop();
+          await deps.key(key);
+        }
       });
       const n = Math.abs(steps);
       return {
@@ -843,10 +798,15 @@ async function runTvAction(
       };
     }
     case 'volumeHalf': {
+      let lecturasVigentes = true;
       // Nunca sube: lee el volumen REAL y baja a floor(v/2). Sin lectura no
       // se toca nada (bajar a ciegas podria dejarla muda o, peor, nada).
       const readVolume = async (): Promise<number | null> => {
+        const inicioLectura = Date.now();
         const st = await deps.status?.().catch(() => null);
+        const instante = Date.parse(st?.checkedAt ?? '');
+        lecturasVigentes &&=
+          Number.isFinite(instante) && instante >= inicioLectura && instante <= Date.now();
         const v = st?.volume;
         return typeof v === 'number' && Number.isFinite(v) ? Math.round(v) : null;
       };
@@ -864,6 +824,7 @@ async function runTvAction(
         }
         const target = Math.floor(current / 2);
         if (target >= current) {
+          if (lecturasVigentes) tvEstadoComprobado('volumen');
           return {
             content: [
               {
@@ -878,6 +839,8 @@ async function runTvAction(
         let from = current;
         if (deps.ghControl) {
           try {
+            checkTvStop();
+            envioTv('volumen');
             await deps.ghControl('volume', target);
             via = 'glasshouse';
           } catch {
@@ -885,6 +848,7 @@ async function runTvAction(
             // solo se baja lo que falte con el mando (bajar nunca sube).
             const again = await readVolume();
             if (again !== null && again <= target) {
+              if (lecturasVigentes) tvEstadoComprobado('volumen');
               return {
                 content: [
                   { type: 'text' as const, text: `Volumen bajado de ${current} a ${again}.` },
@@ -892,7 +856,9 @@ async function runTvAction(
                 details: { from: current, to: again, via: 'glasshouse', verified: true },
               };
             }
-            if (again !== null) from = again;
+            if (again === null)
+              throw new Error('No sé si cambió el volumen. Comprueba la tele antes de repetir.');
+            from = again;
           }
         }
         if (via === 'glasshouse') {
@@ -908,7 +874,11 @@ async function runTvAction(
         }
         const want = from - target;
         const presses = Math.min(want, MAX_HALF_KEY_PRESSES);
-        for (let i = 0; i < presses; i += 1) await deps.key('VOLUMEDOWN');
+        for (let i = 0; i < presses; i += 1) {
+          checkTvStop();
+          envioTv('volumen');
+          await deps.key('VOLUMEDOWN');
+        }
         const to = from - presses;
         return {
           content: [
@@ -933,7 +903,10 @@ async function runTvAction(
       else
         throw new Error('action=channel necesita channel: up, down o un numero de canal (1-9999).');
       await enqueueTvMutation(async () => {
-        for (const k of keys) await deps.key(k);
+        for (const k of keys) {
+          checkTvStop();
+          await deps.key(k);
+        }
       });
       const what =
         keys[0] === 'CHANNELUP'
@@ -1000,12 +973,14 @@ async function runTvAction(
     case 'command': {
       const raw = (args.text ?? '').trim();
       if (!raw) throw new Error('action=command necesita text: la orden en castellano.');
-      const route = deps.routeOrder ? await deps.routeOrder(raw) : undefined;
+      let route = deps.routeOrder ? await deps.routeOrder(raw) : undefined;
       if (route?.ask) {
         return { content: [{ type: 'text' as const, text: route.ask }], details: { asked: true } };
       }
+      aliasReciboTv(route?.label, route?.receiptTarget);
       const text = route?.text ?? raw;
       const intent = parseTvCommand(text);
+      prepararEfectoTv(efectoTv(intent));
       if (!intent && tvOrderHasTime(text)) {
         throw new Error(
           `"${text.slice(0, 80)}" lleva hora, plazo o condicion: action=command solo ejecuta ordenes para AHORA y no ha tocado la tele. No la ejecutes ya con otra accion: programala para su momento (p. ej. con la tool reminder) o preguntale a Nico.`,
@@ -1016,9 +991,55 @@ async function runTvAction(
           `No he entendido "${text.slice(0, 80)}" como orden para la tele. Ejemplos: "apaga la tele", "abre Netflix", "volumen a 20", "canal 5", "sube el volumen", "silencio", "pausa", "pon el HDMI 2". Tambien puedes usar las acciones explicitas.`,
         );
       }
+      if (intent.action === 'status' && deps.routeOrder) {
+        route = await deps.routeOrder(raw, { readOnly: true });
+        if (route.ask)
+          return {
+            content: [{ type: 'text' as const, text: route.ask }],
+            details: { asked: true },
+          };
+        if (route.status) {
+          checkTvStop();
+          const said = await route.status();
+          return {
+            content: [
+              {
+                type: 'text' as const,
+                text: `Entendido: ${describeTvIntent(intent)}${route.label ? ` (tele: ${route.label})` : ''}.`,
+              },
+              { type: 'text' as const, text: said },
+            ],
+            details: { intent, verified: false },
+          };
+        }
+      }
+      // «conéctate a la TV»: descubrir y emparejar (o activar la ya guardada),
+      // aunque no haya nada configurado todavía.
+      if (intent.action === 'connect') {
+        checkTvStop();
+        const setup = await performTvSetup(deps);
+        if (!setup) {
+          throw new Error(
+            'No he podido buscar la tele: revisa que está encendida y en la misma wifi, o dame su IP con `pa tv setup <ip>`.',
+          );
+        }
+        return {
+          content: [{ type: 'text' as const, text: setup.message }],
+          details: {
+            action: 'connect',
+            status: setup.status,
+            found: setup.found.length,
+            ...(setup.host ? { host: setup.host } : {}),
+            ...(setup.brand ? { brand: setup.brand } : {}),
+          },
+        };
+      }
       if (route?.intentRunner) {
         const runner = route.intentRunner;
-        const said = await enqueueTvMutation(() => runner(intent));
+        const said = await enqueueTvMutation(() => {
+          envioTv(efectoTv(intent));
+          return runner(intent);
+        });
         return {
           content: [
             {
@@ -1094,6 +1115,7 @@ async function runTvAction(
           } else {
             // Sin ráfaga en el driver: la misma secuencia, tecla a tecla.
             for (const n of ssapNames) {
+              checkTvStop();
               await deps.key(n);
             }
           }
@@ -1236,8 +1258,12 @@ async function runTvAction(
         );
       }
       const on = args.on;
-      const outcome = await enqueueTvMutation(() => deps.power(on));
+      const outcome = await enqueueTvMutation(() => {
+        envioTv(on ? 'encender' : 'apagar');
+        return deps.power(on);
+      });
       if (on && outcome?.alreadyOn) {
+        tvEstadoComprobado('encender');
         return {
           content: [{ type: 'text' as const, text: 'La tele ya estaba encendida.' }],
           details: { on, verified: true, alreadyOn: true },

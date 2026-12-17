@@ -17,9 +17,16 @@
  * vengan de un rango privado. El instalador solo genera URLs
  * `http://<ip-laptop-privada>:8765/...`, que es justo lo que se acepta.
  *
- * Auth: secreto compartido opcional desde el vault (`tv:buttonToken`), con
- * la misma postura que Glasshouse - si no hay token configurado, acepta todo.
- * Con token, `/tv/button` NO acepta un Bearer: el listener es HTTP plano en la
+ * Auth: FAIL-CLOSED. `/tv/button` exige siempre firma HMAC; sin token no se
+ * acepta NADA (hallazgo R2 de la auditoria del 12-oct: un listener localhost
+ * del daemon sin auth lo puede llamar cualquier proceso local por socket
+ * directo). El secreto se lee del vault (`tv:buttonToken`); si no existe, el
+ * propio listener genera uno aleatorio y lo persiste en el vault, asi que el
+ * arranque nunca queda abierto y el instalador (`install-magic-mapper.sh`, que
+ * ya aborta sin token) encuentra el mismo valor que verifica el listener. Si
+ * el guardado falla, el listener sigue fail-closed con el token efimero de
+ * ese arranque y lo deja escrito en el log.
+ * `/tv/button` NO acepta un Bearer: el listener es HTTP plano en la
  * LAN y un Bearer viajaria en claro en cada pulsacion. En su lugar la tele
  * firma cada pulsacion con HMAC-SHA256 sobre `ts.nonce.METODO.ruta`
  * (cabeceras X-TV-Ts / X-TV-Nonce / X-TV-Sig, ninguna secreta): el token no
@@ -37,7 +44,7 @@
  * la peticion vacia - el mismo codigo que ya aplica allowlist, gate y voz.
  */
 
-import { createHmac, timingSafeEqual } from 'node:crypto';
+import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import type { IncomingMessage, Server, ServerResponse } from 'node:http';
 import { log } from '../log.js';
 import { createServer } from '../node-http.js';
@@ -50,6 +57,9 @@ export const TV_BUTTON_HEALTH_PATH = '/tv/button-health';
 
 /** Ruta del boton: la que magic_mapper tiene en su config (`__ASISTENTA_URL__`). */
 export const TV_BUTTON_PATH = '/tv/button';
+
+/** Clave del vault donde vive el secreto HMAC compartido con la tele. */
+export const TV_BUTTON_TOKEN_VAULT_KEY = 'tv:buttonToken';
 
 /**
  * Solo IPs privadas de LAN o CGNAT de tailscale, o loopback. Nada publico:
@@ -136,8 +146,18 @@ export interface TvButtonListenerOptions {
    * que una peticion de fuera entre.
    */
   host?: string;
-  /** Secreto HMAC desde el vault. Sin token, `/tv/button` acepta cualquiera. */
+  /**
+   * Secreto HMAC desde el vault. Si falta (null, undefined o solo espacios),
+   * el listener genera uno aleatorio y lo persiste con `persistToken`: nunca
+   * queda abierto. Con el token generado se verifica desde el primer instante.
+   */
   token?: string | null;
+  /**
+   * Pruebas: como se persiste un token autogenerado. Por defecto escribe
+   * `tv:buttonToken` en el vault local (import perezoso para no arrastrar el
+   * backend del vault a quien solo monta el listener en un test).
+   */
+  persistToken?: (token: string) => Promise<void>;
   /** What to run when the button is pressed. */
   onButton: (source: string) => Promise<void> | void;
 }
@@ -163,7 +183,29 @@ export interface TvButtonListener {
 export function startTvButtonListener(opts: TvButtonListenerOptions): TvButtonListener {
   const port = opts.port ?? TV_BUTTON_PORT;
   const host = opts.host ?? '0.0.0.0';
-  const token = opts.token?.trim() || null;
+  const provided = opts.token?.trim() || null;
+  // Fail-closed desde el primer instante: sin token configurado se genera uno
+  // y se usa YA para verificar; persistirlo es lo que va en segundo plano.
+  const token = provided ?? randomBytes(32).toString('hex');
+  if (!provided) {
+    const persist =
+      opts.persistToken ??
+      (async (value: string): Promise<void> => {
+        const { vaultSet } = await import('../vault.js');
+        await vaultSet(TV_BUTTON_TOKEN_VAULT_KEY, value);
+      });
+    void persist(token).then(
+      () =>
+        log.info('tv button: no habia token; generado y guardado en el vault', {
+          key: TV_BUTTON_TOKEN_VAULT_KEY,
+        }),
+      (err: unknown) =>
+        log.error(
+          'tv button: no se pudo guardar el token generado; sigue fail-closed con un token efimero de este arranque (reintenta en el proximo)',
+          { err },
+        ),
+    );
+  }
   // Firmas ya aceptadas -> instante en que DEJAN de ser validas (tsMs +
   // WINDOW). No basta guardar el instante de aceptacion: una firma con ts
   // hasta WINDOW en el futuro sigue siendo valida hasta WINDOW despues de
@@ -178,7 +220,7 @@ export function startTvButtonListener(opts: TvButtonListenerOptions): TvButtonLi
     path: string,
     presented: ButtonSignature | null,
   ): boolean => {
-    if (!token || presented === null) return false;
+    if (presented === null) return false;
     const tsMs = Number(presented.ts) * 1000;
     const now = Date.now();
     if (!Number.isFinite(tsMs) || Math.abs(now - tsMs) > TV_BUTTON_SIGNATURE_WINDOW_MS)
@@ -244,7 +286,7 @@ export function startTvButtonListener(opts: TvButtonListenerOptions): TvButtonLi
         send(res, 405, { ok: false, error: 'metodo no permitido' });
         return;
       }
-      if (token && !signatureValid(method, path, readSignature(req))) {
+      if (!signatureValid(method, path, readSignature(req))) {
         log.warn('tv button: peticion sin firma valida', { remote, path });
         send(res, 401, { ok: false, error: 'no autorizado' });
         return;

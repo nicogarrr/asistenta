@@ -62,7 +62,7 @@ describe('pa chat sin clave sale al momento', () => {
     },
   );
 
-  it('`pa chat` sin clave termina en menos de 5 s con el mensaje en castellano', () => {
+  it('`pa chat` sin clave termina al momento con el mensaje en castellano', () => {
     const dir = mkdtempSync(join(tmpdir(), 'pa-chat-sin-clave-'));
     try {
       const env: NodeJS.ProcessEnv = { ...process.env, PA_STATE_DIR: dir, PA_DESKTOP: 'off' };
@@ -81,7 +81,10 @@ describe('pa chat sin clave sale al momento', () => {
       expect(r.stderr).toMatch(/Falta la clave del modelo/);
       expect(r.stderr).toMatch(/pa vault set-stdin provider:apiKey/);
       expect(r.status).toBe(1);
-      expect(ms).toBeLessThan(5_000);
+      // «Al momento» = no se queda esperando la clave; el arranque de node
+      // bajo carga de la suite pasó de 9 s medidos, así que el listón es 20 s
+      // (antes 5 s: caía por contención, no por quedarse colgado).
+      expect(ms).toBeLessThan(20_000);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

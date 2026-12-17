@@ -1,12 +1,8 @@
-/**
- * Un audio o nota de voz con texto («tradúcelo», «¿qué dice?») perdía ese texto: al
- * modelo solo le llegaba la transcripción y contestaba sin saber qué le pedías. Ahora el
- * texto va delante, como tus palabras; si el audio es reenviado, su texto va dentro de la
- * marca del reenvío, como lo demás de la otra persona.
- */
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { voiceNotePrompt } from '../src/cli.js';
+
+const runTurnSrc = readFileSync(new URL('../src/daemon/run-turn.ts', import.meta.url), 'utf8');
 
 const heard = { text: 'hola, llego tarde' };
 
@@ -35,7 +31,6 @@ describe('texto que acompaña a un audio', () => {
   });
 
   it('el turno pasa el texto del mensaje', () => {
-    const src = readFileSync(new URL('../src/cli.ts', import.meta.url), 'utf8');
-    expect(src).toContain('voiceNotePrompt(heard, inbound.forwardedFrom, text)');
+    expect(runTurnSrc).toContain('voiceNotePrompt(heard, inbound.forwardedFrom, text)');
   });
 });
