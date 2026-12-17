@@ -23,7 +23,14 @@ import { AD_ARGS, type AdSkipResult, type MediaState } from './ads.js';
 import { type ChooseResult, chooseSuggestion } from './autocomplete.js';
 import { type CdpDeps, ensureChromeDebugPort } from './chrome-cdp.js';
 import { DOWNLOAD_MAX_BYTES, safeDownloadName } from './files.js';
-import { type DomainGrant, makeGrant, parseGrants, pruneGrants, revokeGrant } from './grants.js';
+import {
+  DOMAIN_GRANTS_FILE,
+  DOMAIN_SESSION_MS,
+  type DomainGrant,
+  makeGrant,
+  parseGrants,
+  revokeGrant,
+} from './grants.js';
 import {
   type GuardProxy,
   guardProxyEnabled,
@@ -61,8 +68,8 @@ import {
  *    runs arbitrary code on the host.
  */
 export interface BrowserPolicy {
-  /** Called before a new domain is used. Resolves true when the human approved. */
-  approve(scope: string, domain: string, reason: string): Promise<boolean>;
+  /** A boolean yes without a duration covers one navigation, never a standing grant. */
+  approve(scope: string, domain: string, reason: string, origin: string): Promise<DomainDecision>;
   /** Hosts that are refused without asking. */
   deniedHosts?: string[];
   /**
@@ -695,6 +702,20 @@ const DEFAULT_DENIED = [
   'secure.chase.com',
 ];
 
+type DomainDecision = boolean | { approved: boolean; scope: 'once' | 'session' | 'always' };
+
+interface NavigationTicket {
+  onceUrl?: string;
+  approvedRedirect?: string;
+}
+
+/** El fragmento no viaja en la solicitud; ruta, origen y consulta sí. */
+function documentUrl(raw: string): string {
+  const url = new URL(raw);
+  url.hash = '';
+  return url.href;
+}
+
 interface Session {
   context: BrowserContext;
   page: Page;
@@ -727,13 +748,13 @@ interface Session {
   notice?: string;
   /** vm context holding `page`, `state` and what the agent put on it. */
   sandbox: vm.Context;
-  /** Domains the human approved for this chat. */
-  granted: Map<string, DomainGrant>;
+  /** Permisos temporales del hilo y comprobantes efímeros por pestaña. */
+  temporary: Map<string, number>;
+  navigation: Map<Frame, NavigationTicket>;
+  revision: number;
   /** Serialises code evaluation: two scripts sharing JS state cannot overlap. */
   tail: Promise<unknown>;
   console: string[];
-  /** Sites this session has been approved to visit, for the turn summary. */
-  visited: string[];
   /** The advert-skip poll, and what it has achieved on this page. */
   adSkip: {
     timer: ReturnType<typeof setTimeout> | null;
@@ -1460,7 +1481,6 @@ export class BrowserService {
       clearTimeout(session.adSkip.timer);
       session.adSkip.timer = null;
     }
-    this.#saveGrants(scope, session);
     for (const [dir, holder] of sharedProfileHolders) {
       if (holder.service === this && holder.scope === scope) sharedProfileHolders.delete(dir);
     }
@@ -1702,13 +1722,11 @@ export class BrowserService {
       // it cannot build new code from strings or wasm, which removes the eval/Function
       // side of the escape surface.
       sandbox: vm.createContext({}, { codeGeneration: { strings: false, wasm: false } }),
-      // Restored from disk: "approve once" has to mean once, not once per restart.
-      // Without this the user re-approves every site the agent has used all week,
-      // which is what turns a permission prompt into noise.
-      granted: new Map(this.#loadGrants(scope).map((g) => [g.host, g])),
+      temporary: new Map(),
+      navigation: new Map(),
+      revision: 0,
       tail: Promise.resolve(),
       console: [],
-      visited: [],
       adSkip: {
         timer: null,
         intervalMs: Math.max(250, this.#options.policy.adSkipIntervalMs ?? 1000),
@@ -1925,87 +1943,61 @@ export class BrowserService {
   // ---- grants that survive a restart ---------------------------------------
 
   #grantsFile(): string {
-    return join(this.#options.profilesDir, 'grants.json');
+    return join(this.#options.profilesDir, DOMAIN_GRANTS_FILE);
   }
 
-  /**
-   * Domains this scope has already been trusted with, from a previous run.
-   *
-   * Never throws: an unreadable or corrupt file means the agent re-asks, which is the
-   * safe direction to fail in.
-   */
-  #loadGrants(scope: string): DomainGrant[] {
+  // Una copia por sesión resucitaba un permiso revocado desde otra instancia
+  // al cerrar el navegador. Solo se escribe al conceder o revocar de verdad.
+  #readGrants(): Record<string, unknown> {
+    const file = this.#grantsFile();
+    if (!existsSync(file)) return {};
+    const parsed: unknown = JSON.parse(readFileSync(file, 'utf8'));
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      throw new Error('Formato de permisos de navegador no válido');
+    }
+    return parsed as Record<string, unknown>;
+  }
+
+  #saveGrants(scope: string, grants: DomainGrant[]): void {
+    const all = { ...this.#readGrants(), [scope]: grants };
+    mkdirSync(this.#options.profilesDir, { recursive: true });
+    const tmp = uniqueTmpPath(this.#grantsFile());
     try {
-      const raw = readFileSync(this.#grantsFile(), 'utf8');
-      const parsed: unknown = JSON.parse(raw);
-      const entry =
-        typeof parsed === 'object' && parsed !== null
-          ? (parsed as Record<string, unknown>)[scope]
-          : undefined;
-      return parseGrants(entry);
+      writeFileSync(tmp, JSON.stringify(all, null, 2), { mode: 0o600 });
+      renameSync(tmp, this.#grantsFile());
+    } catch (error) {
+      rmSync(tmp, { force: true });
+      throw error;
+    }
+  }
+
+  /** Solo decisiones «Siempre» vigentes, no visitas sueltas ni permisos de sesión. */
+  listDomainGrants(scope: string): DomainGrant[] {
+    try {
+      return parseGrants(this.#readGrants()[scope]);
     } catch {
       return [];
     }
   }
 
-  #saveGrants(scope: string, session?: Session): void {
-    try {
-      const all: Record<string, DomainGrant[]> = {};
-      try {
-        const parsed: unknown = JSON.parse(readFileSync(this.#grantsFile(), 'utf8'));
-        if (typeof parsed === 'object' && parsed !== null) {
-          for (const [key, value] of Object.entries(parsed as Record<string, unknown>)) {
-            if (key !== scope) all[key] = parseGrants(value);
-          }
-        }
-      } catch {
-        for (const [key, value] of this.#sessions) {
-          if (key !== scope) all[key] = [...value.granted.values()];
-        }
-      }
-      const live = session ?? this.#sessions.get(scope);
-      if (live) {
-        pruneGrants(live.granted);
-        all[scope] = [...live.granted.values()];
-      }
-      mkdirSync(this.#options.profilesDir, { recursive: true });
-      const tmp = uniqueTmpPath(this.#grantsFile());
-      writeFileSync(tmp, JSON.stringify(all, null, 2));
-      renameSync(tmp, this.#grantsFile());
-    } catch (err) {
-      log.warn('browser grants not saved', { err });
-    }
-  }
-
-  /** Concesiones vivas de un ámbito (con caducidad), haya sesión abierta o no. */
-  listDomainGrants(scope: string): DomainGrant[] {
-    const live = this.#sessions.get(scope);
-    if (live) {
-      if (pruneGrants(live.granted)) this.#saveGrants(scope, live);
-      return [...live.granted.values()].sort((a, b) => a.host.localeCompare(b.host));
-    }
-    return this.#loadGrants(scope);
-  }
-
-  /**
-   * Quita el sí a un dominio (y a los subdominios concedidos aparte) en este
-   * ámbito, con sesión o sin ella. La próxima navegación a ese dominio
-   * vuelve a preguntar. Devuelve los dominios quitados.
-   */
+  /** Revoca también permisos temporales. No confirma el borrado si falla el disco. */
   revokeDomain(scope: string, host: string): string[] {
-    const live = this.#sessions.get(scope);
-    const grants = live?.granted ?? new Map(this.#loadGrants(scope).map((g) => [g.host, g]));
+    const session = this.#sessions.get(scope);
+    const grants = new Map(parseGrants(this.#readGrants()[scope]).map((g) => [g.origin, g]));
     const removed = revokeGrant(grants, host, domainCovers);
-    if (!removed.length) return [];
-    if (live) {
-      this.#saveGrants(scope, live);
-    } else {
-      // Sin sesión: se escribe el mapa ya revocado sin resucitarlo del disco.
-      const stub = { granted: grants } as Session;
-      this.#saveGrants(scope, stub);
+    if (removed.length) this.#saveGrants(scope, [...grants.values()]);
+    if (session) {
+      session.revision++;
+      for (const key of session.temporary.keys()) {
+        const site = urlHostname(key);
+        if (site && domainCovers(host, site)) {
+          session.temporary.delete(key);
+          if (!removed.includes(site)) removed.push(site);
+        }
+      }
     }
-    log.info('browser domain grant revoked', { scope, removed });
-    return removed;
+    if (removed.length) log.info('browser domain grant revoked', { scope, removed });
+    return removed.sort();
   }
 
   // ---- automatic advert skipping -------------------------------------------
@@ -2131,7 +2123,7 @@ export class BrowserService {
     // envenena el host: las siguientes peticiones a ese nombre se abortan en la ruta.
     session.context.on('response', (response) => {
       if (this.#options.policy.allowPrivateHosts || session.usesGuardProxy) return;
-      const host = hostOf(response.url());
+      const host = urlHostname(response.url());
       if (!host) return;
       void response
         .serverAddr()
@@ -2148,7 +2140,7 @@ export class BrowserService {
     });
     void session.context.route('**/*', async (route) => {
       const request = route.request();
-      const host = hostOf(request.url());
+      const host = urlHostname(request.url());
       if (!host) return route.abort();
 
       const isDocument = request.isNavigationRequest() && request.resourceType() === 'document';
@@ -2201,17 +2193,30 @@ export class BrowserService {
           );
       if (!isTopLevel) return route.continue();
 
-      if (this.#granted(session, host)) return route.continue();
+      const ticket = frame ? session.navigation.get(frame) : undefined;
+      // Una sola solicitud de la navegación original, después del veto de
+      // host/IP. Un salto, popup u otro documento sigue su propia política.
+      if (ticket?.onceUrl && ticket.onceUrl === documentUrl(request.url())) {
+        ticket.onceUrl = undefined;
+        return route.continue();
+      }
 
       // A click or a redirect can move the browser somewhere the agent never named,
       // so approval is requested here rather than trusting open to be the only way in.
       // Aborting silently left a clicked link hanging until it timed out, which reads
       // to the model as "the click did nothing".
-      const ok = await this.#allowHost(scope, session, host, `la pagina quiere llevarte a ${host}`);
+      const ok = await this.#allowHost(
+        scope,
+        session,
+        host,
+        request.url(),
+        `La página quiere llevarte a ${host}.`,
+      );
       if (!ok) {
         log.warn('browser navigation to unapproved domain refused', { scope, host });
         return route.abort();
       }
+      if (ticket && ok === 'once') ticket.approvedRedirect = documentUrl(request.url());
       return route.continue();
     });
   }
@@ -2224,43 +2229,57 @@ export class BrowserService {
     scope: string,
     session: Session,
     host: string,
+    url: string,
     reason: string,
-  ): Promise<boolean> {
-    if (this.#granted(session, host)) return true;
+  ): Promise<'once' | 'remembered' | false> {
+    const origin = new URL(url).origin;
+    if (this.#granted(scope, session, origin)) return 'remembered';
     if (this.#options.policy.autoApprove) {
-      this.#grant(scope, session, host);
+      // El control total no es una pulsación de «Siempre». Al desactivarlo
+      // no debe quedar una lista de destinos que el dueño nunca confirmó.
       log.info('browser domain auto-approved', { scope, host, reason: 'full control' });
-      return true;
+      return 'once';
     }
+    const revision = session.revision;
     this.#busy.set(scope, (this.#busy.get(scope) ?? 0) + 1);
-    let ok: boolean;
+    let choice: DomainDecision;
     try {
-      ok = await this.#options.policy.approve(scope, host, reason);
+      choice = await this.#options.policy.approve(scope, host, reason, origin);
     } finally {
       this.#busy.set(scope, (this.#busy.get(scope) ?? 1) - 1);
       this.#lastUse.set(scope, Date.now());
     }
-    if (!ok) return false;
-    this.#grant(scope, session, host);
-    log.info('browser domain approved', { scope, host });
-    return true;
+    if (this.#sessions.get(scope) !== session || revision !== session.revision) return false;
+    if (choice === true) return 'once'; // Interfaz antigua: un sí no especifica duración.
+    if (!choice || choice.approved !== true) return false;
+    if (choice.scope === 'once') return 'once';
+    const grant = makeGrant(host, Date.now(), origin);
+    if (!grant) return false;
+    if (choice.scope === 'session') {
+      session.temporary.set(origin, Date.now() + DOMAIN_SESSION_MS);
+    } else if (choice.scope === 'always') {
+      try {
+        const grants = this.listDomainGrants(scope).filter((g) => g.origin !== origin);
+        this.#saveGrants(scope, [...grants, grant]);
+      } catch {
+        // La visita se aprobó; la siguiente volverá a preguntar.
+        session.notice = 'No he podido guardar el permiso del sitio. Solo vale para esta visita.';
+        log.warn('browser domain grant not saved', { scope, host });
+        return 'once';
+      }
+    } else return false;
+    log.info('browser domain approved', { scope, host, duration: choice.scope });
+    return 'remembered';
   }
 
-  #grant(scope: string, session: Session, host: string): void {
-    const grant = makeGrant(host);
-    if (grant) session.granted.set(grant.host, grant);
-    if (!session.visited.includes(host)) session.visited.push(host);
-    this.#saveGrants(scope, session);
-  }
-
-  #granted(session: Session, host: string): boolean {
-    // Una concesión caducada no vale aunque la sesión lleve abierta desde
-    // antes de caducar: se poda y se vuelve a preguntar.
-    pruneGrants(session.granted);
-    for (const domain of session.granted.keys()) {
-      if (domainCovers(domain, host)) return true;
+  #granted(scope: string, session: Session, origin: string): boolean {
+    const now = Date.now();
+    for (const [site, until] of session.temporary) {
+      if (until <= now) session.temporary.delete(site);
     }
-    return false;
+    return (
+      session.temporary.has(origin) || this.listDomainGrants(scope).some((g) => g.origin === origin)
+    );
   }
 
   /**
@@ -2287,7 +2306,7 @@ export class BrowserService {
   }
 
   async #validatePublicUrl(url: string): Promise<string> {
-    const host = hostOf(url);
+    const host = urlHostname(url);
     if (!host) throw new Error(`no es una URL valida: ${url}`);
 
     // Before the approval prompt: the user must never be asked "¿Abro localhost?"
@@ -2316,11 +2335,23 @@ export class BrowserService {
     session: Session,
     url: string,
     host: string,
+    once: boolean,
   ): Promise<OpenResult> {
-    const response = await session.page.goto(url, {
-      waitUntil: 'domcontentloaded',
-      timeout: this.#options.timeoutMs,
-    });
+    // open/newTab consultan antes de goto. Su propia ruta de documento no
+    // debe volver a preguntar ni conceder por ello el dominio a otra pestaña.
+    const frame = session.page.mainFrame?.();
+    if (frame && session.navigation.has(frame)) throw new Error('Ya hay una navegación en curso');
+    const ticket: NavigationTicket = { onceUrl: once ? documentUrl(url) : undefined };
+    if (frame) session.navigation.set(frame, ticket);
+    let response: Awaited<ReturnType<Page['goto']>>;
+    try {
+      response = await session.page.goto(url, {
+        waitUntil: 'domcontentloaded',
+        timeout: this.#options.timeoutMs,
+      });
+    } finally {
+      if (frame) session.navigation.delete(frame);
+    }
     // DNS rebinding: la guarda de arriba resolvio el nombre en Node, pero Chromium lo
     // resuelve por su cuenta al conectar. La IP a la que de verdad se conecto manda: si
     // es local o privada, se descarta la pagina y no se devuelve nada de ella.
@@ -2335,10 +2366,18 @@ export class BrowserService {
         );
       }
     }
-    const finalHost = hostOf(session.page.url()) ?? host;
+    const finalHost = urlHostname(session.page.url()) ?? host;
+    const finalUrl = session.page.url();
+    const changedOrigin =
+      finalHost !== host ||
+      (urlHostname(finalUrl) !== null && new URL(finalUrl).origin !== new URL(url).origin);
     // A redirect to a different host is a new destination: the approval was for the
     // URL the agent asked about, not for whatever it lands on.
-    if (finalHost !== host && !this.#granted(session, finalHost)) {
+    if (
+      changedOrigin &&
+      !this.#granted(scope, session, new URL(finalUrl).origin) &&
+      ticket.approvedRedirect !== documentUrl(finalUrl)
+    ) {
       await this.close(scope);
       throw new Error(
         `${host} redirigio a ${finalHost}, que no esta autorizado. Pregunta al usuario antes de continuar.`,
@@ -2392,9 +2431,15 @@ export class BrowserService {
   async #openInner(scope: string, url: string, opts?: { visible?: boolean }): Promise<OpenResult> {
     const host = await this.#validatePublicUrl(url);
     const session = await this.#session(scope, { visible: opts?.visible });
-    const allowed = await this.#allowHost(scope, session, host, `abrir ${host} en el navegador`);
+    const allowed = await this.#allowHost(
+      scope,
+      session,
+      host,
+      url,
+      `Abrir ${host} en el navegador.`,
+    );
     if (!allowed) throw new Error(`el usuario no autorizo el dominio ${host}`);
-    return this.#navigateSessionPage(scope, session, url, host);
+    return this.#navigateSessionPage(scope, session, url, host, allowed === 'once');
   }
 
   /**
@@ -3685,9 +3730,17 @@ export class BrowserService {
         `Máximo de ${MAX_OPEN_TABS} pestañas abiertas alcanzado. Cierra una antes de abrir otra.`,
       );
     }
-    if (host !== undefined) {
-      const allowed = await this.#allowHost(scope, session, host, `abrir ${host} en el navegador`);
+    let once = false;
+    if (host !== undefined && url !== undefined) {
+      const allowed = await this.#allowHost(
+        scope,
+        session,
+        host,
+        url,
+        `Abrir ${host} en el navegador.`,
+      );
       if (!allowed) throw new Error(`el usuario no autorizo el dominio ${host}`);
+      once = allowed === 'once';
     }
     const prevPage = session.page;
     const page = await session.context.newPage();
@@ -3699,7 +3752,7 @@ export class BrowserService {
     session.page = page;
     if (url !== undefined && host !== undefined) {
       try {
-        await this.#navigateSessionPage(scope, session, url, host);
+        await this.#navigateSessionPage(scope, session, url, host, once);
       } catch (err) {
         if (this.#sessions.get(scope) === session) {
           if (!page.isClosed()) await page.close().catch(() => undefined);
@@ -3960,7 +4013,6 @@ export class BrowserService {
       clearTimeout(session.adSkip.timer);
       session.adSkip.timer = null;
     }
-    this.#saveGrants(scope, session);
     for (const [dir, holder] of sharedProfileHolders) {
       if (holder.service === this && holder.scope === scope) sharedProfileHolders.delete(dir);
     }
