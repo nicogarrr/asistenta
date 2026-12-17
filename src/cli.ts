@@ -2313,7 +2313,12 @@ async function serveCommand(control?: ControlStartup): Promise<number> {
       panelStarted = startWebUi(
         {
           token: webToken,
-          goals: () => panelGoals.read(),
+          goals: () =>
+            panelGoals.read(
+              telegram instanceof TelegramChannel
+                ? { account: telegram.account, username: telegram.publicUsername }
+                : undefined,
+            ),
           // Tarjeta Rutinas: solo lectura, mismo ámbito que Estado. Antes de que
           // arranquen las rutinas (o si algo falla) la ruta responde 503.
           routines: () => {

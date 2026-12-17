@@ -1931,8 +1931,12 @@ ${renderMiniAppScript()}
             var progreso = formato.progresoPlan(objetivo.plan);
             linea.appendChild(nodo('span', 'muted', (progreso ? ' ' + progreso + ' · ' : ' ') + 'Hilo: ' + (objetivo.thread || '—')));
             tarjeta.appendChild(linea);
-            if (objetivo.status === 'blocked' && objetivo.blockedReason) tarjeta.appendChild(nodo('p', 'error', 'Bloqueado: ' + objetivo.blockedReason));
-                        var detalles = document.createElement('details');
+            var bloqueada = objetivo.status === 'blocked';
+            if (bloqueada) {
+              var pregunta = typeof objetivo.blockedReason === 'string' ? objetivo.blockedReason.trim() : '';
+              tarjeta.appendChild(nodo('p', 'error', 'Necesito tu respuesta' + (pregunta ? ': ' + pregunta : '.')));
+            }
+            var detalles = document.createElement('details');
             detalles.appendChild(nodo('summary', null, 'Plan y contexto'));
             detalles.appendChild(nodo('p', 'muted', 'ID: ' + (objetivo.id || '—') + ' · Ámbito: ' + (objetivo.scope || '—')));
             var lista = document.createElement('ul');
@@ -1961,7 +1965,7 @@ ${renderMiniAppScript()}
             });
             if (lista.children.length) detalles.appendChild(lista);
             else detalles.appendChild(nodo('p', 'muted', 'Sin plan todavía.'));
-            if (objetivo.blockedReason) detalles.appendChild(nodo('p', 'texto', 'Bloqueo: ' + objetivo.blockedReason));
+            if (!bloqueada && objetivo.blockedReason) detalles.appendChild(nodo('p', 'texto', 'Bloqueo: ' + objetivo.blockedReason));
             if (objetivo.lastOutcome) detalles.appendChild(nodo('p', 'texto', 'Último resultado: ' + objetivo.lastOutcome));
             detalles.appendChild(nodo('p', 'muted', 'Actualizado: ' + (formato.formatearCampo('updatedAt', objetivo.updatedAt) || objetivo.updatedAt)));
             tarjeta.appendChild(detalles);
@@ -1979,9 +1983,6 @@ ${renderMiniAppScript()}
             if (objetivo.status === 'paused') {
               acciones.appendChild(botonPanel('▶️ Reanudar', rutaMeta + '/reanudar', {}, cargarObjetivos));
               acciones.appendChild(document.createTextNode(' '));
-            }
-            if (objetivo.status === 'blocked') {
-              acciones.appendChild(nodo('span', 'muted', 'Bloqueada: respóndeme en el chat para reanudarla. '));
             }
             if (objetivo.status === 'proposed') {
               acciones.appendChild(nodo('span', 'muted', 'Actívala en Telegram (/metas). '));
@@ -2016,7 +2017,8 @@ ${renderMiniAppScript()}
             }
             if (acciones.children.length) tarjeta.appendChild(acciones);
             if (objetivo.panelChatAvailable) {
-              var enlace = nodo('a', null, 'Ir al chat principal del panel');
+              var enlace = nodo('a', null, bloqueada ? 'Responder en el chat del panel' : 'Ir al chat principal del panel');
+              if (bloqueada) enlace.setAttribute('aria-label', 'Responder en el chat del panel a «' + titulo + '»');
               enlace.href = '#titulo-chat';
               // Lleva el foco al cuadro del chat, no solo la vista: así se escribe sin buscarlo.
               enlace.addEventListener('click', function (evento) {
@@ -2027,7 +2029,26 @@ ${renderMiniAppScript()}
                 campoChat.focus();
               });
               tarjeta.appendChild(enlace);
-              tarjeta.appendChild(nodo('p', 'muted', 'El chat no modifica este objetivo automáticamente.'));
+              tarjeta.appendChild(nodo('p', 'muted', bloqueada
+                ? 'Escribe tu decisión e indica el nombre de la meta. Abrir el chat no la reanuda.'
+                : 'El chat no modifica este objetivo automáticamente.'));
+            } else if (bloqueada) {
+              if (objetivo.telegramAnswer) {
+                var bot = objetivo.telegramAnswer.bot;
+                if (typeof bot === 'string' && /^[A-Za-z][A-Za-z0-9_]{4,31}$/.test(bot)) {
+                  var abrirTelegram = nodo('a', null, 'Abrir Telegram');
+                  abrirTelegram.href = 'https://t.me/' + bot;
+                  abrirTelegram.setAttribute('target', '_blank');
+                  abrirTelegram.setAttribute('rel', 'noopener noreferrer');
+                  abrirTelegram.setAttribute('aria-label', 'Abrir Telegram para responder a «' + titulo + '»');
+                  tarjeta.appendChild(abrirTelegram);
+                }
+                tarjeta.appendChild(nodo('p', 'muted',
+                  'En el chat privado de Asistenta en Telegram, usa «Responder» sobre el aviso de esta meta en su hilo original. Si has seleccionado otro tema con /topic, vuelve a ese hilo antes de responder.'));
+              } else {
+                tarjeta.appendChild(nodo('p', 'muted',
+                  'Este hilo no se puede abrir desde el panel. Busca el aviso en la conversación original; el chat principal del panel no sirve para responder a esta meta.'));
+              }
             } else tarjeta.appendChild(nodo('p', 'muted', 'Continúa en el hilo original de Telegram: ' + objetivo.thread + '. El chat del panel solo abre el principal.'));
             contenedor.appendChild(tarjeta);
           });
