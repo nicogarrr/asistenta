@@ -98,7 +98,7 @@ function montar(respuestas: Respuesta[], movil: boolean) {
   };
   const fns = new Function(
     ...Object.keys(deps),
-    `${html.slice(a, b)}\n${html.slice(c, d)}\nreturn { enviarChat, repetirUltimo };`,
+    `${html.slice(a, b)}\n${html.slice(c, d)}\nreturn { enviarChat, repetirUltimo: () => repetirUltimo(undefined, 'a'.repeat(32)) };`,
   )(...Object.values(deps)) as {
     enviarChat: (e: unknown, t?: string) => Promise<void>;
     repetirUltimo: () => Promise<void>;
@@ -149,7 +149,7 @@ describe('panel: un mensaje del chat cada vez', () => {
     expect(m.llamadas()).toBe(2);
   });
 
-  it('«Reintentar» de un fallo anterior no hace nada mientras otro mensaje espera respuesta', async () => {
+  it('un fallo sin recibo deja revisar el texto, nunca repite el mensaje más reciente ni pisa el borrador', async () => {
     const p = pendiente();
     const m = montar([falla500, p.r, ok], false);
     m.campo.value = 'uno';
@@ -164,7 +164,11 @@ describe('panel: un mensaje del chat cada vez', () => {
     p.soltar({ text: 'hecho' });
     await segundo;
     reintentar?.listeners.click?.();
-    expect(m.llamadas()).toBe(3);
-    expect(reintentar?.disabled).toBe(true);
+    expect(m.llamadas()).toBe(2);
+    expect(m.campo.value).toBe('uno');
+    m.campo.value = 'borrador';
+    reintentar?.listeners.click?.();
+    expect(m.campo.value).toBe('borrador');
+    expect(m.llamadas()).toBe(2);
   });
 });

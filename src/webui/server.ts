@@ -2,6 +2,7 @@ import { createHash, timingSafeEqual } from 'node:crypto';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { gzipSync } from 'node:zlib';
 import { approvals } from '../approvals/broker.js';
+import { esReciboPanel } from '../daemon/reintento-panel.js';
 import { leerLugar } from '../iphone/atajos.js';
 import { log } from '../log.js';
 import { idMemoriaValido } from '../memoria-panel.js';
@@ -41,6 +42,15 @@ const PANEL_FILE_URL =
 
 /** Decisiones que acepta una aprobacion del panel. */
 export type ApprovalDecision = 'once' | 'session' | 'always' | 'deny';
+
+type RespuestaChatPanel = {
+  text: string;
+  images?: string[];
+  files?: { name: string; url: string }[];
+  /** Solo viajan juntos cuando se puede repetir este intento. */
+  outage?: boolean;
+  recibo?: string;
+};
 
 /** Lo que devuelven olvidar/corregir un recuerdo desde el panel. */
 export interface MemoriaPanelResultado {
@@ -160,7 +170,7 @@ export interface WebUiDeps {
       onOcupado?: () => void;
       signal?: AbortSignal;
     },
-  ): Promise<{ text: string; images?: string[]; files?: { name: string; url: string }[] }>;
+  ): Promise<RespuestaChatPanel>;
   /**
    * Atajos del iPhone (`POST /api/atajo`): manda al chat privado del dueño en Telegram
    * una respuesta que tardó más de lo que Atajos espera. Si falta, el atajo dice que
@@ -191,20 +201,15 @@ export interface WebUiDeps {
   /** `POST /api/atajo/datos`: Salud o calendario a la memoria; devuelve la frase. */
   atajoDatos?(body: Record<string, unknown>): Promise<string>;
   /**
-   * «Reintentar» del panel: repite el último mensaje del hilo principal sin la
+   * «Reintentar» del panel: exige el recibo de ese intento y repite sin la
    * respuesta anterior (como /reintentar). `null` = no hay nada que repetir (409);
    * `'con-fotos'` = el último mensaje llevaba fotos y solo se repite desde Telegram (409).
    * Si falta, la ruta responde 503.
    */
-  retry?(signal?: AbortSignal): Promise<
-    | {
-        text: string;
-        images?: string[];
-        files?: { name: string; url: string }[];
-      }
-    | null
-    | 'con-fotos'
-  >;
+  retry?(
+    signal: AbortSignal | undefined,
+    recibo: string,
+  ): Promise<RespuestaChatPanel | null | 'con-fotos'>;
   /** Aprobaciones pendientes. Si falta, la ruta responde 503. */
   approvals?(): unknown;
   /** Aplica una decision a una aprobacion. Si falta, la ruta responde 503. */
@@ -1093,10 +1098,17 @@ async function respondApi(
       }
       case 'chatRetry': {
         if (!deps.retry) throw new HttpError(503, 'Reintentar no disponible');
+        if (!esReciboPanel(body.recibo)) {
+          throw new HttpError(
+            409,
+            'El intento no se puede identificar. No he repetido el mensaje.',
+          );
+        }
         const answer = corte
-          ? await hastaCorte(deps.retry(corte.signal), corte.signal)
-          : await deps.retry();
-        if (answer === null) throw new HttpError(409, 'No hay un mensaje reciente que repetir');
+          ? await hastaCorte(deps.retry(corte.signal, body.recibo), corte.signal)
+          : await deps.retry(undefined, body.recibo);
+        if (answer === null)
+          throw new HttpError(409, 'Ese intento ya no está disponible. No se repitió el mensaje.');
         if (answer === 'con-fotos') {
           throw new HttpError(
             409,
@@ -1925,6 +1937,9 @@ function panelReply(answer: Record<string, unknown> & { text: string }): Record<
   if (images.length > 0) out.images = images;
   if (files.length > 0) out.files = files;
   // El turno falló por la red o el modelo caído: la página lo reintenta sola.
-  if (answer.outage === true) out.outage = true;
+  if (answer.outage === true && esReciboPanel(answer.recibo)) {
+    out.outage = true;
+    out.recibo = answer.recibo;
+  }
   return out;
 }
