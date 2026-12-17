@@ -239,6 +239,9 @@ export function escapeTelegramHtml(text: string): string {
  */
 const MD_LINK = /\[([^\]\n]+)\]\((https?:\/\/(?:[^\s()<>"]|\([^\s()<>"]*\))+)\)/g;
 
+const INLINE_CODE = /(`[^`\n]+`)/;
+const MD_INLINE_TOKEN = new RegExp(`${INLINE_CODE.source}|${MD_LINK.source}`, 'g');
+
 /** Italic `*x*` without matching math (`2 * 3`), words (`a*b*c`), or `escapeMarks` (`*\u2060*`). */
 const MD_ITALIC =
   /(?<!\*|\w|\u2060)\*(?!\*|\s|\u2060)([^*\n]+?)(?<!\s|\*|\u2060)\*(?!\*|\w|\u2060)/g;
@@ -257,13 +260,25 @@ function emphasisToHtml(escaped: string): string {
     .replace(MD_ITALIC, '<i>$1</i>');
 }
 
+/** Telegram no admite anidar <code> en un enlace. Conserva su contenido literal. */
+function linkLabelToHtml(label: string): string {
+  return label
+    .split(INLINE_CODE)
+    .map((part, i) =>
+      i % 2 === 1
+        ? escapeTelegramHtml(part.slice(1, -1))
+        : emphasisToHtml(escapeTelegramHtml(part)),
+    )
+    .join('');
+}
+
 /** Prosa sin código: enlaces → <a>, luego **negrita**, ~~tachado~~ y *cursiva*. */
 function proseToHtml(part: string): string {
   if (part.includes('\uE000')) return emphasisToHtml(escapeTelegramHtml(part));
   const links: string[] = [];
   const marked = part.replace(MD_LINK, (_m, label: string, url: string) => {
     const href = escapeTelegramHtml(url).replace(/"/g, '&quot;');
-    links.push(`<a href="${href}">${emphasisToHtml(escapeTelegramHtml(label))}</a>`);
+    links.push(`<a href="${href}">${linkLabelToHtml(label)}</a>`);
     return `\uE000${links.length - 1}\uE001`;
   });
   return emphasisToHtml(escapeTelegramHtml(marked)).replace(
@@ -272,15 +287,23 @@ function proseToHtml(part: string): string {
   );
 }
 
-/** One prose line: `código` spans first (never formatted inside), then links and emphasis. */
+/** El primer token manda: un enlace dentro de código es literal, y viceversa. */
 function inlineToHtml(line: string): string {
-  return line
-    .split(/(`[^`\n]+`)/)
-    .map((part, i) => {
-      if (i % 2 === 1) return `<code>${escapeTelegramHtml(part.slice(1, -1))}</code>`;
-      return proseToHtml(part);
-    })
-    .join('');
+  if (!line.includes('`')) return proseToHtml(line);
+  let start = 0;
+  const out: string[] = [];
+  for (const token of line.matchAll(MD_INLINE_TOKEN)) {
+    const code = token[1];
+    if (code === undefined) continue; // deja la etiqueta del enlace entera para proseToHtml
+    const index = token.index ?? start;
+    out.push(
+      proseToHtml(line.slice(start, index)),
+      `<code>${escapeTelegramHtml(code.slice(1, -1))}</code>`,
+    );
+    start = index + code.length;
+  }
+  out.push(proseToHtml(line.slice(start)));
+  return out.join('');
 }
 
 /**
