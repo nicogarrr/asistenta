@@ -145,6 +145,8 @@ function delegateDenied(tool: string, result: unknown): string | undefined {
  * and there is no safe way to scrub them downstream.
  */
 export interface RunHooks {
+  /** Solo para la invocación actual: no abortar otro turno que comparta agente. */
+  signal?: AbortSignal;
   onToolCall?: (info: { tool: string; summary: string; count: number }) => void;
   /**
    * Fin de una herramienta: si salió bien y si fue el control de permisos quien la
@@ -1225,9 +1227,15 @@ export class PersonalAgent {
       },
       // Rutas aprendidas: mientras una ruta va bien, el siguiente paso sale de la receta
       // y no del proveedor (core/rutas-replay.ts).
-      streamFn: (m, context, options) =>
-        scriptedStep(replayOf(), m, options?.signal, context.messages) ??
-        observeQaModel(() => streamFn(m, context, options)),
+      streamFn: (m, context, options) => {
+        // Pi puede volver al modelo después de descartar una herramienta cuyo
+        // permiso llegó tarde. No arrancar ni esa petición ni un paso de receta.
+        if (personal.#externalAbort) options?.signal?.throwIfAborted();
+        return (
+          scriptedStep(replayOf(), m, options?.signal, context.messages) ??
+          observeQaModel(() => streamFn(m, context, options))
+        );
+      },
       sessionId: `pa-${sessionId}`,
       // Screenshots older than the latest few are stale by definition. Truncating
       // them per request (and, since fiable2, in the stored transcript at the start of
@@ -1746,6 +1754,9 @@ export class PersonalAgent {
     hooks?: RunHooks,
   ): Promise<AgentRunResult> {
     // Mientras dura el turno, la autoactualización no reinicia el daemon.
+    const signal = hooks?.signal;
+    signal?.throwIfAborted();
+    const cortar = () => this.abort('external');
     const endBusy = busyBegin('turnos', prompt.replace(/\s+/g, ' ').trim(), this.busyOwner);
     try {
       const replay = hooks?.route && routesOn() ? startReplay(hooks.route) : null;
@@ -1753,6 +1764,9 @@ export class PersonalAgent {
       this.#replay = replay;
       if (replay)
         log.info('learned route replay', { route: replay.routeId, steps: replay.steps.length });
+      // Tras cargar la ruta, no antes: #runTurn reinicia su controlador.
+      signal?.throwIfAborted();
+      signal?.addEventListener('abort', cortar, { once: true });
       const result = await this.#runTurn(prompt, images, hooks);
       if (!replay) return result;
       return {
@@ -1765,6 +1779,7 @@ export class PersonalAgent {
         },
       };
     } finally {
+      signal?.removeEventListener('abort', cortar);
       this.#replay = null;
       endBusy();
     }

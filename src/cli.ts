@@ -2546,7 +2546,12 @@ async function serveCommand(control?: ControlStartup): Promise<number> {
           // mismo agente, contexto y Gate que Telegram (sin enviar nada al chat).
           chat: async (
             said: string,
-            opts?: { voz?: boolean; onDelta?: (d: string) => void; onOcupado?: () => void },
+            opts?: {
+              voz?: boolean;
+              onDelta?: (d: string) => void;
+              onOcupado?: () => void;
+              signal?: AbortSignal;
+            },
           ) => {
             // Desde /voz: la respuesta se dice en voz alta, así que corta (1–3 frases).
             const text = opts?.voz ? vozPanelPrompt(said) : said;
@@ -2588,6 +2593,7 @@ async function serveCommand(control?: ControlStartup): Promise<number> {
                   ownerReadScopes(t.key, memory.scopes(), vigilanteOwnerId),
                   said,
                 ),
+              ...(opts?.signal ? { signal: opts.signal } : {}),
               ...(opts?.onDelta ? { onDelta: opts.onDelta } : {}),
               ...(opts?.onOcupado ? { onOcupado: opts.onOcupado } : {}),
             });

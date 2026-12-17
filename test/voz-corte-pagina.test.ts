@@ -1,0 +1,129 @@
+import { runInNewContext } from 'node:vm';
+import { parseHTML } from 'linkedom';
+import { describe, expect, it, vi } from 'vitest';
+import { renderVozPage } from '../src/webui/voz-page.js';
+
+// Ejecutamos el script de la página y pulsamos su botón real. MediaRecorder,
+// micrófono, reloj de seguridad y transporte son locales y simulados.
+const tick = () => new Promise<void>((resolve) => setImmediate(resolve));
+function pagina(fetch: typeof globalThis.fetch, audioContext?: unknown) {
+  const { document } = parseHTML(renderVozPage());
+  const script = Array.from(document.querySelectorAll('script')).find((s) =>
+    s.textContent?.includes('function mandar('),
+  )?.textContent;
+  if (!script) throw new Error('Falta el cliente de /voz');
+  class MediaRecorder {
+    state = 'inactive';
+    ondataavailable?: (e: { data: Blob }) => void;
+    onstop?: () => void;
+    start() {
+      this.state = 'recording';
+    }
+    stop() {
+      this.state = 'inactive';
+      queueMicrotask(() => {
+        this.ondataavailable?.({ data: new Blob(['prueba']) });
+        this.onstop?.();
+      });
+    }
+  }
+  const window = {
+    MediaRecorder,
+    AudioContext: audioContext,
+    addEventListener: () => {},
+    TextDecoder,
+  };
+  runInNewContext(script, {
+    document,
+    window,
+    MediaRecorder,
+    fetch,
+    AbortController,
+    URLSearchParams,
+    TextDecoder,
+    Blob,
+    Audio: class {
+      play() {}
+      pause() {}
+      removeAttribute() {}
+      load() {}
+    },
+    location: { hash: '' },
+    localStorage: { getItem: (k: string) => (k.endsWith('token') ? 'prueba' : '0') },
+    navigator: { mediaDevices: { getUserMedia: async () => ({ getTracks: () => [] }) } },
+    setInterval: () => 1,
+    clearInterval: () => {},
+    setTimeout: () => 1,
+    clearTimeout: () => {},
+  });
+  const click = async () => {
+    document.getElementById('boton')?.click();
+    await tick();
+  };
+  return { document, click };
+}
+
+describe('Interrumpir en el cliente de /voz', () => {
+  it.each(['ndjson', 'json'])(
+    '%s: cancela también la espera de /resto y no revive su audio',
+    async (formato) => {
+      const tarde = Promise.withResolvers<Response>();
+      const fin = { tipo: 'fin', text: 'Sigo pensando', pendiente: 'id-de-prueba', fallo: 'tarde' };
+      const peticiones = vi.fn<typeof fetch>(async (url) => {
+        if (String(url).startsWith('/api/voz/resto')) return tarde.promise;
+        return formato === 'ndjson'
+          ? new Response(`${JSON.stringify(fin)}\n`, {
+              headers: { 'content-type': 'application/x-ndjson' },
+            })
+          : Response.json(fin);
+      });
+      const { click, document } = pagina(peticiones);
+      await click();
+      await click();
+      expect(peticiones.mock.calls.map((c) => c[0])).toEqual([
+        '/api/voz',
+        '/api/voz/resto?id=id-de-prueba',
+      ]);
+      await click();
+      tarde.resolve(Response.json({ text: 'Respuesta vieja' }));
+      await tick();
+      expect(peticiones.mock.calls[1]?.[1]?.signal?.aborted).toBe(true);
+      expect(document.getElementById('chat')?.textContent).not.toContain('Respuesta vieja');
+      expect(document.getElementById('boton')?.textContent).toContain('Enviar');
+    },
+  );
+
+  it('un fin ya en tránsito no vuelve a pintar ni cambia el estado de la grabación siguiente', async () => {
+    const tarde = Promise.withResolvers<Response>();
+    const peticiones = vi.fn<typeof fetch>(async () => tarde.promise);
+    const { click, document } = pagina(peticiones);
+    await click();
+    await click();
+    await click();
+    tarde.resolve(Response.json({ text: 'Respuesta vieja' }));
+    await tick();
+    expect(document.getElementById('chat')?.textContent).not.toContain('Respuesta vieja');
+    expect(document.getElementById('boton')?.textContent).toContain('Enviar');
+  });
+
+  it('cortar antes de convertir el audio impide mandar el WAV o su reserva tardía', async () => {
+    const preparado = Promise.withResolvers<void>();
+    let rechazar = () => {};
+    class AudioContext {
+      decodeAudioData(_buf: unknown, _ok: unknown, ko: () => void) {
+        rechazar = ko;
+        preparado.resolve();
+      }
+    }
+    const peticiones = vi.fn<typeof fetch>(async () => Response.json({ text: 'Respuesta vieja' }));
+    const { click, document } = pagina(peticiones, AudioContext);
+    await click();
+    await click();
+    await preparado.promise;
+    await click();
+    rechazar();
+    await tick();
+    expect(peticiones).not.toHaveBeenCalled();
+    expect(document.getElementById('boton')?.textContent).toContain('Enviar');
+  });
+});

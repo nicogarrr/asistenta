@@ -247,7 +247,7 @@ ${renderBargeInScript()}
   var grabador = null, trozos = [], flujo = null, vigia = null;
   var hablandoDirecto = false;
   var urlAudioActiva = null;
-  var peticionActiva = null;
+  var peticionActiva = null, convirtiendo = false;
   // Sube en cada interrupción y en cada petición nueva: los callbacks de una
   // respuesta ya interrumpida (fin de audio, resto, pendiente) no reviven.
   var generacion = 0;
@@ -390,6 +390,7 @@ ${renderBargeInScript()}
   function interrumpir() {
     pararBarge();
     generacion += 1;
+    convirtiendo = false;
     cola = [];
     alCallar = null;
     sonando = false;
@@ -448,7 +449,7 @@ ${renderBargeInScript()}
     var f = cola.shift();
     if (!f) {
       sonando = false;
-      fijarFase('reposo');
+      fijarFase(peticionActiva ? 'pensando' : 'reposo');
       if (alCallar) { var fn = alCallar; alCallar = null; fn(); }
       return;
     }
@@ -483,9 +484,9 @@ ${renderBargeInScript()}
       resto.then(function (r) { if (r && r.data && hablandoDirecto && gen === generacion) sonar(r, fin, fin); else fin(); }, fin);
     }, falla);
   }
-  function pedirResto(id) {
+  function pedirResto(id, corte) {
     if (!id) return null;
-    return fetch('/api/voz/resto?id=' + encodeURIComponent(id), { headers: { Authorization: 'Bearer ' + token } })
+    return fetch('/api/voz/resto?id=' + encodeURIComponent(id), { headers: { Authorization: 'Bearer ' + token }, signal: corte ? corte.signal : undefined })
       .then(function (r) { return r.ok ? r.json() : null; })
       .catch(function () { return null; });
   }
@@ -494,8 +495,11 @@ ${renderBargeInScript()}
     fijarFase('pensando');
     cuandoCalle(function () { decir('Sigo pensando…'); });
     var gen = generacion;
-    pedirResto(id).then(function (d) {
+    var corte = typeof AbortController === 'function' ? new AbortController() : null;
+    peticionActiva = corte;
+    pedirResto(id, corte).then(function (d) {
       if (gen !== generacion) return; // interrumpido mientras esperaba
+      if (peticionActiva === corte) peticionActiva = null;
       fijarFase('reposo');
       if (!d || !d.text) { decir('Se me ha perdido la respuesta. Pregúntamelo otra vez.'); vozSistema('Perdona, se me ha perdido la respuesta.', function () { fijarFase('reposo'); }); return; }
       linea('ella', d.text);
@@ -627,7 +631,13 @@ ${renderBargeInScript()}
     if (!audio.size) { decir('No ha llegado audio.'); return; }
     fijarFase('pensando'); decir('Pensando…');
     // El móvil decodifica su propio mp4/webm y manda WAV: el PC no necesita ffmpeg.
-    aWav(audio).then(function (wav) { mandar(wav, 'audio/wav'); }, function () { mandar(audio, tipo.split(';')[0]); });
+    var gen = generacion;
+    convirtiendo = true;
+    aWav(audio).then(function (wav) {
+      if (gen === generacion) mandar(wav, 'audio/wav');
+    }, function () {
+      if (gen === generacion) mandar(audio, tipo.split(';')[0]);
+    });
   }
 
   function aWav(blob) {
@@ -661,7 +671,9 @@ ${renderBargeInScript()}
   }
 
   function mandar(audio, mime) {
+    convirtiendo = false;
     generacion += 1;
+    var gen = generacion;
     otraVez.hidden = true;
     otraVez.onclick = null;
     var corte = typeof AbortController === 'function' ? new AbortController() : null;
@@ -690,6 +702,7 @@ ${renderBargeInScript()}
       if (leer.checked) vozSistema(hablado || texto, function () { fijarFase('reposo'); });
     }
     function alEvento(e) {
+      if (gen !== generacion || acabado) return;
       vigilar();
       if (e.tipo === 'estado') {
         if (e.estado === 'pensando' && !sonando) decir('Pensando…');
@@ -714,10 +727,11 @@ ${renderBargeInScript()}
         var tipo = r.headers.get('content-type') || '';
         if (r.ok && tipo.indexOf('ndjson') >= 0 && r.body && r.body.getReader && window.TextDecoder) {
           return leerFlujo(r, alEvento).then(function () {
-            if (!acabado) fallo('Se ha cortado la respuesta a medias. Pulsa «Reintentar».', 'Perdona, se ha cortado.');
+            if (gen === generacion && !acabado) fallo('Se ha cortado la respuesta a medias. Pulsa «Reintentar».', 'Perdona, se ha cortado.');
           });
         }
         return r.json().then(function (d) { return { ok: r.ok, d: d }; }).then(function (x) {
+          if (gen !== generacion || acabado) return;
           if (reloj) clearTimeout(reloj);
           if (peticionActiva === corte) peticionActiva = null;
           if (!x.ok) { fallo((x.d && x.d.error) || 'No ha salido bien.'); return; }
@@ -726,13 +740,14 @@ ${renderBargeInScript()}
           if (x.d.oido) linea('yo', x.d.oido);
           linea('ella', x.d.text || '');
           pintarTiempos(x.d.tiempos);
+          if (x.d.pendiente) { esperarPendiente(x.d.pendiente); return; }
           hablar(x.d.text || '', x.d.audio, pedirResto(x.d.audioResto));
         });
       })
       .catch(function () {
         if (reloj) clearTimeout(reloj);
         if (peticionActiva === corte) peticionActiva = null;
-        if (acabado) return;
+        if (gen !== generacion || acabado) return;
         // Si fue interrumpido por el usuario, ya estamos escuchando de nuevo.
         if (corte && corte.signal.aborted && !porTiempo) return;
         if (porTiempo) fallo('Asistenta lleva más de ' + Math.round(TOPE_VOZ_MS / 1000) + ' s sin contestar: puede que siga pensando o que se haya colgado. Pulsa «Reintentar».', 'Perdona, estoy tardando demasiado. Pulsa reintentar.');
@@ -757,7 +772,7 @@ ${renderBargeInScript()}
   boton.addEventListener('click', function () {
     desbloquear();
     if (grabador && grabador.state === 'recording') parar();
-    else if (estaHablando() || peticionActiva) interrumpir();
+    else if (estaHablando() || peticionActiva || convirtiendo) interrumpir();
     else empezar();
   });
 })();

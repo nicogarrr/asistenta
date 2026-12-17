@@ -1018,6 +1018,7 @@ export function createRunTurn(deps: RunTurnDeps) {
       const routeMatch = routeAsked ? learnedRoutes.match(routeAsked) : null;
       const filterDelta = chatStreamFilter();
       const runHooks: RunHooks = {
+        ...(out?.signal ? { signal: out.signal } : {}),
         ...(routeMatch ? { route: routeMatch } : {}),
         // /voz: el texto según llega, para empezar a hablar con la primera
         // frase. En Telegram, el mismo delta alimenta el borrador en flujo.
@@ -1054,6 +1055,9 @@ export function createRunTurn(deps: RunTurnDeps) {
           }
         },
       };
+      // Preparar el turno puede haber esperado apuntes u otros datos: ni una
+      // petición de voz interrumpida ni una generación antigua arrancan el agente.
+      if (out?.signal?.aborted || thread.generation !== generation) return;
       result = await measureQaTurn(
         opts.panel || opts.out || opts.external || opts.autoRetry !== undefined
           ? undefined
@@ -1062,6 +1066,10 @@ export function createRunTurn(deps: RunTurnDeps) {
         (numeric) => log.info('qa timing', numeric),
       );
 
+      if (out?.signal?.aborted) {
+        result = null; // No dejar una respuesta incompleta ni generar un seguimiento.
+        return;
+      }
       if (thread.generation !== generation) {
         await discardDraft();
         return;
@@ -1472,6 +1480,7 @@ export function createRunTurn(deps: RunTurnDeps) {
         safeRemember(() => followups.track(thread.key, 'date', promised.subject, promised.dueAt));
       }
     } catch (err) {
+      if (out?.signal?.aborted) return;
       log.error('turn threw', { thread: thread.name, err });
       await discardDraft();
       await tell(inbound, friendlyError(err, 'Algo falló: '), {

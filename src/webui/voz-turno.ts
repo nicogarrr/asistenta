@@ -25,11 +25,18 @@ export interface RespuestaChat extends Record<string, unknown> {
 }
 
 export interface VozTurnoDeps {
+  /** Lo comparte la petición de la nota con su posible /resto, no con otro turno. */
+  corte?: AbortController;
   transcribe(audio: Buffer, mime: string): Promise<string>;
   /** El turno del agente; `onDelta` recibe el texto según lo escribe (si el agente lo da). */
   chat(
     text: string,
-    opts: { voz: true; onDelta: (delta: string) => void; onOcupado: () => void },
+    opts: {
+      voz: true;
+      onDelta: (delta: string) => void;
+      onOcupado: () => void;
+      signal?: AbortSignal;
+    },
   ): Promise<unknown>;
   speak?(text: string): Promise<AudioPc | null>;
   /** Tope de whisper (por defecto 30 s). */
@@ -91,18 +98,32 @@ export function vozPanelPrompt(oido: string): string {
   return `[Por voz desde /voz, transcrito: contesta en 1 a 3 frases cortas y naturales para decirlas en voz alta, sin listas, tablas, enlaces ni emojis, salvo que pida detalle] ${oido}`;
 }
 
-/** Tope para una promesa: `null` si no llega a tiempo (la promesa sigue viva). */
-function conTope<T>(p: Promise<T>, ms: number): Promise<{ ok: T } | null> {
+/** null por tope o por corte. La promesa en curso puede terminar después. */
+function conTope<T>(
+  p: Promise<T>,
+  ms: number | undefined,
+  signal?: AbortSignal,
+): Promise<{ ok: T } | null> {
   return new Promise((resolve, reject) => {
-    const t = setTimeout(() => resolve(null), Math.max(0, ms));
-    t.unref?.();
+    const limpiar = () => {
+      clearTimeout(t);
+      signal?.removeEventListener('abort', salir);
+    };
+    const salir = () => {
+      limpiar();
+      resolve(null);
+    };
+    const t = ms === undefined ? undefined : setTimeout(salir, Math.max(0, ms));
+    t?.unref?.();
+    if (signal?.aborted) salir();
+    else signal?.addEventListener('abort', salir, { once: true });
     p.then(
       (v) => {
-        clearTimeout(t);
+        limpiar();
         resolve({ ok: v });
       },
       (e: unknown) => {
-        clearTimeout(t);
+        limpiar();
         reject(e);
       },
     );
@@ -196,6 +217,8 @@ export async function turnoVoz(
   medidas: { inicio: number; recibirMs: number },
   modo: 'flujo' | 'json' = 'flujo',
 ): Promise<void> {
+  const signal = deps.corte?.signal;
+  if (signal?.aborted) return;
   const ahora = deps.ahora ?? Date.now;
   const tiempos: TiemposVoz = {
     recibirMs: medidas.recibirMs,
@@ -213,7 +236,7 @@ export async function turnoVoz(
   const dichas: string[] = [];
 
   const sintetizar = async (texto: string): Promise<FraseVoz['audio']> => {
-    if (!deps.speak) return undefined;
+    if (signal?.aborted || !deps.speak) return undefined;
     const t0 = ahora();
     try {
       const v = await deps.speak(texto);
@@ -230,7 +253,7 @@ export async function turnoVoz(
 
   /** En cola (de una en una: con 4 núcleos, dos síntesis a la vez tardan más que en fila). */
   const decir = (texto: string): void => {
-    if (cerrado || !texto.trim() || hablado >= MAX_HABLADO) return;
+    if (signal?.aborted || cerrado || !texto.trim() || hablado >= MAX_HABLADO) return;
     let t = texto.trim();
     hablado += t.length;
     if (hablado >= MAX_HABLADO) t = `${t} ${RESTO_ESCRITO}`;
@@ -238,6 +261,7 @@ export async function turnoVoz(
     const i = n++;
     cola = cola.then(async () => {
       const a = await sintetizar(t);
+      if (signal?.aborted) return;
       if (i === 0) {
         tiempos.primeraVozMs = ahora() - medidas.inicio;
         emit({ tipo: 'estado', estado: 'hablando' });
@@ -251,8 +275,9 @@ export async function turnoVoz(
     text: string,
     extra: { fallo?: FalloVoz; pendiente?: string; respuesta?: RespuestaChat } = {},
   ): Promise<void> => {
-    await cola;
     cerrado = true;
+    await conTope(cola, undefined, signal);
+    if (signal?.aborted) return;
     tiempos.totalMs = ahora() - medidas.inicio;
     if (extra.fallo) log.warn('voz movil: tiempos', { ...tiempos, fallo: extra.fallo });
     else log.info('voz movil: tiempos', { ...tiempos });
@@ -264,7 +289,8 @@ export async function turnoVoz(
   const tOir = ahora();
   let oido = '';
   try {
-    const r = await conTope(deps.transcribe(audio, mime), deps.topeOirMs ?? 30_000);
+    const r = await conTope(deps.transcribe(audio, mime), deps.topeOirMs ?? 30_000, signal);
+    if (signal?.aborted) return;
     if (r === null) {
       throw new Error(
         'el reconocimiento de voz aún se está cargando (la primera vez tarda); pulsa «Reintentar» en un momento',
@@ -272,6 +298,7 @@ export async function turnoVoz(
     }
     oido = r.ok.trim();
   } catch (err) {
+    if (signal?.aborted) return;
     tiempos.oirMs = ahora() - tOir;
     // El whisper local explica en castellano qué pasó (silencio, formato, ffmpeg…).
     const motivo = motivoDe(err) || 'no he podido leer el audio';
@@ -297,31 +324,36 @@ export async function turnoVoz(
   const tPensar = ahora();
   const cortador = new CortadorFrases();
   const onDelta = (d: string): void => {
-    if (modo !== 'flujo' || cerrado) return;
+    if (signal?.aborted || modo !== 'flujo' || cerrado) return;
     for (const frase of cortador.push(d)) decir(frase);
   };
   const enMarcha: Promise<unknown> = rapida
     ? Promise.resolve({ text: rapida })
     : Promise.resolve().then(() =>
-        deps.chat(oido, {
-          voz: true,
-          onDelta,
-          // Hay otro turno en marcha (p. ej. una tarea por Telegram): se dice ya, en vez
-          // de esperar callada en la cola.
-          onOcupado: () => {
-            if (modo === 'flujo') decir(OCUPADA);
-          },
-        }),
+        signal?.aborted
+          ? null
+          : deps.chat(oido, {
+              voz: true,
+              ...(signal ? { signal } : {}),
+              onDelta,
+              // Hay otro turno en marcha (p. ej. una tarea por Telegram): se dice ya, en vez
+              // de esperar callada en la cola.
+              onOcupado: () => {
+                if (modo === 'flujo') decir(OCUPADA);
+              },
+            }),
       );
   let answer: RespuestaChat;
   try {
-    const r = await conTope(enMarcha, deps.topePensarMs ?? 45_000);
+    const r = await conTope(enMarcha, deps.topePensarMs ?? 45_000, signal);
+    if (signal?.aborted) return;
     if (r === null) {
       tiempos.pensarMs = ahora() - tPensar;
       // Ni callada ni perdida: la respuesta queda en marcha y el móvil la pide luego.
       const pendiente = guardarResto(
         enMarcha.then(
           async (a) => {
+            if (signal?.aborted) return null;
             const text = validar(a).text;
             const falta = restoPorDecir(text, dichas).slice(0, MAX_HABLADO);
             const audio = falta ? await sintetizar(falta) : undefined;
@@ -330,6 +362,7 @@ export async function turnoVoz(
           () => ({ text: PERDONA_PENSAR }),
         ),
         10 * 60_000,
+        deps.corte,
       );
       decir(SIGO_PENSANDO);
       await terminar(oido, SIGO_PENSANDO, { fallo: 'tarde', pendiente });
@@ -337,6 +370,7 @@ export async function turnoVoz(
     }
     answer = validar(r.ok);
   } catch (err) {
+    if (signal?.aborted) return;
     tiempos.pensarMs = ahora() - tPensar;
     log.warn('voz movil: el agente falló', { err: motivoDe(err) });
     decir(PERDONA_PENSAR);
@@ -362,7 +396,7 @@ export async function turnoVoz(
         // Detrás de la primera (en fila: no le quita CPU a la que va a sonar ya).
         audioResto: guardarResto(
           cola
-            .then(() => speak(resto))
+            .then(() => (signal?.aborted ? null : speak(resto)))
             .then((v) =>
               v && v.data.length > 0 ? { mime: v.mimeType, data: v.data.toString('base64') } : null,
             )
