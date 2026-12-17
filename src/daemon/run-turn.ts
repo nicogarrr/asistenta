@@ -83,7 +83,11 @@ import { windowsDeps } from '../ocrdoc/windows.js';
 import { paths } from '../paths.js';
 import { pdfSummaryIntent } from '../pdfmd/chat-intent.js';
 import { ocrScannedForModel } from '../pdfmd/scanned.js';
-import { aprendizajeTurnoPermitido, notaPersonalTurno } from '../personal/contexto.js';
+import {
+  aprendizajeTurnoPermitido,
+  notaPersonalTurno,
+  textoOriginalAprendizaje,
+} from '../personal/contexto.js';
 import type { ProactividadRunner } from '../proactividad.js';
 import type { ProjectContextStore } from '../project-context.js';
 import type { LastTurns } from '../retry-turn.js';
@@ -281,6 +285,8 @@ export function createRunTurn(deps: RunTurnDeps) {
       out?: TurnOutput;
       /** Turno del chat del panel (loopback + token): lo escribe el dueño, puede enseñar reglas. */
       panel?: boolean;
+      /** Texto de la transcripción del panel, solo si lo recibió /voz. */
+      panelTranscript?: string;
       /**
        * El texto NO es del dueño (p. ej. el resultado de un `delegate` en segundo plano):
        * el turno va marcado como contenido de fuera y no enseña reglas.
@@ -867,7 +873,12 @@ export function createRunTurn(deps: RunTurnDeps) {
       // su chat privado, activa la instrucción; nunca una web, un correo o una herramienta.
       // Lo dicho por el dueño: texto o transcripción de su nota de voz
       // (apuntesQuery); un audio reenviado no enseña, solo su pie.
-      const ownerSaid = inbound.forwardedFrom ? text : apuntesQuery;
+      const panelOwner = opts.panel === true && opts.out !== undefined && thread.name === 'main';
+      const ownerSaid = textoOriginalAprendizaje(
+        inbound.forwardedFrom ? text : apuntesQuery,
+        panelOwner,
+        opts.panelTranscript,
+      );
       const learnHint = correctionHint({
         // Puerta única: pausa/revocación de «aprendizaje» apagan también
         // las reglas de correcciones, no solo lecciones y feedback.
@@ -876,7 +887,7 @@ export function createRunTurn(deps: RunTurnDeps) {
           aprendizajeTurnoPermitido(paths.state, 'correccion', ownerSaid),
         ownerDm: isOwnerDm(inbound, vigilanteOwnerId),
         // El panel solo lo usa el dueño (loopback + token) y siempre en su hilo principal.
-        panelOwner: opts.panel === true && opts.out !== undefined && thread.name === 'main',
+        panelOwner,
         ownerText: opts.external ? '' : ownerSaid,
       });
       const contextNote = [
