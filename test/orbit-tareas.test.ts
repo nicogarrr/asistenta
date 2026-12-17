@@ -142,6 +142,7 @@ describe('Orbit: solo recuentos del tablero autorizado', () => {
       const texto = await resp.text();
       expect(texto).not.toContain(token);
       expect(texto).not.toMatch(/PRIVAD|AJENA|GRUPO|HECHA|telegram|TÍTULO|PREGUNTA/);
+      expect(texto).toContain('Panel: tus chats privados y tareas locales.');
       expect(texto).toContain('Hoy: 2');
       expect(texto).toContain('Esta semana: 2');
       expect(texto).toContain('Semanas anteriores: 1');
@@ -268,6 +269,30 @@ describe('Orbit: solo recuentos del tablero autorizado', () => {
     });
     expect(rutas).toEqual(Array(4).fill('GET /api/tareas?vista=resumen'));
     expect(destino).not.toHaveBeenCalled();
+  });
+  it('si rota el token mientras el panel lee la tarea, descarta el recuento en vuelo', async () => {
+    const dir = carpeta();
+    writeFileSync(panelTokenPath(dir), token);
+    const b = new TaskBoard(join(dir, 'tareas.json'));
+    b.add('telegram:main:71#main', 'PRIVADA', b.today());
+    const tareas = vi.fn(() => {
+      const datos = panelTareas(b, 71);
+      writeFileSync(panelTokenPath(dir), 'token-cambiado-a-mitad-de-prueba');
+      return datos;
+    });
+    const base = await panel(deps(tareas));
+    await sesion(
+      base,
+      async (o) => {
+        const texto = await (await consulta(o, 'tareas')).text();
+        expect(texto).toContain('no disponibles');
+        expect(texto).not.toMatch(/Hoy:|PRIVADA|token-cambiado/);
+        writeFileSync(panelTokenPath(dir), token);
+        expect(await (await consulta(o, 'tareas')).text()).toContain('no disponibles');
+        expect(tareas).toHaveBeenCalledOnce();
+      },
+      { tokenPanel: '', stateDir: dir },
+    );
   });
   it('un 401 revoca también las consultas en vuelo, sin reabrir después', async () => {
     const inicio = Promise.withResolvers<void>();

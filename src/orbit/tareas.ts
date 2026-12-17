@@ -99,7 +99,7 @@ export function orbitConTareas(
         lineas:
           r && vigente()
             ? [
-                'Resumen del tablero.',
+                'Panel: tus chats privados y tareas locales.',
                 `Hoy: ${r.hoy}`,
                 `Esta semana: ${r.semana} (incluye hoy)`,
                 `Semanas anteriores: ${r.anteriores}`,
