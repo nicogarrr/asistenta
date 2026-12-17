@@ -101,3 +101,18 @@ it('carga solo el controlador pedido sin perder PC explícito ni alternativas', 
   expect(make().loadFor('gracias por los cambios')).toEqual([]);
   expect(new ToolLoadout([tool('iphone')]).loadFor('mira mi iPhone')).toEqual(['iphone']);
 });
+
+it('precarga: OCR sin media, captura con media y aire también en inglés', () => {
+  const make = () => new ToolLoadout(['media', 'ocr_local', 'aire', 'trafico'].map(tool));
+  // Extraer texto de una imagen es ocr_local; media (cámara/micrófono) sobra.
+  expect(make().loadFor('Extrae el texto de esta imagen escaneada')).toEqual(['ocr_local']);
+  expect(make().loadFor('Extract the text from this scanned image')).toEqual(['ocr_local']);
+  expect(make().loadFor('Lee el texto de la imagen del recibo')).toEqual(['ocr_local']);
+  // Capturar o reproducir sí es media, aunque luego haya OCR.
+  expect(make().loadFor('Haz una foto y extrae el texto')).toContain('media');
+  expect(make().loadFor('¿Qué se ve en esta foto?')).toEqual(['media']);
+  // La familia de aire en inglés, como weather/traffic.
+  expect(make().loadFor('Check the pollen and the traffic')).toEqual(['aire', 'trafico']);
+  expect(make().loadFor('How is the air quality today?')).toEqual(['aire']);
+  expect(make().loadFor('¿Cómo está el polen hoy?')).toEqual(['aire']);
+});
