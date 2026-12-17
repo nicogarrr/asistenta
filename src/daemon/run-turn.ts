@@ -42,7 +42,13 @@ import {
   modelErrorMark,
   outageRecovery,
 } from '../core/friendly-error.js';
-import { doneCheckOn, filtroEnvioProvisional, revisarHecho } from '../core/hecho.js';
+import {
+  doneCheckOn,
+  filtroAfirmacionProvisional,
+  filtroEnvioProvisional,
+  revisarHecho,
+} from '../core/hecho.js';
+import { afirmacionTvSinPrueba, type PendienteTv } from '../core/hecho-tv.js';
 import { measureQaTurn } from '../core/qa-timing.js';
 import { type RouteStore, routeAfterTurn, routesOn } from '../core/rutas.js';
 import { dailyBudgetExceeded, recordUsage, usageToday } from '../core/usage.js';
@@ -96,6 +102,7 @@ import type { RepeatTracker } from '../skills/repeats.js';
 import type { SkillStore } from '../skills/store.js';
 import { conVistaPrincipal } from '../tasks/vista-principal.js';
 import { sliceSafe } from '../text.js';
+import type { ReciboTv } from '../tv/recibo-turno.js';
 import { isOwnerDm } from '../vigilante.js';
 import { SttSilence, transcribeVoiceNote } from '../voice/stt.js';
 import {
@@ -1031,6 +1038,11 @@ export function createRunTurn(deps: RunTurnDeps) {
       const routeMatch = routeAsked ? learnedRoutes.match(routeAsked) : null;
       const filterDelta = chatStreamFilter();
       const envio = filtroEnvioProvisional();
+      let pendientesTv: readonly PendienteTv[] = [];
+      let recibosTv: readonly ReciboTv[] = [];
+      const revisorTv = filtroAfirmacionProvisional((f) =>
+        afirmacionTvSinPrueba(f, pendientesTv, recibosTv),
+      );
       const runHooks: RunHooks = {
         ...(out?.signal ? { signal: out.signal } : {}),
         ...(routeMatch ? { route: routeMatch } : {}),
@@ -1039,13 +1051,18 @@ export function createRunTurn(deps: RunTurnDeps) {
         ...(out?.delta || draftStream
           ? {
               onTextDelta: (raw: string) => {
-                const delta = envio.delta(filterDelta(raw));
+                const delta = revisorTv.delta(envio.delta(filterDelta(raw)));
                 if (!delta) return;
                 out?.delta?.(delta);
                 draftStream?.delta(delta);
               },
             }
           : {}),
+        onTvPendientes: (pendientes, recibos) => {
+          pendientesTv = pendientes;
+          recibosTv = recibos;
+          revisorTv.actualizar(pendientes.length > 0 && doneCheckOn());
+        },
         onToolCall: (info) => {
           lastSummary = info.summary;
           toolNames.push(info.tool);

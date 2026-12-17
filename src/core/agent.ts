@@ -16,6 +16,7 @@ import { actionLabel, type RunStep } from '../skills/lessons.js';
 import { extractDoneSummary, isTerminalToolName } from '../tools/done.js';
 import { createEquipoTool, EQUIPO_TOOL_NAME } from '../tools/equipo.js';
 import { createMultiTool, MULTI_TOOL_NAME } from '../tools/multi.js';
+import { type ReciboTv, TrazaTv } from '../tv/recibo-turno.js';
 import { stableStringify } from '../utils.js';
 import { IterationBudget } from './budget.js';
 import { type BudgetBrakeRun, shouldDegradeTurn } from './budget-brake.js';
@@ -29,6 +30,7 @@ import {
   stepWarning,
   uploadOutcomeWarning,
 } from './hecho.js';
+import { type PendienteTv, tvPendientes } from './hecho-tv.js';
 import type { ContextComposition } from './history.js';
 import {
   compactHistory,
@@ -114,6 +116,8 @@ export interface AgentRunResult {
    * core/rutas.ts). Solo en memoria; nunca se registra.
    */
   trail?: TrailCall[];
+  /** Recibos opacos y de este turno, sin correspondencia con capturas externas. */
+  tvRecibos?: readonly ReciboTv[];
   /** Modelo real que completó el turno (principal, rápido o respaldo) para atribución de /uso. */
   usedModel?: string;
   /** Si el turno repitió una ruta aprendida: cuál y cómo fue. */
@@ -154,6 +158,7 @@ export interface RunHooks {
   /** Solo para la invocación actual: no abortar otro turno que comparta agente. */
   signal?: AbortSignal;
   onToolCall?: (info: { tool: string; summary: string; count: number }) => void;
+  onTvPendientes?: (pendientes: readonly PendienteTv[], recibos: readonly ReciboTv[]) => void;
   /**
    * Fin de una herramienta: si salió bien y si fue el control de permisos quien la
    * paró (eso no es un fallo de la herramienta). Sin argumentos ni salida.
@@ -1972,6 +1977,7 @@ export class PersonalAgent {
       startActions: new Map(),
       startArgs: new Map(),
       trail: [],
+      tvRecibos: [],
       fingerprints: [],
       sameTool: '',
       sameToolCount: 0,
@@ -2277,6 +2283,15 @@ export class PersonalAgent {
     provisional = false,
   ): Promise<AgentRunResult> {
     shared.attempts++;
+    const tvTraza = new TrazaTv();
+    const emitirPendientesTv = () =>
+      hooks?.onTvPendientes?.(
+        [
+          ...tvPendientes(shared.tvRecibos),
+          ...tvTraza.enCurso().map((efecto) => ({ efecto, estado: 'pendiente' as const })),
+        ],
+        shared.tvRecibos,
+      );
     const publish = (delta: string) => {
       if (!delta) return;
       if (this.#stream) process.stdout.write(delta);
@@ -2383,6 +2398,10 @@ export class PersonalAgent {
         }
       }
       if (event.type === 'tool_execution_start') {
+        if (event.toolName === 'tv') {
+          tvTraza.iniciar(event.toolCallId, event.args);
+          emitirPendientesTv();
+        }
         // Ya no es una respuesta sin herramientas. La voz y el borrador
         // pueden continuar en directo incluso si la tarea tarda varios pasos.
         if (provisional) {
@@ -2410,6 +2429,11 @@ export class PersonalAgent {
       }
       if (event.type === 'tool_execution_end') {
         shared.fileWrites.end(event.toolCallId, event.isError);
+        if (event.toolName === 'tv') {
+          const recibo = tvTraza.cerrar(event.toolCallId);
+          if (recibo && shared.tvRecibos.length < MAX_TRACKED_STEPS) shared.tvRecibos.push(recibo);
+          emitirPendientesTv();
+        }
         activeTools = Math.max(0, activeTools - 1);
         const action = shared.startActions.get(event.toolCallId) ?? '';
         shared.startActions.delete(event.toolCallId);
@@ -2545,7 +2569,9 @@ export class PersonalAgent {
         stopReason = 'aborted';
         error = this.#runAbort.signal.aborted ? 'aborted' : 'timeout';
       } else {
-        await this.#agent.prompt(prompt, images?.length ? images : undefined);
+        await tvTraza.ejecutar(() =>
+          this.#agent.prompt(prompt, images?.length ? images : undefined),
+        );
       }
     } catch (err) {
       error = err instanceof Error ? err.message : String(err);
@@ -2617,6 +2643,7 @@ export class PersonalAgent {
       toolErrors: shared.toolErrors,
       steps: shared.steps,
       trail: shared.trail,
+      ...(shared.tvRecibos.length ? { tvRecibos: shared.tvRecibos } : {}),
       stopReason,
       error,
       attempts: shared.attempts,
@@ -2787,6 +2814,7 @@ interface AttemptState {
   /** Argumentos de cada llamada en curso, para el rastro de rutas (core/rutas.ts). */
   startArgs: Map<string, Record<string, unknown>>;
   trail: TrailCall[];
+  tvRecibos: ReciboTv[];
   fingerprints: string[];
   /** Last tool executed, and how many times in a row. */
   sameTool: string;
