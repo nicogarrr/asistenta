@@ -76,6 +76,13 @@ function montar() {
   };
   return {
     porId,
+    ventana,
+    ocultar(oculta: boolean) {
+      Object.defineProperty(document, 'hidden', { value: oculta, configurable: true });
+      const vista = document.defaultView;
+      if (!vista) throw new Error('Falta la ventana de prueba');
+      document.dispatchEvent(new vista.Event('visibilitychange'));
+    },
     enviar,
     peticiones,
     locuciones,
@@ -249,5 +256,147 @@ describe('Orbit: solo la orden vigente puede cambiar la pantalla y la voz', () =
     ui.peticiones[0]?.responder(panel('Tareas'));
     await tick();
     expect(ui.locuciones).toEqual(['Tareas']);
+  });
+});
+
+describe('Orbit: la captura es optativa y solo en la vista activa', () => {
+  it('ocultar cancela el dictado: ni el callback tardío ni volver reabren la escucha', () => {
+    const ui = montar();
+    ui.porId('hablar').click();
+    const anterior = ui.reconocimiento;
+    ui.ocultar(true);
+    anterior.onresult({ results: [[{ transcript: 'correo' }]] });
+    ui.ocultar(false);
+    expect(ui.peticiones).toHaveLength(0);
+    expect(anterior.abort).toHaveBeenCalledOnce();
+    expect(ui.porId('hablar').getAttribute('aria-pressed')).toBe('false');
+    expect(ui.estado.textContent).not.toContain('Escuchando');
+    expect(ui.locuciones).toEqual([]);
+
+    ui.porId('hablar').click();
+    anterior.onresult({ results: [[{ transcript: 'tareas' }]] });
+    expect(ui.peticiones).toHaveLength(0);
+    ui.reconocimiento.onresult({ results: [[{ transcript: 'música' }]] });
+    expect(ui.peticiones).toHaveLength(1);
+  });
+
+  it('no vuelve a pedir captura por clics diferidos mientras está oculta', () => {
+    const ui = montar();
+    ui.ocultar(true);
+    ui.porId('camara').click();
+    ui.porId('hablar').click();
+    expect(ui.camara).not.toHaveBeenCalled();
+    expect(ui.reconocimiento).toBeUndefined();
+  });
+
+  it.each([401, 403])('HTTP %i no conserva ni panel, ni orden, ni cámara', async (status) => {
+    const ui = montar();
+    ui.enviar('correo');
+    ui.peticiones[0]?.responder(panel('Privado'));
+    await tick();
+    ui.porId('camara').click();
+    const stop = vi.fn();
+    ui.permiso.resolve({ getTracks: () => [{ stop }] });
+    await tick();
+    expect(ui.porId('camara').getAttribute('aria-pressed')).toBe('true');
+    ui.enviar('orden de prueba');
+    ui.peticiones[1]?.responder({}, status);
+    await tick();
+    expect(stop).toHaveBeenCalledOnce();
+    expect(ui.porId('camara').getAttribute('aria-pressed')).toBe('false');
+    expect(ui.paneles.children).toHaveLength(0);
+    expect((ui.porId('orden') as HTMLInputElement).value).toBe('');
+    expect(ui.estado.textContent).toMatch(status === 401 ? /Sesión.*enlace/ : /denegado.*enlace/);
+  });
+
+  it('una cámara pendiente no se conecta después de perder la sesión', async () => {
+    const ui = montar();
+    ui.porId('camara').click();
+    ui.enviar('tareas');
+    ui.peticiones[0]?.responder({}, 401);
+    await tick();
+    const stop = vi.fn();
+    ui.permiso.resolve({ getTracks: () => [{ stop }] });
+    await tick();
+    expect(stop).toHaveBeenCalledOnce();
+    expect(ui.porId('camara').getAttribute('aria-pressed')).toBe('false');
+    expect(ui.camara).toHaveBeenCalledOnce();
+  });
+
+  it('al restaurar la página no quedan datos, actividad ni respuestas del turno anterior', async () => {
+    const ui = montar();
+    ui.enviar('correo');
+    ui.peticiones[0]?.responder(panel('Privado'));
+    await tick();
+    ui.enviar('otra orden');
+    const json = Promise.withResolvers<unknown>();
+    ui.peticiones[1]?.responder(json.promise);
+    await tick();
+    ui.ventana.dispatchEvent(Object.assign(new Event('pagehide'), { persisted: true }));
+    ui.ventana.dispatchEvent(Object.assign(new Event('pageshow'), { persisted: true }));
+    json.resolve(panel('Entrega tardía'));
+    await tick();
+    expect(ui.paneles.children).toHaveLength(0);
+    expect((ui.porId('orden') as HTMLInputElement).value).toBe('');
+    expect(ui.estado.textContent).not.toMatch(/Privado|Consultando|Entrega tardía/);
+    expect(ui.locuciones).toEqual(['Privado']);
+    expect(ui.peticiones[1]?.signal.aborted).toBe(true);
+    expect(ui.paneles.getAttribute('aria-busy')).toBe('false');
+    ui.enviar('nueva');
+    ui.peticiones[2]?.responder(panel('Nueva'));
+    await tick();
+    expect(ui.paneles.textContent).toContain('Nueva');
+  });
+
+  it('restaurar no reactiva el dictado ni la cámara, aunque llegue tarde el permiso', async () => {
+    const ui = montar();
+    ui.porId('camara').click();
+    ui.porId('hablar').click();
+    const anterior = ui.reconocimiento;
+    ui.ventana.dispatchEvent(Object.assign(new Event('pagehide'), { persisted: true }));
+    ui.ventana.dispatchEvent(Object.assign(new Event('pageshow'), { persisted: true }));
+    anterior.onresult({ results: [[{ transcript: 'correo' }]] });
+    const stop = vi.fn();
+    ui.permiso.resolve({ getTracks: () => [{ stop }] });
+    await tick();
+    expect(stop).toHaveBeenCalledOnce();
+    expect(anterior.abort).toHaveBeenCalledOnce();
+    expect(anterior.start).toHaveBeenCalledOnce();
+    expect(ui.camara).toHaveBeenCalledOnce();
+    expect(ui.peticiones).toHaveLength(0);
+    expect(ui.porId('hablar').getAttribute('aria-pressed')).toBe('false');
+    expect(ui.porId('camara').getAttribute('aria-pressed')).toBe('false');
+  });
+
+  it('cerrar paneles no cancela la cámara usada para los gestos', async () => {
+    const ui = montar();
+    ui.porId('camara').click();
+    const stop = vi.fn();
+    ui.permiso.resolve({ getTracks: () => [{ stop }] });
+    await tick();
+    ui.enviar('correo');
+    ui.peticiones[0]?.responder(panel('Correo'));
+    await tick();
+    ui.porId('cerrar').click();
+    expect(ui.paneles.children).toHaveLength(0);
+    expect(stop).not.toHaveBeenCalled();
+    expect(ui.porId('camara').getAttribute('aria-pressed')).toBe('true');
+    ui.ocultar(true);
+    ui.ocultar(false);
+    expect(stop).toHaveBeenCalledOnce();
+    expect(ui.camara).toHaveBeenCalledOnce();
+    expect(ui.porId('camara').getAttribute('aria-pressed')).toBe('false');
+  });
+
+  it('un cambio de pestaña sin dictado no borra el trabajo ni lo vuelve a consultar', async () => {
+    const ui = montar();
+    ui.enviar('música');
+    ui.peticiones[0]?.responder(panel('Música'));
+    await tick();
+    ui.ocultar(true);
+    ui.ocultar(false);
+    expect(ui.paneles.textContent).toContain('Música');
+    expect(ui.peticiones).toHaveLength(1);
+    expect(ui.camara).not.toHaveBeenCalled();
   });
 });
