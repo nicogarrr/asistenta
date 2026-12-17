@@ -69,7 +69,7 @@ export interface ReservaAviso {
 
 export type DecisionAviso =
   | { permitido: true; reserva: ReservaAviso }
-  | { permitido: false; motivo: MotivoRechazoAviso };
+  | { permitido: false; motivo: MotivoRechazoAviso; enCurso?: true };
 
 export interface IntentoAviso {
   /** Carril que quiere avisar: 'vigilante', 'ojo', 'briefing', 'latido'… */
@@ -162,19 +162,22 @@ export class ArbitroAvisos {
     db.prepare('DELETE FROM arbitro_avisos WHERE at <= ?').run(now - DEDUP_MS);
   }
 
-  private esDuplicado(
+  private estadoDuplicado(
     claveHash: string,
     persona: string,
     now: number,
     prioridad: IntentoAviso['prioridad'],
-  ): boolean {
+  ): 'reservado' | 'confirmado' | undefined {
     const row = this.deps.db
       .prepare(
-        `SELECT id FROM arbitro_avisos WHERE clave=? AND COALESCE(persona,'${PERSONA_DEFECTO}')=?
-         AND at>? AND (estado='confirmado' OR expira>?) AND (? <> 'critica' OR prioridad='critica') LIMIT 1`,
+        `SELECT estado FROM arbitro_avisos WHERE clave=? AND COALESCE(persona,'${PERSONA_DEFECTO}')=?
+         AND at>? AND (estado='confirmado' OR expira>?) AND (? <> 'critica' OR prioridad='critica')
+         ORDER BY estado='confirmado' DESC LIMIT 1`,
       )
-      .get(claveHash, persona, now - DEDUP_MS, now, prioridad);
-    return row !== undefined;
+      .get(claveHash, persona, now - DEDUP_MS, now, prioridad) as
+      | { estado: 'reservado' | 'confirmado' }
+      | undefined;
+    return row?.estado;
   }
 
   /** Avisos que cuentan para el presupuesto en la ventana de 24 h. */
@@ -198,13 +201,21 @@ export class ArbitroAvisos {
     return row.at;
   }
 
+  /** Antes de consultar fuentes de la mañana; intentar() vuelve a comprobar al enviar. */
+  admiteResumenes(): boolean {
+    return !this.deps.politica?.().sinResumenes;
+  }
+
   intentar(intento: IntentoAviso): DecisionAviso {
     const now = this.now();
     this.limpiar(now);
     const persona = intento.persona?.trim() || PERSONA_DEFECTO;
     const claveHash = intento.clave ? hashClave(intento.clave) : null;
-    if (claveHash && this.esDuplicado(claveHash, persona, now, intento.prioridad)) {
-      return { permitido: false, motivo: 'duplicado' };
+    const previo = claveHash && this.estadoDuplicado(claveHash, persona, now, intento.prioridad);
+    if (previo) {
+      return previo === 'reservado'
+        ? { permitido: false, motivo: 'duplicado', enCurso: true }
+        : { permitido: false, motivo: 'duplicado' };
     }
     if (intento.prioridad !== 'critica') {
       if (
@@ -219,19 +230,17 @@ export class ArbitroAvisos {
       // nada respecto al silencio de serie de arriba.
       const bloqueo = this.personal.bloqueo(persona, intento.prioridad, now);
       if (bloqueo) return { permitido: false, motivo: bloqueo };
-      // Política consentida en la entrevista (solo la persona dueña: la
-      // entrevista es suya). «Solo urgente» y «sin resúmenes» frenan lo
-      // normal/bajo y el carril de resumen; lo alto y lo crítico pasan.
+      // «Solo urgente» limita lo normal/bajo. «Sin resúmenes» es un veto
+      // explícito a los envíos automáticos, aunque reserven prioridad alta.
+      // Las críticas y las peticiones del dueño no pasan por esta condición.
       const politica =
         persona === PERSONA_DEFECTO ? (this.deps.politica?.() ?? POLITICA_VACIA) : POLITICA_VACIA;
-      if (intento.prioridad !== 'alta') {
-        if (politica.soloUrgente) return { permitido: false, motivo: 'proactividad' };
-        if (
-          politica.sinResumenes &&
-          (intento.carril === 'briefing' || intento.carril === 'resumen')
-        ) {
-          return { permitido: false, motivo: 'proactividad' };
-        }
+      if (
+        (intento.prioridad !== 'alta' && politica.soloUrgente) ||
+        (politica.sinResumenes &&
+          ['briefing', 'briefing-tarde', 'briefing-noche', 'resumen'].includes(intento.carril))
+      ) {
+        return { permitido: false, motivo: 'proactividad' };
       }
       if (intento.respetarSilencio !== false && politica.silencio) {
         const w = wallClock(new Date(now), this.deps.timeZone());
@@ -306,7 +315,7 @@ export class ArbitroAvisos {
     this.limpiar(now);
     const persona = intento.persona?.trim() || PERSONA_DEFECTO;
     const claveHash = intento.clave ? hashClave(intento.clave) : null;
-    if (claveHash && this.esDuplicado(claveHash, persona, now, intento.prioridad)) return false;
+    if (claveHash && this.estadoDuplicado(claveHash, persona, now, intento.prioridad)) return false;
     this.deps.db
       .prepare(
         "INSERT INTO arbitro_avisos(clave,carril,prioridad,estado,at,expira,persona) VALUES (?,?,?,'confirmado',?,?,?)",

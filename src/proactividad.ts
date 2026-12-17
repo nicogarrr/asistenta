@@ -150,7 +150,7 @@ export interface ReservaProactiva {
 }
 export type DecisionProactiva =
   | { permitido: true; reserva: ReservaProactiva }
-  | { permitido: false; motivo: MotivoRechazo };
+  | { permitido: false; motivo: MotivoRechazo; enCurso?: true };
 
 export interface IntentoProactivo {
   carril: string;
@@ -192,14 +192,20 @@ export function crearArbitroProactividad(deps: {
   return {
     intentar(intento) {
       const now = deps.now();
+      // Mismo plazo que las reservas del árbitro global tras un reinicio.
+      db.prepare("DELETE FROM proactividad_avisos WHERE estado='reservado' AND at <= ?").run(
+        now - 10 * 60_000,
+      );
       db.prepare('DELETE FROM proactividad_avisos WHERE at < ?').run(now - DEDUP_MS);
       const clave = intento.clave
         ? createHash('sha256').update(intento.clave).digest('hex').slice(0, 32)
         : null;
       if (clave) {
         const dup = db
-          .prepare('SELECT id FROM proactividad_avisos WHERE clave = ? LIMIT 1')
-          .get(clave);
+          .prepare('SELECT estado FROM proactividad_avisos WHERE clave = ? LIMIT 1')
+          .get(clave) as { estado: string } | undefined;
+        if (dup?.estado === 'reservado')
+          return { permitido: false, motivo: 'duplicado', enCurso: true };
         if (dup) return { permitido: false, motivo: 'duplicado' };
       }
       if (intento.prioridad !== 'critica') {
@@ -944,8 +950,9 @@ export class ProactividadRunner {
       clave: job.clave,
     });
     if (!decision.permitido) {
-      // Duplicado = ya salió por otro carril: la franja queda cerrada hoy.
-      if (decision.motivo === 'duplicado') job.onSettled();
+      // Una reserva puede liberarse o caducar tras un reinicio. Solo una
+      // entrega ya confirmada cierra la franja o el seguimiento pendiente.
+      if (decision.motivo === 'duplicado' && !decision.enCurso) job.onSettled();
       return { lane: job.lane, status: 'blocked', motivo: decision.motivo };
     }
     const composed = await job.compose().catch((err: unknown) => {

@@ -135,7 +135,9 @@ export function createBriefingDeps(deps: BriefingDepsInput): {
   const briefingDeps: DailyBriefingDeps = {
     // PA_BRIEFING enciende el de la mañana; «/briefings manana off» lo apaga.
     enabled: () =>
-      envOn(process.env.PA_BRIEFING) && proactividadStore.config().briefings.manana.enabled,
+      envOn(process.env.PA_BRIEFING) &&
+      proactividadStore.config().briefings.manana.enabled &&
+      arbitroAvisos.admiteResumenes(),
     now: () => new Date(),
     // Si el dueño dijo «no me escribas antes de las 10», el de las 8 sale a las 10.
     // «/briefings manana 9:00» mueve la hora; sin tocarlo manda PA_BRIEFING_HOUR.
