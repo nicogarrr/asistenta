@@ -55,11 +55,22 @@ La comprobación es opcional y no detecta cambios fuera del texto que devuelve e
 
 En PC, combina look y mapOnly para recibir los controles tras una acción sin adjuntar la imagen posterior. La verificación interna puede seguir comparando imágenes en el equipo. Si el mapa no está disponible, pide una captura por separado.
 
+## Cuando falta un rótulo en el árbol del iPhone
+
+Si `leer` encuentra botones de la aplicación pero falta un texto dibujado dentro de una web o un mapa, puedes pedir una **posición aproximada**, no un toque. Esta opción está apagada por defecto. Con el puente privado ya autorizado, actualiza **Asistenta y su puente Python** y activa `PA_MOVIL_VISION_LOCAL=1` al arrancar Asistenta. Para desactivarla quita la variable y reinicia. Ejemplo de llamada a `movil_control`:
+
+    {"plataforma":"iphone","action":"leer","localizar":"Estación"}
+
+- No combines `localizar` con otros parámetros. Si aparece una sola vez, la herramienta puede indicar, por ejemplo, «(190, 316) en puntos». No lo dividas por dos ni por tres. Comprueba de nuevo la pantalla antes de decidir: **no es una referencia de vista, un permiso, un acuse ni una prueba de que el texto sea pulsable**. Una acción posterior sigue necesitando su propia aprobación. No se repite ningún gesto.
+- El puente consulta `device_info`, dos pares de `page_source` visible y `screen_text` y de nuevo `device_info`: como máximo seis lecturas, con presupuesto de 10 s en el puente y 12 s en el cliente, sin reintentos. Vision reconoce en el iPhone el texto que se ve. El árbol y las líneas reconocidas pasan por el puente privado; esta operación no devuelve al modelo imágenes, textos de la pantalla ni sus huellas. No llama a servicios externos de visión.
+- Se exige nombre completo, conservando tildes, confianza de Vision de al menos 0,8 y dos muestras coincidentes. Sin propuesta si faltan datos, hay duplicados, teclado, bloqueo, campo protegido, carga o superposición detectados, o si cambian la app, el tamaño, el árbol o el OCR. Tampoco se aprovecha una respuesta tardía tras una cancelación, corrección o movimiento concurrente en el mismo controlador.
+- Requiere que el [runner iCTRL](https://github.com/nicogarrr/stardive-windows/blob/5db30f46d5c62d6a09132596fd75f8fb8eae4dca/vendor/iCTRL/iCTRLUITests/ActionHandler.swift) ya emparejado exponga esas operaciones y sus metadatos. Un puente o runner incompatible no da posición. Sin garantías sobre iconos, textos mal reconocidos, cambios entre muestras o tras la segunda, ni superposiciones que iCTRL no detecte. Validado con respuestas simuladas, no en un iPhone físico.
+
 ## Procedencia y pruebas
 
 Importación parcial de [Stardive-Windows 5db30f4](https://github.com/nicogarrr/stardive-windows/tree/5db30f4) en deploy/stardive, con licencias y avisos Apache-2.0. Incluye puente, emparejamiento y cliente iCTRL adaptados. El runner iOS se instala aparte. Sin servidor de depuración de la app (8201).
 
-Pruebas reproducibles sin hardware con `python -B deploy/stardive/windows/test_puente.py` y `npx vitest run test/movil-control.test.ts test/movil-run-guard.test.ts test/movil-recibo-final.test.ts test/movil-puente-http.test.ts test/iphone-stardive-hex.test.ts test/soniox-skydive.test.ts`. Verifican contratos y HTTP local, no una sesión con un teléfono real.
+Pruebas reproducibles sin hardware con `python -B deploy/stardive/windows/test_puente.py` y `npx vitest run test/movil-control.test.ts test/movil-localizar.test.ts test/movil-run-guard.test.ts test/movil-recibo-final.test.ts test/movil-puente-http.test.ts test/iphone-stardive-hex.test.ts test/soniox-skydive.test.ts`. Verifican contratos y HTTP local, no una sesión con un teléfono real.
 
 ### Medir el puente sin teléfono
 

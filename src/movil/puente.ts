@@ -15,6 +15,7 @@
  * Sin probar en iPhone/Android reales: los tests usan un puente simulado.
  */
 
+import { randomBytes } from 'node:crypto';
 import { crc32 } from 'node:zlib';
 
 export type PlataformaMovil = 'iphone' | 'android';
@@ -61,7 +62,13 @@ export interface RespuestaMovil {
 
 export type PuenteFetch = (
   input: string,
-  init?: { method?: string; headers?: Record<string, string>; body?: string; signal?: AbortSignal },
+  init?: {
+    method?: string;
+    headers?: Record<string, string>;
+    body?: string;
+    signal?: AbortSignal;
+    redirect?: 'error';
+  },
 ) => Promise<{ ok: boolean; status: number; text: () => Promise<string> }>;
 
 export const PUENTE_URL_POR_DEFECTO = 'http://127.0.0.1:8790';
@@ -160,6 +167,47 @@ export class PuenteMovil {
 
   static desdeEnv(env: NodeJS.ProcessEnv = process.env): PuenteMovil {
     return new PuenteMovil(puenteUrl(env), (env.PA_MOVIL_PUENTE_TOKEN ?? '').trim());
+  }
+
+  /** Observación optativa de iCTRL, fuera del protocolo de entrega y de los gestos. */
+  async localizar(nombre: string, signal?: AbortSignal) {
+    if (signal?.aborted) return null;
+    const solicitud = randomBytes(16).toString('hex');
+    const maxMs = Math.min(this.timeoutMs, 12_000);
+    const limite = performance.now() + maxMs;
+    const plazo = AbortSignal.timeout(maxMs);
+    try {
+      const r = await this.fetchFn(`${this.url}/rpc`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${this.token}` },
+        body: JSON.stringify({ plataforma: 'iphone', accion: 'localizar', nombre, solicitud }),
+        redirect: 'error',
+        signal: signal ? AbortSignal.any([signal, plazo]) : plazo,
+      });
+      if (!r.ok) return null;
+      const datos = JSON.parse(await r.text());
+      if (
+        signal?.aborted ||
+        plazo.aborted ||
+        performance.now() >= limite ||
+        datos?.ok !== true ||
+        datos.solicitud !== solicitud ||
+        datos.entrega !== undefined ||
+        datos.propuesta?.unidad !== 'puntos'
+      )
+        return null;
+      const { x, y, ancho, alto } = datos.propuesta;
+      if (
+        ![x, y, ancho, alto].every((n) => Number.isInteger(n) && n > 0 && n <= 65535) ||
+        x >= ancho ||
+        y >= alto
+      )
+        return null;
+      // No reenviar etiquetas, pistas, cuerpos de error ni imágenes del puente.
+      return { x: Number(x), y: Number(y), unidad: 'puntos' as const };
+    } catch {
+      return null;
+    }
   }
 
   async llamar(peticion: PeticionMovil, signal?: AbortSignal): Promise<RespuestaMovil> {
