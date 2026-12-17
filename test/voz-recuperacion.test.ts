@@ -176,6 +176,18 @@ describe('/voz: recuperar la conversación tras una respuesta fallida', () => {
       };
       if (fin === 'antes') await cerrarAnterior();
       expect(p.pedir).toHaveBeenCalledTimes(1);
+      if (fallo === 'corte') {
+        expect(p.reintentar?.hidden).toBe(true);
+        await p.click('reintentar');
+        await cerrarAnterior();
+        expect(p.pedir).toHaveBeenCalledTimes(1);
+        expect(p.micro).toHaveBeenCalledTimes(1);
+        expect(p.voces.map((u) => u.text).join(' ')).toContain(
+          'No he podido confirmar el resultado',
+        );
+        expect(p.voces.map((u) => u.text)).not.toContain('Descartada.');
+        return;
+      }
       expect(p.reintentar?.hidden).toBe(false);
       await p.click('reintentar');
       if (fin === 'durante') await cerrarAnterior();
@@ -204,7 +216,10 @@ describe('/voz: recuperar la conversación tras una respuesta fallida', () => {
     await p.nota();
     expect(p.pausas).toHaveBeenCalled();
     expect(p.revocar.mock.calls).toEqual([['blob:0']]);
-    await p.click('reintentar');
+    expect(p.reintentar?.hidden).toBe(true);
+    p.voces.at(-1)?.onend?.();
+    await p.nota(); // otra nota manual, no un reenvío del POST truncado
+    expect(p.pedir.mock.calls[0]?.[1]?.body).not.toBe(p.pedir.mock.calls[1]?.[1]?.body);
     expect(p.finales).toHaveLength(2);
     p.inicios[0]?.reject(new Error('play interrumpido'));
     await tick();
