@@ -104,7 +104,15 @@ async function comandoOauth(args: readonly string[], d: ComandoDeps): Promise<nu
         `Abre este enlace en el navegador de este mismo PC y acepta SOLO la casilla de ${descriptor(id).nombre} (scope ${scopes.join(' ')}):\n`,
       );
       d.out(`${flujo.url}\n`);
-      await flujo.done;
+      const { scopes: concedidos } = await flujo.done;
+      // Una respuesta válida de Google puede incluir solo permisos anteriores.
+      // No confirmar la ficha pedida si no se ha concedido su permiso de lectura.
+      if (!scopes.every((s) => concedidos.includes(s))) {
+        d.err(
+          `Google no concedió el permiso de lectura solicitado. Repite «pa conexiones oauth conectar ${id}» y acepta solo su casilla.\n`,
+        );
+        return 1;
+      }
       // Ficha vinculada: el diagnóstico y la búsqueda unificada ven la cuenta
       // sin duplicar el token (el refresh vive solo en la bóveda Google).
       const previa = d.registro
@@ -124,7 +132,7 @@ async function comandoOauth(args: readonly string[], d: ComandoDeps): Promise<nu
         d.registro.confirmarVinculada(nueva.id);
       }
       d.out(
-        `Listo: ${descriptor(id).nombre} conectado en solo lectura. Compruébalo con «pa conexiones diagnostico».\n`,
+        `Permiso de lectura registrado: ${descriptor(id).nombre}. Compruébalo con «pa conexiones oauth».\n`,
       );
       return 0;
     }
@@ -162,7 +170,7 @@ async function comandoOauth(args: readonly string[], d: ComandoDeps): Promise<nu
 
 export async function comandoConexiones(args: readonly string[], d: ComandoDeps): Promise<number> {
   if (args.length === 0 || (args.length === 1 && args[0] === 'listar')) {
-    d.out(`${vistaConexiones(d.registro).text}\n`);
+    d.out(`${vistaConexiones(d.registro, undefined, d.env).text}\n`);
     return 0;
   }
   if (args.length === 1 && args[0] === 'historial') {
@@ -185,7 +193,9 @@ export async function comandoConexiones(args: readonly string[], d: ComandoDeps)
       );
       return 2;
     }
-    const texto = `Desconectar ${ficha.conector} (${ficha.cuenta || ficha.id}): se revoca la ficha y se borra su token local. ¿Seguro?`;
+    const texto = ficha.vinculada
+      ? `Se revocará la ficha local de ${ficha.conector}, no el permiso en Google. ¿Seguro?`
+      : `Desconectar ${ficha.conector} (${ficha.cuenta || ficha.id}): se revoca la ficha y se borra su token local. ¿Seguro?`;
     let confirmado = false;
     if (si) {
       d.out(`${texto} (confirmado con --si)\n`);
@@ -200,13 +210,15 @@ export async function comandoConexiones(args: readonly string[], d: ComandoDeps)
       return 1;
     }
     const r = await d.registro.revocar(id);
-    d.out(
-      `Desconectada: ficha revocada, token local ${r.tokenBorrado ? 'borrado' : 'SIN borrar (reintenta el mismo comando)'}, ` +
-        `proveedor: ${r.proveedor}.\n`,
-    );
-    if (ficha.vinculada === 'google_oauth') {
+    if (ficha.vinculada) {
       d.out(
-        'Era una ficha vinculada a Google OAuth: para revocar también el consentimiento en Google, «pa google desconectar».\n',
+        'Ficha local revocada. Para retirar el permiso compartido de Google: «pa google desconectar».\n',
+      );
+      if (!r.tokenBorrado) d.out('Borrado local sin confirmar. Reintenta el mismo comando.\n');
+    } else {
+      d.out(
+        `Desconectada: ficha revocada, token local ${r.tokenBorrado ? 'borrado' : 'SIN borrar (reintenta el mismo comando)'}, ` +
+          `proveedor: ${r.proveedor}.\n`,
       );
     }
     return r.tokenBorrado ? 0 : 1;

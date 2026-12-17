@@ -1,6 +1,6 @@
 import { sliceSafe } from '../text.js';
-import { diagnosticarConexiones, textoDiagnostico } from './diagnostico.js';
-import type { Estado, Ficha, RegistroConexiones, ResultadoRevocacion } from './ficha.js';
+import { diagnosticarConexiones, estadoFichaLocal, textoDiagnostico } from './diagnostico.js';
+import type { Ficha, RegistroConexiones, ResultadoRevocacion } from './ficha.js';
 
 /**
  * /conexiones, pieza 3: el texto y los botones del panel, y qué hace cada botón.
@@ -36,7 +36,9 @@ const NOMBRE: Record<Ficha['conector'], string> = {
   drive: 'Drive',
   mensajeria: 'Mensajería',
 };
-const ESTADO: Record<Estado, string> = {
+const ESTADO: Record<ReturnType<typeof estadoFichaLocal>, string> = {
+  apagado: 'lectura apagada',
+  sin_verificar: 'permiso de Google sin verificar · pa conexiones oauth',
   no_conectada: 'no conectada',
   pendiente: 'pendiente de tu autorización',
   conectada: 'conectada ✓',
@@ -49,10 +51,10 @@ function recortar(texto: string, max: number): string {
   return limpio.length > max ? `${sliceSafe(limpio, max - 1)}…` : limpio;
 }
 
-function linea(f: Ficha): string {
+function linea(f: Ficha, env: Record<string, string | undefined>): string {
   const partes = [
     `${NOMBRE[f.conector]}${f.cuenta ? ` (${recortar(f.cuenta, 60)})` : ''}`,
-    ESTADO[f.estado],
+    ESTADO[estadoFichaLocal(f, env)],
   ];
   if (f.estado === 'conectada') {
     partes.push(
@@ -75,7 +77,11 @@ function revocables(fichas: Ficha[]): Ficha[] {
   return fichas.filter((f) => f.estado !== 'revocada' || f.tokenSinBorrar);
 }
 
-export function vistaConexiones(registro: RegistroConexiones, aviso?: string): Vista {
+export function vistaConexiones(
+  registro: RegistroConexiones,
+  aviso?: string,
+  env: Record<string, string | undefined> = process.env,
+): Vista {
   const fichas = registro.listar();
   const cabecera = aviso ? `${aviso}\n\n` : '';
   if (fichas.length === 0) {
@@ -92,7 +98,7 @@ export function vistaConexiones(registro: RegistroConexiones, aviso?: string): V
   if (registro.usos().length > 0) buttons.push({ label: 'Historial', action: CB_HISTORIAL });
   buttons.push({ label: 'Conectar GitHub', action: CB_CONECTAR_GITHUB });
   return {
-    text: `${cabecera}Cuentas conectadas:\n${fichas.map(linea).join('\n')}`,
+    text: `${cabecera}Cuentas conectadas:\n${fichas.map((f) => linea(f, env)).join('\n')}`,
     buttons,
   };
 }
@@ -121,6 +127,10 @@ export function vistaHistorial(registro: RegistroConexiones): Vista {
 
 function resumen(r: ResultadoRevocacion, f: Ficha | undefined): string {
   const nombre = f ? NOMBRE[f.conector] : 'La cuenta';
+  if (f?.vinculada) {
+    const aviso = r.tokenBorrado ? '' : ' No se ha podido confirmar el borrado local.';
+    return `${nombre}: ficha local revocada.${aviso} Para retirar el permiso compartido de Google: «pa google desconectar».`;
+  }
   const partes = [
     r.proveedor === 'ya_revocada'
       ? `${nombre} ya estaba revocada.`
