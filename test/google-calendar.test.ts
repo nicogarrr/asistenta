@@ -136,7 +136,9 @@ describe('Google Calendar', () => {
     const g = fakeGoogle([]);
     const deps = { vault, fetch: g.fn, print: (l: string) => lines.push(l) };
     expect(await googleCommand(['estado'], deps)).toBe(0);
-    expect(lines.at(-1)).toBe('Google conectado: leo tu Calendar.');
+    expect(lines.at(-1)).toBe(
+      'Google: permisos registrados para leer el calendario. No he comprobado la lectura de datos.',
+    );
     expect(await googleCommand(['desconectar'], deps)).toBe(0);
     expect(m.has(GOOGLE_KEYS.refreshToken)).toBe(false);
     expect(await googleCommand(['estado'], deps)).toBe(1);
@@ -147,8 +149,12 @@ describe('Google Calendar', () => {
 
   it('cli.ts conecta pa google y el calendario de Google solo en el chat privado', () => {
     const cli = readFileSync(new URL('../src/cli.ts', import.meta.url), 'utf8');
+    const threadToolsSrc = readFileSync(
+      new URL('../src/daemon/thread-tools.ts', import.meta.url),
+      'utf8',
+    );
     expect(cli).toContain("case 'google':");
-    expect(cli).toMatch(
+    expect(threadToolsSrc).toMatch(
       /readGoogle: \(\) =>\s*isOwnerDm\(inboundFor\(thread\), vigilanteOwnerId\)\s*\?\s*googleCalendarReader\(\)\(\)/,
     );
   });

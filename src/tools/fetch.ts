@@ -1,7 +1,11 @@
-import { lookup as dnsLookup } from 'node:dns/promises';
 import { BlockList, isIP } from 'node:net';
 import type { AgentTool } from '@earendil-works/pi-agent-core';
 import { lazySchema, Type } from '../core/lazy-schema.js';
+import { defaultHostResolver, type HostResolver } from '../host-resolver.js';
+
+export type { HostResolver } from '../host-resolver.js';
+export { setHostResolverForTests } from '../host-resolver.js';
+
 import { log, logHost } from '../log.js';
 import {
   fetchYoutubeTranscript,
@@ -291,11 +295,6 @@ export function isPublicIp(ip: string): boolean {
   return !PRIVATE_RANGES.check(ip, family === 6 ? 'ipv6' : 'ipv4');
 }
 
-export type HostResolver = (host: string) => Promise<string[]>;
-
-const defaultResolver: HostResolver = async (host) =>
-  (await dnsLookup(host, { all: true })).map((a) => a.address);
-
 /**
  * Lexical gate plus DNS: every address the name resolves to must be public. Fails
  * closed (a name that does not resolve is refused). Residual risk, stated honestly:
@@ -304,7 +303,7 @@ const defaultResolver: HostResolver = async (host) =>
  */
 export async function isFetchableResolved(
   url: string,
-  resolve: HostResolver = defaultResolver,
+  resolve: HostResolver = defaultHostResolver(),
 ): Promise<boolean> {
   if (!isFetchable(url)) return false;
   const host = new URL(url).hostname.replace(/^\[(.*)\]$/, '$1');
@@ -335,6 +334,13 @@ export interface FetchedPage {
  * 30 s del timeout (cientos de MB) antes de recortar a `maxChars`.
  */
 export const MAX_FETCH_BYTES = 10 * 1024 * 1024;
+/**
+ * Tope por defecto del texto devuelto. Era 20k, por encima del recorte genérico
+ * de resultados (16k): el exceso viajaba para ser cortado después perdiendo la
+ * cola sin nota útil. 12k deja el resultado entero bajo el genérico y el modelo
+ * puede pedir más con `maxChars` si el dato decisivo está más abajo.
+ */
+export const DEFAULT_FETCH_MAX_CHARS = 12_000;
 
 /** Juego de caracteres declarado: cabecera Content-Type o, si no, `<meta charset>`. */
 function charsetOf(contentType: string, bytes: Uint8Array): string {
@@ -434,7 +440,7 @@ export async function fetchPage(
   url: string,
   opts: { format?: 'text' | 'markdown' | 'html'; maxChars?: number; timeoutMs?: number } = {},
 ): Promise<FetchedPage> {
-  const limit = opts.maxChars ?? 20_000;
+  const limit = opts.maxChars ?? DEFAULT_FETCH_MAX_CHARS;
   const timeoutMs = opts.timeoutMs ?? 30_000;
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
@@ -497,7 +503,7 @@ export async function fetchPage(
     const truncated = capped || text.length > limit;
     const content =
       text.length > limit
-        ? `${text.slice(0, limit)}\n\n[truncated at ${limit} chars]`
+        ? `${text.slice(0, limit)}\n\n[truncated at ${limit} chars; pass a larger maxChars if you need more]`
         : capped
           ? `${text}\n\n[truncated at ${MAX_FETCH_BYTES} bytes]`
           : text;
@@ -527,7 +533,7 @@ export interface FetchToolDeps {
 }
 
 export function createFetchTool(
-  defaultMaxChars = 20_000,
+  defaultMaxChars = DEFAULT_FETCH_MAX_CHARS,
   deps: FetchToolDeps = {},
 ): AgentTool<ReturnType<typeof FetchParams>> {
   return {
@@ -557,7 +563,7 @@ export function createFetchTool(
           const limit = args.maxChars ?? defaultMaxChars;
           const text =
             subs.text.length > limit
-              ? `${subs.text.slice(0, limit)}\n\n[truncated at ${limit} chars]`
+              ? `${subs.text.slice(0, limit)}\n\n[truncated at ${limit} chars; pass a larger maxChars if you need more]`
               : subs.text;
           return {
             content: [

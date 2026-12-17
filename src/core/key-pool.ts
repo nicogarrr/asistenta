@@ -69,3 +69,28 @@ export function parseExtraKeys(raw: string | undefined): string[] {
     ),
   ].slice(0, 8);
 }
+
+/**
+ * Registro compartido por proceso de KeyPools por (endpoint + huella de claves).
+ * Así, si una clave agota cuota (429) en el hilo A, el hilo B, los subagentes y
+ * las rutinas ven el cooldown inmediatamente en vez de volver a golpearla.
+ */
+const sharedPools = new Map<string, { signature: string; pool: KeyPool }>();
+
+export function sharedKeyPool(
+  scopeKey: string,
+  keys: readonly string[],
+  opts: { cooldownMs?: number; now?: () => number } = {},
+): KeyPool {
+  const clean = [...new Set(keys.map((k) => k.trim()).filter((k) => k !== ''))];
+  const signature = `${clean.length}:${clean.join('\0')}`;
+  const existing = sharedPools.get(scopeKey);
+  if (existing && existing.signature === signature) return existing.pool;
+  const pool = new KeyPool(clean, opts);
+  sharedPools.set(scopeKey, { signature, pool });
+  return pool;
+}
+
+export function resetSharedKeyPoolsForTests(): void {
+  sharedPools.clear();
+}

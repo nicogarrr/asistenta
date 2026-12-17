@@ -80,10 +80,77 @@ export function pkce(): { verifier: string; challenge: string } {
   return { verifier, challenge: b64url(createHash('sha256').update(verifier).digest()) };
 }
 
-/** Una URL de endpoint solo vale si pasa la misma regla que el servidor MCP. */
-function okUrl(raw: unknown, what: string): string {
+function normalizeHostname(hostname: string): string {
+  const lower = hostname.trim().toLowerCase().replace(/\.$/, '');
+  return lower.startsWith('[') && lower.endsWith(']') ? lower.slice(1, -1) : lower;
+}
+
+function parseIpv4Octets(host: string): [number, number, number, number] | null {
+  const m = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(host);
+  if (!m) return null;
+  const nums = [Number(m[1]), Number(m[2]), Number(m[3]), Number(m[4])] as const;
+  if (nums.some((n) => n < 0 || n > 255)) return null;
+  return [nums[0], nums[1], nums[2], nums[3]];
+}
+
+function mappedIpv4Octets(host: string): [number, number, number, number] | null {
+  if (!host.startsWith('::ffff:')) return null;
+  const tail = host.slice('::ffff:'.length);
+  const dotted = parseIpv4Octets(tail);
+  if (dotted) return dotted;
+  const hex = /^([0-9a-f]{1,4}):([0-9a-f]{1,4})$/.exec(tail);
+  if (!hex?.[1] || !hex[2]) return null;
+  const hi = Number.parseInt(hex[1], 16);
+  const lo = Number.parseInt(hex[2], 16);
+  return [(hi >> 8) & 0xff, hi & 0xff, (lo >> 8) & 0xff, lo & 0xff];
+}
+
+/** ¿El host apunta a loopback (`localhost`, `127.0.0.0/8`, `::1`, `::ffff:127.*`)? */
+export function isLoopbackHostname(hostname: string): boolean {
+  const h = normalizeHostname(hostname);
+  if (!h) return false;
+  if (h === 'localhost' || h.endsWith('.localhost') || h === '::1' || h === '0:0:0:0:0:0:0:1') {
+    return true;
+  }
+  const v4 = parseIpv4Octets(h) ?? mappedIpv4Octets(h);
+  return v4 !== null && v4[0] === 127;
+}
+
+/** ¿El host es loopback, red privada (RFC1918/CGNAT/ULA), link-local (metadatos cloud) o 0.0.0.0? */
+export function isPrivateOrLoopbackHost(hostname: string): boolean {
+  const h = normalizeHostname(hostname);
+  if (!h) return true;
+  if (isLoopbackHostname(h)) return true;
+  if (h === '::' || h === '0:0:0:0:0:0:0:0') return true;
+  if (h.endsWith('.local') || h.endsWith('.internal')) return true;
+  const v4 = parseIpv4Octets(h) ?? mappedIpv4Octets(h);
+  if (v4) {
+    const [a, b] = v4;
+    if (a === 0 || a === 10 || a === 127) return true;
+    if (a === 169 && b === 254) return true;
+    if (a === 172 && b >= 16 && b <= 31) return true;
+    if (a === 192 && b === 168) return true;
+    if (a === 100 && b >= 64 && b <= 127) return true;
+    return false;
+  }
+  // IPv6 link-local (fe80::/10) y unique-local (fc00::/7)
+  if (/^(?:fe[89ab][0-9a-f]?|f[cd][0-9a-f]{2}):/i.test(h)) return true;
+  return false;
+}
+
+/**
+ * Una URL de endpoint solo vale si pasa la misma regla que el servidor MCP y
+ * además no apunta a redes privadas ni loopback (salvo que el propio servidor
+ * MCP sea loopback y el destino también sea loopback).
+ */
+function okUrl(raw: unknown, what: string, allowLoopback = false): string {
   const u = typeof raw === 'string' ? checkMcpUrl(raw) : null;
   if (!u) throw new Error(`OAuth: ${what} no permitido (https, o http solo a localhost).`);
+  if (isPrivateOrLoopbackHost(u.hostname)) {
+    if (!(allowLoopback && isLoopbackHostname(u.hostname))) {
+      throw new Error(`OAuth: ${what} apunta a una dirección privada o local no permitida.`);
+    }
+  }
   return u.toString();
 }
 
@@ -139,6 +206,7 @@ export async function discoverAuthServer(
   f: FetchFn = fetch,
 ): Promise<AuthServerInfo> {
   const server = new URL(serverUrl);
+  const allowLoopback = isLoopbackHostname(server.hostname);
   const origin = server.origin;
   const candidates: string[] = [];
   const hinted = resourceMetadataFromHeader(wwwAuthenticate);
@@ -153,7 +221,9 @@ export async function discoverAuthServer(
   candidates.push(`${origin}/.well-known/oauth-protected-resource`);
   let issuer: string | undefined;
   for (const c of candidates) {
-    const r = await call(f, okUrl(c, 'metadatos del recurso')).catch(() => undefined);
+    const r = await call(f, okUrl(c, 'metadatos del recurso', allowLoopback)).catch(
+      () => undefined,
+    );
     if (r?.status === 200 && isRecord(r.json) && Array.isArray(r.json.authorization_servers)) {
       // RFC 9728 §3.3: el `resource` de los metadatos debe ser el recurso consultado;
       // si no, esos metadatos son de otro recurso (mix-up) y no se usan.
@@ -164,13 +234,13 @@ export async function discoverAuthServer(
       }
       const first = r.json.authorization_servers.find((x) => typeof x === 'string');
       if (typeof first === 'string') {
-        issuer = okUrl(first, 'servidor de autorización');
+        issuer = okUrl(first, 'servidor de autorización', allowLoopback);
         break;
       }
     }
   }
   // Sin metadatos del recurso, la especificación manda usar el propio origen.
-  issuer ??= origin;
+  issuer ??= okUrl(origin, 'servidor de autorización', allowLoopback);
   const iss = new URL(issuer);
   const ipath = iss.pathname.replace(/\/$/, '');
   const metaUrls = [
@@ -178,7 +248,9 @@ export async function discoverAuthServer(
     `${iss.origin}/.well-known/openid-configuration${ipath}`,
   ];
   for (const u of metaUrls) {
-    const r = await call(f, okUrl(u, 'metadatos del servidor')).catch(() => undefined);
+    const r = await call(f, okUrl(u, 'metadatos del servidor', allowLoopback)).catch(
+      () => undefined,
+    );
     if (r?.status !== 200 || !isRecord(r.json)) continue;
     const j = r.json;
     // RFC 8414 §3.3: el `issuer` devuelto debe ser idéntico al que originó la URL.
@@ -192,18 +264,28 @@ export async function discoverAuthServer(
       throw new Error('OAuth: el servidor no admite PKCE S256; no lo uso.');
     }
     return {
-      authorizationEndpoint: okUrl(j.authorization_endpoint, 'authorization_endpoint'),
-      tokenEndpoint: okUrl(j.token_endpoint, 'token_endpoint'),
+      authorizationEndpoint: okUrl(
+        j.authorization_endpoint,
+        'authorization_endpoint',
+        allowLoopback,
+      ),
+      tokenEndpoint: okUrl(j.token_endpoint, 'token_endpoint', allowLoopback),
       ...(typeof j.registration_endpoint === 'string'
-        ? { registrationEndpoint: okUrl(j.registration_endpoint, 'registration_endpoint') }
+        ? {
+            registrationEndpoint: okUrl(
+              j.registration_endpoint,
+              'registration_endpoint',
+              allowLoopback,
+            ),
+          }
         : {}),
     };
   }
   // Servidores sin metadatos: los endpoints por defecto de la especificación 2025-03-26.
   return {
-    authorizationEndpoint: okUrl(`${iss.origin}/authorize`, 'authorize'),
-    tokenEndpoint: okUrl(`${iss.origin}/token`, 'token'),
-    registrationEndpoint: okUrl(`${iss.origin}/register`, 'register'),
+    authorizationEndpoint: okUrl(`${iss.origin}/authorize`, 'authorize', allowLoopback),
+    tokenEndpoint: okUrl(`${iss.origin}/token`, 'token', allowLoopback),
+    registrationEndpoint: okUrl(`${iss.origin}/register`, 'register', allowLoopback),
   };
 }
 
@@ -299,9 +381,10 @@ export async function refreshMcpToken(
     ) {
       return undefined;
     }
+    const allowLoopback = isLoopbackHostname(new URL(parsed.resource).hostname);
     meta = {
       clientId: parsed.clientId,
-      tokenEndpoint: okUrl(parsed.tokenEndpoint, 'token_endpoint'),
+      tokenEndpoint: okUrl(parsed.tokenEndpoint, 'token_endpoint', allowLoopback),
       resource: parsed.resource,
       ...(typeof parsed.clientSecret === 'string' ? { clientSecret: parsed.clientSecret } : {}),
     };
@@ -337,7 +420,12 @@ export interface ConnectOptions {
 export async function connectMcpOAuth(o: ConnectOptions): Promise<void> {
   const f = o.fetch ?? fetch;
   const keys = mcpKeys(o.name);
-  const serverUrl = okUrl(o.url, 'URL del servidor');
+  const parsedServer = checkMcpUrl(o.url);
+  const serverUrl = okUrl(
+    o.url,
+    'URL del servidor',
+    parsedServer ? isLoopbackHostname(parsedServer.hostname) : false,
+  );
   // Un POST sin credenciales saca la pista WWW-Authenticate del servidor.
   const probe = await call(f, serverUrl, {
     method: 'POST',

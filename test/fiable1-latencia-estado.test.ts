@@ -54,7 +54,8 @@ describe('/estado dice cuánto tarda en contestar', () => {
 
   it('el daemon mide cada respuesta de Telegram y /estado no bloquea leyendo el log', () => {
     const cli = readFileSync('src/cli.ts', 'utf8');
-    expect(cli).toMatch(/latency\.record\(sinceReceived/);
+    const runTurnSrc = readFileSync('src/daemon/run-turn.ts', 'utf8');
+    expect(runTurnSrc).toMatch(/latency\.record\(sinceReceived/);
     expect(cli).toMatch(/latency: latencyLine\(latency\.summary\(\)\)/);
     expect(cli).toMatch(/summarizeLog\(await readFile\(/);
     expect(cli).not.toMatch(/summarizeLog\(readFileSync\(/);

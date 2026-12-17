@@ -81,7 +81,11 @@ describe('McpClient', () => {
     expect(tools[0]?.inputSchema).toMatchObject({ type: 'object' });
 
     const result = await client.callTool('echo', { hola: 'mundo' });
-    expect(result).toEqual({ text: JSON.stringify({ hola: 'mundo' }), isError: false });
+    expect(result).toEqual({
+      text: JSON.stringify({ hola: 'mundo' }),
+      isError: false,
+      attachments: [{ type: 'image', mimeType: 'image/png', data: 'AAAA' }],
+    });
   });
 
   it('marca isError cuando la tool remota falla', async () => {
@@ -102,7 +106,9 @@ describe('McpClient', () => {
   });
 
   it('rechaza por timeout cuando el servidor no responde', async () => {
-    const client = clientFor(['--hang-tools'], 200);
+    // 2 s: el timeout cubre también el spawn+initialize de start(); con 200 ms
+    // una máquina cargada tumbaba el arranque y no se probaba callTool.
+    const client = clientFor(['--hang-tools'], 2_000);
     await client.start();
     await expect(client.callTool('echo', {})).rejects.toThrow(/Tiempo de espera agotado/);
   });

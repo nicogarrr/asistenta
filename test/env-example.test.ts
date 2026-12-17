@@ -10,11 +10,13 @@ import { describe, expect, it } from 'vitest';
  */
 const INTERNAL = new Set([
   'PA_CAPTURE', // screen/windows.ts → script de captura
+  'PA_CURSOR', // screen/windows.ts: marcador de salida del script de cursor, no una variable
   'PA_SIZE',
   'PA_CONTROL_LEAF', // windows-control-native.ts → proceso hijo
   'PA_CONTROL_MODE',
   'PA_CONTROL_STATE',
   'PA_FOREGROUND_PID',
+  'PA_FG', // tools/windows.ts: marcador interno del pid en primer plano en la lista
   'PA_TTS_TEXT', // voice/tts.ts → proceso hijo
   'PA_TTS_WAV',
   'PA_SPK_FILE',

@@ -81,6 +81,8 @@ export function approvalReasonSpanish(reason: string): string {
       'Es un comando destructivo o que eleva privilegios',
     'runs a shell command': 'Ejecuta un comando de terminal',
     'not on the allow list': 'No está en la lista de acciones permitidas',
+    'downloads a file from the page or uploads a file from this PC':
+      'Descarga un fichero de la página o sube un fichero de este PC',
   };
   return Object.hasOwn(reasons, reason) ? (reasons[reason] ?? reason) : reason;
 }
@@ -93,6 +95,10 @@ export function formatApproval(
   const showArgs = opts.showArgs ?? true;
   reason = approvalReasonSpanish(reason);
   const target = typeof call.args._target === 'string' ? call.args._target : '';
+  const uploadWarning =
+    call.tool === 'browser' && call.args.action === 'upload'
+      ? 'La página podría enviar el fichero automáticamente al seleccionarlo.'
+      : '';
   // cuentas: si la herramienta resolvió el nombre a una web exacta (gateHint), se pregunta por esa.
   const exactSite = /^[a-z0-9-]+(\.[a-z0-9-]+)+$/.test(target) ? target : '';
   if (call.tool === 'cuentas' && call.args.action === 'codigo_registro') {
@@ -122,6 +128,18 @@ export function formatApproval(
     const shown = at > 0 ? `${correo.charAt(0)}…${correo.slice(at)}` : correo;
     const question = `Voy a crear tu cuenta en ${sitio} con tu correo ${shown}. ¿Confirmo?`;
     return withinBudget(question, question, 'cuentas');
+  }
+  if (call.tool === 'servicio' && call.args.action === 'instalar' && target) {
+    // Lo declarado para instalar (method + installRef, vía gateHint): nunca se aprueba
+    // un comando local o imagen Docker a ciegas solo por el nombre del servicio.
+    if (hasInvisible(target)) return deniedInvisible('servicio');
+    if (redactSecrets(target) !== target) return deniedAltered('servicio');
+    const raw = ['¿Instalo este servicio?', target, `Motivo: ${reason}`].join('\n');
+    return withinBudget(
+      raw,
+      raw.replace(`Motivo: ${reason}`, `Motivo: ${redactSecrets(reason)}`),
+      'servicio',
+    );
   }
   if (call.tool === 'objetivo' && call.args.action === 'activar' && target) {
     // El objetivo guardado, palabra por palabra (gateHint de la herramienta): lo que se
@@ -156,6 +174,7 @@ export function formatApproval(
     }
     const raw = [
       `¿Permito esta acción en el navegador?`,
+      uploadWarning,
       `Elemento: ${shown}`,
       context ? `Parte de: ${sliceSafe(context, 300)}` : '',
       summary ? `Datos de la página:\n${sliceSafe(summary, 700)}` : '',
@@ -279,8 +298,11 @@ export function formatApproval(
     return deniedAltered(call.tool);
   }
   const tail = params ? `\nParámetros:\n${params}` : '';
-  const raw = `¿Permito ${call.tool}?\n${reason}${tail}`;
-  return withinBudget(raw, `¿Permito ${call.tool}?\n${redactSecrets(reason)}${tail}`, call.tool);
+  const head = uploadWarning
+    ? `¿Permito ${call.tool}?\n${uploadWarning}`
+    : `¿Permito ${call.tool}?`;
+  const raw = `${head}\n${reason}${tail}`;
+  return withinBudget(raw, `${head}\n${redactSecrets(reason)}${tail}`, call.tool);
 }
 
 /** Format, bidi and zero-width characters: what is read is not what runs. */

@@ -124,8 +124,12 @@ describe('tool-registry', () => {
 
   it('cli.ts usa el registro: sin listas copiadas ni Set de exclusivas propio', () => {
     const cli = readFileSync(new URL('../src/cli.ts', import.meta.url), 'utf8');
+    const threadToolsSrc = readFileSync(
+      new URL('../src/daemon/thread-tools.ts', import.meta.url),
+      'utf8',
+    );
     expect(cli.match(/baseTools\(\{/g)?.length).toBe(2);
-    expect(cli).toContain('MACHINE_TOOLS.has(tool.name)');
+    expect(threadToolsSrc).toContain('MACHINE_TOOLS.has(tool.name)');
     expect(cli).not.toMatch(/const exclusive = new Set\(/);
   });
 });

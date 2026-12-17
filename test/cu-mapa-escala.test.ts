@@ -15,7 +15,7 @@ import {
   mapDpiFix,
   mapScript,
   marksOf,
-  parseElement,
+  parseElementFact,
   parseMap,
 } from '../src/screen/ui-map.js';
 
@@ -43,14 +43,37 @@ describe('mapa con escala de pantalla ≠ 100 %', () => {
   it('el punto vivo del elemento (antes del clic) se corrige igual', () => {
     parseMap(LOGICAL, 'm-125b');
     const fix = mapDpiFix('m-125b');
-    expect(parseElement('UIEL OK 840 412', fix)).toEqual({ state: 'ok', x: 1050, y: 515 });
+    expect(
+      parseElementFact(
+        'UIEL OK 840 412 {"t":"Button","n":"Guardar","a":"","sr":true,"en":true}',
+        fix,
+      ),
+    ).toEqual({
+      state: 'ok',
+      x: 1050,
+      y: 515,
+      fact: {
+        x: 1050,
+        y: 515,
+        type: 'Button',
+        name: 'Guardar',
+        automationId: '',
+        sameRoot: true,
+        enabled: true,
+      },
+    });
   });
 
   it('ventana no maximizada en otro sitio: la corrección se ancla en la ventana', () => {
     // Física en 400,300 de 1200 de ancho; UIA (lógico 150 %) en 267,200 de 800.
     const fix = dpiFixOf([400, 300, 1200, 267, 200, 800]);
     expect(fix?.k).toBe(1.5);
-    expect(parseElement('UIEL OK 367 250', fix ?? undefined)).toEqual({
+    expect(
+      parseElementFact(
+        'UIEL OK 367 250 {"t":"Edit","n":"Nombre","a":"","sr":false,"en":true}',
+        fix ?? undefined,
+      ),
+    ).toMatchObject({
       state: 'ok',
       x: 550,
       y: 375,
@@ -66,7 +89,12 @@ describe('mapa con escala de pantalla ≠ 100 %', () => {
     expect(map.elements[0]).toMatchObject({ left: 800, top: 400, x: 840, y: 412 });
     expect(map.dpiScale).toBeUndefined();
     expect(mapDpiFix('m-100')).toBeUndefined();
-    expect(parseElement('UIEL OK 840 412', mapDpiFix('m-100'))).toEqual({
+    expect(
+      parseElementFact(
+        'UIEL OK 840 412 {"t":"Button","n":"Guardar","a":"","sr":true,"en":true}',
+        mapDpiFix('m-100'),
+      ),
+    ).toMatchObject({
       state: 'ok',
       x: 840,
       y: 412,

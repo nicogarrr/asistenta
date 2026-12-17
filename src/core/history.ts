@@ -159,6 +159,20 @@ export interface ContextComposition {
   tools: number;
 }
 
+function noteText(m: AgentMessage): string {
+  return blocks(m)
+    .map((b) => (b.type === 'text' && typeof b.text === 'string' ? b.text : ''))
+    .join('\n');
+}
+
+function isNoteTextInSystemPrompt(m: AgentMessage, systemPrompt: string): boolean {
+  const text = noteText(m);
+  if (!text) return false;
+  if (systemPrompt === text) return true;
+  if (systemPrompt.includes(`\n\n${text}`) || systemPrompt.startsWith(`${text}\n\n`)) return true;
+  return text.length >= 8 && systemPrompt.includes(text);
+}
+
 /**
  * Reparte el contexto en sus cuatro partes: el prompt base, las notas de
  * memoria/rutinas/fecha (mensajes system que `isNote` reconoce), el resto del
@@ -172,10 +186,18 @@ export function contextComposition(
   tools: readonly unknown[],
 ): ContextComposition {
   let memory = 0;
+  let memoryInSystem = 0;
   let history = 0;
   for (const m of messages) {
-    if (isNote(m)) memory += estimateTokens(m);
-    else history += estimateTokens(m);
+    if (isNote(m)) {
+      const tokens = estimateTokens(m);
+      memory += tokens;
+      if (role(m) === 'system' && isNoteTextInSystemPrompt(m, systemPrompt)) {
+        memoryInSystem += tokens;
+      }
+    } else if (role(m) !== 'system') {
+      history += estimateTokens(m);
+    }
   }
   let toolChars = 0;
   try {
@@ -184,7 +206,7 @@ export function contextComposition(
     toolChars = 0;
   }
   return {
-    system: Math.ceil(systemPrompt.length / 4),
+    system: Math.max(0, Math.ceil(systemPrompt.length / 4) - memoryInSystem),
     memory,
     history,
     tools: Math.ceil(toolChars / 4),
@@ -216,33 +238,58 @@ export interface CutPlan {
  */
 export function planCut(messages: readonly AgentMessage[], opts: CompactionOptions): CutPlan {
   if (estimateAll(messages) <= opts.triggerTokens) return { cut: 0, splitTurn: false };
+  let firstNonSystem = 0;
+  while (
+    firstNonSystem < messages.length &&
+    role(messages[firstNonSystem] as AgentMessage) === 'system'
+  ) {
+    firstNonSystem++;
+  }
   let kept = 0;
   let idx = messages.length;
-  while (idx > 0 && kept < opts.keepRecentTokens) {
+  while (idx > firstNonSystem && kept < opts.keepRecentTokens) {
     idx--;
     kept += estimateTokens(messages[idx] as AgentMessage);
   }
   // First choice: a user message (whole turns stay whole). Look forward from idx first,
   // so the kept tail is never bigger than asked, then backward.
-  for (let i = Math.max(idx, 1); i < messages.length; i++) {
+  for (let i = Math.max(idx, firstNonSystem + 1); i < messages.length; i++) {
     const m = messages[i] as AgentMessage;
     if (role(m) === 'user' && !isSummary(m)) return { cut: i, splitTurn: false };
   }
-  for (let i = idx - 1; i > 0; i--) {
+  for (let i = idx - 1; i > firstNonSystem; i--) {
     const m = messages[i] as AgentMessage;
     if (role(m) === 'user' && !isSummary(m)) return { cut: i, splitTurn: false };
   }
   // No user boundary: cut before an assistant message at or after idx.
   for (let i = idx; i < messages.length; i++) {
-    if (role(messages[i] as AgentMessage) === 'assistant' && i > 0)
+    if (role(messages[i] as AgentMessage) === 'assistant' && i > firstNonSystem)
       return { cut: i, splitTurn: true };
   }
   return { cut: 0, splitTurn: false };
 }
 
 const TOOL_RESULT_CHARS = 400;
+/**
+ * Respuestas largas del asistente en el transcript que leen resumen y
+ * extracción (dos llamadas sobre el mismo texto): cabeza + cola. Lo del
+ * usuario NUNCA se recorta aquí: sus decisiones y preferencias son lo que el
+ * resumen debe conservar exactas; la verbosidad del asistente no.
+ */
+const ASSISTANT_CHARS = 1600;
+const ASSISTANT_HEAD_CHARS = 1000;
+const ASSISTANT_TAIL_CHARS = 400;
+const TOOL_RESULT_HEAD_CHARS = 200;
+const TOOL_RESULT_TAIL_CHARS = 160;
 
-/** Plain-text transcript for the summariser. Tool output is cut hard. */
+function sliceTailSafe(text: string, count: number): string {
+  let start = Math.max(0, text.length - Math.max(0, count));
+  const first = text.charCodeAt(start);
+  if (first >= 0xdc00 && first <= 0xdfff) start += 1;
+  return text.slice(start);
+}
+
+/** Plain-text transcript for the summariser. Tool output keeps head + tail. */
 export function renderForSummary(messages: readonly AgentMessage[]): string {
   const out: string[] = [];
   for (const m of messages) {
@@ -267,9 +314,19 @@ export function renderForSummary(messages: readonly AgentMessage[]): string {
       .join(' ')
       .trim()
       .replace(/[\r\n\u2028\u2029]+/g, ' ⏎ ');
+    if (r === 'assistant' && text.length > ASSISTANT_CHARS) {
+      const head = sliceSafe(text, ASSISTANT_HEAD_CHARS);
+      const tail = sliceTailSafe(text, ASSISTANT_TAIL_CHARS);
+      const omitted = text.length - head.length - tail.length;
+      if (omitted > 0) text = `${head} … (${omitted} caracteres omitidos) … ${tail}`;
+    }
     if (r === 'toolResult' && text.length > TOOL_RESULT_CHARS) {
-      const kept = sliceSafe(text, TOOL_RESULT_CHARS);
-      text = `${kept} [...${text.length - kept.length} caracteres omitidos]`;
+      const head = sliceSafe(text, TOOL_RESULT_HEAD_CHARS);
+      const tail = sliceTailSafe(text, TOOL_RESULT_TAIL_CHARS);
+      const omitted = text.length - head.length - tail.length;
+      if (omitted > 0) {
+        text = `${head} … (${omitted} caracteres omitidos) … ${tail}`;
+      }
     }
     if (text) out.push(`${r === 'toolResult' ? 'resultado' : r}: ${text}`);
   }
@@ -347,25 +404,25 @@ export async function compactHistory(
     : undefined;
   const transcript = renderForSummary(old.filter((m) => !isSummary(m)));
   if (!transcript.trim()) return unchanged;
-  // P6b: hechos duraderos ANTES de resumir (el resumen pierde matices). Un
-  // fallo de extraccion NUNCA bloquea la compactacion: el resumen es lo
+  // P6b: hechos duraderos y resumen corren en paralelo sobre el mismo span.
+  // Un fallo de extraccion NUNCA bloquea la compactacion: el resumen es lo
   // load-bearing para no perder contexto; la extraccion es mejora, no requisito.
-  let facts: string[] = [];
-  let factsFailed = false;
-  if (extractFacts) {
+  const runFacts = async (): Promise<{ facts: string[]; factsFailed: boolean }> => {
+    if (!extractFacts) return { facts: [], factsFailed: false };
     try {
-      facts = await extractFacts(transcript);
+      return { facts: await extractFacts(transcript), factsFailed: false };
     } catch {
-      facts = [];
-      factsFailed = true;
+      return { facts: [], factsFailed: true };
     }
-  }
-  let summary = '';
-  try {
-    summary = (await summarize(summaryPrompt({ previous, transcript, splitTurn }))).trim();
-  } catch {
-    return unchanged;
-  }
+  };
+  const runSummary = async (): Promise<string | null> => {
+    try {
+      return (await summarize(summaryPrompt({ previous, transcript, splitTurn }))).trim();
+    } catch {
+      return null;
+    }
+  };
+  const [{ facts, factsFailed }, summary] = await Promise.all([runFacts(), runSummary()]);
   if (!summary) return unchanged;
   const note = {
     role: 'user',

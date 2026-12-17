@@ -122,7 +122,7 @@ describe('gaps-13: «🛒 A la compra» en la ficha de una receta de la bandeja 
   });
 
   it('cli: la orden lleva su dep a recetaACompra, en la lista de este chat', () => {
-    const cli = readFileSync(new URL('../src/cli.ts', import.meta.url), 'utf8');
+    const cli = readFileSync(new URL('../src/daemon/bandeja-daemon.ts', import.meta.url), 'utf8');
     const i = cli.indexOf('const runBandejaCmd = async');
     const bloque = cli.slice(i, i + 2500);
     expect(bloque).toContain('compra: (item) =>');

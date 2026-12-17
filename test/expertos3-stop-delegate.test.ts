@@ -38,7 +38,7 @@ describe('pool: la señal del turno corta al hijo', () => {
     const result = pool.run({ task: 'apaga la tele', signal: turn.signal });
     await new Promise((r) => setTimeout(r, 5));
     turn.abort();
-    expect(await result).toEqual({ text: '', depth: 1, error: SUBAGENT_STOPPED });
+    expect(await result).toMatchObject({ text: '', depth: 1, error: SUBAGENT_STOPPED });
     expect(childSignal?.aborted).toBe(true);
   });
 

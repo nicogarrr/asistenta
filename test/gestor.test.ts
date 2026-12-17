@@ -247,7 +247,7 @@ describe('gestion tool', () => {
       gestor,
       scopeOf: () => scope,
       playbooks,
-      routines: { getRoutine: () => null },
+      routines: { getRoutine: () => null, markRoutineRun: () => undefined },
     });
     const run = (args: Record<string, unknown>) => tool.execute('c', args as never);
     const text = (r: { content: { type: string; text?: string }[] }) =>
@@ -379,7 +379,7 @@ describe('gestion tool', () => {
       gestor,
       scopeOf: () => OTHER,
       playbooks: new PlaybookStore({ dir: mkdtempSync(join(FACTORY_TEST_STATE_DIR, 'pb-')) }),
-      routines: { getRoutine: () => null },
+      routines: { getRoutine: () => null, markRoutineRun: () => undefined },
     });
     const r = await other.execute('c', { action: 'ejecutar', id } as never);
     expect(text(r)).toContain('pertenece a otro chat');
@@ -415,6 +415,98 @@ describe('gestion tool', () => {
     await run({ action: 'paso', paso: 1 });
     expect(text(await run({ action: 'paso', paso: 1 }))).toContain('ya estaba marcado');
     expect(gestor.read(id)?.ledger).toHaveLength(1);
+  });
+
+  it('estado stays one Telegram piece even with a maximal plan, degrading honestly', async () => {
+    const { gestor, run, text } = setup();
+    // El plan más grande que preparar admite en un mensaje; las notas de paso
+    // y los avances son los que desbordan el estado.
+    const steps = Array.from({ length: 12 }, (_, i) => ({
+      texto: `Paso ${i + 1} ${'x'.repeat(180)}`,
+      efecto: 'lee',
+    }));
+    const made = await run({
+      action: 'preparar',
+      titulo: 'plan máximo',
+      encargo: 'e'.repeat(800),
+      pasos: steps,
+    });
+    expect(made.isError).toBeFalsy();
+    const id = gestor.list(SCOPE)[0]?.id ?? '';
+    await run({ action: 'ejecutar', id });
+    for (let i = 1; i <= 10; i++) {
+      await run({ action: 'paso', id, paso: i, nota: `nota ${i} ${'y'.repeat(180)}` });
+    }
+    const st = text(await run({ action: 'estado', id }));
+    expect(st.length).toBeLessThanOrEqual(MAX_GESTION_CHARS);
+    // Lo plegado se confiesa en el propio mensaje: nunca un plan cortado en silencio.
+    expect(st).toContain('para que quepa en un mensaje');
+    // La confesión nombra las DOS piezas caídas: el mutante que confiesa solo
+    // las notas de paso sin los avances muere aquí (reserva del auditor).
+    expect(st).toContain('notas de paso y avances omitidos');
+    // Y los pasos pendientes siguen visibles con su numeración real.
+    expect(st).toContain('12. [ ] [solo lectura] Paso 12');
+  });
+
+  it('estado en modo 1 (sin avances) también lo confiesa: nada cae en silencio', async () => {
+    const { gestor, run, text } = setup();
+    // Con notas de paso largas el estado con avances se pasa, pero SIN
+    // avances ya cabe: gana el modo 1 y el bloque "Últimos avances"
+    // desaparece — el mensaje tiene que confesarlo.
+    const steps = Array.from({ length: 12 }, (_, i) => ({
+      texto: `Paso ${i + 1} ${'x'.repeat(95)}`,
+      efecto: 'lee',
+    }));
+    const made = await run({
+      action: 'preparar',
+      titulo: 'plan máximo',
+      encargo: 'e'.repeat(800),
+      pasos: steps,
+    });
+    expect(made.isError).toBeFalsy();
+    const id = gestor.list(SCOPE)[0]?.id ?? '';
+    await run({ action: 'ejecutar', id });
+    for (let i = 1; i <= 12; i++) {
+      await run({ action: 'paso', id, paso: i, nota: `nota ${i} ${'y'.repeat(95)}` });
+    }
+    const st = text(await run({ action: 'estado', id }));
+    expect(st.length).toBeLessThanOrEqual(MAX_GESTION_CHARS);
+    expect(st).not.toContain('Últimos avances');
+    expect(st).toContain('avances omitidos para que quepa en un mensaje');
+    // Las notas de paso sí sobreviven en modo 1: solo han caído los avances.
+    expect(st).toContain('nota 1');
+  });
+
+  it('estado nunca pliega pasos: el presupuesto de preparar garantiza que el modo 2 cabe', async () => {
+    // Invariante: preparar rechaza cualquier propuesta > MAX_GESTION_CHARS y
+    // el modo 2 (plan sin notas ni avances) es estrictamente más corto que la
+    // propuesta aprobada (mismo encabezado y plan, sin el cierre fijo de la
+    // propuesta). Este test barre TODOS los tamaños de plan que preparar
+    // admite y exige que el estado quepa con cada paso íntegro: si alguien
+    // inflara el encabezado o recortara pasos, saltaría aquí.
+    for (let n = 1; n <= 20; n++) {
+      const { gestor, run, text } = setup();
+      const steps = Array.from({ length: n }, (_, i) => ({
+        texto: `Paso ${i + 1} ${'x'.repeat(190)}`,
+        efecto: 'lee',
+      }));
+      const made = await run({
+        action: 'preparar',
+        titulo: 't'.repeat(120),
+        encargo: 'e'.repeat(1000),
+        pasos: steps,
+      });
+      if (made.isError) continue; // este tamaño ya no cabe ni en la propuesta
+      const id = gestor.list(SCOPE)[0]?.id ?? '';
+      await run({ action: 'ejecutar', id });
+      for (let i = 1; i <= n; i++) {
+        await run({ action: 'paso', id, paso: i, nota: `nota ${i} ${'y'.repeat(190)}` });
+      }
+      const st = text(await run({ action: 'estado', id }));
+      expect(st.length).toBeLessThanOrEqual(MAX_GESTION_CHARS);
+      // Cada paso visible e íntegro, con su numeración real.
+      expect(st).toContain(`Paso ${n} ${'x'.repeat(190)}`);
+    }
   });
 
   it('listar hides finished gestiones and estado renders plan and ledger', async () => {

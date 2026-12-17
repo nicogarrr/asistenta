@@ -1,10 +1,13 @@
 import type { AgentTool } from '@earendil-works/pi-agent-core';
+import { checkUpload, uploadApprovalLine, uploadStillAsApproved } from '../browser/files.js';
 import { notePageAfterFailedCall } from '../browser/page-after-call.js';
 import {
   type BrowserService,
+  type DialogRecord,
   type ExecJsResult,
   expandRef,
   looksLikeCssSelector,
+  type ScrollDirection,
   type TargetResult,
   type WaitResult,
 } from '../browser/service.js';
@@ -106,99 +109,92 @@ const BrowserParams = lazySchema(() =>
       Type.Literal('pick'),
       Type.Literal('screenshot'),
       Type.Literal('media'),
+      Type.Literal('tabs'),
+      Type.Literal('scroll'),
+      Type.Literal('hover'),
+      Type.Literal('drag'),
       Type.Literal('back'),
       Type.Literal('close'),
+      Type.Literal('download'),
+      Type.Literal('upload'),
     ]),
+    sub: Type.Optional(
+      Type.Union(
+        [Type.Literal('list'), Type.Literal('new'), Type.Literal('switch'), Type.Literal('close')],
+        { description: 'tabs: list|new|switch|close.' },
+      ),
+    ),
+    index: Type.Optional(Type.Number({ description: 'tabs switch/close: 0-based index.' })),
+    direction: Type.Optional(
+      Type.Union(
+        [
+          Type.Literal('down'),
+          Type.Literal('up'),
+          Type.Literal('left'),
+          Type.Literal('right'),
+          Type.Literal('top'),
+          Type.Literal('bottom'),
+        ],
+        {
+          description:
+            'scroll: down|up|left|right|top|bottom (default down). With a target, moves only that panel; omit to bring it into view.',
+        },
+      ),
+    ),
+    amount: Type.Optional(Type.Number({ description: 'scroll pixels (default 600).' })),
     what: Type.Optional(
       Type.String({
-        description:
-          'For media: state | skip_ad | play | pause | mute | unmute | seek. Adverts are ' +
-          'skipped automatically in the background; skip_ad is for reporting on one.',
+        description: 'media: state|skip_ad|play|pause|mute|unmute|seek.',
       }),
     ),
-    to: Type.Optional(Type.Number({ description: 'For media with what=seek: seconds.' })),
+    to: Type.Optional(Type.Number({ description: 'media seek: seconds.' })),
+    dest: Type.Optional(Type.String({ description: 'drag: drop target (selector/text).' })),
     expect: Type.Optional(
       Type.String({
         description:
-          'For click on a selection (store, address, date, plan, option): the text the ' +
-          'page MUST show afterwards if the selection matches the user request (e.g. the ' +
-          'requested city). The tool checks it itself; if it is missing, the session is ' +
-          'locked (no click/choose/fill/press) until you open or go back.',
+          'click check: text page MUST show after; missing locks click/choose/fill/press until open/back.',
       }),
     ),
-    url: Type.Optional(Type.String({ description: 'For open. Must be http(s).' })),
+    url: Type.Optional(Type.String({ description: 'open/tabs new: http(s) url.' })),
     selector: Type.Optional(
       Type.String({
         description:
-          'CSS or text target for click/fill/press/wait. A selector from the snapshot is ' +
-          'best, but plain visible text also works: click/fill accept "Buscar" as well as ' +
-          '"#buscar", and if the selector is stale they fall back to role, text and label.',
+          'CSS, snapshot ref or visible text. Scroll panel: unique CSS/ref in main document.',
       }),
     ),
-    text: Type.Optional(Type.String({ description: 'For fill and choose: the text to type.' })),
+    text: Type.Optional(Type.String({ description: 'fill/choose: text to type.' })),
     secret_key: Type.Optional(
       Type.String({
-        description:
-          'For fill: a vault key site:<dominio>:<campo> (e.g. site:seg-social.es:password). ' +
-          'The daemon types the secret straight from the vault, masked end to end: the value ' +
-          'never appears to you, in the result or in the transcript. Use it for logins. ' +
-          'Mutually exclusive with text.',
+        description: 'fill: vault key site:<domain>:<field>, masked; excludes text.',
       }),
     ),
-    option: Type.Optional(
-      Type.String({
-        description:
-          'For choose: the suggestion to pick, if not just the typed text (e.g. "Madrid Chamartín"). Needed when several suggestions match.',
-      }),
-    ),
-    key: Type.Optional(Type.String({ description: 'For press, e.g. "Enter".' })),
+    option: Type.Optional(Type.String({ description: 'choose: suggestion if ambiguous.' })),
+    key: Type.Optional(Type.String({ description: 'press: e.g. "Enter".' })),
     with: Type.Optional(
       Type.String({
-        description:
-          'For wait/wait_for: what to wait for, a CSS selector or the visible text. For pick: ' +
-          'the label to choose from the suggestions, e.g. "Madrid-Chamartín".',
+        description: 'wait: selector/text. pick: option label. scroll: selector alias.',
       }),
     ),
-    from: Type.Optional(
+    frame: Type.Optional(
       Type.String({
-        description: 'For pick: the field to write in, a selector or its label. Required by pick.',
+        description: 'wait: CSS of one visible direct same-origin iframe.',
       }),
     ),
-    timeoutMs: Type.Optional(
-      Type.Number({
-        description: 'For wait, pick, click and fill. Default 3000, maximum 30000.',
-      }),
-    ),
-    fullPage: Type.Optional(Type.Boolean({ description: 'For screenshot.' })),
-    full: Type.Optional(
-      Type.Boolean({
+    from: Type.Optional(Type.String({ description: 'pick: field selector/label (required).' })),
+    timeoutMs: Type.Optional(Type.Number({ description: 'wait/pick/click/fill ms 3000..30000.' })),
+    fullPage: Type.Optional(Type.Boolean({ description: 'screenshot full page.' })),
+    full: Type.Optional(Type.Boolean({ description: 'snapshot: list off-screen elements.' })),
+    mobile: Type.Optional(Type.Boolean({ description: 'screenshot at 390x844.' })),
+    send: Type.Optional(Type.Boolean({ description: 'screenshot: also send image to chat.' })),
+    file: Type.Optional(
+      Type.String({
         description:
-          'For snapshot: list every element of the page, not only the ones in view. Use it ' +
-          'when the snapshot says «+N fuera de la vista» and what you need is not listed.',
-      }),
-    ),
-    mobile: Type.Optional(
-      Type.Boolean({
-        description:
-          'For screenshot: capture at phone width (390×844) to check how the page looks on a phone. The page size is put back afterwards.',
-      }),
-    ),
-    send: Type.Optional(
-      Type.Boolean({
-        description:
-          'For screenshot: also send the image to the user in the chat. Use it when the user asks for a capture of what you are doing in the browser.',
+          'upload: name/path in Documents/Desktop/Downloads or Asistenta-created; owner approves name+size.',
       }),
     ),
     visible: Type.Optional(
       Type.Boolean({
-        description:
-          'For open. Put the window on screen instead of headless. Pass ' +
-          'visible: true whenever the user might want to WATCH the task happen - it is the ' +
-          'default you should use when the user says "you do it" or "let me see". Without ' +
-          'it the browser is headless and the user sees NOTHING at all. Every result tells ' +
-          'you which one is in use. Also REQUIRED for any media: a headless browser has no ' +
-          'audio output, so a video "plays" in silence and you would be lying if you said ' +
-          'the user can hear it.',
+        description: 'open visible (default headless); required to watch/hear.',
       }),
     ),
   }),
@@ -243,15 +239,51 @@ export function buildFillScriptFor(locatorJs: string, label: string, value: stri
   return fillScriptFor(locatorJs, label, value);
 }
 
-/** Body shared by both builders: fill, read back, and retry once by retyping. */
+/** Body shared by both builders: fill once, read back, verify, never rewrite. */
 function fillScriptFor(locatorJs: string, label: string, value: string): string {
   const val = JSON.stringify(value);
   const named = JSON.stringify(label);
-  return `const loc = ${locatorJs};
+  return `let loc = ${locatorJs};
 const want = ${val};
 const norm = (t) => String(t ?? '').trim().toLowerCase();
+// Verificación LITERAL y estable: «100» no es «10.0» y «Abc42» no es «abc42».
+// Si la página reformatea, se informa del valor final observado SIN atribuir
+// equivalencia alguna, y nunca se reescribe.
+const matches = (got) => String(got) === want;
 let tag = '';
 try { tag = await loc.evaluate((el) => el.tagName); } catch { tag = ''; }
+// The model names what it sees, and what it sees is often the label: redirect to
+// the labelled control instead of failing on an element that takes no text.
+if (tag === 'LABEL') {
+  try {
+    const ctl = await loc.evaluateHandle((el) => el.control || el.querySelector('input, textarea, select'));
+    if (ctl && ctl.asElement()) {
+      loc = ctl.asElement();
+      tag = await loc.evaluate((el) => el.tagName).catch(() => '');
+    }
+  } catch { /* keep the label and let the normal read-back report it */ }
+}
+// Resolution can also land on a control that only CONTAINS the field's name (a
+// button called "Guardar alias" for a field labelled "Alias"): prefer the field
+// the page itself labels with that name, but only when that field is UNIQUE - an
+// ambiguous partial label retargets nothing and the read-back reports the miss.
+if (tag !== 'INPUT' && tag !== 'TEXTAREA' && tag !== 'SELECT') {
+  try {
+    const exact = page.getByLabel(${named}, { exact: true });
+    let cand = (await exact.count()) === 1 ? exact.first() : null;
+    if (!cand) {
+      const partial = page.getByLabel(${named}, { exact: false });
+      cand = (await partial.count()) === 1 ? partial.first() : null;
+    }
+    if (cand) {
+      const ctag = await cand.evaluate((el) => el.tagName).catch(() => '');
+      if (ctag === 'INPUT' || ctag === 'TEXTAREA' || ctag === 'SELECT') {
+        loc = cand;
+        tag = ctag;
+      }
+    }
+  } catch { /* no unique labelled field: keep the original target */ }
+}
 if (tag === 'SELECT') {
   const opts = await loc.evaluate((el) => Array.from(el.options).map((o) => ({ t: o.text.trim(), v: o.value, d: o.disabled || (!!o.parentElement && o.parentElement.tagName === 'OPTGROUP' && o.parentElement.disabled) })));
   const w = norm(want);
@@ -273,23 +305,54 @@ if (tag === 'SELECT') {
   return 'filled ' + ${named} + ' (opción "' + hit.t + '")';
 }
 await loc.fill(want);
-await page.waitForTimeout(300);
-let got = await loc.inputValue().catch(() => want);
-let retried = false;
-if (norm(got) !== norm(want)) {
-  retried = true;
-  await loc.fill('');
-  await loc.click();
-  await loc.press('Control+A');
-  await loc.press('Delete');
-  await loc.pressSequentially(want, { delay: 60 });
-  await page.waitForTimeout(500);
-  got = await loc.inputValue().catch(() => want);
+// Read-back con sondeo corto en vez de espera fija: la mayoría de campos quedan
+// escritos al instante y la espera fija era el coste principal de cada fill.
+// Una LECTURA FALLIDA no vale como verificación: got=null es «no lo sé», y
+// «no lo sé» nunca se reporta como acierto.
+let got = null;
+for (let i = 0; i < 6; i++) {
+  got = await loc.inputValue().catch(() => null);
+  if (got !== null && matches(got)) break;
+  // Con la última lectura nula ya no hay otro sondeo: devuelve INCIERTO sin pausa.
+  // Si leímos un valor distinto, conserva la ventana anterior de estabilización.
+  if (i < 5 || got !== null) await page.waitForTimeout(50);
 }
-if (norm(got) !== norm(want)) {
-  return 'ATENCIÓN: el campo ' + ${named} + ' quedó con "' + got + '" en lugar de "' + want + '". Revisa el autocompletado antes de continuar.';
+if (got === null) {
+  // Sin lectura real no hay verificación, y reescribir a ciegas puede REPETIR el
+  // efecto (la escritura pudo aplicarse y lo que falla es la lectura). No se
+  // reescribe: se informa resultado incierto.
+  return 'ATENCIÓN: escribí en el campo ' + ${named} + ' pero no he podido leerlo de vuelta; resultado INCIERTO y no he repetido la escritura. Mira la página (snapshot) antes de seguir.';
 }
-return 'filled ' + ${named} + (retried ? ' (reintentado tras limpiar el campo)' : '');`;
+// Una primera lectura buena no basta si la página corrige asíncrona (formateadores
+// con debounce): verifica que el valor se mantiene estable antes de darlo por bueno.
+await page.waitForTimeout(200);
+{
+  // El valor tiene que repetirse igual en dos lecturas para contar como estable;
+  // si la página no para de corregirlo, el resultado es INCIERTO, no el último valor.
+  let estable = false;
+  for (let i = 0; i < 4 && !estable; i++) {
+    const next = await loc.inputValue().catch(() => null);
+    if (next === null) {
+      return 'ATENCIÓN: el campo ' + ${named} + ' dejó de poder leerse tras escribir; resultado INCIERTO y no he repetido la escritura.';
+    }
+    if (next === got) {
+      estable = true;
+    } else {
+      got = next;
+      // La última divergencia ya no va seguida de otra lectura.
+      if (i < 3) await page.waitForTimeout(150);
+    }
+  }
+  if (!estable) {
+    return 'ATENCIÓN: el valor del campo ' + ${named} + ' no se estabiliza tras escribir (la página sigue corrigiéndolo); resultado INCIERTO. Último valor leído: "' + got + '".';
+  }
+}
+// La página pudo reformatear (máscara de fecha, agrupación de IBAN): se informa
+// del valor FINAL observado sin atribuir equivalencia, y nunca se reescribe.
+if (!matches(got)) {
+  return 'El campo ' + ${named} + ' muestra "' + got + '" tras escribir "' + want + '" (la página le dio formato o lo corrigió). NO lo confirmo como equivalente; compruébalo antes de seguir.';
+}
+return 'filled ' + ${named};`;
 }
 
 /**
@@ -446,7 +509,8 @@ export async function challengeNote(
   scope: string,
   sendImage?: (png: Buffer) => Promise<boolean>,
 ): Promise<{ text: string; kind: string } | null> {
-  const found = await service.detectChallenge(scope);
+  const found =
+    typeof service.detectChallenge === 'function' ? await service.detectChallenge(scope) : null;
   if (!found) return null;
   let host = found.url;
   try {
@@ -513,7 +577,11 @@ export function createBrowserTool(
   ): Promise<string | null> => {
     const action = String(record.action ?? '');
     const selector = typeof record.selector === 'string' ? record.selector : '';
-    if (!selector || !['click', 'fill', 'press', 'choose'].includes(action)) return null;
+    if (
+      !selector ||
+      !['click', 'fill', 'press', 'choose', 'download', 'upload', 'drag'].includes(action)
+    )
+      return null;
     const key = hintKey(scope, action, selector);
     const seen = hinted.get(key);
     hinted.delete(key);
@@ -531,105 +599,43 @@ export function createBrowserTool(
       'aprobación otra vez si sigue siendo lo que hay que hacer.'
     );
   };
+  // drag tiene DOS extremos vinculados a la aprobación: lo arrastrado y donde se
+  // suelta. Cada uno guarda su foto en gateHint y se recontrasta aquí; si cualquiera
+  // de los dos cambió mientras esperaba el sí, no se arrastra nada.
+  const destDrift = async (
+    scope: string,
+    record: Record<string, unknown>,
+  ): Promise<string | null> => {
+    if (String(record.action ?? '') !== 'drag') return null;
+    const dest = typeof record.dest === 'string' ? record.dest.trim() : '';
+    if (!dest) return null;
+    const key = hintKey(scope, 'drag-dest', dest);
+    const seen = hinted.get(key);
+    hinted.delete(key);
+    if (!seen || Date.now() - seen.at < TARGET_RECHECK_AFTER_MS) return null;
+    if (seen.base === UNREADABLE_TARGET) return null;
+    const now = await service.describeTarget(scope, dest).catch(() => UNREADABLE_TARGET);
+    if (now === seen.base) return null;
+    const short = (s: string) => s.split('\n')[0]?.slice(0, 160) ?? '';
+    return (
+      'No he arrastrado: el destino aprobado ' +
+      `(«${short(seen.base)}») cambió mientras esperaba la aprobación; ahora «${dest}» ` +
+      `apunta a «${short(now)}». Vuelve a mirar la página (snapshot) y pide aprobación otra vez.`
+    );
+  };
   const tool: AgentTool<ReturnType<typeof BrowserParams>> & {
     gateHint: (args: Record<string, unknown>) => Promise<string>;
   } = {
     name: 'browser',
     label: 'Browser',
     description: [
-      'Control a real browser. Prefer this over the computer tool for any web page:',
-      'it has the DOM, so you target elements instead of guessing pixels.',
-      '',
-      'How to work:',
-      '1. action=open with the url. NEVER invent a deep url from memory: go to the site',
-      '   root (https://site.com) and navigate from there with links and searches. If a url',
-      '   404s, the browser has already retried from the home page for you and the result',
-      '   says so (retryFromRoot).',
-      '2. action=snapshot to read the page: title, headings, prices, the opening text, then',
-      '   the interactive elements in view, one line each: ref[kind] value="..." "name".',
-      '   The ref (e12, or a short selector like input#q) goes straight into selector=.',
-      '   Refs stay the same for the same element across snapshots. Elements out of view are',
-      '   counted at the end; full: true lists them all. If a field has suggestions open it',
-      '   says so on that field line and at the top of the snapshot.',
-      '3. action=click / fill / press with a selector from that snapshot. You may also pass',
-      '   the visible text instead of a selector; it is resolved by role, then text, then',
-      '   label, then by similarity, and a miss lists the closest things that do exist.',
-      '4. action=screenshot only when you need to see something a selector cannot',
-      '   express (canvas, a video, a rendered image, an unexpected layout).',
-      '',
-      'BEFORE SAYING SOMETHING IS NOT THERE: scroll (action=press key="End" or "PageDown")',
-      'and press any "Ver más" / "Cargar más" / "Siguiente", then snapshot again, until the',
-      'page stops showing anything new. Only then say it is not there, and say what you',
-      'checked. A first screen without the thing is not proof that it does not exist.',
-      '',
-      'DROPDOWNS AND AUTOCOMPLETE - USE action=choose, NOT fill plus a click:',
-      '  action=choose selector="#origen" text="Madrid"',
-      '  action=choose selector="#origen" text="Madrid" option="Madrid-Chamartin"',
-      'It types, waits for the suggestions to appear, picks the one that matches by text and',
-      'reads the field back to verify it. If several suggestions match it hands the list',
-      'back instead of guessing, so repeat it with option set to the one you want. It is',
-      'safe to call twice. This is not optional on any site with a suggestion box: those',
-      'panels appear a few hundred milliseconds after the field is focused, and reading the',
-      'page too early is why an agent decides there is nothing to click.',
-      '',
-      'WAITING - USE action=wait, NOT a blind sleep:',
-      '  action=wait with="#results" timeoutMs=4000     (a CSS selector)',
-      '  action=wait with="Sin resultados" timeoutMs=2000 (visible text)',
-      'It polls the page until the element exists and is visible, and tells you how long it',
-      'took. If it never appears it does not throw: it tells you what it waited for and what',
-      'is on the page now, which is what you need to decide the next step. Default 3000ms,',
-      'maximum 30000. action=wait_for is the same action under the other name.',
-      '',
-      'VISIBLE OR NOT - the user must never be left watching nothing:',
-      'The browser is HEADLESS unless you pass visible: true, and a headless browser shows',
-      'the user nothing at all. Pass visible: true on the first open whenever the user asked',
-      'you to do something they might want to see ("busca un tren", "reservame esto", "hazlo',
-      'tu"), and keep it for the rest of the task. Every result repeats whether the window',
-      'is visible, so you can check instead of guessing. If it is headless and you want the',
-      'user to see something, either reopen with visible: true or send a screenshot.',
-      '',
-      'LOGINS: never ask the user for a password or type one they pasted. Credentials',
-      'live in the vault as site:<dominio>:username and site:<dominio>:password; fill with',
-      'secret_key types them straight from the vault, masked - you never see the value. If',
-      'the key is missing the error names the exact `pa vault set` command for the user.',
-      '',
-      'CAPTCHAS: after open / click / press / snapshot the result may start with',
-      '"captcha_detectado". That means a human check (Cloudflare, reCAPTCHA, hCaptcha...) is',
-      'blocking the page. Do NOT try to solve or bypass it and do not retry in a loop: the',
-      'user has already been sent a screenshot and the page is open on their screen. Tell',
-      'them plainly that it is waiting for them, and continue only after they say it is done.',
-      '',
-      'action=media controls playback on any page with a video element. what=state',
-      'reports what is playing, whether an advert is on screen and how many adverts have',
-      'already been skipped automatically; what=skip_ad presses the skip button right now and',
-      'reports which selector matched. Also play | pause | mute | unmute | seek.',
-      '',
-      'ADVERTS ARE SKIPPED FOR YOU. A background watcher presses the skip button the moment',
-      'it appears, so you do not have to ask and the agent does not have to notice. Call',
-      'what=state only if the user asks whether there was an advert, and what=skip_ad only if',
-      'the watcher is somehow not keeping up.',
-      '',
-      'WHEN SEARCHING A VIDEO SITE: go straight to the video if you already know it. If',
-      'you must search, NEVER click a result marked "Patrocinado", "Ad", "Anuncio" or',
-      '"Sponsored" - that is paid placement, not what the user asked for. Pick the',
-      'result whose title matches the request and whose channel looks like the real one.',
-      '',
-      'IMPORTANT - SOUND: a headless browser has NO audio output device. Music and',
-      'video can play in the DOM and be completely silent on the PC. Whenever the user',
-      'wants to hear something (a song, a video, a sound), pass visible: true so a real',
-      'window opens with real audio. Never claim something is audible unless you opened',
-      'a visible window, and never claim an action worked without checking.',
-      '',
-      'REPORTING: a tool result that says ok:false is not the end of the task. Read what it',
-      'says, then act on the candidates it lists. Do not claim you did something you did',
-      'not verify, and never say you finished because a tool returned data.',
-      '',
-      'AFTER A SELECTION, VERIFY IT: when you pick a place, store, product, size or option, read the',
-      'page back (snapshot or the summary panel) and compare what it now shows with what the user',
-      'asked for. A map or a search box showing the right place does not prove the selection that',
-      'was actually saved. If the page shows something different (another city, another item), stop',
-      'and say so; do not continue the order on the wrong selection.',
-      'Never type credentials or card numbers into a page.',
+      'Real browser (prefer over computer). Open site root (never guess deep URLs; visible:true to watch/hear, headless has no audio/display), snapshot (full:true off-screen), click/fill/press/choose/pick by ref/text; back/tabs/close navigate.',
+      'download saves (no executables); upload may auto-send; both ask owner every time. Hover menus: hover, then click. Sortable: drag selector to dest.',
+      'Scroll: no target=page; direction+unique CSS/ref=panel only; no direction+target=bring into view. screenshot only canvas/video/rendered UI (send:true shows user).',
+      'BEFORE SAYING NOT THERE: scroll, click "Ver más"/"Siguiente", snapshot again until nothing new loads.',
+      'Autocomplete: choose (selector,text,option if ambiguous) or pick (from,with), not fill+click. Wait via wait/wait_for, not blind delays; frame=CSS of one visible direct same-origin iframe (read-only).',
+      'Never ask/type passwords/cards; secret_key for vault logins. Verify selections (snapshot/expect) first.',
+      'captcha_detectado: stop, tell user, hand over window; never bypass. Ads auto-skip; never click "Patrocinado"/"Ad". Never claim success on ok:false/unverified.',
     ].join('\n'),
     parameters: BrowserParams(),
     // Sequential: the page is one shared object, and two actions in flight at once
@@ -641,23 +647,59 @@ export function createBrowserTool(
       expandRefArgs(args);
       const action = String(args.action ?? '');
       const selector = typeof args.selector === 'string' ? args.selector : '';
-      if (!selector || !['click', 'fill', 'press', 'choose'].includes(action)) return '';
+      // hover también describe su objetivo: sin esto la aprobación no mostraba el
+      // elemento y el matcher de efectos se quedaba sin evidencia (_target vacío).
+      if (
+        !selector ||
+        !['click', 'fill', 'press', 'choose', 'download', 'upload', 'drag', 'hover'].includes(
+          action,
+        )
+      )
+        return '';
       const base = await service.describeTarget(scopeOf(), selector);
       hinted.set(hintKey(scopeOf(), action, selector), { base, at: Date.now() });
+      // drag: la aprobación cubre también el destino; se describe y se fotografía
+      // para recontrastarlo al ejecutar (destDrift).
+      let destHint = '';
+      if (action === 'drag' && typeof args.dest === 'string' && args.dest.trim()) {
+        const dest = args.dest.trim();
+        const destBase = await service.describeTarget(scopeOf(), dest);
+        hinted.set(hintKey(scopeOf(), 'drag-dest', dest), { base: destBase, at: Date.now() });
+        destHint = `\nSoltar sobre: ${destBase}`;
+      }
       // A selection (store, product, option) is judged by the card it belongs to, not by
       // the button's own label: show that card's text next to the element.
-      const ctx =
+      let ctx =
         action === 'click' || action === 'choose'
           ? await service.describeContext(scopeOf(), selector).catch(() => '')
           : '';
-      const target = ctx ? `${base}${CONTEXT_MARK}${ctx}` : base;
+      if (action === 'download') {
+        ctx =
+          'Descarga a la carpeta acotada de Asistenta (no a Descargas del PC): ' +
+          'ejecutables y scripts se rechazan, tope 50 MB.';
+      }
+      if (action === 'upload') {
+        const file = typeof args.file === 'string' ? args.file : '';
+        // Pinta el fichero exacto (nombre, tamaño, ruta) y guarda la foto
+        // anti-cambio: si cambia tras el sí, no sube (files.ts).
+        ctx = file ? uploadApprovalLine(file) : 'Sin fichero: no se subirá nada.';
+      }
+      const target = ctx ? `${base}${destHint}${CONTEXT_MARK}${ctx}` : `${base}${destHint}`;
       // Only for targets that read like money: the confirmation shows what is being paid.
       if (!isPaymentText(target)) return target;
       const summary = await service.summarisePage(scopeOf()).catch(() => '');
       return summary ? `${target}\nRESUMEN DE LA PÁGINA:\n${summary}` : target;
     },
-    execute: async (_id, args) => {
+    execute: async (_id, args, signal) => {
       const scope = scopeOf();
+      // Parada segura: esta herramienta ignoraba la señal de aborto y sus efectos
+      // (un clic, un fill) llegaban DESPUÉS de cerrado el turno. Se mira al entrar
+      // y justo antes de despachar la acción, tras las relecturas anti-cambio.
+      const paradaSolicitada = (): Error =>
+        new Error(
+          'cancelada: la ejecución se paró antes de esta acción del navegador (parada solicitada)',
+        );
+      if (signal?.aborted) throw paradaSolicitada();
       const record = args as unknown as Record<string, unknown>;
       expandRefArgs(record);
       // El elemento que Nico aprobó tiene que ser el que recibe la acción. Si entre
@@ -670,9 +712,18 @@ export function createBrowserTool(
           details: { action: String(record.action ?? ''), targetChanged: true },
         };
       }
+      const driftDest = await destDrift(scope, record);
+      if (driftDest) {
+        return {
+          content: [{ type: 'text', text: driftDest }],
+          details: { action: String(record.action ?? ''), destChanged: true },
+        };
+      }
       if (
         selectionLocked.has(scope) &&
-        ['click', 'choose', 'fill', 'press'].includes(String(args.action))
+        ['click', 'choose', 'fill', 'press', 'download', 'upload', 'drag'].includes(
+          String(args.action),
+        )
       ) {
         throw new Error(
           'SELECCION_NO_CORROBORADA: la última selección no mostró el texto esperado. ' +
@@ -680,6 +731,10 @@ export function createBrowserTool(
         );
       }
       if (args.action === 'open' || args.action === 'back') selectionLocked.delete(scope);
+
+      // Justo antes del efecto: las relecturas de drift de arriba pueden tardar
+      // (una aprobación lenta) y la parada pudo llegar mientras tanto.
+      if (signal?.aborted) throw paradaSolicitada();
 
       switch (args.action) {
         case 'open': {
@@ -699,7 +754,12 @@ export function createBrowserTool(
           if (info.note) body.push(info.note);
           if (note) body.unshift(note.text);
           return {
-            content: [{ type: 'text', text: `${body.join('\n')}${visibleNote(info.visible)}` }],
+            content: [
+              {
+                type: 'text',
+                text: `${body.join('\n')}${dialogsNote(service, scope)}${visibleNote(info.visible)}`,
+              },
+            ],
             details: note ? { ...info, captcha: note.kind } : info,
           };
         }
@@ -732,8 +792,27 @@ export function createBrowserTool(
           if (result.ok && result.pageChanged === false) said += `\n${NO_CHANGE_NOTE}`;
           const expected = record.expect === undefined ? '' : String(record.expect);
           if (expected) {
-            await new Promise((r) => setTimeout(r, 800));
-            if (await service.pageShows(scope, expected).catch(() => false)) {
+            // Corroboración adaptativa: antes un sleep fijo de 800 ms y UNA sola
+            // lectura. Ahora sondeo cada ~100 ms con el MISMO presupuesto de
+            // 800 ms: si la página muestra lo esperado enseguida (lo habitual tras
+            // un clic), se responde en ~100 ms en vez de 800. NO_CORROBORADA solo
+            // se declara tras agotar el presupuesto, como antes, y la última
+            // comprobación cae en el borde (equivalente a la lectura única vieja).
+            const budgetMs = 800;
+            const pollMs = 100;
+            const t0 = Date.now();
+            let corroborada = false;
+            for (;;) {
+              const remaining = budgetMs - (Date.now() - t0);
+              if (remaining > 0)
+                await new Promise((r) => setTimeout(r, Math.min(pollMs, remaining)));
+              if (await service.pageShows(scope, expected).catch(() => false)) {
+                corroborada = true;
+                break;
+              }
+              if (Date.now() - t0 >= budgetMs) break;
+            }
+            if (corroborada) {
               said += `\nSELECCION_CORROBORADA: la página muestra "${expected}".`;
             } else {
               selectionLocked.add(scope);
@@ -744,7 +823,7 @@ export function createBrowserTool(
             content: [
               {
                 type: 'text',
-                text: `${note ? `${note.text}\n` : ''}${said}${visibleNote(result.visible)}`,
+                text: `${note ? `${note.text}\n` : ''}${said}${dialogsNote(service, scope)}${visibleNote(result.visible)}`,
               },
             ],
             details: { ...result, ...(note ? { captcha: note.kind } : {}) },
@@ -829,7 +908,7 @@ export function createBrowserTool(
               content: [
                 {
                   type: 'text',
-                  text: `${describeTarget(resolved, { done: 'filled', missing: 'encontrar el campo para escribir en' })}${visibleNote(resolved.visible)}`,
+                  text: `${describeTarget(resolved, { done: 'filled', missing: 'encontrar el campo para escribir en' })}${dialogsNote(service, scope)}${visibleNote(resolved.visible)}`,
                 },
               ],
               details: { ...resolved, ...secretDetails },
@@ -885,7 +964,7 @@ export function createBrowserTool(
             content: [
               {
                 type: 'text',
-                text: `${text.text}${resolved.how === 'selector' ? '' : ` (resolved as ${resolved.how})`}${visibleNote(resolved.visible)}`,
+                text: `${text.text}${resolved.how === 'selector' ? '' : ` (resolved as ${resolved.how})`}${dialogsNote(service, scope)}${visibleNote(resolved.visible)}`,
               },
             ],
             details: { ...resolved, ...secretDetails, filled: text.text },
@@ -901,7 +980,7 @@ export function createBrowserTool(
           const option = record.option === undefined ? undefined : String(record.option);
           const r = await service.autocomplete(scope, selector, value, option);
           return {
-            content: [{ type: 'text', text: r.message }],
+            content: [{ type: 'text', text: `${r.message}${dialogsNote(service, scope)}` }],
             details: { selector, ok: r.ok, value: r.value, suggestions: r.suggestions },
           };
         }
@@ -909,34 +988,74 @@ export function createBrowserTool(
         case 'press': {
           const target = requireTarget(record);
           const key = String(record.key ?? 'Enter');
-          const resolved = await service.resolveTarget(scope, target, {
+          const result = await service.press(scope, target, key, {
             timeoutMs: readTimeout(record),
           });
-          if (!resolved.ok) {
+          if (!result.ok) {
             return {
               content: [
                 {
                   type: 'text',
-                  text: `${describeTarget(resolved, { done: 'pressed', missing: 'encontrar el elemento' })}${visibleNote(resolved.visible)}`,
+                  text: `${result.reason ?? `No he podido encontrar el elemento "${target}".`}${dialogsNote(service, scope)}${visibleNote(result.visible)}`,
                 },
               ],
-              details: { ...resolved, key },
+              details: { ...result, target, key },
             };
           }
-          const text = await service.execJs(
-            scope,
-            `await ${resolved.locatorJs}.press(${JSON.stringify(key)});
-return 'pressed ' + ${JSON.stringify(key)} + ' on ' + ${JSON.stringify(resolved.how)} + ' (${resolved.how})';`,
-          );
           const note = await challengeNote(service, scope, sendImage);
+          const actionText = `pressed ${key} on ${result.how}`;
           return {
             content: [
               {
                 type: 'text',
-                text: `${note ? `${note.text}\n` : ''}${text.text}${visibleNote(resolved.visible)}`,
+                text: `${note ? `${note.text}\n` : ''}${actionText}${dialogsNote(service, scope)}${visibleNote(result.visible)}`,
               },
             ],
-            details: { ...resolved, key, ...(note ? { captcha: note.kind } : {}) },
+            details: { ...result, target, key, ...(note ? { captcha: note.kind } : {}) },
+          };
+        }
+
+        case 'hover': {
+          const target = requireTarget(record);
+          const result = await service.hoverTarget(scope, target, {
+            timeoutMs: readTimeout(record),
+          });
+          return {
+            content: [
+              {
+                type: 'text',
+                text: result.ok
+                  ? `hover over ${result.how}${visibleNote(result.visible)}`
+                  : `${result.error ?? `No he podido encontrar el elemento "${target}".`}${dialogsNote(service, scope)}${visibleNote(result.visible)}`,
+              },
+            ],
+            details: { ...result, target },
+            isError: !result.ok,
+          };
+        }
+
+        case 'drag': {
+          const target = requireTarget(record);
+          const dest = String(record.dest ?? '').trim();
+          if (!dest) {
+            throw new Error(
+              'la acción drag necesita dest= (el elemento sobre el que soltar: selector o texto)',
+            );
+          }
+          const result = await service.dragTarget(scope, target, dest, {
+            timeoutMs: readTimeout(record),
+          });
+          return {
+            content: [
+              {
+                type: 'text',
+                text: result.ok
+                  ? `Gesto de arrastre enviado a «${dest}». No he comprobado que la página guardara el cambio. Haz snapshot y comprueba el resultado antes de seguir o repetir.${visibleNote(result.visible)}`
+                  : `${result.error ?? `No he podido arrastrar "${target}".`}${dialogsNote(service, scope)}${visibleNote(result.visible)}`,
+              },
+            ],
+            details: { ...result, target, dest, outcomeVerified: false },
+            isError: !result.ok,
           };
         }
 
@@ -949,12 +1068,20 @@ return 'pressed ' + ${JSON.stringify(key)} + ' on ' + ${JSON.stringify(resolved.
                 'por ejemplo with="#resultados" o with="Sin resultados"',
             );
           }
-          const result = await service.waitFor(scope, { selector, text }, readTimeout(record));
+          const frame = record.frame === undefined ? undefined : String(record.frame).trim();
+          const result =
+            frame === undefined
+              ? await service.waitFor(scope, { selector, text }, readTimeout(record))
+              : await service.waitForInFrame(scope, frame, { selector, text }, readTimeout(record));
+          const message =
+            frame !== undefined && result.ok
+              ? `Se comprobó «${result.waitedFor}» visible en el iframe «${frame}» (${result.waitedMs}ms).`
+              : describeWait(result);
           return {
             content: [
               {
                 type: 'text',
-                text: `${describeWait(result)}${visibleNote(result.visible)}`,
+                text: `${message}${dialogsNote(service, scope)}${visibleNote(result.visible)}`,
               },
             ],
             details: { ...result },
@@ -1056,6 +1183,77 @@ return 'pressed ' + ${JSON.stringify(key)} + ' on ' + ${JSON.stringify(resolved.
           };
         }
 
+        case 'download': {
+          const target = requireTarget(record);
+          const r = await service.download(scope, target, { timeoutMs: readTimeout(record) });
+          if (!r.ok) {
+            return {
+              content: [{ type: 'text', text: `${r.error}${dialogsNote(service, scope)}` }],
+              details: { ok: false, target, candidates: r.candidates },
+            };
+          }
+          return {
+            content: [
+              {
+                type: 'text',
+                text:
+                  `Descargado «${r.name}» (${Math.max(1, Math.round(r.size / 1024))} KB` +
+                  `${r.host ? ` desde ${r.host}` : ''}) en la carpeta de descargas de Asistenta: ${r.path}` +
+                  dialogsNote(service, scope),
+              },
+            ],
+            details: { ok: true, name: r.name, path: r.path, size: r.size, host: r.host },
+          };
+        }
+
+        case 'upload': {
+          const target = requireTarget(record);
+          const file = typeof record.file === 'string' ? record.file.trim() : '';
+          if (!file) throw new Error('la acción upload necesita file (nombre o ruta del fichero)');
+          // Cerca primero (sin gastar la foto) y foto anti-cambio después:
+          // lo que sube es el fichero exacto que Nico vio en la pregunta.
+          const pre = checkUpload(file);
+          if (!pre.ok) {
+            return {
+              content: [{ type: 'text', text: `No subo «${file}»: ${pre.why}.` }],
+              details: { ok: false, file },
+            };
+          }
+          const approved = uploadStillAsApproved(file);
+          if (!approved.ok) {
+            return {
+              content: [{ type: 'text', text: `No subo «${file}»: ${approved.why}.` }],
+              details: { ok: false, file },
+            };
+          }
+          const r = await service.upload(scope, target, approved.path, {
+            timeoutMs: readTimeout(record),
+          });
+          return {
+            content: [
+              {
+                type: 'text',
+                text: r.ok
+                  ? `Fichero «${approved.name}» puesto en el campo. No he comprobado si la página lo envió. Comprueba el estado en la página antes de pulsar Enviar o repetir.${dialogsNote(service, scope)}`
+                  : `${r.error ?? 'No he podido subir el fichero.'}${dialogsNote(service, scope)}`,
+              },
+            ],
+            details: {
+              ok: r.ok,
+              delivery: 'unverified',
+              name: approved.name,
+              size: approved.size,
+              candidates: r.candidates,
+            },
+          };
+        }
+
+        case 'tabs':
+          return executeTabs(service, scope, record);
+
+        case 'scroll':
+          return executeScroll(service, scope, record);
+
         case 'back': {
           const info = await service.back(scope);
           const visible = windowVisible(service, scope);
@@ -1063,7 +1261,7 @@ return 'pressed ' + ${JSON.stringify(key)} + ' on ' + ${JSON.stringify(resolved.
             content: [
               {
                 type: 'text',
-                text: `Now at ${info.url}\nTitle: ${info.title}${visibleNote(visible)}`,
+                text: `Now at ${info.url}\nTitle: ${info.title}${dialogsNote(service, scope)}${visibleNote(visible)}`,
               },
             ],
             details: { ...info, visible },
@@ -1265,4 +1463,154 @@ function describeWait(result: WaitResult): string {
     return `"${result.waitedFor}" ha aparecido y es visible (${result.waitedMs}ms). Ya puedes actuar sobre él.`;
   }
   return result.reason ?? `"${result.waitedFor}" no ha aparecido.`;
+}
+
+/**
+ * Format any JS dialogs (alert/confirm/prompt/beforeunload) that were auto-dismissed
+ * since the previous action. Tolerates mocks that omit `consumeDialogs` or return non-arrays.
+ */
+function dialogsNote(service: BrowserService, scope: string): string {
+  let dialogs: DialogRecord[] | undefined;
+  try {
+    dialogs = service.consumeDialogs?.(scope);
+  } catch {
+    return '';
+  }
+  if (!Array.isArray(dialogs) || dialogs.length === 0) return '';
+  const lines = dialogs.map((d) => {
+    const msg = d.message ? `: "${d.message}"` : '';
+    const def = d.defaultValue ? ` (default="${d.defaultValue}")` : '';
+    return `- [${d.type}]${msg}${def} (${d.action})`;
+  });
+  return `\nDiálogos JS cerrados automáticamente (${dialogs.length}):\n${lines.join('\n')}`;
+}
+
+const SCROLL_DIRECTIONS = new Set<ScrollDirection>([
+  'down',
+  'up',
+  'left',
+  'right',
+  'top',
+  'bottom',
+]);
+
+async function executeTabs(
+  service: BrowserService,
+  scope: string,
+  record: Record<string, unknown>,
+) {
+  const sub = String(record.sub ?? 'list');
+  const preDialogs = sub === 'close' ? dialogsNote(service, scope) : '';
+  let text: string;
+  let details: Record<string, unknown>;
+  switch (sub) {
+    case 'list': {
+      const tabs = await service.listTabs(scope);
+      text =
+        tabs.length === 0
+          ? 'No hay pestañas abiertas.'
+          : tabs
+              .map(
+                (t) =>
+                  `[${t.index}]${t.active ? ' *' : '  '} ${t.url || 'about:blank'}${t.title ? ` — ${t.title}` : ''}`,
+              )
+              .join('\n');
+      details = { sub, tabs, count: tabs.length };
+      break;
+    }
+    case 'new': {
+      const rawUrl = record.url === undefined ? '' : String(record.url).trim();
+      const tab = await service.newTab(scope, rawUrl || undefined);
+      text = `Opened tab [${tab.index}]: ${tab.url || 'about:blank'}${tab.title ? ` — ${tab.title}` : ''}`;
+      details = { sub, tab };
+      break;
+    }
+    case 'switch': {
+      const idx = Number(record.index);
+      if (record.index === undefined || !Number.isInteger(idx) || idx < 0) {
+        throw new Error('la acción tabs con sub="switch" necesita index (entero >= 0)');
+      }
+      const tab = await service.switchTab(scope, idx);
+      text = `Switched to tab [${tab.index}]: ${tab.url || 'about:blank'}${tab.title ? ` — ${tab.title}` : ''}`;
+      details = { sub, tab };
+      break;
+    }
+    case 'close': {
+      const idx = record.index === undefined ? undefined : Number(record.index);
+      if (idx !== undefined && (!Number.isInteger(idx) || idx < 0)) {
+        throw new Error('index debe ser un número entero >= 0');
+      }
+      const closed = await service.closeTab(scope, idx);
+      text = `Closed tab [${closed.closed}]; ${closed.remaining} tab(s) remaining.`;
+      details = { sub, ...closed };
+      break;
+    }
+    default:
+      throw new Error(`tabs sub-acción desconocida: "${sub}". Usa list, new, switch o close.`);
+  }
+  const visible = windowVisible(service, scope);
+  const dialogs = `${preDialogs}${dialogsNote(service, scope)}`;
+  return {
+    content: [{ type: 'text' as const, text: `${text}${dialogs}${visibleNote(visible)}` }],
+    details: { ...details, visible },
+  };
+}
+
+async function executeScroll(
+  service: BrowserService,
+  scope: string,
+  record: Record<string, unknown>,
+) {
+  const rawDir = record.direction === undefined ? undefined : String(record.direction);
+  if (rawDir !== undefined && !SCROLL_DIRECTIONS.has(rawDir as ScrollDirection)) {
+    throw new Error(
+      `direction inválida para scroll: "${rawDir}". Usa down, up, left, right, top o bottom.`,
+    );
+  }
+  const direction = rawDir as ScrollDirection | undefined;
+  const amount = record.amount === undefined ? undefined : Number(record.amount);
+  if (amount !== undefined && (!Number.isFinite(amount) || amount < 0)) {
+    throw new Error('amount debe ser un número >= 0');
+  }
+  const rawSel =
+    typeof record.selector === 'string' && record.selector.trim()
+      ? record.selector.trim()
+      : typeof record.with === 'string' && record.with.trim()
+        ? record.with.trim()
+        : undefined;
+  const result = await service.scroll(scope, { direction, amount, selector: rawSel });
+  const label = direction ?? (rawSel ? 'into view' : 'down');
+  const panelMetrics = `scrollX=${result.scrollX}, rango horizontal=${result.maxScrollX}px, scrollY=${result.scrollY}/${result.maxScrollY}`;
+  let message =
+    rawSel && direction
+      ? `No se pudo comprobar el desplazamiento de «${rawSel}».`
+      : `Scrolled (${label}): scrollX=${result.scrollX}, scrollY=${result.scrollY}/${result.maxScrollY}`;
+  switch (result.targetScroll) {
+    case 'moved':
+      message = `Panel «${rawSel}» desplazado (${direction}): ${panelMetrics}`;
+      break;
+    case 'unchanged':
+      message = `Panel «${rawSel}» sin movimiento (${direction}): ${panelMetrics}`;
+      break;
+    case 'opposite':
+      message = `No se confirmó el sentido solicitado (${direction}) en «${rawSel}»: ${panelMetrics}`;
+      break;
+    case 'not_scrollable':
+      message = `«${rawSel}» no es desplazable en el eje solicitado (${direction}): ${panelMetrics}`;
+      break;
+  }
+  return {
+    content: [
+      {
+        type: 'text' as const,
+        text: `${message}${dialogsNote(service, scope)}${visibleNote(result.visible)}`,
+      },
+    ],
+    details: {
+      ...result,
+      direction: direction ?? (rawSel ? undefined : 'down'),
+      ...(amount !== undefined ? { amount } : {}),
+      ...(rawSel ? { selector: rawSel } : {}),
+    },
+  };
 }

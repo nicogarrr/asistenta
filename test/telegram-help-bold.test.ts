@@ -27,9 +27,9 @@ describe('/help con títulos en negrita', () => {
     });
   });
 
-  it('cli.ts envía /help con format marks', async () => {
+  it('el daemon envía /help con format marks', async () => {
     const { readFileSync } = await import('node:fs');
-    expect(readFileSync('src/cli.ts', 'utf8')).toContain(
+    expect(readFileSync('src/daemon/comandos-directo.ts', 'utf8')).toContain(
       "helpReply(args, { bold: true }), { quote: true, format: 'marks' }",
     );
   });

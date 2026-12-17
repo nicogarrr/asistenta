@@ -159,10 +159,13 @@ describe('/api/chat devuelve los archivos del turno del panel', () => {
 });
 
 describe('cableado en cli.ts: los archivos salen por el contexto del hilo', () => {
-  const src = readFileSync(new URL('../src/cli.ts', import.meta.url), 'utf8');
+  const threadToolsSrc = readFileSync(
+    new URL('../src/daemon/thread-tools.ts', import.meta.url),
+    'utf8',
+  );
   it('libros, descargas y media (documento, vídeo, voz, foto) pasan por ctx', () => {
     // libro + descarga (documento ×2), descarga + media (vídeo ×2), media (voz)
-    expect(src.match(/ctx\.sendFile\(/g)?.length).toBe(5);
-    expect(src).toMatch(/sendPhoto: \(bytes, opts\) =>\s*ctx\s*\.sendPhoto\(/);
+    expect(threadToolsSrc.match(/ctx\.sendFile\(/g)?.length).toBe(5);
+    expect(threadToolsSrc).toMatch(/sendPhoto: \(bytes, opts\) =>\s*ctx\s*\.sendPhoto\(/);
   });
 });

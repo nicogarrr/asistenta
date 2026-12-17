@@ -76,6 +76,9 @@ interface BoardFile {
 
 const MAX_TASKS = 2000;
 
+// Una consulta del panel no puede apartar un JSON ilegible ni presentarlo como vacío.
+type LecturaTablero = 'normal' | 'solo-lectura';
+
 export const STATUS_LABEL: Record<TaskStatus, string> = {
   pendiente: 'pendiente',
   en_curso: 'en curso',
@@ -411,6 +414,27 @@ function words(text: string): string[] {
 
 export const chatScope = (scope: string): string => scope.split('#')[0] ?? scope;
 
+/** Solo la petición de la cuenta principal o del panel puede sumar la otra.
+ * El segundo ámbito no se acepta como argumento libre. */
+export type ChatsPrincipales = { readonly owner: number; readonly cuenta: 'main' | 'dm' };
+
+function porFecha(a: BoardTask, b: BoardTask): number {
+  return (
+    a.day.localeCompare(b.day) || (a.time ?? '99').localeCompare(b.time ?? '99') || a.id - b.id
+  );
+}
+
+function semanaDe(all: BoardTask[], day: string, today: string) {
+  const from = weekStart(day);
+  const to = addDays(from, 6);
+  return {
+    from,
+    to,
+    tasks: all.filter((t) => t.day >= from && t.day <= to),
+    overdue: all.filter((t) => t.day < from && t.day < today && t.status !== 'hecho'),
+  };
+}
+
 export class TaskBoard {
   readonly file: string;
   readonly now: () => Date;
@@ -420,10 +444,13 @@ export class TaskBoard {
     this.now = now;
   }
 
-  #read(): BoardFile {
+  #read(modo: LecturaTablero = 'normal'): BoardFile {
     if (!existsSync(this.file)) return { nextId: 1, tasks: [] };
     try {
       const raw = JSON.parse(readFileSync(this.file, 'utf8')) as Partial<BoardFile>;
+      if (modo === 'solo-lectura' && !Array.isArray(raw.tasks)) {
+        throw new Error('Tablero incompleto');
+      }
       const tasks = Array.isArray(raw.tasks) ? raw.tasks : [];
       const maxId = tasks.reduce((m, t) => Math.max(m, Number(t.id) || 0), 0);
       // Una repetida sin hacer no se acumula atrasada: pasa a la próxima desde hoy.
@@ -446,6 +473,7 @@ export class TaskBoard {
       }
       return { nextId: Math.max(Number(raw.nextId) || 1, maxId + 1), tasks };
     } catch {
+      if (modo === 'solo-lectura') throw new Error('Tablero no disponible');
       setAsideCorrupt(this.file);
       return { nextId: 1, tasks: [] };
     }
@@ -485,34 +513,55 @@ export class TaskBoard {
     return task;
   }
 
-  all(scope?: string): BoardTask[] {
-    const tasks = this.#read().tasks;
+  all(scope?: string, modo: LecturaTablero = 'normal'): BoardTask[] {
+    const tasks = this.#read(modo).tasks;
     const key = scope === undefined ? undefined : chatScope(scope);
-    return tasks
-      .filter((t) => key === undefined || t.scope === key)
-      .sort(
-        (a, b) =>
-          a.day.localeCompare(b.day) ||
-          (a.time ?? '99').localeCompare(b.time ?? '99') ||
-          a.id - b.id,
-      );
+    return tasks.filter((t) => key === undefined || t.scope === key).sort(porFecha);
   }
 
   /** Tareas de la semana (lunes a domingo) que contiene `day`, más las pendientes atrasadas. */
   week(
     scope: string | undefined,
     day = this.today(),
+    modo: LecturaTablero = 'normal',
   ): { from: string; to: string; tasks: BoardTask[]; overdue: BoardTask[] } {
-    const from = weekStart(day);
-    const to = addDays(from, 6);
-    const all = this.all(scope);
-    const today = this.today();
-    return {
-      from,
-      to,
-      tasks: all.filter((t) => t.day >= from && t.day <= to),
-      overdue: all.filter((t) => t.day < from && t.day < today && t.status !== 'hecho'),
-    };
+    return semanaDe(this.all(scope, modo), day, this.today());
+  }
+
+  /**
+   * La vista de lectura del turno privado. Una sola instantánea; de la otra
+   * lista no salen del tablero ni textos ni ids, solo cuántas quedan abiertas.
+   * Las búsquedas y cambios siguen yendo al ámbito literal de cada chat.
+   */
+  vistaPrincipal({ owner, cuenta }: ChatsPrincipales, hoy: string, soloHoy: boolean) {
+    if (!Number.isSafeInteger(owner) || owner < 1 || (cuenta !== 'main' && cuenta !== 'dm')) {
+      throw new Error('Ámbito de tareas no válido');
+    }
+    const chat = `telegram:${cuenta}:${owner}`;
+    const otro = `telegram:${cuenta === 'main' ? 'dm' : 'main'}:${owner}`;
+    const filas = this.#read('solo-lectura').tasks;
+    const propias = filas.filter((t) => t.scope === chat).sort(porFecha);
+    const semana = semanaDe(propias, hoy, hoy);
+    const fin = soloHoy ? hoy : semana.to;
+    const n = { hoy: 0, semana: 0, anteriores: 0, atrasadas: 0, otras: 0 };
+    for (const t of filas) {
+      if ((t.scope !== chat && t.scope !== otro) || t.status === 'hecho') continue;
+      if (
+        typeof t.day !== 'string' ||
+        !/^\d{4}-\d{2}-\d{2}$/.test(t.day) ||
+        !realDay(t.day) ||
+        (t.status !== 'pendiente' && t.status !== 'en_curso')
+      ) {
+        throw new Error('Tablero no disponible');
+      }
+      if (t.day > fin) continue;
+      if (t.scope === otro) n.otras++;
+      if (t.day === hoy) n.hoy++;
+      if (t.day < hoy) n.atrasadas++;
+      if (t.day < semana.from) n.anteriores++;
+      else n.semana++;
+    }
+    return { semana, n };
   }
 
   /** Busca por número («3») o por palabras («lo del banco»). */

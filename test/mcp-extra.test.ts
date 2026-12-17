@@ -131,7 +131,7 @@ describe('reconexion MCP', () => {
 
     await client.ensureAlive();
     const result = await client.callTool('echo', { tras: 'reinicio' });
-    expect(result).toEqual({ text: JSON.stringify({ tras: 'reinicio' }), isError: false });
+    expect(result).toMatchObject({ text: JSON.stringify({ tras: 'reinicio' }), isError: false });
   });
 
   it('callTool reinicia y reintenta una vez si reconnect esta activo', async () => {

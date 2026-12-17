@@ -16,7 +16,7 @@ function usageText(): string {
 
 describe('pa --help y pa tv', () => {
   it('cada suborden de «uso: pa tv <…>» sale en la ayuda general', () => {
-    const list = /uso: pa tv <([a-z|]+)>/.exec(tvCli)?.[1];
+    const list = /uso: pa tv <([a-z|-]+)>/.exec(tvCli)?.[1];
     expect(list).toBeTruthy();
     const usage = usageText();
     const missing = (list ?? '').split('|').filter((sub) => !usage.includes(`  pa tv ${sub}`));

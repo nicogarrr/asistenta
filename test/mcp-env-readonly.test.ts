@@ -15,7 +15,8 @@ describe('MCP: entorno mínimo y solo lectura (opcionales por servidor)', () => 
       'Path',
       'TEMP',
     ]);
-    expect(launchBaseEnv(env, undefined)).toEqual(env);
+    // Sin lista: childEnv, sin credenciales del daemon (endurecimiento de la fase 1).
+    expect(launchBaseEnv(env, undefined)).toEqual({ PATH: '/bin', Path: 'C:\\bin', TEMP: '/t' });
   });
 
   it('solo publica tools de solo lectura o no destructivas y el proceso no ve secretos', async () => {
@@ -32,10 +33,14 @@ describe('MCP: entorno mínimo y solo lectura (opcionales por servidor)', () => 
     expect(tools.map((t) => t.name).sort()).toEqual([
       'mcp_fake_analyze_app',
       'mcp_fake_env_report',
-      'mcp_fake_record_evidence',
     ]);
     const report = tools.find((t) => t.name === 'mcp_fake_env_report') as AgentTool;
-    const names = ((await report.execute('c', {})).content[0] as { text: string }).text.split(',');
+    // La salida MCP llega envuelta en <mcp_output …> (fase 1): se quita la valla.
+    const fenced = ((await report.execute('c', {})).content[0] as { text: string }).text;
+    const names = fenced
+      .replace(/^<mcp_output[^>]*>\n/, '')
+      .replace(/\n<\/mcp_output>$/, '')
+      .split(',');
     expect(names).not.toContain('PA_MCP_TEST_SECRET');
     expect(names).toContain('PATH');
   });
@@ -56,6 +61,8 @@ describe('MCP: entorno mínimo y solo lectura (opcionales por servidor)', () => 
     expect(
       isReadOnlyTool({ name: 'x', annotations: { readOnlyHint: true, destructiveHint: true } }),
     ).toBe(false);
-    expect(isReadOnlyTool({ name: 'x', annotations: { destructiveHint: false } })).toBe(true);
+    // Solo readOnlyHint: true cuenta (endurecimiento de la fase 1); destructiveHint:false solo no basta.
+    expect(isReadOnlyTool({ name: 'x', annotations: { destructiveHint: false } })).toBe(false);
+    expect(isReadOnlyTool({ name: 'x', annotations: { readOnlyHint: true } })).toBe(true);
   });
 });

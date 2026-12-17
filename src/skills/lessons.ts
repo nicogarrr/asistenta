@@ -12,6 +12,7 @@
  * read, edited or deleted like any skill; `lintSkill` flags the ones that look off.
  */
 
+import { log } from '../log.js';
 import { sliceSafe } from '../text.js';
 import { plainInline } from '../utils.js';
 import { type SkillStore, slugify } from './store.js';
@@ -32,6 +33,8 @@ export interface RunStep {
    * página»…), para el revisor del «hecho» (core/hecho.ts). Sin texto del resultado.
    */
   warn?: string;
+  /** Huella opaca de la operación. No contiene etiquetas ni texto del teléfono. */
+  movil?: { id: string; estado: 'pendiente' | 'verificado' | 'no-enviado' };
 }
 
 export interface Recovery {
@@ -49,21 +52,126 @@ export function actionLabel(args: unknown): string {
 }
 
 /** Look-and-bookkeeping tools: one of these working after a failure is not a way around it. */
-const TRIVIAL_FIXES = new Set(['read', 'list', 'memory', 'skills', 'done']);
+const TRIVIAL_FIXES = new Set([
+  'read',
+  'list',
+  'memory',
+  'skills',
+  'done',
+  'status',
+  'help',
+  'notify',
+  'latido',
+  'reminder',
+  'tasks',
+  'notes',
+  'workstreams',
+  'instincts',
+]);
+
+/**
+ * Capability families so unrelated consecutive tool calls (e.g. calendar fails, then
+ * spotify or mail succeeds) do not produce bogus recovery lessons.
+ */
+const TOOL_FAMILIES: ReadonlyArray<ReadonlySet<string>> = [
+  new Set([
+    'fetch',
+    'web',
+    'web_search',
+    'search',
+    'browser',
+    'scrape',
+    'http',
+    'curl',
+    'playwright',
+    'download',
+  ]),
+  new Set(['mail', 'email', 'imap', 'smtp', 'gmail', 'correo', 'correo_reglas', 'google']),
+  new Set(['calendar', 'agenda', 'ics', 'gcal', 'google']),
+  new Set(['documents', 'documentos', 'ocr', 'entregable']),
+  new Set(['renfe', 'renfe_cli', 'trafico', 'prepara_viaje']),
+  new Set(['aire', 'luz']),
+  new Set(['gestion', 'cuentas', 'gastos', 'ahorro', 'divisas', 'gerarai', 'datos_es', 'boe']),
+  new Set(['tiempo', 'weather', 'gasolineras', 'festivos']),
+  new Set([
+    'shell',
+    'exec',
+    'bash',
+    'powershell',
+    'computer',
+    'desktop',
+    'file',
+    'fs',
+    'write',
+    'edit',
+  ]),
+  new Set(['audio', 'tts', 'stt', 'speaker', 'altavoz', 'spotify', 'music', 'cast', 'youtube']),
+  new Set(['telegram', 'whatsapp', 'send', 'message', 'chat']),
+  new Set(['tareas', 'objetivo', 'rutina', 'decision', 'expertos', 'servicio', 'system']),
+  new Set(['price', 'watch', 'checkout', 'bank', 'invoice']),
+];
+
+/** General web/automation tools that can legitimately serve as fallbacks for specialized site tools. */
+const GENERAL_FALLBACK_TOOLS = new Set([
+  'browser',
+  'fetch',
+  'web',
+  'web_search',
+  'shell',
+  'computer',
+]);
+
+function toolFamilies(tool: string): number[] {
+  const lower = tool.toLowerCase();
+  const out: number[] = [];
+  TOOL_FAMILIES.forEach((fam, i) => {
+    if (fam.has(lower)) out.push(i);
+  });
+  return out;
+}
+
+// Un cambio de aparato no demuestra recuperación. La traza no contiene el
+// destinatario, la plataforma ni el objetivo: jamás deducir otro canal de envío.
+const REMOTE_DEVICES = new Set([
+  'tv',
+  'iphone',
+  'iphone_orden',
+  'iphone_pantalla',
+  'movil_control',
+]);
+
+function areRelatedTools(failed: RunStep, worked: RunStep): boolean {
+  const fTool = failed.tool.toLowerCase();
+  const wTool = worked.tool.toLowerCase();
+  if (REMOTE_DEVICES.has(fTool) || REMOTE_DEVICES.has(wTool)) return false;
+  if (fTool === wTool) return true;
+  const fFams = toolFamilies(fTool);
+  const wFams = new Set(toolFamilies(wTool));
+  // Una tool puede vivir en varias familias (google = correo+agenda): basta
+  // compartir una para que la recuperación sea de la misma capacidad.
+  if (fFams.some((f) => wFams.has(f))) return true;
+  // Una tool especializada (renfe, fab_custom) puede caer a una general
+  // web/automatizacion aunque tenga familia propia.
+  if (GENERAL_FALLBACK_TOOLS.has(wTool)) return true;
+  return false;
+}
 
 const key = (s: RunStep): string => (s.action ? `${s.tool}:${s.action}` : s.tool);
 
 /**
- * Failures followed within RECOVERY_WINDOW calls by a success of a DIFFERENT
- * tool/action. The same call succeeding on retry is a flaky tool, not a lesson, and
- * `done` or bookkeeping tools never count as the fix.
+ * Failures followed within RECOVERY_WINDOW calls by a success of a DIFFERENT but
+ * capability-related tool/action. Retrying the same call and succeeding stops the
+ * search (the tool merely flaked), and unrelated or bookkeeping tools never count.
  */
 export function findRecoveries(steps: readonly RunStep[]): Recovery[] {
   const out = new Map<string, Recovery>();
   steps.forEach((failed, i) => {
     if (failed.ok) return;
     for (const worked of steps.slice(i + 1, i + 1 + RECOVERY_WINDOW)) {
-      if (!worked.ok || key(worked) === key(failed) || TRIVIAL_FIXES.has(worked.tool)) continue;
+      if (!worked.ok) continue;
+      if (key(worked) === key(failed)) break;
+      if (TRIVIAL_FIXES.has(worked.tool.toLowerCase())) continue;
+      if (!areRelatedTools(failed, worked)) continue;
       out.set(`${key(failed)}>${key(worked)}`, { failed, worked });
       break;
     }
@@ -93,6 +201,12 @@ export function recordLessons(store: SkillStore, steps: readonly RunStep[], day:
   for (const r of findRecoveries(steps)) {
     try {
       const draft = lessonDraft(r, day);
+      const warnings = lintSkill({
+        steps: draft.steps,
+        notes: draft.notes ?? [],
+        whenToUse: draft.whenToUse,
+      });
+      if (warnings.length) log.warn('lesson lint', { name: draft.name, warnings });
       // A lesson seen again only gains the recurrence note: whatever the owner edited in
       // its steps, description or whenToUse stays as it is.
       const existing = store.read(slugify(draft.name));
@@ -144,7 +258,13 @@ export const SKILLS_INDEX_LINE_CHARS = 110;
  * 25 tokens per skill instead of the whole recipe, and still knows what exists.
  */
 export function skillsIndex(
-  skills: readonly { id: string; whenToUse: string; description: string; updatedAt: number }[],
+  skills: readonly {
+    id: string;
+    whenToUse: string;
+    description: string;
+    updatedAt: number;
+    notes?: readonly string[];
+  }[],
   max = SKILLS_INDEX_MAX,
 ): string {
   const lines = [...skills]
@@ -160,7 +280,15 @@ export function skillsIndex(
         hint.length > SKILLS_INDEX_LINE_CHARS
           ? `${sliceSafe(hint, SKILLS_INDEX_LINE_CHARS - 1)}…`
           : hint;
-      return `- ${s.id}: ${clipped}`;
+      // La nota de refine («si X falla, prueba Y») tiene que verse donde el
+      // modelo decide, no solo tras un `skills read` que nadie garantiza.
+      const refine = [...(s.notes ?? [])]
+        .reverse()
+        .find((n) => n.startsWith('Leccion aplicada en uso'));
+      const refineHint = refine
+        ? ` [${plainInline(refine.replace(/^Leccion aplicada en uso \([^)]*\): /, '')).slice(0, 80)}]`
+        : '';
+      return `- ${s.id}: ${clipped}${refineHint}`;
     });
   if (!lines.length) return '';
   const more = skills.length > max ? `\n(+${skills.length - max} más: skills list)` : '';

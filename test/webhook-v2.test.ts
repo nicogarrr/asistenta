@@ -145,7 +145,7 @@ describe('webhook firma V2 (PA_WEBHOOK_SIGNED=1)', () => {
 
   it('cuerpo mayor que el tope: 413 aunque la firma sea buena', async () => {
     const s = await server();
-    const big = 'x'.repeat(9 * 1024);
+    const big = 'x'.repeat(33 * 1024);
     expect((await s.call('/hook/a', v2('/hook/a', big), big)).status).toBe(413);
     expect(s.fired).toEqual([]);
   });

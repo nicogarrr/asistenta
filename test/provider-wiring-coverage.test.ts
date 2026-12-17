@@ -119,6 +119,7 @@ it('non-Go endpoints register helpers and exhaust their explicit key pool', asyn
 });
 
 it('Google primary, fallback and extras receive compatibility overrides', async () => {
+  process.env.PA_VAULT_BACKEND = 'portable';
   process.env.GEMINI_API_KEY = 'synthetic';
   const h = await createProviderHandle({
     ...config(),

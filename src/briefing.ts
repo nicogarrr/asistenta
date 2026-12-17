@@ -1,6 +1,7 @@
+import type { GerarAiResumenItem } from './alerts/gerarai-resumen.js';
 import { localDay, wallClock, zonedTime } from './datecontext.js';
 import { type UpcomingDate, upcomingDateLine } from './memory/fechas.js';
-import { type Tarjeta, temasLineas } from './noticias-temas.js';
+import { type Tarjeta, temasFilas } from './noticias-temas.js';
 import { sliceSafe } from './text.js';
 /**
  * El resumen proactivo del día, en texto plano y en español.
@@ -51,6 +52,8 @@ export interface BriefingInput {
   dates?: UpcomingDate[];
   /** Titulares de la noche sobre los temas que sigue (noticias-temas.ts). */
   temas?: Tarjeta[];
+  /** Tesis con novedad o alertas de GerarAI (puente de solo lectura, fase 1). */
+  gerarai?: GerarAiResumenItem[];
 }
 
 const WEEKDAYS_ES = ['domingo', 'lunes', 'martes', 'miércoles', 'jueves', 'viernes', 'sábado'];
@@ -176,6 +179,15 @@ function watchLine(item: {
   return `${watchHit(item) ? '¡' : ''}${label}: ${last}${target}${watchHit(item) ? ', ya está por debajo!' : ''}`;
 }
 
+/** Una tesis con novedad o una alerta de GerarAI. Las de demo van marcadas. */
+function geraraiLine(item: GerarAiResumenItem): string | null {
+  const title = oneLine(item.title, 140);
+  if (!title) return null;
+  const note = oneLine(item.note ?? '', 160);
+  const mark = item.demo ? '[demo] ' : item.kind === 'alerta' ? '⚠️ ' : '';
+  return `${mark}${title}${note ? `: ${note}` : ''}`;
+}
+
 function section(items: Array<string | null>): string[] {
   return items.filter((item): item is string => item !== null);
 }
@@ -194,12 +206,15 @@ function clamp(text: string): string {
 
 /**
  * Construye el briefing. Las secciones van en orden fijo (Hoy, Fechas, Tareas, Correo, Paquetes, Pendiente,
- * Recordatorios, Seguimientos, Objetivos, Precios; el tiempo, si lo hay, va pegado al saludo) para que el mismo día
+ * Recordatorios, Seguimientos, Objetivos, Precios, GerarAI; el tiempo, si lo hay, va pegado al saludo) para que el mismo día
  * se lea siempre igual; las que no tienen contenido no aparecen.
  */
-export function buildBriefing(input: BriefingInput): string {
+export function renderBriefing(input: BriefingInput): { text: string; temasVisibles: Tarjeta[] } {
   const greeting = oneLine(input.greeting, 120) || 'Hola';
-  const blocks: Array<{ title: string; items: string[] }> = [
+  const temas = temasFilas(input.temas ?? [])
+    .map((fila) => ({ ...fila, texto: oneLine(fila.texto, 240) }))
+    .filter((fila) => fila.texto);
+  const blocks: Array<{ title: string; items: string[]; news?: boolean }> = [
     {
       title: 'Hoy',
       items: section([
@@ -237,7 +252,8 @@ export function buildBriefing(input: BriefingInput): string {
     },
     {
       title: 'Tus temas',
-      items: section(temasLineas(input.temas ?? []).map((l) => oneLine(l, 240) || null)),
+      items: temas.map((fila) => fila.texto),
+      news: true,
     },
     {
       title: 'Objetivos',
@@ -252,24 +268,44 @@ export function buildBriefing(input: BriefingInput): string {
           .map(watchLine),
       ),
     },
+    {
+      title: 'GerarAI',
+      items: section((input.gerarai ?? []).slice(0, 5).map(geraraiLine)),
+    },
   ];
 
   const lines: string[] = [greeting];
   const weather = oneLine(input.weather ?? '', 160);
   if (weather) lines.push(weather);
   let wroteSection = false;
+  const titulares = new Map<number, readonly Tarjeta[]>();
   for (const block of blocks) {
     if (block.items.length === 0) continue;
     wroteSection = true;
     lines.push('', block.title);
-    for (const item of block.items) lines.push(`- ${item}`);
+    for (const [i, item] of block.items.entries()) {
+      if (block.news) titulares.set(lines.length, temas[i]?.tarjetas ?? []);
+      lines.push(`- ${item}`);
+    }
   }
 
   if (!wroteSection) {
     lines.push('', `Hoy, ${dayLabel(input.today)}, no tienes nada apuntado.`);
   }
 
-  return clamp(lines.join('\n'));
+  const completo = lines.join('\n');
+  const text = clamp(completo);
+  // El recorte global puede dejar «Tus temas» fuera o partir la última línea.
+  // Los botones y el acuse solo se asocian a líneas completas que sí se leen.
+  const visibles = (text === completo ? text : text.slice(0, -1)).split('\n');
+  const temasVisibles = [...titulares].flatMap(([i, tarjetas]) =>
+    visibles[i] === lines[i] ? tarjetas : [],
+  );
+  return { text, temasVisibles };
+}
+
+export function buildBriefing(input: BriefingInput): string {
+  return renderBriefing(input).text;
 }
 
 /**

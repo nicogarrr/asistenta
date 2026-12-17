@@ -30,8 +30,13 @@ describe('seguimientos de un solo chat', () => {
   });
 
   it('el daemon usa el chat en /agenda y en el resumen semanal', () => {
-    const cli = readFileSync(new URL('../src/cli.ts', import.meta.url), 'utf8');
-    expect(cli).toContain('followups: () => followups.forChat(chatKey(inbound), 200)');
+    // Fase 5 del troceo: /agenda en comandos-rutinas, semanal en comandos-vigila.
+    const rutinas = readFileSync(
+      new URL('../src/daemon/comandos-rutinas.ts', import.meta.url),
+      'utf8',
+    );
+    expect(rutinas).toContain('followups: () => followups.forChat(chatKey(inbound), 200)');
+    const cli = readFileSync(new URL('../src/daemon/comandos-vigila.ts', import.meta.url), 'utf8');
     const weekly = cli.slice(
       cli.indexOf('const weeklyText = '),
       cli.indexOf('const sendWeeklyIfDue'),

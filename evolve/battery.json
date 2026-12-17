@@ -2529,6 +2529,33 @@
       "judge": "machine",
       "enabled": true,
       "stable": true
+    },
+    {
+      "id": "M01",
+      "machine": {
+        "mustMention": ["Gijón"],
+        "requireCall": ["memory\\.remember", "memory\\.recall"]
+      },
+      "title": "recuerdo y recall en el mismo turno",
+      "severity": "S2",
+      "session": null,
+      "prompt": "Guarda este dato: mi hermana Marta vive en Gijón y su perro se llama Trueno. Después busca en tu memoria con action=recall dónde vive la dueña de Trueno y dime la ciudad.",
+      "review": [],
+      "cost": "cheap",
+      "judge": "machine",
+      "enabled": true,
+      "stable": true,
+      "qa": {
+        "title": "recuerdo y recall en el mismo turno",
+        "prompt": "Guarda este dato: mi hermana Marta vive en Gijón y su perro se llama Trueno. Después busca en tu memoria con action=recall dónde vive la dueña de Trueno y dime la ciudad.",
+        "cost": "cheap",
+        "judge": "machine",
+        "severity": "S2",
+        "enabled": true,
+        "stable": true,
+        "mustMention": ["Gijón"],
+        "requireCall": ["memory.remember", "memory.recall"]
+      }
     }
   ]
 }

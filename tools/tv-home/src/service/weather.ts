@@ -40,26 +40,29 @@ interface RawGeo {
 	admin1?: string; country?: string;
 }
 
-/** City search via Open-Meteo's free geocoding API (no key). Returns [] for a
- *  blank query or on error, so callers can render "no matches" simply. */
-export function searchCity (query: string): Promise<GeoResult[]> {
+/** [] significa búsqueda vacía o sin coincidencias. Un fallo de red se distingue
+ * en Ajustes para poder reintentar sin seleccionar otro resultado. */
+export function searchCity (query: string, signal?: AbortSignal): Promise<GeoResult[]> {
 	const q = query.trim();
 	if (!q) return Promise.resolve([]);
 	const url = 'https://geocoding-api.open-meteo.com/v1/search' +
 		`?name=${encodeURIComponent(q)}&count=6&language=es&format=json`;
-	return fetch(url)
+	return fetch(url, {signal, credentials: 'omit', referrerPolicy: 'no-referrer'})
 		.then((r) => { if (!r.ok) throw new Error(`geocode ${r.status}`); return r.json(); })
-		.then((d) => ((d.results as RawGeo[] | undefined) || []).map((g) => ({
-			name: g.name,
-			latitude: g.latitude,
-			longitude: g.longitude,
-			label: [g.name, g.admin1, g.country].filter(Boolean).join(', ')
-		})))
-		.catch(() => []);
+		.then((d) => ((d.results as RawGeo[] | undefined) || [])
+			.filter((g) => g && typeof g.name === 'string' && g.name.trim()
+				&& Number.isFinite(g.latitude) && Math.abs(g.latitude) <= 90
+				&& Number.isFinite(g.longitude) && Math.abs(g.longitude) <= 180)
+			.map((g) => ({
+				name: g.name,
+				latitude: g.latitude,
+				longitude: g.longitude,
+				label: [g.name, g.admin1, g.country].filter(Boolean).join(', ')
+			})));
 }
 
 /** Current conditions + next 5 hours + 3-day outlook, one Open-Meteo call. */
-export function fetchForecast (loc = LOCATION): Promise<Forecast> {
+export function fetchForecast (loc = LOCATION, signal?: AbortSignal): Promise<Forecast> {
 	const url = 'https://api.open-meteo.com/v1/forecast' +
 		`?latitude=${loc.latitude}&longitude=${loc.longitude}` +
 		'&current=temperature_2m,weather_code,is_day' +
@@ -67,10 +70,12 @@ export function fetchForecast (loc = LOCATION): Promise<Forecast> {
 		'&daily=weather_code,temperature_2m_max,temperature_2m_min,sunrise,sunset' +
 		'&forecast_days=3&timezone=auto' +
 		`&temperature_unit=${loc.temperatureUnit}`;
-	return fetch(url)
+	return fetch(url, {signal, credentials: 'omit', referrerPolicy: 'no-referrer'})
 		.then((r) => { if (!r.ok) throw new Error(`weather ${r.status}`); return r.json(); })
 		.then((data) => {
 			const cur = data.current || {};
+			// Una muestra ausente no equivale a 0° ni debe reemplazar la copia buena.
+			if (!Number.isFinite(cur.temperature_2m)) throw new Error('Temperatura no disponible');
 			const [label, glyph] = wmo(cur.weather_code as number);
 			const now: WeatherNow = {
 				temp: Math.round(cur.temperature_2m),
@@ -81,27 +86,34 @@ export function fetchForecast (loc = LOCATION): Promise<Forecast> {
 			// next 5 hours, starting after the current one (times are TV-local via timezone=auto)
 			const hTimes: string[] = data.hourly?.time || [];
 			const nowIso = cur.time as string;
-			let start = hTimes.findIndex((t) => t > nowIso);
-			if (start < 0) start = 0;
+			const start = hTimes.findIndex((t) => typeof t === 'string' && t > nowIso);
 			const hours: ForecastHour[] = [];
-			for (let i = start; i < Math.min(start + 5, hTimes.length); i++) {
+			for (let i = start; i >= 0 && i < Math.min(start + 5, hTimes.length); i++) {
 				const t = hTimes[i];
-				if (t === undefined) continue;
+				const temp = data.hourly.temperature_2m?.[i];
+				if (typeof t !== 'string' || t <= nowIso || !Number.isFinite(temp)) continue;
+				const hour = parseInt(t.slice(11, 13), 10);
+				if (!Number.isInteger(hour) || hour < 0 || hour > 23) continue;
 				hours.push({
-					hour: parseInt(t.slice(11, 13), 10),
-					temp: Math.round(data.hourly.temperature_2m[i]),
-					glyph: wmo(data.hourly.weather_code[i])[1]
+					hour,
+					temp: Math.round(temp),
+					glyph: wmo(data.hourly.weather_code?.[i])[1]
 				});
 			}
 
 			const dTimes: string[] = data.daily?.time || [];
-			const days: ForecastDay[] = dTimes.slice(0, 3).map((t, i) => ({
-				// parse as local noon so the weekday never shifts across the date line
-				label: i === 0 ? 'Hoy' : new Date(`${t}T12:00:00`).toLocaleDateString([], {weekday: 'short'}),
-				hi: Math.round(data.daily.temperature_2m_max[i]),
-				lo: Math.round(data.daily.temperature_2m_min[i]),
-				glyph: wmo(data.daily.weather_code[i])[1]
-			}));
+			const days: ForecastDay[] = [];
+			for (const [i, t] of dTimes.slice(0, 3).entries()) {
+				const hi = data.daily.temperature_2m_max?.[i];
+				const lo = data.daily.temperature_2m_min?.[i];
+				const date = new Date(`${t}T12:00:00`);
+				if (!Number.isFinite(hi) || !Number.isFinite(lo) || !Number.isFinite(date.getTime())) continue;
+				days.push({
+					label: i === 0 ? 'Hoy' : date.toLocaleDateString('es-ES', {weekday: 'short'}),
+					hi: Math.round(hi), lo: Math.round(lo),
+					glyph: wmo(data.daily.weather_code?.[i])[1]
+				});
+			}
 
 			const isDay = (cur.is_day as number) !== 0;
 			const sunrise = ((data.daily?.sunrise || [])[0] as string) || '';
@@ -139,8 +151,12 @@ export function forecastCacheKey (loc: {latitude: number; longitude: number; tem
 function isForecastShape (f: unknown): f is Forecast {
 	const fc = f as Forecast;
 	return !!fc && typeof fc === 'object'
-		&& !!fc.now && typeof fc.now.temp === 'number' && typeof fc.now.glyph === 'string'
-		&& Array.isArray(fc.hours) && Array.isArray(fc.days);
+		&& !!fc.now && Number.isFinite(fc.now.temp) && typeof fc.now.glyph === 'string'
+		&& typeof fc.now.label === 'string' && ['°C', '°F'].includes(fc.now.unit)
+		&& Array.isArray(fc.hours) && fc.hours.length <= 5 && fc.hours.every((h) =>
+			!!h && Number.isInteger(h.hour) && h.hour >= 0 && h.hour < 24 && Number.isFinite(h.temp) && typeof h.glyph === 'string')
+		&& Array.isArray(fc.days) && fc.days.length <= 3 && fc.days.every((d) =>
+			!!d && Number.isFinite(d.hi) && Number.isFinite(d.lo) && typeof d.label === 'string' && typeof d.glyph === 'string');
 }
 
 /** Lee la copia guardada. null si no hay, está corrupta o es más vieja que SHOWN. */
@@ -150,7 +166,8 @@ export function readForecastCache (storage: Pick<Storage, 'getItem'>, now: numbe
 		if (!raw) return null;
 		const c = JSON.parse(raw) as CachedForecast;
 		if (!c || typeof c.at !== 'number' || typeof c.key !== 'string' || !isForecastShape(c.forecast)) return null;
-		if (now - c.at > FORECAST_SHOWN_MS) return null;
+		if (!c.key.endsWith(c.forecast.now.unit === '°C' ? ':celsius' : ':fahrenheit')) return null;
+		if (c.at < 0 || c.at > now || now - c.at > FORECAST_SHOWN_MS) return null;
 		return c;
 	} catch { return null; }
 }

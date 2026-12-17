@@ -102,7 +102,10 @@ describe('hilo de cada trozo enviado', () => {
     expect(more.slice(0, 900)).toContain(
       'onSent: threadForSentIds(messageThread, chatKey(inbound), thread.key)',
     );
-    const reply = src.slice(src.indexOf('const id = await say(inbound, short.text'));
-    expect(reply.slice(0, 400)).toContain('onSent: threadForSentIds(');
+    // La respuesta normal también apunta cada trozo al hilo (answer → say).
+    const onSent =
+      src.match(/onSent: threadForSentIds\(messageThread, chatKey\(inbound\), thread\.key\)/g) ??
+      [];
+    expect(onSent.length).toBeGreaterThanOrEqual(2);
   });
 });

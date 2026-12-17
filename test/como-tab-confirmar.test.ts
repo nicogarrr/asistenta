@@ -55,9 +55,10 @@ describe('confirmaciones que nombran lo hecho', () => {
 
   it('el chat usa estas confirmaciones', () => {
     const cli = readFileSync('src/cli.ts', 'utf8');
+    const runTurnSrc = readFileSync('src/daemon/run-turn.ts', 'utf8');
     expect(cli).toContain('closedLine(closed.subject)');
     expect(cli).toContain('forgotLine(');
-    expect(cli).toContain('factSavedLine(saidNow, replaced)');
+    expect(runTurnSrc).toContain('factSavedLine(saidNow, replaced)');
     expect(cli).not.toContain("'Hecho, lo he olvidado.'");
     expect(cli).not.toContain("'Perfecto, lo quito de pendientes.'");
   });

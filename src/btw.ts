@@ -12,6 +12,8 @@
  * mandarla como mensaje normal: /btw nunca toca el PC.
  */
 
+import { IDIOMA_RESPUESTA } from './core/prompt.js';
+
 /** Una llamada de texto al modelo: (instrucciones, pregunta, tope de tokens) → respuesta. */
 export type BtwLlm = (
   systemPrompt: string,
@@ -104,7 +106,8 @@ export function btwSystemPrompt(busy: boolean, now: Date, timeZone?: string): st
     busy
       ? 'Ahora mismo estás trabajando en otra tarea que sigue en marcha: no la menciones salvo que pregunte por ella y no prometas cambiarla.'
       : 'No hay ninguna tarea en marcha.',
-    'Contesta en español de España, directo y breve (como mucho 5 frases), con lo que ya sabes.',
+    IDIOMA_RESPUESTA,
+    'Da primero la respuesta, breve (como mucho 5 frases), con lo que ya sabes.',
     'No tienes herramientas en esta respuesta: no digas que has buscado, abierto o hecho nada.',
     'Si para contestar bien hace falta actuar o datos en vivo (buscar en internet, abrir algo, mirar el correo), dilo en una frase y sugiere mandarlo como mensaje normal.',
     `Fecha y hora actual: ${fecha}.`,

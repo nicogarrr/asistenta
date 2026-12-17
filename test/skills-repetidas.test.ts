@@ -11,6 +11,8 @@ import { MAX_TRACKED, RepeatTracker, recipeOf } from '../src/skills/repeats.js';
 import { SkillStore } from '../src/skills/store.js';
 import { createSkillsTool } from '../src/tools/skills.js';
 
+const runTurnSrc = readFileSync(new URL('../src/daemon/run-turn.ts', import.meta.url), 'utf8');
+
 vi.mock('../src/log.js', () => ({
   log: { debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() },
   redact: (fields: Record<string, unknown>): Record<string, unknown> => fields,
@@ -111,9 +113,8 @@ describe('recetas repetidas', () => {
   });
 
   it('cli.ts añade la oferta solo en el chat del dueño', () => {
-    const cli = readFileSync(new URL('../src/cli.ts', import.meta.url), 'utf8');
-    expect(cli).toContain('skillRepeats.observe(result.steps');
-    expect(cli).toMatch(
+    expect(runTurnSrc).toContain('skillRepeats.observe(result.steps');
+    expect(runTurnSrc).toMatch(
       /isOwnerDm\(inboundFor\(thread\), vigilanteOwnerId\)\) \{\s+const offer = skillRepeats/,
     );
   });

@@ -334,7 +334,11 @@ describe('disparador «evento»: del calendario a la rutina, con el motor real',
 
   it('cli.ts arranca el bucle y guarda los «evento» con enfriamiento 0', () => {
     const cli = readFileSync(new URL('../src/cli.ts', import.meta.url), 'utf8');
+    const comandosRutinasSrc = readFileSync(
+      new URL('../src/daemon/comandos-rutinas.ts', import.meta.url),
+      'utf8',
+    );
     expect(cli).toContain('startCalendarTriggers(');
-    expect(cli).toContain("event === 'evento' ? { cooldownSeconds: 0 }");
+    expect(comandosRutinasSrc).toContain("event === 'evento' ? { cooldownSeconds: 0 }");
   });
 });

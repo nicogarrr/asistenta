@@ -16,6 +16,7 @@ import { paths } from '../paths.js';
 import { withTimeout } from '../utils.js';
 import { looksSilent } from './audio.js';
 import { decodeForWhisper } from './decode.js';
+import { createSonioxStt, sonioxHabilitado } from './soniox.js';
 
 export interface SttResult {
   text: string;
@@ -475,7 +476,7 @@ export function createLocalWhisperStt(opts: { model?: string } = {}): Stt {
         // Refused here rather than transcribed: an empty note sent to whisper
         // reliably returns a hallucinated sentence, and a hallucinated
         // instruction is worse than no reply at all.
-        throw new Error('la nota de voz está vacía o en silencio');
+        throw new SttSilence();
       }
 
       const padded = padWithSilence(samples, sampleRate, EDGE_PAD_SECONDS);
@@ -559,6 +560,13 @@ export class SttError extends Error {
   constructor(message: string) {
     super(message);
     this.name = 'SttError';
+  }
+}
+
+/** Decoded audio below the existing silence threshold; not a decoder/model failure. */
+export class SttSilence extends SttError {
+  constructor() {
+    super('la nota de voz está vacía o en silencio');
   }
 }
 
@@ -760,6 +768,32 @@ async function transcribeVoiceNoteNow(
 ): Promise<SttResult> {
   if (input.length === 0) throw new SttError('la nota de voz llegó vacía');
 
+  // Prueba «Skydive iPhone» (docs/iphone-skydive.md): con PA_IPHONE_SKYDIVE=1
+  // y SONIOX_API_KEY, el oído es Soniox en streaming y el cerebro sigue siendo
+  // el de siempre (DeepSeek por OpenCode Go) con sus tools de iPhone. Apagado
+  // por defecto: sin la doble llave ni se intenta, y si Soniox falla se cae a
+  // Whisper local avisando, nunca a un silencio fingido.
+  const env = deps.env ?? process.env;
+  if (sonioxHabilitado(env)) {
+    try {
+      return await createSonioxStt({ apiKey: env.SONIOX_API_KEY }).transcribe(input, opts);
+    } catch (err) {
+      log.warn('soniox stt failed; whisper local de respaldo', { error: String(err) });
+      const result = await transcribeVoiceNoteWhisper(input, opts, deps);
+      return {
+        ...result,
+        notice: result.notice ?? 'Soniox no contestó; esta nota la transcribió Whisper en tu PC.',
+      };
+    }
+  }
+  return transcribeVoiceNoteWhisper(input, opts, deps);
+}
+
+async function transcribeVoiceNoteWhisper(
+  input: Buffer,
+  opts: { mimeType?: string },
+  deps: SttDeps,
+): Promise<SttResult> {
   let { model, notice } = pickModel(deps);
   try {
     if (model !== SMALL_STT_MODEL) {
@@ -777,12 +811,12 @@ async function transcribeVoiceNoteNow(
     readyModels.add(model);
     return notice ? { ...result, notice } : result;
   } catch (err) {
+    if (err instanceof SttSilence) throw err;
     const detail = err instanceof Error ? err.message : String(err);
     log.warn('stt failed', { error: detail });
     // Matched on message text rather than error classes: the underlying throws
     // come from three unrelated libraries (opus decoder, onnxruntime, fetch), so
     // this is the only shape they share.
-    if (detail.includes('silencio')) throw new SttError('la nota de voz está vacía o en silencio');
     if (detail.includes('no opus frames')) {
       throw new SttError('no pude entender el audio recibido (no es un ogg/opus válido)');
     }

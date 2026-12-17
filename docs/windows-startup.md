@@ -10,7 +10,7 @@ node dist/cli.js autostart install --start
 
 O directamente `powershell -NoProfile -ExecutionPolicy Bypass -File deploy/windows/install-all.ps1 -Start`.
 
-Requisitos ya preparados: Node >=24 y la caja fuerte (vault DPAPI) con Telegram y tu ID — `instalar.bat` deja ambas cosas listas en un paso —, y `deploy/browserd/setup-browserd.ps1` completado (venv + navegadores). El instalador valida archivos antes de registrar nada; no descarga runtimes, no pide claves y no aprovisiona el contenedor.
+Requisitos ya preparados: Node >=24 y la caja fuerte (vault DPAPI) con Telegram y tu ID — `instalar.bat` deja ambas cosas listas en un paso —. El instalador valida archivos antes de registrar nada; no descarga runtimes, no pide claves y no aprovisiona el contenedor.
 
 ## Antes de instalar: `pa iniciar`
 
@@ -26,9 +26,9 @@ Repasa de una vez lo que necesita el daemon y lo pinta en verde/rojo con el arre
 
 ## Qué arranca
 
-Dos tareas AtLogOn en la carpeta del usuario: `browserd-sidecar` y `personal-agent-daemon`. Son Limited/Interactive, ocultas y `IgnoreNew`. Reinstalar reemplaza las definiciones, no añade copias ni mata una instancia activa. Si se cambia configuración con una instancia activa, tendrá efecto en su siguiente arranque. `--start` solo inicia tareas que no están Running.
+Una tarea AtLogOn en la carpeta del usuario: `personal-agent-daemon`. (El sidecar `browserd` se retiró: no tenía consumidor; instalar o desinstalar quita su tarea `browserd-sidecar` si una instalación vieja la dejó.) Son Limited/Interactive, ocultas y `IgnoreNew`. Reinstalar reemplaza las definiciones, no añade copias ni mata una instancia activa. Si se cambia configuración con una instancia activa, tendrá efecto en su siguiente arranque. `--start` solo inicia tareas que no están Running.
 
-El launcher intenta browserd primero y espera su contrato `/health` hasta unos 20 s (peticiones con timeout 2 s). Después intenta Docker Desktop, comprueba `docker info` y hace `docker start asistenta-opencode` sobre el contenedor existente. Espera `/global/health` en 4096 con timeout. El [contrato oficial OpenCode](https://opencode.ai/docs/server/) es `{healthy:true,version:string}`; no es una inferencia a partir de que el puerto esté abierto.
+El launcher intenta Docker Desktop, comprueba `docker info` y hace `docker start asistenta-opencode` sobre el contenedor existente. Espera `/global/health` en 4096 con timeout. El [contrato oficial OpenCode](https://opencode.ai/docs/server/) es `{healthy:true,version:string}`; no es una inferencia a partir de que el puerto esté abierto.
 
 Docker/LLM queda habilitado por defecto según la decisión de Nico. Docker Desktop puede quedar residente. Para quitar esa parte explícitamente:
 
@@ -38,7 +38,7 @@ node dist/cli.js autostart install --no-local-llm
 
 El contenedor debe haberse preparado con el launcher aislado existente de `scripts/opencode-local/serve-windows.ps1`. Este arranque no crea ni elimina contenedores, no descarga imágenes, no copia credenciales ni monta carpetas nuevas. Antes de arrancarlo valida la imagen fijada, no privileged/host network, único puerto 127.0.0.1:4096 y exactamente auth.json RO + /work RW en las rutas dedicadas por defecto. Una jaula personalizada no se adopta silenciosamente.
 
-Si falta Docker, el contenedor, browserd o LLM, el launcher sigue a `serve` y marca el LLM como no disponible. Los plazos son acotados por operación: browserd ~22 s, Docker info/Desktop ~55 s y salud LLM ~32 s, más inspect/start. No se garantiza un arranque instantáneo. Telegram/vault/red siguen siendo requisitos propios de `serve`; esto no salta validaciones de autenticación. La construcción de opencode-local no llama al modelo. `/estado` informa del LLM local actual y modo degradado sin realizar una llamada de inferencia.
+Si falta Docker, el contenedor o LLM, el launcher sigue a `serve` y marca el LLM como no disponible. Los plazos son acotados por operación: Docker info/Desktop ~55 s y salud LLM ~32 s, más inspect/start. No se garantiza un arranque instantáneo. Telegram/vault/red siguen siendo requisitos propios de `serve`; esto no salta validaciones de autenticación. La construcción de opencode-local no llama al modelo. `/estado` informa del LLM local actual y modo degradado sin realizar una llamada de inferencia.
 
 ## Estado único, sin secretos
 
@@ -46,7 +46,7 @@ Si falta Docker, el contenedor, browserd o LLM, el launcher sigue a `serve` y ma
 node dist/cli.js autostart status
 ```
 
-Devuelve JSON: tareas instaladas/Running y último código, edad del heartbeat, browserd 7701 (contrato), OpenCode 4096 (contrato), listener TV 8765 (health). No vuelca argumentos, `.env`, tokens, docker inspect, direcciones de destinatarios ni cuerpos de errores remotos. `8765` sano prueba el listener local, no la TV ni la instalación de su botón.
+Devuelve JSON: tareas instaladas/Running y último código, edad del heartbeat, OpenCode 4096 (contrato), listener TV 8765 (health). No vuelca argumentos, `.env`, tokens, docker inspect, direcciones de destinatarios ni cuerpos de errores remotos. `8765` sano prueba el listener local, no la TV ni la instalación de su botón.
 
 ## Supervisor externo real
 
@@ -87,7 +87,7 @@ Si Asistenta ya no estaba en marcha, `pa stop` lo dice («Asistenta no estaba en
 node dist/cli.js autostart uninstall
 ```
 
-Si el daemon está Running, solicita cierre limpio y se niega a quitar tareas si no lo confirma. Luego desregistra las dos definiciones. No usa `Stop-ScheduledTask`, no mata Python arbitrario ni Docker. Un browserd ya activo se deja vivo hasta cierre de sesión o parada manual; desregistrar su tarea no es parar el sidecar. No borra datos, volúmenes, jaula ni Docker Desktop. Para previsualizar una instalación/desinstalación: `--what-if`.
+Si el daemon está Running, solicita cierre limpio y se niega a quitar tareas si no lo confirma. Luego desregistra la definición del daemon (y la `browserd-sidecar` heredada, si existe). No usa `Stop-ScheduledTask`, no mata Python arbitrario ni Docker. No borra datos, volúmenes, jaula ni Docker Desktop. Para previsualizar una instalación/desinstalación: `--what-if`.
 
 ## QA y límites
 

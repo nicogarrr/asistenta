@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { createGoalTickExecute, type TickThread } from '../src/daemon/goal-tick.js';
+import { RoutineOutageError, RoutinePartialError } from '../src/daemon/routine-fire.js';
 import { createRoutineTask } from '../src/daemon/routine-task.js';
 import type { Goal } from '../src/goals/store.js';
 import type { RoutineRunContext } from '../src/routines.js';
@@ -77,6 +78,16 @@ function harness(run?: (p: string) => Promise<unknown>) {
 const goal = (scope: string) => ({ id: 'g1', title: 'Vigilar precio', scope }) as unknown as Goal;
 
 describe('createGoalTickExecute (tick de objetivo del daemon)', () => {
+  it('conserva las acciones al perder la conexión antes de la respuesta', async () => {
+    const h = harness(async () => ({ text: '', error: 'fetch failed', toolCalls: 2 }));
+    const exec = createGoalTickExecute({ ...h.deps, actions: h.actions });
+    expect(await exec(goal('telegram:dm:42#main'), 'avanza')).toEqual({
+      text: '',
+      error: 'fetch failed',
+      toolCalls: 2,
+    });
+  });
+
   it('corre en el hilo dueño del objetivo, con nota de contexto, sesión goal-tick y registro', async () => {
     const h = harness();
     const exec = createGoalTickExecute({ ...h.deps, actions: h.actions });
@@ -149,6 +160,19 @@ const ctx = (scope: string) =>
   ({ scope, routine: { name: 'resumen' } }) as unknown as RoutineRunContext;
 
 describe('createRoutineTask (tarea de rutina del daemon)', () => {
+  it.each([0, 1])(
+    'un corte con %i acciones distingue reintento de verificación',
+    async (toolCalls) => {
+      const h = harness(async () => ({ text: '', error: '503 overloaded', toolCalls }));
+      const task = createRoutineTask(h.deps);
+      await expect(task('p', ctx('telegram:dm:7'))).rejects.toBeInstanceOf(
+        toolCalls ? RoutinePartialError : RoutineOutageError,
+      );
+      expect(h.threads.get('telegram:dm:7#main')?.active).toBe(false);
+      expect(h.sessions.ended).toEqual(['s1']);
+    },
+  );
+
   it('scope sin chat: no hace nada', async () => {
     const h = harness();
     expect(await createRoutineTask(h.deps)('p', ctx('#main'))).toBe('');

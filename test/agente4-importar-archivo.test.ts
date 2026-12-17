@@ -1,5 +1,6 @@
-import { readFileSync } from 'node:fs';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
+import type { Inbound } from '../src/channels/types.js';
+import { createMemoryImport } from '../src/daemon/memory-import.js';
 import {
   IMPORT_HEADER,
   importTextFromFile,
@@ -9,7 +10,31 @@ import {
 } from '../src/memory/importar.js';
 
 const enc = (s: string): Uint8Array => new TextEncoder().encode(s);
-const cli = readFileSync(new URL('../src/cli.ts', import.meta.url), 'utf8');
+const file: Inbound = {
+  channel: 'telegram',
+  account: 'bot',
+  chatId: '42',
+  userId: '42',
+  text: '',
+  authorised: true,
+  messageId: '1',
+  receivedAt: '2026-12-01T00:00:00Z',
+  documentName: 'memoria.txt',
+  documentFileId: 'doc',
+};
+
+function setup(content: string) {
+  const appendEntry = vi.fn(() => ({ ok: true }));
+  const download = vi.fn(async () => enc(content));
+  const say = vi.fn(async () => null);
+  const commands = createMemoryImport({
+    snapshot: { maxChars: 2000, load: () => '', appendEntry },
+    isOwner: (inbound) => inbound.userId === '42' && inbound.chatId === '42',
+    download,
+    say,
+  });
+  return { ...commands, appendEntry, download, say };
+}
 
 /**
  * /memoria importar solo leía lo pegado en el chat: el .txt que da ChatGPT o un export en
@@ -64,11 +89,35 @@ describe('/memoria importar con un archivo', () => {
     expect('error' in importTextFromFile('a.json', undefined, enc('{"x": 1}'))).toBe(true);
   });
 
-  it('el daemon lee el archivo: con «/memoria importar» de pie, o solo si empieza por la cabecera', () => {
-    expect(cli).toMatch(/const importFromDocument = async \(inbound: Inbound, quiet: boolean\)/);
-    expect(cli).toMatch(
-      /if \(inbound\.documentFileId\) \{\s*if \(await importFromDocument\(inbound, false\)\) return;/,
+  it('sin cabecera necesita el comando y la confirmación del dueño en el mismo hilo', async () => {
+    const { answerImport, cmdImportar, say, appendEntry } = setup('- Vivo en Gijón');
+    expect(await answerImport(file)).toBe(false);
+    expect(say).not.toHaveBeenCalled();
+    await cmdImportar(file, '');
+    expect(say).toHaveBeenCalledWith(file, expect.stringContaining('Vivo en Gijón'), {
+      quote: true,
+    });
+    const yes = { ...file, text: 'sí' };
+    expect(await answerImport({ ...yes, userId: '99' })).toBe(false);
+    expect(await answerImport({ ...yes, threadId: '1' })).toBe(false);
+    expect(appendEntry).not.toHaveBeenCalled();
+    expect(await answerImport(yes)).toBe(true);
+    expect(await answerImport(yes)).toBe(false);
+    expect(appendEntry).toHaveBeenCalledExactlyOnceWith(expect.stringContaining('Vivo en Gijón'));
+  });
+
+  it('con cabecera muestra la vista previa sin comando solo al dueño', async () => {
+    const { answerImport, cmdImportar, download, appendEntry, say } = setup(
+      [IMPORT_HEADER, '- Vivo en Gijón'].join('\n'),
     );
-    expect(cli).toMatch(/inbound\.documentFileId && \(await importFromDocument\(inbound, true\)\)/);
+    const group = { ...file, chatId: '-1' };
+    expect(await answerImport(group)).toBe(false);
+    await cmdImportar(group, '');
+    expect(download).not.toHaveBeenCalled();
+    expect(await answerImport(file)).toBe(true);
+    expect(say).toHaveBeenLastCalledWith(file, expect.stringContaining('Vivo en Gijón'), {
+      quote: true,
+    });
+    expect(appendEntry).not.toHaveBeenCalled();
   });
 });

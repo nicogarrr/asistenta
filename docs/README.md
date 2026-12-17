@@ -1,5 +1,7 @@
 # Índice de la documentación
 
+[Rendimiento y fiabilidad del agente personal](benchmark-agente.md)
+
 Guías de Asistenta en `docs/`, agrupadas por tema. Los títulos son los de cada
 fichero. Las guías de usuario están en español; las notas `-qa` son notas de
 verificación (qué se comprobó, cómo y con qué límites), no guías de uso.
@@ -13,6 +15,7 @@ recomendaciones del equipo y lo descartado.
 - [Resumen de la mañana](resumen-diario.md)
 - [Recordatorios](recordatorios.md)
 - [Tus metas con avance y botones](metas.md)
+- [Compromisos rastreados y proactividad programada](compromisos.md)
 - [Rutinas de comando (sin modelo, coste 0)](rutinas-comando.md)
 - [Entrega de rutinas programadas](rutinas-entrega.md)
 - [Disparador «evento» (calendario)](disparador-evento.md)
@@ -27,13 +30,21 @@ recomendaciones del equipo y lo descartado.
 - [OCR de PDF y fotos por Telegram](ocr-telegram.md)
 - [PDF a texto: tablas comprobadas](pdf-texto.md)
 - [Vigilar precios desde el chat](vigilar-precio.md)
-- [Vigilante de errores de precio — Amazon.es](PRECIOS.md)
 - [Pedido semanal de Mercadona](MERCADONA.md)
 - [`/consumo`: tokens y coste estimado](consumo.md)
 - [Copias de seguridad](copias-de-seguridad.md)
+- [Privacidad local, control de datos y accesibilidad](privacidad-y-accesibilidad.md)
 - [`/reintentar` y `/compactar`](reintentar-compactar.md)
 - [Filtro de relevancia de eventos (fase 1)](attention-events.md)
 - [Canal de entrada de alertas (CavaAI -> Asistenta)](alerts-inbox.md)
+- [Cliente de lectura de GerarAI](gerarai-cliente.md) — conector opcional
+  (como Gmail/Calendar, fuera del núcleo): tesis, cartera y alertas tras
+  flag en los dos lados; sin GerarAI, Asistenta funciona igual.
+- [GerarAI: prueba en vivo en tu PC](gerarai-prueba-en-vivo.md) — encender
+  el conector y probarlo paso a paso, con la tabla de fallos.
+- [Cierre mensual de gastos](cierre-mensual.md)
+- [Prepara el viaje (`/viaje`)](prepara-viaje.md)
+- [Despertares por reloj y propuesta de espaciar el latido](despertares.md)
 
 ## Correo
 
@@ -52,18 +63,20 @@ distintas sobre el correo, no una repetida.
 Ver [«Solapes conocidos»](#solapes-conocidos) más abajo.
 
 - [Memoria de Asistenta](memoria.md) — qué recuerda y dónde vive.
+- [Perfil vivo](perfil-vivo.md) — consentimiento por categoría, procedencia, relaciones declaradas y preferencias aplicadas con prueba.
 - [Brecha 2: memoria semántica, mejora de skills en uso y modelo de usuario](brecha2-memoria-aprendizaje.md)
 - [Skills de Matt Pocock adaptadas a Asistenta](skills-matt.md)
 - [Skills incluidas: diagnosticar bugs y TDD](skills-incluidas.md)
 - [Buscar skills (`/skills buscar`)](skills-buscar.md)
 - [Investigación amplia en paralelo (`/investiga amplio`)](investiga-amplio.md)
 - [Auditoría de context engineering (27-oct-2026)](context-engineering-audit.md)
+- [PERSONALIDAD.md y memoria curada](personalidad-y-memoria-curada.md)
 
 ## Ahorro
 
-- [Ahorro: suscripciones y reembolsos desde el correo (diseño)](ahorro.md) —
-  diseño y piezas en solo lectura, aún sin conectar al daemon. Estado de cada
-  pieza en [Decisión: módulos sin cablear](decision-unwired.md).
+- [Ahorro: suscripciones y reembolsos desde el correo](ahorro.md) —
+  conectado al daemon, apagado salvo `PA_AHORRO_ESCANEO=1`; solo lectura,
+  propone y nunca cancela por su cuenta.
 
 ## REA: mirar apps por dentro
 
@@ -73,6 +86,7 @@ Ver [«Solapes conocidos»](#solapes-conocidos) más abajo.
 ## Tele
 
 - [Tele LG: órdenes, estado, encendido por red y modo cine](tv-ordenes.md)
+- [Conéctate a la TV: primera vez](tv-conectar.md)
 - [Inspección LG webOS sin cambios](tv-inspection.md)
 - [TV vision (piccap + magic_mapper) - plan de ejecución](tv-vision-setup.md)
 
@@ -87,6 +101,9 @@ Ver [«Solapes conocidos»](#solapes-conocidos) más abajo.
 ## Panel y acceso remoto
 
 - [Panel desde el móvil, sin abrir puertos (F14)](panel-remoto.md)
+- [Panel editable: qué se puede hacer y qué no (F1)](panel-editable-qa.md)
+- [Asistenta en el móvil como app (PWA) y avatar](pwa-movil.md)
+- [Móvil nativo y camino a tiendas: Capacitor sí, TWA no (todavía)](movil-nativo-tiendas.md)
 - [`pa status`: cómo está Asistenta, sin tocar nada](status-cli-qa.md)
 
 ## MCP e integraciones
@@ -95,13 +112,44 @@ Ver [«Solapes conocidos»](#solapes-conocidos) más abajo.
 - [MCP por HTTP (Streamable HTTP)](mcp-http.md)
 - [MCP de empleo tech en España](mcp-empleo.md)
 - [Conectar tu Google Calendar](google.md)
+- [Conectores OAuth de solo lectura (Gmail, Calendar, Drive) y mensajería](conectores-oauth.md)
+- [Conectores reales tras flag PA_CONECTORES_REALES](conectores-reales.md)
+- [Tintero: inferencia local en GPU tras flag PA_TINTERO](tintero-local.md)
+- [Conectores vivos en 1 paso: Google y Telegram (lista exacta para ti)](conectores-1-paso.md)
 - [Integraciones: lo que tienes que hacer tú (Windows)](SETUP-INTEGRACIONES.md)
 - [Webhook local (`PA_WEBHOOK_PORT`)](webhook.md)
 - [Sandbox opcional para la herramienta shell (F12)](shell-sandbox.md)
 - [Ver y tocar el iPhone desde Asistenta (WebDriverAgent, experimental)](iphone-wda.md)
+- [iPhone: control total activado (gratis)](iphone-control-total.md)
+- [Skydive en el iPhone, probado en asistenta](iphone-skydive.md)
+- [Control de Android y iPhone desde Asistenta](iphone-stardive.md)
+- [Orbit: interfaz espacial tipo Jarvis](orbit.md)
+- [Mensajería multicanal](mensajeria.md)
+- [Navegador: descargas, subidas y dominios aprobados](navegador-ficheros.md)
+
+## Fiabilidad y primeros pasos
+
+- [Seguridad y primer uso](seguridad-onboarding.md)
+- [Onboarding personal, feedback y evals personales](personal-onboarding-feedback-evals.md)
+- [Móvil: PWA, voz, avatar y primer uso](movil-pwa-voz.md)
+- [Memoria entre superficies, objetivos y compromisos](memoria-objetivos-compromisos.md)
+- [Dispositivos emparejados, recuperación y nota de evals](dispositivos-y-recuperacion.md)
+
+- [Onboarding, dispositivos y salud](fiabilidad.md) —
+  `pa fiabilidad`: guía de primeros pasos, emparejamiento de dispositivos
+  tras flag (registro único) y healthchecks con política de
+  autorrecuperación; nota benchmark reproducible de evals. El feed vive en
+  proactividad (`/feed`).
 
 ## Auto-mejora, evals y decisiones
 
+- [Mensajería multicanal](mensajeria.md)
+- [Seguridad y primer uso](seguridad-onboarding.md)
+- [Conectores reales](conectores-reales.md)
+- [Dispositivos y recuperación](dispositivos-y-recuperacion.md)
+- [Móvil, PWA y voz](movil-pwa-voz.md)
+- [Puerta local de tests/CI](puerta-local.md) — `npm run puerta`: espejo de
+  la CI en local, la verdad antes de fusionar.
 - [Auto-mejora: el examen de la batería](evolve-bateria.md)
 - [Puerta de contenido externo (taint)](taint-gate.md)
 - [Servicios adoptados ("modo Gertru")](servicios.md)
@@ -109,6 +157,9 @@ Ver [«Solapes conocidos»](#solapes-conocidos) más abajo.
   módulos de `test/orphan-modules.test.ts` que el daemon no usa.
 - [Enrutador web propio (search + fetch, gratis, con medición)](web-router.md)
 - [Benchmark enrutador web — 2026-10-17 (real, no simulado)](web-router-bench.md)
+- [Equipo de build (EXPLORER → PLANNER → IMPLEMENTER)](equipo-build.md)
+- [Ciclo semanal de calidad](calidad-semanal.md)
+- [Repos evaluados — diciembre de 2026](REPOS_EVALUADOS_2026-12.md)
 
 ## Notas de verificación (QA)
 
@@ -125,6 +176,7 @@ Notas de qué se comprobó y con qué límites. No son guías de uso.
 - [Motivos de aprobación en español](approval-reasons-es-qa.md)
 - [Entrada secreta por pipe](vault-stdin-qa.md)
 - [Exclusión de escritores portable en Linux](vault-writer-lock-qa.md)
+- [Aislamiento de credenciales](aislamiento-credenciales.md)
 - [Ping del watcher de autoactualización](wake-2026-11-19.md)
 
 ## Subcarpetas

@@ -21,6 +21,7 @@ import type { Store } from '../db.js';
 import { type GoalWorkstreamProjection, projectGoal } from '../goals/projection.js';
 import { goalRoutineName } from '../goals/runner.js';
 import { type Goal, type GoalStore, MAX_ACTIVE_GOALS, MAX_PROPOSED_GOALS } from '../goals/store.js';
+import { esSuperficieDueno, superficieDeAmbito } from '../memory/superficies.js';
 import { sliceSafe } from '../text.js';
 import { fechaCortaEs } from './reminder.js';
 
@@ -46,6 +47,10 @@ const Params = lazySchema(() =>
       Type.Literal('listar'),
       Type.Literal('estado'),
       Type.Literal('avance'),
+      Type.Literal('actividad'),
+      Type.Literal('registrar'),
+      Type.Literal('cerrar'),
+      Type.Literal('buscar'),
     ]),
     id: Type.Optional(
       Type.String({
@@ -69,7 +74,24 @@ const Params = lazySchema(() =>
     ),
     paso: Type.Optional(Type.Number({ description: 'avance: 1-based step number completed.' })),
     nota: Type.Optional(
-      Type.String({ description: 'avance: one line on what happened in that step.' }),
+      Type.String({
+        description:
+          'avance: what happened in that step. registrar: progress/setback/decision note. cerrar: the evidence it is done (required).',
+      }),
+    ),
+    tipo: Type.Optional(
+      Type.Union(
+        [
+          Type.Literal('progreso'),
+          Type.Literal('retroceso'),
+          Type.Literal('decision'),
+          Type.Literal('nota'),
+        ],
+        { description: 'registrar: kind of activity entry (default progreso).' },
+      ),
+    ),
+    query: Type.Optional(
+      Type.String({ description: 'buscar: words to find a goal by title or objective.' }),
     ),
   }),
 );
@@ -215,17 +237,33 @@ export interface GoalToolDeps {
    * and without this proof a tick could resume itself and decide for him.
    */
   humanRepliedAfter: (scope: string, sinceIso: string) => boolean;
+  /**
+   * Superficie del dueño (frente A): desde su chat privado, panel, voz o una
+   * rutina en su hilo, los objetivos de TODAS sus superficies son visibles y
+   * gestionables; desde un grupo u otro chat, solo los de ese chat, como
+   * siempre. Sin esto, comportamiento anterior intacto.
+   */
+  ownerSurface?: () => boolean;
+  ownerId?: () => number | null;
 }
 
 export function createGoalTool(deps: GoalToolDeps): AgentTool<ReturnType<typeof Params>> & {
   gateHint: (args: Record<string, unknown>) => Promise<string>;
 } {
-  /** Reads the goal and pins it to the calling chat: no cross-chat reach. */
+  /**
+   * Reads the goal and pins it to the calling chat — salvo superficie del
+   * dueño, que alcanza los objetivos de todas sus superficies (el objetivo
+   * creado por Telegram se consulta y se cierra desde el panel o por voz).
+   * Un objetivo de un grupo sigue sin salir de su grupo.
+   */
+  const visible = (goal: Goal): boolean =>
+    goal.scope === deps.scopeOf() ||
+    (deps.ownerSurface?.() === true && esSuperficieDueno(goal.scope, deps.ownerId?.() ?? null));
   const mine = (id: string | undefined): Goal | AgentToolResult => {
     if (!id) return reply('Falta el id del objetivo (lo ves con action=listar).', true);
     const goal = deps.goals.read(id);
     if (!goal) return reply(`No existe el objetivo ${id}.`, true);
-    if (goal.scope !== deps.scopeOf()) {
+    if (!visible(goal)) {
       return reply('Ese objetivo pertenece a otro chat; aquí no puedes tocarlo.', true);
     }
     return goal;
@@ -247,7 +285,7 @@ export function createGoalTool(deps: GoalToolDeps): AgentTool<ReturnType<typeof 
     gateHint: async (args) => {
       if (args.action !== 'activar' || typeof args.id !== 'string') return '';
       const goal = deps.goals.read(args.id);
-      if (!goal || goal.scope !== deps.scopeOf()) return '';
+      if (!goal || !visible(goal)) return '';
       return formatActivation(goal);
     },
     name: 'objetivo',
@@ -257,6 +295,7 @@ export function createGoalTool(deps: GoalToolDeps): AgentTool<ReturnType<typeof 
       'proponer: build the plan and show it (the user must say yes before anything runs).',
       'activar: start the ticks - ONLY after the user said an explicit yes to the plan just shown; the gate still asks them.',
       'avance: mark a plan step done. pausar/reanudar/cancelar/listar/estado manage the goal.',
+      'actividad: the durable activity log (with nota, appends a progress note). registrar: log progreso/retroceso/decision/nota. cerrar: complete WITH evidence in nota. buscar: find by words. From the owner surfaces, goals from all of them are visible.',
       'Never claim a goal is active unless activar said so.',
     ].join('\n'),
     parameters: Params(),
@@ -348,12 +387,40 @@ export function createGoalTool(deps: GoalToolDeps): AgentTool<ReturnType<typeof 
         return reply(formatProposal(goal));
       }
 
-      if (args.action === 'listar') {
-        const rows = deps.goals
-          .list(scope)
-          .filter((g) => g.status !== 'done' && g.status !== 'cancelled');
-        if (rows.length === 0) return reply('No hay objetivos en marcha ni propuestos.');
-        return reply(['Objetivos:', ...rows.map(oneLine)].join('\n'));
+      if (args.action === 'listar' || args.action === 'buscar') {
+        const todos = deps.ownerSurface?.() === true ? deps.goals.list() : deps.goals.list(scope);
+        let rows = todos.filter((g) => visible(g));
+        if (args.action === 'listar') {
+          rows = rows.filter((g) => g.status !== 'done' && g.status !== 'cancelled');
+        } else {
+          const q = String(args.query ?? '')
+            .toLowerCase()
+            .normalize('NFD')
+            .replace(/[\u0300-\u036f]/g, '');
+          if (!q.trim()) return reply('buscar necesita query.', true);
+          rows = rows.filter((g) =>
+            `${g.title} ${g.verbatim}`
+              .toLowerCase()
+              .normalize('NFD')
+              .replace(/[\u0300-\u036f]/g, '')
+              .includes(q),
+          );
+        }
+        if (rows.length === 0)
+          return reply(
+            args.action === 'listar'
+              ? 'No hay objetivos en marcha ni propuestos.'
+              : 'Ningún objetivo casa con eso.',
+          );
+        return reply(
+          [
+            'Objetivos:',
+            ...rows.map(
+              (g) =>
+                `${oneLine(g)}${g.scope !== scope ? ` · de tu ${superficieDeAmbito(g.scope, deps.ownerId?.() ?? null)}` : ''}`,
+            ),
+          ].join('\n'),
+        );
       }
 
       const goalOrErr = mine(args.id);
@@ -376,6 +443,15 @@ export function createGoalTool(deps: GoalToolDeps): AgentTool<ReturnType<typeof 
               `Ticks hoy: ${goal.ticksToday}/12.`,
               'Plan:',
               steps,
+              ...(() => {
+                const act = deps.goals.activity(goal.id, 5);
+                return act.length
+                  ? [
+                      'Actividad reciente:',
+                      ...act.map((a) => `  ${a.ts.slice(0, 10)} · ${a.kind}: ${a.text}`),
+                    ]
+                  : [];
+              })(),
             ]
               .filter(Boolean)
               .join('\n'),
@@ -461,8 +537,57 @@ export function createGoalTool(deps: GoalToolDeps): AgentTool<ReturnType<typeof 
               : s,
           );
           deps.goals.updatePlan(goal.id, plan);
+          deps.goals.logActivity(
+            goal.id,
+            'avance',
+            `Paso ${idx + 1}: ${goal.plan[idx]?.text ?? ''}${args.nota ? ` — ${sliceSafe(args.nota, 200)}` : ''}`,
+            scope,
+          );
           projectGoal(deps.goals.read(goal.id) ?? goal, deps.workstreams);
           return reply(`Paso ${idx + 1} de "${goal.title}" marcado como hecho.`);
+        }
+        case 'actividad': {
+          if (args.nota?.trim()) deps.goals.anotarActividad(goal.id, args.nota);
+          const act = deps.goals.activity(goal.id, 50);
+          if (act.length === 0) return reply(`«${goal.title}» aún no tiene actividad registrada.`);
+          return reply(
+            [
+              `Actividad de «${goal.title}»:`,
+              ...act.map(
+                (a) =>
+                  `- ${a.ts.slice(0, 16).replace('T', ' ')} · ${a.kind}: ${a.text} (desde ${superficieDeAmbito(a.scope, deps.ownerId?.() ?? null)})`,
+              ),
+            ].join('\n'),
+          );
+        }
+        case 'registrar': {
+          if (goal.status === 'done' || goal.status === 'cancelled') {
+            return reply(
+              `«${goal.title}» está ${STATUS_LABEL[goal.status]}: no se registra actividad en él.`,
+              true,
+            );
+          }
+          const nota = String(args.nota ?? '').trim();
+          if (!nota) return reply('registrar necesita nota (qué ha pasado).', true);
+          deps.goals.logActivity(goal.id, args.tipo ?? 'progreso', sliceSafe(nota, 500), scope);
+          return reply(`Registrado en «${goal.title}» (${args.tipo ?? 'progreso'}): ${nota}`);
+        }
+        case 'cerrar': {
+          const evidencia = String(args.nota ?? '').trim();
+          if (!evidencia) {
+            return reply(
+              'cerrar necesita la evidencia en nota (qué prueba que está cumplido); sin ella no se cierra.',
+              true,
+            );
+          }
+          if (goal.status === 'done' || goal.status === 'cancelled') {
+            return reply(`«${goal.title}» ya está ${STATUS_LABEL[goal.status]}.`, true);
+          }
+          deps.goals.complete(goal.id, sliceSafe(evidencia, 500));
+          deps.store.deleteRoutine(goal.scope, goalRoutineName(goal.id));
+          deps.sync();
+          projectGoal(deps.goals.read(goal.id) ?? goal, deps.workstreams);
+          return reply(`🎯 Objetivo «${goal.title}» cumplido y cerrado. Evidencia: ${evidencia}`);
         }
         default:
           return reply(`Acción no soportada: ${args.action as string}`, true);

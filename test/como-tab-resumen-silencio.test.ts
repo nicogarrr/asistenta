@@ -71,7 +71,7 @@ describe('hora del resumen y horas de silencio del dueño', () => {
   });
 
   it('el daemon usa lo dicho por el dueño para la hora del resumen', () => {
-    const cli = readFileSync('src/cli.ts', 'utf8');
+    const cli = readFileSync('src/daemon/briefing-deps.ts', 'utf8');
     const deps = cli.slice(
       cli.indexOf('const briefingDeps'),
       cli.indexOf('lastSent:', cli.indexOf('const briefingDeps')),

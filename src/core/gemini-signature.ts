@@ -8,10 +8,10 @@
  * pi-ai's openai-completions adapter does not keep `extra_content`, so after
  * any tool call a Gemini 3.x run died with a 400.
  *
- * This wraps `fetch` for Google endpoints only: it remembers `extra_content`
- * by tool call id from responses (JSON or SSE) and puts it back on matching
- * tool calls of the outgoing request. Nothing else in the body is touched, and
- * a tool call without a remembered signature is left as it was.
+ * This wraps `fetch` for Google endpoints only: it intercepts the response stream
+ * synchronously via a TransformStream so every `extra_content` is remembered BEFORE
+ * the chunk reaches the caller (eliminating the race condition where fast local tools
+ * like `read`/`memory` sent the next request before `response.clone().text()` drained).
  */
 
 type Fetch = typeof globalThis.fetch;
@@ -49,6 +49,18 @@ export function createGeminiSignatureFetch(inner: Fetch = globalThis.fetch): Fet
     }
   };
 
+  const scanLine = (line: string): void => {
+    const trimmed = line.trim();
+    if (!trimmed.startsWith('data:')) return;
+    const data = trimmed.slice(5).trim();
+    if (!data || data === '[DONE]') return;
+    try {
+      scanPayload(JSON.parse(data));
+    } catch {
+      // partial or non-JSON line: ignore
+    }
+  };
+
   const scanText = (text: string): void => {
     if (text.trimStart().startsWith('{')) {
       try {
@@ -58,17 +70,7 @@ export function createGeminiSignatureFetch(inner: Fetch = globalThis.fetch): Fet
         // not a single JSON document: fall through to the SSE scan
       }
     }
-    for (const line of text.split('\n')) {
-      const trimmed = line.trim();
-      if (!trimmed.startsWith('data:')) continue;
-      const data = trimmed.slice(5).trim();
-      if (!data || data === '[DONE]') continue;
-      try {
-        scanPayload(JSON.parse(data));
-      } catch {
-        // partial or non-JSON line: ignore
-      }
-    }
+    for (const line of text.split('\n')) scanLine(line);
   };
 
   const rewriteRequest = (body: string): string => {
@@ -101,12 +103,40 @@ export function createGeminiSignatureFetch(inner: Fetch = globalThis.fetch): Fet
       init && typeof init.body === 'string' ? { ...init, body: rewriteRequest(init.body) } : init;
     const response = await inner(input, nextInit);
     if (!response.ok || !response.body) return response;
-    // Read a copy; the caller gets the original stream untouched.
-    const copy = response.clone();
-    void copy
-      .text()
-      .then(scanText)
-      .catch(() => undefined);
-    return response;
+    // Intercepta el stream en línea (síncrono por chunk) para que `remembered` ya tenga
+    // la firma cuando pi-ai reciba el chunk final del tool call, sin carrera con tools rápidas.
+    const decoder = new TextDecoder();
+    let carry = '';
+    let jsonBuf = '';
+    const contentType = response.headers.get('content-type') ?? '';
+    const isJson = contentType.includes('application/json');
+    const transform = new TransformStream<Uint8Array, Uint8Array>({
+      transform(chunk, controller) {
+        const text = decoder.decode(chunk, { stream: true });
+        if (isJson) {
+          jsonBuf += text;
+        } else {
+          carry += text;
+          const lines = carry.split('\n');
+          carry = lines.pop() ?? '';
+          for (const line of lines) scanLine(line);
+        }
+        controller.enqueue(chunk);
+      },
+      flush() {
+        const tail = decoder.decode();
+        if (isJson) {
+          scanText(jsonBuf + tail);
+        } else {
+          const rest = carry + tail;
+          if (rest) scanText(rest);
+        }
+      },
+    });
+    return new Response(response.body.pipeThrough(transform), {
+      status: response.status,
+      statusText: response.statusText,
+      headers: response.headers,
+    });
   }) as Fetch;
 }

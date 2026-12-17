@@ -2,6 +2,8 @@ import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { specialistNote, withSpecialistNote } from '../src/daemon/panel-chat.js';
 
+const runTurnSrc = readFileSync(new URL('../src/daemon/run-turn.ts', import.meta.url), 'utf8');
+
 /**
  * Telegram también dice qué especialista hizo la tarea (asis-expertos-3), con la misma
  * línea que el panel («🧩 Lo hizo el especialista Tele.») al final de la respuesta,
@@ -30,14 +32,14 @@ describe('withSpecialistNote', () => {
 });
 
 describe('cableado en cli.ts', () => {
-  const source = readFileSync(new URL('../src/cli.ts', import.meta.url), 'utf8');
-
   it('el turno de Telegram junta los especialistas y añade la línea; el panel, como antes', () => {
-    expect(source).toContain('if (out) out.specialist?.(info.specialist);');
-    expect(source).toContain('else specialistsUsed.push(info.specialist);');
-    expect(source).toContain(
+    expect(runTurnSrc).toContain('if (out) out.specialist?.(info.specialist);');
+    expect(runTurnSrc).toContain('else specialistsUsed.push(info.specialist);');
+    expect(runTurnSrc).toContain(
       "if (!out && inbound.channel === 'telegram' && result.error === null)",
     );
-    expect(source).toContain('withSpecialistNote(result.text, specialistsUsed, specialistsDenied)');
+    expect(runTurnSrc).toContain(
+      'withSpecialistNote(result.text, specialistsUsed, specialistsDenied)',
+    );
   });
 });

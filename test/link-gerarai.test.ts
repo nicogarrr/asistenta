@@ -148,6 +148,7 @@ describe('/link de GerarAI', () => {
       [401, 'rechazado', true],
       [403, 'rechazado', true],
       [404, 'no reconoce', true],
+      [409, 'no reconoce', true],
       [410, 'no reconoce', true],
       [422, 'no reconoce', true],
       [500, 'error (500)', false],

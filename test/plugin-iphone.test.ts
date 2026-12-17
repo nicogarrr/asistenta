@@ -22,8 +22,9 @@ describe('el iPhone como plugin (solo cableado)', () => {
 
   it('cli.ts ya no lleva el cableado del iPhone: lo pide al plugin', () => {
     const cli = readFileSync('src/cli.ts', 'utf8');
+    const threadToolsSrc = readFileSync('src/daemon/thread-tools.ts', 'utf8');
     expect(cli).not.toMatch(/function iphoneToolDeps\(/);
     expect(cli).not.toMatch(/new IphoneClient\(/);
-    expect(cli).toMatch(/iphonePlugin\.tools\(\{\}\)/);
+    expect(threadToolsSrc).toMatch(/iphonePlugin\.tools\(\{\}\)/);
   });
 });

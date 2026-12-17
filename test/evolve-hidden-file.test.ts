@@ -5,21 +5,25 @@ import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { runWeek } from '../src/evolve/loop.js';
 import type { Measurement } from '../src/evolve/score.js';
+import { named } from './evolve-fixture-names.js';
 
 // Un fichero nuevo creado antes de que vitest recoja los tests y borrado antes de la revisión
 // final (un test que pasa, un vitest.workspace.ts) no dejaba rastro: git status limpio y los
 // ficheros versionados intactos. Se mide un árbol distinto del revisado.
 
-const m = (over: Partial<Measurement> = {}): Measurement => ({
-  passed: 100,
-  failed: 1,
-  checks: 10,
-  checksFailed: 0,
-  durationMs: 1000,
-  passingTests: ['t::a'],
-  failingTests: ['t::b'],
-  ...over,
-});
+const m = (over: Partial<Measurement> = {}): Measurement =>
+  named({
+    passed: 100,
+    failed: 1,
+    checks: 10,
+    checksFailed: 0,
+    passingChecks: Array.from({ length: 10 }, (_, i) => `c${i}`),
+    failingChecks: [],
+    durationMs: 1000,
+    passingTests: ['t::a'],
+    failingTests: ['t::b'],
+    ...over,
+  });
 const better = () =>
   m({ passed: 200, failed: 0, passingTests: ['t::a', 't::b'], failingTests: [] });
 const AFTER = /cambió después de revisarla/;

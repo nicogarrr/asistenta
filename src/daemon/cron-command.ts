@@ -30,7 +30,12 @@ import {
   parseDeliveryArgs,
   type RoutineDeliveryStore,
 } from '../routine-delivery.js';
-import { formatHistory, formatRun, type RoutineHistory } from '../routine-history.js';
+import {
+  formatDelivery,
+  formatHistory,
+  formatRun,
+  type RoutineHistory,
+} from '../routine-history.js';
 import { type RoutineRunner, validateSchedule } from '../routines.js';
 import { foldAccents, sliceSafe } from '../text.js';
 import { isReminder } from '../tools/reminder.js';
@@ -163,6 +168,8 @@ export interface CronCommandDeps {
   chatKey: string;
   /** Where each routine's output goes (F6); absent = `/cron entrega` unavailable. */
   delivery?: RoutineDeliveryStore;
+  /** Solo en un mensaje directo y autorizado: ensayo sin acceso a las rutinas. */
+  borrador?: (hilo: string, args: string) => string;
   /** F4: comandos propuestos/aprobados; absent = `/cron comando` unavailable. */
   commands?: CommandRoutineStore;
   /** F4: solo el dueño en su chat privado programa comandos. */
@@ -281,6 +288,20 @@ function goalRoutineCronRefusal(name: string, verb: 'borrar' | 'pausar' | 'reanu
  */
 export const BORRAR_SUB = /^(?:del|rm|borra|borrar|quita|quitar|elimina|eliminar)$/;
 
+/** /cron probar lanza la tarea, no conoce todavía su resultado ni su entrega. */
+function entregaDePrueba(r: Routine, delivery?: RoutineDeliveryStore): string {
+  if (isGoalRoutine(r)) return 'Intentaré avanzar el objetivo.';
+  if (isReminder(r)) return 'Intentaré enviar el recordatorio a este chat.';
+  const destino = delivery?.get(r.scope, r.name);
+  if (!destino) return 'Usaré la entrega habitual.';
+  const aviso = 'Si falla la rutina, puede llegar un aviso por chat.';
+  if (destino.target === 'ninguno') return `Sin entrega del resultado. ${aviso}`;
+  const filtro = destino.soloSiCambia ? ' solo si cambia' : '';
+  return destino.target === 'fichero'
+    ? `Intentaré guardar el resultado en el fichero diario${filtro}. ${aviso}`
+    : `Intentaré enviar el resultado a este chat${filtro}.`;
+}
+
 /** Resultados que enseña «/cron bandeja»: por defecto y como máximo. */
 const BANDEJA_DEFAULT = 8;
 const BANDEJA_MAX = 20;
@@ -289,6 +310,15 @@ export function runCronCommand(deps: CronCommandDeps, args: string): string {
   const [subRaw, ...restParts] = args.trim().split(/\s+/).filter(Boolean);
   const sub = (subRaw ?? '').toLowerCase();
   const rest = restParts.join(' ');
+
+  // Antes de la lista por defecto: si no hay rutinas, la lista deja
+  // pendiente una pregunta cuya respuesta puede programar una de verdad.
+  const borrador = deps.isOwner && inChatScope(deps.threadKey, deps.chatKey) && deps.borrador;
+  if (sub === 'borrador') {
+    return borrador
+      ? borrador(deps.threadKey, rest)
+      : 'Solo el titular puede gestionar borradores en su chat privado.';
+  }
 
   // «/cron bandeja»: lo último que dejaron todas las rutinas del chat, junto.
   if (/^(?:bandeja|resultados|inbox)$/.test(sub)) {
@@ -645,8 +675,10 @@ export function runCronCommand(deps: CronCommandDeps, args: string): string {
     }
     // A test is a real run: same approvals, same tools, same purchase cap. Say so,
     // so nobody expects a dry run.
+    const entrega = entregaDePrueba(routine, deps.delivery);
     void deps.routineRunner.fire(routine.scope, routine.name);
-    return `Lanzo "${name}" ahora como prueba. Es una ejecución real (mismos permisos y aprobaciones que a su hora); el resultado llegará a este chat. Su horario no cambia.`;
+    const horario = isReminder(routine) ? '' : ' Su horario no cambia.';
+    return `Lanzo "${name}" ahora como prueba. Es una ejecución real (mismos permisos y aprobaciones que a su hora). ${entrega}${horario}`;
   }
 
   if (sub === 'add') {
@@ -686,12 +718,18 @@ export function runCronCommand(deps: CronCommandDeps, args: string): string {
   const list = deps.store
     .listRoutines()
     .filter((r) => inChatScope(r.scope, deps.chatKey) && r.kind === 'schedule' && r.schedule);
+  const pista = !sub && borrador ? 'Ensayo sin activar nada: «/cron borrador factura».' : '';
   if (!list.length) {
     askNewRoutine(deps);
-    return `No hay rutinas programadas. Dime qué hago y cuándo, por ejemplo ${EJEMPLO_RUTINA}, y la programo.`;
+    return `No hay rutinas programadas. Dime qué hago y cuándo, por ejemplo ${EJEMPLO_RUTINA}, y la programo.${pista ? `\n${pista}` : ''}`;
   }
   const live = deps.routineRunner.status();
   const commandsOn = deps.commandsEnabled ?? commandRoutinesEnabled();
+  const avisoUltima = (r: Routine): string => {
+    const ultima = deps.history?.list(r.scope, r.name)[0];
+    if (ultima?.entrega === 'fichero-sin-confirmar') return ` ⚠️ ${formatDelivery(ultima)}`;
+    return ultima?.ok === false ? ' ❌ la última falló' : '';
+  };
   return [
     `Rutinas programadas: ${list.length}`,
     ...list.map(
@@ -703,10 +741,9 @@ export function runCronCommand(deps: CronCommandDeps, args: string): string {
                 live.find((st) => st.scope === r.scope && st.name === r.name)?.next,
               )}`
             : 'EN PAUSA'
-        }${r.lastRunAt ? `; última: ${r.lastRunAt}` : ''}${
-          deps.history?.list(r.scope, r.name)[0]?.ok === false ? ' ❌ la última falló' : ''
-        }`,
+        }${r.lastRunAt ? `; última: ${r.lastRunAt}` : ''}${avisoUltima(r)}`,
     ),
+    ...(pista ? [pista] : []),
     ...(deps.history
       ? ['Historial de una: «/cron historial <rutina>». Lo último de todas: «/cron bandeja».']
       : []),

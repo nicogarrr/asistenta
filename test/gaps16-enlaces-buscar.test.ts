@@ -62,7 +62,9 @@ describe('gaps-16: «/biblioteca enlaces idealista» busca entre los enlaces', (
   });
 
   it('cli: con búsqueda mira más atrás que los 10 últimos', () => {
-    const src = readFileSync(join(__dirname, '..', 'src', 'cli.ts'), 'utf8');
+    const src =
+      readFileSync(join(__dirname, '..', 'src', 'cli.ts'), 'utf8') +
+      readFileSync(join(__dirname, '..', 'src/daemon/comandos-varios.ts'), 'utf8');
     expect(src).toContain('.buscarEnlaces(en.enlacesDe(turnos, en.ENLACES_BUSCA_MAX), busca)');
   });
 });

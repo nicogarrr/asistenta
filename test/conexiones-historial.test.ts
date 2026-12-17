@@ -421,9 +421,13 @@ describe('C4: pa conexiones historial', () => {
 describe('C4: cableado (guarda textual)', () => {
   it('cli.ts guarda el historial junto a las fichas y /conexiones historial llega al panel', () => {
     const cli = readFileSync(join(import.meta.dirname, '..', 'src', 'cli.ts'), 'utf8');
+    const comandosDirectoSrc = readFileSync(
+      join(import.meta.dirname, '..', 'src', 'daemon', 'comandos-directo.ts'),
+      'utf8',
+    );
     expect(
       cli.match(/persistenciaUsosEnFichero\(join\(paths\.state, 'conexiones-usos\.json'\)\)/g),
     ).toHaveLength(2);
-    expect(cli).toContain("=== 'historial' ? CB_HISTORIAL : undefined");
+    expect(comandosDirectoSrc).toContain("=== 'historial' ? CB_HISTORIAL : undefined");
   });
 });

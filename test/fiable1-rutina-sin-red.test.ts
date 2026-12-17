@@ -1,5 +1,10 @@
 import { describe, expect, it, vi } from 'vitest';
-import { createRoutineFire, lateNote, RoutineOutageError } from '../src/daemon/routine-fire.js';
+import {
+  createRoutineFire,
+  lateNote,
+  RoutineOutageError,
+  RoutinePartialError,
+} from '../src/daemon/routine-fire.js';
 import type { Routine, Store } from '../src/db.js';
 
 const routine = (over: Partial<Routine> = {}): Routine => ({
@@ -65,6 +70,15 @@ function deps(runTask: () => Promise<string>, over = {}) {
 const outage = () => Promise.reject(new RoutineOutageError('TypeError: fetch failed'));
 
 describe('rutinas sin red o con el modelo caído', () => {
+  it('un efecto incierto detiene el reintento y avisa sin afirmar éxito', async () => {
+    const { d, t } = deps(() => Promise.reject(new RoutinePartialError()));
+    const r = routine();
+    await createRoutineFire(d)('meta', { scope: r.scope, routine: r });
+    expect(t.queue).toHaveLength(0);
+    expect(d.send).toHaveBeenCalledTimes(1);
+    expect(d.send.mock.calls[0]?.[1]).toContain('Comprueba el resultado');
+  });
+
   it('no manda «No devolvió respuesta»: reintenta y llega con retraso cuando vuelve', async () => {
     let calls = 0;
     const { d, t } = deps(() => (++calls < 3 ? outage() : Promise.resolve('3 correos nuevos')));

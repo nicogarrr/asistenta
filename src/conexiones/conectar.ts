@@ -6,6 +6,7 @@
  * repos). Sin sí no queda nada: ni ficha ni token. El token no sale en ninguna salida ni error.
  */
 import { ConexionDenegada, type Ficha, type RegistroConexiones } from './ficha.js';
+import { exigirConectoresReales } from './flag.js';
 import { GITHUB_API, repoValido } from './github.js';
 import {
   type BuscarCorreo,
@@ -16,6 +17,7 @@ import {
   esFalloDeAcceso,
   PLAZO_MS,
 } from './gmail.js';
+import { probarBotTelegram } from './mensajeria.js';
 
 export const CONECTAR_MAX_REPOS = 10;
 
@@ -185,6 +187,50 @@ export async function conectarGmail(
         token: clave,
       });
       deps.decir(`Gmail conectada (solo lectura, solo bajo petición): ${cuenta}.`);
+      return { conectada: true, ficha: conectada };
+    } catch (e) {
+      await deps.registro.revocar(ficha.id).catch(() => undefined);
+      throw e;
+    }
+  } catch (e) {
+    throw new ConexionDenegada(limpio(e));
+  }
+}
+
+export interface ConectarMensajeriaDeps extends ConectarDeps {
+  env?: Record<string, string | undefined>;
+}
+
+/**
+ * Conectar mensajería (solo metadatos): token de un bot de Telegram DEDICADO
+ * (segundo bot de BotFather, 0 €; nunca el del canal principal), sin eco o
+ * por pipe, tras PA_CONECTORES_REALES=1 exacto. Con el flag apagado se niega
+ * antes de pedir el token y sin tocar red. Se prueba con `getMe`, se enseña
+ * lo que se podrá y no se podrá hacer y SOLO con un sí explícito se guarda.
+ */
+export async function conectarMensajeria(deps: ConectarMensajeriaDeps): Promise<ResultadoConectar> {
+  exigirConectoresReales(deps.env);
+  const token = (await deps.leerToken()).trim();
+  if (token === '') throw new ConexionDenegada('Falta el token del bot dedicado.');
+  const limpio = (e: unknown): string =>
+    (e instanceof Error ? e.message : String(e)).split(token).join('[oculto]');
+  try {
+    const usuario = await probarBotTelegram(token, deps.fetch ?? fetch);
+    deps.decir(`Acceso comprobado al bot ${usuario}.`);
+    const si = await deps.confirmar(
+      `Voy a poder: ver canal, chat y fecha de los mensajes que reciba ${usuario}, solo cuando me lo pidas y con PA_CONECTORES_REALES=1. No podré: leer el texto, responder, borrar ni tocar tu canal principal de Telegram. ¿Confirmas?`,
+    );
+    if (!si) {
+      deps.decir('Cancelado: no he guardado nada.');
+      return { conectada: false, motivo: 'cancelada' };
+    }
+    const ficha = deps.registro.crear('mensajeria', usuario);
+    try {
+      const conectada = await deps.registro.confirmar(ficha.id, {
+        alcances: ['leer'],
+        token,
+      });
+      deps.decir(`Mensajería conectada (solo metadatos): ${usuario}.`);
       return { conectada: true, ficha: conectada };
     } catch (e) {
       await deps.registro.revocar(ficha.id).catch(() => undefined);

@@ -26,8 +26,8 @@ export interface PageProgress {
   finish(): Promise<void>;
   /** Páginas que ya estaban hechas al abrir. */
   readonly resumed: number;
-  /** Páginas hechas ahora mismo (las de antes y las nuevas). */
-  count(): number;
+  /** Páginas recuperables de disco (las de antes y las nuevas). */
+  savedCount(): number;
 }
 
 export function docKey(bytes: Uint8Array): string {
@@ -65,6 +65,7 @@ export async function openProgress(
   const file = join(dir, `${docKey(bytes)}.jsonl`);
   const done = new Map<number, OcrResult>();
   let writable = true;
+  let needsSeparator = false;
   try {
     await mkdir(dir, { recursive: true });
     await pruneOld(dir, now());
@@ -72,7 +73,9 @@ export async function openProgress(
     writable = false;
   }
   try {
-    for (const line of (await readFile(file, 'utf8')).split('\n')) {
+    const saved = await readFile(file, 'utf8');
+    needsSeparator = saved.length > 0 && !saved.endsWith('\n');
+    for (const line of saved.split('\n')) {
       if (!line.trim()) continue;
       try {
         const o = JSON.parse(line) as { p?: unknown; r?: unknown };
@@ -86,10 +89,11 @@ export async function openProgress(
   } catch {
     // sin progreso previo
   }
-  const resumed = done.size;
+  const saved = new Set(done.keys());
+  const resumed = saved.size;
   return {
     resumed,
-    count: () => done.size,
+    savedCount: () => saved.size,
     get: (i) => done.get(i),
     async put(i, result) {
       done.set(i, result);
@@ -97,7 +101,10 @@ export async function openProgress(
       const line = JSON.stringify({ p: i, r: result });
       if (line.length > MAX_LINE_CHARS) return;
       try {
-        await appendFile(file, `${line}\n`, 'utf8');
+        // Un final cortado no debe invalidar también la primera página rehecha.
+        await appendFile(file, `${needsSeparator ? '\n' : ''}${line}\n`, 'utf8');
+        needsSeparator = false;
+        saved.add(i);
       } catch {
         writable = false;
       }

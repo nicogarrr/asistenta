@@ -32,12 +32,21 @@
  */
 import { copyFileSync, existsSync, mkdirSync } from 'node:fs';
 import { basename, join } from 'node:path';
-import { wallClock } from '../datecontext.js';
+import { localDay, wallClock } from '../datecontext.js';
 import { log } from '../log.js';
-import type { MemoryEntry, MemoryStore } from '../memory.js';
+import {
+  currentMemorySource,
+  type MemoryEntry,
+  type MemoryStore,
+  memoriaCaducada,
+  PINNED_MEMORY_TAGS,
+} from '../memory.js';
+import type { EntityExtractor } from './entity-extract.js';
+import type { EntityGraphStore } from './entity-graph.js';
+import * as review from './review.js';
 import type { Embedder } from './semantic.js';
 import { cosine } from './semantic.js';
-import { ENTRY_SEPARATOR, type MemorySnapshot } from './snapshot.js';
+import { ENTRY_SEPARATOR, looksLikeSecret, type MemorySnapshot } from './snapshot.js';
 
 /** Etiqueta que llevan las balas creadas por una fusion. */
 export const CONSOLIDATE_TAG = 'consolidada';
@@ -189,6 +198,9 @@ interface Groupable {
   text: string;
   date: string;
   supersededBy: string | null;
+  caduca?: string;
+  tema?: string;
+  tags?: readonly string[];
 }
 
 /**
@@ -208,6 +220,12 @@ function pickCanonical<T extends Groupable>(items: T[], indices: number[]): numb
   return best;
 }
 
+export interface GroupDuplicatesOptions<T = unknown> {
+  embedder?: Embedder;
+  cosineThreshold?: number;
+  onPolarityConflict?: (a: T, b: T) => void;
+}
+
 /**
  * Agrupa las balas que dicen lo mismo. Union-find sobre pares duplicados:
  * si A~B y B~C, las tres viajan juntas aunque A y C difieran mas del umbral.
@@ -217,11 +235,16 @@ function pickCanonical<T extends Groupable>(items: T[], indices: number[]): numb
  */
 export async function groupDuplicates<T extends Groupable>(
   items: readonly T[],
-  opts: { embedder?: Embedder; cosineThreshold?: number } = {},
+  opts: GroupDuplicatesOptions<T> = {},
 ): Promise<DuplicateGroup<T>[]> {
   const live: number[] = [];
+  const day = localDay();
   for (const [i, item] of items.entries()) {
-    if (item.supersededBy === null) live.push(i);
+    // Ni al modelo ni a revisión van notas vencidas. Las reglas aprendidas
+    // tienen su propio ciclo de aprobación y no se heredan por similitud.
+    if (item.supersededBy !== null || memoriaCaducada(item, day)) continue;
+    if (item.tags?.some((t) => PINNED_MEMORY_TAGS.includes(t))) continue;
+    live.push(i);
   }
   const parent = new Map<number, number>(live.map((i) => [i, i]));
   const find = (i: number): number => {
@@ -249,17 +272,27 @@ export async function groupDuplicates<T extends Groupable>(
     }
   }
   const threshold = opts.cosineThreshold ?? COSINE_THRESHOLD;
+  const disputed = new Set<number>();
 
   for (let a = 0; a < live.length; a++) {
     for (let b = a + 1; b < live.length; b++) {
       const ia = live[a] ?? 0;
       const ib = live[b] ?? 0;
-      const ta = items[ia]?.text ?? '';
-      const tb = items[ib]?.text ?? '';
+      const itemA = items[ia];
+      const itemB = items[ib];
+      const ta = itemA?.text ?? '';
+      const tb = itemB?.text ?? '';
       // La guarda de polaridad manda sobre lexico y coseno: dos versiones
       // contradictorias del mismo hecho se quedan ambas, aunque el modelo las
       // vea casi identicas.
-      if (isPolarityConflict(ta, tb)) continue;
+      if (isPolarityConflict(ta, tb) || review.isContradiction(ta, tb)) {
+        disputed.add(ia);
+        disputed.add(ib);
+        if (itemA && itemB) opts.onPolarityConflict?.(itemA, itemB);
+        continue;
+      }
+      // No mover temas ni cambiar la vigencia por deduplicación.
+      if (itemA?.tema !== itemB?.tema || itemA?.caduca !== itemB?.caduca) continue;
       let dup = lexicalDuplicate(ta, tb);
       if (!dup) {
         const va = vectors.get(ia);
@@ -277,7 +310,8 @@ export async function groupDuplicates<T extends Groupable>(
   }
   const groups: DuplicateGroup<T>[] = [];
   for (const members of byRoot.values()) {
-    if (members.length < 2) continue;
+    // Un tercer vecino semántico tampoco puede unir dos versiones opuestas.
+    if (members.length < 2 || members.some((i) => disputed.has(i))) continue;
     const canonical = pickCanonical(items as T[], members);
     groups.push({
       canonical,
@@ -312,18 +346,10 @@ export function applyScopeGroups(
   let merged = 0;
   let created = 0;
   for (const group of groups) {
-    const canonical = entries[group.canonical];
-    if (!canonical) continue;
-    const members = [group.canonical, ...group.absorbed]
-      .map((i) => entries[i])
-      .filter((e): e is MemoryEntry => e !== undefined);
-    if (members.length < 2) continue;
-    const tags = [...new Set([...members.flatMap((e) => e.tags), CONSOLIDATE_TAG])];
+    const members = [group.canonical, ...group.absorbed].map((i) => entries[i]);
+    if (!members.every((e): e is MemoryEntry => e !== undefined)) continue;
     try {
-      store.remember(scope, canonical.text, {
-        tags,
-        supersedes: members.map((e) => e.id),
-      });
+      if (!store.mergeCurrent(scope, members, CONSOLIDATE_TAG)) continue;
       merged += members.length;
       created += 1;
     } catch (err) {
@@ -354,50 +380,102 @@ export interface ConsolidateProfileResult {
   appended: number;
 }
 
+interface ProfileGroupable {
+  text: string;
+  date: string;
+  supersededBy: null;
+}
+
+function parseProfileEntries(snapshot: MemorySnapshot): string[] {
+  return snapshot
+    .load()
+    .split(ENTRY_SEPARATOR)
+    .map((e) => e.trim())
+    .filter((e) => e.length > 0);
+}
+
+/**
+ * Aplica grupos ya calculados sobre PERFIL.md sin volver a ejecutar
+ * `groupDuplicates`. Comprueba `looksLikeSecret(canonical)` ANTES de borrar nada.
+ */
+export function applyProfileGroups(
+  snapshot: MemorySnapshot,
+  entries: readonly string[],
+  groups: readonly DuplicateGroup<ProfileGroupable>[],
+): ConsolidateProfileResult {
+  if (groups.length === 0) return { removed: 0, appended: 0 };
+
+  const removeExactFolded = new Set<string>();
+  const toAppend: string[] = [];
+  let pendingRemoved = 0;
+
+  for (const group of groups) {
+    const canonical = entries[group.canonical];
+    if (!canonical) continue;
+    // Check secret BEFORE touching/deleting any entries so a refusal never causes data loss.
+    const secretReason = looksLikeSecret(canonical);
+    if (secretReason) {
+      log.warn('memory consolidation: profile canonical refused as secret', {
+        reason: secretReason,
+      });
+      continue;
+    }
+    const memberIndices = [...new Set([group.canonical, ...group.absorbed])].filter(
+      (i) => typeof entries[i] === 'string',
+    );
+    if (memberIndices.length < 2) continue;
+    for (const idx of memberIndices) {
+      const text = entries[idx];
+      if (text !== undefined) removeExactFolded.add(foldText(text));
+    }
+    toAppend.push(canonical);
+  }
+
+  if (toAppend.length === 0) return { removed: 0, appended: 0 };
+
+  // Remove only entries whose exact normalized text matches a member of a consolidated group,
+  // preserving unrelated entries that merely contain a member as a substring.
+  const kept: string[] = [];
+  for (const entry of entries) {
+    if (removeExactFolded.has(foldText(entry))) {
+      pendingRemoved += 1;
+    } else {
+      kept.push(entry);
+    }
+  }
+  if (pendingRemoved === 0) return { removed: 0, appended: 0 };
+
+  // savePerfil sustituye el documento completo: si cambió durante el
+  // cálculo, incluso una línea ajena a la fusión, deja la pasada para mañana.
+  const current = parseProfileEntries(snapshot);
+  if (current.length !== entries.length || entries.some((e, i) => current[i] !== e)) {
+    return { removed: 0, appended: 0 };
+  }
+  const nextEntries = [...kept, ...toAppend];
+  const saved = snapshot.savePerfil(nextEntries.join(ENTRY_SEPARATOR));
+  if (!saved.ok) {
+    log.warn('memory consolidation: profile save refused', {
+      reason: saved.reason ?? saved.error,
+    });
+    return { removed: 0, appended: 0 };
+  }
+  return { removed: pendingRemoved, appended: toAppend.length };
+}
+
 /**
  * Deduplica PERFIL.md por su API publica. La copia recuperable la hace el
- * llamador antes de entrar. Si appendEntry rechaza el canonico (parece un
- * secreto), ese grupo se queda como estaba: mejor repetido que reescrito.
+ * llamador antes de entrar. Comprueba `looksLikeSecret(canonical)` ANTES de
+ * borrar nada, y borra solo entradas exactamente coincidentes (normalizadas),
+ * nunca por subcadena amplia.
  */
 export async function consolidateProfile(
   snapshot: MemorySnapshot,
   opts: { embedder?: Embedder } = {},
 ): Promise<ConsolidateProfileResult> {
-  const entries = snapshot
-    .load()
-    .split(ENTRY_SEPARATOR)
-    .map((e) => e.trim())
-    .filter((e) => e.length > 0);
+  const entries = parseProfileEntries(snapshot);
   const asGroupable = entries.map((text) => ({ text, date: '', supersededBy: null }));
   const groups = await groupDuplicates(asGroupable, opts);
-  let removed = 0;
-  let appended = 0;
-  for (const group of groups) {
-    const canonical = entries[group.canonical];
-    if (!canonical) continue;
-    // Se quita el grupo entero (canonica incluida) y se anade una sola copia:
-    // dejar la canonica viva junto a la anadida crearia el duplicado otra vez.
-    // Orden: primero las absorbidas por si alguna CONTIENE a la canonica (ese
-    // removeEntries ya se la llevaria), luego la canonica.
-    const memberTexts = [
-      ...new Set(
-        [...group.absorbed, group.canonical]
-          .map((i) => entries[i])
-          .filter((t): t is string => typeof t === 'string'),
-      ),
-    ];
-    if (memberTexts.length < 2) continue;
-    const gone = memberTexts.reduce((acc, t) => acc + snapshot.removeEntries(t), 0);
-    if (gone === 0) continue;
-    const saved = snapshot.appendEntry(canonical);
-    if (!saved.ok) {
-      log.warn('memory consolidation: profile re-append refused', { reason: saved.reason });
-      continue;
-    }
-    removed += gone;
-    appended += 1;
-  }
-  return { removed, appended };
+  return applyProfileGroups(snapshot, entries, groups);
 }
 
 export interface ConsolidationReport {
@@ -408,6 +486,138 @@ export interface ConsolidationReport {
   skippedScopes: string[];
   /** Memoria por temas: hechos que salieron de `general` hacia su tema. */
   reclasificados?: number;
+  /** Contradicciones nuevas enviadas a la cola de revision. */
+  contradictionsQueued?: number;
+  /** Enlaces entidad-hecho escritos en el grafo (si se paso `entities`). */
+  entitiesLinked?: number;
+}
+
+export interface EntityLinkingOpts {
+  graph: EntityGraphStore;
+  extract: EntityExtractor;
+  /** Hechos como mucho por pasada (coste del modelo barato acotado). */
+  maxFacts?: number;
+}
+
+/** Una lectura por lote después de la espera, no una por cada identificador.
+ * La hora de inicio del proceso no congela el día válido de una nota.
+ */
+function currentSources(store: MemoryStore, scopes: readonly string[]) {
+  const current = new Map<string, (e: MemoryEntry) => boolean>();
+  const day = localDay();
+  for (const [scope, entries] of store.allByScope(scopes)) {
+    current.set(scope, currentMemorySource(entries, day));
+  }
+  return (scope: string, entry: MemoryEntry) => current.get(scope)?.(entry) ?? false;
+}
+
+/**
+ * Grafo de entidades: persona/proyecto/fecha de los hechos que la pasada
+ * dejo escritos en los scopes tocados. El perfil queda fuera a proposito:
+ * habla del propio usuario y el extractor lo descartaria. El grafo es un
+ * extra sobre la consolidacion: se enlaza lo mas reciente primero y cualquier
+ * fallo del extractor ya viene acotado (lote vacio), nunca rompe la pasada.
+ */
+export async function linkEntitiesInScopes(
+  store: MemoryStore,
+  scopes: readonly string[],
+  opts: EntityLinkingOpts,
+  nowMs: number,
+): Promise<number> {
+  const maxFacts = Math.max(1, Math.floor(opts.maxFacts ?? 150));
+  const scheduled = localDay(nowMs);
+  const actual = localDay();
+  const today = actual > scheduled ? actual : scheduled;
+  const facts: Array<{ scope: string; entry: MemoryEntry }> = [];
+  for (const [scope, entries] of store.allByScope(scopes)) {
+    for (const entry of entries) {
+      if (entry.supersededBy !== null) continue;
+      // Un hecho con caducidad ya vencida no pasa por el modelo: gastar una
+      // llamada en texto muerto y conservar sus entidades sería doble error.
+      if (memoriaCaducada(entry, today)) continue;
+      facts.push({ scope, entry });
+    }
+  }
+  // Lo nuevo primero: con tope, el grafo cubre lo que mas se consulta.
+  const batch = facts.slice(-maxFacts);
+  if (batch.length === 0) return 0;
+  const extracted = await opts.extract(batch.map((f) => f.entry.text));
+  const valid = currentSources(store, [...new Set(batch.map((f) => f.scope))]);
+  let linked = 0;
+  for (let i = 0; i < batch.length; i++) {
+    const fact = batch[i];
+    // No volver a enlazar lo olvidado o corregido mientras se extraía.
+    if (!fact || !valid(fact.scope, fact.entry)) continue;
+    for (const ent of extracted[i] ?? []) {
+      const entityId = opts.graph.upsert(ent.kind, ent.name, nowMs);
+      if (entityId == null) continue;
+      opts.graph.link(entityId, 'fact', `${fact.scope}:${fact.entry.id}`, nowMs);
+      linked++;
+    }
+  }
+  return linked;
+}
+
+interface PendingContradiction {
+  a: string;
+  b: string;
+  aId?: string;
+  bId?: string;
+  note?: string;
+}
+
+function sameContradictionIds(
+  existing: review.ReviewItem,
+  candidate: PendingContradiction,
+): boolean {
+  if (!existing.aId || !existing.bId || !candidate.aId || !candidate.bId) return false;
+  return (
+    (existing.aId === candidate.aId && existing.bId === candidate.bId) ||
+    (existing.aId === candidate.bId && existing.bId === candidate.aId)
+  );
+}
+
+function sameContradictionTexts(
+  existing: review.ReviewItem,
+  candidate: PendingContradiction,
+): boolean {
+  const ea = foldText(existing.a);
+  const eb = foldText(existing.b);
+  const ca = foldText(candidate.a);
+  const cb = foldText(candidate.b);
+  return (ea === ca && eb === cb) || (ea === cb && eb === ca);
+}
+
+function queueContradictions(
+  reviewQueuePath: string,
+  candidates: readonly PendingContradiction[],
+): number {
+  if (candidates.length === 0) return 0;
+  let existing: review.ReviewItem[];
+  try {
+    existing = [...review.list(reviewQueuePath)];
+  } catch (err) {
+    log.warn('memory consolidation: review queue list failed', { err: String(err) });
+    return 0;
+  }
+  let queued = 0;
+  for (const candidate of candidates) {
+    const duplicate = existing.some(
+      (item) => sameContradictionIds(item, candidate) || sameContradictionTexts(item, candidate),
+    );
+    if (duplicate) continue;
+    try {
+      const added = review.append(reviewQueuePath, candidate);
+      existing.push(added);
+      if (existing.length > review.REVIEW_MAX_ITEMS) {
+        existing = existing.slice(-review.REVIEW_MAX_ITEMS);
+      }
+      queued += 1;
+    } catch (err) {
+      log.warn('memory consolidation: review queue append failed', { err: String(err) });
+    }
+  }
+  return queued;
 }
 
 function dayStamp(d: Date): string {
@@ -427,6 +637,10 @@ export async function runConsolidation(opts: {
   backupDir: string;
   embedder?: Embedder;
   now?: Date;
+  /** Ruta opcional de la cola de contradicciones para revision manual. */
+  reviewQueuePath?: string;
+  /** Grafo de entidades (extractor con LLM barato). Sin el, la pasada no lo toca. */
+  entities?: EntityLinkingOpts;
 }): Promise<ConsolidationReport> {
   const now = opts.now ?? new Date();
   const dest = join(opts.backupDir, dayStamp(now));
@@ -437,7 +651,11 @@ export async function runConsolidation(opts: {
     profile: { removed: 0, appended: 0 },
     backups,
     skippedScopes: [],
+    contradictionsQueued: 0,
   };
+  const reviewQueuePath = opts.reviewQueuePath?.trim() || undefined;
+  const memoryConflicts: { scope: string; left: MemoryEntry; right: MemoryEntry }[] = [];
+  const profileConflicts: PendingContradiction[] = [];
 
   const copiados = new Set<string>();
   const backup = (file: string): void => {
@@ -457,7 +675,14 @@ export async function runConsolidation(opts: {
 
   for (const scope of opts.store.scopes()) {
     const entries = opts.store.all(scope);
-    const groups = await groupDuplicates(entries, { embedder: opts.embedder });
+    const groups = await groupDuplicates(entries, {
+      embedder: opts.embedder,
+      onPolarityConflict: reviewQueuePath
+        ? (left, right) => {
+            memoryConflicts.push({ scope, left, right });
+          }
+        : undefined,
+    });
     if (groups.length === 0) {
       report.skippedScopes.push(scope);
       continue;
@@ -480,19 +705,60 @@ export async function runConsolidation(opts: {
   }
 
   const profileFile = join(opts.snapshot.dir, 'PERFIL.md');
-  const profileEntries = opts.snapshot
-    .load()
-    .split(ENTRY_SEPARATOR)
-    .map((e) => e.trim())
-    .filter((e) => e.length > 0);
+  const profileEntries = parseProfileEntries(opts.snapshot);
   const profileGroups = await groupDuplicates(
     profileEntries.map((text) => ({ text, date: '', supersededBy: null })),
-    { embedder: opts.embedder },
+    {
+      embedder: opts.embedder,
+      onPolarityConflict: reviewQueuePath
+        ? (left, right) => {
+            profileConflicts.push({
+              a: left.text,
+              b: right.text,
+              note: 'perfil',
+            });
+          }
+        : undefined,
+    },
   );
   if (profileGroups.length > 0 && existsSync(profileFile)) {
     // Misma regla: copia recuperable antes del primer cambio.
     backup(profileFile);
-    report.profile = await consolidateProfile(opts.snapshot, { embedder: opts.embedder });
+    report.profile = applyProfileGroups(opts.snapshot, profileEntries, profileGroups);
+  }
+
+  if (reviewQueuePath && (memoryConflicts.length || profileConflicts.length)) {
+    // La cola también persiste texto. Revalidar tras la ÚLTIMA espera, no
+    // solo al terminar cada chat. No serializar los metadatos de las notas.
+    const valid = currentSources(opts.store, [
+      ...new Set(memoryConflicts.map(({ scope }) => scope)),
+    ]);
+    const pending: PendingContradiction[] = [];
+    for (const { scope, left, right } of memoryConflicts) {
+      if (valid(scope, left) && valid(scope, right)) {
+        pending.push({ a: left.text, b: right.text, aId: left.id, bId: right.id, note: scope });
+      }
+    }
+    if (profileConflicts.length) {
+      const profile = new Set(parseProfileEntries(opts.snapshot));
+      pending.push(...profileConflicts.filter((c) => profile.has(c.a) && profile.has(c.b)));
+    }
+    report.contradictionsQueued = queueContradictions(reviewQueuePath, pending);
+  }
+
+  // Grafo de entidades sobre los scopes que la pasada escribio. Un fallo aqui
+  // no puede ensuciar una consolidacion que ya termino bien: se anota y listo.
+  if (opts.entities) {
+    try {
+      report.entitiesLinked = await linkEntitiesInScopes(
+        opts.store,
+        report.scopes.map((r) => r.scope),
+        opts.entities,
+        now.getTime(),
+      );
+    } catch (err) {
+      log.warn('entity graph linking failed', { err: String(err) });
+    }
   }
 
   log.info('memory consolidation done', {
@@ -501,6 +767,7 @@ export async function runConsolidation(opts: {
     created: report.scopes.reduce((a, s) => a + s.created, 0),
     profileRemoved: report.profile.removed,
     backups: backups.length,
+    contradictionsQueued: report.contradictionsQueued,
   });
   return report;
 }

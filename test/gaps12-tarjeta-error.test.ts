@@ -48,7 +48,9 @@ describe('tarjeta de error en Telegram (Hermes: bloqueante o pasajero + una acci
 
   it('cli: la marca va delante del texto y el botón sale de la tarjeta', () => {
     const cli = readFileSync('src/cli.ts', 'utf8');
-    expect(cli).toContain(
+    // Fase 3 del troceo: la marca la pone el turno (daemon/run-turn.ts).
+    const turn = readFileSync('src/daemon/run-turn.ts', 'utf8');
+    expect(turn).toContain(
       'modelErrorMark(result) + chatReplyText(result) + modelErrorAsk(inbound, result, !out)',
     );
     expect(cli).toContain(

@@ -25,6 +25,7 @@ vi.mock('playwright', () => ({
         url: () => 'about:blank',
         title: async () => '',
         goBack: async () => null,
+        isClosed: () => false,
       });
       return fake({
         pages: () => (state.failInit ? [] : [page]),

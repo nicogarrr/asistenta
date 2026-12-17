@@ -1,5 +1,13 @@
 import { createHash } from 'node:crypto';
-import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import {
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs';
 import { join } from 'node:path';
 import vm from 'node:vm';
 import type { BrowserContext, Frame, Locator, Page } from 'playwright';
@@ -14,6 +22,21 @@ import { withTimeout } from '../utils.js';
 import { AD_ARGS, type AdSkipResult, type MediaState } from './ads.js';
 import { type ChooseResult, chooseSuggestion } from './autocomplete.js';
 import { type CdpDeps, ensureChromeDebugPort } from './chrome-cdp.js';
+import { DOWNLOAD_MAX_BYTES, safeDownloadName } from './files.js';
+import {
+  DOMAIN_GRANTS_FILE,
+  DOMAIN_SESSION_MS,
+  type DomainGrant,
+  makeGrant,
+  parseGrants,
+  revokeGrant,
+} from './grants.js';
+import {
+  type GuardProxy,
+  guardProxyEnabled,
+  type ProxyResolver,
+  startGuardProxy,
+} from './guard-proxy.js';
 import { callPageAdClick, callPageMediaState, callPageScan, installPageScan } from './inpage.js';
 import { type OpencodeDeps, opencodeEndpoint } from './opencode.js';
 import {
@@ -45,8 +68,8 @@ import {
  *    runs arbitrary code on the host.
  */
 export interface BrowserPolicy {
-  /** Called before a new domain is used. Resolves true when the human approved. */
-  approve(scope: string, domain: string, reason: string): Promise<boolean>;
+  /** A boolean yes without a duration covers one navigation, never a standing grant. */
+  approve(scope: string, domain: string, reason: string, origin: string): Promise<DomainDecision>;
   /** Hosts that are refused without asking. */
   deniedHosts?: string[];
   /**
@@ -204,6 +227,8 @@ export type BrowserBackend = 'playwright' | 'opencode';
 
 export interface BrowserServiceOptions {
   policy: BrowserPolicy;
+  /** Pruebas: resolvedor del proxy guardian (por defecto, el DNS del sistema). */
+  guardProxyResolve?: ProxyResolver;
   /** Default 'chromium', so a bare service behaves as before; the daemon passes config. */
   channel?: BrowserChannel;
   /** Per-call ceiling for navigation and for evaluated code. */
@@ -367,6 +392,66 @@ export interface WaitResult {
   visible: boolean;
 }
 
+/** One open browser tab in a session. */
+export interface TabInfo {
+  index: number;
+  url: string;
+  title: string;
+  active: boolean;
+}
+
+/** A JS dialog (`alert`, `confirm`, `prompt`, `beforeunload`) captured and safely auto-dismissed. */
+export interface DialogRecord {
+  type: string;
+  message: string;
+  defaultValue?: string;
+  action: 'dismissed';
+  at: string;
+}
+
+export type ScrollDirection = 'down' | 'up' | 'left' | 'right' | 'top' | 'bottom';
+
+export interface ScrollOptions {
+  direction?: ScrollDirection;
+  amount?: number;
+  selector?: string;
+}
+
+export interface ScrollResult {
+  scrollX: number;
+  scrollY: number;
+  maxScrollY: number;
+  visible: boolean;
+  /** Set only for directional scroll on a named panel; the metrics are that panel's. */
+  targetScroll?: 'moved' | 'unchanged' | 'opposite' | 'not_scrollable';
+  maxScrollX?: number;
+}
+
+/** Maximum number of open tabs kept alive per headless session. */
+export const MAX_OPEN_TABS = 10;
+
+/**
+ * Video/media domains where the 1Hz automatic advert-skipper is allowed to poll.
+ * Polling on arbitrary banking/docs/news sites wastes CPU and CDP round trips.
+ */
+export const AD_SKIP_DOMAINS: readonly string[] = [
+  'youtube.com',
+  'youtu.be',
+  'twitch.tv',
+  'dailymotion.com',
+  'vimeo.com',
+  'atresplayer.com',
+  'mitele.es',
+  'rtve.es',
+];
+
+/** True when `urlOrHost` belongs to one of the configured video/media ad-skip domains. */
+export function isAdSkipHost(urlOrHost: string): boolean {
+  const host = urlOrHost.includes('://') ? hostOf(urlOrHost) : urlOrHost.trim().toLowerCase();
+  if (!host) return false;
+  return AD_SKIP_DOMAINS.some((domain) => domainCovers(domain, host));
+}
+
 /** One entry of an open suggestion panel. */
 export interface PickOption {
   /** Index within the option locator, so the click addresses the same node. */
@@ -449,6 +534,148 @@ export function clickChangeCheckOn(env: NodeJS.ProcessEnv = process.env): boolea
 /** Cuánto se espera, como mucho, a que un clic cambie la página antes de decir que no. */
 const CLICK_CHANGE_WAIT_MS = 900;
 
+/** Frames incluidos en la huella de cambio de un clic (tope de lecturas por sondeo). */
+const MAX_PRINT_FRAMES = 2;
+
+/**
+ * Huella de la página para detectar cambios tras una acción: la del frame principal
+ * y, acotado, la de hasta 2 frames hijos con su propio timeout corto (un clic dentro
+ * de un iframe no cambiaba la huella principal y quemaba toda la espera de cambio).
+ * Un frame que deja de ser legible NO es un cambio confirmado: toda la huella pasa
+ * a ilegible (null). null = ilegible, nunca «cambió».
+ */
+export async function pagePrint(
+  page: Page,
+  budget?: { deadline: number; now?: () => number },
+): Promise<string | null> {
+  const now = budget?.now ?? Date.now;
+  // UN ÚNICO plazo absoluto compartido por todas las etapas: cada una recibe lo
+  // que queda en ese momento (no el presupuesto inicial), y si el plazo vence a
+  // mitad, lo ya leído se descarta.
+  const left = (): number =>
+    budget === undefined ? Number.POSITIVE_INFINITY : budget.deadline - now();
+  const cap = (ms: number): number =>
+    budget === undefined ? ms : Math.max(1, Math.min(ms, left()));
+  try {
+    if (left() <= 0) return null;
+    const main = await withTimeout(
+      page.evaluate(PAGE_PRINT_JS) as Promise<string>,
+      cap(1_500),
+      'page print timed out',
+    );
+    if (left() <= 0) return null;
+    const frames = childFrames(page).slice(0, MAX_PRINT_FRAMES);
+    if (!frames.length) return main;
+    const inner = await Promise.all(
+      frames.map((f) =>
+        withTimeout(f.evaluate(PAGE_PRINT_JS) as Promise<string>, cap(400), 'frame print').catch(
+          () => null,
+        ),
+      ),
+    );
+    if (left() < 0) return null;
+    if (inner.some((print) => print === null)) return null;
+    return `${main}§${inner.join('§')}`;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * ¿Cambió algo tras el clic? Se mira varias veces durante un momento corto, porque
+ * muchas páginas reaccionan tarde. true = cambió, false = no cambió, null = NO SE
+ * PUDO MEDIR: una lectura fallida (huella ilegible) no es confirmación de cambio,
+ * se reintenta hasta el plazo y solo si ninguna lectura sirvió se responde null.
+ */
+/** Número de pestañas, o null si no se puede contar: 0 no es una lectura válida. */
+function countPages(page: Page): number | null {
+  try {
+    return page.context().pages().length;
+  } catch {
+    return null;
+  }
+}
+
+/** El evento solo adelanta la comprobación de un cambio de conteo. */
+function waitForTabChange(
+  page: Page,
+  pagesBefore: number | null,
+  until: number,
+  now: () => number,
+): Promise<boolean> {
+  const left = until - now();
+  if (left <= 0) return Promise.resolve(false);
+  const pause = Math.min(150, left);
+  let context: BrowserContext | undefined;
+  if (pagesBefore !== null) {
+    try {
+      context = page.context();
+    } catch {
+      // Sin contexto legible, conserva el sondeo de huella normal.
+    }
+  }
+  if (!context || typeof context.on !== 'function' || typeof context.off !== 'function') {
+    return new Promise((resolve) => setTimeout(() => resolve(false), pause));
+  }
+  const emitter = context;
+  return new Promise((resolve) => {
+    function finish(changed: boolean): void {
+      clearTimeout(timer);
+      emitter.off('page', onPage);
+      resolve(changed);
+    }
+    function onPage(): void {
+      if (until - now() <= 0) {
+        finish(false);
+        return;
+      }
+      const pages = countPages(page);
+      if (pages !== null && pages !== pagesBefore && until - now() > 0) finish(true);
+    }
+    const timer = setTimeout(() => finish(false), pause);
+    emitter.on('page', onPage);
+  });
+}
+
+/**
+ * ¿Cambió algo tras el clic? Se mira varias veces durante un momento corto, porque
+ * muchas páginas reaccionan tarde. true = cambió, false = no cambió, null = NO SE
+ * PUDO MEDIR: una lectura fallida (huella ilegible, o no poder contar pestañas) no
+ * es confirmación de cambio; sin otra evidencia queda desconocido. Toda la medición
+ * queda acotada al presupuesto: se comprueba el tiempo restante antes de esperar o
+ * de iniciar cada lectura, incluso con un presupuesto menor que el intervalo.
+ */
+export async function measureChange(
+  page: Page,
+  before: string,
+  pagesBefore: number | null,
+  waitMs: number = CLICK_CHANGE_WAIT_MS,
+  now: () => number = Date.now,
+): Promise<boolean | null> {
+  const until = now() + waitMs;
+  let readable = false;
+  for (;;) {
+    const left = until - now();
+    if (left <= 0) return readable ? false : null;
+    if (pagesBefore !== null) {
+      const pages = countPages(page);
+      if (pages !== null && pages !== pagesBefore) return true;
+    }
+    // La lectura en curso comparte el mismo plazo absoluto; un resultado que llega
+    // tarde se DESCARTA (ni su contenido ni su legibilidad cuentan): no vale aceptar
+    // un cambio medido fuera del presupuesto.
+    const print = await pagePrint(page, { deadline: until, now });
+    if (until - now() < 0) return readable ? false : null;
+    if (print !== null) {
+      readable = true;
+      if (print !== before) return true;
+    }
+    const leftAfter = until - now();
+    if (leftAfter <= 0) return readable ? false : null;
+    if (await waitForTabChange(page, pagesBefore, until, now)) return true;
+  }
+}
+
 /** One resolution of a target: the locator plus the two ways of naming it again. */
 interface Resolved {
   locator: Locator;
@@ -475,6 +702,20 @@ const DEFAULT_DENIED = [
   'secure.chase.com',
 ];
 
+type DomainDecision = boolean | { approved: boolean; scope: 'once' | 'session' | 'always' };
+
+interface NavigationTicket {
+  onceUrl?: string;
+  approvedRedirect?: string;
+}
+
+/** El fragmento no viaja en la solicitud; ruta, origen y consulta sí. */
+function documentUrl(raw: string): string {
+  const url = new URL(raw);
+  url.hash = '';
+  return url.href;
+}
+
 interface Session {
   context: BrowserContext;
   page: Page;
@@ -486,19 +727,34 @@ interface Session {
   visible: boolean;
   /** The browser actually running; differs from the requested one after a fallback. */
   channel: BrowserChannel;
+  /**
+   * True ONLY when THIS session's Chromium was launched with `--proxy-server` pointing
+   * at `#guardProxy`. CDP/OpenCode sessions connect to an external Chrome without the
+   * guard proxy, so they MUST keep the `serverAddr()` DNS-rebinding check enabled even
+   * when another scope in the same service launched a proxied Playwright session.
+   */
+  usesGuardProxy: boolean;
+  /** Pages tracked as deliberate tabs (initial page, `newTab()`, or `context.on('page')`). */
+  managedPages: WeakSet<Page>;
+  /** Pages that already have console/dialog/close listeners attached. */
+  wiredPages: WeakSet<Page>;
+  /** Recently auto-dismissed JS dialogs (alert/confirm/prompt/beforeunload). */
+  dialogs: DialogRecord[];
+  /** Unread dialog index for `consumeDialogs()`. */
+  dialogsReadIndex: number;
   /** Solo con CDP: suelta la conexión sin cerrar el Chrome del dueño. */
   release?: () => Promise<void>;
   /** Aviso pendiente para el siguiente resultado de `open`. */
   notice?: string;
   /** vm context holding `page`, `state` and what the agent put on it. */
   sandbox: vm.Context;
-  /** Domains the human approved for this chat. */
-  granted: Set<string>;
+  /** Permisos temporales del hilo y comprobantes efímeros por pestaña. */
+  temporary: Map<string, number>;
+  navigation: Map<Frame, NavigationTicket>;
+  revision: number;
   /** Serialises code evaluation: two scripts sharing JS state cannot overlap. */
   tail: Promise<unknown>;
   console: string[];
-  /** Sites this session has been approved to visit, for the turn summary. */
-  visited: string[];
   /** The advert-skip poll, and what it has achieved on this page. */
   adSkip: {
     timer: ReturnType<typeof setTimeout> | null;
@@ -810,6 +1066,17 @@ function childFrames(page: Page): Frame[] {
   return page.frames().filter((f) => f !== main && !f.isDetached());
 }
 
+/**
+ * Build a JS expression addressing `frame` via its real index in `page.frames()`,
+ * avoiding index drift when earlier frames are detached or `mainFrame()` is not at 0.
+ */
+export function frameJsExpression(page: Pick<Page, 'frames'>, frame: Frame): string | null {
+  if (typeof page.frames !== 'function') return null;
+  const idx = page.frames().indexOf(frame);
+  if (idx < 0) return null;
+  return `page.frames()[${idx}]`;
+}
+
 /** Pause between passes while waiting for a strategy to find something visible. */
 const RESCUE_POLL_MS = 100;
 
@@ -1101,12 +1368,18 @@ export function formatCompactSnapshot(
 
 export class BrowserService {
   readonly #sessions = new Map<string, Session>();
+  /** Proxy guardian (DNS rebinding): uno por servicio, perezoso, loopback y puerto efimero. */
+  #guardProxy: Promise<GuardProxy> | null = null;
   /** Launches in flight, so concurrent callers for one scope share a single browser. */
   readonly #opening = new Map<string, Promise<Session>>();
   readonly #options: Required<
-    Omit<BrowserServiceOptions, 'policy' | 'sharedProfileKey' | 'cdpPort' | 'cdpDeps' | 'opencode'>
+    Omit<
+      BrowserServiceOptions,
+      'policy' | 'sharedProfileKey' | 'cdpPort' | 'cdpDeps' | 'opencode' | 'guardProxyResolve'
+    >
   > & {
     policy: BrowserPolicy;
+    guardProxyResolve?: ProxyResolver;
     sharedProfileKey?: (scope: string) => string | undefined;
     cdpPort?: number;
     cdpDeps?: CdpDeps;
@@ -1127,6 +1400,7 @@ export class BrowserService {
       timeoutMs: options.timeoutMs ?? 45_000,
       headless: options.headless ?? true,
       profilesDir: options.profilesDir ?? paths.browser,
+      guardProxyResolve: options.guardProxyResolve,
       sharedProfileKey: options.sharedProfileKey,
       cdpPort: options.cdpPort,
       cdpDeps: options.cdpDeps,
@@ -1170,7 +1444,87 @@ export class BrowserService {
 
   /** Whether this chat has a live browser. Cheap: no filesystem, no launch. */
   isOpen(scope: string): boolean {
-    return this.#sessions.has(scope);
+    const session = this.#sessions.get(scope);
+    if (!session) return false;
+    try {
+      return !session.page.isClosed();
+    } catch {
+      return false;
+    }
+  }
+
+  /** Whether the active session for `scope` routes traffic through `#guardProxy`. */
+  usesGuardProxy(scope: string): boolean {
+    return this.#sessions.get(scope)?.usesGuardProxy ?? false;
+  }
+
+  /** All dialogs captured & auto-dismissed in the current session. */
+  recentDialogs(scope: string): DialogRecord[] {
+    return [...(this.#sessions.get(scope)?.dialogs ?? [])];
+  }
+
+  /** Return and mark as read any newly auto-dismissed dialogs since the previous call. */
+  consumeDialogs(scope: string): DialogRecord[] {
+    const session = this.#sessions.get(scope);
+    if (!session || session.dialogsReadIndex >= session.dialogs.length) return [];
+    const unread = session.dialogs.slice(session.dialogsReadIndex);
+    session.dialogsReadIndex = session.dialogs.length;
+    return unread;
+  }
+
+  /** Evict a closed/crashed session from memory without throwing. */
+  #evictDeadSession(scope: string, session: Session): void {
+    if (this.#sessions.get(scope) !== session) return;
+    this.#sessions.delete(scope);
+    this.#lastUse.delete(scope);
+    if (session.adSkip.timer) {
+      clearTimeout(session.adSkip.timer);
+      session.adSkip.timer = null;
+    }
+    for (const [dir, holder] of sharedProfileHolders) {
+      if (holder.service === this && holder.scope === scope) sharedProfileHolders.delete(dir);
+    }
+    log.info('browser dead session evicted', { scope });
+  }
+
+  /** Attach console, dialog auto-dismiss, and close auto-eviction handlers to a page once. */
+  #attachPageListeners(scope: string, session: Session, page: Page): void {
+    if (session.wiredPages.has(page)) return;
+    session.wiredPages.add(page);
+    const captured = session.console;
+    page.on('console', (msg) => {
+      if (captured.length >= 50) return;
+      captured.push(`${msg.type()}: ${msg.text().slice(0, 500)}`);
+    });
+    page.on('dialog', (dialog) => {
+      const record: DialogRecord = {
+        type: dialog.type(),
+        message: dialog.message().slice(0, 300),
+        ...(dialog.defaultValue() ? { defaultValue: dialog.defaultValue().slice(0, 120) } : {}),
+        action: 'dismissed',
+        at: new Date().toISOString(),
+      };
+      if (session.dialogs.length >= 20) {
+        session.dialogs.shift();
+        session.dialogsReadIndex = Math.max(0, session.dialogsReadIndex - 1);
+      }
+      session.dialogs.push(record);
+      log.info('browser dialog auto-dismissed', { scope, type: record.type });
+      void dialog.dismiss().catch(() => undefined);
+    });
+    page.on('close', () => {
+      if (this.#sessions.get(scope) !== session) return;
+      if (session.page === page) {
+        const remaining = session.context.pages().filter((p) => p !== page && !p.isClosed());
+        const next = remaining.at(-1);
+        if (next) {
+          session.page = next;
+          this.#attachPageListeners(scope, session, next);
+          return;
+        }
+        this.#evictDeadSession(scope, session);
+      }
+    });
   }
 
   /**
@@ -1217,24 +1571,58 @@ export class BrowserService {
   }
 
   /**
-   * Pestañas y ventanas emergentes que abre la web (window.open, target=_blank, anuncios):
-   * el agente solo trabaja en `session.page`, así que nadie las miraba ni las cerraba y se
-   * acumulaban (memoria, audio, peticiones) hasta cerrar la sesión. Antes de cada paso se
-   * cierran las que sobran. Con ventana visible no se toca nada: esas pestañas son de Nico.
+   * Pestañas emergentes huérfanas (`about:blank` no gestionadas) y exceso por encima de
+   * `MAX_OPEN_TABS`. Ya NO destruye ciegamente pestañas legítimas abiertas con
+   * `target="_blank"` o `new_tab`, para que la navegación multi-pestaña funcione.
+   * Con ventana visible no se toca nada: esas pestañas son de Nico.
    */
   async #closeExtraPages(session: Session): Promise<void> {
     if (session.visible || session.page.isClosed() !== false) return;
-    const extras = session.context.pages().filter((p) => p !== session.page);
-    if (extras.length === 0) return;
-    await Promise.all(extras.map((p) => p.close().catch(() => undefined)));
-    log.info('browser closed extra pages', { count: extras.length });
+    const allPages = session.context.pages().filter((p) => !p.isClosed());
+    const toClose: Page[] = [];
+    const kept: Page[] = [];
+    for (const p of allPages) {
+      if (p === session.page) {
+        kept.push(p);
+        continue;
+      }
+      let url = '';
+      try {
+        url = p.url();
+      } catch {
+        url = '';
+      }
+      const isBlankStray = (!url || url === 'about:blank') && !session.managedPages.has(p);
+      if (isBlankStray) {
+        toClose.push(p);
+      } else {
+        kept.push(p);
+      }
+    }
+    // Cap total open tabs so popup storms cannot grow memory unboundedly.
+    if (kept.length > MAX_OPEN_TABS) {
+      const overflow = kept.filter((p) => p !== session.page).slice(0, kept.length - MAX_OPEN_TABS);
+      toClose.push(...overflow);
+    }
+    if (toClose.length === 0) return;
+    await Promise.all(toClose.map((p) => p.close().catch(() => undefined)));
+    log.info('browser closed extra pages', { count: toClose.length });
   }
 
   async #openSession(scope: string, opts?: { visible?: boolean }): Promise<Session> {
     const wantVisible = opts?.visible ?? !this.#options.headless;
     const existing = this.#sessions.get(scope);
     if (existing) {
-      if (wantVisible && !existing.visible) {
+      let pageClosed = false;
+      try {
+        pageClosed = existing.page.isClosed();
+      } catch {
+        pageClosed = true;
+      }
+      if (pageClosed) {
+        log.info('browser evicting closed session before reuse', { scope });
+        await this.close(scope);
+      } else if (wantVisible && !existing.visible) {
         // Relaunch rather than promoting a running context: Chromium cannot change
         // headless-ness in place, and a page mid-playback has to reload anyway. The
         // profile on disk keeps the login.
@@ -1263,6 +1651,7 @@ export class BrowserService {
     }
     const launchOptions = {
       headless: !wantVisible,
+      acceptDownloads: true,
       viewport: this.#options.viewport,
       // Playwright adds --enable-automation by default; it only draws an infobar and
       // sets a flag sites can read, so it goes.
@@ -1280,8 +1669,15 @@ export class BrowserService {
       // Ceiling on the launch itself. Page timeouts are set separately below because
       // launchPersistentContext has no navigation-timeout option.
       timeout: this.#options.timeoutMs,
+      // Todo el trafico del navegador pasa por el proxy guardian: el nombre se resuelve una
+      // sola vez, en Node, y solo se conecta a IP publicas (DNS rebinding). Se exenta con
+      // allowPrivateHosts (sandbox QA) y con PA_BROWSER_GUARD_PROXY=0. OJO: un Chrome del
+      // dueño al que nos conectamos por CDP no se lanza aqui y no pasa por el proxy.
+      ...(!this.#options.policy.allowPrivateHosts && guardProxyEnabled()
+        ? { proxy: { server: (await this.#startGuardProxy()).url } }
+        : {}),
     };
-    const { context, channel, release, notice } = await this.#launch(
+    const { context, channel, release, notice, usesGuardProxy } = await this.#launch(
       scope,
       dir,
       launchOptions,
@@ -1308,24 +1704,29 @@ export class BrowserService {
     const idleNote = idleUrl
       ? `El navegador se había cerrado solo tras ${Math.round(this.#options.idleCloseMs / 60_000)} min sin uso (para ahorrar recursos; la sesión iniciada sigue). La última página era ${idleUrl}.`
       : undefined;
+    const managedPages = new WeakSet<Page>();
+    managedPages.add(page);
     const session: Session = {
       context,
       page,
       visible: wantVisible || release !== undefined,
       channel,
+      usesGuardProxy,
+      managedPages,
+      wiredPages: new WeakSet<Page>(),
+      dialogs: [],
+      dialogsReadIndex: 0,
       release,
       notice: [notice, idleNote].filter(Boolean).join(' ') || undefined,
       // Code generation disabled: the sandbox may call the functions it is given, but
       // it cannot build new code from strings or wasm, which removes the eval/Function
       // side of the escape surface.
       sandbox: vm.createContext({}, { codeGeneration: { strings: false, wasm: false } }),
-      // Restored from disk: "approve once" has to mean once, not once per restart.
-      // Without this the user re-approves every site the agent has used all week,
-      // which is what turns a permission prompt into noise.
-      granted: new Set(this.#loadGrants(scope)),
+      temporary: new Map(),
+      navigation: new Map(),
+      revision: 0,
       tail: Promise.resolve(),
       console: [],
-      visited: [],
       adSkip: {
         timer: null,
         intervalMs: Math.max(250, this.#options.policy.adSkipIntervalMs ?? 1000),
@@ -1338,17 +1739,24 @@ export class BrowserService {
     this.#sessions.set(scope, session);
     if (sharedKey) sharedProfileHolders.set(dir, { service: this, scope });
 
-    const captured = session.console;
-    page.on('console', (msg) => {
-      // Bounded: a page that logs in a loop would otherwise grow this array without
-      // limit and ship megabytes of noise on every later call.
-      if (captured.length >= 50) return;
-      captured.push(`${msg.type()}: ${msg.text().slice(0, 500)}`);
+    context.on('close', () => {
+      this.#evictDeadSession(scope, session);
     });
+    context.on('page', (newPage) => {
+      session.managedPages.add(newPage);
+      this.#attachPageListeners(scope, session, newPage);
+      void installPageScan(newPage).catch(() => undefined);
+    });
+    this.#attachPageListeners(scope, session, page);
 
     this.#installPolicy(scope, session);
     this.#startAdSkip(scope, session);
-    log.info('browser opened', { scope, headless: this.#options.headless, channel });
+    log.info('browser opened', {
+      scope,
+      headless: this.#options.headless,
+      channel,
+      usesGuardProxy,
+    });
     return session;
   }
 
@@ -1373,6 +1781,7 @@ export class BrowserService {
     channel: BrowserChannel;
     release?: () => Promise<void>;
     notice?: string;
+    usesGuardProxy: boolean;
   }> {
     // Carga diferida: playwright pesa ~85 ms de arranque y solo se usa al abrir el navegador.
     const { chromium } = await import('playwright');
@@ -1394,6 +1803,7 @@ export class BrowserService {
         return {
           context,
           channel: 'chrome',
+          usesGuardProxy: false,
           // Cierra solo las pestañas que abrió Asistenta y suelta la conexión; Chrome sigue abierto.
           release: async () => {
             for (const pg of context.pages()) {
@@ -1425,6 +1835,7 @@ export class BrowserService {
         return {
           context,
           channel: this.#options.channel === 'chromium' ? 'chrome' : this.#options.channel,
+          usesGuardProxy: false,
           release: () => browser.close(),
         };
       } catch (err) {
@@ -1439,6 +1850,7 @@ export class BrowserService {
           .join(' ');
       }
     }
+    const usesGuardProxy = Boolean(launchOptions?.proxy);
     const wanted = this.#options.channel;
     if (wanted !== 'chromium') {
       try {
@@ -1448,7 +1860,7 @@ export class BrowserService {
           ...launchOptions,
           channel: wanted,
         });
-        return { context, channel: wanted, notice };
+        return { context, channel: wanted, notice, usesGuardProxy };
       } catch (err) {
         if (!isMissingBrowserError(err)) throw err;
         log.warn('browser channel not installed, using bundled chromium', { scope, wanted });
@@ -1458,6 +1870,7 @@ export class BrowserService {
       context: await chromium.launchPersistentContext(dir, launchOptions),
       channel: 'chromium',
       notice,
+      usesGuardProxy,
     };
   }
 
@@ -1530,51 +1943,61 @@ export class BrowserService {
   // ---- grants that survive a restart ---------------------------------------
 
   #grantsFile(): string {
-    return join(this.#options.profilesDir, 'grants.json');
+    return join(this.#options.profilesDir, DOMAIN_GRANTS_FILE);
   }
 
-  /**
-   * Domains this scope has already been trusted with, from a previous run.
-   *
-   * Never throws: an unreadable or corrupt file means the agent re-asks, which is the
-   * safe direction to fail in.
-   */
-  #loadGrants(scope: string): string[] {
+  // Una copia por sesión resucitaba un permiso revocado desde otra instancia
+  // al cerrar el navegador. Solo se escribe al conceder o revocar de verdad.
+  #readGrants(): Record<string, unknown> {
+    const file = this.#grantsFile();
+    if (!existsSync(file)) return {};
+    const parsed: unknown = JSON.parse(readFileSync(file, 'utf8'));
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      throw new Error('Formato de permisos de navegador no válido');
+    }
+    return parsed as Record<string, unknown>;
+  }
+
+  #saveGrants(scope: string, grants: DomainGrant[]): void {
+    const all = { ...this.#readGrants(), [scope]: grants };
+    mkdirSync(this.#options.profilesDir, { recursive: true });
+    const tmp = uniqueTmpPath(this.#grantsFile());
     try {
-      const raw = readFileSync(this.#grantsFile(), 'utf8');
-      const parsed: unknown = JSON.parse(raw);
-      const entry =
-        typeof parsed === 'object' && parsed !== null
-          ? (parsed as Record<string, unknown>)[scope]
-          : undefined;
-      return Array.isArray(entry) ? entry.filter((h): h is string => typeof h === 'string') : [];
+      writeFileSync(tmp, JSON.stringify(all, null, 2), { mode: 0o600 });
+      renameSync(tmp, this.#grantsFile());
+    } catch (error) {
+      rmSync(tmp, { force: true });
+      throw error;
+    }
+  }
+
+  /** Solo decisiones «Siempre» vigentes, no visitas sueltas ni permisos de sesión. */
+  listDomainGrants(scope: string): DomainGrant[] {
+    try {
+      return parseGrants(this.#readGrants()[scope]);
     } catch {
       return [];
     }
   }
 
-  #saveGrants(scope: string, session: Session): void {
-    try {
-      const all: Record<string, string[]> = {};
-      try {
-        Object.assign(all, JSON.parse(readFileSync(this.#grantsFile(), 'utf8')));
-      } catch {
-        // First write, or an unreadable file: start from whatever is in memory.
-        for (const [key, value] of this.#sessions) {
-          if (key !== scope) all[key] = [...value.granted];
+  /** Revoca también permisos temporales. No confirma el borrado si falla el disco. */
+  revokeDomain(scope: string, host: string): string[] {
+    const session = this.#sessions.get(scope);
+    const grants = new Map(parseGrants(this.#readGrants()[scope]).map((g) => [g.origin, g]));
+    const removed = revokeGrant(grants, host, domainCovers);
+    if (removed.length) this.#saveGrants(scope, [...grants.values()]);
+    if (session) {
+      session.revision++;
+      for (const key of session.temporary.keys()) {
+        const site = urlHostname(key);
+        if (site && domainCovers(host, site)) {
+          session.temporary.delete(key);
+          if (!removed.includes(site)) removed.push(site);
         }
       }
-      all[scope] = [...session.granted];
-      mkdirSync(this.#options.profilesDir, { recursive: true });
-      // Atomic replace: a half-written grants file would be parsed as corrupt and lose
-      // every approval the user has given, which is the worst possible failure for the
-      // file whose whole job is remembering approvals.
-      const tmp = uniqueTmpPath(this.#grantsFile());
-      writeFileSync(tmp, JSON.stringify(all, null, 2));
-      renameSync(tmp, this.#grantsFile());
-    } catch (err) {
-      log.warn('browser grants not saved', { err });
     }
+    if (removed.length) log.info('browser domain grant revoked', { scope, removed });
+    return removed.sort();
   }
 
   // ---- automatic advert skipping -------------------------------------------
@@ -1598,18 +2021,29 @@ export class BrowserService {
       // The session was closed or replaced while this timer was pending: this poll
       // would evaluate against whatever page is there now, so it stops for good.
       if (this.#sessions.get(scope) !== session) return;
-      session.adSkip.polls++;
+      let pageUrl = '';
       try {
-        const result = await callPageAdClick<typeof AD_ARGS, AdSkipResult>(session.page, AD_ARGS);
-        if (result.clicked > 0) {
-          session.adSkip.skipped += result.clicked;
-          session.adSkip.lastAt = new Date().toISOString();
-          log.info('ad skipped', { buttons: result.clicked });
+        if (session.page.isClosed()) return;
+        pageUrl = session.page.url();
+      } catch {
+        return;
+      }
+      // Strictly gate 1Hz ad-skip polling to video/media domains so ordinary websites
+      // pay zero renderer/CDP polling overhead.
+      if (isAdSkipHost(pageUrl)) {
+        session.adSkip.polls++;
+        try {
+          const result = await callPageAdClick<typeof AD_ARGS, AdSkipResult>(session.page, AD_ARGS);
+          if (result.clicked > 0) {
+            session.adSkip.skipped += result.clicked;
+            session.adSkip.lastAt = new Date().toISOString();
+            log.info('ad skipped', { buttons: result.clicked });
+          }
+        } catch (err) {
+          // Navigating pages make evaluate throw. That is the normal case, not an error
+          // worth surfacing: the next tick tries again.
+          log.debug('ad skip poll skipped', { err });
         }
-      } catch (err) {
-        // Navigating pages make evaluate throw. That is the normal case, not an error
-        // worth surfacing: the next tick tries again.
-        log.debug('ad skip poll skipped', { err });
       }
       session.adSkip.timer = setTimeout(() => void tick(), session.adSkip.intervalMs);
       session.adSkip.timer.unref?.();
@@ -1688,8 +2122,8 @@ export class BrowserService {
     // Cualquier respuesta (subrecurso, redireccion) que llegue de una IP local o privada
     // envenena el host: las siguientes peticiones a ese nombre se abortan en la ruta.
     session.context.on('response', (response) => {
-      if (this.#options.policy.allowPrivateHosts) return;
-      const host = hostOf(response.url());
+      if (this.#options.policy.allowPrivateHosts || session.usesGuardProxy) return;
+      const host = urlHostname(response.url());
       if (!host) return;
       void response
         .serverAddr()
@@ -1706,7 +2140,7 @@ export class BrowserService {
     });
     void session.context.route('**/*', async (route) => {
       const request = route.request();
-      const host = hostOf(request.url());
+      const host = urlHostname(request.url());
       if (!host) return route.abort();
 
       const isDocument = request.isNavigationRequest() && request.resourceType() === 'document';
@@ -1739,20 +2173,50 @@ export class BrowserService {
       // source of pointless prompts: every pre-roll on YouTube opens
       // tpc.googlesyndication.com in a frame, so the user was asked to approve an ad
       // server mid-song. A frame cannot navigate the user's browser anywhere new.
-      const isTopLevel = request.frame() === session.page.mainFrame();
+      // request.frame() throws for a navigation issued before its frame exists -
+      // exactly what a popup / target=_blank navigation is. That used to escape as
+      // an unhandled rejection and kill the daemon, and the new tab never opened.
+      // A frame that does not exist yet is by definition a new top-level page.
+      let frame: Frame | null = null;
+      try {
+        frame = request.frame();
+      } catch {
+        frame = null;
+      }
+      const isTopLevel =
+        frame === null ||
+        frame === session.page.mainFrame() ||
+        session.context
+          .pages()
+          .some(
+            (p) => !p.isClosed() && typeof p.mainFrame === 'function' && frame === p.mainFrame(),
+          );
       if (!isTopLevel) return route.continue();
 
-      if (this.#granted(session, host)) return route.continue();
+      const ticket = frame ? session.navigation.get(frame) : undefined;
+      // Una sola solicitud de la navegación original, después del veto de
+      // host/IP. Un salto, popup u otro documento sigue su propia política.
+      if (ticket?.onceUrl && ticket.onceUrl === documentUrl(request.url())) {
+        ticket.onceUrl = undefined;
+        return route.continue();
+      }
 
       // A click or a redirect can move the browser somewhere the agent never named,
       // so approval is requested here rather than trusting open to be the only way in.
       // Aborting silently left a clicked link hanging until it timed out, which reads
       // to the model as "the click did nothing".
-      const ok = await this.#allowHost(scope, session, host, `la pagina quiere llevarte a ${host}`);
+      const ok = await this.#allowHost(
+        scope,
+        session,
+        host,
+        request.url(),
+        `La página quiere llevarte a ${host}.`,
+      );
       if (!ok) {
         log.warn('browser navigation to unapproved domain refused', { scope, host });
         return route.abort();
       }
+      if (ticket && ok === 'once') ticket.approvedRedirect = documentUrl(request.url());
       return route.continue();
     });
   }
@@ -1765,39 +2229,57 @@ export class BrowserService {
     scope: string,
     session: Session,
     host: string,
+    url: string,
     reason: string,
-  ): Promise<boolean> {
-    if (this.#granted(session, host)) return true;
+  ): Promise<'once' | 'remembered' | false> {
+    const origin = new URL(url).origin;
+    if (this.#granted(scope, session, origin)) return 'remembered';
     if (this.#options.policy.autoApprove) {
-      this.#grant(scope, session, host);
+      // El control total no es una pulsación de «Siempre». Al desactivarlo
+      // no debe quedar una lista de destinos que el dueño nunca confirmó.
       log.info('browser domain auto-approved', { scope, host, reason: 'full control' });
-      return true;
+      return 'once';
     }
+    const revision = session.revision;
     this.#busy.set(scope, (this.#busy.get(scope) ?? 0) + 1);
-    let ok: boolean;
+    let choice: DomainDecision;
     try {
-      ok = await this.#options.policy.approve(scope, host, reason);
+      choice = await this.#options.policy.approve(scope, host, reason, origin);
     } finally {
       this.#busy.set(scope, (this.#busy.get(scope) ?? 1) - 1);
       this.#lastUse.set(scope, Date.now());
     }
-    if (!ok) return false;
-    this.#grant(scope, session, host);
-    log.info('browser domain approved', { scope, host });
-    return true;
+    if (this.#sessions.get(scope) !== session || revision !== session.revision) return false;
+    if (choice === true) return 'once'; // Interfaz antigua: un sí no especifica duración.
+    if (!choice || choice.approved !== true) return false;
+    if (choice.scope === 'once') return 'once';
+    const grant = makeGrant(host, Date.now(), origin);
+    if (!grant) return false;
+    if (choice.scope === 'session') {
+      session.temporary.set(origin, Date.now() + DOMAIN_SESSION_MS);
+    } else if (choice.scope === 'always') {
+      try {
+        const grants = this.listDomainGrants(scope).filter((g) => g.origin !== origin);
+        this.#saveGrants(scope, [...grants, grant]);
+      } catch {
+        // La visita se aprobó; la siguiente volverá a preguntar.
+        session.notice = 'No he podido guardar el permiso del sitio. Solo vale para esta visita.';
+        log.warn('browser domain grant not saved', { scope, host });
+        return 'once';
+      }
+    } else return false;
+    log.info('browser domain approved', { scope, host, duration: choice.scope });
+    return 'remembered';
   }
 
-  #grant(scope: string, session: Session, host: string): void {
-    session.granted.add(host);
-    if (!session.visited.includes(host)) session.visited.push(host);
-    this.#saveGrants(scope, session);
-  }
-
-  #granted(session: Session, host: string): boolean {
-    for (const domain of session.granted) {
-      if (domainCovers(domain, host)) return true;
+  #granted(scope: string, session: Session, origin: string): boolean {
+    const now = Date.now();
+    for (const [site, until] of session.temporary) {
+      if (until <= now) session.temporary.delete(site);
     }
-    return false;
+    return (
+      session.temporary.has(origin) || this.listDomainGrants(scope).some((g) => g.origin === origin)
+    );
   }
 
   /**
@@ -1823,8 +2305,8 @@ export class BrowserService {
     return result;
   }
 
-  async #openInner(scope: string, url: string, opts?: { visible?: boolean }): Promise<OpenResult> {
-    const host = hostOf(url);
+  async #validatePublicUrl(url: string): Promise<string> {
+    const host = urlHostname(url);
     if (!host) throw new Error(`no es una URL valida: ${url}`);
 
     // Before the approval prompt: the user must never be asked "¿Abro localhost?"
@@ -1845,19 +2327,37 @@ export class BrowserService {
           'Si de verdad lo necesitas, quitalo de la lista de denegados.',
       );
     }
+    return host;
+  }
 
-    const session = await this.#session(scope, { visible: opts?.visible });
-    const allowed = await this.#allowHost(scope, session, host, `abrir ${host} en el navegador`);
-    if (!allowed) throw new Error(`el usuario no autorizo el dominio ${host}`);
-
-    const response = await session.page.goto(url, {
-      waitUntil: 'domcontentloaded',
-      timeout: this.#options.timeoutMs,
-    });
+  async #navigateSessionPage(
+    scope: string,
+    session: Session,
+    url: string,
+    host: string,
+    once: boolean,
+  ): Promise<OpenResult> {
+    // open/newTab consultan antes de goto. Su propia ruta de documento no
+    // debe volver a preguntar ni conceder por ello el dominio a otra pestaña.
+    const frame = session.page.mainFrame?.();
+    if (frame && session.navigation.has(frame)) throw new Error('Ya hay una navegación en curso');
+    const ticket: NavigationTicket = { onceUrl: once ? documentUrl(url) : undefined };
+    if (frame) session.navigation.set(frame, ticket);
+    let response: Awaited<ReturnType<Page['goto']>>;
+    try {
+      response = await session.page.goto(url, {
+        waitUntil: 'domcontentloaded',
+        timeout: this.#options.timeoutMs,
+      });
+    } finally {
+      if (frame) session.navigation.delete(frame);
+    }
     // DNS rebinding: la guarda de arriba resolvio el nombre en Node, pero Chromium lo
     // resuelve por su cuenta al conectar. La IP a la que de verdad se conecto manda: si
     // es local o privada, se descarta la pagina y no se devuelve nada de ella.
-    if (!this.#options.policy.allowPrivateHosts) {
+    // (Solo se omite cuando ESTA sesión usa el proxy guardian; una sesión CDP sin proxy
+    // mantiene la comprobación aunque otra sesión del mismo servicio use el proxy.)
+    if (!this.#options.policy.allowPrivateHosts && !session.usesGuardProxy) {
       const peer = await response?.serverAddr().catch(() => null);
       if (peer && !isPublicIp(peer.ipAddress)) {
         await this.close(scope);
@@ -1866,10 +2366,18 @@ export class BrowserService {
         );
       }
     }
-    const finalHost = hostOf(session.page.url()) ?? host;
+    const finalHost = urlHostname(session.page.url()) ?? host;
+    const finalUrl = session.page.url();
+    const changedOrigin =
+      finalHost !== host ||
+      (urlHostname(finalUrl) !== null && new URL(finalUrl).origin !== new URL(url).origin);
     // A redirect to a different host is a new destination: the approval was for the
     // URL the agent asked about, not for whatever it lands on.
-    if (finalHost !== host && !this.#granted(session, finalHost)) {
+    if (
+      changedOrigin &&
+      !this.#granted(scope, session, new URL(finalUrl).origin) &&
+      ticket.approvedRedirect !== documentUrl(finalUrl)
+    ) {
       await this.close(scope);
       throw new Error(
         `${host} redirigio a ${finalHost}, que no esta autorizado. Pregunta al usuario antes de continuar.`,
@@ -1918,6 +2426,20 @@ export class BrowserService {
       statusAfterRetry: rootStatus,
       note: `${url} devolvio HTTP ${status} y la pagina principal (${root}) tampoco ha cargado (HTTP ${rootStatus ?? 'sin respuesta'}). El sitio no esta respondiendo o esa URL no es real. No sigas por aqui: prueba con otra pagina, o di al usuario que el sitio no carga.`,
     };
+  }
+
+  async #openInner(scope: string, url: string, opts?: { visible?: boolean }): Promise<OpenResult> {
+    const host = await this.#validatePublicUrl(url);
+    const session = await this.#session(scope, { visible: opts?.visible });
+    const allowed = await this.#allowHost(
+      scope,
+      session,
+      host,
+      url,
+      `Abrir ${host} en el navegador.`,
+    );
+    if (!allowed) throw new Error(`el usuario no autorizo el dominio ${host}`);
+    return this.#navigateSessionPage(scope, session, url, host, allowed === 'once');
   }
 
   /**
@@ -2078,14 +2600,24 @@ export class BrowserService {
     attempts.push(...rescueAttempts(page, 'page', target, ''));
 
     const stageDeadline = Date.now() + Math.max(RESCUE_SLICE_MS, budgetMs - budgetMs / 3);
-    const hit = await firstVisible(attempts, stageDeadline);
-    if (hit) return hit;
+    if (childFrames(page).length === 0) {
+      const hit = await firstVisible(attempts, stageDeadline);
+      if (hit) return hit;
+      return this.#resolveBySimilarity(session, target);
+    }
 
-    // Nothing in the main document: look inside the child frames before the fuzzy stage.
-    // Only after the main document failed, so a page without frames behaves as before and
-    // an element of the main document always wins over a same-named one in a frame.
+    // With child frames the old order charged every iframe-resident target the whole
+    // main-document stage (~2/3 of the budget, twice per fill). The main document
+    // still wins - it gets a first pass and a last pass around the frames - but an
+    // element that only exists in a frame now costs a slice, not the whole stage.
+    // Trade-off, accepted: a main element that appears LATE (lazy load) with the same
+    // name as a frame element now loses to the frame one; before it always won.
+    const quickMain = await firstVisible(attempts, Date.now() + RESCUE_SLICE_MS);
+    if (quickMain) return quickMain;
     const inFrame = await this.#resolveInFrames(page, target);
     if (inFrame) return inFrame;
+    const lateMain = await firstVisible(attempts, stageDeadline);
+    if (lateMain) return lateMain;
 
     return this.#resolveBySimilarity(session, target);
   }
@@ -2095,8 +2627,10 @@ export class BrowserService {
     const frames = childFrames(page);
     for (let i = 0; i < frames.length && i < MAX_SCANNED_FRAMES; i++) {
       const frame = frames[i] as Frame;
+      const rootJs = frameJsExpression(page, frame);
+      if (!rootJs) continue;
       const hit = await firstVisible(
-        rescueAttempts(frame, `page.frames()[${i + 1}]`, target, `iframe ${i + 1}: `),
+        rescueAttempts(frame, rootJs, target, `iframe ${i + 1}: `),
         Date.now() + RESCUE_SLICE_MS,
       );
       if (hit) return hit;
@@ -2184,17 +2718,21 @@ export class BrowserService {
     const found = await this.#resolveLocator(session, target, resolveBudget(opts?.timeoutMs));
     if (!found) return this.#missingTarget(session, target, started, 'hacer clic en');
     const measure = clickChangeCheckOn();
-    const pagesBefore = measure ? this.#pageCount(session) : 0;
-    const before = measure ? await this.#pagePrint(session) : null;
+    // null = no se pudieron contar: la medición sigue por huella y, sin otra
+    // evidencia de pestañas nuevas, esa vía queda simplemente desconocida.
+    const pagesBefore = measure ? countPages(session.page) : null;
+    const before = measure ? await pagePrint(session.page) : null;
     const clicked = await found.locator
       .click({ timeout: CLICK_MS })
       .then(() => true)
       .catch(() => false);
     if (!clicked) return this.#missingTarget(session, target, started, 'hacer clic en');
-    const pageChanged =
+    const measured =
       measure && before !== null
-        ? await this.#changedSince(session, before, pagesBefore)
+        ? await measureChange(session.page, before, pagesBefore)
         : undefined;
+    // null = no se pudo medir: se reporta como undefined («no se sabe»), nunca como cambio.
+    const pageChanged = measured === null ? undefined : measured;
     return {
       ok: true,
       target,
@@ -2209,49 +2747,286 @@ export class BrowserService {
     };
   }
 
-  /** Pestañas abiertas en el contexto de la sesión (un clic puede abrir una nueva). */
-  #pageCount(session: { page: Page }): number {
-    try {
-      return session.page.context().pages().length;
-    } catch {
-      return 0;
-    }
-  }
-
-  /** La huella de la página, o null si no se puede leer (navegando, cerrada…). */
-  async #pagePrint(session: { page: Page }): Promise<string | null> {
-    try {
-      return await withTimeout(
-        session.page.evaluate(PAGE_PRINT_JS) as Promise<string>,
-        1_500,
-        'page print timed out',
-      );
-    } catch {
-      return null;
-    }
+  /**
+   * Hover over the resolved target. Menus that open on mouseover (most desktop
+   * navigation) never react to a click on the trigger: the click lands while the
+   * submenu is still hidden and the item under it gets the event, or nothing does.
+   */
+  async hoverTarget(
+    scope: string,
+    target: string,
+    opts?: { timeoutMs?: number },
+  ): Promise<TargetResult> {
+    const session = await this.#session(scope);
+    const started = Date.now();
+    const found = await this.#resolveLocator(session, target, resolveBudget(opts?.timeoutMs));
+    if (!found) return this.#missingTarget(session, target, started, 'pasar el ratón por');
+    const hovered = await found.locator
+      .hover({ timeout: CLICK_MS })
+      .then(() => true)
+      .catch(() => false);
+    if (!hovered) return this.#missingTarget(session, target, started, 'pasar el ratón por');
+    return {
+      ok: true,
+      target,
+      selector: found.selector,
+      locatorJs: found.js,
+      how: found.how,
+      clicked: false,
+      waitedMs: Date.now() - started,
+      candidates: [],
+      visible: session.visible,
+    };
   }
 
   /**
-   * ¿Cambió algo tras el clic? Se mira varias veces durante un momento corto, porque
-   * muchas páginas reaccionan tarde. Una huella ilegible después del clic cuenta como
-   * cambio: casi siempre es que la página está navegando.
+   * Drag the resolved target onto another element (sortable lists, kanban cards,
+   * sliders that do not react to keyboard). Real mouse moves, not a synthetic
+   * dragstart: the sortable widgets that broke real tasks listen to pointer or
+   * mouse events, and several intermediate moves are what make them re-sort.
+   * A resolved gesture is not proof of a saved result. HTML5 widgets can paint
+   * a preview in dragover and then reject drop. This method does not inspect
+   * the app's commit or manufacture a drop event.
    */
-  async #changedSince(
-    session: { page: Page },
-    before: string,
-    pagesBefore: number,
-  ): Promise<boolean> {
-    const until = Date.now() + CLICK_CHANGE_WAIT_MS;
-    for (;;) {
-      if (this.#pageCount(session) !== pagesBefore) return true;
-      const now = await this.#pagePrint(session);
-      if (now === null || now !== before) return true;
-      if (Date.now() >= until) return false;
-      await new Promise((r) => setTimeout(r, 150));
+  async dragTarget(
+    scope: string,
+    target: string,
+    dest: string,
+    opts?: { timeoutMs?: number },
+  ): Promise<TargetResult> {
+    const session = await this.#session(scope);
+    const started = Date.now();
+    const found = await this.#resolveLocator(session, target, resolveBudget(opts?.timeoutMs));
+    if (!found) return this.#missingTarget(session, target, started, 'arrastrar');
+    const foundDest = await this.#resolveLocator(session, dest, resolveBudget(opts?.timeoutMs));
+    if (!foundDest) return this.#missingTarget(session, dest, started, 'soltar sobre');
+    try {
+      await found.locator.dragTo(foundDest.locator, {
+        timeout: CLICK_MS,
+        steps: 12,
+      });
+    } catch (err) {
+      return {
+        ok: false,
+        target,
+        selector: found.selector,
+        locatorJs: found.js,
+        how: found.how,
+        clicked: false,
+        waitedMs: Date.now() - started,
+        candidates: [],
+        visible: session.visible,
+        error: `No he podido arrastrar «${target}» hasta «${dest}»: ${messageOf(err)}`,
+      };
     }
+    return {
+      ok: true,
+      target,
+      selector: found.selector,
+      locatorJs: found.js,
+      how: found.how,
+      clicked: false,
+      waitedMs: Date.now() - started,
+      candidates: [],
+      visible: session.visible,
+    };
   }
 
-  /** The failure text: what was asked for, and what does exist. */
+  /**
+   * Press a key on the resolved target directly via Playwright without JS string interpolation.
+   */
+  async press(
+    scope: string,
+    target: string,
+    key: string,
+    opts?: { timeoutMs?: number },
+  ): Promise<{
+    ok: boolean;
+    how: string;
+    candidates?: string[];
+    reason?: string;
+    visible: boolean;
+  }> {
+    const session = await this.#session(scope);
+    const started = Date.now();
+    const found = await this.#resolveLocator(session, target, resolveBudget(opts?.timeoutMs));
+    if (!found) {
+      const missing = await this.#missingTarget(session, target, started, 'pulsar en');
+      return {
+        ok: false,
+        how: missing.how,
+        candidates: missing.candidates,
+        reason: missing.error,
+        visible: session.visible,
+      };
+    }
+    try {
+      await found.locator.press(key);
+    } catch (err) {
+      const candidates = await this.#scan(session, 60)
+        .then((scan) => closestCandidates(target, scan.elements))
+        .catch(() => [] as string[]);
+      return {
+        ok: false,
+        how: found.how,
+        candidates,
+        reason: `No he podido pulsar "${key}" en "${target}": ${messageOf(err)}`,
+        visible: session.visible,
+      };
+    }
+    return {
+      ok: true,
+      how: found.how,
+      visible: session.visible,
+    };
+  }
+
+  /**
+   * Descarga pulsando el elemento: el fichero va a la carpeta acotada de
+   * Asistenta (`<perfiles>/descargas/<ámbito>/`), nunca a una ruta del
+   * modelo, con el nombre saneado (sin ejecutables) y tope de tamaño. La
+   * aprobación por acción la pone la Gate antes de llegar aquí.
+   */
+  async download(
+    scope: string,
+    target: string,
+    opts?: { timeoutMs?: number },
+  ): Promise<
+    | { ok: true; name: string; path: string; size: number; host: string | null }
+    | { ok: false; error: string; candidates: string[] }
+  > {
+    const session = await this.#session(scope);
+    const started = Date.now();
+    const found = await this.#resolveLocator(session, target, resolveBudget(opts?.timeoutMs));
+    if (!found) {
+      const missing = await this.#missingTarget(session, target, started, 'descargar con');
+      return { ok: false, error: missing.error ?? 'no encontrado', candidates: missing.candidates };
+    }
+    const timeout = Math.min(120_000, Math.max(5_000, opts?.timeoutMs ?? 30_000));
+    const downloadPromise = session.page.waitForEvent('download', { timeout });
+    // Si el clic no descarga nada, la espera caduca: que no quede una
+    // promesa rechazada sin dueño colgando del proceso.
+    downloadPromise.catch(() => undefined);
+    const clicked = await found.locator
+      .click({ timeout: CLICK_MS })
+      .then(() => true)
+      .catch(() => false);
+    if (!clicked) {
+      const missing = await this.#missingTarget(session, target, started, 'descargar con');
+      return { ok: false, error: missing.error ?? 'no encontrado', candidates: missing.candidates };
+    }
+    let download: Awaited<typeof downloadPromise>;
+    try {
+      download = await downloadPromise;
+    } catch {
+      return {
+        ok: false,
+        error:
+          'El clic no produjo ninguna descarga. Mira la página con snapshot: puede que ' +
+          'primero haya que elegir formato o confirmar algo.',
+        candidates: [],
+      };
+    }
+    const name = safeDownloadName(download.suggestedFilename());
+    if (!name) {
+      await download.cancel().catch(() => undefined);
+      return {
+        ok: false,
+        error:
+          `La página intentó descargar «${download.suggestedFilename()}», que parece un ` +
+          'ejecutable o script: no lo guardo. Si es un programa que quieres, descárgalo tú.',
+        candidates: [],
+      };
+    }
+    const dir = join(this.#options.profilesDir, 'descargas', profileDirFor(scope, ''));
+    mkdirSync(dir, { recursive: true });
+    let dest = join(dir, name);
+    for (let i = 2; existsSync(dest); i++) {
+      const dot = name.lastIndexOf('.');
+      dest = join(
+        dir,
+        dot > 0 ? `${name.slice(0, dot)} (${i})${name.slice(dot)}` : `${name} (${i})`,
+      );
+    }
+    const failure = await download.failure().catch(() => null);
+    if (failure) return { ok: false, error: `La descarga falló: ${failure}`, candidates: [] };
+    await download.saveAs(dest);
+    const size = statSync(dest).size;
+    if (size > DOWNLOAD_MAX_BYTES) {
+      rmSync(dest, { force: true });
+      return {
+        ok: false,
+        error: `La descarga pasaba del tope de ${DOWNLOAD_MAX_BYTES / (1024 * 1024)} MB: la he borrado sin guardarla.`,
+        candidates: [],
+      };
+    }
+    let host: string | null = null;
+    try {
+      host = new URL(download.url()).hostname;
+    } catch {}
+    log.info('browser download saved', { scope, name, size, host });
+    return { ok: true, name, path: dest, size, host };
+  }
+
+  /**
+   * Sube un fichero ya cercado y aprobado (la cerca y la foto anti-cambio
+   * viven en `files.ts`/la herramienta) al input de fichero nombrado.
+   */
+  async upload(
+    scope: string,
+    target: string,
+    filePath: string,
+    opts?: { timeoutMs?: number },
+  ): Promise<{ ok: boolean; error?: string; candidates: string[] }> {
+    const session = await this.#session(scope);
+    const started = Date.now();
+    const found = await this.#resolveLocator(session, target, resolveBudget(opts?.timeoutMs));
+    if (!found) {
+      const missing = await this.#missingTarget(session, target, started, 'subir a');
+      return { ok: false, error: missing.error, candidates: missing.candidates };
+    }
+    // Sites hide the real input[type=file] and style a label or button instead:
+    // the model names what it sees, so redirect to the associated control before
+    // giving up - but only when the association is UNIQUE (a label's own control,
+    // or exactly one file input inside / referenced by the element). An arbitrary
+    // first candidate could receive a private file meant for somewhere else.
+    const fileHandle = await found.locator
+      .evaluateHandle((el) => {
+        if (el instanceof HTMLInputElement && el.type === 'file') return el;
+        if (
+          el instanceof HTMLLabelElement &&
+          el.control instanceof HTMLInputElement &&
+          el.control.type === 'file'
+        ) {
+          return el.control;
+        }
+        const inner = el.querySelectorAll?.('input[type=file]');
+        if (inner && inner.length === 1) return inner[0];
+        const id = el.getAttribute?.('for');
+        const byId = id ? document.getElementById(id) : null;
+        if (byId instanceof HTMLInputElement && byId.type === 'file') return byId;
+        return null;
+      })
+      .catch(() => null);
+    const fileInput = fileHandle ? fileHandle.asElement() : null;
+    try {
+      if (fileInput) await fileInput.setInputFiles(filePath, { timeout: CLICK_MS });
+      else await found.locator.setInputFiles(filePath, { timeout: CLICK_MS });
+    } catch (err) {
+      return {
+        ok: false,
+        error:
+          `No he podido poner el fichero en «${target}»: ${messageOf(err)}. ` +
+          'Puede que ese elemento no sea un campo de fichero; mira la página con snapshot.',
+        candidates: [],
+      };
+    }
+    log.info('browser upload set', { scope, target });
+    return { ok: true, candidates: [] };
+  }
+
+  /** La huella de la página, o null si no se puede leer (navegando, cerrada…). */
+  /** The failure text: what was asked for, and what does exist. */ /** The failure text: what was asked for, and what does exist. */
   async #missingTarget(
     session: Session,
     target: string,
@@ -2280,6 +3055,227 @@ export class BrowserService {
       candidates,
       visible: session.visible,
     };
+  }
+
+  /** Read one explicitly selected, direct, same-origin iframe. No rescue or navigation. */
+  async waitForInFrame(
+    scope: string,
+    frameSelector: string,
+    target: { selector: string; text: string },
+    timeoutMs = 3000,
+  ): Promise<WaitResult> {
+    const session = await this.#session(scope);
+    const page = session.page;
+    const started = performance.now();
+    const until = started + waitBudget(timeoutMs);
+    const label = (target.selector || target.text).trim();
+    const left = () => until - performance.now();
+    const unavailable = (why: string): WaitResult => ({
+      ok: false,
+      waitedFor: label,
+      waitedMs: Math.round(performance.now() - started),
+      reason: `No comprobado en el iframe «${frameSelector}»: ${why}.`,
+      candidates: [],
+      visible: session.visible,
+    });
+    if (!frameSelector || !label || (target.selector && target.text)) {
+      return unavailable('hacen falta el selector CSS de un iframe y un solo objetivo');
+    }
+    // Keep the original element AND document in this execution context, not an
+    // ID/URL we would re-resolve after a replacement. contentDocument uses the
+    // browser's same-origin boundary; no CDP read, navigation or policy override.
+    const pendingAnchor = page.evaluateHandle((selector) => {
+      const matches = document.querySelectorAll(selector);
+      const el = matches.length === 1 ? matches.item(0) : null;
+      if (!(el instanceof HTMLIFrameElement) || !el.isConnected) return null;
+      const rect = el.getBoundingClientRect();
+      if (
+        !el.checkVisibility({ opacityProperty: true, visibilityProperty: true }) ||
+        rect.width <= 0 ||
+        rect.height <= 0
+      )
+        return null;
+      const doc = el.contentDocument;
+      if (
+        !doc ||
+        !doc.location ||
+        !/^https?:$/.test(doc.location.protocol) ||
+        doc.location.origin !== location.origin
+      )
+        return null;
+      return { owner: document, el, doc };
+    }, frameSelector);
+    const anchor = await withTimeout(
+      pendingAnchor,
+      Math.max(1, left()),
+      'iframe inspection timed out',
+    ).catch(() => null);
+    if (!anchor) {
+      void pendingAnchor.then((handle) => handle.dispose()).catch(() => {});
+      return unavailable('no se pudo identificar un único marco visible del mismo origen');
+    }
+    try {
+      while (left() > 0) {
+        if (session.page !== page) return unavailable('cambió la pestaña activa');
+        const state = await withTimeout(
+          anchor.evaluate(
+            async (original, { frameSelector, target, remainingMs, sliceMs }) => {
+              if (!original) return 'invalid';
+              const readUntil = performance.now() + remainingMs;
+              const { el, doc } = original;
+              const sameFrame = () => {
+                const matches = document.querySelectorAll(frameSelector);
+                return (
+                  original.owner === document &&
+                  el.isConnected &&
+                  matches.length === 1 &&
+                  matches.item(0) === el &&
+                  el.contentDocument === doc &&
+                  doc.location?.origin === location.origin
+                );
+              };
+              if (!sameFrame()) return 'unknown';
+              const visible = (node: Element): boolean => {
+                const r = node.getBoundingClientRect();
+                return (
+                  r.width > 0 &&
+                  r.height > 0 &&
+                  node.checkVisibility({ opacityProperty: true, visibilityProperty: true })
+                );
+              };
+              if (!visible(el)) return 'unknown';
+              // Unlike a bounding box or checkVisibility, this uses the browser's
+              // rendered intersection through the viewport and clipping ancestors.
+              const painted = (node: Element): Promise<IntersectionObserverEntry | null> =>
+                new Promise((resolve) => {
+                  const view = node.ownerDocument.defaultView;
+                  const sampleMs = Math.min(sliceMs, readUntil - performance.now());
+                  if (!view || sampleMs <= 0) return resolve(null);
+                  const options: IntersectionObserverInit & {
+                    trackVisibility: boolean;
+                    delay: number;
+                  } = { trackVisibility: true, delay: 100 };
+                  const observer = new view.IntersectionObserver(([entry]) => {
+                    observer.disconnect();
+                    clearTimeout(timer);
+                    resolve(
+                      entry?.isIntersecting &&
+                        'isVisible' in entry &&
+                        entry.isVisible &&
+                        entry.intersectionRect.width > 0 &&
+                        entry.intersectionRect.height > 0
+                        ? entry
+                        : null,
+                    );
+                  }, options);
+                  const timer = setTimeout(() => {
+                    observer.disconnect();
+                    resolve(null);
+                  }, sampleMs);
+                  observer.observe(node);
+                });
+              const geometry = (r: DOMRectReadOnly) => [r.x, r.y, r.width, r.height].join(',');
+              const probe = async (node: Element) => {
+                const frameBox = geometry(el.getBoundingClientRect());
+                const nodeBox = geometry(node.getBoundingClientRect());
+                const [frame, entry] = await Promise.all([painted(el), painted(node)]);
+                if (!sameFrame() || !visible(el)) return 'unknown';
+                if (
+                  performance.now() >= readUntil ||
+                  !frame ||
+                  !entry ||
+                  !node.isConnected ||
+                  !visible(node) ||
+                  frameBox !== geometry(frame.boundingClientRect) ||
+                  frameBox !== geometry(el.getBoundingClientRect()) ||
+                  nodeBox !== geometry(entry.boundingClientRect) ||
+                  nodeBox !== geometry(node.getBoundingClientRect())
+                )
+                  return 'missing';
+                return entry.intersectionRect;
+              };
+              if (target.selector) {
+                const node = doc.querySelector(target.selector);
+                if (!node || !visible(node)) return 'missing';
+                const clipped = await probe(node);
+                if (typeof clipped === 'string') return clipped;
+                return doc.querySelector(target.selector) === node ? 'found' : 'missing';
+              }
+              const body = doc.body;
+              if (!body) return 'missing';
+              const normalize = (text: string) => text.replace(/\s+/g, ' ').trim().toLowerCase();
+              const expected = normalize(target.text);
+              // A parent's visible sliver is not proof that its text is visible.
+              // Conservatively require an unclipped single text run. Text split
+              // across nodes can instead be checked by an explicit selector.
+              const walker = doc.createTreeWalker(body, NodeFilter.SHOW_TEXT);
+              const range = doc.createRange();
+              for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+                if (performance.now() >= readUntil) break;
+                const text = node.textContent ?? '';
+                if (!normalize(text).includes(expected)) continue;
+                const parent = node.parentElement;
+                if (!parent || !visible(parent)) continue;
+                range.selectNodeContents(node);
+                const rect = range.getBoundingClientRect();
+                if (rect.width <= 0 || rect.height <= 0) continue;
+                const clipped = await probe(parent);
+                if (clipped === 'unknown') return clipped;
+                // A miss applies only to this copy in the same pinned document.
+                if (
+                  clipped === 'missing' ||
+                  node.parentElement !== parent ||
+                  node.textContent !== text ||
+                  geometry(rect) !== geometry(range.getBoundingClientRect())
+                )
+                  continue;
+                const { left, right, top, bottom } = clipped;
+                if (
+                  rect.left < left ||
+                  rect.right > right ||
+                  rect.top < top ||
+                  rect.bottom > bottom
+                )
+                  continue;
+                // The parent can itself clip its text while retaining a visible box.
+                const hit = doc.elementFromPoint(
+                  (rect.left + rect.right) / 2,
+                  (rect.top + rect.bottom) / 2,
+                );
+                if (hit && (hit === parent || parent.contains(hit))) return 'found';
+              }
+              return 'missing';
+            },
+            { frameSelector, target, remainingMs: Math.max(0, left()), sliceMs: WAIT_SLICE_MS },
+          ),
+          Math.max(1, left()),
+          'iframe read timed out',
+        ).catch(() => 'unknown' as const);
+        if (left() <= 0) break;
+        if (state === 'invalid') {
+          return unavailable('no se pudo identificar un único marco visible del mismo origen');
+        }
+        if (state === 'unknown' || session.page !== page) {
+          return unavailable('el marco se ocultó, cambió o no se pudo volver a identificar');
+        }
+        if (state === 'found') {
+          return {
+            ok: true,
+            waitedFor: label,
+            waitedMs: Math.round(performance.now() - started),
+            candidates: [],
+            visible: session.visible,
+          };
+        }
+        await new Promise((resolve) =>
+          setTimeout(resolve, Math.max(0, Math.min(WAIT_SLICE_MS, left()))),
+        );
+      }
+      return unavailable('no se confirmó el objetivo visible dentro del plazo');
+    } finally {
+      // Releasing the handle cannot delay the already classified result.
+      void anchor.dispose().catch(() => {});
+    }
   }
 
   /**
@@ -2691,6 +3687,300 @@ export class BrowserService {
     return next;
   }
 
+  /** Wait until any in-flight browser launch for `scope` finishes. */
+  async #awaitOpening(scope: string): Promise<void> {
+    for (;;) {
+      const pending = this.#opening.get(scope);
+      if (!pending) break;
+      await pending.catch(() => undefined);
+    }
+  }
+
+  /** List all open (non-closed) tabs in the session's browser context. */
+  async listTabs(scope: string): Promise<TabInfo[]> {
+    await this.#awaitOpening(scope);
+    if (!this.#sessions.has(scope)) return [];
+    const session = await this.#session(scope);
+    const pages = session.context.pages().filter((p) => !p.isClosed());
+    return Promise.all(
+      pages.map(async (p, index) => {
+        let url = '';
+        try {
+          url = p.url();
+        } catch {
+          url = '';
+        }
+        return {
+          index,
+          url,
+          title: await p.title().catch(() => ''),
+          active: p === session.page,
+        };
+      }),
+    );
+  }
+
+  /** Open a new browser tab (capped at MAX_OPEN_TABS), make it active, and optionally navigate. */
+  async newTab(scope: string, url?: string): Promise<TabInfo> {
+    const host = url !== undefined ? await this.#validatePublicUrl(url) : undefined;
+    const session = await this.#session(scope);
+    const openPages = session.context.pages().filter((p) => !p.isClosed());
+    if (openPages.length >= MAX_OPEN_TABS) {
+      throw new Error(
+        `Máximo de ${MAX_OPEN_TABS} pestañas abiertas alcanzado. Cierra una antes de abrir otra.`,
+      );
+    }
+    let once = false;
+    if (host !== undefined && url !== undefined) {
+      const allowed = await this.#allowHost(
+        scope,
+        session,
+        host,
+        url,
+        `Abrir ${host} en el navegador.`,
+      );
+      if (!allowed) throw new Error(`el usuario no autorizo el dominio ${host}`);
+      once = allowed === 'once';
+    }
+    const prevPage = session.page;
+    const page = await session.context.newPage();
+    session.managedPages.add(page);
+    this.#attachPageListeners(scope, session, page);
+    if (typeof page.addInitScript === 'function' && typeof page.addScriptTag === 'function') {
+      await installPageScan(page).catch(() => undefined);
+    }
+    session.page = page;
+    if (url !== undefined && host !== undefined) {
+      try {
+        await this.#navigateSessionPage(scope, session, url, host, once);
+      } catch (err) {
+        if (this.#sessions.get(scope) === session) {
+          if (!page.isClosed()) await page.close().catch(() => undefined);
+          if (!prevPage.isClosed()) session.page = prevPage;
+        }
+        throw err;
+      }
+    }
+    const pages = session.context.pages().filter((p) => !p.isClosed());
+    const idx = pages.indexOf(page);
+    return {
+      index: idx >= 0 ? idx : Math.max(0, pages.length - 1),
+      url: page.url(),
+      title: await page.title().catch(() => ''),
+      active: session.page === page,
+    };
+  }
+
+  /** Switch the active session page to the open tab at `index` and bring it to front. */
+  async switchTab(scope: string, index: number): Promise<TabInfo> {
+    await this.#awaitOpening(scope);
+    if (!this.#sessions.has(scope)) {
+      throw new Error('No hay ningún navegador abierto en esta sesión.');
+    }
+    const session = await this.#session(scope);
+    const pages = session.context.pages().filter((p) => !p.isClosed());
+    if (!Number.isInteger(index) || index < 0 || index >= pages.length) {
+      throw new Error(
+        `Índice de pestaña fuera de rango (${index}); abiertas: ${pages.length} (0-${Math.max(0, pages.length - 1)}).`,
+      );
+    }
+    const target = pages[index];
+    if (!target) {
+      throw new Error(`No existe la pestaña en el índice ${index}.`);
+    }
+    session.managedPages.add(target);
+    this.#attachPageListeners(scope, session, target);
+    session.page = target;
+    if (typeof target.bringToFront === 'function') {
+      await target.bringToFront();
+    }
+    return {
+      index,
+      url: target.url(),
+      title: await target.title().catch(() => ''),
+      active: true,
+    };
+  }
+
+  /** Close the tab at `index` (or active tab), switching to a remaining page or evicting session. */
+  async closeTab(scope: string, index?: number): Promise<{ closed: number; remaining: number }> {
+    await this.#awaitOpening(scope);
+    const session = this.#sessions.get(scope);
+    if (!session) {
+      throw new Error('No hay ningún navegador abierto en esta sesión.');
+    }
+    this.#lastUse.set(scope, Date.now());
+    const pages = session.context.pages().filter((p) => !p.isClosed());
+    if (pages.length === 0) {
+      await this.close(scope);
+      throw new Error('No hay pestañas abiertas para cerrar.');
+    }
+    let targetIndex: number;
+    if (index === undefined) {
+      const activeIdx = pages.indexOf(session.page);
+      targetIndex = activeIdx >= 0 ? activeIdx : 0;
+    } else {
+      if (!Number.isInteger(index) || index < 0 || index >= pages.length) {
+        throw new Error(
+          `Índice de pestaña fuera de rango (${index}); abiertas: ${pages.length} (0-${Math.max(0, pages.length - 1)}).`,
+        );
+      }
+      targetIndex = index;
+    }
+    const target = pages[targetIndex];
+    if (!target) {
+      throw new Error(`No existe la pestaña en el índice ${targetIndex}.`);
+    }
+    await target.close().catch(() => undefined);
+    const remaining = session.context.pages().filter((p) => p !== target && !p.isClosed());
+    if (remaining.length === 0) {
+      if (this.#sessions.get(scope) === session) {
+        await this.close(scope);
+      }
+      return { closed: targetIndex, remaining: 0 };
+    }
+    if (session.page === target || session.page.isClosed()) {
+      const next = remaining.at(-1);
+      if (next) {
+        session.managedPages.add(next);
+        this.#attachPageListeners(scope, session, next);
+        session.page = next;
+      }
+    }
+    return { closed: targetIndex, remaining: remaining.length };
+  }
+
+  /** Scroll the active page or a scrollable/target element. */
+  async scroll(scope: string, opts: ScrollOptions = {}): Promise<ScrollResult> {
+    const session = await this.#session(scope);
+    const direction: ScrollDirection = opts.direction ?? 'down';
+    const amount =
+      opts.amount !== undefined && Number.isFinite(opts.amount) && opts.amount > 0
+        ? Math.round(opts.amount)
+        : 600;
+    const rawSelector = opts.selector?.trim();
+    if (rawSelector) {
+      return this.#scrollSelector(session, rawSelector, opts.direction, amount);
+    }
+    const metrics = await session.page.evaluate(
+      ({ dir, px }) => {
+        const doc = document.scrollingElement || document.documentElement || document.body;
+        const maxY = doc ? Math.max(0, doc.scrollHeight - window.innerHeight) : 0;
+        if (dir === 'down') window.scrollBy({ top: px, behavior: 'instant' });
+        else if (dir === 'up') window.scrollBy({ top: -px, behavior: 'instant' });
+        else if (dir === 'right') window.scrollBy({ left: px, behavior: 'instant' });
+        else if (dir === 'left') window.scrollBy({ left: -px, behavior: 'instant' });
+        else if (dir === 'top') {
+          window.scrollTo({ left: window.scrollX, top: 0, behavior: 'instant' });
+        } else if (dir === 'bottom') {
+          window.scrollTo({ left: window.scrollX, top: maxY, behavior: 'instant' });
+        }
+        return {
+          scrollX: Math.round(window.scrollX),
+          scrollY: Math.round(window.scrollY),
+          maxScrollY: Math.round(maxY),
+        };
+      },
+      { dir: direction, px: amount },
+    );
+    return { ...metrics, visible: session.visible };
+  }
+
+  async #scrollSelector(
+    session: Session,
+    rawSelector: string,
+    direction: ScrollDirection | undefined,
+    amount: number,
+  ): Promise<ScrollResult> {
+    const target = expandRef(rawSelector);
+    if (direction !== undefined) {
+      // Check exact CSS cardinality and act in the same document task. A separate
+      // count followed by a locator could select another panel after a rerender.
+      const containerResult = await session.page
+        .evaluate(
+          ({ css, dir, px }) => {
+            let matches: NodeListOf<Element>;
+            try {
+              matches = document.querySelectorAll(css);
+            } catch {
+              return 'invalid' as const;
+            }
+            if (matches.length === 0) return 'missing' as const;
+            if (matches.length !== 1) return 'ambiguous' as const;
+            const el = matches.item(0);
+            if (
+              el === document.documentElement ||
+              el === document.body ||
+              el === document.scrollingElement
+            ) {
+              return 'viewport' as const;
+            }
+            const style = getComputedStyle(el);
+            const horizontal = dir === 'left' || dir === 'right';
+            const overflow = horizontal ? style.overflowX : style.overflowY;
+            const maxX = () => Math.max(0, el.scrollWidth - el.clientWidth);
+            const maxY = () => Math.max(0, el.scrollHeight - el.clientHeight);
+            const metrics = (targetScroll: ScrollResult['targetScroll']) => ({
+              targetScroll,
+              scrollX: Math.round(el.scrollLeft),
+              scrollY: Math.round(el.scrollTop),
+              maxScrollX: Math.round(maxX()),
+              maxScrollY: Math.round(maxY()),
+            });
+            if (
+              !el.getClientRects().length ||
+              style.visibility === 'hidden' ||
+              style.visibility === 'collapse' ||
+              !/^(auto|scroll|overlay)$/.test(overflow) ||
+              (horizontal ? maxX() : maxY()) <= 0
+            ) {
+              return metrics('not_scrollable');
+            }
+            const before = horizontal ? el.scrollLeft : el.scrollTop;
+            if (dir === 'down') el.scrollBy({ top: px, behavior: 'instant' });
+            else if (dir === 'up') el.scrollBy({ top: -px, behavior: 'instant' });
+            else if (dir === 'right') el.scrollBy({ left: px, behavior: 'instant' });
+            else if (dir === 'left') el.scrollBy({ left: -px, behavior: 'instant' });
+            else if (dir === 'top') el.scrollTo({ top: 0, behavior: 'instant' });
+            else if (dir === 'bottom') el.scrollTo({ top: maxY(), behavior: 'instant' });
+            const delta = (horizontal ? el.scrollLeft : el.scrollTop) - before;
+            const sign = dir === 'left' || dir === 'up' || dir === 'top' ? -1 : 1;
+            return metrics(delta === 0 ? 'unchanged' : delta * sign > 0 ? 'moved' : 'opposite');
+          },
+          { css: target, dir: direction, px: amount },
+        )
+        .catch(() => {
+          throw new Error(`No se pudo comprobar el desplazamiento de «${rawSelector}».`);
+        });
+      if (typeof containerResult === 'string') {
+        const reasons = {
+          invalid: 'no es CSS válido',
+          missing: 'no coincide literalmente con ningún elemento del documento principal',
+          ambiguous: 'coincide con varios elementos del documento principal',
+          viewport: 'es la página, no un panel; quita selector para desplazar la página',
+        };
+        throw new Error(`No se desplazó nada: «${rawSelector}» ${reasons[containerResult]}.`);
+      }
+      return { ...containerResult, visible: session.visible };
+    }
+    // Bringing a target into view is a separate gesture, requested without a direction.
+    const found = await this.#resolveLocator(session, target, resolveBudget(undefined));
+    if (!found) {
+      throw new Error(`No se encontró el elemento "${rawSelector}" para hacer scroll.`);
+    }
+    await found.locator.scrollIntoViewIfNeeded();
+    const metrics = await session.page.evaluate(() => {
+      const doc = document.scrollingElement || document.documentElement || document.body;
+      const maxY = doc ? Math.max(0, doc.scrollHeight - window.innerHeight) : 0;
+      return {
+        scrollX: Math.round(window.scrollX),
+        scrollY: Math.round(window.scrollY),
+        maxScrollY: Math.round(maxY),
+      };
+    });
+    return { ...metrics, visible: session.visible };
+  }
+
   /** Go back. Returns where the browser ended up, which may be nowhere. */
   async back(scope: string): Promise<{ url: string; title: string }> {
     const session = await this.#session(scope);
@@ -2723,7 +4013,6 @@ export class BrowserService {
       clearTimeout(session.adSkip.timer);
       session.adSkip.timer = null;
     }
-    this.#saveGrants(scope, session);
     for (const [dir, holder] of sharedProfileHolders) {
       if (holder.service === this && holder.scope === scope) sharedProfileHolders.delete(dir);
     }
@@ -2735,15 +4024,29 @@ export class BrowserService {
   }
 
   /** Close everything, so no Chromium outlives the daemon and holds its profile lock. */
+  #startGuardProxy(): Promise<GuardProxy> {
+    this.#guardProxy ??= startGuardProxy({ resolve: this.#options.guardProxyResolve });
+    return this.#guardProxy;
+  }
+
   async closeAll(strict = false): Promise<void> {
-    await Promise.all([...this.#sessions.keys()].map((scope) => this.close(scope, strict)));
-    if (this.#reaper) clearInterval(this.#reaper);
-    this.#reaper = null;
+    try {
+      await Promise.all([...this.#sessions.keys()].map((scope) => this.close(scope, strict)));
+    } finally {
+      // El proxy se cierra aunque falle el cierre estricto de una sesion.
+      if (this.#guardProxy) {
+        const proxy = this.#guardProxy;
+        this.#guardProxy = null;
+        await (await proxy.catch(() => null))?.close().catch(() => undefined);
+      }
+      if (this.#reaper) clearInterval(this.#reaper);
+      this.#reaper = null;
+    }
   }
 
   /** Domains approved for a chat, for the turn summary and for tests. */
   grantedDomains(scope: string): string[] {
-    return [...(this.#sessions.get(scope)?.granted ?? [])];
+    return this.listDomainGrants(scope).map((g) => g.host);
   }
 }
 

@@ -15,7 +15,8 @@ describe('voz7: sin red y modelo de reserva, dicho claro', () => {
     );
     // Sin red ni se intenta: el audio queda para «Reintentar».
     expect(mandar).toContain('if (navigator.onLine === false) { fallo(SIN_CONEXION');
-    expect(mandar).toContain('fallo(sinRed()');
+    expect(mandar).toContain("sinConfirmacion('Se perdió la conexión durante el turno.')");
+    expect(mandar).not.toContain('Pulsa «Reintentar»');
     expect(html).not.toContain('No llego al PC. ¿Tailscale está conectado?');
   });
 

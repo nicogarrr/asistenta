@@ -28,17 +28,24 @@ export function lunaCall<T = unknown> (service: string, method: string, params: 
 
 		const bridge = new Bridge();
 		let done = false;
+		let timer: ReturnType<typeof setTimeout>;
 		const finish = (fn: () => void) => {
 			if (done) return;
 			done = true;
+			clearTimeout(timer);
 			try { bridge.cancel?.(); } catch { /* noop */ }
 			fn();
 		};
 
 		bridge.onservicecallback = (msg) => {
+			if (done) return;
 			let data: unknown;
 			try { data = JSON.parse(msg); }
 			catch (e) { finish(() => reject(e as Error)); return; }
+			if (!data || typeof data !== 'object' || Array.isArray(data)) {
+				finish(() => reject(new Error('Respuesta de webOS no válida')));
+				return;
+			}
 			const rv = (data as {returnValue?: boolean}).returnValue;
 			if (rv === false) {
 				const err = (data as {errorText?: string}).errorText || `luna ${service}/${method} failed`;
@@ -48,10 +55,10 @@ export function lunaCall<T = unknown> (service: string, method: string, params: 
 			}
 		};
 
+		// La respuesta puede ser síncrona: instalar el temporizador ANTES de call.
+		timer = setTimeout(() => finish(() => reject(new Error(`luna ${service}/${method} timeout`))), timeoutMs);
 		try { bridge.call(`luna://${service}/${method}`, JSON.stringify(params)); }
-		catch (e) { finish(() => reject(e as Error)); return; }
-
-		setTimeout(() => finish(() => reject(new Error(`luna ${service}/${method} timeout`))), timeoutMs);
+		catch (e) { finish(() => reject(e as Error)); }
 	});
 }
 

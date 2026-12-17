@@ -54,8 +54,13 @@ describe('Kindle: la señal del turno llega a la pregunta', () => {
 
   it('cli.ts lleva la señal del Kindle hasta la pregunta de Telegram', async () => {
     const { readFileSync } = await import('node:fs');
-    const src = readFileSync(new URL('../src/cli.ts', import.meta.url), 'utf8');
-    expect(src).toContain('requireApproval: (_action, summary, signal) =>');
-    expect(src).toContain(['askOncePerTurn(thread, `¿$', '{summary}?`, signal)'].join(''));
+    const threadToolsSrc = readFileSync(
+      new URL('../src/daemon/thread-tools.ts', import.meta.url),
+      'utf8',
+    );
+    expect(threadToolsSrc).toContain('requireApproval: (_action, summary, signal) =>');
+    expect(threadToolsSrc).toContain(
+      ['askOncePerTurn(thread, `¿$', '{summary}?`, signal)'].join(''),
+    );
   });
 });

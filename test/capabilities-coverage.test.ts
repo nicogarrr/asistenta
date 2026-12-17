@@ -3,22 +3,13 @@ import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { CAPABILITIES } from '../src/core/capabilities.js';
 
-// Cada herramienta que el daemon construye para un hilo (threadTools en src/cli.ts) tiene
+// Cada herramienta que el daemon construye para un hilo (threadTools en daemon/thread-tools.ts) tiene
 // que tener entrada en el catálogo (src/core/capabilities.ts) o estar aquí exenta a
 // propósito, con el motivo. Así una herramienta nueva no puede aparecer sin que alguien
 // decida si mueve la máquina, si es solo de escritorio, si va libre en hilos o si es diferida.
 // Exentas = herramientas sin metadatos: sin mutex, en todos los modos, la Gate decide, siempre cargadas.
 const EXEMPT: Record<string, string> = {
-  calendar: 'calendario de Google: llamada de red; la Gate pregunta las escrituras',
-  correo: 'Gmail: llamada de red; la Gate marca la sesión al leer y pregunta cada envío',
-  decision: 'registro de decisiones en SQLite propio; no toca la máquina',
-  documents: 'índice de documentos (docs.sqlite); solo lectura/índice',
-  download: 'descarga a la carpeta de descargas; la Gate pregunta por acción',
-  fabrica: 'crea skills/herramientas propuestas; la Gate y el guard de selfimprove deciden',
-  servicio: 'publica servicios en la tailnet; la Gate pregunta por acción',
-  skills: 'lee y guarda skills procedimentales del modelo',
-  vigilar_precio: 'alta/baja de vigilancias de precio; mismas lecturas sin modelo que /vigila',
-  web: 'búsqueda web (red); sin estado de la máquina',
+  web: 'búsqueda web (red); herramienta core siempre cargada, sin estado de la máquina',
 };
 
 const ROOT = join(import.meta.dirname, '..');
@@ -50,11 +41,11 @@ function toolNamesIn(text: string): string[] {
   return out;
 }
 
-/** Cuerpo de `const threadTools = (thread: Thread) => { ... }` en cli.ts. */
+/** Cuerpo de `const threadTools = (thread: Thread) => { ... }` en daemon/thread-tools.ts. */
 function threadToolsBlock(): string {
-  const cli = readFileSync(join(SRC, 'cli.ts'), 'utf8');
+  const cli = readFileSync(join(SRC, 'daemon', 'thread-tools.ts'), 'utf8');
   const start = cli.indexOf('const threadTools = (thread: Thread)');
-  expect(start, 'threadTools no encontrado en src/cli.ts').toBeGreaterThan(-1);
+  expect(start, 'threadTools no encontrado en src/daemon/thread-tools.ts').toBeGreaterThan(-1);
   const open = cli.indexOf('{', cli.indexOf('=>', start));
   let depth = 0;
   for (let i = open; i < cli.length; i++) {

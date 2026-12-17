@@ -23,7 +23,7 @@ export const nodeZipName = (v = NODE_VERSION) => `node-v${v}-win-x64.zip`;
 export const nodeZipUrl = (v = NODE_VERSION) => `https://nodejs.org/dist/v${v}/${nodeZipName(v)}`;
 
 /** Lo que va a %LOCALAPPDATA%\Asistenta\app. Nunca .env ni datos: esos son del usuario. */
-const APP_DIRS = ['dist', 'deploy', 'config', 'browserd', 'scripts', 'evolve'];
+const APP_DIRS = ['dist', 'deploy', 'config', 'scripts', 'evolve'];
 const APP_FILES = ['.env.example', 'package.json', 'package-lock.json', 'README.md'];
 export const APP_ITEMS = [
   ...APP_DIRS.map((path) => ({ path, dir: true })),
@@ -67,10 +67,27 @@ export async function nodeZip({
   return file;
 }
 
-/** Qué se copia a la carpeta de preparación; avisa si falta compilar. */
+// NSIS usa la CLI y el cierre de instancias. Los accesos directos arrancan
+// asistenta.vbs → bandeja.ps1 y configurar.mjs → instalar.mjs, respectivamente.
+const REQUIRED_ENTRIES = [
+  'dist/cli.js',
+  'dist/instancias.js',
+  'scripts/windows-app/asistenta.vbs',
+  'scripts/windows-app/bandeja.ps1',
+  'scripts/windows-app/configurar.mjs',
+  'scripts/instalar.mjs',
+];
+
+/** Comprueba las entradas antes de borrar la preparación anterior o descargar nada. */
 export function stagePlan(root, stage) {
-  if (!existsSync(join(root, 'dist', 'cli.js')))
-    throw new Error('Falta dist/cli.js: compila antes con «npm run build».');
+  for (const entry of REQUIRED_ENTRIES) {
+    const file = statSync(join(root, entry), { throwIfNoEntry: false });
+    if (file?.isFile() && file.size > 0) continue;
+    const hint = entry.startsWith('dist/')
+      ? 'compila antes con «npm run build»'
+      : 'restaura los scripts de Asistenta';
+    throw new Error(`Falta ${entry} o no es un archivo con contenido: ${hint}.`);
+  }
   return APP_ITEMS.filter((i) => existsSync(join(root, i.path))).map((i) => ({
     from: join(root, i.path),
     to: join(stage, 'app', i.path),

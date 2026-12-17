@@ -15,6 +15,7 @@
  * `reconnect: true`, `callTool()` hace ese reintento una vez antes de rendirse.
  */
 import { type ChildProcessWithoutNullStreams, spawn } from 'node:child_process';
+import { childEnv } from '../child-env.js';
 import { log } from '../log.js';
 
 /** Configuracion de un servidor MCP local, normalmente leida de PA_MCP_SERVERS. */
@@ -47,10 +48,20 @@ export interface McpToolInfo {
   annotations?: { readOnlyHint?: boolean; destructiveHint?: boolean };
 }
 
+/** Bloques no textuales devueltos por `tools/call` (image, audio, resource). */
+export type McpToolAttachment =
+  | { type: 'image'; data: string; mimeType: string }
+  | { type: 'audio'; data: string; mimeType: string }
+  | {
+      type: 'resource';
+      resource: { uri: string; mimeType?: string; text?: string; blob?: string };
+    };
+
 /** Resultado normalizado de `tools/call`. */
 export interface McpToolCallResult {
   text: string;
   isError: boolean;
+  attachments?: McpToolAttachment[];
 }
 
 /** Recurso tal como lo anuncia `resources/list`. */
@@ -107,6 +118,8 @@ const DEFAULT_TIMEOUT_MS = 15_000;
 const NAME_PATTERN = /^[a-zA-Z0-9_-]+$/;
 const MAX_RESTARTS = 3;
 const RESTART_DELAYS_MS = [250, 500, 1000] as const;
+/** Tope del buffer de stdout (8 MB) para evitar OOM DoS si un servidor manda datos sin fin. */
+export const MAX_STDOUT_BUFFER_BYTES = 8 * 1024 * 1024;
 /**
  * Tras este rato sin reiniciar, el contador de reinicios vuelve a cero: el tope de
  * MAX_RESTARTS frena un bucle de caídas seguidas, no tres caídas sueltas en días de uso.
@@ -173,21 +186,47 @@ export function parseToolList(server: string, result: unknown): McpToolInfo[] {
 
 /**
  * Interpreta el resultado de `tools/call`: concatena los bloques de texto en
- * orden e ignora los que no son texto (compartido por stdio y HTTP).
+ * orden y preserva bloques no textuales (`image`, `audio`, `resource`) en
+ * `attachments` cuando existen (compartido por stdio y HTTP).
  */
 export function parseToolCall(server: string, name: string, result: unknown): McpToolCallResult {
   if (!isRecord(result)) {
     throw new Error(`El servidor MCP "${server}" devolvio un resultado invalido para "${name}".`);
   }
   const texts: string[] = [];
+  const attachments: McpToolAttachment[] = [];
   if (Array.isArray(result.content)) {
     for (const block of result.content) {
-      if (isRecord(block) && block.type === 'text' && typeof block.text === 'string') {
+      if (!isRecord(block) || typeof block.type !== 'string') continue;
+      if (block.type === 'text' && typeof block.text === 'string') {
         texts.push(block.text);
+      } else if (
+        (block.type === 'image' || block.type === 'audio') &&
+        typeof block.data === 'string' &&
+        typeof block.mimeType === 'string'
+      ) {
+        attachments.push({ type: block.type, data: block.data, mimeType: block.mimeType });
+      } else if (
+        block.type === 'resource' &&
+        isRecord(block.resource) &&
+        typeof block.resource.uri === 'string' &&
+        block.resource.uri.trim()
+      ) {
+        const res: { uri: string; mimeType?: string; text?: string; blob?: string } = {
+          uri: block.resource.uri,
+        };
+        if (typeof block.resource.mimeType === 'string') res.mimeType = block.resource.mimeType;
+        if (typeof block.resource.text === 'string') res.text = block.resource.text;
+        if (typeof block.resource.blob === 'string') res.blob = block.resource.blob;
+        attachments.push({ type: 'resource', resource: res });
       }
     }
   }
-  return { text: texts.join(''), isError: result.isError === true };
+  return {
+    text: texts.join(''),
+    isError: result.isError === true,
+    ...(attachments.length > 0 ? { attachments } : {}),
+  };
 }
 
 /** Normaliza la respuesta de `resources/list` (stdio y HTTP). */
@@ -376,15 +415,15 @@ export function parseMcpServers(raw: string | undefined): McpServerConfig[] {
 }
 
 /**
- * Entorno base de un servidor MCP: todo `process.env` (lo de siempre) o, con
- * `allowlist`, solo esas variables. En Windows los nombres no distinguen
- * mayúsculas (`Path`/`PATH`), así que se compara en minúsculas.
+ * Entorno base de un servidor MCP: por defecto `childEnv(base)` (sin credenciales
+ * del daemon) o, con `allowlist`, solo esas variables. En Windows los nombres no
+ * distinguen mayúsculas (`Path`/`PATH`), así que se compara en minúsculas.
  */
 export function launchBaseEnv(
   env: NodeJS.ProcessEnv,
   allowlist: string[] | undefined,
 ): NodeJS.ProcessEnv {
-  if (!allowlist) return { ...env };
+  if (!allowlist) return childEnv({}, env);
   const wanted = new Set(allowlist.map((key) => key.toLowerCase()));
   const picked: NodeJS.ProcessEnv = {};
   for (const [key, value] of Object.entries(env)) {
@@ -751,6 +790,20 @@ export class McpClient {
 
   #onStdout(chunk: string): void {
     this.#buffer += chunk;
+    if (Buffer.byteLength(this.#buffer, 'utf8') > MAX_STDOUT_BUFFER_BYTES) {
+      this.#buffer = '';
+      log.warn('Buffer de stdout MCP excedido; cerrando cliente', {
+        server: this.#config.name,
+        maxBytes: MAX_STDOUT_BUFFER_BYTES,
+      });
+      this.#fail(
+        new Error(
+          `El servidor MCP "${this.#config.name}" supero el limite de buffer de salida (${MAX_STDOUT_BUFFER_BYTES} bytes).`,
+        ),
+      );
+      this.#discardChild();
+      return;
+    }
     let newline = this.#buffer.indexOf('\n');
     while (newline >= 0) {
       const line = this.#buffer.slice(0, newline).trim();

@@ -167,6 +167,10 @@ export const OWNER_ONLY_COMMANDS: ReadonlySet<string> = new Set([
   'biblioteca',
   'intenciones',
   'noticias',
+  'briefings',
+  'feed',
+  'instintos',
+  'personal',
   'metas',
   'invitacion',
   'tailscale',
@@ -261,9 +265,13 @@ export const TOOL_ABILITIES: Readonly<
     area: 'pc',
     text: 'veo y toco la pantalla de tu iPhone si lo conectas (te pregunto cada toque)',
   },
+  movil_control: {
+    area: 'pc',
+    text: 'veo y toco tu iPhone o Android desde tu PC Windows (te pregunto cada toque)',
+  },
   iphone_orden: {
     area: 'pc',
-    text: 'abro apps, mando WhatsApps o creo recordatorios en tu iPhone (te pregunto antes)',
+    text: 'abro apps, llamo, mando WhatsApps y creo alarmas y notas en tu iPhone (preguntándote)',
   },
   ocr_local: {
     area: 'pc',
@@ -319,6 +327,10 @@ export const TOOL_ABILITIES: Readonly<
     area: 'compras',
     text: 'te digo cuánto has gastado por mes o por comercio, según tus recibos',
   },
+  ahorro: {
+    area: 'compras',
+    text: 'te digo qué suscripciones tienes, cuánto cuestan y cuándo se renuevan, según tus recibos',
+  },
   expertos: {
     area: 'investigar',
     text: 'respondo con tus apuntes por tema (derecho…) y cito archivo y página',
@@ -344,7 +356,15 @@ export const TOOL_ABILITIES: Readonly<
     area: 'agenda',
     text: 'te digo horarios, precios y retrasos de trenes de Renfe y te aviso si se retrasa uno',
   },
+  prepara_viaje: {
+    area: 'agenda',
+    text: 'te preparo el día del viaje: trenes, tráfico, tiempo y choques de agenda',
+  },
   luz: { area: 'agenda', text: 'te digo las horas más baratas de la luz, hoy y mañana' },
+  gerarai: {
+    area: 'investigar',
+    text: 'leo tus informes y resúmenes guardados y te los resumo, sin cambiar nada',
+  },
   cuentas: {
     area: 'agenda',
     text: 'guardo tus cuentas y contraseñas fuertes en un gestor cifrado',
@@ -354,6 +374,10 @@ export const TOOL_ABILITIES: Readonly<
     text: 'resumo tu correo por tipos (publicidad, avisos, estafas) y guardo tus reglas de correo',
   },
   objetivo: { area: 'agenda', text: 'persigo un objetivo varios días y te aviso de los avances' },
+  compromisos: {
+    area: 'agenda',
+    text: 'sigo tus planes concretos (reservas, entregas, citas) hasta que se resuelven',
+  },
   gestion: {
     area: 'agenda',
     text: 'llevo un trámite paso a paso y te pregunto antes de ejecutarlo',
@@ -370,6 +394,10 @@ export const TOOL_ABILITIES: Readonly<
   },
   boe: { area: 'investigar', text: 'miro el BOE y te aviso si sale algo de un tema' },
   browser: { area: 'investigar', text: 'navego por webs y relleno formularios' },
+  tarea_navegador: {
+    area: 'investigar',
+    text: 'dejo tareas web reanudables con su diario y las sigo hasta cerrarlas',
+  },
   delegate: {
     area: 'investigar',
     text: 'paso tareas largas a especialistas: correo, calendario, notas, web, PC, tele y casa',
@@ -404,6 +432,8 @@ export const TOOL_ABILITIES: Readonly<
   preguntar: null,
   // Agrupa pasos de otras herramientas (PA_MULTI=1): no es una funcion para el usuario.
   varias: null,
+  // Orquestación interna de equipo de build (PA_EQUIPO=1): no es una función directa.
+  equipo: null,
   cargar_herramienta: null,
 };
 

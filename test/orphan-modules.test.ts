@@ -10,15 +10,6 @@ import { describe, expect, it } from 'vitest';
  * conéctalo al daemon/router, o añádelo aquí con una razón honesta.
  */
 const KNOWN_UNWIRED: Record<string, string> = {
-  'src/senuelo/rutas.ts': 'señuelo fase 2, pieza 2: rutas falsas; cuelga de index.ts, sin cablear',
-  'src/senuelo/aviso.ts':
-    'señuelo fase 2, pieza 4: aviso con interfaz inyectada; sin cablear al daemon',
-  'src/senuelo/registro.ts': 'señuelo fase 2, pieza 4: registro en anillo; sin cablear al daemon',
-  'src/senuelo/canarios.ts': 'señuelo fase 2, pieza 3: canarios; cuelga de index.ts, sin cablear',
-  'src/senuelo/tarpit.ts':
-    'señuelo fase 2, pieza 2: topes del tarpit; cuelga de index.ts, sin cablear',
-  'src/senuelo/index.ts':
-    'señuelo fase 2, pieza 1: el núcleo aislado; el daemon lo arranca con PA_SENUELO=1 en la pieza de aviso',
   'src/evolve/battery-case.ts':
     'evaluador de la batería: lo carga scripts/evolve-battery-case.mjs en la copia que se mide',
   'src/evolve/battery-case-env.ts':
@@ -26,12 +17,10 @@ const KNOWN_UNWIRED: Record<string, string> = {
   'src/evals/battery.ts': 'solo evals (scripts/run-evals.mjs), no es del daemon',
   'src/evals/harness.ts': 'solo evals (scripts/run-evals.mjs), no es del daemon',
   'src/evals/live.ts': 'solo evals (scripts/run-evals.mjs), no es del daemon',
-  'src/memory/recall-metrics.ts':
-    'métricas de la batería de recall (#2459): solo la usa test/recall-bench.test.ts, no el daemon',
-  'src/ahorro/extracto.ts':
-    'pieza B del carril de ahorro (parser de extractos CSV): aún sin conectar al daemon, a propósito',
-  'src/tools/renfe.ts':
-    'herramienta usada solo por las evals; falta decidir si se ofrece al agente',
+  'src/evals/benchmark.ts': 'solo evals: nota benchmark reproducible del EvalReport',
+  'src/evals/nota.ts': 'solo evals: nota comparable en la puerta local (scripts/run-evals.mjs)',
+  'src/evals/memoria-bucle.ts':
+    'solo evals: puerta aprender→aplicar (test/memoria-bucle-evals.test.ts)',
   'src/tv/diagnostics.ts': 'rescate telnet de la tele (#145), solo manual; no se toca la TV',
 };
 

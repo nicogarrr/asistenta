@@ -33,6 +33,8 @@ vi.mock('grammy', () => ({
 import { TelegramChannel, tooBigForBotDownload } from '../src/channels/telegram.js';
 import type { Inbound } from '../src/channels/types.js';
 
+const runTurnSrc = readFileSync(new URL('../src/daemon/run-turn.ts', import.meta.url), 'utf8');
+
 async function receive(message: Record<string, unknown>): Promise<Inbound> {
   const got: Inbound[] = [];
   const channel = new TelegramChannel({ token: 't', allowedUserIds: [7] });
@@ -75,8 +77,7 @@ describe('archivo reenviado de más de 20 MB', () => {
   });
 
   it('cli.ts usa la frase del límite en las notas de archivo', () => {
-    const cli = readFileSync(new URL('../src/cli.ts', import.meta.url), 'utf8');
-    expect(cli.match(/tooBigForBotDownload\(doc\.sizeBytes\)/g)).toHaveLength(3);
-    expect(cli).toContain('tooBigForBotDownload(inbound.audioSizeBytes)');
+    expect(runTurnSrc.match(/tooBigForBotDownload\(doc\.sizeBytes\)/g)).toHaveLength(3);
+    expect(runTurnSrc).toContain('tooBigForBotDownload(inbound.audioSizeBytes)');
   });
 });

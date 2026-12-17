@@ -113,15 +113,20 @@ describe('tv button listener', () => {
   });
 
   it('dispara el boton con GET, que es lo que hace curl con una sola URL', async () => {
-    const { base, onButton } = await listen();
-    const res = await fetch(`${base}/tv/button`);
+    const { base, onButton } = await listen({ token: SECRET });
+    const res = await fetch(`${base}/tv/button`, {
+      headers: signedHeaders('GET', '/tv/button'),
+    });
     expect(res.status).toBe(202);
     expect(onButton).toHaveBeenCalledTimes(1);
   });
 
   it('dispara el boton con POST tambien', async () => {
-    const { base, onButton } = await listen();
-    const res = await fetch(`${base}/tv/button`, { method: 'POST' });
+    const { base, onButton } = await listen({ token: SECRET });
+    const res = await fetch(`${base}/tv/button`, {
+      method: 'POST',
+      headers: signedHeaders('POST', '/tv/button'),
+    });
     expect(res.status).toBe(202);
     expect(onButton).toHaveBeenCalledTimes(1);
   });
@@ -255,11 +260,60 @@ describe('tv button listener', () => {
     expect(onButton).toHaveBeenCalledTimes(2);
   });
 
-  it('sin token configurado acepta cualquiera (misma postura que Glasshouse)', async () => {
-    const { base, onButton } = await listen();
-    const res = await fetch(`${base}/tv/button`, { method: 'POST' });
-    expect(res.status).toBe(202);
+  it('sin token configurado NO acepta a cualquiera: genera uno, lo persiste y exige firma', async () => {
+    // Hallazgo R2 (auditoria 12-oct): un listener localhost del daemon sin auth
+    // lo puede llamar cualquier proceso local. Ahora es fail-closed: sin token
+    // en el vault el listener genera uno aleatorio, lo persiste y verifica con
+    // el desde el primer instante.
+    const persistToken = vi.fn().mockResolvedValue(undefined);
+    const { base, onButton } = await listen({ persistToken });
+    expect(persistToken).toHaveBeenCalledTimes(1);
+    const generado = persistToken.mock.calls[0]?.[0] as string;
+    expect(generado).toMatch(/^[0-9a-f]{64}$/);
+    const sinFirma = await fetch(`${base}/tv/button`, { method: 'POST' });
+    expect(sinFirma.status).toBe(401);
+    expect(onButton).not.toHaveBeenCalled();
+    const firmada = await fetch(`${base}/tv/button`, {
+      method: 'POST',
+      headers: signedHeaders('POST', '/tv/button', { secret: generado }),
+    });
+    expect(firmada.status).toBe(202);
     expect(onButton).toHaveBeenCalledTimes(1);
+  });
+
+  it('cada arranque sin token genera uno distinto (no hay secreto por defecto)', async () => {
+    const persistA = vi.fn().mockResolvedValue(undefined);
+    await listen({ persistToken: persistA });
+    const tokenA = persistA.mock.calls[0]?.[0] as string;
+    await started?.close();
+    started = null;
+    const persistB = vi.fn().mockResolvedValue(undefined);
+    const { base: baseB } = await listen({ persistToken: persistB });
+    const tokenB = persistB.mock.calls[0]?.[0] as string;
+    expect(tokenA).not.toBe(tokenB);
+    // Y la firma del arranque anterior ya no vale en el nuevo.
+    const res = await fetch(`${baseB}/tv/button`, {
+      method: 'POST',
+      headers: signedHeaders('POST', '/tv/button', { secret: tokenA }),
+    });
+    expect(res.status).toBe(401);
+  });
+
+  it('si persistir el token generado falla, sigue fail-closed y no se tumba', async () => {
+    const persistToken = vi.fn().mockRejectedValue(new Error('vault roto'));
+    const { base, onButton } = await listen({ persistToken });
+    const generado = persistToken.mock.calls[0]?.[0] as string;
+    // El rechazo se maneja en segundo plano: hay que dejar correr microtareas.
+    await new Promise((resolve) => setImmediate(resolve));
+    await new Promise((resolve) => setImmediate(resolve));
+    expect((await fetch(`${base}/tv/button`, { method: 'POST' })).status).toBe(401);
+    expect(onButton).not.toHaveBeenCalled();
+    const firmada = await fetch(`${base}/tv/button`, {
+      method: 'POST',
+      headers: signedHeaders('POST', '/tv/button', { secret: generado }),
+    });
+    expect(firmada.status).toBe(202);
+    expect((await fetch(`${base}/tv/button-health`)).status).toBe(200);
   });
 
   it('ruta desconocida es 404', async () => {
@@ -275,19 +329,31 @@ describe('tv button listener', () => {
   });
 
   it('tolera query string y trailing slash', async () => {
-    const { base, onButton } = await listen();
+    const { base, onButton } = await listen({ token: SECRET });
     expect((await fetch(`${base}/tv/button-health?x=1`)).status).toBe(200);
-    expect((await fetch(`${base}/tv/button/`)).status).toBe(202);
+    // La firma va sobre la ruta normalizada (`/tv/button`), no sobre la URL cruda.
+    const res = await fetch(`${base}/tv/button/`, {
+      headers: signedHeaders('GET', '/tv/button'),
+    });
+    expect(res.status).toBe(202);
     expect(onButton).toHaveBeenCalledTimes(1);
   });
 
   it('un fallo del manejador no tumba el listener', async () => {
     const onButton = vi.fn().mockRejectedValue(new Error('boom'));
-    const listener = startTvButtonListener({ port: 0, host: '127.0.0.1', onButton });
+    const listener = startTvButtonListener({
+      port: 0,
+      host: '127.0.0.1',
+      token: SECRET,
+      onButton,
+    });
     started = listener;
     await listener.ready;
     const base = `http://127.0.0.1:${listener.port}`;
-    expect((await fetch(`${base}/tv/button`)).status).toBe(202);
+    const res = await fetch(`${base}/tv/button`, {
+      headers: signedHeaders('GET', '/tv/button'),
+    });
+    expect(res.status).toBe(202);
     // El listener sigue sirviendo despues del fallo.
     expect((await fetch(`${base}/tv/button-health`)).status).toBe(200);
   });

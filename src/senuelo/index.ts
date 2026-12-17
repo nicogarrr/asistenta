@@ -2,12 +2,14 @@
  * Señuelo (fase 2, pieza 1): un listener propio que no comparte nada con el resto de Asistenta.
  *
  * Aislamiento por construcción, no por buena conducta:
- *  - solo importa node:http y node:crypto (lo vigila test/senuelo-nucleo.test.ts);
+ *  - solo importa node:crypto y createServer de ../node-http.js (node:http por
+ *    require, sin fachada ESM; lo vigila test/senuelo-nucleo.test.ts);
  *  - no abre conexiones salientes, no lee disco, entorno ni datos del dueño;
  *  - respuestas deterministas y con tope de bytes;
  *  - apagado salvo PA_SENUELO=1, y solo en loopback salvo que se pida lan de forma explícita.
  */
-import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
+import type { IncomingMessage, ServerResponse } from 'node:http';
+import { createServer } from '../node-http.js';
 import { Avisador, type AvisoOpts } from './aviso.js';
 import { buscaCanario, type EventoSenuelo } from './canarios.js';
 import { type EntradaRegistro, Registro } from './registro.js';

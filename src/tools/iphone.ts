@@ -47,10 +47,13 @@ export interface IphoneToolDeps {
    */
   ocr?: (jpeg: Buffer) => Promise<OcrResult>;
   /**
-   * Pasos sueltos (PA_IPHONE_GESTOS=1): tocar, deslizar, escribir, teclas y atrás en el
-   * servidor hidagent. Sin ellos (o sin `gestos`), esas acciones explican cómo activarlas.
+   * Pasos sueltos: tocar, deslizar, escribir, teclas y atrás en el servidor
+   * hidagent. Encendidos por defecto si hay puente configurado (o siempre con
+   * BLE); PA_IPHONE_GESTOS=0 los apaga y =1 los fuerza. Puede ser una función
+   * porque saber si hay puente puede exigir leer el vault. Sin ellos (o sin
+   * `gestos`), esas acciones explican cómo activarlas.
    */
-  gestos?: boolean;
+  gestos?: boolean | (() => Promise<boolean>);
   manos?: ManosIphone & { back(): Promise<void> };
   /** Pausa entre sondeos; los tests la sustituyen. */
   sleep?: (ms: number) => Promise<void>;
@@ -191,9 +194,10 @@ export function createIphoneTool(deps: IphoneToolDeps): AgentTool<ReturnType<typ
    */
   async function paso(args: PasoArgs) {
     const manos = deps.manos;
-    if (!deps.gestos || !manos) {
+    const gestos = typeof deps.gestos === 'function' ? await deps.gestos() : deps.gestos;
+    if (!gestos || !manos) {
       throw new Error(
-        'Los pasos sueltos en el iPhone estan apagados. Se activan con PA_IPHONE_GESTOS=1 en .env; mientras, usa action=run con un objetivo.',
+        'Los pasos sueltos en el iPhone estan apagados: hacen falta el puente ESP32 configurado (iphone:url o PA_IPHONE_URL) o PA_IPHONE_GESTOS=1 en .env, y PA_IPHONE_GESTOS=0 los apaga aunque haya puente. Mientras, usa action=run con un objetivo.',
       );
     }
     const s = await deps.status();

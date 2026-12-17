@@ -107,9 +107,20 @@ describe('/funciones sale del registro, no de una lista a mano', () => {
 });
 
 describe('quién ve qué', () => {
-  it('todo comando que en cli.ts empieza rechazando a quien no es el dueño está marcado como solo del dueño', () => {
+  it('todo comando que empieza rechazando a quien no es el dueño está marcado como solo del dueño', () => {
+    // Troceo de cli: los cmd* viven en cli.ts y en daemon/comandos-*.ts.
+    const daemon = [
+      'comandos-correo-ojo',
+      'comandos-directo',
+      'comandos-personales',
+      'comandos-rutinas',
+      'comandos-varios',
+      'comandos-vigila',
+    ]
+      .map((f) => readFileSync(new URL(`../src/daemon/${f}.ts`, import.meta.url), 'utf8'))
+      .join('\n');
     const guarded = [
-      ...cli.matchAll(/const (cmd\w+) = async \([^)]*\)[^{]*\{\s*if \(!isOwnerDm\(/g),
+      ...(cli + daemon).matchAll(/const (cmd\w+) = async \([^)]*\)[^{]*\{\s*if \(!isOwnerDm\(/g),
     ].map((m) => m[1] as string);
     expect(guarded.length).toBeGreaterThan(5);
     const start = cli.indexOf('const commandTable');

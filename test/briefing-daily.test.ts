@@ -141,6 +141,26 @@ describe('runDailyBriefingIfDue', () => {
     expect((await first).status).toBe('sent');
     expect(sent).toHaveLength(1);
   });
+
+  it('GerarAI: sus tesis salen en su sección y solas justifican el resumen', async () => {
+    const { d, sent } = deps({
+      agenda: async () => [],
+      gerarai: async () => [{ title: 'Tesis X', kind: 'novedad' }],
+    });
+    expect((await runDailyBriefingIfDue(d)).status).toBe('sent');
+    expect(sent[0]?.text).toContain('\nGerarAI\n- Tesis X');
+  });
+
+  it('GerarAI caído o roto no tumba el briefing: sale sin la sección', async () => {
+    const { d, sent } = deps({
+      gerarai: async () => {
+        throw new Error('GerarAI caído');
+      },
+    });
+    expect((await runDailyBriefingIfDue(d)).status).toBe('sent');
+    expect(sent[0]?.text).not.toContain('GerarAI');
+    expect(sent[0]?.text).toContain('- 10:30: Dentista');
+  });
 });
 
 describe('buildBriefing con tiempo y correo', () => {

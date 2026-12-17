@@ -93,10 +93,17 @@ describe('coste por modelo: PA_PRICE_* solo para PA_MODEL', () => {
   });
 
   it('el daemon registra el modelo real de la conversación (/modelo), no siempre PA_MODEL', () => {
-    const cli = readFileSync(join(import.meta.dirname, '../src/cli.ts'), 'utf8');
-    const block = cli.slice(cli.indexOf('recordUsage({'), cli.indexOf('recordUsage({') + 200);
+    const runTurnSrc = readFileSync(
+      join(import.meta.dirname, '..', 'src', 'daemon', 'run-turn.ts'),
+      'utf8',
+    );
+    const block = runTurnSrc.slice(
+      runTurnSrc.indexOf('recordUsage({'),
+      runTurnSrc.indexOf('recordUsage({') + 200,
+    );
     expect(block).not.toContain('model: config.model,');
-    expect(cli).toContain('const usedModel = thread.agent.modelId;');
-    expect(block).toContain('priceOverrides: usedModel === config.model');
+    expect(runTurnSrc).toContain('const usedModel = result.usedModel ?? thread.agent.modelId;');
+    expect(runTurnSrc).toContain('result.usageByModel');
+    expect(block).toContain('priceOverrides: row.model === config.model');
   });
 });

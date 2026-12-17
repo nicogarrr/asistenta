@@ -1,3 +1,11 @@
+import { sharedCircuitBreaker } from './core/circuit-breaker.js';
+import { resetSharedKeyPoolsForTests } from './core/key-pool.js';
+import {
+  assertTinteroEnabled,
+  autoDetectProviderProfile,
+  findProviderProfile,
+  VALID_PROVIDER_PRESETS,
+} from './core/providers-catalog.js';
 import { pickFallbackModel, type RetryPolicy } from './core/retry.js';
 import { COOKIE_BROWSERS } from './media/cookie-browsers.js';
 
@@ -70,9 +78,21 @@ export interface Config {
    * screenshots included, is refused before touching the desktop. On by default.
    */
   computerUse?: boolean;
+  /**
+   * Toma de control durante un lote (opt-in, `PA_COMPUTER_TAKEOVER=1`; apagada
+   * por defecto hasta medir latencia y comportamiento en un PC real): si el
+   * ratón se mueve sin que el lote lo haya movido, el lote se para justo antes
+   * de despachar el siguiente paso y deja el control a la persona. Solo actúa
+   * si el backend sabe leer la posición del cursor.
+   */
+  computerTakeover?: boolean;
   /** Con map: true, dibuja el número de cada elemento sobre la captura (Set-of-Mark). */
   computerMarks?: boolean;
-  /** How long to wait after an action before comparing frames. Windows animations land in ~250ms. */
+  /**
+   * Ceiling for the adaptive post-action settle: the diff polls every ~60ms and
+   * stops at the first change, so this is only how long an inert screen is
+   * watched. Windows animations land in ~250ms.
+   */
   verifySettleMs: number;
   /** Cron jobs from PA_CRON, newline separated `schedule<TAB>prompt`. */
   cron: Array<{ schedule: string; prompt: string }>;
@@ -94,6 +114,24 @@ export interface Config {
    * comprueba contra el JSONL de uso del dia (src/core/usage.ts).
    */
   dailyBudgetEur: number;
+  /**
+   * Que hace el presupuesto diario al superarse (PA_BUDGET_MODO, ver
+   * src/core/budget-brake.ts): 'avisar' solo avisa una vez al dia, como antes;
+   * 'frenar' ademas baja los turnos nuevos al modelo barato y aplaza el
+   * trabajo de fondo hasta manana (el dueno lo levanta para hoy con
+   * «seguir igual hoy»). Default 'avisar': sin PA_DAILY_BUDGET_EUR no cambia nada.
+   * Opcional en el tipo (loadConfig siempre lo pone): los literales Config de
+   * los tests no tienen que listar cada interruptor nuevo.
+   */
+  budgetMode?: 'avisar' | 'frenar';
+  /**
+   * Tope diario estricto de llamadas del juez del ojo cuando usa PA_UTILITY_MODEL
+   * (PA_OJO_UTILITY_DAILY_MAX, ventana rodante de 24 h). Entero: 0 o ausente = el
+   * ojo solo funciona por la ruta gratuita (sin límite explícito, fail-closed y no
+   * se gasta un modelo de pago en segundo plano); mínimo 2, porque cada evento
+   * gasta screen + review y la cola reserva margen para ambas antes de empezar.
+   */
+  ojoUtilityDailyMax?: number;
   /**
    * Which browser the `browser` tool drives. 'chrome' / 'msedge' use the one installed on
    * this PC (a real fingerprint, far fewer anti-bot walls); 'chromium' is the copy bundled
@@ -164,6 +202,22 @@ function num(name: string, fallback: number): number {
   return parsed;
 }
 
+/**
+ * Tope del juez del ojo con modelo de pago: entero, 0 (ruta gratuita sola) o >= 2.
+ * 1 NO vale: cada evento gasta DOS llamadas (screen + review) y la cola reserva
+ * margen para ambas antes de la screen; con tope 1 la unica llamada del dia se
+ * iria en una screen cuya review no cabria nunca. Decimales fuera, como en num().
+ */
+function ojoDailyCap(name: string, fallback: number): number {
+  const raw = process.env[name]?.trim();
+  if (!raw) return fallback;
+  const parsed = Number(raw);
+  if (!Number.isInteger(parsed) || parsed < 0 || parsed === 1) {
+    throw new Error(`${name} must be an integer: 0 (off) or >= 2, got ${JSON.stringify(raw)}`);
+  }
+  return parsed;
+}
+
 /** Numero >= 0: 0 es un valor valido (p. ej. presupuesto diario desactivado). */
 function nonNegativeNum(name: string, fallback: number): number {
   const raw = process.env[name]?.trim();
@@ -218,47 +272,29 @@ export function loadConfig(): Config {
       );
     }
   }
-  // Preset de proveedor: OpenCode Go (suscripcion de Nico) con DeepSeek V4.1
-  // Flash es el default (decision de Nico, 2-nov-2026: «DeepSeek V4 flash
-  // normal, el de open code y no local»). Medido 2026-11-02: deepseek-v4.1-flash
-  // responde en /zen/go/v1 con coste 0 (billing_source=go); /zen/v1 exige
-  // balance Zen («Insufficient account funds») y Nico no tiene.
-  // Ruta nueva de Go (docs de OpenCode, 7-dic-2026): /inference/go/openai/v1; la antigua
-  // /zen/go/v1 sigue aceptada por isOpenCodeEndpoint si un .env la fija.
-  // 'openrouter' conmuta todos los defaults a OpenRouter
-  // (PA_PROVIDER/PA_MODEL/PA_BASE_URL siguen pudiendo anular cada valor por
-  // encima del preset elegido).
-  const providerPreset = str('PA_PROVIDER_PRESET')?.toLowerCase() ?? 'opencode';
-  if (!['opencode', 'openrouter', 'opencode-local'].includes(providerPreset)) {
+  // Preset de proveedor: OpenCode Go (default), o cualquier proveedor del catálogo
+  // universal (openrouter, openai, anthropic, gemini, groq, deepseek, xai, mistral,
+  // cerebras, together, fireworks, deepinfra, sambanova, moonshot, zhipu, qwen,
+  // perplexity, huggingface, ollama, lmstudio, llamacpp, vllm, opencode-local, auto).
+  // tintero (GPU local) además exige PA_TINTERO=1: apagado por defecto.
+  const rawPreset = str('PA_PROVIDER_PRESET')?.toLowerCase() ?? 'opencode';
+  if (rawPreset === 'tintero') assertTinteroEnabled(process.env);
+  if (!VALID_PROVIDER_PRESETS.includes(rawPreset)) {
     throw new Error(
-      `PA_PROVIDER_PRESET must be 'opencode', 'openrouter' or 'opencode-local', got ${JSON.stringify(providerPreset)}`,
+      `PA_PROVIDER_PRESET must be one of ${VALID_PROVIDER_PRESETS.join(', ')}, got ${JSON.stringify(rawPreset)}`,
     );
   }
-  const presetDefaults =
-    providerPreset === 'openrouter'
-      ? {
-          provider: 'openrouter',
-          model: 'thinkingmachines/inkling-small:free',
-          baseUrl: 'https://openrouter.ai/api/v1',
-          variant: undefined as string | undefined,
-        }
-      : providerPreset === 'opencode-local'
-        ? {
-            // `opencode serve` local (ver src/core/opencode-local.ts): la unica
-            // via legitima para los modelos -free de Zen desde asistenta.
-            provider: 'opencode-local',
-            model: 'deepseek-v4.1-flash-free',
-            baseUrl: 'http://127.0.0.1:4096',
-            // Modo max: el serve expone variants low|high|max para este modelo
-            // (verificado 2026-10-16 contra /provider en vivo: ~7x mas reasoning).
-            variant: 'max' as string | undefined,
-          }
-        : {
-            provider: 'opencode-go',
-            model: 'deepseek-v4.1-flash',
-            baseUrl: 'https://opencode.ai/inference/go/openai/v1',
-            variant: undefined as string | undefined,
-          };
+  const resolvedProfile =
+    rawPreset === 'auto'
+      ? autoDetectProviderProfile(process.env)
+      : (findProviderProfile(rawPreset) ?? autoDetectProviderProfile(process.env));
+  const providerPreset = resolvedProfile.id;
+  const presetDefaults = {
+    provider: resolvedProfile.providerId,
+    model: resolvedProfile.defaultModel,
+    baseUrl: resolvedProfile.baseUrl,
+    variant: resolvedProfile.variant as string | undefined,
+  };
   cached = {
     providerPreset,
     provider: str('PA_PROVIDER') ?? presetDefaults.provider,
@@ -279,6 +315,8 @@ export function loadConfig(): Config {
     contextWindowTokens: num('PA_CONTEXT_WINDOW', 1_048_576),
     maxOutputTokens: num('PA_MAX_OUTPUT_TOKENS', 32_000),
     dailyBudgetEur: nonNegativeNum('PA_DAILY_BUDGET_EUR', 0),
+    budgetMode: oneOf<'avisar' | 'frenar'>('PA_BUDGET_MODO', ['avisar', 'frenar'], 'avisar'),
+    ojoUtilityDailyMax: ojoDailyCap('PA_OJO_UTILITY_DAILY_MAX', 0),
     toolTimeoutMs: num('PA_TOOL_TIMEOUT_MS', 120_000),
     runTimeoutMs: num('PA_RUN_TIMEOUT_MS', 900_000),
     idleTimeoutMs: num('PA_IDLE_TIMEOUT_MS', 180_000),
@@ -288,8 +326,9 @@ export function loadConfig(): Config {
     // "off" instead of "invalid".
     verifyActions: flag('PA_VERIFY_ACTIONS', true),
     computerUse: flag('PA_COMPUTER_USE', true),
+    computerTakeover: flag('PA_COMPUTER_TAKEOVER', false),
     computerMarks: flag('PA_COMPUTER_MARKS', true),
-    verifySettleMs: num('PA_VERIFY_SETTLE_MS', 350),
+    verifySettleMs: num('PA_VERIFY_SETTLE_MS', 300),
     cron,
     retry: {
       // Three tries with full jitter. More than that turns a genuinely broken
@@ -357,6 +396,8 @@ export function loadConfig(): Config {
 
 export function resetConfigForTests(): void {
   cached = null;
+  resetSharedKeyPoolsForTests();
+  sharedCircuitBreaker.reset();
 }
 
 /** PA_MODELS: lista separada por comas (o espacios), sin vacíos ni repetidos, máx. 8. */

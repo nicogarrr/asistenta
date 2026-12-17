@@ -5,18 +5,21 @@
  * de ARCHITECTURE.md); cli.ts lo reexporta para no cambiar ningún import.
  */
 
-import { buildNowNote } from '../datecontext.js';
+import { buildNowNote, localDay } from '../datecontext.js';
 import type { Store } from '../db.js';
+import { envSwitchOn } from '../env-flags.js';
 import { log } from '../log.js';
 import { curatedMemory, renderCuratedMemory } from '../memoria-curada.js';
 import { renderMemoryContext } from '../memory/context.js';
 import { upcomingDates, upcomingDatesNote } from '../memory/fechas.js';
+import { LEARNED_TAG } from '../memory/learned-rules.js';
 import type { OwnerProfile } from '../memory/profile.js';
 import { buildMemoryPromptSection } from '../memory/prompt.js';
 import type { SessionStore } from '../memory/sessions.js';
 import { ENTRY_SEPARATOR, type MemorySnapshot } from '../memory/snapshot.js';
+import { ownerReadScopes } from '../memory/superficies.js';
 import type { WorkstreamStore } from '../memory/workstreams.js';
-import { type MemoryStore, memoryScopesFor } from '../memory.js';
+import { type MemoryStore, memoriaCaducada, memoryScopesFor } from '../memory.js';
 import { clearInterrupted, describeBusy, interruptedTasks, openBusyItems } from '../ocupada.js';
 import { renderPersonality } from '../personality.js';
 import type { ProjectContextStore } from '../project-context.js';
@@ -59,8 +62,27 @@ export function buildContextNote(
   request?: string,
   ownerView = false,
   projects?: ProjectContextStore,
-  opts: { consumeInterrupted?: boolean } = {},
+  opts: {
+    consumeInterrupted?: boolean;
+    /** Bloque <seguimiento> ya renderizado; solo entra con ownerView. */
+    seguimientoNote?: string;
+    /** Id del dueño: activa la memoria única entre sus superficies (owner-scopes). */
+    ownerId?: string | number | null;
+    /**
+     * Métrica del recall automático de contexto (el de cada turno, antes
+     * invisible): entradas mostradas, ocultas por el tope y de otra
+     * superficie del dueño. Sin consulta ni contenido, como el resto de la
+     * telemetría de recall.
+     */
+    onMemoryContext?: (info: {
+      ms: number;
+      returned: number;
+      hiddenByCap: number;
+      crossScope: number;
+    }) => void;
+  } = {},
 ): string {
+  const contextStartedAt = Date.now();
   const parts: string[] = [];
   // El perfil del dueño (v2 y PERFIL.md legado) es suyo: solo entra en el prompt de
   // su chat privado. Antes iba a TODOS los chats, también a grupos y a otros usuarios
@@ -77,24 +99,81 @@ export function buildContextNote(
   // 9b: memory as an index - the last 5 active entries in full, the rest as
   // one-line rows; superseded facts are never rendered and the section is
   // capped (see src/memory/context.ts, measured in scripts/memory-bench.ts).
-  const memoryEntries = memory.allIn(memoryScopesFor(thread.key).read);
-  const renderedMemory = renderMemoryContext(memoryEntries);
-  // Perfil v2 por propietario: una sola sección (perfil + memoria) sin duplicar
-  // el PERFIL.md. Si v2 está vacío se usa el perfil legado tal cual.
-  let profileSection = '';
-  if (profile) {
-    try {
-      profileSection = buildMemoryPromptSection({ profile, memoryBody: renderedMemory?.body });
-    } catch {
-      profileSection = '';
+  // Memoria única del dueño: en su superficie se lee la unión de todas
+  // (Telegram, panel/voz, consola); en cualquier otro chat, solo ese chat.
+  const readScopes =
+    ownerView && opts.ownerId !== undefined
+      ? ownerReadScopes(thread.key, memory.scopes(), opts.ownerId)
+      : [...memoryScopesFor(thread.key).read];
+  const ownScopes = new Set(memoryScopesFor(thread.key).read);
+  const seenIds = new Set<string>();
+  const seenLearned = new Set<string>();
+  const memoryEntries: ReturnType<MemoryStore['allIn']> = [];
+  let crossScopeEntries = 0;
+  const today = localDay();
+  for (const [scope, entries] of memory.allByScope(readScopes)) {
+    for (const entry of entries) {
+      // Siguen contando en la cabecera, pero no pueden ocultar un hecho
+      // vigente con el mismo id o texto que venga de otra superficie.
+      if (entry.supersededBy !== null || memoriaCaducada(entry, today)) {
+        memoryEntries.push(entry);
+        continue;
+      }
+      if (seenIds.has(entry.id)) continue;
+      // La misma regla aprendida en dos superficies es una regla, no dos
+      // líneas pineadas compitiendo por el tope de contexto.
+      const learnedKey = entry.tags.includes(LEARNED_TAG) ? entry.text.trim().toLowerCase() : null;
+      if (learnedKey !== null && seenLearned.has(learnedKey)) continue;
+      seenIds.add(entry.id);
+      if (learnedKey !== null) seenLearned.add(learnedKey);
+      if (!ownScopes.has(scope)) crossScopeEntries++;
+      memoryEntries.push(entry);
     }
   }
-  if (profileSection) {
+  const renderedMemory = renderMemoryContext(memoryEntries, today, {
+    query: request,
+    selective: envSwitchOn('PA_MEMORIA_SELECTIVA'),
+  });
+  if (opts.onMemoryContext) {
+    try {
+      opts.onMemoryContext({
+        ms: Date.now() - contextStartedAt,
+        returned: renderedMemory ? renderedMemory.active - renderedMemory.hiddenByCap : 0,
+        hiddenByCap: renderedMemory?.hiddenByCap ?? 0,
+        crossScope: crossScopeEntries,
+      });
+    } catch {
+      // La métrica nunca rompe el turno.
+    }
+  }
+  // Perfil v2 por propietario: una sola sección (perfil + memoria) sin duplicar
+  // el PERFIL.md. Solo sustituye al PERFIL.md legado si v2 tiene al menos un hecho
+  // vigente (evita el split-brain donde un OwnerProfile vacío ocultaba PERFIL.md).
+  let profileSection = '';
+  let hasProfileV2 = false;
+  if (profile) {
+    try {
+      const facts = profile.load();
+      hasProfileV2 = Array.isArray(facts) && facts.some((fact) => fact?.supersededBy === null);
+      if (hasProfileV2) {
+        profileSection = buildMemoryPromptSection({ profile, memoryBody: renderedMemory?.body });
+      }
+    } catch {
+      profileSection = '';
+      hasProfileV2 = false;
+    }
+  }
+  if (hasProfileV2 && profileSection) {
     parts.push(profileSection);
   } else {
     const frozen = snapshot?.contextNote() ?? '';
     if (frozen) parts.push(frozen);
     if (renderedMemory) parts.push(`<memory>\n${renderedMemory.body}\n</memory>`);
+  }
+  // Relevantes de ESTE turno completos (modo selectivo): bloque volátil, va al
+  // final del mensaje del usuario y no rompe la caché del prefijo estable.
+  if (renderedMemory?.relevantBody) {
+    parts.push(`<memoria_relevante>\n${renderedMemory.relevantBody}\n</memoria_relevante>`);
   }
   // Continuidad entre reinicios y cambios de tema: lo último que se habló en este
   // chat, una línea por sesión. Es un resumen, no la transcripción, y va aparte de
@@ -170,8 +249,10 @@ export function buildContextNote(
   if (skills) {
     let index = '';
     try {
-      // Las skills de programación solo entran si la petición suena a código.
-      index = skillsIndex(skillsForContext(skills.list(), request));
+      // Índice estable: SIN filtro por la petición actual. Antes la pertenencia
+      // cambiaba al alternar código↔charla y rompía la caché del prefijo; unas
+      // pocas líneas de índice (~25 tok cada una) cuestan mucho menos que un fallo.
+      index = skillsIndex(skillsForContext(skills.list(), undefined));
     } catch (err) {
       log.warn('skills index failed', { err: String(err) });
     }
@@ -187,7 +268,9 @@ export function buildContextNote(
     try {
       const texts = [
         ...(snapshot?.load().split(ENTRY_SEPARATOR) ?? []),
-        ...memoryEntries.filter((e) => !e.supersededBy).map((e) => e.text),
+        ...memoryEntries
+          .filter((e) => e.supersededBy === null && !memoriaCaducada(e, today))
+          .map((e) => e.text),
       ];
       const dates = upcomingDatesNote(upcomingDates(texts, new Date(), 1));
       if (dates) parts.push(dates);
@@ -209,6 +292,9 @@ export function buildContextNote(
     const curated = renderCuratedMemory();
     if (curated) parts.push(curated);
   }
+  // Seguimiento compartido (frente A): objetivos y compromisos abiertos del
+  // dueño, igual en Telegram, panel, voz y rutinas. Solo vista del dueño.
+  if (ownerView && opts.seguimientoNote) parts.push(opts.seguimientoNote);
   // F13: el ASISTENTA.md/AGENTS.md de la carpeta ligada con /proyecto. Es del
   // dueño, así que como el perfil solo entra en su chat privado.
   if (ownerView && projects) {
@@ -219,5 +305,92 @@ export function buildContextNote(
       // un fichero ilegible no debe tumbar el turno
     }
   }
-  return parts.join('\n');
+  return dedupeContextNote(parts.join('\n'));
+}
+
+/**
+ * Deduplicación entre superficies: el mismo hecho puede llegar por el perfil,
+ * el índice de memoria, la memoria curada y el snapshot legado, y pagarse dos
+ * o tres veces en cada turno. Se conserva la primera línea y caen las
+ * repeticiones posteriores (comparando el texto sin el prefijo `- [id]
+ * (fecha) #tags`, que cambia entre superficies). Solo líneas de contenido
+ * (>= 40 chars): etiquetas, cabeceras y líneas cortas nunca se tocan.
+ */
+export function dedupeContextNote(note: string): string {
+  const seen: string[] = [];
+  const out: string[] = [];
+  for (const line of note.split('\n')) {
+    const key = line
+      .trim()
+      .replace(/^- \[[^\]]+\] \([^)]*\)(?:\s+#[\p{L}\p{N}_-]+)*/u, '')
+      .replace(/^-\s+/, '')
+      .replace(/…$/, '')
+      .trim()
+      .toLowerCase();
+    if (key.length >= 40 && !key.startsWith('<')) {
+      // Exacta, o snippet de algo ya presente completo: cae. Nunca cae una
+      // línea más larga que la ya vista (el completo gana al snippet).
+      if (seen.some((k) => k === key || k.startsWith(key))) continue;
+      seen.push(key);
+    }
+    out.push(line);
+  }
+  return out.join('\n').replace(/\n{3,}/g, '\n\n');
+}
+
+/**
+ * Etiquetas XML volátiles por turno: cambian cada minuto o dependen del mensaje actual.
+ * Sacarlas del mensaje `system` inicial (que `pi-ai` fusiona en `messages[0]`) y
+ * pegarlas al último mensaje de usuario en `transformContext` mantiene `messages[0]`
+ * y TODO el historial previo idénticos bit a bit, maximizando el acierto de Prompt Cache.
+ */
+const VOLATILE_XML_TAGS = [
+  'now',
+  'tareas',
+  'episodios',
+  'otras_conversaciones',
+  'apuntes',
+  'correccion',
+  'fechas',
+  'workstreams',
+  'anticipation',
+  'instintos',
+  'seguimiento',
+  'historial',
+  'memoria_relevante',
+] as const;
+
+// Acepta atributos (`<apuntes tema="derecho">`): sin ellos, el bloque entero
+// (hasta ~5.6k chars) se quedaba en la parte estable y rompía la caché cada turno.
+const VOLATILE_TAG_RE = new RegExp(
+  `<(${VOLATILE_XML_TAGS.join('|')})(?:\\s[^>]*)?>[\\s\\S]*?<\\/\\1>`,
+  'g',
+);
+const VOLATILE_LINE_RE = /^(?:Ahora:|Episodios recientes:|\[Fecha y hora\b).*$/gm;
+
+export interface SplitContextNote {
+  /** Bloques estables entre turnos (perfil, memoria, rutinas, skills, personalidad, proyecto). */
+  stable: string;
+  /** Bloques volátiles de este turno (hora actual, tareas abiertas, episodios, apuntes del turno). */
+  dynamic: string;
+}
+
+/**
+ * Separa una nota de contexto en parte estable (cacheable en `messages[0]`) y parte
+ * volátil (inyectable solo en el último turno en `transformContext`). Pura y determinista.
+ */
+export function splitContextNote(note: string): SplitContextNote {
+  if (!note.trim()) return { stable: '', dynamic: '' };
+  const dynamicParts: string[] = [];
+  let stable = note.replace(VOLATILE_TAG_RE, (match) => {
+    dynamicParts.push(match.trim());
+    return '';
+  });
+  stable = stable.replace(VOLATILE_LINE_RE, (match) => {
+    dynamicParts.push(match.trim());
+    return '';
+  });
+  stable = stable.replace(/\n{3,}/g, '\n\n').trim();
+  const dynamic = dynamicParts.filter(Boolean).join('\n');
+  return { stable, dynamic };
 }

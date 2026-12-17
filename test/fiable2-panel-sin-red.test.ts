@@ -12,6 +12,7 @@ interface Fake {
   className: string | null;
   textContent: string;
   removed?: boolean;
+  parentNode?: Fake;
   attrs: Record<string, string>;
   children: Fake[];
   listeners: Record<string, () => void>;
@@ -33,6 +34,7 @@ function el(tag: string, className: string | null = null, texto = ''): Fake {
       this.attrs[k] = v;
     },
     appendChild(c) {
+      c.parentNode = this;
       this.children.push(c);
     },
     addEventListener(n, fn) {
@@ -56,6 +58,7 @@ function montar(respuestas: Respuesta[]) {
   const turnos: Fake[] = [];
   const timers: Array<{ fn: () => void; ms: number; cleared: boolean }> = [];
   let llamadas = 0;
+  const recibos: string[] = [];
   const deps = {
     nodo: el,
     formato: { textoEspera: () => 'Pensando…' },
@@ -65,8 +68,9 @@ function montar(respuestas: Respuesta[]) {
       turnos.push(t);
       return t;
     },
-    enviar: (ruta: string) => {
+    enviar: (ruta: string, cuerpo: { recibo: string }) => {
       expect(ruta).toBe('/api/chat/retry');
+      recibos.push(cuerpo.recibo);
       const r = respuestas[Math.min(llamadas, respuestas.length - 1)];
       llamadas++;
       return (r as Respuesta)();
@@ -87,7 +91,7 @@ function montar(respuestas: Respuesta[]) {
   };
   const api = new Function(
     ...Object.keys(deps),
-    `${html.slice(i, j)}; return { repetirUltimo, programarReintento, cancelarReintento };`,
+    `${html.slice(i, j)}; return { repetirUltimo: (n) => repetirUltimo(n, 'a'.repeat(32)), programarReintento, cancelarReintento };`,
   )(...Object.values(deps)) as {
     repetirUltimo: (n?: number) => Promise<void>;
     programarReintento: (turno: Fake, n: number) => void;
@@ -101,10 +105,14 @@ function montar(respuestas: Respuesta[]) {
     t.fn();
     for (let k = 0; k < 10; k++) await Promise.resolve();
   };
-  return { api, turnos, timers, vivos, disparar, llamadas: () => llamadas };
+  return { api, turnos, timers, vivos, disparar, recibos, llamadas: () => llamadas };
 }
 const sinRed = () =>
-  Promise.resolve({ text: 'No llego al modelo: sin conexión.', outage: true as const });
+  Promise.resolve({
+    text: 'No llego al modelo: sin conexión.',
+    outage: true as const,
+    recibo: 'b'.repeat(32),
+  });
 const nota = (t: Fake | undefined) =>
   t?.children.find((c) => (c.className ?? '').includes('reintento-solo'));
 
@@ -117,6 +125,7 @@ describe('chat del panel sin red: se reintenta solo', () => {
     await m.disparar();
     expect(m.llamadas()).toBe(2);
     expect(m.turnos[1]?.children[0]?.textContent).toBe('Ya va: son las 9.');
+    expect(nota(m.turnos[0])?.removed).toBe(true);
     expect(m.vivos()).toEqual([]);
   });
 
@@ -140,6 +149,7 @@ describe('chat del panel sin red: se reintenta solo', () => {
     await m.api.repetirUltimo();
     expect(m.vivos()).toHaveLength(1);
     m.api.cancelarReintento();
+    expect(nota(m.turnos[0])?.removed).toBe(true);
     expect(m.vivos()).toHaveLength(0);
     const html = renderPage();
     const enviarChat = html.slice(html.indexOf('async function enviarChat'));
@@ -147,7 +157,48 @@ describe('chat del panel sin red: se reintenta solo', () => {
     expect(enviarChat.indexOf('cancelarReintento();')).toBeLessThan(
       enviarChat.indexOf("enviar('/api/chat'"),
     );
-    expect(enviarChat).toContain('programarReintento(espera, 0);');
+    expect(enviarChat).toContain('programarReintento(espera, 0, datos.recibo);');
+  });
+
+  it('sin un recibo válido no hay aviso, temporizador ni llamada siguiente', async () => {
+    for (const recibo of [undefined, null, '', 'breve', 'G'.repeat(32), 123]) {
+      const m = montar([async () => ({ text: 'Sin conexión.', outage: true, recibo })]);
+      await m.api.repetirUltimo();
+      expect(m.vivos()).toEqual([]);
+      expect(nota(m.turnos[0])).toBeUndefined();
+      expect(m.llamadas()).toBe(1);
+    }
+  });
+
+  it('si el turno caducó o se detuvo, no deja «lo reintento» en la vista', async () => {
+    for (const fin of [
+      async () => ({ detenido: true, text: 'Turno detenido.' }),
+      async () => {
+        throw Object.assign(new Error('Ya no se puede repetir.'), { estado: 409 });
+      },
+    ]) {
+      const m = montar([sinRed, fin]);
+      await m.api.repetirUltimo();
+      await m.disparar();
+      expect(m.vivos()).toEqual([]);
+      expect(nota(m.turnos[0])?.removed).toBe(true);
+      expect(m.turnos[1]?.children.some((c) => c.tag === 'button')).toBe(false);
+    }
+  });
+
+  it('el toque manual usa el recibo del último fallo y desarma también el temporizador', async () => {
+    const m = montar([sinRed, async () => ({ text: 'Hecho' })]);
+    await m.api.repetirUltimo();
+    const anterior = m.vivos()[0];
+    const boton = nota(m.turnos[0])?.children.find((b) => b.tag === 'button');
+    expect(boton?.textContent).toBe('Reintentar ahora');
+    boton?.listeners.click?.();
+    for (let i = 0; i < 5; i++) await Promise.resolve();
+    anterior?.fn();
+    expect(m.recibos).toEqual(['a'.repeat(32), 'b'.repeat(32)]);
+    expect(m.vivos()).toHaveLength(0);
+    expect(nota(m.turnos[0])?.removed).toBe(true);
+    expect(m.turnos[1]?.children[0]?.textContent).toBe('Hecho');
   });
 
   it('una respuesta normal no programa nada', async () => {
@@ -177,11 +228,9 @@ describe('el turno del panel dice que fue la red', () => {
   });
 
   it('el daemon lo marca solo en un fallo de red y el servidor lo deja pasar', () => {
-    const cli = readFileSync('src/cli.ts', 'utf8');
-    expect(cli).toContain(
-      'if (out && autoRetryOn && !result.text.trim() && isOutageError(result.error)) out.outage?.();',
-    );
+    const cli = readFileSync('src/daemon/run-turn.ts', 'utf8');
+    expect(cli).toContain("if (out && autoRetryOn && recovery === 'retry') out.outage?.();");
     const server = readFileSync('src/webui/server.ts', 'utf8');
-    expect(server).toContain('if (answer.outage === true) out.outage = true;');
+    expect(server).toContain('if (answer.outage === true && esReciboPanel(answer.recibo))');
   });
 });

@@ -131,6 +131,7 @@ function isState(value: string): value is SubscriptionState {
 
 /** Suscripciones recalculadas desde las señales guardadas, con su estado (por defecto «vista»). */
 export function listSubscriptions(db: DatabaseSync): TrackedSubscription[] {
+  initAhorroStore(db);
   const states = new Map(
     (
       db.prepare('SELECT merchant, state FROM ahorro_subs').all() as Array<{

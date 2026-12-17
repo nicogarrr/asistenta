@@ -10,6 +10,10 @@
 
 export interface RetryableTurn<A = unknown, I = unknown> {
   text: string;
+  /** Solo para peticiones del panel: no repetir un turno ya interrumpido. */
+  panelVigente?: () => boolean;
+  /** Identidad efímera del intento del panel. No se serializa ni se comparte entre turnos. */
+  intentoPanel?: symbol;
   images?: I[];
   /** Agente que tenía la conversación al empezar el turno. */
   agent: A;
@@ -19,6 +23,8 @@ export interface RetryableTurn<A = unknown, I = unknown> {
   compactions: number;
   /** message_id del mensaje del dueño: el botón «🔄 Reintentar» solo repite ESE mensaje. */
   messageId?: string;
+  /** El texto oído en /voz, antes de añadir la pauta de locución al prompt. */
+  panelTranscript?: string;
 }
 
 export class LastTurns<A = unknown, I = unknown> {

@@ -10,6 +10,7 @@ import {
   type MemoryDoc,
   MemoryStore,
   parseMemory,
+  rankRecall,
   scopeToFilename,
   scoreEntry,
   serializeMemory,
@@ -359,5 +360,57 @@ describe('scoreEntry y palabras vacías', () => {
   it('la frase exacta sigue valiendo 4 aunque sean todo vacías', () => {
     expect(scoreEntry(entry('no sé por qué'), 'por qué')).toBe(4);
     expect(scoreEntry(entry('vive de renta'), 'de')).toBe(4);
+  });
+});
+
+describe('recall: paráfrasis y abstención', () => {
+  const fact = (id: string, text: string, tags: string[] = []) =>
+    ({ id, date: '2026-01-01', text, tags, supersedes: [], supersededBy: null }) as never;
+  const facts = [
+    fact('caldera', 'La revisión de la caldera toca en marzo'),
+    fact('gato', 'Hay que vacunar al gato en junio'),
+    fact('italiano', 'Su restaurante favorito es un italiano de la esquina'),
+    fact('bici', 'Guarda la bicicleta en el garaje'),
+    fact('musica', 'Paga una suscripción de música cada mes'),
+    fact('madruga', 'Se despierta a las seis entre semana'),
+    fact('gluten', 'No come gluten ni lactosa'),
+    fact('wifi', 'La contraseña del wifi está en un papel'),
+    fact('zapatos', 'La talla de zapatos es la 43'),
+    fact('coche', 'El coche de su hermano es un Seat León'),
+    fact('madrid', 'Vive en Madrid, en el barrio de Chamberí'),
+  ];
+
+  it.each([
+    ['¿cuándo revisa la caldera?', 'caldera'],
+    ['¿cuándo toca la vacuna de la mascota?', 'gato'],
+    ['¿dónde le gusta cenar pizza?', 'italiano'],
+    ['¿dónde está su vehículo de dos ruedas?', 'bici'],
+    ['¿qué plataforma de streaming paga?', 'musica'],
+    ['¿a qué hora se levanta?', 'madruga'],
+    ['¿qué alimentos evita?', 'gluten'],
+    ['¿cómo se conecta a internet?', 'wifi'],
+    ['¿dónde queda su domicilio?', 'madrid'],
+  ])('la paráfrasis «%s» encuentra %s primero', (q, id) => {
+    expect(rankRecall(facts, q)[0]?.id).toBe(id);
+  });
+
+  it.each([
+    '¿qué talla de pantalón usa?',
+    '¿cuál es el color favorito de su abuelo?',
+    '¿qué coche tiene su abuelo?',
+    '¿cuántos hijos tiene?',
+    'capital de Mongolia',
+    'receta de paella',
+  ])('sin respuesta, «%s» devuelve vacío', (q) => {
+    expect(rankRecall(facts, q)).toEqual([]);
+  });
+
+  it('el store también se abstiene y también rescata la paráfrasis', () => {
+    store.remember('s', 'La talla de zapatos es la 43');
+    store.remember('s', 'Guarda la bicicleta en el garaje');
+    expect(store.recall('s', '¿qué talla de pantalón usa?')).toEqual([]);
+    expect(store.recall('s', '¿dónde está su vehículo de dos ruedas?')[0]?.text).toContain(
+      'bicicleta',
+    );
   });
 });

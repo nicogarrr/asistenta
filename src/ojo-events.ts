@@ -1,6 +1,7 @@
 /** Event relevance pipeline. No tools, account mutations or third-party recipients. */
 import { createHash } from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
+import type { DecisionAviso } from './arbitro-avisos.js';
 import { log } from './log.js';
 import { DEFAULT_QUIET_HOURS, inQuietHours } from './ojo.js';
 
@@ -23,6 +24,19 @@ export interface AttentionDeps {
   send: (text: string) => Promise<boolean>;
   /** Optional pacing; may only be stricter than ATTENTION_LIMITS (clamped here). */
   pace?: () => { noticesPerDay: number; cooldownMs: number };
+  /**
+   * Tope diario estricto de llamadas al juez (ventana rodante de 24 h) cuando la
+   * ruta es de pago con permiso explícito (PA_UTILITY_MODEL + PA_OJO_UTILITY_DAILY_MAX);
+   * null = ruta gratuita, solo aplican los límites de siempre.
+   */
+  callBudgetPerDay?: () => number | null;
+  /**
+   * Árbitro global de avisos: presupuesto/cooldown/silencio/dedup compartidos
+   * con los demás carriles. Se consulta ANTES de juzgar (si no permite, el
+   * evento queda pendiente y no se gasta modelo); la reserva se libera si el
+   * juez descarta el evento y se confirma al intentar el envío.
+   */
+  arbitro?: (clave: string) => DecisionAviso;
 }
 const HOUR = 3_600_000;
 const DAY = 24 * HOUR;
@@ -178,6 +192,16 @@ export class AttentionQueue {
         inQuietHours(now, DEFAULT_QUIET_HOURS, this.deps.timeZone)
       )
         return;
+      // El tope diario de la ruta de utilidad cuenta TODAS las llamadas (las dos
+      // por evento, errores incluidos): cada una cuesta dinero, así que se
+      // comprueba ANTES de CADA llamada, no por evento. Alcanzado el tope, el
+      // evento queda pendiente para cuando ruede la ventana: no se pierde.
+      const capDia = this.deps.callBudgetPerDay?.();
+      const restantes = () =>
+        capDia == null
+          ? Number.POSITIVE_INFINITY
+          : capDia - this.count('call', this.deps.now() - DAY);
+      const bajoTope = () => restantes() >= 1;
       if (
         this.count('call', now - HOUR) >= ATTENTION_LIMITS.callsPerHour - 1 ||
         this.count('notice', now - DAY) >= pace.noticesPerDay ||
@@ -195,19 +219,38 @@ export class AttentionQueue {
         );
         continue;
       }
+      // Árbitro global antes de gastar modelo: si el día ya va cargado de
+      // avisos de otros carriles, el evento espera pendiente sin juzgarse.
+      const decision = this.deps.arbitro?.(row.key);
+      if (decision && !decision.permitido) return;
+      const reservaArbitro = decision?.permitido ? decision.reserva : undefined;
       const signal = AbortSignal.any([this.abort.signal, AbortSignal.timeout(25_000)]);
-      // Reserve BEFORE each call: errors and timeouts consume quota too.
+      // Reserve BEFORE each call: errors and timeouts consume quota too. Antes de
+      // la screen se exige margen para AMBAS etapas (screen + review): gastar la
+      // última llamada del día en una screen cuya review ya no cabe dejaría el
+      // evento filtrado sin desenlace posible hoy. Sin margen para las dos, el
+      // evento queda pendiente entero para cuando ruede la ventana: no se pierde.
+      if (restantes() < 2) {
+        reservaArbitro?.liberar();
+        return;
+      }
       db.prepare('INSERT INTO attention_budget VALUES (?,?)').run(now, 'call');
       const first = parseAttention(await this.judge('screen', event, signal), event);
       if (!first) {
+        reservaArbitro?.liberar();
         db.prepare("UPDATE attention_events SET state='ignored', payload='' WHERE key=?").run(
           row.key,
         );
         continue;
       }
+      if (!bajoTope()) {
+        reservaArbitro?.liberar();
+        return;
+      }
       db.prepare('INSERT INTO attention_budget VALUES (?,?)').run(this.deps.now(), 'call');
       const evidence = parseAttention(await this.judge('review', event, signal), event);
       if (!evidence) {
+        reservaArbitro?.liberar();
         db.prepare("UPDATE attention_events SET state='ignored', payload='' WHERE key=?").run(
           row.key,
         );
@@ -218,9 +261,12 @@ export class AttentionQueue {
         signal.aborted ||
         !this.deps.enabled() ||
         inQuietHours(this.deps.now(), DEFAULT_QUIET_HOURS, this.deps.timeZone)
-      )
+      ) {
+        reservaArbitro?.liberar();
         return;
+      }
       // Reserve notice on ambiguous delivery as well: never replay a possibly delivered alert.
+      reservaArbitro?.confirmar();
       db.prepare('INSERT INTO attention_budget VALUES (?,?)').run(this.deps.now(), 'notice');
       db.prepare("UPDATE attention_events SET state='attempted', payload='' WHERE key=?").run(
         row.key,

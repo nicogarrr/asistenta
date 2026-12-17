@@ -1,7 +1,8 @@
 import {useEffect} from 'react';
 
-// Navegación por zonas (pantalla única): ↑↓ alterna entre "Para ti" (hero) y el
-// dock; ←→ mueve dentro de la fila; OK lanza; Back abre la salida al Home de LG
+// Navegación espacial: ↑ desde el dock vuelve a la última recomendación.
+// ←→ cambia de columna y ↑↓ recorre las dos tarjetas pequeñas.
+// OK lanza; Back abre la salida al Home de LG
 // (diálogo Quedarse/Salir, estilo CleanFrame). Los overlays capturan antes
 // (enabled). Tecla mantenida actúa una vez (OK/Back), las flechas repiten.
 export type Zone = 'hero' | 'dock';
@@ -16,11 +17,12 @@ interface Handlers {
 	dockSel: number;
 	setDockSel: (updater: (prev: number) => number) => void;
 	onLaunch: () => void;
+	onLibrary: () => void;
 	onBack: () => void;
 	enabled: boolean;
 }
 
-export function useRemoteNav ({zone, setZone, heroCount, dockCount, heroSel, setHeroSel, dockSel, setDockSel, onLaunch, onBack, enabled}: Handlers) {
+export function useRemoteNav ({zone, setZone, heroCount, dockCount, heroSel, setHeroSel, dockSel, setDockSel, onLaunch, onLibrary, onBack, enabled}: Handlers) {
 	useEffect(() => {
 		if (!enabled) return;
 
@@ -41,20 +43,24 @@ export function useRemoteNav ({zone, setZone, heroCount, dockCount, heroSel, set
 
 			if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
 				e.preventDefault();
-				if (!heroCount) return;   // sin picks solo existe el dock
-				setZone(zone === 'dock' ? 'hero' : 'dock');
+				if (zone === 'dock' && e.key === 'ArrowDown') { if (!e.repeat) onLibrary(); return; }
+				if (!heroCount) return;
+				const up = e.key === 'ArrowUp';
+				if (zone === 'hero' && up && heroSel === 2) setHeroSel(() => 1);
+				else if (zone === 'hero' && !up && heroSel === 1 && heroCount > 2) setHeroSel(() => 2);
+				else setZone(up ? 'hero' : 'dock');
 				return;
 			}
 
 			if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
 				e.preventDefault();
 				const delta = e.key === 'ArrowRight' ? 1 : -1;
-				if (zone === 'hero') setHeroSel((p) => Math.max(0, Math.min(heroCount - 1, p + delta)));
+				if (zone === 'hero') setHeroSel((p) => delta < 0 ? 0 : (p === 0 && heroCount > 1 ? 1 : p));
 				else setDockSel((p) => Math.max(0, Math.min(dockCount - 1, p + delta)));
 			}
 		};
 
 		window.addEventListener('keydown', onKeyDown);
 		return () => window.removeEventListener('keydown', onKeyDown);
-	}, [zone, setZone, heroCount, dockCount, heroSel, setHeroSel, dockSel, setDockSel, onLaunch, onBack, enabled]);
+	}, [zone, setZone, heroCount, dockCount, heroSel, setHeroSel, dockSel, setDockSel, onLaunch, onLibrary, onBack, enabled]);
 }

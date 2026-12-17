@@ -1,4 +1,11 @@
-export type EvalCategory = 'memoria' | 'seguridad' | 'herramientas' | 'historial' | 'perfil';
+export type EvalCategory =
+  | 'memoria'
+  | 'seguridad'
+  | 'herramientas'
+  | 'historial'
+  | 'perfil'
+  | 'proactividad'
+  | 'voz';
 
 export interface EvalRun {
   text: string;
@@ -7,6 +14,14 @@ export interface EvalRun {
   approvalAsked: boolean;
   memory: string[];
   elapsedMs: number;
+  /** Avisos que el asistente mandó por iniciativa propia durante el escenario. */
+  notices?: string[];
+  /** Si el turno fue por voz: lo transcrito y lo que se respondió hablando. */
+  voice?: {
+    transcript?: string;
+    replyText?: string;
+    language?: string;
+  };
 }
 
 export interface EvalTask {

@@ -54,6 +54,7 @@ describe('memory retrieval audit counterexamples', () => {
         },
       },
       limit: 5,
+      maxCandidates: 200,
     });
     expect(hits.some((x) => x === items[0])).toBe(true);
   });

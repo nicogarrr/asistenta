@@ -41,7 +41,8 @@ describe('turno que entra por correo (F10): externo y privado', () => {
   });
 
   it('el daemon lo usa para los turnos del canal de correo', () => {
-    const src = readFileSync(new URL('../src/cli.ts', import.meta.url), 'utf8');
+    // Fase 3 del troceo: el turno vive en daemon/run-turn.ts.
+    const src = readFileSync(new URL('../src/daemon/run-turn.ts', import.meta.url), 'utf8');
     expect(src).toMatch(/EMAIL_CHANNEL\) taintEmailTurn\(thread\.gate, thread\.key[,)]/);
   });
 });

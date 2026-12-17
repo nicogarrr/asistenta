@@ -35,6 +35,7 @@ jobs:
           node-version: 24
           cache: npm
       - run: npm ci --ignore-scripts
+      - run: python3 -B deploy/stardive/windows/test_puente.py
       - run: npm run typecheck
       - run: npm run lint:check
       - run: npm run build

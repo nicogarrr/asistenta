@@ -1,16 +1,39 @@
 import { createHash, timingSafeEqual } from 'node:crypto';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { gzipSync } from 'node:zlib';
+import { approvals } from '../approvals/broker.js';
+import { esReciboPanel } from '../daemon/reintento-panel.js';
 import { leerLugar } from '../iphone/atajos.js';
 import { log } from '../log.js';
 import { idMemoriaValido } from '../memoria-panel.js';
 import { createServer } from '../node-http.js';
+import { paths } from '../paths.js';
+import { ControlDatos } from '../privacidad/control-datos.js';
+import { renderPaginaPrivacidad } from '../privacidad/pagina.js';
+import { declaracionSalidas } from '../privacidad/salidas.js';
+import {
+  interpretarComandoPrivacidad,
+  resumenInventarioParaVoz,
+  resumenSalidasParaVoz,
+} from '../privacidad/voz.js';
+import {
+  type EstadoLocal,
+  esSolicitudLocal,
+  type SolicitudLocal,
+} from '../recuperacion/encargos.js';
 import { ATAJO_FALLO, ATAJO_MAX_TEXTO, atajoModo, responderAtajo } from './atajo.js';
+import { avatarPng } from './avatar.js';
+import { type AvatarEstado, avatarEstado } from './avatar-estado.js';
+import { DETENIDO, hastaCorte } from './corte-turno.js';
 import { panelFunciones } from './funciones-view.js';
-import { renderManifest, renderPage, renderServiceWorker } from './page.js';
+import { renderManifest, renderPage } from './page.js';
 import type { PanelEditResultado } from './panel-edit.js';
+import { conectarPushAprobaciones, ServicioPush } from './push.js';
+import { iconoPng, RUTAS_ICONO, renderServiceWorkerPwa } from './pwa.js';
+import type { LecturaSeguimiento, VistaSeguimiento } from './seguimiento.js';
+import { resumenTareasPanel } from './tareas.js';
 import { renderVozPage } from './voz-page.js';
-import { tomarResto } from './voz-rapida.js';
+import { liberarTrasResto, tomarResto } from './voz-rapida.js';
 import {
   type EventoVoz,
   type FraseVoz,
@@ -26,6 +49,15 @@ const PANEL_FILE_URL =
 /** Decisiones que acepta una aprobacion del panel. */
 export type ApprovalDecision = 'once' | 'session' | 'always' | 'deny';
 
+type RespuestaChatPanel = {
+  text: string;
+  images?: string[];
+  files?: { name: string; url: string }[];
+  /** Solo viajan juntos cuando se puede repetir este intento. */
+  outage?: boolean;
+  recibo?: string;
+};
+
 /** Lo que devuelven olvidar/corregir un recuerdo desde el panel. */
 export interface MemoriaPanelResultado {
   ok: boolean;
@@ -36,6 +68,8 @@ export interface MemoriaPanelResultado {
 
 export interface WebUiDeps {
   token: string;
+  /** Avatar persistido del dueño (avatar-estado.ts); sin él manda PA_AVATAR_*. */
+  avatar?: AvatarEstado;
   status(): unknown | Promise<unknown>;
   sessions(query?: string): unknown | Promise<unknown>;
   memory(scope?: string): unknown | Promise<unknown>;
@@ -62,7 +96,10 @@ export interface WebUiDeps {
   /** Tarjeta «Programado»: recordatorios, vigilancias, disparadores y ojo del dueño (solo lectura). Si falta o devuelve null, 503. */
   programado?(): unknown | Promise<unknown>;
   /** Tablero de tareas de la semana del dueño (solo lectura). Si falta o devuelve null, 503. */
-  tareas?(): unknown | Promise<unknown>;
+  tareas?(pestana?: string): unknown | Promise<unknown>;
+  /** Vista compacta del dueño; no acepta un ámbito, ni modifica sus registros. */
+  seguimiento?(vista: VistaSeguimiento): LecturaSeguimiento | Promise<LecturaSeguimiento>;
+  reciboLocal?(pestana: string, solicitud: SolicitudLocal, signal: AbortSignal): EstadoLocal | null;
   /**
    * Edición desde el panel (F1): `PA_PANEL_EDIT=1` la enciende; apagada, las
    * rutas de edición responden 403 sin tocar nada.
@@ -130,12 +167,20 @@ export interface WebUiDeps {
   mapaMemoria?(scope?: string): unknown | Promise<unknown>;
   /** Tarjeta Funciones → «Lo que más usas» (uso-funciones.ts usoPanel). Si falta, 503. */
   uso?(): unknown | Promise<unknown>;
+  /** Solo peticiones interactivas autenticadas; no incluye automatizaciones ni Atajos. */
+  registrarTurno?(corte: AbortController): () => void;
   /** Chat libre desde el panel. Si falta, la ruta responde 503. */
   chat?(
     text: string,
     /** Desde /voz: respuesta corta para decirla y el texto según se escribe (`onDelta`). */
-    opts?: { voz?: boolean; onDelta?: (delta: string) => void; onOcupado?: () => void },
-  ): Promise<{ text: string; images?: string[]; files?: { name: string; url: string }[] }>;
+    opts?: {
+      voz?: boolean;
+      pestana?: string;
+      onDelta?: (delta: string) => void;
+      onOcupado?: () => void;
+      signal?: AbortSignal;
+    },
+  ): Promise<RespuestaChatPanel>;
   /**
    * Atajos del iPhone (`POST /api/atajo`): manda al chat privado del dueño en Telegram
    * una respuesta que tardó más de lo que Atajos espera. Si falta, el atajo dice que
@@ -147,6 +192,13 @@ export interface WebUiDeps {
    * (src/iphone/ordenes.ts). Devuelve el status y la frase que recibe el atajo.
    */
   atajoResultado?(body: Record<string, unknown>): Promise<{ status: number; texto: string }>;
+  /**
+   * `GET /api/atajo/ordenes`: polling de respaldo del iPhone (mismo token del
+   * panel que el resto de /api/atajo). Devuelve las órdenes pendientes sin
+   * recoger y las marca recogidas: no se entregan dos veces por esta vía
+   * (src/iphone/ordenes.ts, `recogerPendientes`).
+   */
+  atajoOrdenes?(): Promise<unknown[]> | unknown[];
   /** Tope (ms) antes de pasar la respuesta de un atajo a Telegram. Solo para tests. */
   atajoTopeMs?: number;
   /**
@@ -159,20 +211,15 @@ export interface WebUiDeps {
   /** `POST /api/atajo/datos`: Salud o calendario a la memoria; devuelve la frase. */
   atajoDatos?(body: Record<string, unknown>): Promise<string>;
   /**
-   * «Reintentar» del panel: repite el último mensaje del hilo principal sin la
+   * «Reintentar» del panel: exige el recibo de ese intento y repite sin la
    * respuesta anterior (como /reintentar). `null` = no hay nada que repetir (409);
    * `'con-fotos'` = el último mensaje llevaba fotos y solo se repite desde Telegram (409).
    * Si falta, la ruta responde 503.
    */
-  retry?(): Promise<
-    | {
-        text: string;
-        images?: string[];
-        files?: { name: string; url: string }[];
-      }
-    | null
-    | 'con-fotos'
-  >;
+  retry?(
+    signal: AbortSignal | undefined,
+    recibo: string,
+  ): Promise<RespuestaChatPanel | null | 'con-fotos'>;
   /** Aprobaciones pendientes. Si falta, la ruta responde 503. */
   approvals?(): unknown;
   /** Aplica una decision a una aprobacion. Si falta, la ruta responde 503. */
@@ -206,12 +253,67 @@ export interface WebUiDeps {
   speak?(text: string): Promise<{ data: Buffer; mimeType: string } | null>;
   /** Al abrir /voz: carga whisper y la voz en segundo plano para que la primera nota no espere. */
   prewarm?(): void;
+  /**
+   * Avisos push a la PWA (push.ts). Sin inyectar, el servidor crea el suyo
+   * desde el entorno: encendido por defecto (solo `PA_PUSH=0` lo apaga, y
+   * entonces las rutas /api/push/* responden que está apagado sin tocar
+   * disco). Cada dispositivo necesita su suscripción con permiso.
+   */
+  push?: ServicioPush;
+  /**
+   * Control de datos personales (/privacidad y /api/privacidad/*). Sin
+   * inyectar, el servidor crea el suyo sobre el directorio de estado, como
+   * push: todo local, sin tocar cli.ts. La inyección es para tests.
+   */
+  privacidad?: ControlDatos;
+  /** Proveedor del modelo configurado, para declararlo en las salidas. */
+  proveedorModelo?: string;
+}
+
+/** Control de datos por defecto (uno por proceso); la inyección es para tests. */
+let avatarPorDefecto: AvatarEstado | null = null;
+function avatarDe(deps: WebUiDeps): AvatarEstado {
+  if (deps.avatar) return deps.avatar;
+  if (!avatarPorDefecto) avatarPorDefecto = avatarEstado(paths.state);
+  return avatarPorDefecto;
+}
+
+let privacidadPorDefecto: ControlDatos | null = null;
+function controlDatos(deps: WebUiDeps): ControlDatos {
+  if (deps.privacidad) return deps.privacidad;
+  if (!privacidadPorDefecto) privacidadPorDefecto = new ControlDatos(paths.state);
+  return privacidadPorDefecto;
+}
+
+/** Servicio push por defecto (uno por proceso); la inyección es para tests. */
+let pushPorDefecto: ServicioPush | null = null;
+function servicioPush(deps: WebUiDeps): ServicioPush {
+  if (deps.push) return deps.push;
+  if (!pushPorDefecto) {
+    pushPorDefecto = new ServicioPush({ stateDir: paths.state });
+    // Aprobación nueva → aviso push al móvil (no-op con PA_PUSH apagado).
+    // Una sola vez por proceso: el singleton del broker es el del daemon.
+    conectarPushAprobaciones(approvals, pushPorDefecto);
+  }
+  return pushPorDefecto;
 }
 
 const DEFAULT_HOST = '127.0.0.1';
 const MAX_BODY_BYTES = 64 * 1024;
 /** Una nota de /voz: un minuto de opus/aac son ~0,5 MB; 8 MB deja margen sin abrir la puerta. */
 const MAX_VOICE_BYTES = 8 * 1024 * 1024;
+
+// No usar req.close: el audio puede haberse recibido entero mientras el móvil
+// todavía espera. Solo un cierre de la RESPUESTA antes de end() es un corte.
+function corteDeVoz(res: ServerResponse): AbortController {
+  const corte = new AbortController();
+  if (res.destroyed) corte.abort();
+  else
+    res.once('close', () => {
+      if (!res.writableEnded) corte.abort();
+    });
+  return corte;
+}
 
 async function readRawBody(req: IncomingMessage, max: number): Promise<Buffer> {
   const chunks: Buffer[] = [];
@@ -316,6 +418,8 @@ type ApiRoute =
   | { method: 'GET'; kind: 'routines' }
   | { method: 'GET'; kind: 'programado' }
   | { method: 'GET'; kind: 'tareas' }
+  | { method: 'GET'; kind: 'seguimiento' }
+  | { method: 'POST'; kind: 'reciboLocal' }
   | { method: 'GET'; kind: 'actividad' }
   | { method: 'GET'; kind: 'repartos' }
   | { method: 'GET'; kind: 'paginas' }
@@ -335,6 +439,7 @@ type ApiRoute =
   | { method: 'POST'; kind: 'chat' }
   | { method: 'POST'; kind: 'atajo' }
   | { method: 'POST'; kind: 'atajoResultado' }
+  | { method: 'GET'; kind: 'atajoOrdenes' }
   | { method: 'POST'; kind: 'atajoLugar' }
   | { method: 'POST'; kind: 'atajoResumen' }
   | { method: 'POST'; kind: 'atajoDatos' }
@@ -357,7 +462,21 @@ type ApiRoute =
   | { method: 'POST'; kind: 'tareaPosponer'; id: number }
   | { method: 'POST'; kind: 'tareaAgente'; id: number }
   | { method: 'POST'; kind: 'rutinaPausar' }
-  | { method: 'POST'; kind: 'rutinaReanudar' };
+  | { method: 'POST'; kind: 'rutinaReanudar' }
+  | { method: 'GET'; kind: 'pushClave' }
+  | { method: 'GET'; kind: 'pushLista' }
+  | { method: 'POST'; kind: 'pushSuscribir' }
+  | { method: 'POST'; kind: 'pushBaja' }
+  | { method: 'POST'; kind: 'pushPrueba' }
+  | { method: 'GET'; kind: 'privacidadInventario' }
+  | { method: 'GET'; kind: 'privacidadSalidas' }
+  | { method: 'POST'; kind: 'privacidadExportar' }
+  | { method: 'POST'; kind: 'privacidadBorrarConfirmar' }
+  | { method: 'POST'; kind: 'privacidadBorrar' }
+  | { method: 'POST'; kind: 'privacidadAprendizaje' }
+  | { method: 'POST'; kind: 'privacidadAccesibilidad' }
+  | { method: 'POST'; kind: 'privacidadVoz' }
+  | { method: 'POST'; kind: 'avatar' };
 
 function describeError(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
@@ -375,6 +494,25 @@ function send(res: ServerResponse, status: number, body: string, contentType: st
   res.setHeader('Content-Type', contentType);
   res.setHeader('Content-Length', Buffer.byteLength(body));
   res.end(body);
+}
+
+function sendBuffer(res: ServerResponse, status: number, body: Buffer, contentType: string): void {
+  res.statusCode = status;
+  res.setHeader('Content-Type', contentType);
+  res.setHeader('Content-Length', body.length);
+  res.end(body);
+}
+
+/** Iconos PNG generados una vez por tamaño: dibujarlos cuesta, servirlos no. */
+const iconosPng = new Map<string, Buffer>();
+function iconoPngCache(size: number, maskable: boolean): Buffer {
+  const clave = `${size}:${maskable ? 'maskable' : 'normal'}`;
+  let png = iconosPng.get(clave);
+  if (!png) {
+    png = iconoPng(size, maskable);
+    iconosPng.set(clave, png);
+  }
+  return png;
 }
 
 /**
@@ -477,6 +615,10 @@ function matchApiRoute(pathname: string): ApiRoute | null {
       return { method: 'GET', kind: 'programado' };
     case '/api/actividad':
       return { method: 'GET', kind: 'actividad' };
+    case '/api/encargos/recibo':
+      return { method: 'POST', kind: 'reciboLocal' };
+    case '/api/seguimiento':
+      return { method: 'GET', kind: 'seguimiento' };
     case '/api/tareas':
       return { method: 'GET', kind: 'tareas' };
     case '/api/repartos':
@@ -511,6 +653,8 @@ function matchApiRoute(pathname: string): ApiRoute | null {
       return { method: 'POST', kind: 'atajo' };
     case '/api/atajo/resultado':
       return { method: 'POST', kind: 'atajoResultado' };
+    case '/api/atajo/ordenes':
+      return { method: 'GET', kind: 'atajoOrdenes' };
     case '/api/atajo/lugar':
       return { method: 'POST', kind: 'atajoLugar' };
     case '/api/atajo/resumen':
@@ -537,6 +681,34 @@ function matchApiRoute(pathname: string): ApiRoute | null {
       return { method: 'POST', kind: 'memoryEdit' };
     case '/api/voz/calentar':
       return { method: 'GET', kind: 'vozCalentar' };
+    case '/api/push/clave':
+      return { method: 'GET', kind: 'pushClave' };
+    case '/api/push/suscripciones':
+      return { method: 'GET', kind: 'pushLista' };
+    case '/api/push/suscribir':
+      return { method: 'POST', kind: 'pushSuscribir' };
+    case '/api/push/baja':
+      return { method: 'POST', kind: 'pushBaja' };
+    case '/api/push/prueba':
+      return { method: 'POST', kind: 'pushPrueba' };
+    case '/api/privacidad':
+      return { method: 'GET', kind: 'privacidadInventario' };
+    case '/api/privacidad/salidas':
+      return { method: 'GET', kind: 'privacidadSalidas' };
+    case '/api/privacidad/exportar':
+      return { method: 'POST', kind: 'privacidadExportar' };
+    case '/api/privacidad/borrar/confirmar':
+      return { method: 'POST', kind: 'privacidadBorrarConfirmar' };
+    case '/api/privacidad/borrar':
+      return { method: 'POST', kind: 'privacidadBorrar' };
+    case '/api/privacidad/aprendizaje':
+      return { method: 'POST', kind: 'privacidadAprendizaje' };
+    case '/api/privacidad/accesibilidad':
+      return { method: 'POST', kind: 'privacidadAccesibilidad' };
+    case '/api/privacidad/voz':
+      return { method: 'POST', kind: 'privacidadVoz' };
+    case '/api/avatar':
+      return { method: 'POST', kind: 'avatar' };
     default:
       break;
   }
@@ -644,9 +816,25 @@ async function respondApi(
   route: ApiRoute,
   url: URL,
 ): Promise<void> {
+  // Antes de leer el cuerpo: /stop puede llegar en plena subida de la nota.
+  const corte =
+    route.kind === 'voz' || route.kind === 'reciboLocal'
+      ? corteDeVoz(res)
+      : deps.registrarTurno && (route.kind === 'chat' || route.kind === 'chatRetry')
+        ? new AbortController()
+        : undefined;
+  const liberar = corte && deps.registrarTurno?.(corte);
+  // Solo los tres recursos del panel que componen este intercambio.
+  const valor = req.headers['x-asistenta-vista'];
+  const pestana = typeof valor === 'string' && /^[a-f0-9]{32}$/.test(valor) ? valor : undefined;
+  let restoId: string | undefined;
   let payload: unknown;
   try {
     const body = route.method === 'POST' && route.kind !== 'voz' ? await readJsonBody(req) : {};
+    if (route.kind !== 'voz' && corte?.signal.aborted) {
+      sendJson(res, 200, DETENIDO);
+      return;
+    }
     switch (route.kind) {
       case 'goals':
         if (!deps.goals) throw new HttpError(503, 'Objetivos no disponibles');
@@ -685,10 +873,34 @@ async function respondApi(
         break;
       }
       case 'tareas':
-        payload = deps.tareas ? await deps.tareas() : null;
+        payload = deps.tareas ? await deps.tareas(url.search ? undefined : pestana) : null;
+        if (queryParam(url, 'vista') === 'resumen') payload = resumenTareasPanel(payload);
         if (payload === null || payload === undefined)
           throw new HttpError(503, 'Tareas aún no disponibles');
         break;
+      case 'seguimiento': {
+        const vista = queryParam(url, 'vista');
+        if (vista !== undefined && vista !== 'ultimo-encargo')
+          throw new HttpError(400, 'Vista de Seguimiento no válida');
+        const datos = deps.seguimiento ? await deps.seguimiento(vista) : null;
+        if (datos === null || datos === undefined)
+          throw new HttpError(503, 'Seguimiento aún no disponible');
+        if (vista === 'ultimo-encargo') {
+          if (!isRecord(datos) || typeof datos.text !== 'string')
+            throw new HttpError(503, 'Estado del último encargo no disponible');
+          payload = { text: datos.text };
+        } else payload = datos;
+        break;
+      }
+      case 'reciboLocal': {
+        if (!corte || !deps.registrarTurno || !pestana || url.search || !esSolicitudLocal(body))
+          throw new HttpError(409, 'No se puede comprobar este recibo local.');
+        const r = deps.reciboLocal?.(pestana, body, corte.signal);
+        if (!r || (r.estado !== 'pendiente' && r.estado !== 'verificado'))
+          throw new HttpError(409, 'No se puede comprobar este recibo local.');
+        payload = { estado: r.estado };
+        break;
+      }
       case 'repartos':
         payload = deps.repartos ? await deps.repartos() : null;
         if (payload === null || payload === undefined)
@@ -777,7 +989,12 @@ async function respondApi(
         const tChat = Date.now();
         let answer: Awaited<ReturnType<NonNullable<WebUiDeps['chat']>>>;
         try {
-          answer = await deps.chat(text);
+          answer = corte
+            ? await hastaCorte(
+                deps.chat(text, { signal: corte.signal, ...(pestana ? { pestana } : {}) }),
+                corte.signal,
+              )
+            : await deps.chat(text);
         } catch (error) {
           log.warn('panel chat: falló', { ms: Date.now() - tChat });
           throw error;
@@ -800,7 +1017,8 @@ async function respondApi(
         break;
       }
       case 'vozResto': {
-        const audio = await tomarResto(url.searchParams.get('id') ?? '');
+        const audio = await tomarResto(url.searchParams.get('id') ?? '', corteDeVoz(res).signal);
+        if (res.destroyed) return;
         if (!audio) throw new HttpError(404, 'Ese audio ya no está');
         payload = audio;
         break;
@@ -812,13 +1030,17 @@ async function respondApi(
           ?.trim()
           .toLowerCase();
         if (!mime?.startsWith('audio/')) throw new HttpError(415, 'Eso no es audio');
-        const inicio = Date.now();
+        // Mismo reloj monotónico durante todo el POST, sin mezclarlo con el del móvil.
+        const ahora = () => Math.floor(performance.now());
+        const inicio = ahora();
         const audio = await readRawBody(req, MAX_VOICE_BYTES);
         if (audio.length === 0) throw new HttpError(400, 'No ha llegado audio');
-        const medidas = { inicio, recibirMs: Date.now() - inicio };
+        const medidas = { inicio, recibirMs: ahora() - inicio };
         const chat = deps.chat;
         const vozDeps: VozTurnoDeps = {
+          corte,
           transcribe: deps.transcribe,
+          ahora,
           chat: (t, o) => chat(t, o),
           ...(deps.speak ? { speak: deps.speak } : {}),
         };
@@ -829,8 +1051,13 @@ async function respondApi(
           res.setHeader('Content-Type', 'application/x-ndjson; charset=utf-8');
           res.setHeader('Cache-Control', 'no-store');
           res.flushHeaders?.();
+          let enviado = false;
           const emit = (e: EventoVoz): void => {
-            if (res.writableEnded) return;
+            if (enviado || res.destroyed || res.writableEnded || corte?.signal.aborted) return;
+            if (e.tipo === 'fin') {
+              enviado = true;
+              restoId = e.pendiente;
+            }
             const linea =
               e.tipo === 'fin'
                 ? (() => {
@@ -850,17 +1077,23 @@ async function respondApi(
               text: PERDONA_PENSAR,
               fallo: 'pensar',
               tiempos: {
-                ...medidas,
+                recibirMs: medidas.recibirMs,
                 oirMs: 0,
+                transcripcionMs: null,
                 pensarMs: 0,
                 primeraVozMs: 0,
+                primerAudioPcMs: null,
                 vozMs: 0,
-                totalMs: Date.now() - inicio,
+                totalMs: ahora() - inicio,
                 rapida: false,
               },
             });
           }
-          res.end();
+          if (!res.destroyed) {
+            if (!enviado && corte?.signal.aborted)
+              res.write(`${JSON.stringify({ tipo: 'fin', ...DETENIDO })}\n`);
+            res.end();
+          }
           return;
         }
         // JSON de siempre: la primera frase con su audio y el resto en /api/voz/resto.
@@ -877,7 +1110,15 @@ async function respondApi(
           medidas,
           'json',
         );
+        if (res.destroyed) return;
+        if (corte?.signal.aborted) {
+          payload = DETENIDO;
+          break;
+        }
         if (!fin) throw new Error('el turno de voz no terminó');
+        restoId =
+          fin.pendiente ??
+          (typeof fin.respuesta?.audioResto === 'string' ? fin.respuesta.audioResto : undefined);
         const respuesta: Record<string, unknown> = {
           oido: fin.oido,
           ...(fin.respuesta ? panelReply(fin.respuesta) : {}),
@@ -907,8 +1148,17 @@ async function respondApi(
       }
       case 'chatRetry': {
         if (!deps.retry) throw new HttpError(503, 'Reintentar no disponible');
-        const answer = await deps.retry();
-        if (answer === null) throw new HttpError(409, 'No hay un mensaje reciente que repetir');
+        if (!esReciboPanel(body.recibo)) {
+          throw new HttpError(
+            409,
+            'El intento no se puede identificar. No he repetido el mensaje.',
+          );
+        }
+        const answer = corte
+          ? await hastaCorte(deps.retry(corte.signal, body.recibo), corte.signal)
+          : await deps.retry(undefined, body.recibo);
+        if (answer === null)
+          throw new HttpError(409, 'Ese intento ya no está disponible. No se repitió el mensaje.');
         if (answer === 'con-fotos') {
           throw new HttpError(
             409,
@@ -1046,6 +1296,146 @@ async function respondApi(
         payload = { ok: true, mensaje: result.mensaje };
         break;
       }
+      case 'pushClave': {
+        const push = servicioPush(deps);
+        payload = { activo: push.activo(), clavePublica: push.clavePublica() };
+        break;
+      }
+      case 'pushLista': {
+        const push = servicioPush(deps);
+        payload = { activo: push.activo(), suscripciones: push.listar() };
+        break;
+      }
+      case 'pushSuscribir': {
+        const push = servicioPush(deps);
+        if (!push.activo())
+          throw new HttpError(
+            403,
+            'Los avisos push están apagados (PA_PUSH=0 en el .env del PC; quítalo para encenderlos).',
+          );
+        const etiqueta = typeof body.etiqueta === 'string' ? body.etiqueta : '';
+        const r = push.suscribir(body.suscripcion, etiqueta);
+        if (!r.ok) throw new HttpError(400, r.error ?? 'Suscripción no válida.');
+        payload = { ok: true, id: r.id };
+        break;
+      }
+      case 'pushBaja': {
+        const push = servicioPush(deps);
+        payload = { ok: true, baja: push.baja(body.endpoint) };
+        break;
+      }
+      case 'pushPrueba': {
+        const push = servicioPush(deps);
+        if (!push.activo())
+          throw new HttpError(
+            403,
+            'Los avisos push están apagados (PA_PUSH=0 en el .env del PC; quítalo para encenderlos).',
+          );
+        const r = await push.enviar({
+          titulo: 'Asistenta',
+          cuerpo: 'Aviso de prueba: los avisos push llegan a este dispositivo.',
+          url: '/',
+          tag: 'prueba',
+        });
+        payload = { ok: r.enviadas > 0, ...r };
+        break;
+      }
+      case 'privacidadInventario': {
+        payload = controlDatos(deps).inventario();
+        break;
+      }
+      case 'privacidadSalidas': {
+        payload = declaracionSalidas(
+          deps.proveedorModelo ? { proveedorModelo: deps.proveedorModelo } : undefined,
+        );
+        break;
+      }
+      case 'privacidadExportar': {
+        const alcance = typeof body.alcance === 'string' ? body.alcance : 'todo';
+        try {
+          payload = controlDatos(deps).exportar(alcance);
+        } catch (error) {
+          throw new HttpError(400, describeError(error));
+        }
+        deps.panelAudit?.('panel:privacidad:exportar', alcance);
+        break;
+      }
+      case 'privacidadBorrarConfirmar': {
+        const alcance = typeof body.alcance === 'string' ? body.alcance : '';
+        try {
+          payload = controlDatos(deps).pedirConfirmacionBorrado(alcance);
+        } catch (error) {
+          throw new HttpError(400, describeError(error));
+        }
+        break;
+      }
+      case 'privacidadBorrar': {
+        const token = typeof body.token === 'string' ? body.token : '';
+        const palabra = typeof body.palabra === 'string' ? body.palabra : '';
+        const resultado = controlDatos(deps).ejecutarBorrado(token, palabra);
+        if (!resultado.ok && resultado.borradas.length === 0) {
+          throw new HttpError(409, resultado.mensaje);
+        }
+        deps.panelAudit?.(
+          'panel:privacidad:borrar',
+          resultado.borradas.map((b) => b.id).join(','),
+          resultado.mensaje,
+        );
+        payload = resultado;
+        break;
+      }
+      case 'privacidadAprendizaje': {
+        if (typeof body.pausar !== 'boolean') {
+          throw new HttpError(400, 'Falta pausar (true o false)');
+        }
+        payload = controlDatos(deps).pausarAprendizaje(body.pausar);
+        deps.panelAudit?.('panel:privacidad:aprendizaje', body.pausar ? 'pausa' : 'reanuda');
+        break;
+      }
+      case 'privacidadAccesibilidad': {
+        payload = { accesibilidad: controlDatos(deps).guardarPreferenciasAccesibilidad(body) };
+        break;
+      }
+      case 'avatar': {
+        // La elección del cliente se persiste en el servidor (con token, como
+        // toda /api): manifest/PNG/título la siguen desde avatar.json.
+        payload = { ok: true, avatar: avatarDe(deps).guardar(body) };
+        break;
+      }
+      case 'privacidadVoz': {
+        // Voz como alternativa completa: la misma frase que dirías en /voz
+        // ejecuta lo mismo que los botones, y responde texto para leer.
+        const texto = typeof body.texto === 'string' ? body.texto : '';
+        const accion = interpretarComandoPrivacidad(texto);
+        if (!accion) throw new HttpError(400, 'No es un comando de privacidad que conozca.');
+        const control = controlDatos(deps);
+        if (accion.tipo === 'inventario') {
+          payload = { texto: resumenInventarioParaVoz(control.inventario()) };
+        } else if (accion.tipo === 'salidas') {
+          payload = {
+            texto: resumenSalidasParaVoz(
+              declaracionSalidas(
+                deps.proveedorModelo ? { proveedorModelo: deps.proveedorModelo } : undefined,
+              ),
+            ),
+          };
+        } else if (accion.tipo === 'pausar-aprendizaje') {
+          payload = { texto: control.pausarAprendizaje(accion.pausar).mensaje };
+        } else if (accion.tipo === 'accesibilidad') {
+          control.guardarPreferenciasAccesibilidad({ [accion.ajuste]: accion.valor });
+          payload = { texto: 'Preferencia de accesibilidad guardada.' };
+        } else if (accion.tipo === 'exportar') {
+          const exportacion = control.exportar(accion.alcance);
+          payload = {
+            texto: `Exportación lista: ${exportacion.ficheros} ficheros en ${exportacion.nombreFichero}.`,
+            ...exportacion,
+          };
+        } else {
+          const confirmacion = control.pedirConfirmacionBorrado(accion.alcance);
+          payload = { texto: confirmacion.frase, ...confirmacion };
+        }
+        break;
+      }
       case 'approval': {
         const decision = body.decision;
         if (typeof decision !== 'string' || !DECISIONS.has(decision as ApprovalDecision)) {
@@ -1082,8 +1472,10 @@ async function respondApi(
     });
     sendJson(res, 500, { error: 'Error interno' });
     return;
+  } finally {
+    if (corte && liberar) liberarTrasResto(restoId, corte, liberar);
   }
-  sendJson(res, 200, payload);
+  sendJson(res, 200, corte?.signal.aborted ? DETENIDO : payload);
 }
 
 const ATAJO_SIN_TOKEN =
@@ -1168,6 +1560,7 @@ function esRutaAtajo(kind: ApiRoute['kind']): boolean {
   return (
     kind === 'atajo' ||
     kind === 'atajoResultado' ||
+    kind === 'atajoOrdenes' ||
     kind === 'atajoLugar' ||
     kind === 'atajoResumen' ||
     kind === 'atajoDatos'
@@ -1276,6 +1669,22 @@ async function handleRequest(
       await respondAtajoResultado(req, res, deps);
       return;
     }
+    if (route.kind === 'atajoOrdenes') {
+      // Polling de respaldo: JSON {ordenes:[…]} para que el atajo lo recorra.
+      // La autorización (token del panel) ya se comprobó arriba, como en el
+      // resto de rutas /api/atajo.
+      if (!deps.atajoOrdenes) {
+        send(res, 503, 'Las órdenes al iPhone aún no están listas.', 'text/plain; charset=utf-8');
+        return;
+      }
+      try {
+        sendJson(res, 200, { ordenes: await deps.atajoOrdenes() });
+      } catch (error) {
+        log.warn('atajo ordenes: falló', { error: describeError(error) });
+        send(res, 500, 'No he podido darte las órdenes pendientes.', 'text/plain; charset=utf-8');
+      }
+      return;
+    }
     if (
       route.kind === 'atajoLugar' ||
       route.kind === 'atajoResumen' ||
@@ -1297,8 +1706,26 @@ async function handleRequest(
     case '/':
       setPageFrameHeaders(req, res);
       res.setHeader('Cache-Control', 'no-store');
-      sendPage(req, res, renderPage(), 'text/html; charset=utf-8');
+      sendPage(req, res, renderPage(avatarDe(deps).servidor()), 'text/html; charset=utf-8');
       return;
+    case '/privacidad': {
+      setPageFrameHeaders(req, res);
+      res.setHeader('Cache-Control', 'no-store');
+      const control = controlDatos(deps);
+      sendPage(
+        req,
+        res,
+        renderPaginaPrivacidad(
+          control.inventario(),
+          declaracionSalidas(
+            deps.proveedorModelo ? { proveedorModelo: deps.proveedorModelo } : undefined,
+          ),
+          control.preferenciasAccesibilidad(),
+        ),
+        'text/html; charset=utf-8',
+      );
+      return;
+    }
     case '/voz':
       setPageFrameHeaders(req, res);
       res.setHeader('Cache-Control', 'no-store');
@@ -1308,18 +1735,48 @@ async function handleRequest(
       } catch {
         // Calentar es opcional: nunca rompe la página.
       }
-      sendPage(req, res, renderVozPage(), 'text/html; charset=utf-8');
+      sendPage(req, res, renderVozPage(avatarDe(deps).servidor()), 'text/html; charset=utf-8');
       return;
     case '/manifest.webmanifest':
       res.setHeader('Cache-Control', 'no-cache');
-      send(res, 200, renderManifest(), 'application/manifest+json; charset=utf-8');
+      send(
+        res,
+        200,
+        renderManifest(avatarDe(deps).servidor()),
+        'application/manifest+json; charset=utf-8',
+      );
       return;
+    case '/icon-180.png':
+    case '/icon-192.png':
+    case '/icon-512.png':
+    case '/icon-maskable-512.png': {
+      // Iconos PWA generados con el avatar configurado (avatar.ts): PNG de
+      // verdad para que Chrome/Android ofrezcan instalar la app.
+      const maskable = pathname.includes('maskable');
+      const size = pathname.includes('512') ? 512 : pathname.includes('180') ? 180 : 192;
+      const png = avatarPng(avatarDe(deps).servidor(), size, maskable);
+      res.setHeader('Cache-Control', 'public, max-age=86400');
+      res.statusCode = 200;
+      res.setHeader('Content-Type', 'image/png');
+      res.setHeader('Content-Length', png.length);
+      res.end(png);
+      return;
+    }
     case '/sw.js':
       res.setHeader('Cache-Control', 'no-cache');
-      send(res, 200, renderServiceWorker(), 'text/javascript; charset=utf-8');
+      send(res, 200, renderServiceWorkerPwa(), 'text/javascript; charset=utf-8');
       return;
-    default:
+    default: {
+      // Iconos PNG de la PWA (192/512/maskable/apple): sin ellos Chrome no
+      // ofrece instalar e iOS no pinta el icono en la pantalla de inicio.
+      const icono = RUTAS_ICONO[pathname];
+      if (icono) {
+        res.setHeader('Cache-Control', 'public, max-age=604800');
+        sendBuffer(res, 200, iconoPngCache(icono.size, icono.maskable), 'image/png');
+        return;
+      }
       send(res, 404, 'No encontrado', 'text/plain; charset=utf-8');
+    }
   }
 }
 
@@ -1433,6 +1890,9 @@ export async function startWebUi(
   }
   const host = opts?.host?.trim() || DEFAULT_HOST;
   assertLoopbackHost(host);
+  // Push por defecto: crea el servicio y conecta aprobaciones→push una vez
+  // (sin tocar disco ni red mientras PA_PUSH no valga 1).
+  if (!deps.push) servicioPush(deps);
   const allowedHosts = (opts?.allowedHosts ?? []).map((h) => hostHeaderName(h)).filter(Boolean);
 
   const server = createServer((req, res) => {
@@ -1527,6 +1987,9 @@ function panelReply(answer: Record<string, unknown> & { text: string }): Record<
   if (images.length > 0) out.images = images;
   if (files.length > 0) out.files = files;
   // El turno falló por la red o el modelo caído: la página lo reintenta sola.
-  if (answer.outage === true) out.outage = true;
+  if (answer.outage === true && esReciboPanel(answer.recibo)) {
+    out.outage = true;
+    out.recibo = answer.recibo;
+  }
   return out;
 }

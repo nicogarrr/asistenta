@@ -39,7 +39,6 @@ const ps1Fail = (motivo: string) =>
 describe('pa autostart install: fallo explicado en castellano claro', () => {
   it.each([
     ['compilar', /falta compilar Asistenta[^\n]*instalar\.bat/],
-    ['navegador', /navegador de Asistenta[^\n]*setup-browserd\.ps1/],
     ['archivos', /faltan archivos de Asistenta/],
     ['node', /Node 24[^\n]*nodejs\.org/],
     ['permiso', /permiso[^\n]*administrador/],
@@ -81,7 +80,7 @@ describe('pa autostart install: fallo explicado en castellano claro', () => {
   it('install-all.ps1 emite cada motivo que pa autostart sabe explicar', () => {
     const ps1 = readFileSync(new URL('../deploy/windows/install-all.ps1', import.meta.url), 'utf8');
     expect(ps1).toContain("[Console]::Error.WriteLine('MOTIVO='+$motivo)");
-    for (const m of ['compilar', 'navegador', 'archivos', 'node', 'parada', 'permiso', 'otro']) {
+    for (const m of ['compilar', 'archivos', 'node', 'parada', 'permiso', 'otro']) {
       expect(ps1).toContain(`'${m}'`);
     }
   });

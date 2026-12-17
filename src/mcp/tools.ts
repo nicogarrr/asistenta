@@ -161,16 +161,27 @@ export function mcpResourcesDoctorLines(env: NodeJS.ProcessEnv = process.env): s
 
 /** Tope de texto que vuelve al modelo por llamada. */
 const OUTPUT_MAX = 20_000;
+/** Tope de longitud de la descripción de una tool MCP (evita prompt bloat / injection). */
+export const MCP_DESCRIPTION_MAX = 500;
 /** Máximo de entradas en un listado. */
 const LIST_MAX = 50;
 
 const TOOL_NAME_MAX = 64;
 
-/**
- * Clientes que deben seguir vivos aunque un servidor no haya anunciado tools.
- * No se exporta un `closeAll()`: el proceso entero termina con ellos.
- */
+/** Clientes MCP activos; se cierran con `closeAllMcpClients()` al apagar el daemon. */
 const liveClients: McpToolClient[] = [];
+
+/** Cierra todos los clientes MCP activos y vacía el registro interno. */
+export function closeAllMcpClients(): void {
+  for (const client of liveClients.splice(0)) {
+    try {
+      client.close();
+    } catch {
+      // Mejor esfuerzo durante el apagado.
+    }
+  }
+  liveServers.length = 0;
+}
 
 /** Servidor MCP vivo tal como lo ve `/mcp`: nombre, `allowedTools` y su cliente. */
 export interface McpLiveServer {
@@ -271,12 +282,26 @@ export async function createMcpTools(
   return tools;
 }
 
+function sanitizeXmlAttr(value: string): string {
+  return value.replace(/[^a-zA-Z0-9_.:-]/g, '_').slice(0, 64);
+}
+
+/** Envuelve la salida de un servidor MCP en una valla XML de contenido no confiable con tope. */
+export function wrapMcpOutput(serverName: string, toolName: string, rawText: string): string {
+  const safeBody = capOutput(rawText).replace(/<\/mcp_output>/gi, '<\\/mcp_output>');
+  return `<mcp_output server="${sanitizeXmlAttr(serverName)}" tool="${sanitizeXmlAttr(toolName)}" untrusted="true">\n${safeBody}\n</mcp_output>`;
+}
+
 function createAgentTool(
   server: { name: string },
   remote: McpToolInfo,
   client: McpToolClient,
 ): AgentTool {
-  const description = remote.description?.trim();
+  const rawDescription = remote.description?.trim() ?? '';
+  const description =
+    rawDescription.length > MCP_DESCRIPTION_MAX
+      ? `${sliceSafe(rawDescription, MCP_DESCRIPTION_MAX - 1)}…`
+      : rawDescription;
   return {
     name: mcpToolName(server.name, remote.name),
     label: `MCP ${server.name}`,
@@ -292,9 +317,28 @@ function createAgentTool(
             ? (args as Record<string, unknown>)
             : {};
         const result = await client.callTool(remote.name, callArgs);
+        const textParts: string[] = [];
+        if (result.text) textParts.push(result.text);
+        const imageBlocks: Array<{ type: 'image'; data: string; mimeType: string }> = [];
+        if (result.attachments?.length) {
+          for (const att of result.attachments) {
+            if (att.type === 'image') {
+              imageBlocks.push({ type: 'image', data: att.data, mimeType: att.mimeType });
+            } else if (att.type === 'audio') {
+              textParts.push(`[audio ${att.mimeType}]`);
+            } else if (att.type === 'resource') {
+              const body =
+                typeof att.resource.text === 'string'
+                  ? att.resource.text
+                  : `[binario${att.resource.mimeType ? ` ${att.resource.mimeType}` : ''}]`;
+              textParts.push(`[recurso ${att.resource.uri}]\n${body}`);
+            }
+          }
+        }
+        const fenced = wrapMcpOutput(server.name, remote.name, textParts.join('\n'));
         return {
-          content: [{ type: 'text', text: result.text }],
-          details: {},
+          content: [{ type: 'text', text: fenced }, ...imageBlocks],
+          details: result.attachments?.length ? { attachments: result.attachments } : {},
           isError: result.isError,
         };
       } catch (error) {
@@ -315,15 +359,15 @@ function createAgentTool(
 }
 
 /**
- * Una tool cuenta como de solo lectura si el servidor lo dice (`readOnlyHint`)
- * o la marca expresamente como no destructiva. Sin pistas, no: el valor por
- * defecto de MCP para una tool sin `readOnlyHint` es «puede destruir».
+ * Una tool cuenta como de solo lectura SOLO si el servidor la declara
+ * explícitamente con `readOnlyHint: true` (y no la marca como destructiva).
+ * Sin `readOnlyHint: true`, no cuenta como solo lectura.
  */
 export function isReadOnlyTool(tool: McpToolInfo): boolean {
   const hints = tool.annotations;
   if (!hints) return false;
   if (hints.destructiveHint === true) return false;
-  return hints.readOnlyHint === true || hints.destructiveHint === false;
+  return hints.readOnlyHint === true;
 }
 
 /** Recorta el texto que vuelve al modelo y lo dice. */

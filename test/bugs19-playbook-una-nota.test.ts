@@ -33,7 +33,7 @@ async function save(args: Record<string, unknown>): Promise<string> {
     gestor: new GestorStore({ db: new DatabaseSync(':memory:') }),
     scopeOf: () => 'scope',
     playbooks: new PlaybookStore({ dir: tmp() }),
-    routines: { getRoutine: () => null },
+    routines: { getRoutine: () => null, markRoutineRun: () => undefined },
   });
   const res = await tool.execute('c', { action: 'playbook_guardar', ...args } as never);
   return res.content.map((c) => (c.type === 'text' ? c.text : '')).join('\n');

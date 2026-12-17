@@ -25,6 +25,12 @@ function readStored(file: string): string {
   }
 }
 
+/** Solo lectura: una integración no debe crear ni rotar el token del panel. */
+export function readPanelToken(stateDir: string): string {
+  const token = readStored(panelTokenPath(stateDir));
+  return token.length >= MIN_STORED_TOKEN ? token : '';
+}
+
 /**
  * El token guardado, o uno nuevo (32 bytes al azar, 43 caracteres) si no hay o no
  * vale. Lanza si no se puede leer ni escribir el directorio de estado.

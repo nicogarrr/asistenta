@@ -280,7 +280,7 @@ describeBrowser('BrowserService domain consent', () => {
         ...policy,
         approve: async (_scope, domain) => {
           asked.push(domain);
-          return true;
+          return { approved: true, scope: 'always' as const };
         },
       },
       profilesDir: profiles,
@@ -293,7 +293,8 @@ describeBrowser('BrowserService domain consent', () => {
     open.push(service);
     await service.open('auto#main', 'https://example.com');
     expect(asked).toEqual([]);
-    expect(service.grantedDomains('auto#main')).toContain('example.com');
+    // El control total rige mientras está activo; no compra un permiso permanente.
+    expect(service.grantedDomains('auto#main')).toEqual([]);
   });
 
   it('still refuses the sensitive list with auto-approve on', async () => {
@@ -308,7 +309,7 @@ describeBrowser('BrowserService domain consent', () => {
     expect(asked).toEqual([]);
   });
 
-  it('remembers approvals across a restart, so "once" means once', async () => {
+  it('remembers an explicit always approval across a restart', async () => {
     const first: string[] = [];
     const a = make({}, first);
     open.push(a);

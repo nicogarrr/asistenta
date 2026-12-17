@@ -55,20 +55,46 @@ Con esto le dices «apunta dentista el jueves a las 10» (sale en el calendario 
 
 **A. En Google Cloud (5 min, en el PC):**
 1. Entra en https://console.cloud.google.com con tu cuenta y elige tu proyecto «Asistenta» (si no tienes, créalo y sigue también el paso B).
-2. «APIs y servicios» → «Biblioteca». Busca y pulsa «Habilitar» en las tres: **Google Calendar API**, **People API** y **Google Drive API**.
+2. «APIs y servicios» → «Biblioteca». Habilita solo lo que necesites: **Google Calendar API** (agenda), **People API** (contactos) o **Google Drive API** (archivos).
 3. «APIs y servicios» → «Pantalla de consentimiento de OAuth»: comprueba que está «En producción» (botón «Publicar app»). Si está «En prueba», Google corta el permiso cada 7 días.
 
 **B. Solo si nunca conectaste Google (si ya lo hiciste, salta a C):**
 1. «APIs y servicios» → «Credenciales» → «Crear credenciales» → «ID de cliente de OAuth» → tipo «App de escritorio» → «Crear» → «Descargar JSON».
-2. En el PC, en una terminal: `pa google conectar C:\Users\<tú>\Downloads\client_secret_….json` (acepta el permiso que se abre; con eso ya queda guardado el cliente).
+2. En el PC, en una terminal: `pa google importar "C:\Users\<tú>\Downloads\client_secret_….json"`. Solo guarda el cliente, sin solicitar permisos.
 
-**C. Dar el permiso nuevo (un clic, en el PC):**
-1. Escribe `/google conectar` en Telegram **estando delante del PC**: se abre el navegador del PC con Google.
-2. Elige tu cuenta. Si sale «Google no ha verificado esta aplicación»: «Configuración avanzada» → «Ir a Asistenta (no seguro)» (es tu propia app).
-3. **Marca todas las casillas** (calendario, contactos, Drive) y pulsa «Continuar». Te llegará «✅ Google conectado».
-4. Escribe `/google`: todo debe salir con ✅.
+**C. Dar permiso solo para lo que necesitas:**
+1. En la terminal elige `pa google conectar calendario` (consulta), `pa google conectar editar-calendario` (cambios con confirmación), `pa google conectar contactos` o `pa google conectar drive`.
+2. Abre el enlace en ese mismo PC, comprueba la cuenta y revisa los permisos antes de aceptar. Si necesitas varios a la vez, [nómbralos juntos](google.md#si-ya-tenías-otro-permiso).
+3. Revisa `pa google estado` y prueba la función en tu chat privado.
 
 Si algo falla:
 - «Falta activar la People API» (o Drive/Calendar): repite el paso A.2.
-- «necesito que vuelvas a darle permiso»: repite C y marca todas las casillas.
-- `pa google desconectar` (en el PC) retira el permiso.
+- Para cambiar los permisos, vuelve a C. `pa google desconectar` afecta a toda la conexión de Google.
+
+## 4. GerarAI en el resumen de la mañana (conector opcional)
+
+Con esto el resumen de la mañana añade al final una sección **GerarAI** con tus tesis con novedad o alertas de GerarAI (tu Research OS). Es solo lectura: Asistenta no escribe nada allí. Apagado por defecto.
+
+GerarAI es un conector opcional como Gmail/Calendar: sin él, Asistenta
+funciona igual y el resumen sale sin su sección. El endpoint
+`GET /api/asistenta/resumen` ya existe en GerarAI (#8440), tras su flag
+`ASISTENTA_LECTURA_ENABLED` (apagado por defecto). Sirve
+`{ "version": 1, "items": [{ "title", "kind": "alerta" | "novedad", "note", "ticker" }] }`
+solo con alertas graves o tesis publicadas esa semana, y exige la firma v2
+método+ruta con un secreto **nuevo y distinto** del de `/link` y del de
+lectura (`ASISTENTA_RESUMEN_SECRET` allí, `gerarai:resumen-secret` aquí).
+La activación completa, con la lectura de tesis/cartera/alertas, está en
+[gerarai-prueba-en-vivo.md](gerarai-prueba-en-vivo.md); con `mock` se ven
+dos tesis de ejemplo marcadas como `[demo]` sin tocar GerarAI.
+
+**Después, en el PC:**
+
+1. En el `.env` de Asistenta, añade: `PA_GERARAI_URL=https://<tu-gerarai>` (https; en local vale `http://127.0.0.1:<puerto>`), `PA_GERARAI_LECTURA_V2=1` (firma v2; sin ella GerarAI rechaza la firma) y `PA_GERARAI_RESUMEN=1` (o `mock` para ver la sección con datos de ejemplo).
+2. Guarda el secreto nuevo en el vault, en una terminal: `pa vault set-stdin gerarai:resumen-secret` y pega el secreto (32+ caracteres al azar, el mismo que GerarAI espera). El valor no queda en el historial.
+3. Reinicia Asistenta (`pa restart`). Al día siguiente, si GerarAI devuelve tesis con novedad, salen en la sección **GerarAI** del resumen.
+
+Si algo falla:
+- «GerarAI sin URL válida»: revisa `PA_GERARAI_URL` en el `.env`.
+- «GerarAI sin secreto en el vault»: repite el paso 2 con `pa vault set-stdin gerarai:resumen-secret`.
+- El resumen sale sin la sección y sin error visible: GerarAI está caído, tiene la lectura apagada o respondió algo raro (el log dice el código: 404 flag apagado, 401 firma, 403 sin vínculo, 503 sin secreto en GerarAI). Es a propósito: un conector caído nunca tumba el resumen.
+- Si el secreto cambia o se filtra: genera uno nuevo, repite el paso 2 con el mismo nombre y reinicia. No hace falta tocar nada más.

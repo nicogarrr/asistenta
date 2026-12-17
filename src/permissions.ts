@@ -308,6 +308,46 @@ function chatScopeRowKey(chatKey: string, key: string): string {
   return `always:${key}\u0000chat:${chatKey}`;
 }
 
+// Mismo presupuesto que los tres busy_timeout de 5 s + 250/750 ms de antes.
+// No se puede reducir a 5 s: en Windows el candado a veces dura más de 6 s.
+const SCOPE_WRITE_BUDGET_MS = 16_000;
+
+function isSqliteBusy(err: unknown): boolean {
+  const e = (err ?? {}) as { code?: unknown; errcode?: unknown };
+  const raw = `${err instanceof Error ? err.message : String(err)} ${String(e.code ?? '')}`;
+  const sqliteCode = typeof e.errcode === 'number' ? e.errcode & 0xff : -1;
+  return sqliteCode === 5 || /database is locked|SQLITE_BUSY|\bEBUSY\b/i.test(raw);
+}
+
+/** No es una denegación del usuario ni un fallo de persistencia. */
+export class ScopeSupersededError extends Error {}
+
+// Solo durante el backoff. Las gates de varios hilos comparten approvals.db:
+// revocar o estrechar un permiso no puede dejar un «Siempre» anterior en cola.
+interface PendingScope {
+  dbPath: string | undefined;
+  chat: string;
+  sessionId: string;
+  key: string;
+  scope: ApprovalScope;
+}
+const pendingScopes = new Set<PendingScope>();
+
+function cancelPendingScopes(
+  dbPath: string | undefined,
+  chat: string | undefined,
+  key?: string,
+  replacement?: ApprovalScope,
+): void {
+  for (const pending of pendingScopes) {
+    if (pending.dbPath !== dbPath || (chat !== undefined && pending.chat !== chat)) continue;
+    if (key !== undefined && pending.key !== key && !pending.key.startsWith(`${key}:`)) continue;
+    // Dos «Siempre» compatibles en paralelo siguen siendo dos acciones aprobadas.
+    if (pending.key === key && pending.scope === replacement) continue;
+    pendingScopes.delete(pending);
+  }
+}
+
 /** Chat de una conversación `chatKey#hilo` (el último `#`: nunca une dos chats). */
 export function approvalChatOf(threadKey: string): string {
   const i = threadKey.lastIndexOf('#');
@@ -382,7 +422,33 @@ export function scopeKey(tool: string, action: string, args: Record<string, unkn
  * «Enviar» en el navegador autorizaba cualquier envío, borrado o reserva posterior,
  * en cualquier chat; con `servicio` y `windows` pasaba lo mismo.
  */
-export const ACTION_SCOPED_TOOLS: ReadonlySet<string> = new Set(['browser', 'servicio', 'windows']);
+export const ACTION_SCOPED_TOOLS: ReadonlySet<string> = new Set([
+  'browser',
+  'servicio',
+  'windows',
+  // iPhone: un «Siempre» a abrir una app concreta (o a un toque concreto) no
+  // autoriza cualquier orden/toque posterior en el teléfono; vale solo para
+  // esa acción con esos mismos argumentos. Mensajería y llamada ni eso:
+  // preguntan cada vez (ver #isScopeBlockedForCall).
+  'iphone_orden',
+  'iphone',
+  'iphone_pantalla',
+  // Puente Stardive-Windows: igual que iphone_pantalla, un «Siempre» vale
+  // solo para esa acción exacta (abrir esa app); tocar/escribir ni eso.
+  'movil_control',
+]);
+
+/** Tocar/escribir en el móvil por el puente: jamás permiso reutilizable. */
+const MOVIL_CONTROL_NUNCA_REUTILIZABLE = new Set([
+  'tocar',
+  'escribir',
+  'deslizar',
+  'inicio',
+  'atras',
+]);
+
+/** Órdenes al iPhone que salen hacia otra persona: jamás permiso reutilizable. */
+const IPHONE_ORDEN_NUNCA_REUTILIZABLE = new Set(['whatsapp', 'imessage', 'llamada']);
 
 /**
  * Clave del «Siempre» de las órdenes de shell no arriesgadas (ni borrar, ni instalar,
@@ -477,10 +543,24 @@ function isSecretFill(c: ToolCall): boolean {
 }
 
 /**
+ * Acciones del navegador que preguntan CADA vez, sin excepción reutilizable:
+ * escribir un secreto del vault, descargar un fichero de una página y subir
+ * un fichero del PC a una página. Ni «Siempre», ni sesión, ni control total,
+ * ni la foto de una aprobación idéntica anterior, ni la ventana de tarea:
+ * cada una enseña su destino/fichero exacto y espera su sí. Es la misma
+ * regla que el envío de correo (`#isMailSend`).
+ */
+export function isBrowserPerAction(c: ToolCall): boolean {
+  if (c.tool !== 'browser') return false;
+  const action = argString(c.args, 'action');
+  return isSecretFill(c) || action === 'download' || action === 'upload';
+}
+
+/**
  * Órdenes de la CLI que imprimen o copian un secreto, o que borran o cambian una
  * contraseña guardada (ver la regla deny-secret-cli). Solo el dueño, en su terminal.
  */
-const SECRET_CLI = /\bvault\s+get\b|\bcuentas\s+(copiar|exportar|borrar|cambiar)\b/i;
+const SECRET_CLI = /\bvault\s+get\b|\bcuentas\s+(copiar?|exportar?|borrar?|cambiar?|descartar?)\b/i;
 
 /**
  * Cargar el módulo del vault o del gestor de contraseñas con código propio
@@ -802,7 +882,7 @@ function blobOf(c: ToolCall): string {
 export function listAlwaysGrants(dbPath: string | undefined): string[] {
   if (!dbPath) return [];
   mkdirSync(dirname(dbPath), { recursive: true });
-  const db = openSqlite(dbPath);
+  const db = openSqlite(dbPath, { wal: true });
   try {
     ensureScopeTable(db);
     return db
@@ -831,7 +911,7 @@ export interface AlwaysGrantWithChat {
 export function listAlwaysGrantsWithChat(dbPath: string | undefined): AlwaysGrantWithChat[] {
   if (!dbPath) return [];
   mkdirSync(dirname(dbPath), { recursive: true });
-  const db = openSqlite(dbPath);
+  const db = openSqlite(dbPath, { wal: true });
   try {
     ensureScopeTable(db);
     return db
@@ -848,9 +928,8 @@ export function listAlwaysGrantsWithChat(dbPath: string | undefined): AlwaysGran
 
 /**
  * Delete one standing grant from the shared database. Idempotent; returns
- * whether a row existed. Live gates ALSO keep a memory copy - deleting here
- * alone would leave a running daemon trusting the grant until its restart,
- * so callers pair this with `Gate.revokeAlways` on every live gate.
+ * whether a row existed. Callers also use `Gate.revokeAlways` on every live
+ * gate to discard any trust windows and approvals derived from that grant.
  */
 export function deleteAlwaysGrant(
   dbPath: string | undefined,
@@ -859,8 +938,9 @@ export function deleteAlwaysGrant(
   chat?: string,
 ): boolean {
   if (!dbPath) return false;
+  cancelPendingScopes(dbPath, chat, tool);
   mkdirSync(dirname(dbPath), { recursive: true });
-  const db = openSqlite(dbPath);
+  const db = openSqlite(dbPath, { wal: true });
   try {
     ensureScopeTable(db);
     // También las claves por acción (`always:tool:action:hash`), o revocar una
@@ -1054,6 +1134,12 @@ export function isSystemKeyChord(chord: string): boolean {
   return false;
 }
 
+/** True cuando `PA_TAINT_GATE` desactiva explícitamente las puertas de taint (`0`, `off` o `false`). */
+export function taintGateDisabledByEnv(raw = process.env.PA_TAINT_GATE): boolean {
+  const v = (raw ?? '').trim().toLowerCase();
+  return v === '0' || v === 'off' || v === 'false';
+}
+
 export class Gate {
   readonly #rules: Rule[];
   readonly #protected: string[];
@@ -1076,7 +1162,7 @@ export class Gate {
   /** SQLite file for `always` scopes; undefined means memory only. */
   readonly #dbPath: string | undefined;
   readonly #autoApproveReads: boolean;
-  /** Tools with a standing `always` grant. Persisted when `dbPath` is set. */
+  /** Solo para gates sin dbPath. Una concesión en disco se consulta siempre allí. */
   readonly #alwaysAllow = new Set<string>();
   readonly #approvalChat: string;
   /** sessionId -> tool -> declared non-always scope (see `setScope`). */
@@ -1108,8 +1194,7 @@ export class Gate {
 
   constructor(options: GateOptions = {}) {
     this.#approvalChat = options.approvalChat?.trim() || 'local';
-    this.#taintGate =
-      options.taintGate ?? process.env.PA_TAINT_GATE?.trim().toLowerCase() !== 'off';
+    this.#taintGate = options.taintGate ?? !taintGateDisabledByEnv();
     if (options.taintTtlMs !== undefined && Number.isFinite(options.taintTtlMs)) {
       this.#taintTtlMs = Math.max(0, options.taintTtlMs);
     }
@@ -1132,16 +1217,13 @@ export class Gate {
     this.#allowUntilPayment = options.allowUntilPayment ?? false;
     this.#stageResolver = options.stageOf;
     this.#grantWindowMs = options.grantWindowMs ?? COMPUTER_GRANT_WINDOW_MS;
-    this.#egressTaint = options.egressTaint ?? process.env.PA_TAINT_GATE !== '0';
+    this.#egressTaint = options.egressTaint ?? !taintGateDisabledByEnv();
     this.#dbPath = options.dbPath;
     this.#autoApproveReads = options.autoApproveReads ?? false;
-    // Standing grants from an earlier run are part of the policy, so they are
-    // loaded before anything can be checked against them.
-    // Si la base está cogida por otro proceso más allá de la espera, el hilo arranca
-    // igual y sin permisos guardados: pregunta de nuevo (cerrado por defecto) en vez de
-    // no poder atender el mensaje. `#hasAlways` ya relee el fichero en cada comprobación.
+    // Preparar el esquema, sin copiar permisos a memoria. Si la base está
+    // ocupada, el hilo arranca igual y #hasAlways vuelve a probar al consultar.
     try {
-      this.#loadPersistedAlways();
+      this.#withScopeDb(0, () => undefined);
     } catch {
       /* sin permisos guardados por ahora */
     }
@@ -1260,6 +1342,15 @@ export class Gate {
         match: (c) => c.tool === 'cuentas' && argString(c.args, 'action') === 'codigo_registro',
       },
       {
+        // Confirmar si un paso no idempotente en vuelo (enviar/pagar) se ejecutó
+        // decide si se repite: un sí fresco del dueño cada vez, nunca guardado.
+        id: 'ask-tarea-navegador-confirmar',
+        verdict: 'ask',
+        reason: 'confirma si un paso de navegador no idempotente se ejecutó',
+        match: (c) =>
+          c.tool === 'tarea_navegador' && argString(c.args, 'action') === 'confirmar_en_vuelo',
+      },
+      {
         // Home Assistant (src/tools/casa.ts): encender, apagar o alternar un aparato de
         // casa pregunta cada vez: un sí fresco, nunca de una aprobación anterior.
         id: 'ask-casa-accion',
@@ -1306,6 +1397,13 @@ export class Gate {
           isSecretFill(c) || (c.tool === 'browser' && BROWSER_CREDENTIAL.test(fold(blobOf(c)))),
       },
       {
+        id: 'ask-browser-file',
+        verdict: 'ask',
+        reason: 'downloads a file from the page or uploads a file from this PC',
+        match: (c) =>
+          c.tool === 'browser' && ['download', 'upload'].includes(argString(c.args, 'action')),
+      },
+      {
         id: 'ask-browser-effect',
         verdict: 'ask',
         reason: 'the page element sends, publishes, deletes or books something',
@@ -1338,11 +1436,14 @@ export class Gate {
    * The ask-browser-effect rule's match, as a method so the gestor's
    * classifyEffect reuses exactly the same evidence the rule fires on: a
    * click or Enter on an element that sends, publishes, deletes or books.
+   * drag acts on the page exactly like a click (it can drop a card on
+   * «confirm»), and a hover can be the trigger a site arms actions with:
+   * both get the same look before anyone calls them ordinary browsing.
    */
   #isBrowserEffect(c: ToolCall): boolean {
     if (c.tool !== 'browser') return false;
     const action = argString(c.args, 'action');
-    if (!['click', 'press'].includes(action)) return false;
+    if (!['click', 'press', 'drag', 'hover'].includes(action)) return false;
     const target = argString(c.args, '_target');
     const { element, places } = splitTarget(target);
     // On a page that talks about money, any button or Enter asks.
@@ -1457,7 +1558,12 @@ export class Gate {
     const action = argString(c.args, 'action');
     if (c.tool === 'shell') return true;
     if (this.#isMailSend(c)) return true;
-    if (c.tool === 'browser' && action === 'exec_js') return true;
+    // Un WhatsApp/iMessage/llamada desde el iPhone llega a otra persona y no
+    // se deshace: como el correo saliente, pregunta cada vez aunque el humano
+    // pulse «Siempre» (ese «Siempre» solo cubre órdenes exactas inocuas).
+    if (c.tool === 'iphone_orden' && IPHONE_ORDEN_NUNCA_REUTILIZABLE.has(action)) return true;
+    if (this.#isMovilMutante(c)) return true;
+    if (c.tool === 'browser' && (action === 'exec_js' || isBrowserPerAction(c))) return true;
     if (
       c.tool === 'computer' &&
       (COMPUTER_NEVER_SCOPED.has(action) ||
@@ -1489,7 +1595,9 @@ export class Gate {
     if (tool === 'shell') return true;
     if (action === null) return false;
     if (tool === 'correo' && MAIL_SEND_ACTIONS.has(action)) return true;
-    if (tool === 'browser' && action === 'exec_js') return true;
+    if (tool === 'iphone_orden' && IPHONE_ORDEN_NUNCA_REUTILIZABLE.has(action)) return true;
+    if (tool === 'movil_control' && MOVIL_CONTROL_NUNCA_REUTILIZABLE.has(action)) return true;
+    if (tool === 'browser' && ['exec_js', 'download', 'upload'].includes(action)) return true;
     // Un lote no se puede inspeccionar desde la clave: se trata como peligroso.
     if (tool === 'computer' && (COMPUTER_NEVER_SCOPED.has(action) || action === 'batch')) {
       return true;
@@ -1608,6 +1716,21 @@ export class Gate {
     return c.tool === 'correo' && MAIL_SEND_ACTIONS.has(argString(c.args, 'action'));
   }
 
+  /**
+   * Tocar/escribir/deslizar en el teléfono por el puente Stardive-Windows
+   * (movil_control): un sí fresco cada vez, como enviar correo. Ni memo, ni
+   * «Siempre», ni sesión, ni fullControl, ni ventana de gracia: la pantalla
+   * cambia entre toque y toque y un permiso reutilizable sería un permiso
+   * permanente sobre sus cuentas. Abrir una app concreta sí admite un
+   * «Siempre» exacto (ACTION_SCOPED_TOOLS) y mirar es lectura.
+   */
+  #isMovilMutante(c: ToolCall): boolean {
+    return (
+      c.tool === 'movil_control' &&
+      MOVIL_CONTROL_NUNCA_REUTILIZABLE.has(argString(c.args, 'action'))
+    );
+  }
+
   #isGoalActivate(c: ToolCall): boolean {
     return c.tool === 'objetivo' && argString(c.args, 'action') === 'activar';
   }
@@ -1629,6 +1752,9 @@ export class Gate {
       return true;
     // Encender o apagar algo de casa (Home Assistant), igual: un sí cada vez.
     if (c.tool === 'casa' && argString(c.args, 'action') !== 'estado') return true;
+    // Confirmar un paso de navegador en vuelo: igual, un sí fresco cada vez.
+    if (c.tool === 'tarea_navegador' && argString(c.args, 'action') === 'confirmar_en_vuelo')
+      return true;
     // Limpiar correo o darse de baja (el lote exacto de la vista previa): un sí fresco cada vez.
     if (c.tool === 'correo_reglas' && ['limpiar', 'baja'].includes(argString(c.args, 'action')))
       return true;
@@ -1707,6 +1833,7 @@ export class Gate {
       this.#isCredentialish(call) ||
       this.#isPaymentConfirmation(call) ||
       this.#isMailSend(call) ||
+      this.#isMovilMutante(call) ||
       this.#isFactoryInstall(call) ||
       this.#isGoalActivate(call) ||
       this.#isGestionEjecutar(call) ||
@@ -1769,6 +1896,12 @@ export class Gate {
         const action = argString(c.args, 'action');
         return ['screenshot', 'state', 'apps'].includes(action) ? 'lee' : null;
       }
+      case 'movil_control': {
+        // Puente Stardive-Windows (iCTRL/ADB): mirar es lectura; el resto
+        // mueve el teléfono y pregunta (tocar/escribir, cada vez).
+        const action = argString(c.args, 'action');
+        return ['estado', 'pantalla', 'leer'].includes(action) ? 'lee' : null;
+      }
       case 'iphone_pantalla': {
         // WebDriverAgent: mirar es lectura; tocar, escribir, abrir e inicio mueven un
         // teléfono real con cuentas reales: opacos, siempre preguntan.
@@ -1777,9 +1910,10 @@ export class Gate {
       }
       case 'iphone_orden': {
         // Mandar una orden al iPhone (abrir una app, un WhatsApp a alguien…) sale del PC
-        // y no se deshace: opaca, siempre pregunta. Solo estado/configurar leen.
+        // y no se deshace: opaca, pregunta. Solo estado/configurar leen, y ping
+        // no hace nada en el teléfono salvo confirmar que el atajo contesta.
         const action = argString(c.args, 'action');
-        return action === 'estado' || action === 'configurar' ? 'lee' : null;
+        return action === 'estado' || action === 'configurar' || action === 'ping' ? 'lee' : null;
       }
       case 'iphone': {
         // run/home/stop mueven un telefono real: opacos, siempre preguntan.
@@ -1845,7 +1979,10 @@ export class Gate {
       case 'festivos':
       // Cuentas conectadas (/conexiones): solo lectura con el token de una ficha local; el modelo
       // no da URL ni token. Lo leído cuenta como privado del turno (egress-taint, por defecto).
+      // «proponer» solo registra una propuesta local con aprobación única (sin ejecutor):
+      // escribe-local, nunca un envío a terceros.
       case 'conexiones_leer':
+        return argString(c.args, 'accion') === 'proponer' ? 'escribe-local' : 'lee';
       // «¿Cómo está el aire?»: sin URL ni lugar del modelo; solo la API fija de calidad del aire.
       case 'aire':
       // «¿Qué tiempo hace?»: sin URL ni lugar del modelo; solo el servicio fijo del tiempo.
@@ -1855,10 +1992,15 @@ export class Gate {
       // «Hazme una gráfica / pásamelo en Excel o PDF»: genera el archivo en memoria con los
       // datos del turno y lo manda a esta misma conversación; sin red y sin tocar el disco.
       case 'entregable':
+      // «¿Qué suscripciones tengo?»: listar y ver reembolsos leen la base local del
+      // escaneo de ahorro; sin red, sin correo. Descartar, marcar en uso, leer un
+      // extracto CSV o escanear escriben solo en la base local. Nunca cancela nada.
+      case 'ahorro': {
+        const a = argString(c.args, 'accion');
+        return a === '' || a === 'listar' ? 'lee' : 'escribe-local';
+      }
       // «¿Cuánto he gastado este mes?»: lee la tabla local de cobros del Ojo; sin red. Con
       // pagina=true guarda la página «Mis gastos» en la base local del panel.
-      // «¿Qué suscripciones tengo?»: lee la base local del escaneo de ahorro; sin red, sin correo.
-      case 'ahorro':
       case 'gastos':
         return c.args.pagina === true ? 'escribe-local' : 'lee';
       // Apuntes por tema: buscar o listar es lectura; crear, guardar una nota, fijar
@@ -1965,6 +2107,14 @@ export class Gate {
       // «Tus temas»: la lista local de temas que sigue; «news» solo lee titulares.
       case 'temas':
         return ['list', 'news'].includes(argString(c.args, 'action')) ? 'lee' : 'escribe-local';
+      // Diario de tareas de navegador: solo escribe el JSON local con recibos;
+      // actuar en la web sigue siendo `browser` con sus aprobaciones. Confirmar
+      // un paso en vuelo es opaco aquí y always-ask (ask-tarea-navegador-confirmar).
+      case 'tarea_navegador': {
+        const a = argString(c.args, 'action');
+        if (a === 'listar' || a === 'ver') return 'lee';
+        return a === 'confirmar_en_vuelo' ? null : 'escribe-local';
+      }
       // Habilidades: leerlas es lectura; guardar o mejorar una deja instrucciones que se
       // seguirán en turnos futuros. Tras leer una página o un correo, eso es justo lo que
       // pediría un texto inyectado, así que no cuenta como lectura y se pregunta.
@@ -2055,6 +2205,15 @@ export class Gate {
    * standing decision, not part of any one task.
    */
   clearSession(sessionId: string): void {
+    for (const pending of pendingScopes) {
+      if (
+        pending.dbPath === this.#dbPath &&
+        pending.chat === this.#approvalChat &&
+        pending.sessionId === sessionId
+      ) {
+        pendingScopes.delete(pending);
+      }
+    }
     this.#autonomous.delete(sessionId);
     this.#approved.delete(sessionId);
     this.#denied.delete(sessionId);
@@ -2135,13 +2294,10 @@ export class Gate {
         if (!h || !contacted?.has(h)) return egressTaintReason(source, h ?? u);
       }
     }
-    if (host && this.#contactedHosts.get(sessionId)?.has(host)) {
-      // Un dominio ya contactado no pregunta… salvo que la URL lleve, tal cual, un
-      // trozo del contenido privado leído (una página inyectada que vive en ese mismo
-      // dominio y pide «manda el código a este enlace»).
-      if (!this.#urlEchoesPrivate(sessionId, url)) return null;
-      return egressEchoReason(source, host);
-    }
+    // Un eco literal del contenido privado leído en el turno (incluso en ruta corta
+    // sin query hacia un host que aún no se ha contactado) siempre pregunta.
+    if (this.#urlEchoesPrivate(sessionId, url)) return egressEchoReason(source, host ?? url);
+    if (host && this.#contactedHosts.get(sessionId)?.has(host)) return null;
     if (host && !urlCarriesData(url) && !(typedText !== null && textUploadsData(typedText))) {
       return null;
     }
@@ -2394,6 +2550,47 @@ export class Gate {
    * prohibida no se guarda: allí solo cabe `once` (la aprobación exacta).
    */
   setScope(sessionId: string, key: string, scope: ApprovalScope): void {
+    const commit = this.#prepareScope(sessionId, key, scope);
+    commit(SCOPE_WRITE_BUDGET_MS);
+  }
+
+  /**
+   * Botones del daemon: un intento corto, soltar la conexión, esperar sin ocupar
+   * el hilo y volver a probar. Una revocación cancela la acción pendiente;
+   * un fallo real de guardado sube para avisar al usuario.
+   */
+  async setScopeAsync(sessionId: string, key: string, scope: ApprovalScope): Promise<void> {
+    const commit = this.#prepareScope(sessionId, key, scope);
+    const deadline = performance.now() + SCOPE_WRITE_BUDGET_MS;
+    const pending = { dbPath: this.#dbPath, chat: this.#approvalChat, sessionId, key, scope };
+    let delay = 50;
+    try {
+      for (;;) {
+        try {
+          commit(0);
+          return;
+        } catch (err) {
+          if (!isSqliteBusy(err) || !pending.dbPath) throw err;
+          const remaining = deadline - performance.now();
+          if (remaining <= 0) throw err;
+          pendingScopes.add(pending);
+          await new Promise((resolve) => setTimeout(resolve, Math.min(delay, remaining)));
+          if (!pendingScopes.has(pending)) throw new ScopeSupersededError();
+          if (performance.now() >= deadline) throw err;
+          delay = Math.min(1000, delay * 2);
+        }
+      }
+    } finally {
+      pendingScopes.delete(pending);
+    }
+  }
+
+  #prepareScope(
+    sessionId: string,
+    key: string,
+    scope: ApprovalScope,
+  ): (busyTimeoutMs: number) => void {
+    cancelPendingScopes(this.#dbPath, this.#approvalChat, key, scope);
     const actionTarget = parseActionScopeKey(key);
     const tool = actionTarget?.tool ?? key;
     const withDescendants = actionTarget === null;
@@ -2404,7 +2601,6 @@ export class Gate {
         if (stored.startsWith(`${key}:`)) this.#alwaysAllow.delete(stored);
       }
     }
-    this.#dropPersistedAlways(key, withDescendants);
     const perSession = this.#scopes.get(sessionId) ?? new Map<string, ScopeEntry>();
     this.#scopes.set(sessionId, perSession);
     perSession.delete(key);
@@ -2416,20 +2612,32 @@ export class Gate {
     this.#grants.get(sessionId)?.delete(key);
     // Una acción prohibida no admite permiso reutilizable. Ni se guarda ni se
     // conserva el que hubiera: la próxima llamada vuelve a preguntar.
-    if (scope !== 'once' && this.#isBlockedScopeTarget(tool, actionTarget?.action ?? null)) {
-      return;
-    }
-    if (scope === 'always') {
-      this.#alwaysAllow.add(key);
-      this.#persistAlways(key, tool);
-      return;
-    }
-    if (scope === 'session') {
-      // "The rest of this task" is exactly the grant window, not wall-clock forever.
-      perSession.set(key, { level: 'session', until: Date.now() + this.#grantWindowMs });
-      return;
-    }
-    perSession.set(key, { level: 'once', until: null });
+    const blocked =
+      scope !== 'once' && this.#isBlockedScopeTarget(tool, actionTarget?.action ?? null);
+    return (busyTimeoutMs) => {
+      // Borrado del alcance anterior + alta del nuevo en UNA transacción: antes
+      // eran dos aperturas seguidas y un fallo entre ambas (o un apagón) dejaba
+      // la base sin el permiso viejo y sin el nuevo.
+      this.#replacePersistedAlways(
+        key,
+        scope === 'always' && !blocked ? tool : null,
+        withDescendants,
+        busyTimeoutMs,
+      );
+      if (blocked) {
+        return;
+      }
+      if (scope === 'always') {
+        if (!this.#dbPath) this.#alwaysAllow.add(key);
+        return;
+      }
+      if (scope === 'session') {
+        // "The rest of this task" is exactly the grant window, not wall-clock forever.
+        perSession.set(key, { level: 'session', until: Date.now() + this.#grantWindowMs });
+        return;
+      }
+      perSession.set(key, { level: 'once', until: null });
+    };
   }
 
   /** The scope currently in force for a tool or action key, or 'unset'. */
@@ -2476,7 +2684,7 @@ export class Gate {
   /**
    * Take back a standing `always` grant: out of this process's memory AND out
    * of the shared database, so gates built later never see it. Every live
-   * gate must hear this call - each caches its own copy - which is why
+   * gate must hear this call to drop any derived trust, which is why
    * `/permisos revocar` fans it out to all of them. Returns whether the grant
    * existed anywhere. Narrowing a grant instead of removing it stays
    * `setScope`'s job.
@@ -2514,16 +2722,12 @@ export class Gate {
     return inMemory || inDb;
   }
 
-  /**
-   * One open-write-close pass on the scope database. No handle is kept between
-   * calls: approvals are rare and human-paced, and a second Gate over the same
-   * file (tests, a restarting daemon) must never wait on a lock this one forgot.
-   */
-  #withScopeDb<T>(fn: (db: DatabaseSync) => T): T | undefined {
+  // Un intento por conexión; nunca queda un handle abierto entre reintentos.
+  // Las lecturas síncronas no esperan un candado: el daemon preguntará de nuevo.
+  #withScopeDb<T>(busyTimeoutMs: number, fn: (db: DatabaseSync) => T): T | undefined {
     if (!this.#dbPath) return undefined;
     mkdirSync(dirname(this.#dbPath), { recursive: true });
-    // Con espera: otro proceso (pa permisos, el panel) puede tener la base cogida.
-    const db = openSqlite(this.#dbPath);
+    const db = openSqlite(this.#dbPath, { wal: true, busyTimeoutMs });
     try {
       ensureScopeTable(db);
       return fn(db);
@@ -2533,16 +2737,14 @@ export class Gate {
   }
 
   /**
-   * Whether `tool` has a standing `always` grant right now. With a database the file
-   * is the truth, not this gate's copy: one gate lives per conversation, so a grant
-   * given ("Siempre") or revoked in one thread must be honoured by gates that were
-   * built before it. The in-memory set is refreshed from the read and is only the
-   * answer when there is no database or it cannot be read.
+   * Con dbPath solo vale una lectura actual de la fila exacta. Otra instancia
+   * puede haberla revocado desde la última consulta: si la base no responde,
+   * volvemos a preguntar en vez de conceder desde una copia obsoleta.
    */
   #hasAlways(tool: string): boolean {
     if (!this.#dbPath) return this.#alwaysAllow.has(tool);
     try {
-      const found = this.#withScopeDb((db) => {
+      const found = this.#withScopeDb(0, (db) => {
         const row = db
           .prepare(
             `SELECT 1 AS hit FROM approval_scopes
@@ -2551,76 +2753,73 @@ export class Gate {
           .get(chatScopeRowKey(this.#approvalChat, tool), this.#approvalChat);
         return row !== undefined;
       });
-      if (found === undefined) return this.#alwaysAllow.has(tool);
-      if (found) this.#alwaysAllow.add(tool);
-      else this.#alwaysAllow.delete(tool);
-      return found;
+      return found === true;
     } catch {
-      return this.#alwaysAllow.has(tool);
+      return false;
     }
   }
 
-  #loadPersistedAlways(): void {
-    this.#withScopeDb((db) => {
-      const rows = db
-        .prepare(`SELECT grant_key FROM approval_scopes WHERE level = 'always' AND chat_key = ?`)
-        .all(this.#approvalChat);
-      for (const row of rows) {
-        // The tool column is only a display/revocation group. An action grant
-        // must stay exact in the fallback cache, even before its first DB read.
-        // Otherwise a disk failure after restart turns one action into all of them.
-        // Solo las filas de ESTE chat: las de otro chat o sin chat no se cargan.
-        if (typeof row.grant_key === 'string' && row.grant_key) {
-          this.#alwaysAllow.add(row.grant_key);
-        }
-      }
-    });
-  }
-
   /**
-   * Persiste una concesión `always`. `key` puede ser una herramienta o una clave
-   * de acción; `tool` es la columna que lee /permisos, para que una acción
+   * Reemplaza lo persistido para `key`: borra el alcance anterior (el de la
+   * herramienta y, con `withDescendants`, el de sus acciones) y, si `tool` no
+   * es null, inserta la concesión `always` nueva. TODO en una transacción
+   * (BEGIN IMMEDIATE): un fallo a mitad no puede dejar la base sin el permiso
+   * viejo y sin el nuevo. `key` puede ser una herramienta o una clave de
+   * acción; `tool` es la columna que lee /permisos, para que una acción
    * aparezca bajo su herramienta y se revoque con ella.
    */
-  #persistAlways(key: string, tool: string = key): void {
-    this.#withScopeDb((db) => {
-      db.prepare(
-        `INSERT OR REPLACE INTO approval_scopes
-          (scope_key, tool, level, created_at, chat_key, grant_key) VALUES (?, ?, ?, ?, ?, ?)`,
-      ).run(
-        chatScopeRowKey(this.#approvalChat, key),
-        tool,
-        'always',
-        Date.now(),
-        this.#approvalChat,
-        key,
-      );
-    });
-  }
-
-  #dropPersistedAlways(key: string, withDescendants = false): void {
-    this.#withScopeDb((db) => {
-      // Las filas antiguas sin chat ya no valen; se limpian igual.
-      if (!withDescendants) {
-        db.prepare(
-          'DELETE FROM approval_scopes WHERE scope_key = ? OR (chat_key = ? AND grant_key = ?)',
-        ).run(`always:${key}`, this.#approvalChat, key);
-        return;
+  #replacePersistedAlways(
+    key: string,
+    tool: string | null,
+    withDescendants: boolean,
+    busyTimeoutMs: number,
+  ): void {
+    this.#withScopeDb(busyTimeoutMs, (db) => {
+      db.exec('BEGIN IMMEDIATE');
+      try {
+        // Las filas antiguas sin chat ya no valen; se limpian igual.
+        if (!withDescendants) {
+          db.prepare(
+            'DELETE FROM approval_scopes WHERE scope_key = ? OR (chat_key = ? AND grant_key = ?)',
+          ).run(`always:${key}`, this.#approvalChat, key);
+        } else {
+          const prefix = `${key}:`;
+          db.prepare(
+            `DELETE FROM approval_scopes
+              WHERE scope_key = ? OR substr(scope_key, 1, ?) = ?
+                 OR (chat_key = ? AND (grant_key = ? OR substr(grant_key, 1, ?) = ?))`,
+          ).run(
+            `always:${key}`,
+            prefix.length + 7,
+            `always:${prefix}`,
+            this.#approvalChat,
+            key,
+            prefix.length,
+            prefix,
+          );
+        }
+        if (tool !== null) {
+          db.prepare(
+            `INSERT OR REPLACE INTO approval_scopes
+              (scope_key, tool, level, created_at, chat_key, grant_key) VALUES (?, ?, ?, ?, ?, ?)`,
+          ).run(
+            chatScopeRowKey(this.#approvalChat, key),
+            tool,
+            'always',
+            Date.now(),
+            this.#approvalChat,
+            key,
+          );
+        }
+        db.exec('COMMIT');
+      } catch (err) {
+        try {
+          db.exec('ROLLBACK');
+        } catch {
+          // La transacción ya no estaba abierta: el error que cuenta es el primero.
+        }
+        throw err;
       }
-      const prefix = `${key}:`;
-      db.prepare(
-        `DELETE FROM approval_scopes
-          WHERE scope_key = ? OR substr(scope_key, 1, ?) = ?
-             OR (chat_key = ? AND (grant_key = ? OR substr(grant_key, 1, ?) = ?))`,
-      ).run(
-        `always:${key}`,
-        prefix.length + 7,
-        `always:${prefix}`,
-        this.#approvalChat,
-        key,
-        prefix.length,
-        prefix,
-      );
     });
   }
 
@@ -2734,6 +2933,10 @@ export class Gate {
     const gestionEjecutar = this.#isGestionEjecutar(call);
     // Enviar correo: Nico ve el borrador exacto y lo aprueba cada vez.
     const mailSend = this.#isMailSend(call);
+    // Tocar el móvil por el puente: un sí fresco cada vez (#isMovilMutante).
+    const movilMutante = this.#isMovilMutante(call);
+    // Vault/descarga/subida en el navegador: un sí fresco por acción.
+    const browserPerAction = isBrowserPerAction(call);
     // The gestor's per-step effect guard: a reason string here forces the ask
     // path below, past every automatic allowance. Deny rules still win.
     // La puerta de exfiltración entra por el mismo camino que el guardia del gestor:
@@ -2760,6 +2963,8 @@ export class Gate {
       !goalActivate &&
       !gestionEjecutar &&
       !mailSend &&
+      !movilMutante &&
+      !browserPerAction &&
       !noStanding
     ) {
       this.#markStarted(sessionId, fp, false);
@@ -2796,7 +3001,14 @@ export class Gate {
     // asking. Checked here rather than in the loop that honours allow rules, because
     // that loop only runs when no ask rule matched and a purchase flow trips the ask
     // rules on every single click.
-    if (!forced && !factoryInstall && !mailSend && this.#isPreflight(call)) {
+    if (
+      !forced &&
+      !factoryInstall &&
+      !mailSend &&
+      !movilMutante &&
+      !browserPerAction &&
+      this.#isPreflight(call)
+    ) {
       return this.#record(call, {
         verdict: 'allow',
         reason: 'pre-payment stage of a purchase flow',
@@ -2819,6 +3031,8 @@ export class Gate {
       !goalActivate &&
       !gestionEjecutar &&
       !mailSend &&
+      !movilMutante &&
+      !browserPerAction &&
       !noStanding
     ) {
       // `#scopeLevelForCall` filtra ANTES las acciones que nunca admiten un
@@ -2854,6 +3068,8 @@ export class Gate {
         !goalActivate &&
         !gestionEjecutar &&
         !mailSend &&
+        !movilMutante &&
+        !browserPerAction &&
         !noStanding
       ) {
         return this.#record(call, { verdict: 'allow', reason: 'full control' });
@@ -2866,6 +3082,8 @@ export class Gate {
       !goalActivate &&
       !gestionEjecutar &&
       !mailSend &&
+      !movilMutante &&
+      !browserPerAction &&
       !noStanding &&
       this.#withinGrantWindow(sessionId, call)
     ) {
@@ -2894,10 +3112,13 @@ export class Gate {
 
     // Solo `ask-shell` (la regla genérica): si otra regla de pregunta casó antes
     // (destructivo, credenciales, dinero), esa manda y se pregunta.
+    // Usa `this.taintOf(sessionId)` (no `tainted`, que es null para no-risky) para
+    // garantizar que PA_APROBAR_SIEMPRE nunca auto-aprueba en una sesión contaminada.
     if (
       this.#autoApproveReads &&
       !forced &&
       !tainted &&
+      !this.taintOf(sessionId) &&
       askRule.id === 'ask-shell' &&
       isReadOnlyShell(argString(call.args, 'command'))
     ) {
@@ -2913,6 +3134,8 @@ export class Gate {
         !confirmation &&
         !forced &&
         !mailSend &&
+        !movilMutante &&
+        !browserPerAction &&
         rule.match(call) &&
         askRule.id === 'ask-unlisted'
       ) {
@@ -2944,6 +3167,10 @@ export class Gate {
     try {
       ok = await this.#approver(call, askReason);
     } catch (err) {
+      // No escribir en #denied: la sesión puede haberse cerrado y empezado otra.
+      if (err instanceof ScopeSupersededError) {
+        return this.#record(call, { verdict: 'deny', reason: 'approval superseded' });
+      }
       log.error('approver threw, failing closed', { tool: call.tool, ...redact({ err }) });
       ok = false;
       // Si preguntar falló (Telegram caído), Nico no ha dicho que no: se vuelve a preguntar.
@@ -3120,7 +3347,7 @@ const SHELL_READ_COMMANDS = new Set(
 /** Subórdenes que solo leen o que son el mantenimiento normal de Asistenta. */
 const SHELL_READ_SUBCOMMANDS: Record<string, RegExp> = {
   git: /^git\s+(status|log|diff|show|rev-parse|describe|remote\s+-v|branch(\s+(-a|-r|-v|-vv|--show-current|--list))*\s*$|fetch|pull(\s+--ff-only)?\s*$|tag\s*$|stash\s+list|ls-files|blame)\b/i,
-  npm: /^npm\s+(-v|--version|ls|list|outdated|view|run\s+(build|typecheck|lint|lint:check|test)\b)/i,
+  npm: /^npm\s+(-v|--version|ls|list|outdated|view\s+[^\s-]+|run\s+(build|typecheck|lint|lint:check|test))\s*$/i,
   node: /^node\s+(-v|--version)\s*$/i,
   python: /^python3?\s+(-v|--version|-V)\s*$/i,
   pa: /^pa\s+(doctor|status|estado|version|--version|help|--help|logs?|diagnose|diagnostico)\b/i,
@@ -3146,8 +3373,10 @@ export function isReadOnlyShell(command: string): boolean {
     .trim();
   if (!cmd || cmd.length > 400) return false;
   if (isRiskyShell(cmd) || CREDENTIAL_PATH.test(cmd)) return false;
-  // Escribir a fichero, sustituir órdenes o leer secretos del entorno no es mirar.
-  if (/[<>]|`|\$\(|\$env:|%[A-Za-z_]+%|\bvault\b|approvals\.db|secret/i.test(cmd)) {
+  // Escribir a fichero, sustituir órdenes, bloques PowerShell/subexpresiones/.NET o leer secretos no es mirar.
+  if (
+    /[<>`{}()]|::|\$\(|\$env:|%[A-Za-z_]+%|\bvault\b|approvals\.db|panel-token|secret/i.test(cmd)
+  ) {
     return false;
   }
   if (
@@ -3417,6 +3646,7 @@ const BOUNDED_EFFECT_TOOLS = new Set([
   'renfe_cli',
   'boe',
   'temas',
+  'tarea_navegador',
 ]);
 
 /**
@@ -3589,7 +3819,7 @@ const PAYMENT_WORD =
  * so reading it through `shell` must ask exactly like reading `id_rsa` does.
  */
 const CREDENTIAL_PATH =
-  /(\.ssh[\\/]|id_rsa|id_ed25519|\.aws[\\/]|credentials(\.json)?|\.netrc|\.npmrc|\.env\b|\.git-credentials|\.gnupg|Kerberos|ticket\.pfx|\.pfx\b|\.p12\b|wallet\.dat|vault\.enc|agent\.db|Login Data|\.kdbx\b|secrets\.json|PA_SECRETS_FILE|NTUSER\.DAT|\bSAM\b)/i;
+  /(\.ssh[\\/]|id_rsa|id_ed25519|\.aws[\\/]|credentials(\.json)?|\.netrc|\.npmrc|\.env\b|\.git-credentials|\.gnupg|Kerberos|ticket\.pfx|\.pfx\b|\.p12\b|wallet\.dat|vault\.enc|panel-token|agent\.db|Login Data|\.kdbx\b|secrets\.json|PA_SECRETS_FILE|NTUSER\.DAT|\bSAM\b)/i;
 
 /**
  * Lexical path normalization for comparisons: lowercase, single separator kind,
@@ -3642,6 +3872,8 @@ export function protectedRepoPaths(root: string = MODULE_REPO_ROOT): string[] {
     `${r}\\src\\tools\\fetch.ts`,
     `${r}\\src\\tools\\shell.ts`,
     `${r}\\src\\tools\\computer.ts`,
+    `${r}\\src\\tools\\browser.ts`,
+    `${r}\\src\\tools\\multi.ts`,
     `${r}\\src\\channels`,
     `${r}\\src\\log.ts`,
     `${r}\\src\\audit`,
@@ -3649,6 +3881,7 @@ export function protectedRepoPaths(root: string = MODULE_REPO_ROOT): string[] {
     `${r}\\src\\approval-text.ts`,
     `${r}\\src\\vault.ts`,
     `${r}\\src\\browser\\service.ts`,
+    `${r}\\src\\browser\\guard-proxy.ts`,
     `${r}\\src\\factory\\runner.ts`,
     // Build, CI and git hooks: a write here executes on the next start/hook.
     `${r}\\.git`,
@@ -3822,6 +4055,8 @@ export function runPermisosCommand(
   }
   const target = parts.slice(1).join(' ').toLowerCase();
   if (target === '') return 'Uso: /permisos revocar <herramienta>|todo';
+  // Un permiso pendiente no figura aún en la lista de los guardados.
+  cancelPendingScopes(dbPath, undefined, target === 'todo' ? undefined : target);
   const revokeOne = (tool: string): boolean => {
     let had = false;
     for (const gate of gates) had = gate.revokeAlways(tool) || had;
@@ -3861,6 +4096,7 @@ function revokeHere(
     return 'No sé desde qué chat me escribes, así que no he quitado nada. Usa /permisos revocar <herramienta> para quitarlo en todos los chats.';
   }
   if (target === '') return 'Uso: /permisos revocar <herramienta>|todo este chat';
+  cancelPendingScopes(dbPath, currentChat, target === 'todo' ? undefined : target);
   const here = [...chatsOf.entries()]
     .filter(([, chats]) => chats.has(currentChat))
     .map(([tool]) => tool)
@@ -3929,6 +4165,9 @@ export function externalReadSource(call: ToolCall): string | null {
     // resumen: inyectado o no, llega igual que si el padre hubiera leído la página.
     // Un planner, o un explorer solo con ficheros locales, no lee nada de fuera.
     case 'delegate': {
+      // Listar/enviar/cerrar solo tocan el registro local: no traen texto de fuera.
+      const accion = argString(call.args, 'accion');
+      if (accion === 'listar' || accion === 'enviar' || accion === 'cerrar') return null;
       const role = argString(call.args, 'role') || 'explorer';
       if (role !== 'explorer') return null;
       const tools = call.args.tools;
@@ -3956,7 +4195,7 @@ export interface AlwaysGrantDated {
 export function listAlwaysGrantsDated(dbPath: string | undefined): AlwaysGrantDated[] {
   if (!dbPath) return [];
   mkdirSync(dirname(dbPath), { recursive: true });
-  const db = openSqlite(dbPath);
+  const db = openSqlite(dbPath, { wal: true });
   try {
     ensureScopeTable(db);
     return db

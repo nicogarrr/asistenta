@@ -35,6 +35,11 @@ describe('ayuda y tabla de comandos sin deriva', () => {
     expect(Object.keys(NOT_IN_HELP).filter((c) => !table.includes(c) || help.has(c))).toEqual([]);
   });
 
+  it('/ayuda es alias de /help: la palabra española no cae en «comando desconocido»', () => {
+    const helpGroup = groups.find((g) => g.includes('help'));
+    expect(helpGroup).toContain('ayuda');
+  });
+
   it('todo comando del menú de Telegram sale en /help', () => {
     const help = new Set(helpCommands());
     const menu = TELEGRAM_COMMANDS.map((c) => c.command);
