@@ -15,7 +15,7 @@
  */
 
 import { type BriefingInput, briefingDue, renderBriefing, watchHit } from './briefing.js';
-import { localDay, wallClock, zonedTime } from './datecontext.js';
+import { localDay, localTimeZone, wallClock, zonedTime } from './datecontext.js';
 import { skipsHolidays } from './festivos-rutinas.js';
 import { looksLikePhishing, phishingSignals } from './mail/triage.js';
 import type { MailMessage } from './mail/types.js';
@@ -103,6 +103,7 @@ export type DailyBriefingStatus =
   | 'no-owner'
   | 'skipped-late'
   | 'skipped-empty'
+  | 'stale'
   | 'sent'
   | 'send-failed'
   | 'send-unconfirmed';
@@ -362,7 +363,24 @@ export async function runDailyBriefingIfDue(deps: DailyBriefingDeps): Promise<Da
     }
     const chatId = deps.owner();
     if (!chatId) return { status: 'no-owner' };
+    const zone = localTimeZone();
+    const day = localDay(now);
     const composed = await composeDailyBriefing(deps);
+    const current = deps.now();
+    const currentHour = deps.hour ?? DEFAULT_BRIEFING_HOUR;
+    const currentLimit = Math.max(currentHour + 1, deps.latestHour ?? DEFAULT_BRIEFING_LATEST_HOUR);
+    if (
+      !deps.enabled() ||
+      deps.owner() !== chatId ||
+      currentHour !== hour ||
+      localTimeZone() !== zone ||
+      !briefingDue(deps.lastSent(), current, currentHour) ||
+      localDay(current) !== day ||
+      wallClock(current).hour >= currentLimit
+    ) {
+      return { status: 'stale' };
+    }
+    // El sender del daemon vuelve a consultar el árbitro antes de emitir.
     const { text, empty } = composed;
     if (empty) {
       deps.markSent(now.getTime());

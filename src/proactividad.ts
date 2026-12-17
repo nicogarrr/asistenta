@@ -809,7 +809,10 @@ export interface ProactividadDeps {
 }
 
 export type ProactividadOutcome =
-  | { lane: string; status: 'sent' | 'skipped-empty' | 'send-failed' | 'send-unconfirmed' }
+  | {
+      lane: string;
+      status: 'sent' | 'skipped-empty' | 'stale' | 'send-failed' | 'send-unconfirmed';
+    }
   | { lane: string; status: 'blocked'; motivo: MotivoRechazo };
 
 export class ProactividadRunner {
@@ -871,6 +874,19 @@ export class ProactividadRunner {
     const now = d.now();
     const tz = d.timeZone();
     const config = d.store.config();
+    type Franja = SlotConfig & { prompt?: string };
+    const vigenteFranja = (antes: Franja, leer: (c: ProactividadConfig) => Franja) => {
+      const actual = d.now();
+      if (!Number.isFinite(actual) || d.timeZone() !== tz || dayKey(actual, tz) !== dayKey(now, tz))
+        return false;
+      const nueva = leer(d.store.config());
+      return (
+        nueva.hour === antes.hour &&
+        nueva.minute === antes.minute &&
+        nueva.prompt === antes.prompt &&
+        slotDue({ ...nueva, hour: nueva.hour ?? 15 }, d.store.lastSent(lane), actual, tz) === 'due'
+      );
+    };
 
     if (lane === 'briefing-tarde' || lane === 'briefing-noche') {
       const slot: BriefingSlot = lane === 'briefing-tarde' ? 'tarde' : 'noche';
@@ -887,6 +903,7 @@ export class ProactividadRunner {
         lane,
         prioridad: 'alta',
         clave: `briefing:${slot}:${dayKey(now, tz)}`,
+        vigente: () => vigenteFranja(cfg, (c) => c.briefings[slot]),
         compose: async () => {
           const composed = await d.composeBriefing(slot);
           return {
@@ -894,7 +911,7 @@ export class ProactividadRunner {
             text: `Resumen de la ${SLOT_LABEL[slot]}\n\n${composed.text}`,
           };
         },
-        onSettled: () => d.store.markSent(lane, d.now()),
+        onSettled: () => d.store.markSent(lane, now),
       });
     }
 
@@ -906,6 +923,9 @@ export class ProactividadRunner {
         lane,
         prioridad: 'normal',
         clave: `seguimiento:${pending.id}`,
+        vigente: () =>
+          d.store.config().seguimiento.enabled &&
+          d.store.dueSeguimiento(d.now())?.id === pending.id,
         compose: async () => ({ text: seguimientoLine(pending.subject), empty: false }),
         onSettled: () => d.store.setSeguimientoStatus(pending.id, 'sent'),
       });
@@ -918,25 +938,25 @@ export class ProactividadRunner {
       lane,
       prioridad: 'normal',
       clave: `feed:${dayKey(now, tz)}`,
+      vigente: () => vigenteFranja(config.feed, (c) => c.feed),
       compose: async () => {
         const edition = await d.composeFeed();
         if (edition.empty) return { text: edition.text, empty: true };
-        const ideas = d.store.saveIdeas(dayKey(now, tz), edition.ideas, now);
         return {
           text: edition.text,
           empty: false,
-          buttons: feedButtons(ideas),
+          prepareButtons: () => feedButtons(d.store.saveIdeas(dayKey(now, tz), edition.ideas, now)),
           onDelivered: edition.onDelivered,
         };
       },
-      onSettled: () => d.store.markSent('feed', d.now()),
+      onSettled: () => d.store.markSent('feed', now),
     });
   }
 
   /**
-   * Árbitro primero: si dice silencio no se consultan fuentes. Un fallo
-   * libera la reserva; un acuse incierto cierra la franja sin consumir
-   * titulares para no repetir un envío que podría haber llegado.
+   * Dos controles: antes de consultar fuentes y justo antes de iniciar el envío.
+   * La primera reserva no autoriza a mandar una edición obsoleta ni a ignorar
+   * el silencio o la política que cambió durante la composición.
    */
   async #deliver(
     owner: string,
@@ -944,36 +964,59 @@ export class ProactividadRunner {
       lane: string;
       prioridad: PrioridadProactiva;
       clave: string;
+      vigente: () => boolean;
       compose: () => Promise<{
         text: string;
         empty: boolean;
         buttons?: Array<{ label: string; action: string }>;
+        prepareButtons?: () => Array<{ label: string; action: string }>;
         onDelivered?: () => void;
       }>;
       onSettled: () => void;
     },
   ): Promise<ProactividadOutcome> {
-    const decision = this.#deps.arbitro.intentar({
-      carril: job.lane,
-      prioridad: job.prioridad,
-      clave: job.clave,
-    });
-    if (!decision.permitido) {
-      // Una reserva puede liberarse o caducar tras un reinicio. Solo una
-      // entrega ya confirmada cierra la franja o el seguimiento pendiente.
+    const d = this.#deps;
+    const reservar = () =>
+      d.arbitro.intentar({
+        carril: job.lane,
+        prioridad: job.prioridad,
+        clave: job.clave,
+      });
+    const bloqueado = (
+      decision: Extract<DecisionProactiva, { permitido: false }>,
+    ): ProactividadOutcome => {
+      // Una reserva puede liberarse o caducar. Solo una entrega ya confirmada
+      // cierra la franja o el seguimiento pendiente.
       if (decision.motivo === 'duplicado' && !decision.enCurso) job.onSettled();
       return { lane: job.lane, status: 'blocked', motivo: decision.motivo };
+    };
+    const inicial = reservar();
+    if (!inicial.permitido) return bloqueado(inicial);
+    const composed = await job.compose().finally(() => inicial.reserva.liberar());
+    if (d.owner() !== owner || !job.vigente()) {
+      return { lane: job.lane, status: 'stale' };
     }
-    const composed = await job.compose().catch((err: unknown) => {
-      decision.reserva.liberar();
-      throw err;
-    });
     if (composed.empty) {
-      decision.reserva.liberar();
       job.onSettled();
       return { lane: job.lane, status: 'skipped-empty' };
     }
-    const ok = await this.#deps.send(owner, composed.text, composed.buttons).catch(() => null);
+    // Reservar de nuevo sin nuestra reserva anterior: aplica el estado actual
+    // de silencio/presupuesto/dedup, sin contar dos veces este aviso.
+    const decision = reservar();
+    if (!decision.permitido) return bloqueado(decision);
+    let buttons: typeof composed.buttons;
+    try {
+      buttons = composed.prepareButtons?.() ?? composed.buttons;
+    } catch (err) {
+      decision.reserva.liberar();
+      throw err;
+    }
+    let ok: boolean | null;
+    try {
+      ok = await d.send(owner, composed.text, buttons);
+    } catch {
+      ok = null;
+    }
     if (ok === false) {
       decision.reserva.liberar();
       return { lane: job.lane, status: 'send-failed' };
