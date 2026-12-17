@@ -1593,9 +1593,25 @@ export class MemoryStore {
     }
   }
 
-  forget(scope: string, id: string): boolean {
+  /**
+   * Con revisión: borra solo la versión que se seleccionó en ese ámbito.
+   * Sin revisión se conserva el borrado por ID de los demás llamadores.
+   */
+  forget(scope: string, id: string, expected?: MemoryEntry): boolean {
     return withFileLock(this.#lockFile(scope), () => {
       const doc = this.#load(scope);
+      if (expected) {
+        const matches = doc.entries.filter((e) => e.id === id);
+        const current = matches[0];
+        if (
+          matches.length !== 1 ||
+          !current ||
+          firmaHecho(current) !== firmaHecho(expected) ||
+          (this.porTema && this.#conCambiosExternos(scope, doc) !== doc)
+        ) {
+          return false;
+        }
+      }
       const before = doc.entries.length;
       doc.entries = doc.entries.filter((e) => e.id !== id);
       if (doc.entries.length === before) return false;
