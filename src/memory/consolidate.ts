@@ -34,7 +34,13 @@ import { copyFileSync, existsSync, mkdirSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import { localDay, wallClock } from '../datecontext.js';
 import { log } from '../log.js';
-import { type MemoryEntry, type MemoryStore, memoriaCaducada } from '../memory.js';
+import {
+  currentMemorySource,
+  type MemoryEntry,
+  type MemoryStore,
+  memoriaCaducada,
+  PINNED_MEMORY_TAGS,
+} from '../memory.js';
 import type { EntityExtractor } from './entity-extract.js';
 import type { EntityGraphStore } from './entity-graph.js';
 import * as review from './review.js';
@@ -192,6 +198,9 @@ interface Groupable {
   text: string;
   date: string;
   supersededBy: string | null;
+  caduca?: string;
+  tema?: string;
+  tags?: readonly string[];
 }
 
 /**
@@ -229,8 +238,13 @@ export async function groupDuplicates<T extends Groupable>(
   opts: GroupDuplicatesOptions<T> = {},
 ): Promise<DuplicateGroup<T>[]> {
   const live: number[] = [];
+  const day = localDay();
   for (const [i, item] of items.entries()) {
-    if (item.supersededBy === null) live.push(i);
+    // Ni al modelo ni a revisión van notas vencidas. Las reglas aprendidas
+    // tienen su propio ciclo de aprobación y no se heredan por similitud.
+    if (item.supersededBy !== null || memoriaCaducada(item, day)) continue;
+    if (item.tags?.some((t) => PINNED_MEMORY_TAGS.includes(t))) continue;
+    live.push(i);
   }
   const parent = new Map<number, number>(live.map((i) => [i, i]));
   const find = (i: number): number => {
@@ -258,6 +272,7 @@ export async function groupDuplicates<T extends Groupable>(
     }
   }
   const threshold = opts.cosineThreshold ?? COSINE_THRESHOLD;
+  const disputed = new Set<number>();
 
   for (let a = 0; a < live.length; a++) {
     for (let b = a + 1; b < live.length; b++) {
@@ -271,9 +286,13 @@ export async function groupDuplicates<T extends Groupable>(
       // contradictorias del mismo hecho se quedan ambas, aunque el modelo las
       // vea casi identicas.
       if (isPolarityConflict(ta, tb) || review.isContradiction(ta, tb)) {
+        disputed.add(ia);
+        disputed.add(ib);
         if (itemA && itemB) opts.onPolarityConflict?.(itemA, itemB);
         continue;
       }
+      // No mover temas ni cambiar la vigencia por deduplicación.
+      if (itemA?.tema !== itemB?.tema || itemA?.caduca !== itemB?.caduca) continue;
       let dup = lexicalDuplicate(ta, tb);
       if (!dup) {
         const va = vectors.get(ia);
@@ -291,7 +310,8 @@ export async function groupDuplicates<T extends Groupable>(
   }
   const groups: DuplicateGroup<T>[] = [];
   for (const members of byRoot.values()) {
-    if (members.length < 2) continue;
+    // Un tercer vecino semántico tampoco puede unir dos versiones opuestas.
+    if (members.length < 2 || members.some((i) => disputed.has(i))) continue;
     const canonical = pickCanonical(items as T[], members);
     groups.push({
       canonical,
@@ -326,20 +346,10 @@ export function applyScopeGroups(
   let merged = 0;
   let created = 0;
   for (const group of groups) {
-    const canonical = entries[group.canonical];
-    if (!canonical) continue;
-    const members = [group.canonical, ...group.absorbed]
-      .map((i) => entries[i])
-      .filter((e): e is MemoryEntry => e !== undefined);
-    if (members.length < 2) continue;
-    const tags = [...new Set([...members.flatMap((e) => e.tags), CONSOLIDATE_TAG])];
+    const members = [group.canonical, ...group.absorbed].map((i) => entries[i]);
+    if (!members.every((e): e is MemoryEntry => e !== undefined)) continue;
     try {
-      store.remember(scope, canonical.text, {
-        tags,
-        supersedes: members.map((e) => e.id),
-        ...(canonical.tema ? { tema: canonical.tema } : {}),
-        ...(canonical.caduca ? { caduca: canonical.caduca } : {}),
-      });
+      if (!store.mergeCurrent(scope, members, CONSOLIDATE_TAG)) continue;
       merged += members.length;
       created += 1;
     } catch (err) {
@@ -435,6 +445,12 @@ export function applyProfileGroups(
   }
   if (pendingRemoved === 0) return { removed: 0, appended: 0 };
 
+  // savePerfil sustituye el documento completo: si cambió durante el
+  // cálculo, incluso una línea ajena a la fusión, deja la pasada para mañana.
+  const current = parseProfileEntries(snapshot);
+  if (current.length !== entries.length || entries.some((e, i) => current[i] !== e)) {
+    return { removed: 0, appended: 0 };
+  }
   const nextEntries = [...kept, ...toAppend];
   const saved = snapshot.savePerfil(nextEntries.join(ENTRY_SEPARATOR));
   if (!saved.ok) {
@@ -483,6 +499,18 @@ export interface EntityLinkingOpts {
   maxFacts?: number;
 }
 
+/** Una lectura por lote después de la espera, no una por cada identificador.
+ * La hora de inicio del proceso no congela el día válido de una nota.
+ */
+function currentSources(store: MemoryStore, scopes: readonly string[]) {
+  const current = new Map<string, (e: MemoryEntry) => boolean>();
+  const day = localDay();
+  for (const [scope, entries] of store.allByScope(scopes)) {
+    current.set(scope, currentMemorySource(entries, day));
+  }
+  return (scope: string, entry: MemoryEntry) => current.get(scope)?.(entry) ?? false;
+}
+
 /**
  * Grafo de entidades: persona/proyecto/fecha de los hechos que la pasada
  * dejo escritos en los scopes tocados. El perfil queda fuera a proposito:
@@ -497,44 +525,33 @@ export async function linkEntitiesInScopes(
   nowMs: number,
 ): Promise<number> {
   const maxFacts = Math.max(1, Math.floor(opts.maxFacts ?? 150));
-  const today = localDay(nowMs);
-  const facts: Array<{ scope: string; id: string; text: string }> = [];
-  for (const scope of scopes) {
-    for (const entry of store.allIn([scope])) {
+  const scheduled = localDay(nowMs);
+  const actual = localDay();
+  const today = actual > scheduled ? actual : scheduled;
+  const facts: Array<{ scope: string; entry: MemoryEntry }> = [];
+  for (const [scope, entries] of store.allByScope(scopes)) {
+    for (const entry of entries) {
       if (entry.supersededBy !== null) continue;
       // Un hecho con caducidad ya vencida no pasa por el modelo: gastar una
       // llamada en texto muerto y conservar sus entidades sería doble error.
       if (memoriaCaducada(entry, today)) continue;
-      facts.push({ scope, id: entry.id, text: entry.text });
+      facts.push({ scope, entry });
     }
   }
   // Lo nuevo primero: con tope, el grafo cubre lo que mas se consulta.
   const batch = facts.slice(-maxFacts);
   if (batch.length === 0) return 0;
-  const extracted = await opts.extract(batch.map((f) => f.text));
+  const extracted = await opts.extract(batch.map((f) => f.entry.text));
+  const valid = currentSources(store, [...new Set(batch.map((f) => f.scope))]);
   let linked = 0;
   for (let i = 0; i < batch.length; i++) {
     const fact = batch[i];
-    if (!fact) continue;
-    // Revalidación tras el await (auditoría R3): mientras el modelo extraía,
-    // el hecho pudo ser olvidado, sustituido, corregido o caducar. Enlazar
-    // desde el snapshot viejo RECREARÍA en el grafo lo que el usuario acaba
-    // de borrar. En el daemon monoproceso las lecturas/escrituras del store
-    // son síncronas, así que releer aquí cierra el intercalado: todo lo que
-    // sigue (upsert/link) es síncrono y nadie puede colarse en medio.
-    const vigente = store.get(fact.scope, fact.id);
-    if (
-      !vigente ||
-      vigente.text !== fact.text ||
-      vigente.supersededBy !== null ||
-      memoriaCaducada(vigente, localDay(Date.now()))
-    ) {
-      continue;
-    }
+    // No volver a enlazar lo olvidado o corregido mientras se extraía.
+    if (!fact || !valid(fact.scope, fact.entry)) continue;
     for (const ent of extracted[i] ?? []) {
       const entityId = opts.graph.upsert(ent.kind, ent.name, nowMs);
       if (entityId == null) continue;
-      opts.graph.link(entityId, 'fact', `${fact.scope}:${fact.id}`, nowMs);
+      opts.graph.link(entityId, 'fact', `${fact.scope}:${fact.entry.id}`, nowMs);
       linked++;
     }
   }
@@ -637,7 +654,8 @@ export async function runConsolidation(opts: {
     contradictionsQueued: 0,
   };
   const reviewQueuePath = opts.reviewQueuePath?.trim() || undefined;
-  const pendingContradictions: PendingContradiction[] = [];
+  const memoryConflicts: { scope: string; left: MemoryEntry; right: MemoryEntry }[] = [];
+  const profileConflicts: PendingContradiction[] = [];
 
   const copiados = new Set<string>();
   const backup = (file: string): void => {
@@ -661,13 +679,7 @@ export async function runConsolidation(opts: {
       embedder: opts.embedder,
       onPolarityConflict: reviewQueuePath
         ? (left, right) => {
-            pendingContradictions.push({
-              a: left.text,
-              b: right.text,
-              aId: left.id,
-              bId: right.id,
-              note: scope,
-            });
+            memoryConflicts.push({ scope, left, right });
           }
         : undefined,
     });
@@ -700,7 +712,7 @@ export async function runConsolidation(opts: {
       embedder: opts.embedder,
       onPolarityConflict: reviewQueuePath
         ? (left, right) => {
-            pendingContradictions.push({
+            profileConflicts.push({
               a: left.text,
               b: right.text,
               note: 'perfil',
@@ -715,8 +727,23 @@ export async function runConsolidation(opts: {
     report.profile = applyProfileGroups(opts.snapshot, profileEntries, profileGroups);
   }
 
-  if (reviewQueuePath) {
-    report.contradictionsQueued = queueContradictions(reviewQueuePath, pendingContradictions);
+  if (reviewQueuePath && (memoryConflicts.length || profileConflicts.length)) {
+    // La cola también persiste texto. Revalidar tras la ÚLTIMA espera, no
+    // solo al terminar cada chat. No serializar los metadatos de las notas.
+    const valid = currentSources(opts.store, [
+      ...new Set(memoryConflicts.map(({ scope }) => scope)),
+    ]);
+    const pending: PendingContradiction[] = [];
+    for (const { scope, left, right } of memoryConflicts) {
+      if (valid(scope, left) && valid(scope, right)) {
+        pending.push({ a: left.text, b: right.text, aId: left.id, bId: right.id, note: scope });
+      }
+    }
+    if (profileConflicts.length) {
+      const profile = new Set(parseProfileEntries(opts.snapshot));
+      pending.push(...profileConflicts.filter((c) => profile.has(c.a) && profile.has(c.b)));
+    }
+    report.contradictionsQueued = queueContradictions(reviewQueuePath, pending);
   }
 
   // Grafo de entidades sobre los scopes que la pasada escribio. Un fallo aqui
