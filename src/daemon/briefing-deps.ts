@@ -46,13 +46,14 @@ import { activeDeliveries } from '../mail/deliveries.js';
 import { briefingDeliveries } from '../mail/deliveries-text.js';
 import { upcomingDates } from '../memory/fechas.js';
 import { ENTRY_SEPARATOR, type MemorySnapshot } from '../memory/snapshot.js';
-import { type MemoryStore, memoryScopesFor } from '../memory.js';
+import { type MemoryStore, memoriaCaducada, memoryScopesFor } from '../memory.js';
 import {
   type Resumidor,
   resumirTemas,
   type TemasStore,
   type tarjetasDeTemas,
 } from '../noticias-temas.js';
+import { isOwnerPrivateScope } from '../owner-scope.js';
 import { paths } from '../paths.js';
 import type { ProactividadStore } from '../proactividad.js';
 import type { RoutineRunner } from '../routines.js';
@@ -260,13 +261,17 @@ export function createBriefingDeps(deps: BriefingDepsInput): {
     dates: () => {
       const owner = briefingOwner();
       const key = owner ? ownerChatKey(owner) : undefined;
-      const remembered = key
-        ? memory
-            .allIn(memoryScopesFor(key).read)
-            .filter((e) => !e.supersededBy)
-            .map((e) => e.text)
-        : [];
-      return upcomingDates([...snapshot.load().split(ENTRY_SEPARATOR), ...remembered], new Date());
+      if (!owner || !key || !isOwnerPrivateScope(key, owner)) return [];
+      const now = new Date();
+      const today = localDay(now);
+      // threadChatKeys da la clave del chat sin #main. Lee también las notas
+      // antiguas del mismo DM, sin ampliar a otras superficies del dueño.
+      const scopes = key.includes('#') ? memoryScopesFor(key).read : [`${key}#main`, key];
+      const remembered = memory
+        .allIn(scopes)
+        .filter((e) => e.supersededBy === null && !memoriaCaducada(e, today))
+        .map((e) => e.text);
+      return upcomingDates([...snapshot.load().split(ENTRY_SEPARATOR), ...remembered], now);
     },
     goals: () => {
       const owner = briefingOwner();
