@@ -710,6 +710,7 @@ export { type TvButtonAction, tvButtonAction } from './daemon/tv-button.js';
 // reexportan para no cambiar ningún import existente (tests incluidos).
 import { createBandejaDaemon } from './daemon/bandeja-daemon.js';
 import { askDomain } from './daemon/browser-approval.js';
+import { browserSitesReply } from './daemon/browser-sites.js';
 
 import { createComandosCorreoOjo } from './daemon/comandos-correo-ojo.js';
 import { createComandosDirecto } from './daemon/comandos-directo.js';
@@ -6319,6 +6320,27 @@ async function serveCommand(control?: ControlStartup): Promise<number> {
     const gates = [...threads.values()].map((thread) => thread.gate);
     // «/permisos preguntar …»: reglas «pregúntame antes de …» (Grok Bot, solo más estrictas).
     const permisosSub = (args.trim().split(/\s+/)[0] ?? '').toLowerCase();
+    if (permisosSub === 'sitios') {
+      const result = browserSitesReply(inbound, args.trim().slice(permisosSub.length).trim(), {
+        ownerId: vigilanteOwnerId,
+        account: telegram.account,
+        activeTopic: (chat) => activeTopic.get(chat),
+        replyThread: (chat, id) =>
+          messageThread.durable(`${chat}:${id}`)?.threadKey ??
+          goalNotifier.scopeBySentId(chat, id) ??
+          undefined,
+        browserFor,
+      });
+      // No citar la entrada: el dueño puede haber pegado una URL privada entera.
+      await say(inbound, result.text, {
+        quote: false,
+        format: 'marks',
+        onSent: result.scope
+          ? threadForSentIds(messageThread, chatKey(inbound), result.scope)
+          : undefined,
+      });
+      return;
+    }
     if (permisosSub === 'preguntar') {
       const rest = args.trim().slice(permisosSub.length).trim();
       await say(

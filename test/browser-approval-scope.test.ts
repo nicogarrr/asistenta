@@ -6,6 +6,7 @@ import { DOMAIN_GRANT_TTL_MS, DOMAIN_GRANTS_FILE } from '../src/browser/grants.j
 import { BrowserService } from '../src/browser/service.js';
 import type { ApprovalChoice } from '../src/channels/telegram.js';
 import { askDomain } from '../src/daemon/browser-approval.js';
+import { browserSitesReply } from '../src/daemon/browser-sites.js';
 
 // Sin red ni Chromium. Cada goto pasa por la ruta de documentos del BrowserService
 // real; la misma navegación debe consumir una sola respuesta, nunca dos.
@@ -187,6 +188,7 @@ describe('consentimiento de navegación desde el daemon', () => {
     const question = offerApproval.mock.calls[0]?.[2];
     expect(question).toContain('ejemplo.test');
     expect(question).toContain('90 días');
+    expect(question).toContain('/permisos sitios');
     expect(question).toContain('90 s');
     expect(question).not.toContain('q=x');
     expect(question).toContain('este hilo');
@@ -276,5 +278,129 @@ describe('consentimiento de navegación desde el daemon', () => {
     expect(existsSync(file)).toBe(true);
     expect(readFileSync(file, 'utf8')).toBe(old);
     expect(make().service.grantedDomains(A)).toEqual(['ejemplo.test']);
+  });
+});
+
+describe('revocación de permisos de navegador por origen', () => {
+  it('el dueño consulta y revoca navegaciones sin revelar la ruta ni afectar al otro origen', async () => {
+    const { service, offerApproval } = make(always, session);
+    await service.open(A, url);
+    await service.open(A, 'https://otro.test/cuenta?dato=privado');
+    const dm = {
+      channel: 'telegram',
+      account: 'main',
+      chatId: '42',
+      userId: '42',
+      authorised: true,
+      text: '/permisos sitios',
+      messageId: '8',
+      receivedAt: new Date(0).toISOString(),
+    };
+    const command = (args: string) =>
+      browserSitesReply(dm, args, {
+        ownerId: 42,
+        account: 'main',
+        activeTopic: () => 'principal',
+        replyThread: () => undefined,
+        browserFor: () => service,
+      });
+    const result = command('');
+    expect(result.scope).toBe(A);
+    expect(result.text).toContain('Siempre hasta');
+    expect(result.text).toContain('Por ahora hasta');
+    expect(result.text).toContain('https://ejemplo.test');
+    expect(result.text).not.toMatch(/q=x|\/ruta|detalle|privado|cuenta/);
+    expect(command(`revocar ${url}`).text).not.toContain('q=x');
+    expect(service.sitePermissions(A)).toHaveLength(2);
+    expect(command('revocar https://ejemplo.test').text).toContain('He retirado');
+    await service.open(A, 'https://otro.test');
+    expect(offerApproval).toHaveBeenCalledTimes(2);
+    await expect(service.open(A, url)).rejects.toThrow(/autoriz/);
+    expect(command('').text).not.toContain('`https://ejemplo.test`');
+  });
+
+  it('solo retira el protocolo, dominio y puerto elegidos sin tocar otras cuentas ni otros hilos', async () => {
+    const target = 'https://ejemplo.test';
+    const keep = [
+      'http://ejemplo.test',
+      'https://ejemplo.test:8443',
+      'https://www.ejemplo.test',
+      'https://cuenta.ejemplo.test',
+    ];
+    const others = [
+      'telegram:main:42#otro',
+      'telegram:otra:42#principal',
+      'telegram:main:7#principal',
+    ];
+    const { service } = make(always, ...keep.map(() => always), ...others.map(() => always));
+    for (const origin of [target, ...keep]) await service.open(A, origin);
+    for (const other of others) await service.open(other, target);
+    const second = make().service;
+    expect(second.sitePermissions(A)).toHaveLength(5);
+    expect(second.revokeOrigin(A, target)).toBe(true);
+    expect(second.revokeOrigin(A, target)).toBe(false);
+    await expect(service.open(A, url)).rejects.toThrow(/autoriz/);
+    await service.closeAll();
+    const fresh = make();
+    expect(
+      fresh.service
+        .sitePermissions(A)
+        .map((g) => g.origin)
+        .sort(),
+    ).toEqual(keep.sort());
+    for (const other of others) await fresh.service.open(other, target);
+    expect(fresh.offerApproval).not.toHaveBeenCalled();
+    await expect(fresh.service.open(A, url)).rejects.toThrow(/autoriz/);
+  });
+
+  it('otro servicio del proceso retira el permiso temporal sin dejar nada en disco', async () => {
+    const { service } = make(session, session);
+    await service.open(A, url);
+    await service.open(A, 'https://otro.test');
+    const second = make().service;
+    expect(second.sitePermissions(A)).toHaveLength(2);
+    expect(second.sitePermissions(A)[0]?.scope).toBe('session');
+    expect(second.revokeOrigin(A, 'https://ejemplo.test')).toBe(true);
+    await expect(service.open(A, url)).rejects.toThrow(/autoriz/);
+    await service.open(A, 'https://otro.test');
+    expect(existsSync(join(dir, DOMAIN_GRANTS_FILE))).toBe(false);
+    await service.close(A);
+    expect(second.sitePermissions(A)).toEqual([]);
+  });
+
+  it('una respuesta tardía no repone lo retirado; no cancela otro origen', async () => {
+    const here = make(),
+      other = make();
+    const answer = Promise.withResolvers<ApprovalChoice>();
+    here.offerApproval.mockImplementationOnce(() => answer.promise);
+    other.offerApproval.mockImplementationOnce(() => answer.promise);
+    const first = here.service.open(A, url);
+    const second = other.service.open(A, 'https://otro.test');
+    await vi.waitFor(() => {
+      expect(here.offerApproval).toHaveBeenCalledOnce();
+      expect(other.offerApproval).toHaveBeenCalledOnce();
+    });
+    expect(make().service.revokeOrigin(A, 'https://ejemplo.test')).toBe(true);
+    answer.resolve(always);
+    await expect(first).rejects.toThrow(/autoriz/);
+    await second;
+    expect(make().service.grantedDomains(A)).toEqual(['otro.test']);
+  });
+
+  it('el origen no acepta rutas ni consultas y no reescribe datos ajenos ni archivos ilegibles', async () => {
+    const { service } = make(always);
+    await service.open(A, url);
+    const file = join(dir, DOMAIN_GRANTS_FILE);
+    const original = JSON.parse(readFileSync(file, 'utf8'));
+    const other = { origin: 'https://otro.test', scope: 'pendiente', futureField: 1 };
+    original[A].push(other);
+    writeFileSync(file, JSON.stringify(original));
+    expect(service.revokeOrigin(A, url)).toBe(false);
+    expect(service.revokeOrigin(A, 'https://ejemplo.test')).toBe(true);
+    expect(JSON.parse(readFileSync(file, 'utf8'))[A]).toEqual([other]);
+    writeFileSync(file, '{');
+    expect(() => service.sitePermissions(A)).toThrow();
+    expect(() => service.revokeOrigin(A, 'https://ejemplo.test')).toThrow();
+    expect(readFileSync(file, 'utf8')).toBe('{');
   });
 });

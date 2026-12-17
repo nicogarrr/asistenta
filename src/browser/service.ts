@@ -8,7 +8,7 @@ import {
   statSync,
   writeFileSync,
 } from 'node:fs';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import vm from 'node:vm';
 import type { BrowserContext, Frame, Locator, Page } from 'playwright';
 import { modoAhorro } from '../ahorro.js';
@@ -27,6 +27,7 @@ import {
   DOMAIN_GRANTS_FILE,
   DOMAIN_SESSION_MS,
   type DomainGrant,
+  isGrantOrigin,
   makeGrant,
   parseGrants,
   revokeGrant,
@@ -716,6 +717,16 @@ function documentUrl(raw: string): string {
   return url.href;
 }
 
+// Solo mientras la sesión está viva. Permite revocar también en otras instancias
+// del proceso para este mismo perfil e hilo, sin compartirles permisos al navegar.
+interface SiteAccess {
+  file: string;
+  scope: string;
+  temporary: Map<string, number>;
+  pending: Set<{ origin: string }>;
+}
+const liveSites = new Set<SiteAccess>();
+
 interface Session {
   context: BrowserContext;
   page: Page;
@@ -749,7 +760,7 @@ interface Session {
   /** vm context holding `page`, `state` and what the agent put on it. */
   sandbox: vm.Context;
   /** Permisos temporales del hilo y comprobantes efímeros por pestaña. */
-  temporary: Map<string, number>;
+  sites: SiteAccess;
   navigation: Map<Frame, NavigationTicket>;
   revision: number;
   /** Serialises code evaluation: two scripts sharing JS state cannot overlap. */
@@ -1476,6 +1487,7 @@ export class BrowserService {
   #evictDeadSession(scope: string, session: Session): void {
     if (this.#sessions.get(scope) !== session) return;
     this.#sessions.delete(scope);
+    liveSites.delete(session.sites);
     this.#lastUse.delete(scope);
     if (session.adSkip.timer) {
       clearTimeout(session.adSkip.timer);
@@ -1722,7 +1734,7 @@ export class BrowserService {
       // it cannot build new code from strings or wasm, which removes the eval/Function
       // side of the escape surface.
       sandbox: vm.createContext({}, { codeGeneration: { strings: false, wasm: false } }),
-      temporary: new Map(),
+      sites: { file: resolve(this.#grantsFile()), scope, temporary: new Map(), pending: new Set() },
       navigation: new Map(),
       revision: 0,
       tail: Promise.resolve(),
@@ -1737,6 +1749,7 @@ export class BrowserService {
       },
     };
     this.#sessions.set(scope, session);
+    liveSites.add(session.sites);
     if (sharedKey) sharedProfileHolders.set(dir, { service: this, scope });
 
     context.on('close', () => {
@@ -1958,7 +1971,7 @@ export class BrowserService {
     return parsed as Record<string, unknown>;
   }
 
-  #saveGrants(scope: string, grants: DomainGrant[]): void {
+  #saveGrants(scope: string, grants: unknown[]): void {
     const all = { ...this.#readGrants(), [scope]: grants };
     mkdirSync(this.#options.profilesDir, { recursive: true });
     const tmp = uniqueTmpPath(this.#grantsFile());
@@ -1980,6 +1993,78 @@ export class BrowserService {
     }
   }
 
+  /** Lectura estricta para que el comando no dé por vacía una lista ilegible. */
+  #entries(scope: string): unknown[] {
+    const records = this.#readGrants()[scope];
+    if (records === undefined) return [];
+    if (!Array.isArray(records)) throw new Error('Lista de sitios no válida');
+    return records;
+  }
+
+  #activeSites(scope: string): SiteAccess[] {
+    const file = resolve(this.#grantsFile());
+    return [...liveSites].filter((s) => s.scope === scope && s.file === file);
+  }
+
+  /** Inspección del dueño. No abre un perfil, no llama a la red ni guarda visitas. */
+  sitePermissions(scope: string) {
+    const now = Date.now();
+    const sites = new Map<string, { scope: 'always' | 'session'; expiresAt: number }>();
+    for (const session of this.#activeSites(scope)) {
+      for (const [origin, expiresAt] of session.temporary) {
+        if (expiresAt > now && expiresAt > (sites.get(origin)?.expiresAt ?? 0)) {
+          sites.set(origin, { scope: 'session', expiresAt });
+        }
+      }
+    }
+    for (const grant of parseGrants(this.#entries(scope), now)) {
+      sites.set(grant.origin, { scope: grant.scope, expiresAt: grant.expiresAt });
+    }
+    return [...sites]
+      .map(([origin, entry]) => ({ origin, ...entry }))
+      .sort((a, b) => a.origin.localeCompare(b.origin));
+  }
+
+  get automaticNavigation(): boolean {
+    return this.#options.policy.autoApprove === true;
+  }
+
+  /**
+   * Solo el origen nombrado en este hilo. No usar revokeDomain: su contrato
+   * incluye subdominios y todos los puertos. Las entradas ajenas se conservan
+   * tal cual, también si alguna no se entiende o está caducada.
+   */
+  revokeOrigin(scope: string, origin: string): boolean {
+    if (!isGrantOrigin(origin)) return false;
+    let removed = false;
+    for (const session of this.#activeSites(scope)) {
+      if (session.temporary.delete(origin)) removed = true;
+      for (const pending of session.pending) {
+        if (pending.origin === origin) {
+          session.pending.delete(pending);
+          removed = true;
+        }
+      }
+    }
+    const records = this.#entries(scope);
+    const keep = records.filter(
+      (item) =>
+        !(
+          item &&
+          typeof item === 'object' &&
+          'origin' in item &&
+          item.origin === origin &&
+          'scope' in item &&
+          item.scope === 'always'
+        ),
+    );
+    if (keep.length !== records.length) {
+      this.#saveGrants(scope, keep);
+      removed = true;
+    }
+    return removed;
+  }
+
   /** Revoca también permisos temporales. No confirma el borrado si falla el disco. */
   revokeDomain(scope: string, host: string): string[] {
     const session = this.#sessions.get(scope);
@@ -1988,10 +2073,10 @@ export class BrowserService {
     if (removed.length) this.#saveGrants(scope, [...grants.values()]);
     if (session) {
       session.revision++;
-      for (const key of session.temporary.keys()) {
+      for (const key of session.sites.temporary.keys()) {
         const site = urlHostname(key);
         if (site && domainCovers(host, site)) {
-          session.temporary.delete(key);
+          session.sites.temporary.delete(key);
           if (!removed.includes(site)) removed.push(site);
         }
       }
@@ -2241,22 +2326,27 @@ export class BrowserService {
       return 'once';
     }
     const revision = session.revision;
+    const request = { origin };
+    session.sites.pending.add(request);
+    let current = false;
     this.#busy.set(scope, (this.#busy.get(scope) ?? 0) + 1);
     let choice: DomainDecision;
     try {
       choice = await this.#options.policy.approve(scope, host, reason, origin);
     } finally {
+      current = session.sites.pending.delete(request);
       this.#busy.set(scope, (this.#busy.get(scope) ?? 1) - 1);
       this.#lastUse.set(scope, Date.now());
     }
-    if (this.#sessions.get(scope) !== session || revision !== session.revision) return false;
+    if (!current || this.#sessions.get(scope) !== session || revision !== session.revision)
+      return false;
     if (choice === true) return 'once'; // Interfaz antigua: un sí no especifica duración.
     if (!choice || choice.approved !== true) return false;
     if (choice.scope === 'once') return 'once';
     const grant = makeGrant(host, Date.now(), origin);
     if (!grant) return false;
     if (choice.scope === 'session') {
-      session.temporary.set(origin, Date.now() + DOMAIN_SESSION_MS);
+      session.sites.temporary.set(origin, Date.now() + DOMAIN_SESSION_MS);
     } else if (choice.scope === 'always') {
       try {
         const grants = this.listDomainGrants(scope).filter((g) => g.origin !== origin);
@@ -2274,11 +2364,12 @@ export class BrowserService {
 
   #granted(scope: string, session: Session, origin: string): boolean {
     const now = Date.now();
-    for (const [site, until] of session.temporary) {
-      if (until <= now) session.temporary.delete(site);
+    for (const [site, until] of session.sites.temporary) {
+      if (until <= now) session.sites.temporary.delete(site);
     }
     return (
-      session.temporary.has(origin) || this.listDomainGrants(scope).some((g) => g.origin === origin)
+      session.sites.temporary.has(origin) ||
+      this.listDomainGrants(scope).some((g) => g.origin === origin)
     );
   }
 
@@ -4006,6 +4097,7 @@ export class BrowserService {
     const session = this.#sessions.get(scope);
     if (!session) return;
     this.#sessions.delete(scope);
+    liveSites.delete(session.sites);
     this.#lastUse.delete(scope);
     // The poll holds a reference to the session and would keep evaluating against a
     // closed context, throwing on every tick for as long as the daemon runs.
