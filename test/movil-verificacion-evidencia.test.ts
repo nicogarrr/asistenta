@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { expect, it } from 'vitest';
 import { pasoMovil, unverifiedDone } from '../src/core/hecho.js';
+import { encodePng } from '../src/entregables/png.js';
 import { type PuenteFetch, PuenteMovil } from '../src/movil/puente.js';
 import { GuardiaRunMovil } from '../src/movil/run-guard.js';
 import { createMovilControlTool } from '../src/tools/movil-control.js';
@@ -121,4 +122,98 @@ it('frena el toque si una vista antigua solo era un aviso sin controles', async 
   const r = await tool.execute('m', { ...gesto, vista });
   expect(r.details).toMatchObject({ entrega: 'no-enviado', vistaInvalida: true });
   expect(toques()).toBe(0);
+});
+
+const pngBueno = encodePng(1, 1, new Uint8Array([0x3e, 0x8d, 0xaf]));
+const base64Bueno = pngBueno.toString('base64');
+
+function puenteConCaptura(captura: unknown) {
+  const acciones: string[] = [];
+  const guardia = new GuardiaRunMovil();
+  const puente = new PuenteMovil('http://127.0.0.1', 'token-de-prueba', async (_, init) => {
+    const { accion } = JSON.parse(init?.body ?? '{}');
+    acciones.push(accion);
+    if (captura === 'puente-no-disponible' && accion === 'pantalla') {
+      throw Object.assign(new Error('Puente ficticio desconectado'), { code: 'ECONNREFUSED' });
+    }
+    const respuesta = {
+      ok: true,
+      texto: 'Respuesta ficticia',
+      ...(accion === 'pantalla' && captura !== undefined ? { imagen_png_base64: captura } : {}),
+    };
+    return { ok: true, status: 200, text: async () => JSON.stringify(respuesta) };
+  });
+  const tool = createMovilControlTool(() => puente, { guardia, cuentaAtrasMs: 0 });
+  return { acciones, guardia, tool };
+}
+
+const resultadoPantalla = { ...leer, action: 'pantalla' } as const;
+
+const corrupto = Buffer.from(pngBueno);
+corrupto[41] = (corrupto[41] ?? 0) ^ 1;
+
+it.each([
+  ['ausente', undefined, 'sin-captura'],
+  ['vacía', '', 'sin-captura'],
+  ['texto base64', 'aG9sYQ==', 'captura-invalida'],
+  ['base64 no válido', '!!!=', 'captura-invalida'],
+  [
+    'base64 no canónico',
+    `${base64Bueno.slice(0, 20)}    ${base64Bueno.slice(20)}`,
+    'captura-invalida',
+  ],
+  ['solo firma PNG', 'iVBORw0KGgo=', 'captura-invalida'],
+  [
+    'cabecera e IEND sin datos',
+    Buffer.concat([pngBueno.subarray(0, 33), pngBueno.subarray(-12)]).toString('base64'),
+    'captura-invalida',
+  ],
+  ['PNG truncado', pngBueno.subarray(0, -4).toString('base64'), 'captura-invalida'],
+  ['CRC de datos incorrecto', corrupto.toString('base64'), 'captura-invalida'],
+])('una captura %s no verifica ni reintenta', async (_, captura, problema) => {
+  const { acciones, guardia, tool } = puenteConCaptura(captura);
+  await tool.execute('m', { ...gesto, finalidad: 'enviar', objetivo: 'prueba local' });
+  const antes = acciones.length;
+  const r = await tool.execute('v', resultadoPantalla);
+  expect(r.details).not.toHaveProperty('verificado');
+  expect(r.details).toMatchObject({ problema_lectura: problema });
+  expect(r.content.every((c) => c.type !== 'image')).toBe(true);
+  expect(guardia.estado('iphone').needs).toHaveLength(1);
+  expect(acciones.slice(antes)).toEqual(['pantalla']);
+});
+
+it('un PNG estructuralmente válido conserva la lectura y correlación con el run', async () => {
+  const { acciones, guardia, tool } = puenteConCaptura(pngBueno.toString('base64'));
+  await tool.execute('m', { ...gesto, finalidad: 'enviar', objetivo: 'prueba local' });
+  const r = await tool.execute('v', resultadoPantalla);
+  expect(r.details).toMatchObject({ entrega: 'hecho', verificado: 'a' });
+  expect(r.content).toContainEqual({
+    type: 'image',
+    mimeType: 'image/png',
+    data: pngBueno.toString('base64'),
+  });
+  expect(guardia.estado('iphone').needs).toEqual([]);
+  expect(acciones).toEqual(['tocar', 'pantalla']);
+});
+
+it('una captura sin evidencia se distingue de no llegar al puente', async () => {
+  const { acciones, tool } = puenteConCaptura('puente-no-disponible');
+  const r = await tool.execute('v', resultadoPantalla);
+  expect(r.details).toMatchObject({ entrega: 'no-enviado' });
+  expect(r.details).not.toHaveProperty('problema_lectura');
+  expect(r.details).not.toHaveProperty('verificado');
+  expect(r.content[0]).toMatchObject({
+    type: 'text',
+    text: expect.stringMatching(/puente Stardive no responde/),
+  });
+  expect(acciones).toEqual(['pantalla']);
+});
+
+it('el árbol vacío tiene un problema de evidencia sin certificar ni repetir', async () => {
+  const { tool, toques } = simular({ ok: true, texto: 'Sin elementos. Prueba pantalla.' });
+  await tool.execute('m', { ...gesto, finalidad: 'enviar', objetivo: 'prueba local' });
+  const r = await tool.execute('v', leer);
+  expect(r.details).toMatchObject({ problema_lectura: 'sin-controles' });
+  expect(r.details).not.toHaveProperty('verificado');
+  expect(toques()).toBe(1);
 });

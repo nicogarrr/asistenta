@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { encodePng } from '../src/entregables/png.js';
 import { type PuenteFetch, PuenteMovil, puenteActivo } from '../src/movil/puente.js';
 import { Gate } from '../src/permissions.js';
 import { createMovilControlTool } from '../src/tools/movil-control.js';
@@ -18,7 +19,14 @@ function puenteFalso(opts: { rechaza?: boolean } = {}) {
     const accion = (llamadas.at(-1)?.body.accion as string) ?? '';
     const cuerpo =
       accion === 'pantalla'
-        ? { ok: true, entrega: 'hecho', texto: 'Pantalla.', imagen_png_base64: 'aG9sYQ==' }
+        ? {
+            ok: true,
+            entrega: 'hecho',
+            texto: 'Pantalla.',
+            imagen_png_base64: encodePng(1, 1, new Uint8Array([0x3e, 0x8d, 0xaf])).toString(
+              'base64',
+            ),
+          }
         : accion === 'leer'
           ? { ok: true, entrega: 'hecho', texto: '«Enviar» centro (100, 200) [pulsable]' }
           : { ok: true, entrega: 'hecho', texto: 'Hecho.' };
