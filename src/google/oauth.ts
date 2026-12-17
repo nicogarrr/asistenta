@@ -28,7 +28,7 @@ export const GOOGLE_SCOPES = {
   drive: ['https://www.googleapis.com/auth/drive.readonly'],
   gmailRead: ['https://www.googleapis.com/auth/gmail.readonly'],
 } as const;
-/** Lo que pide «conectar»: calendario (leer y escribir), contactos y Drive (solo lectura). */
+/** Paquete histórico de /google en Telegram. La CLI elige funciones explícitas. */
 export const DEFAULT_SCOPES: string[] = [
   ...GOOGLE_SCOPES.calendar,
   ...GOOGLE_SCOPES.calendarWrite,
@@ -60,17 +60,58 @@ export function tienePermiso(granted: readonly string[], p: GooglePermiso): bool
 /** Frase para cuando falta un permiso: el siguiente paso, sin jerga. */
 export function faltaPermiso(p: GooglePermiso, marco = false): string {
   if (p === 'gmail') {
-    // Consentimiento incremental del marco de conectores: solo la casilla de Gmail.
+    // Consentimiento por función del marco de conectores: solo la casilla de Gmail.
     return 'Para leer tu Gmail (solo lectura, por API) necesito tu permiso de Google (una vez). En el PC, con PA_CONECTORES_OAUTH=1: pa conexiones oauth conectar gmail, y acepta solo la casilla de Gmail. Pasos en docs/conectores-oauth.md.';
   }
   if (marco && (p === 'calendar' || p === 'drive')) {
-    // Por el marco de conectores el consentimiento es incremental: solo la
+    // Por el marco de conectores el consentimiento es por función: solo la
     // casilla readonly de ese conector, no «todas las casillas» de /google.
     const id = p === 'calendar' ? 'calendario' : 'drive';
     const nombre = p === 'calendar' ? 'Google Calendar' : 'Google Drive';
     return `Para ${PERMISO_TEXTO[p]} (solo lectura, por el marco de conectores) necesito tu permiso de Google (una vez). En el PC, con PA_CONECTORES_OAUTH=1: pa conexiones oauth conectar ${id}, y acepta solo la casilla de ${nombre}. Pasos en docs/conectores-oauth.md.`;
   }
   return `Para ${PERMISO_TEXTO[p]} necesito que vuelvas a darle permiso a Google (una vez). Escribe /google conectar estando en el PC y acepta todas las casillas.`;
+}
+
+/** Nombres aceptados por la CLI. Gmail solo se autoriza desde el marco de lectura. */
+export const CLI_GOOGLE = {
+  calendario: { scope: GOOGLE_SCOPES.calendar[0], nombre: 'leer el calendario' },
+  'editar-calendario': {
+    scope: GOOGLE_SCOPES.calendarWrite[0],
+    nombre: 'crear, mover y borrar eventos',
+  },
+  contactos: { scope: GOOGLE_SCOPES.contacts[0], nombre: 'buscar contactos' },
+  drive: { scope: GOOGLE_SCOPES.drive[0], nombre: 'buscar y leer archivos de Drive' },
+  gmail: { scope: GOOGLE_SCOPES.gmailRead[0], nombre: 'leer Gmail' },
+} as const;
+
+/**
+ * Un solo refresh por cuenta. Google no admite autorización incremental en
+ * escritorio: no se pueden unir en local los permisos de dos tokens distintos.
+ * Si faltan los anteriores, no iniciamos el flujo: que el dueño elija el conjunto.
+ */
+function exigirContinuidad(previos: string[], solicitados: string[], marco: boolean): void {
+  if (previos.length && previos.every((s) => solicitados.includes(s))) return;
+  const todos = new Set([...previos, ...solicitados]);
+  const ids = [...todos].map(
+    (scope) => Object.entries(CLI_GOOGLE).find(([, v]) => v.scope === scope)?.[0],
+  );
+  const soloLectura = marco || ids.includes('gmail');
+  const aviso = 'No he cambiado tu conexión ni sus permisos.';
+  if (
+    !previos.length ||
+    ids.includes(undefined) ||
+    (soloLectura && ids.some((id) => id === 'editar-calendario' || id === 'contactos'))
+  ) {
+    throw new Error(
+      `${aviso} No hay una combinación segura para estos permisos. Revisa «pa google estado» y docs/google.md.`,
+    );
+  }
+  const ruta = soloLectura ? 'pa conexiones oauth conectar' : 'pa google conectar';
+  const flag = soloLectura ? ' (con PA_CONECTORES_OAUTH=1)' : '';
+  throw new Error(
+    `${aviso} Para conservarlos, indica todas las funciones: «${ruta} ${ids.join(' ')}»${flag}.`,
+  );
 }
 
 export const AUTH_URL = 'https://accounts.google.com/o/oauth2/v2/auth';
@@ -100,6 +141,42 @@ export interface GoogleVault {
   get: (key: string) => Promise<string | undefined>;
   set: (key: string, value: string) => Promise<void>;
   delete: (key: string) => Promise<unknown>;
+  setMany?: (values: Record<string, string>) => Promise<void>;
+}
+
+/** Las dos entradas de la CLI usan la escritura atómica ya disponible en la bóveda. */
+export async function googleLocalVault(): Promise<GoogleVault> {
+  const { ensureDirs } = await import('../paths.js');
+  const { envSecretName, vaultDelete, vaultGet, vaultSet, vaultSetMany } = await import(
+    '../vault.js'
+  );
+  ensureDirs();
+  return {
+    get: vaultGet,
+    set: vaultSet,
+    delete: vaultDelete,
+    setMany: async (entries) => {
+      // Una variable de entorno prevalece sobre el fichero: no mezclar dos pares.
+      if (Object.keys(entries).some((k) => process.env[envSecretName(k)])) {
+        throw new Error(
+          'Google ya se configura por variables de entorno. Revisa la configuración del PC.',
+        );
+      }
+      await vaultSetMany(entries);
+    },
+  };
+}
+
+export async function guardarParGoogle(vault: GoogleVault, entries: Record<string, string>) {
+  try {
+    if (vault.setMany) return await vault.setMany(entries);
+    // Adaptadores anteriores (Telegram y dobles de prueba) sin escritura en bloque.
+    for (const [k, v] of Object.entries(entries)) await vault.set(k, v);
+  } catch {
+    throw new Error(
+      'No he podido guardar la configuración de Google. Revisa la bóveda y las variables de entorno del PC.',
+    );
+  }
 }
 
 export interface GoogleDeps {
@@ -131,6 +208,7 @@ export function buildAuthUrl(o: {
   scopes: string[];
   state: string;
   challenge: string;
+  porFuncion?: boolean;
 }): string {
   const q = new URLSearchParams({
     client_id: o.clientId,
@@ -141,7 +219,7 @@ export function buildAuthUrl(o: {
     code_challenge: o.challenge,
     code_challenge_method: 'S256',
     access_type: 'offline',
-    include_granted_scopes: 'true',
+    ...(o.porFuncion ? {} : { include_granted_scopes: 'true' }),
     prompt: 'consent',
   });
   return `${AUTH_URL}?${q}`;
@@ -151,7 +229,8 @@ export function buildAuthUrl(o: {
 export function parseClientJson(text: string): { clientId: string; clientSecret: string } {
   let data: unknown;
   try {
-    data = JSON.parse(text);
+    data = JSON.parse(text.replace(/^\uFEFF/, ''));
+    if (!data || typeof data !== 'object') throw new Error();
   } catch {
     throw new Error('Ese fichero no es el JSON del cliente de Google.');
   }
@@ -162,7 +241,13 @@ export function parseClientJson(text: string): { clientId: string; clientSecret:
     );
   }
   const c = d.installed;
-  if (!c || typeof c.client_id !== 'string' || typeof c.client_secret !== 'string') {
+  if (
+    !c ||
+    typeof c.client_id !== 'string' ||
+    !c.client_id.trim() ||
+    typeof c.client_secret !== 'string' ||
+    !c.client_secret.trim()
+  ) {
     throw new Error('Ese fichero no es el JSON del cliente de Google.');
   }
   return { clientId: c.client_id, clientSecret: c.client_secret };
@@ -171,6 +256,7 @@ export function parseClientJson(text: string): { clientId: string; clientSecret:
 async function tokenCall(deps: GoogleDeps, body: Record<string, string>) {
   const res = await googleFetch(deps, TOKEN_URL, {
     method: 'POST',
+    redirect: 'error',
     headers: { 'content-type': 'application/x-www-form-urlencoded' },
     body: new URLSearchParams(body).toString(),
   });
@@ -195,18 +281,28 @@ export interface LoopbackFlow {
  */
 export async function startLoopbackFlow(
   deps: GoogleDeps,
-  opts: { scopes?: string[]; timeoutMs?: number } = {},
+  opts: { scopes?: string[]; timeoutMs?: number; marco?: boolean } = {},
 ): Promise<LoopbackFlow> {
   const clientId = await deps.vault.get(GOOGLE_KEYS.clientId);
   const clientSecret = await deps.vault.get(GOOGLE_KEYS.clientSecret);
   if (!clientId || !clientSecret) {
     throw new GoogleNotConnectedError(
-      'Falta el cliente de Google. Sigue los pasos de docs/google.md y ejecuta en el PC: pa google conectar <ruta del JSON>',
+      'Falta el cliente de Google. Sigue los pasos de docs/google.md y ejecuta en el PC: pa google importar <ruta del JSON>',
     );
   }
   const { verifier, challenge } = pkcePair();
   const state = b64url(randomBytes(16));
-  const scopes = opts.scopes ?? DEFAULT_SCOPES;
+  const scopes = [...(opts.scopes ?? DEFAULT_SCOPES)];
+  const porFuncion = opts.scopes !== undefined;
+  const inicial = porFuncion ? await deps.vault.get(GOOGLE_KEYS.refreshToken) : undefined;
+  const inicialScopes = porFuncion ? await deps.vault.get(GOOGLE_KEYS.scopes) : undefined;
+  if (inicial) {
+    exigirContinuidad(
+      (inicialScopes ?? '').split(' ').filter(Boolean),
+      scopes,
+      opts.marco === true,
+    );
+  }
   let finish!: (v: { scopes: string[] }) => void;
   let fail!: (e: Error) => void;
   const done = new Promise<{ scopes: string[] }>((res, rej) => {
@@ -215,6 +311,8 @@ export async function startLoopbackFlow(
   });
   done.catch(() => {});
   let redirectUri = '';
+  let cerrado = false;
+  let canjeando = false;
   const server = createServer((req, res) => {
     let u: URL;
     try {
@@ -246,6 +344,10 @@ export async function startLoopbackFlow(
       reply(false, 'Enlace no válido. Vuelve a escribir «pa google conectar» en el PC.');
       return;
     }
+    if (cerrado || canjeando) {
+      reply(false, 'Este enlace ya se ha usado. Puedes cerrar esta pestaña.');
+      return;
+    }
     if (u.searchParams.get('error')) {
       // El dueño canceló o Google denegó: no se guarda nada y el flujo termina.
       reply(false, 'No se ha dado permiso. Puedes cerrar esta pestaña.');
@@ -260,6 +362,7 @@ export async function startLoopbackFlow(
       fail(new Error('No se ha dado permiso a Google.'));
       return;
     }
+    canjeando = true;
     tokenCall(deps, {
       code,
       client_id: clientId,
@@ -268,14 +371,60 @@ export async function startLoopbackFlow(
       grant_type: 'authorization_code',
       code_verifier: verifier,
     })
+      .catch(() => {
+        throw new Error(
+          'No he podido completar la autorización con Google. No he cambiado tu conexión.',
+        );
+      })
       .then(async ({ status, json }) => {
-        const refresh = json.refresh_token;
-        if (status !== 200 || typeof refresh !== 'string')
+        const refresh = json?.refresh_token;
+        if (
+          status !== 200 ||
+          typeof refresh !== 'string' ||
+          !refresh.trim() ||
+          typeof json.access_token !== 'string' ||
+          !json.access_token.trim()
+        )
           throw new Error('Google no ha dado acceso.');
-        const granted = typeof json.scope === 'string' ? json.scope.split(' ') : scopes;
-        await deps.vault.set(GOOGLE_KEYS.refreshToken, refresh);
-        await deps.vault.set(GOOGLE_KEYS.scopes, granted.join(' '));
-        reply(true, 'Listo, Google conectado. Ya puedes cerrar esta pestaña.');
+        // RFC 6749 §5.1: solo se puede omitir si coincide con lo pedido.
+        // Un campo presente pero vacío o mal formado NO equivale a omitirlo.
+        const granted =
+          json.scope === undefined
+            ? scopes
+            : typeof json.scope === 'string'
+              ? json.scope.split(' ').filter(Boolean)
+              : [];
+        if (porFuncion) {
+          if (
+            !scopes.every((s) => granted.includes(s)) ||
+            granted.some((s) => !scopes.includes(s))
+          ) {
+            throw new Error(
+              'Los permisos que devolvió Google no coinciden con los elegidos. No he cambiado tu conexión.',
+            );
+          }
+          if (
+            (await deps.vault.get(GOOGLE_KEYS.refreshToken)) !== inicial ||
+            (await deps.vault.get(GOOGLE_KEYS.scopes)) !== inicialScopes ||
+            (await deps.vault.get(GOOGLE_KEYS.clientId)) !== clientId ||
+            (await deps.vault.get(GOOGLE_KEYS.clientSecret)) !== clientSecret
+          ) {
+            throw new Error(
+              'La conexión de Google ha cambiado mientras dabas permiso. No la he sustituido.',
+            );
+          }
+        }
+        if (cerrado) throw new Error('El enlace de Google ya no está activo.');
+        await guardarParGoogle(deps.vault, {
+          [GOOGLE_KEYS.refreshToken]: refresh,
+          [GOOGLE_KEYS.scopes]: granted.join(' '),
+        });
+        reply(
+          true,
+          porFuncion
+            ? 'Permisos guardados. Ya puedes cerrar esta pestaña.'
+            : 'Listo, Google conectado. Ya puedes cerrar esta pestaña.',
+        );
         finish({ scopes: granted });
       })
       .catch((err: Error) => {
@@ -290,12 +439,13 @@ export async function startLoopbackFlow(
   }, opts.timeoutMs ?? 300_000);
   timer.unref?.();
   function close() {
+    cerrado = true;
     clearTimeout(timer);
     server.close();
   }
   await new Promise<void>((res) => server.listen(0, '127.0.0.1', res));
   redirectUri = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
-  const url = buildAuthUrl({ clientId, redirectUri, scopes, state, challenge });
+  const url = buildAuthUrl({ clientId, redirectUri, scopes, state, challenge, porFuncion });
   return { url, done, close };
 }
 

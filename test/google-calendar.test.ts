@@ -136,7 +136,9 @@ describe('Google Calendar', () => {
     const g = fakeGoogle([]);
     const deps = { vault, fetch: g.fn, print: (l: string) => lines.push(l) };
     expect(await googleCommand(['estado'], deps)).toBe(0);
-    expect(lines.at(-1)).toBe('Google conectado: leo tu Calendar.');
+    expect(lines.at(-1)).toBe(
+      'Google: permisos registrados para leer el calendario. No he comprobado la lectura de datos.',
+    );
     expect(await googleCommand(['desconectar'], deps)).toBe(0);
     expect(m.has(GOOGLE_KEYS.refreshToken)).toBe(false);
     expect(await googleCommand(['estado'], deps)).toBe(1);
