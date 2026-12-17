@@ -145,6 +145,31 @@ it.each(['iphone', 'android'] as const)(
   },
 );
 
+it.each(['iphone', 'android'] as const)(
+  'un filtro sin resultados no cierra un recibo recuperado en %s',
+  async (plataforma) => {
+    const origen = simular();
+    const r = await origen.tool.execute('m', { ...gesto, plataforma });
+    const id = valor(r, 'recibo_final');
+    const nueva = simular();
+    const pedir = {
+      ...leer,
+      plataforma,
+      run_id: id,
+      verificacion: 'cambio',
+      buscar: 'envio',
+    } as const;
+    const sinCoincidencia = await nueva.tool.execute('sin', pedir);
+    expect(sinCoincidencia.details).not.toHaveProperty('verificado');
+    expect(nueva.recibos.pendientes(plataforma).map((x) => x.id)).toEqual([id]);
+    nueva.ponerPantalla('«Envío» centro (12, 28)');
+    const visible = await nueva.tool.execute('con', pedir);
+    expect(visible.details).toMatchObject({ verificado: id, recibo_final: id });
+    expect(nueva.recibos.pendientes(plataforma)).toEqual([]);
+    expect(nueva.peticiones).toEqual(['leer', 'leer']);
+  },
+);
+
 it('un recibo cerrado no reaparece; localiza el run vivo sin exponer texto al almacén', async () => {
   const s = simular();
   const r = await s.tool.execute('envio', gesto);
