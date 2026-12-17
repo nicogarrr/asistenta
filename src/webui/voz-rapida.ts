@@ -53,24 +53,38 @@ function buscarFin(t: string, minimo: number): number {
   return -1;
 }
 
-const pendientes = new Map<string, Promise<unknown>>();
+const pendientes = new Map<string, { audio: Promise<unknown>; corte?: AbortController }>();
 const CADUCA_MS = 2 * 60_000;
 
 /**
  * Guarda algo en marcha (la síntesis del resto, o la respuesta que aún se piensa) y
  * devuelve con qué id pedirlo.
  */
-export function guardarResto(audio: Promise<unknown>, caducaMs = CADUCA_MS): string {
+export function guardarResto(
+  audio: Promise<unknown>,
+  caducaMs = CADUCA_MS,
+  corte?: AbortController,
+): string {
   const id = randomUUID();
-  pendientes.set(id, audio);
+  pendientes.set(id, { audio, corte });
   setTimeout(() => pendientes.delete(id), caducaMs).unref?.();
   return id;
 }
 
 /** El resto (una sola vez); null si no existe o ya caducó. */
-export async function tomarResto(id: string): Promise<unknown> {
+export async function tomarResto(id: string, signal?: AbortSignal): Promise<unknown> {
   const p = pendientes.get(id);
   if (!p) return null;
   pendientes.delete(id);
-  return p;
+  // Tras «Sigo pensando» el POST terminó bien. El GET que recoge el resultado
+  // es ahora el que puede interrumpir este turno, nunca otro del mismo hilo.
+  if (!p.corte || !signal) return p.audio;
+  const cortar = () => p.corte?.abort();
+  if (signal.aborted) cortar();
+  else signal.addEventListener('abort', cortar, { once: true });
+  try {
+    return await p.audio;
+  } finally {
+    signal.removeEventListener('abort', cortar);
+  }
 }

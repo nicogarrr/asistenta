@@ -151,7 +151,12 @@ export interface WebUiDeps {
   chat?(
     text: string,
     /** Desde /voz: respuesta corta para decirla y el texto según se escribe (`onDelta`). */
-    opts?: { voz?: boolean; onDelta?: (delta: string) => void; onOcupado?: () => void },
+    opts?: {
+      voz?: boolean;
+      onDelta?: (delta: string) => void;
+      onOcupado?: () => void;
+      signal?: AbortSignal;
+    },
   ): Promise<{ text: string; images?: string[]; files?: { name: string; url: string }[] }>;
   /**
    * Atajos del iPhone (`POST /api/atajo`): manda al chat privado del dueño en Telegram
@@ -279,6 +284,18 @@ const DEFAULT_HOST = '127.0.0.1';
 const MAX_BODY_BYTES = 64 * 1024;
 /** Una nota de /voz: un minuto de opus/aac son ~0,5 MB; 8 MB deja margen sin abrir la puerta. */
 const MAX_VOICE_BYTES = 8 * 1024 * 1024;
+
+// No usar req.close: el audio puede haberse recibido entero mientras el móvil
+// todavía espera. Solo un cierre de la RESPUESTA antes de end() es un corte.
+function corteDeVoz(res: ServerResponse): AbortController {
+  const corte = new AbortController();
+  if (res.destroyed) corte.abort();
+  else
+    res.once('close', () => {
+      if (!res.writableEnded) corte.abort();
+    });
+  return corte;
+}
 
 async function readRawBody(req: IncomingMessage, max: number): Promise<Buffer> {
   const chunks: Buffer[] = [];
@@ -932,7 +949,8 @@ async function respondApi(
         break;
       }
       case 'vozResto': {
-        const audio = await tomarResto(url.searchParams.get('id') ?? '');
+        const audio = await tomarResto(url.searchParams.get('id') ?? '', corteDeVoz(res).signal);
+        if (res.destroyed) return;
         if (!audio) throw new HttpError(404, 'Ese audio ya no está');
         payload = audio;
         break;
@@ -950,6 +968,7 @@ async function respondApi(
         const medidas = { inicio, recibirMs: Date.now() - inicio };
         const chat = deps.chat;
         const vozDeps: VozTurnoDeps = {
+          corte: corteDeVoz(res),
           transcribe: deps.transcribe,
           chat: (t, o) => chat(t, o),
           ...(deps.speak ? { speak: deps.speak } : {}),
@@ -962,7 +981,7 @@ async function respondApi(
           res.setHeader('Cache-Control', 'no-store');
           res.flushHeaders?.();
           const emit = (e: EventoVoz): void => {
-            if (res.writableEnded) return;
+            if (res.destroyed || res.writableEnded) return;
             const linea =
               e.tipo === 'fin'
                 ? (() => {
@@ -992,7 +1011,7 @@ async function respondApi(
               },
             });
           }
-          res.end();
+          if (!res.destroyed) res.end();
           return;
         }
         // JSON de siempre: la primera frase con su audio y el resto en /api/voz/resto.
@@ -1009,6 +1028,7 @@ async function respondApi(
           medidas,
           'json',
         );
+        if (res.destroyed) return;
         if (!fin) throw new Error('el turno de voz no terminó');
         const respuesta: Record<string, unknown> = {
           oido: fin.oido,

@@ -25,6 +25,8 @@ export interface PanelChatThread {
 
 /** Dónde deja un turno lo que diría por el canal: la respuesta y los avisos sueltos. */
 export interface TurnOutput {
+  /** Corte de esta petición; no supone un /stop del hilo ni deshace acciones ya enviadas. */
+  signal?: AbortSignal;
   /** La respuesta final del turno (una vez). */
   answer(text: string): void;
   /** Un aviso aparte (presupuesto, sugerencia de memoria, error). */
@@ -163,6 +165,8 @@ export function withSpecialistNote(
 }
 
 export interface PanelChatDeps<T extends PanelChatThread> {
+  /** Solo la petición que se interrumpe; la cola puede pertenecer a otro turno. */
+  signal?: AbortSignal;
   /** Apunta el mensaje para /reintentar (lastTurns), ya dentro de la cola del hilo. */
   remember(thread: T, text: string): void;
   /** El turno normal del daemon, con la salida al panel en vez de a Telegram. */
@@ -183,8 +187,11 @@ export async function runPanelChat<T extends PanelChatThread>(
   text: string,
   deps: PanelChatDeps<T>,
 ): Promise<PanelChatReply> {
+  if (deps.signal?.aborted) return { text: '' };
   if (thread.active) deps.onOcupado?.();
   const out = await queueThreadTurn(thread, async () => {
+    // Comprobar de nuevo al salir de la cola, antes de comandos y /reintentar.
+    if (deps.signal?.aborted) return { text: '' };
     let answer = '';
     const notes: string[] = [];
     const images: string[] = [];
@@ -197,6 +204,7 @@ export async function runPanelChat<T extends PanelChatThread>(
     if (direct !== null) return { text: direct };
     deps.remember(thread, text);
     await deps.runTurn(thread, text, {
+      ...(deps.signal ? { signal: deps.signal } : {}),
       answer: (t) => {
         answer = t;
       },
@@ -224,6 +232,7 @@ export async function runPanelChat<T extends PanelChatThread>(
       },
       ...(deps.onDelta ? { delta: deps.onDelta } : {}),
     });
+    if (deps.signal?.aborted) return { text: '' };
     const worked = specialistNote(specialists, deniedSpecialists);
     if (worked) notes.push(worked);
     if (dropped > 0) notes.push(`(${dropped} imagen(es) más no se muestran en el panel)`);

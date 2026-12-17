@@ -70,6 +70,7 @@ function fixture() {
     telegram,
     sessions: { begin: () => '', end: vi.fn() },
     threadInbound: new Map(),
+    learnedRoutes: { match: () => null },
     messageThread: new Map(),
     inboundFor: () => nota,
     threads: new Map(),
@@ -108,6 +109,49 @@ function fixture() {
   };
   return { nota, thread, wav, telegram, deps, visible, recibir, run, agentRun };
 }
+
+describe('cancelación desde el panel de voz', () => {
+  it.each(['petición', 'generación'] as const)(
+    'no arranca si cambia la %s durante la preparación',
+    async (motivo) => {
+      const f = fixture();
+      const corte = new AbortController();
+      const out = { signal: corte.signal, answer: vi.fn(), note: vi.fn() };
+      vi.mocked(f.thread.agent.attachContext).mockImplementationOnce(() => {
+        if (motivo === 'petición') corte.abort();
+        else f.thread.generation++;
+      });
+      const nota = { ...f.nota, audioFileId: undefined, text: 'desliza la pantalla' };
+      await f.run(f.thread, nota, nota.text, { panel: true, out });
+      expect(f.thread.agent.attachContext).toHaveBeenCalled();
+      expect(f.agentRun).not.toHaveBeenCalled();
+      expect(out.answer).not.toHaveBeenCalled();
+      expect(out.note).not.toHaveBeenCalled();
+      expect(f.deps.threadOutputs.release).toHaveBeenCalledOnce();
+      expect(f.thread.active).toBe(false);
+    },
+  );
+
+  it('envía la señal de este turno al agente sin publicar resultados si se corta', async () => {
+    const f = fixture();
+    const corte = new AbortController();
+    const out = { signal: corte.signal, answer: vi.fn(), note: vi.fn() };
+    const nota = { ...f.nota, audioFileId: undefined, text: 'mueve el ratón' };
+    f.agentRun.mockImplementationOnce(async () => {
+      corte.abort();
+      return null;
+    });
+    await f.run(f.thread, nota, nota.text, { panel: true, out });
+    expect(f.agentRun).toHaveBeenCalledWith(
+      nota.text,
+      undefined,
+      expect.objectContaining({ signal: corte.signal }),
+    );
+    expect(out.answer).not.toHaveBeenCalled();
+    expect(out.note).not.toHaveBeenCalled();
+    expect(f.deps.threadOutputs.release).toHaveBeenCalledOnce();
+  });
+});
 
 describe('turnos de voz sin palabras', () => {
   it.each(['descarga', 'decodificación'] as const)(
