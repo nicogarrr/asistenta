@@ -17,10 +17,12 @@ import { createRunTurn, type RunTurnDeps } from '../src/daemon/run-turn.js';
 import type { DraftStreamDeps } from '../src/daemon/telegram-stream.js';
 import type { Thread } from '../src/daemon/thread-tools.js';
 import { buildNowNote, localDay } from '../src/datecontext.js';
+import { Store } from '../src/db.js';
 import { OrdenesStore, registrarResultado } from '../src/iphone/ordenes.js';
 import { type PeticionMovil, PuenteMovil } from '../src/movil/puente.js';
 import { RecibosFinalesMovil } from '../src/movil/recibos.js';
 import { GuardiaRunMovil } from '../src/movil/run-guard.js';
+import { crearEncargos, type Encargos } from '../src/recuperacion/encargos.js';
 import { findRecoveries } from '../src/skills/lessons.js';
 import { createBrowserTool } from '../src/tools/browser.js';
 import { createIphoneOrdenTool } from '../src/tools/iphone-orden.js';
@@ -110,7 +112,11 @@ type Caso =
   | 'denegado'
   | 'condicionado';
 
-async function turno(caso: Caso, canal: 'panel' | 'telegram' | 'voz' = 'panel') {
+async function turno(
+  caso: Caso,
+  canal: 'panel' | 'telegram' | 'voz' = 'panel',
+  encargos?: Encargos,
+) {
   const temp = mkdtempSync(join(root, 'turno-'));
   const condicionado = caso === 'condicionado';
   const texto = [
@@ -127,11 +133,11 @@ async function turno(caso: Caso, canal: 'panel' | 'telegram' | 'voz' = 'panel') 
   const key = threadKey();
   const inbound: Inbound = {
     channel: 'telegram',
-    account: 'fake',
+    account: encargos ? 'dm' : 'fake',
     chatId: CHAT_ID,
     userId: CHAT_ID,
     authorised: true,
-    messageId: '51',
+    messageId: encargos ? `${key}#panel` : '51',
     text: texto,
     receivedAt: clock.toISOString(),
   };
@@ -239,6 +245,7 @@ async function turno(caso: Caso, canal: 'panel' | 'telegram' | 'voz' = 'panel') 
   const notas: string[] = [];
   const voz: string[] = [];
   const ejecutar = createRunTurn({
+    encargos,
     statusOn: new Map([[CHAT_ID, false]]),
     latency: { record: noop },
     telegram: {
@@ -359,7 +366,9 @@ async function turno(caso: Caso, canal: 'panel' | 'telegram' | 'voz' = 'panel') 
   model.script(...plan);
   const enPanel = async (alHablar?: (s: string) => void) =>
     ejecutar(hilo, inbound, texto, {
+      panel: !!encargos,
       out: {
+        ...(encargos ? { signal: new AbortController().signal } : {}),
         delta: (s) => {
           deltas.push(s);
           alHablar?.(s);
@@ -567,3 +576,52 @@ it.each(['telegram', 'voz'] as const)(
     }
   },
 );
+
+// El daemon, Pi, las herramientas y SQLite son reales; los aparatos son los
+// mismos dobles de arriba. Volver a consultar nunca llama a los transportes.
+it.each([
+  'atajo',
+  'sin-acuse',
+  'incierto',
+  'denegado',
+  'stardive',
+  'condicionado',
+  'falta-texto',
+] as const)('recuperar el estado de cada dispositivo sin repetir (%s)', async (caso) => {
+  const path = join(mkdtempSync(join(root, 'estado-')), 'db');
+  const panel = { kind: 'start', port: 8787, token: 'solo-para-los-dobles-de-prueba' } as const;
+  const owner = Number(CHAT_ID);
+  const db = new Store(path);
+  const r = await turno(caso, 'panel', crearEncargos(db, panel, owner));
+  db.close();
+  const acciones = [...r.acciones];
+  const envios = [...r.envios];
+  const db2 = new Store(path);
+  try {
+    const consulta = crearEncargos(db2, panel, owner);
+    const estado = consulta.ver(owner);
+    expect(estado).toHaveLength(1);
+    const pasos = estado[0]?.pasos ?? [];
+    expect(pasos).toContain('Tele · búsqueda · respuesta recibida');
+    expect(pasos).not.toContain('Tele · reproducción · comprobado');
+    expect(pasos).toContain('PC · apertura de la página · respuesta recibida');
+    expect(pasos).toContain('PC · lectura de la página · respuesta recibida');
+    const iphone = pasos.filter((s) => s.startsWith('iPhone'));
+    if (caso === 'condicionado' || caso === 'falta-texto')
+      expect(iphone).toEqual(['iPhone · sin registro']);
+    else if (caso === 'denegado')
+      expect(iphone).toEqual(['iPhone · orden de Atajos · sin permiso']);
+    else if (caso === 'stardive') expect(iphone).toContain('iPhone · gesto · comprobado');
+    else if (caso === 'incierto') {
+      expect(iphone).toContain('iPhone · gesto · sin confirmar');
+      expect(iphone).not.toContain('iPhone · gesto · comprobado');
+    } else expect(iphone).toEqual(['iPhone · orden de Atajos · sin confirmar']);
+    expect(JSON.stringify(estado)).not.toMatch(/Pablo|Amazon|Barcelona|Llego|invalid|qa-iphone/i);
+    for (let i = 0; i < 3; i++) expect(consulta.ver(owner)).toEqual(estado);
+    expect(r.acciones).toEqual(acciones);
+    expect(r.envios).toEqual(envios);
+    expect(fetch).not.toHaveBeenCalled();
+  } finally {
+    db2.close();
+  }
+});

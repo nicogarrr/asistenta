@@ -43,6 +43,7 @@ import {
   parseExtractedFacts,
   type Summarize,
 } from './history.js';
+import { hayRespuesta, type PasosEncargo } from './pasos-encargo.js';
 import { buildSystemPrompt } from './prompt.js';
 import { createProviderHandle } from './provider.js';
 import { currentQaClock, observeQaModel } from './qa-timing.js';
@@ -157,6 +158,8 @@ function delegateDenied(tool: string, result: unknown): string | undefined {
 export interface RunHooks {
   /** Solo para la invocación actual: no abortar otro turno que comparta agente. */
   signal?: AbortSignal;
+  /** Observador de estado del turno. No es una autorización ni un ejecutor. */
+  encargo?: PasosEncargo;
   onToolCall?: (info: { tool: string; summary: string; count: number }) => void;
   onTvPendientes?: (pendientes: readonly PendienteTv[], recibos: readonly ReciboTv[]) => void;
   /**
@@ -2398,8 +2401,9 @@ export class PersonalAgent {
         }
       }
       if (event.type === 'tool_execution_start') {
+        let efectoTv: ReciboTv['efecto'] | undefined;
         if (event.toolName === 'tv') {
-          tvTraza.iniciar(event.toolCallId, event.args);
+          efectoTv = tvTraza.iniciar(event.toolCallId, event.args);
           emitirPendientesTv();
         }
         // Ya no es una respuesta sin herramientas. La voz y el borrador
@@ -2412,7 +2416,15 @@ export class PersonalAgent {
         shared.toolCalls++;
         if (!pureLookup(event.toolName, event.args)) shared.possibleEffects++;
         activeTools++;
-        shared.startActions.set(event.toolCallId, actionLabel(event.args));
+        const accion = actionLabel(event.args);
+        shared.startActions.set(event.toolCallId, accion);
+        hooks?.encargo?.antes(
+          event.toolCallId,
+          event.toolName,
+          accion,
+          (event.args as { plataforma?: unknown } | null)?.plataforma === 'iphone',
+          efectoTv,
+        );
         if (
           event.args &&
           typeof event.args === 'object' &&
@@ -2429,8 +2441,9 @@ export class PersonalAgent {
       }
       if (event.type === 'tool_execution_end') {
         shared.fileWrites.end(event.toolCallId, event.isError);
+        let recibo: ReciboTv | undefined;
         if (event.toolName === 'tv') {
-          const recibo = tvTraza.cerrar(event.toolCallId);
+          recibo = tvTraza.cerrar(event.toolCallId);
           if (recibo && shared.tvRecibos.length < MAX_TRACKED_STEPS) shared.tvRecibos.push(recibo);
           emitirPendientesTv();
         }
@@ -2479,8 +2492,9 @@ export class PersonalAgent {
             }
           }
         }
+        let movil: RunStep['movil'];
         if (!gateBlocked && shared.steps.length < MAX_TRACKED_STEPS) {
-          const movil =
+          movil =
             event.toolName === 'movil_control' && !event.isError
               ? pasoMovil(action, event.result, startArgs?.plataforma)
               : undefined;
@@ -2492,6 +2506,13 @@ export class PersonalAgent {
             ...(warn ? { warn } : {}),
           });
         }
+        hooks?.encargo?.despues(event.toolCallId, {
+          bloqueado: gateBlocked,
+          fallo: event.isError || !!warn,
+          tv: recibo?.estado,
+          movil,
+          respuesta: hayRespuesta(event.toolName, action, event.result),
+        });
         if (hooks?.onToolEnd) {
           try {
             const specialist = event.isError

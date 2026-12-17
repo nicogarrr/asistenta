@@ -2825,8 +2825,24 @@ ${renderMiniAppScript()}
         try {
           var datos = await pedir('/api/tareas');
           if (!datos || !Array.isArray(datos.tareas) || !Array.isArray(datos.atrasadas)) throw new Error('Respuesta de tareas inválida');
-          contenedor.replaceChildren(nodo('p', 'muted', 'Hecho y Posponer se hacen aquí; para apuntar una tarea nueva o cambiar el día y la hora, pídelo en el chat.'));
-          if (!datos.tareas.length && !datos.atrasadas.length) contenedor.appendChild(nodo('p', 'muted', 'No tienes tareas esta semana.'));
+          contenedor.replaceChildren();
+          if (Array.isArray(datos.encargos) && datos.encargos.length) {
+            contenedor.appendChild(nodo('h3', null, 'Entre dispositivos'));
+            datos.encargos.forEach(function (orden, i) {
+              var detalle = nodo('details', 'sesion');
+              detalle.open = i === 0;
+              var hora = new Date(orden.inicio).toLocaleString('es-ES', { dateStyle: 'short', timeStyle: 'short' });
+              detalle.appendChild(nodo('summary', 'texto', 'Encargo del ' + hora));
+              var historial = nodo('ol', 'tareas');
+              orden.pasos.forEach(function (paso) { historial.appendChild(nodo('li', 'texto', paso)); });
+              detalle.appendChild(historial);
+              if (orden.parcial) detalle.appendChild(nodo('p', 'muted', 'Historial parcial: se muestran los primeros pasos.'));
+              contenedor.appendChild(detalle);
+            });
+            contenedor.appendChild(nodo('p', 'muted', 'Si falta confirmación o registro, compruébalo antes de repetir. Por voz, di «Estado del último encargo».'));
+          }
+          if (datos.tareas.length || datos.atrasadas.length) contenedor.appendChild(nodo('p', 'muted', 'Para añadir una tarea o cambiarle la fecha, pídelo en el chat.'));
+          else contenedor.appendChild(nodo('p', 'muted', 'No tienes tareas esta semana.'));
           if (datos.atrasadas.length) {
             contenedor.appendChild(nodo('h3', null, 'Atrasadas'));
             var lista1 = nodo('ul', 'tareas');
