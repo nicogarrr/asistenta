@@ -139,13 +139,15 @@ export class RegistroConexiones {
   }
 
   /**
-   * Otro proceso (`pa conexiones conectar …`) puede haber añadido fichas al fichero. Aquí solo
-   * se AÑADEN las que faltan en memoria; lo que ya está en memoria manda. Así ni se pierden las
-   * nuevas ni se pisan al guardar.
+   * Otro proceso (`pa conexiones …`) puede añadir o revocar fichas. Para las ya conocidas
+   * manda la memoria salvo una baja en disco: una ficha revocada nunca se reactiva al
+   * actualizar el panel ni al guardar el último uso de un botón antiguo.
    */
   #absorber(): void {
     for (const f of this.#persistencia?.cargar() ?? []) {
-      if (!this.#fichas.has(f.id)) this.#fichas.set(f.id, f);
+      const actual = this.#fichas.get(f.id);
+      if (!actual || (actual.estado !== 'revocada' && f.estado === 'revocada'))
+        this.#fichas.set(f.id, f);
     }
   }
 
@@ -199,6 +201,28 @@ export class RegistroConexiones {
   listar(): Ficha[] {
     this.#absorber();
     return [...this.#fichas.keys()].map((id) => this.ver(id) as Ficha);
+  }
+
+  /**
+   * Para un botón de lectura ya entregado, comprueba también el estado del PC.
+   * Una alta nueva, una baja o un cambio de cuenta no heredan la petición anterior.
+   * No abre la bóveda ni otorga permisos a las fichas del disco.
+   */
+  mismaFichaDeLectura(previa: Ficha): boolean {
+    const coincide = (f?: Ficha) =>
+      !!f &&
+      f.estado === 'conectada' &&
+      f.alcances.includes('leer') &&
+      f.conector === previa.conector &&
+      f.cuenta === previa.cuenta &&
+      f.vinculada === previa.vinculada &&
+      f.conectadaEn === previa.conectadaEn &&
+      f.recursos.length === previa.recursos.length &&
+      f.recursos.every((r, i) => r === previa.recursos[i]);
+    return (
+      coincide(this.#fichas.get(previa.id)) &&
+      (!this.#persistencia || coincide(this.#persistencia.cargar().find((f) => f.id === previa.id)))
+    );
   }
 
   /** Confirmación de Nico: guarda el token y deja la ficha `conectada` con ese alcance exacto. */

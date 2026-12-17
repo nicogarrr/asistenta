@@ -1,13 +1,27 @@
-# Conectores vivos en 1 paso: Google y Telegram (lista exacta para ti)
+# Conectar una app desde Telegram y el PC
 
-Una sola página para encender lo que ya está en main tras flag. Todo es **0 €**,
-con tus propias cuentas, y ningún secreto va por el chat: los tokens se pegan
-solo en el PC (bóveda) o en el navegador de ese PC (consentimiento Google).
-Detalle completo en [conectores-oauth.md](conectores-oauth.md),
-[conectores-reales.md](conectores-reales.md) y [google.md](google.md). En el
-panel, `/conexiones` ya muestra el diagnóstico en 1 paso (semáforo y único
-paso siguiente por cuenta, sin red ni secretos): úsalo para saber en qué punto
-estás antes y después de esta guía.
+En el chat privado del dueño: **/conexiones → Conectar una app → GitHub,
+Gmail, Calendario, Drive o Telegram (bot)**. Elegir una app no accede a tus
+cuentas. La autorización se completa en el PC. No pegues claves en el chat.
+
+1. Sigue la guía de la app en el PC. Para GitHub, por ejemplo, usa
+   `pa conexiones conectar github dueño/repo` con un token de solo lectura.
+2. Pulsa **Ya lo he hecho** para actualizar las fichas locales. No abre la
+   bóveda, no autoriza nada y no comprueba el acceso en el proveedor.
+3. **Probar lectura** consulta solo la ficha elegida. GitHub pide hasta una
+   PR abierta del primer repositorio; Gmail por IMAP, hasta una cabecera;
+   las API de Google, un contador o el tipo de lista. El bot de Telegram
+   solo se identifica con `getMe`: no comprueba la recepción de mensajes.
+   No se publican correos, títulos ni contenido en el chat. La prueba puede
+   renovar un token de acceso existente, pero no pide permisos nuevos.
+   El botón es de un solo uso y caduca a los dos minutos. Si se actualizan
+   las credenciales, vuelve a abrir la ficha para obtener un botón nuevo.
+4. Si necesitas acceder de nuevo, sigue **Cómo reconectar**. **Desconectar…**
+   pide confirmación para quitar la ficha local. No equivale necesariamente
+   a retirar el permiso en el proveedor.
+
+Para el detalle, consulta [conectores-oauth.md](conectores-oauth.md),
+[conectores-reales.md](conectores-reales.md) y [google.md](google.md).
 
 ## Los dos flags (no son lo mismo)
 
@@ -41,21 +55,17 @@ ninguna cuenta**: cada consentimiento sigue siendo un paso tuyo.
    Google puede avisar de app no verificada: es tu propio cliente.
 6. Pon también `PA_CONECTORES_REALES=1` y reinicia, para catálogo y búsqueda
    unificada de metadatos (nunca cuerpos ni contenido de archivos).
-7. Comprueba sin secretos a la vista: `pa conexiones oauth` (estado de cada
-   conector y siguiente paso), `pa google estado` y una lectura de prueba
-   `pa conexiones oauth gmail factura`. Cada consentimiento crea además su
-   ficha vinculada (sin duplicar el token: el permiso vive solo en la bóveda
-   Google), así que `pa conexiones diagnostico` da el semáforo real de las
-   cinco cuentas y la búsqueda unificada lee calendario/Drive por esa ficha.
-   Drive necesita los dos flags a la vez; si falta uno, el diagnóstico dice
-   cuál, sin fingir verde.
+7. Comprueba el consentimiento guardado con `pa conexiones oauth`. Tanto el
+   diagnóstico como la ficha son locales: para comprobar el acceso actual,
+   pulsa **Probar lectura** en el panel. Gmail OAuth no entra en la búsqueda
+   unificada de cabeceras IMAP. Drive necesita los dos flags.
 
-Revocar: `pa conexiones desconectar <id>` revoca una ficha y borra su token
-local (los id salen en `pa conexiones`); para el consentimiento Google en sí,
-`pa google desconectar` (o
-[myaccount.google.com/permissions](https://myaccount.google.com/permissions))
-y quitar los flags del `.env`. Apagar el flag corta la lectura al instante
-aunque el permiso siga existiendo en Google.
+Revocar: usa **Desconectar…** en la ficha o `pa conexiones desconectar <id>`
+en el PC. Las fichas vinculadas a Google no guardan un token propio. Para
+retirar el permiso compartido de todas las apps de Google, usa
+`pa google desconectar` y revisa los
+[permisos de Google](https://myaccount.google.com/permissions). Si cambias
+los flags en el archivo de configuración, reinicia Asistenta.
 
 ## Telegram — bot principal y bot de mensajería
 
