@@ -46,8 +46,36 @@ export interface WebBackend {
   ops: readonly WebOp[];
   /** Coste declarado por llamada en EUR. 0 = gratis. */
   costPerCallEur: number;
-  search?(query: string, opts: { maxResults: number }): Promise<WebSearchResult>;
+  search?(
+    query: string,
+    opts: { maxResults: number; signal?: AbortSignal },
+  ): Promise<WebSearchResult>;
   fetch?(url: string, opts: { maxChars: number }): Promise<WebFetchResult>;
+}
+
+/** HTTP tipado para que la política no dependa de leer el texto del proveedor. */
+export class WebSearchHttpError extends Error {
+  readonly status: number;
+
+  constructor(backend: string, status: number) {
+    super(`${backend} search HTTP ${status}`);
+    this.name = 'WebSearchHttpError';
+    this.status = status;
+  }
+}
+
+/** En el perfil público, la cuota detiene la búsqueda; no se rota ni se repite. */
+export class WebSearchBackpressure extends Error {
+  readonly retryable = false;
+
+  constructor() {
+    super('El buscador limitó las consultas. Esta búsqueda no se repite automáticamente.');
+    this.name = 'WebSearchBackpressure';
+  }
+}
+
+export function requireSearchActive(signal?: AbortSignal): void {
+  if (signal?.aborted) throw new DOMException('Búsqueda cancelada.', 'AbortError');
 }
 
 export interface WebMetric {
@@ -152,8 +180,14 @@ export class WebRouter {
 
   async routeSearch(
     query: string,
-    opts: { maxResults?: number; host?: string } = {},
+    opts: {
+      maxResults?: number;
+      host?: string;
+      signal?: AbortSignal;
+      stopOnRateLimit?: boolean;
+    } = {},
   ): Promise<RouteSuccess<WebSearchResult>> {
+    requireSearchActive(opts.signal);
     const candidates = this.eligible('search').filter((b) => b.search);
     if (candidates.length === 0) {
       throw new Error(
@@ -162,31 +196,25 @@ export class WebRouter {
     }
     const attempts: RouteSuccess<WebSearchResult>['attempts'] = [];
     for (const backend of candidates) {
+      requireSearchActive(opts.signal);
+      const search = backend.search?.bind(backend);
+      if (!search) continue;
       const started = Date.now();
+      let result: WebSearchResult;
       try {
-        const search = backend.search?.bind(backend);
-        if (!search) continue;
-        const result = await search(query, { maxResults: opts.maxResults ?? 8 });
-        if (result.items.length === 0) {
-          throw new Error('0 resultados');
-        }
-        const latencyMs = Date.now() - started;
-        attempts.push({ backend: backend.id, ok: true, latencyMs });
-        await this.record({
-          ts: new Date().toISOString(),
-          op: 'search',
-          backend: backend.id,
-          ok: true,
-          latencyMs,
-          chars: result.chars,
-          estTokens: Math.ceil(result.chars / 4),
-          costEur: backend.costPerCallEur,
-          host: opts.host,
+        result = await search(query, {
+          maxResults: opts.maxResults ?? 8,
+          ...(opts.signal ? { signal: opts.signal } : {}),
         });
-        return { via: backend.id, result, attempts };
+        requireSearchActive(opts.signal);
+        if (result.items.length === 0) throw new Error('0 resultados');
       } catch (err) {
         const latencyMs = Date.now() - started;
-        const error = err instanceof Error ? err.name : 'Error';
+        const error = opts.signal?.aborted
+          ? 'AbortError'
+          : err instanceof Error
+            ? err.name
+            : 'Error';
         attempts.push({ backend: backend.id, ok: false, latencyMs, error });
         await this.record({
           ts: new Date().toISOString(),
@@ -200,7 +228,27 @@ export class WebRouter {
           host: opts.host,
           error,
         });
+        requireSearchActive(opts.signal);
+        if (opts.stopOnRateLimit && err instanceof WebSearchHttpError && err.status === 429) {
+          throw new WebSearchBackpressure();
+        }
+        continue;
       }
+      const latencyMs = Date.now() - started;
+      attempts.push({ backend: backend.id, ok: true, latencyMs });
+      await this.record({
+        ts: new Date().toISOString(),
+        op: 'search',
+        backend: backend.id,
+        ok: true,
+        latencyMs,
+        chars: result.chars,
+        estTokens: Math.ceil(result.chars / 4),
+        costEur: backend.costPerCallEur,
+        host: opts.host,
+      });
+      requireSearchActive(opts.signal);
+      return { via: backend.id, result, attempts };
     }
     throw new Error(
       `Todos los backends de busqueda dentro del tope fallaron: ${attempts
