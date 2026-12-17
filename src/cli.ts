@@ -2556,10 +2556,10 @@ async function serveCommand(control?: ControlStartup): Promise<number> {
               signal?: AbortSignal;
             },
           ) => {
-            const estado = tareas.encargos.consulta(said, vigilanteOwnerId, opts?.signal);
-            if (estado) return { text: estado };
             // Un turno de voz o Atajos también desplaza al anterior, sin adquirir su recibo.
             const intentoPanel = panelStop.reintentos.iniciar();
+            const estado = tareas.encargos.consulta(said, vigilanteOwnerId, opts?.signal);
+            if (estado) return { text: estado };
             // Desde /voz: la respuesta se dice en voz alta, así que corta (1–3 frases).
             const panelTranscript = opts?.voz === true ? said : undefined;
             const text = panelTranscript !== undefined ? vozPanelPrompt(panelTranscript) : said;
