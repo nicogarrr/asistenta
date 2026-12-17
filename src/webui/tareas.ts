@@ -1,6 +1,7 @@
 import {
   type BoardTask,
   dayLabel,
+  localDay,
   REPEAT_LABEL,
   STATUS_LABEL,
   type TaskBoard,
@@ -68,10 +69,42 @@ export function panelTareas(
   board: Pick<TaskBoard, 'week'>,
   ownerId?: string | number,
 ): PanelTareas {
-  const semana = board.week(undefined);
+  const semana = board.week(undefined, undefined, 'solo-lectura');
   const suya = (t: BoardTask): boolean => panelScopeVisible(t.scope, ownerId);
   return {
     tareas: semana.tasks.filter(suya).map(fila),
     atrasadas: semana.overdue.filter(suya).map(fila),
   };
+}
+
+/** Contadores de la tarjeta ya filtrada. No se devuelven títulos, ids ni preguntas. */
+export interface ResumenTareas {
+  hoy: number;
+  semana: number;
+  anteriores: number;
+  enCurso: number;
+  esperanRespuesta: number;
+}
+
+export function resumenTareasPanel(datos: unknown, ahora = new Date()): ResumenTareas | null {
+  const { tareas, atrasadas } = (datos ?? {}) as Partial<PanelTareas>;
+  if (!Array.isArray(tareas) || !Array.isArray(atrasadas)) return null;
+  const hoy = dayLabel(localDay(ahora));
+  const r = { hoy: 0, semana: 0, anteriores: 0, enCurso: 0, esperanRespuesta: 0 };
+  for (const grupo of [tareas, atrasadas]) {
+    for (const t of grupo) {
+      if (!t || !t.dia || typeof t.dia !== 'string') return null;
+      if (t.estado === STATUS_LABEL.hecho) continue;
+      if (t.estado !== STATUS_LABEL.pendiente && t.estado !== STATUS_LABEL.en_curso) return null;
+      if (grupo === tareas) {
+        r.semana++;
+        if (t.dia === hoy) r.hoy++;
+      } else {
+        r.anteriores++;
+      }
+      if (t.estado === STATUS_LABEL.en_curso) r.enCurso++;
+      if (t.agenteFase === 'needs_help') r.esperanRespuesta++;
+    }
+  }
+  return r;
 }

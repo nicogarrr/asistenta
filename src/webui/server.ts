@@ -23,6 +23,7 @@ import { renderManifest, renderPage } from './page.js';
 import type { PanelEditResultado } from './panel-edit.js';
 import { conectarPushAprobaciones, ServicioPush } from './push.js';
 import { iconoPng, RUTAS_ICONO, renderServiceWorkerPwa } from './pwa.js';
+import { resumenTareasPanel } from './tareas.js';
 import { renderVozPage } from './voz-page.js';
 import { tomarResto } from './voz-rapida.js';
 import {
@@ -816,6 +817,7 @@ async function respondApi(
       }
       case 'tareas':
         payload = deps.tareas ? await deps.tareas() : null;
+        if (queryParam(url, 'vista') === 'resumen') payload = resumenTareasPanel(payload);
         if (payload === null || payload === undefined)
           throw new HttpError(503, 'Tareas aún no disponibles');
         break;

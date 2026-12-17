@@ -24,12 +24,28 @@ los cierra. La **pinza** (pulgar e índice juntos) hace clic donde apunta tu
   (Web Speech API donde exista; si no, texto o dictado del teclado),
   gestos pinza/barrido con MediaPipe cargado desde CDN, plan en paralelo
   con una herramienta por intención y resumen hablado.
-- **Honesto, sin inventar:** las herramientas por defecto no fingen tu
-  correo ni tus tareas. Música abre la búsqueda de Spotify; tareas, correo
-  y resultados dicen que aún no están conectados en directo hasta cablear
-  los conectores de Asistenta (Gmail tras su flag, tareas del panel, una
-  fuente de resultados) como herramientas Orbit inyectadas en
-  `startOrbitServer({ tools })`.
+- **Sin configurar cuentas:** música prepara una búsqueda de Spotify y
+  solo abre el enlace al pulsarlo. Correo y resultados no consultan fuentes.
+  El modo por defecto no lee tus tareas.
+- **Tareas, bajo petición:** con el panel local de esta versión arrancado,
+  ejecuta `pa orbit --tareas` y escribe «tareas» o «pendientes». Solo verás
+  recuentos de tareas abiertas: hoy, esta semana (incluye hoy) y semanas
+  anteriores. «En curso» y «esperan tu respuesta» son subconjuntos, no
+  se suman al total. Una pregunta del agente no es una aprobación.
+- **En este modo no hay gestos por CDN:** Orbit solo permite el script
+  propio de la página y bloquea la carga externa de MediaPipe. Usa texto
+  y ratón o teclado. El dictado depende del navegador y puede usar un
+  servicio externo; el resumen de tareas no pronuncia cifras.
+- **Una sola fuente:** al pedir las tareas, el proceso consulta únicamente
+  `GET /api/tareas?vista=resumen` en el puerto local configurado del panel.
+  El panel filtra igual que su tarjeta (local y privado del dueño); su
+  credencial no llega al navegador de Orbit. No se envían títulos,
+  preguntas ni la orden al otro proceso. El enlace de Orbit contiene su
+  propio token de sesión: no lo compartas.
+- **No disponible no significa cero:** no se reutilizan resultados anteriores
+  ni se crea un token. Si el panel no responde, comprueba el panel y repite.
+  Si se revoca o cambia su token, vuelve a iniciar Orbit. Para volver al
+  modo sin tablero, detén Orbit con Ctrl+C y ejecuta `pa orbit` sin opciones.
 - **Seguridad:** solo loopback, token por arranque, sin acciones que
   envíen o modifiquen nada: Orbit muestra paneles y abre enlaces solo con
   tu clic o pinza. Cualquier acción sensible futura pasa por las

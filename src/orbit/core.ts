@@ -21,12 +21,17 @@ export interface OrbitPanel {
 
 export interface OrbitTool {
   intent: OrbitIntent;
-  run: (orden: string) => Promise<OrbitPanel>;
+  /** Esta herramienta solo se sirve sin scripts de terceros en la página. */
+  soloLocal?: true;
+  run: (orden: string, signal?: AbortSignal) => Promise<OrbitPanel>;
 }
 
 const PATRONES: Array<[OrbitIntent, RegExp]> = [
-  ['cerrar', /\b(cierra|cerrar|close|quita|esconde)\b.*\b(todo|everything|paneles|all)\b|\bclose everything\b/i],
-  ['tareas', /\b(tareas?|tasks?|pendientes?|to-?do)\b/i],
+  [
+    'cerrar',
+    /\b(cierra|cerrar|close|quita|esconde)\b.*\b(todo|everything|paneles|all)\b|\bclose everything\b/i,
+  ],
+  ['tareas', /\b(tareas?|tasks?|pendientes?|to-do|to ?do list)\b/i],
   ['correo', /\b(correo|correos|email|e-?mail|gmail|bandeja|inbox)\b/i],
   ['resultados', /\b(resultados?|scores?|marcadores?|partidos?|nba|nfl|f[uú]tbol)\b/i],
   ['musica', /\b(m[uú]sica|music|spotify|canci[oó]n|pon algo|play)\b/i],
@@ -57,7 +62,11 @@ export interface OrbitResultado {
  * Ejecuta el plan en paralelo. Una herramienta que falla no tumba a las
  * demás: su panel lo dice tal cual, sin inventar datos.
  */
-export async function runOrbit(orden: string, tools: OrbitTool[]): Promise<OrbitResultado> {
+export async function runOrbit(
+  orden: string,
+  tools: OrbitTool[],
+  signal?: AbortSignal,
+): Promise<OrbitResultado> {
   const plan = planOrbit(orden);
   if (plan.includes('cerrar')) {
     return { paneles: [], cerrarTodo: true, resumen: 'Cierro todo.' };
@@ -81,7 +90,7 @@ export async function runOrbit(orden: string, tools: OrbitTool[]): Promise<Orbit
           lineas: ['Sin conectar todavía en esta instalación.'],
         } satisfies OrbitPanel;
       }
-      return tool.run(orden);
+      return tool.run(orden, signal);
     }),
   );
   const paneles: OrbitPanel[] = resultados.map((r, i) =>
@@ -91,7 +100,9 @@ export async function runOrbit(orden: string, tools: OrbitTool[]): Promise<Orbit
           id: plan[i] as string,
           intent: plan[i] as OrbitIntent,
           titulo: plan[i] as string,
-          lineas: [`No se pudo cargar: ${r.reason instanceof Error ? r.reason.message : String(r.reason)}`],
+          lineas: [
+            `No se pudo cargar: ${r.reason instanceof Error ? r.reason.message : String(r.reason)}`,
+          ],
         },
   );
   return {
@@ -108,8 +119,16 @@ export function orbitToolsPorDefecto(): OrbitTool[] {
     run: async () => ({ id: intent, intent, titulo, lineas: [ayuda] }),
   });
   return [
-    sinConectar('tareas', 'Tareas de hoy', 'Abre el panel de Asistenta para ver tus tareas; Orbit aún no las lee en directo.'),
-    sinConectar('correo', 'Correo', 'Conecta Gmail en Asistenta (tras su flag) para ver aquí tu bandeja.'),
+    sinConectar(
+      'tareas',
+      'Tareas de hoy',
+      'Abre el panel de Asistenta para ver tus tareas; Orbit aún no las lee en directo.',
+    ),
+    sinConectar(
+      'correo',
+      'Correo',
+      'Conecta Gmail en Asistenta (tras su flag) para ver aquí tu bandeja.',
+    ),
     sinConectar('resultados', 'Resultados', 'Sin fuente de resultados conectada todavía.'),
     {
       intent: 'musica',
