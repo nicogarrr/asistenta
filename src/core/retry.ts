@@ -74,11 +74,36 @@ export function isModelNotFoundError(message: string | null | undefined): boolea
   }
 }
 
-/** HTTP billing denial is eligible for a separately configured provider, never same-plan retry. */
-export function isProviderBillingDenial(message: string | null | undefined): boolean {
-  const body = (message ?? '').trim().replace(/^opencode serve:\s*/i, '');
-  return /^(?:HTTP(?:\s+error)?\s*)?402\b/i.test(body);
+/**
+ * Billing denial (HTTP 402 and its textual equivalents): permanent for the
+ * target that returned it - retrying the same provider/model/key cannot
+ * create funds - but eligible for ONE failover to a different configured
+ * backup (PA_FALLBACK_MODEL / PA_FALLBACK_MODELS). It is deliberately NOT
+ * transient and NOT quota: same-target retries and key rotation are the
+ * wrong moves, and the agent loop handles it as a bounded target switch
+ * (each configured backup at most once per run, then the turn ends).
+ * The code must appear as a code (leading, after http/status/error/code, or
+ * «402:»), so an id/timestamp containing "402" or a prose mention in an
+ * otherwise transient error is not misread as a billing denial.
+ */
+const BILLING_MARKERS = [
+  /^\s*(?:opencode serve:\s*)?(?:http(?:\s+error)?\s*)?402\b/i,
+  /\b(?:http|status|error|code)[\s:=]*402\b/i,
+  /\b402\s*[:\-–—]/,
+  /payment required/i,
+  /insufficient (?:account )?(?:funds|credits?|balance)/i,
+  /billing_hard_limit/i,
+  /credit balance is too low/i,
+];
+
+export function isBillingError(message: string | null | undefined): boolean {
+  if (!message) return false;
+  if (isModelNotFoundError(message)) return false;
+  return BILLING_MARKERS.some((p) => p.test(message));
 }
+
+/** Nombre anterior (#2896) del mismo clasificador. */
+export const isProviderBillingDenial = isBillingError;
 
 export function isTransientProviderError(message: string | null | undefined): boolean {
   if (!message) return false;
@@ -93,8 +118,8 @@ export function isTransientProviderError(message: string | null | undefined): bo
  * here is also a flaky marker), so a quota error always enters the retry loop
  * first and the loop decides the swap. Timeouts and 5xx stay same-model
  * retries (the provider hiccuped, the quota is fine). PERMANENT_MARKERS still
- * win: a 402 with "quota" in the text is a billing error, not a free-tier
- * hiccup.
+ * win: a 402 with "quota" in the text is a billing error (isBillingError),
+ * not a free-tier hiccup, and never rotates keys or retries the same target.
  */
 const QUOTA_MARKERS = [/\b429\b/, /rate limit/i, /quota/i, /freed?tiererror/i];
 
