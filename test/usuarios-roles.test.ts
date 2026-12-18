@@ -113,7 +113,10 @@ describe('multiusuario roles/scopes', () => {
       kind: 'movil',
       usuarioId: invitadoId,
     });
-    const emparejado = dispositivos.confirmPairing(code, { name: 'Móvil invitado', kind: 'movil' });
+    const emparejado = dispositivos.confirmPairing(code, {
+      name: 'Móvil invitado',
+      kind: 'movil',
+    });
     expect(emparejado.ok).toBe(true);
     const dispositivoId = emparejado.ok ? emparejado.device.id : '';
     expect(emparejado.ok && emparejado.device.usuarioId).toBe(invitadoId);
