@@ -9,6 +9,10 @@
  * de inyección de prompt. La descarga solo acepta https, tiene timeout, tope de
  * bytes y redirecciones manuales para volver a validar el esquema en cada salto.
  */
+import { existsSync } from 'node:fs';
+import { delimiter, join } from 'node:path';
+import { evaluarAccion } from '../canales/politica.js';
+import { admitirSkill, parsearSkillMd } from '../canales/skill-md.js';
 import { looksLikeSecret } from '../memory/snapshot.js';
 import { foldAccents } from '../text.js';
 import { isFetchableResolved } from '../tools/fetch.js';
@@ -442,12 +446,85 @@ export async function fetchSkillMarkdown(
  * parseo se convierte en `SkillImportError` con `reason`; un fallo de `save`
  * se propaga tal cual, porque el llamador necesita saber que no se guardó.
  */
+/**
+ * Puerta de la política de canales para skills en formato OpenClaw: si el
+ * frontmatter declara licencia/hash/scripts/requisitos, la skill pasa la
+ * admisión estricta de `src/canales/skill-md.ts` (licencia permitida,
+ * sha256 del cuerpo, requisitos contra el entorno real, scripts solo con
+ * sandbox) y la política sandbox/Gate. El formato legado (solo
+ * name/description) sigue con el cribado de este módulo y `outward: true`
+ * al guardarse: no se le inventa una licencia que no declara.
+ */
+export function admisionSkillImportada(
+  md: string,
+  env: NodeJS.ProcessEnv = process.env,
+): { ok: true } | { ok: false; reason: string } {
+  const frontmatter = /^---\r?\n([\s\S]*?)\r?\n---/.exec(md)?.[1] ?? '';
+  const declaraOpenClaw = /^(license|sha256|scripts|requires|version)\s*:/m.test(frontmatter);
+  if (!declaraOpenClaw) return { ok: true };
+  const parseada = parsearSkillMd(md);
+  if (!parseada.ok) {
+    return { ok: false, reason: `SKILL.md rechazado: ${parseada.errores.join('; ')}` };
+  }
+  const skill = parseada.valor;
+  const binsDisponibles = new Set(
+    skill.requisitos.bins.filter((bin) =>
+      (env.PATH ?? '')
+        .split(delimiter)
+        .filter(Boolean)
+        .some((dir) => existsSync(join(dir, bin)) || existsSync(join(dir, `${bin}.exe`))),
+    ),
+  );
+  const sandboxDisponible = (env.PA_SHELL_SANDBOX ?? '').trim().toLowerCase() === 'docker';
+  const admision = admitirSkill(skill, {
+    binsDisponibles,
+    envPresentes: new Set(Object.keys(env)),
+    plataforma: process.platform,
+    // Capacidades que el dueño concede a una skill importada: leer ficheros
+    // y memoria. Escribir/ejecutar/secretos no se conceden por importar.
+    capacidadesConcedidas: new Set(['ficheros.leer', 'memoria.leer'] as const),
+    sandboxDisponible,
+  });
+  if (!admision.ok) {
+    return { ok: false, reason: `skill no admitida: ${admision.errores.join('; ')}` };
+  }
+  const veredicto = evaluarAccion({
+    plugin: {
+      manifiesto: {
+        id: 'skill-importada',
+        nombre: skill.nombre,
+        version: skill.version ?? '1.0.0',
+        apiVersion: 1,
+        tipo: 'herramienta',
+        descripcion: skill.descripcion,
+        licencia: skill.licencia as NonNullable<typeof skill.licencia>,
+        sha256: skill.sha256 as string,
+        entrypoint: 'SKILL.md',
+        capacidades: ['ficheros.leer', 'memoria.leer'],
+        requiereSandbox: skill.scripts,
+      },
+      estado: 'activo',
+      concedidas: new Set(['ficheros.leer', 'memoria.leer'] as const),
+    },
+    capacidad: 'memoria.leer',
+    solicitante: 'dueno',
+    sandboxDisponible,
+    skill,
+  });
+  if (veredicto.decision === 'denegar') {
+    return { ok: false, reason: `skill denegada por la política: ${veredicto.motivos.join('; ')}` };
+  }
+  return { ok: true };
+}
+
 export async function installSkill(
   md: string,
   save: SkillSave,
 ): Promise<{ id: string; name: string }> {
   const parsed = parseSkillMarkdown(md);
   if (!parsed.ok) throw new SkillImportError(parsed.reason);
+  const admision = admisionSkillImportada(md);
+  if (!admision.ok) throw new SkillImportError(admision.reason);
   await save(md, {
     id: parsed.id,
     name: parsed.name,
