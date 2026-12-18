@@ -239,18 +239,23 @@ ${renderBargeInScript()}
 <script>
 (function () {
   var CLAVE = 'asistenta.webui.token';
-  // «Llamar a Asistenta» (bandeja de Windows) abre /voz?token=… igual que
+  // «Llamar a Asistenta» (bandeja de Windows) abre /voz#paToken=… igual que
   // «Abrir panel» abre el panel: el token se guarda una vez y desaparece de
   // la barra de direcciones, como en la página del panel. Sin esto, la
   // primera llamada en un navegador nuevo pedía abrir antes el panel.
   var parametros = new URLSearchParams(location.search);
-  var token = (parametros.get('token') || '').trim();
-  if (parametros.has('token')) {
+  // El lanzador usa el fragmento (#paToken=…): no viaja al servidor. El
+  // ?token= antiguo sigue valiendo y un ancla ajena (Telegram) se conserva.
+  var ancla = location.hash || '';
+  var desdeLanzador = ancla.indexOf('#paToken=') === 0;
+  var tokenDeLanzador = desdeLanzador ? new URLSearchParams(ancla.slice(1)).get('paToken') : '';
+  var token = (tokenDeLanzador || parametros.get('token') || '').trim();
+  if (desdeLanzador || parametros.has('token')) {
     if (token) { try { localStorage.setItem(CLAVE, token); } catch (e) {} }
     parametros.delete('token');
     var resto = parametros.toString();
     try {
-      history.replaceState(null, '', location.pathname + (resto ? '?' + resto : '') + location.hash);
+      history.replaceState(null, '', location.pathname + (resto ? '?' + resto : '') + (desdeLanzador ? '' : ancla));
     } catch (e) {}
   }
   if (!token) { try { token = (localStorage.getItem(CLAVE) || '').trim(); } catch (e) {} }
