@@ -50,7 +50,9 @@ export function planAab(env = process.env, existe = existsSync, base = raiz) {
   } else if (!existe(env.PA_UPLOAD_KEYSTORE)) {
     bloqueos.push('PA_UPLOAD_KEYSTORE apunta a un fichero que no existe.');
   }
-  if (!env.PA_UPLOAD_KEY_ALIAS) bloqueos.push('Falta PA_UPLOAD_KEY_ALIAS (alias de la clave de subida).');
+  if (!env.PA_UPLOAD_KEY_ALIAS) {
+    bloqueos.push('Falta PA_UPLOAD_KEY_ALIAS (alias de la clave de subida).');
+  }
   if (!env.PA_UPLOAD_STORE_PASSWORD || !env.PA_UPLOAD_KEY_PASSWORD) {
     bloqueos.push(
       'Faltan PA_UPLOAD_STORE_PASSWORD / PA_UPLOAD_KEY_PASSWORD en el entorno ' +
