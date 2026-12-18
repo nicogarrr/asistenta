@@ -16,6 +16,11 @@ import { paths } from '../paths.js';
 import { withTimeout } from '../utils.js';
 import { looksSilent } from './audio.js';
 import { decodeForWhisper } from './decode.js';
+import {
+  createOpenRouterStt,
+  openRouterSttHabilitado,
+  openRouterSttModelo,
+} from './openrouter-stt.js';
 import { createSonioxStt, sonioxHabilitado } from './soniox.js';
 
 export interface SttResult {
@@ -791,6 +796,26 @@ async function transcribeVoiceNoteNow(
       return {
         ...result,
         notice: result.notice ?? 'Soniox no contestó; esta nota la transcribió Whisper en tu PC.',
+      };
+    }
+  }
+  // Update Stardive 0.1.0-beta.1: OpenRouter tras pausa como oído opcional
+  // (PA_STT_OPENROUTER=1 + OPENROUTER_API_KEY). Soniox manda si está, porque
+  // es streaming; OpenRouter es la alternativa sin cuenta nueva. Si falla,
+  // Whisper local y aviso, igual que Soniox.
+  if (openRouterSttHabilitado(env)) {
+    try {
+      return await createOpenRouterStt({
+        apiKey: env.OPENROUTER_API_KEY,
+        model: openRouterSttModelo(env),
+      }).transcribe(input, opts);
+    } catch (err) {
+      log.warn('openrouter stt failed; whisper local de respaldo', { error: String(err) });
+      const result = await transcribeVoiceNoteWhisper(input, opts, deps);
+      return {
+        ...result,
+        notice:
+          result.notice ?? 'OpenRouter no transcribió; esta nota la transcribió Whisper en tu PC.',
       };
     }
   }
