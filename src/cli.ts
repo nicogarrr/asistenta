@@ -117,6 +117,7 @@ import { BrowserService, ownerBrowserProfileKey } from './browser/service.js';
 import { btwFromText } from './btw.js';
 import { emailAuditRecord } from './channels/email.js';
 import { setupEmailChannel } from './channels/email-setup.js';
+import { registrarCanalesExternos } from './channels/externos.js';
 import {
   cleanForTelegram,
   isStatusTitle,
@@ -680,6 +681,7 @@ import {
   secretStatePaths,
 } from './daemon/gate.js';
 import { inspectionThreadKey } from './daemon/inspection-thread.js';
+import { arrancarNodosDaemon } from './daemon/nodos-wiring.js';
 import { formatSessionHits } from './daemon/session-hits.js';
 import { trimForSpeech } from './daemon/speech-text.js';
 import { tvButtonAction } from './daemon/tv-button.js';
@@ -1983,6 +1985,34 @@ async function serveCommand(control?: ControlStartup): Promise<number> {
   if (signalSetup.channel) registry.register(signalSetup.channel);
   else if (process.env.PA_SIGNAL_CANAL === '1')
     log.warn('signal canal sin arrancar', { reason: signalSetup.reason });
+  // Slack/Discord/Matrix/WebChat: API oficial o protocolo estándar, cada
+  // uno tras su flag apagado y por la puerta del manifiesto. Con flag y
+  // sin cuenta del dueño, el motivo queda en el log (docs/mensajeria.md).
+  for (const estado of await registrarCanalesExternos(registry)) {
+    if (estado.registrado) log.info('canal externo registrado', { canal: estado.canal });
+    else if (estado.reason)
+      log.warn('canal externo sin arrancar', { canal: estado.canal, reason: estado.reason });
+  }
+  // Nodos emparejados por WebSocket loopback/Tailscale (PA_NODOS_WS=1):
+  // identidad unificada con el registro de dispositivos y Gate al dueño
+  // en cada comando sensible, sin alcance reutilizable.
+  const nodosDaemon = await arrancarNodosDaemon({
+    stateDir: paths.state,
+    preguntar:
+      gateOwnerId !== null
+        ? async (pregunta) => {
+            const choice = await telegram.offerApproval(
+              randomUUID(),
+              String(gateOwnerId),
+              pregunta,
+              { askScope: false, thumbOk: false },
+            );
+            return choice.approved;
+          }
+        : undefined,
+  });
+  if (!nodosDaemon.nodos && process.env.PA_NODOS_WS === '1')
+    log.warn('nodos sin arrancar', { reason: nodosDaemon.reason });
 
   const screen = new WindowsScreen();
   // Voz local (sherpa-onnx) primero; mientras se descarga o si falla, la de siempre.
@@ -3664,6 +3694,8 @@ async function serveCommand(control?: ControlStartup): Promise<number> {
       await attentionDrain;
       await idleDrain;
       await channelDrain;
+      // El transporte de nodos también escucha: sin cerrarlo, node no termina.
+      await nodosDaemon.nodos?.detener().catch(() => {});
       // Los servidores MCP stdio son hijos del daemon: sin este cierre sobreviven
       // al apagado (visto con el MCP de tech-pay-spain en la bateria e2e).
       closeAllMcpClients();
