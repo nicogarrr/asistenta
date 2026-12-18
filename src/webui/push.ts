@@ -60,6 +60,12 @@ export interface AvisoPush {
   /** Agrupa/reemplaza avisos del mismo tipo en el móvil. */
   tag?: string;
   urgencia?: 'very-low' | 'low' | 'normal' | 'high';
+  /**
+   * 'llamada': el SW lo pinta persistente, con vibración y botones
+   * Llamar/Descartar, y el toque abre /voz?llamar=1. No suena como llamada
+   * del sistema (la PWA no tiene CallKit/ConnectionService).
+   */
+  tipo?: 'aviso' | 'llamada';
   /** Segundos que el servicio guarda el aviso si el móvil está apagado. */
   ttlSegundos?: number;
 }
@@ -236,12 +242,14 @@ function estadoValido(raw: unknown): EstadoPush | null {
 /** Texto del aviso ya recortado y con la URL reducida a ruta propia. */
 export function cuerpoAviso(aviso: AvisoPush): Buffer {
   const url = aviso.url && /^\/(?!\/)[^\s]*$/.test(aviso.url) ? aviso.url.slice(0, 200) : '/';
-  const datos = {
+  const datos: Record<string, string> = {
     titulo: aviso.titulo.replace(/\s+/g, ' ').trim().slice(0, 120) || 'Asistenta',
     cuerpo: aviso.cuerpo.replace(/\s+/g, ' ').trim().slice(0, 500),
     url,
     tag: (aviso.tag ?? 'asistenta').replace(/[^\w-]/g, '').slice(0, 32) || 'asistenta',
   };
+  // Solo se manda si es llamada: los avisos de siempre no cambian de forma.
+  if (aviso.tipo === 'llamada') datos.tipo = 'llamada';
   let texto = Buffer.from(JSON.stringify(datos), 'utf8');
   if (texto.length > PUSH_MAX_BYTES) {
     datos.cuerpo = datos.cuerpo.slice(0, 200);
@@ -456,4 +464,23 @@ export function conectarPushAprobaciones(
       ttlSegundos: ttl,
     });
   });
+}
+
+/**
+ * Aviso push de llamada listo para `ServicioPush.enviar`: tocarlo (o su botón
+ * «Llamar») abre /voz?llamar=1 en la PWA instalada. Quien quiera «llamar» al
+ * móvil (p. ej. un recordatorio hablado) usa esto en vez de montar el aviso a
+ * mano; el timbre es el de una notificación, no el de una llamada del sistema.
+ */
+export function avisoLlamadaPush(nombre = 'Asistenta', motivo?: string): AvisoPush {
+  const limpio = (motivo ?? '').replace(/\s+/g, ' ').trim().slice(0, 200);
+  return {
+    titulo: `${nombre} te llama`,
+    cuerpo: limpio || 'Toca para hablar por voz.',
+    url: '/voz?llamar=1',
+    tag: 'llamada',
+    tipo: 'llamada',
+    urgencia: 'high',
+    ttlSegundos: 120,
+  };
 }
