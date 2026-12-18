@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">Asistenta</string>
+    <string name="title_activity_main">Asistenta</string>
+    <string name="package_name">es.asistenta.app</string>
+    <string name="custom_url_scheme">es.asistenta.app</string>
+</resources>
