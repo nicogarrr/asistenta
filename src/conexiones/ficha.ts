@@ -1,6 +1,5 @@
 import { randomUUID } from 'node:crypto';
 import { log } from '../log.js';
-import { type PersistenciaFichas, type PersistenciaUsos, usoValido } from './persistencia.js';
 
 /**
  * /conexiones, pieza 1: fichas de cuentas conectadas, estados y la puerta de
@@ -77,6 +76,73 @@ export interface UsoRegistro {
   ok: boolean;
 }
 
+// Contrato de persistencia (lo implementa persistencia.ts) y validación de
+// usos, aquí para que ficha y persistencia no se importen en círculo
+// (PR5, rotura de ciclos SCC). La fecha válida es la misma en ambos.
+export const fechaValida = (v: unknown): number | null =>
+  typeof v === 'number' && Number.isFinite(v) && v >= 0 ? v : null;
+
+/**
+ * Persistencia de las fichas de /conexiones. Guarda SOLO metadatos (id, conector, cuenta,
+ * estado, alcances, recursos, fechas): jamás un token, que vive únicamente en el vault.
+ * Sin esto, un reinicio borraba las fichas y dejaba tokens huérfanos en el vault.
+ */
+export interface PersistenciaFichas {
+  /** Fichas guardadas, ya validadas. Un fichero ilegible se aparta y se arranca vacío. */
+  cargar(): Ficha[];
+  /** Escribe todas las fichas de forma atómica. Puede lanzar: quien llama decide. */
+  guardar(fichas: readonly Ficha[]): void;
+}
+
+/** Dónde se guarda el historial de usos (sin tokens ni contenido de terceros). */
+export interface PersistenciaUsos {
+  cargar(): UsoRegistro[];
+  guardar(usos: readonly UsoRegistro[]): void;
+}
+
+const RECURSO_VALIDO = /^[A-Za-z0-9_.-]{1,100}\/[A-Za-z0-9_.-]{1,100}$/;
+const MOTIVO_MAX = 120;
+
+function sinControl(v: string): string {
+  let out = '';
+  for (const ch of v) {
+    const c = ch.codePointAt(0) ?? 0;
+    const raro =
+      c <= 0x1f ||
+      (c >= 0x7f && c <= 0x9f) ||
+      (c >= 0x200b && c <= 0x200f) ||
+      (c >= 0x2028 && c <= 0x202e) ||
+      (c >= 0x2066 && c <= 0x2069);
+    out += raro ? ' ' : ch;
+  }
+  return out.replace(/\s+/g, ' ').trim();
+}
+
+/**
+ * Un uso listo para guardar o mostrar: ficha con id válido, acción conocida, recurso solo si
+ * tiene forma de «dueño/repo» (si no, se descarta), motivo en una línea y con tope. Devuelve
+ * null si no vale. Nunca lleva un token ni texto largo de terceros.
+ */
+export function usoValido(raw: unknown): UsoRegistro | null {
+  if (typeof raw !== 'object' || raw === null) return null;
+  const r = raw as Record<string, unknown>;
+  const at = fechaValida(r.at);
+  if (at === null) return null;
+  if (typeof r.ficha !== 'string' || !ID_VALIDO.test(r.ficha)) return null;
+  if (r.accion !== 'leer' && r.accion !== 'escribir') return null;
+  if (typeof r.motivo !== 'string' || typeof r.ok !== 'boolean') return null;
+  const recurso =
+    typeof r.recurso === 'string' && RECURSO_VALIDO.test(r.recurso) ? r.recurso : null;
+  return {
+    at,
+    ficha: r.ficha,
+    accion: r.accion,
+    recurso,
+    motivo: sinControl(r.motivo).slice(0, MOTIVO_MAX),
+    ok: r.ok,
+  };
+}
+
 export interface TokenStore {
   get(clave: string): Promise<string | undefined>;
   set(clave: string, valor: string): Promise<void>;
@@ -97,7 +163,7 @@ export class ConexionDenegada extends Error {
 
 export const LECTURAS_POR_HORA = 60;
 export const USO_MAX = 200;
-const ID_VALIDO = /^[a-z0-9-]{1,40}$/;
+export const ID_VALIDO = /^[a-z0-9-]{1,40}$/;
 
 export function claveToken(id: string): string {
   if (!ID_VALIDO.test(id)) throw new ConexionDenegada('Identificador de conexión no válido.');
