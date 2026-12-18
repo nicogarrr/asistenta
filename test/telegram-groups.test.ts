@@ -7,6 +7,10 @@ const harness = vi.hoisted(() => {
     on(event: string, fn: (ctx: unknown) => unknown): void {
       handlers.set(event, fn);
     }
+    readonly botInfo = { id: 555, is_bot: true };
+    isInited(): boolean {
+      return true;
+    }
     catch(): void {}
     async start(): Promise<void> {}
     async stop(): Promise<void> {}
@@ -37,10 +41,11 @@ async function deliver(opts: {
   chatType: 'private' | 'group' | 'supergroup';
   text: string;
   replyTo?: unknown;
+  withoutUsername?: boolean;
 }): Promise<string[]> {
   const replies: string[] = [];
   await harness.handlers.get('message')?.({
-    me: BOT,
+    me: opts.withoutUsername ? { id: BOT.id, is_bot: true } : BOT,
     from: { id: opts.userId, first_name: 'X' },
     chat: { id: opts.chatType === 'private' ? opts.userId : -100, type: opts.chatType },
     message: { message_id: 1, text: opts.text, reply_to_message: opts.replyTo },
@@ -73,6 +78,21 @@ describe('Telegram en grupos', () => {
       'Este asistente es privado.',
     ]);
     expect(received).toHaveLength(0);
+  });
+
+  it('publica null si el bot inicializado no tiene username', async () => {
+    const channel = new TelegramChannel({ token: 't', allowedUserIds: [7] });
+    await channel.start({ onMessage: () => {}, log: () => {} });
+    expect(channel.publicUsername).toBeNull();
+  });
+
+  it('sin username, ignora las menciones y conserva solo la respuesta al bot por ID', async () => {
+    const base = { userId: 7, chatType: 'group', withoutUsername: true } as const;
+    await deliver({ ...base, text: '@asistenta_bot hola' });
+    await deliver({ ...base, text: 'hola', replyTo: { from: { id: 777, is_bot: true } } });
+    expect(received).toHaveLength(0);
+    await deliver({ ...base, text: 'hola', replyTo: { from: BOT } });
+    expect(received).toHaveLength(1);
   });
 
   it('responder al mensaje de OTRO bot del grupo no arranca un turno', async () => {
