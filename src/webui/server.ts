@@ -44,6 +44,7 @@ import { conectarPushAprobaciones, ServicioPush } from './push.js';
 import { iconoPng, RUTAS_ICONO, renderServiceWorkerPwa } from './pwa.js';
 import type { LecturaSeguimiento, VistaSeguimiento } from './seguimiento.js';
 import { resumenTareasPanel } from './tareas.js';
+import { attachVozLive, FLAG_VOZ_LIVE, SesionesVozLive } from './voz-live-server.js';
 import { renderVozPage } from './voz-page.js';
 import { liberarTrasResto, tomarResto } from './voz-rapida.js';
 import {
@@ -304,6 +305,26 @@ export interface WebUiDeps {
   gatewayExtensions?: GatewayExtensionHooks;
   /** Agentes reales para `agents.list`/health del gateway de /app. */
   gatewayAgents?: () => { defaultId: string; agents: GatewayAgentInfo[] };
+  /**
+   * Canvas A2UI en el panel (GET /api/canvas, POST /api/canvas/action): el
+   * mismo CanvasStore del gateway de /app. Sin inyectar, 503 honesto.
+   */
+  canvas?: {
+    estado(sessionKey: string): unknown;
+    accion(body: Record<string, unknown>): Promise<unknown>;
+  };
+  /**
+   * Voz en vivo (/api/voz/live + POST /api/voz/live/sesion). Apagada por
+   * defecto: solo PA_VOZ_LIVE=1 exacto o esta inyección en tests la montan.
+   */
+  vozLive?: boolean;
+}
+
+/** Sesiones de voz en vivo del proceso (tokens de un solo uso, en memoria). */
+const sesionesVozLive = new SesionesVozLive();
+
+export function vozLiveActivo(deps: Pick<WebUiDeps, 'vozLive'>): boolean {
+  return deps.vozLive === true || process.env[FLAG_VOZ_LIVE] === '1';
 }
 
 /** Control de datos por defecto (uno por proceso); la inyección es para tests. */
@@ -495,6 +516,9 @@ type ApiRoute =
   | { method: 'POST'; kind: 'clave' }
   | { method: 'POST'; kind: 'miniapp' }
   | { method: 'POST'; kind: 'voz' }
+  | { method: 'POST'; kind: 'vozLiveSesion' }
+  | { method: 'GET'; kind: 'canvas' }
+  | { method: 'POST'; kind: 'canvasAccion' }
   | { method: 'POST'; kind: 'fijarCreado' }
   | { method: 'POST'; kind: 'memoryForget' }
   | { method: 'POST'; kind: 'memoryEdit' }
@@ -723,6 +747,12 @@ function matchApiRoute(pathname: string): ApiRoute | null {
       return { method: 'POST', kind: 'miniapp' };
     case '/api/voz':
       return { method: 'POST', kind: 'voz' };
+    case '/api/voz/live/sesion':
+      return { method: 'POST', kind: 'vozLiveSesion' };
+    case '/api/canvas':
+      return { method: 'GET', kind: 'canvas' };
+    case '/api/canvas/action':
+      return { method: 'POST', kind: 'canvasAccion' };
     case '/api/voz/resto':
       return { method: 'GET', kind: 'vozResto' };
     case '/api/creados/fijar':
@@ -1069,6 +1099,33 @@ async function respondApi(
           throw new Error('deps.chat devolvio una respuesta invalida');
         }
         payload = panelReply(answer);
+        break;
+      }
+      case 'vozLiveSesion': {
+        if (!vozLiveActivo(deps) || !deps.chat) {
+          throw new HttpError(
+            503,
+            'La voz en vivo está apagada (PA_VOZ_LIVE=1 en el PC y reinicia Asistenta).',
+          );
+        }
+        payload = sesionesVozLive.emitir();
+        break;
+      }
+      case 'canvas': {
+        if (!deps.canvas) throw new HttpError(503, 'Canvas aún no disponible en el panel');
+        payload = { state: deps.canvas.estado(queryParam(url, 'sessionKey') ?? 'agent:main:main') };
+        break;
+      }
+      case 'canvasAccion': {
+        if (!deps.canvas) throw new HttpError(503, 'Canvas aún no disponible en el panel');
+        try {
+          payload = await deps.canvas.accion(body);
+        } catch (error) {
+          throw new HttpError(
+            400,
+            error instanceof Error ? error.message : 'Acción Canvas no válida',
+          );
+        }
         break;
       }
       case 'vozCalentar': {
@@ -2093,9 +2150,20 @@ export async function startWebUi(
     },
   );
 
+  const vozLive =
+    vozLiveActivo(deps) && chatDep
+      ? attachVozLive(server, {
+          sesiones: sesionesVozLive,
+          chat: (text, chatOpts) => chatDep(text, chatOpts),
+          ...(deps.transcribe ? { transcribe: deps.transcribe } : {}),
+          ...(deps.speak ? { speak: deps.speak } : {}),
+        })
+      : null;
+
   try {
     await listen(server, port, host);
   } catch (error) {
+    vozLive?.close();
     gateway.close();
     server.close();
     throw error;
@@ -2120,6 +2188,7 @@ export async function startWebUi(
   const close = (): Promise<void> => {
     if (closing) return closing;
     closing = new Promise<void>((resolve, reject) => {
+      vozLive?.close();
       gateway.close();
       if (!server.listening) {
         resolve();
