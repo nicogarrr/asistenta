@@ -633,6 +633,16 @@ export function renderPage(cfg: AvatarConfig = avatarConfig()): string {
         </div>
       </article>
 
+      <article id="tarjeta-canvas" class="tarjeta" aria-labelledby="titulo-canvas">
+        <header class="tarjeta-cabecera">
+          <h2 id="titulo-canvas">Canvas</h2>
+          <button class="mini" type="button" data-refrescar="canvas" aria-label="Refrescar Canvas">Refrescar</button>
+        </header>
+        <div id="panel-canvas" class="tarjeta-cuerpo">
+          <p class="muted">Cargando…</p>
+        </div>
+      </article>
+
       <article id="tarjeta-seguimiento" class="tarjeta" aria-labelledby="titulo-seguimiento">
         <header class="tarjeta-cabecera">
           <h2 id="titulo-seguimiento">Seguimiento</h2>
@@ -3422,6 +3432,81 @@ ${renderMiniAppScript()}
         return true;
       }
 
+
+      // Canvas A2UI: paneles declarativos del agente (misma declaración que
+      // pinta Orbit y /app). Texto plano siempre; los botones solo invocan
+      // acciones declaradas, con eventId único por pulsación.
+      async function cargarCanvas() {
+        var contenedor = document.getElementById('panel-canvas');
+        try {
+          var datos = await pedir('/api/canvas');
+          var estadoCanvas = datos && datos.state;
+          contenedor.replaceChildren();
+          if (!estadoCanvas || estadoCanvas.dismissed || !Array.isArray(estadoCanvas.panels) || estadoCanvas.panels.length === 0) {
+            contenedor.appendChild(nodo('p', 'muted', 'Sin paneles Canvas ahora mismo. Cuando Asistenta presente uno, aparecerá aquí y en Orbit.'));
+            finCarga(contenedor, true);
+            return true;
+          }
+          estadoCanvas.panels.forEach(function (panel) {
+            var bloque = nodo('section', 'sesion');
+            bloque.appendChild(nodo('h3', null, panel.title));
+            (panel.components || []).forEach(function (c) {
+              if (c.kind === 'heading') bloque.appendChild(nodo('h4', null, c.text));
+              else if (c.kind === 'text' || c.kind === 'badge') bloque.appendChild(nodo('p', 'texto', c.text));
+              else if (c.kind === 'metric') bloque.appendChild(nodo('p', 'texto', c.label + ': ' + c.value + (c.detail ? ' (' + c.detail + ')' : '')));
+              else if (c.kind === 'list') {
+                var lista = nodo(c.ordered ? 'ol' : 'ul', 'tareas');
+                c.items.forEach(function (item) { lista.appendChild(nodo('li', 'texto', item)); });
+                bloque.appendChild(lista);
+              } else if (c.kind === 'table') {
+                var tabla = document.createElement('table');
+                var cab = document.createElement('tr');
+                c.columns.forEach(function (col) { var th = document.createElement('th'); th.textContent = col; cab.appendChild(th); });
+                tabla.appendChild(cab);
+                c.rows.forEach(function (fila) {
+                  var tr = document.createElement('tr');
+                  fila.forEach(function (celda) { var td = document.createElement('td'); td.textContent = celda; tr.appendChild(td); });
+                  tabla.appendChild(tr);
+                });
+                bloque.appendChild(tabla);
+              } else if (c.kind === 'progress') {
+                var filaP = nodo('p', 'texto', c.label + ' ');
+                var barra = document.createElement('progress');
+                barra.max = 100; barra.value = Math.max(0, Math.min(100, c.value));
+                filaP.appendChild(barra);
+                bloque.appendChild(filaP);
+              } else if (c.kind === 'divider') bloque.appendChild(document.createElement('hr'));
+              else if (c.kind === 'button') {
+                var accion = (panel.actions || []).find(function (a) { return a.id === c.actionId; });
+                var boton = nodo('button', 'mini', c.label || (accion && accion.label) || 'Acción');
+                boton.type = 'button';
+                boton.addEventListener('click', async function () {
+                  if (boton.disabled) return;
+                  boton.disabled = true;
+                  try {
+                    var r = await enviar('/api/canvas/action', {
+                      sessionKey: estadoCanvas.sessionKey || 'agent:main:main',
+                      canvasId: estadoCanvas.canvasId,
+                      panelId: panel.id,
+                      actionId: c.actionId,
+                      eventId: 'panel-' + Date.now() + '-' + Math.random().toString(36).slice(2, 10)
+                    }, 90000);
+                    if (r && typeof r.reply === 'string' && r.reply) mostrarAviso(r.reply);
+                    cargarCanvas();
+                  } catch (error) {
+                    mostrarAviso('No he podido ejecutar esa acción de Canvas.');
+                  } finally { boton.disabled = false; }
+                });
+                bloque.appendChild(boton);
+              }
+            });
+            contenedor.appendChild(bloque);
+          });
+          finCarga(contenedor, true);
+        } catch (error) { pintarError(contenedor, error, cargarCanvas); return false; }
+        return true;
+      }
+
       var refrescos = {
         seguimiento: cargarSeguimiento,
         objetivos: cargarObjetivos,
@@ -3439,7 +3524,8 @@ ${renderMiniAppScript()}
         mapa: cargarMapa,
         actividad: cargarActividad,
         auditoria: cargarAuditoria,
-        aprobaciones: cargarAprobaciones
+        aprobaciones: cargarAprobaciones,
+        canvas: cargarCanvas
       };
 
       function refrescarTodo() {
@@ -3466,7 +3552,8 @@ ${renderMiniAppScript()}
           cargarAprobaciones(),
           cargarRepartos(),
           cargarPaginas(),
-          cargarApuntes()
+          cargarApuntes(),
+          cargarCanvas()
         ])
           .then(function (resultados) {
             var fallos = resultados.filter(function (ok) { return !ok; }).length;
