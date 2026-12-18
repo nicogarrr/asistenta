@@ -11,11 +11,16 @@ function arranqueDelToken(html: string): string {
   return `${html.slice(inicio, fin)}\nreturn token;`;
 }
 
-function abrir(search: string, localStorage: unknown) {
+function abrir(
+  search: string,
+  localStorage: unknown,
+  hash = '',
+  replaceState: (...args: unknown[]) => void = () => {},
+) {
   const window = {
-    location: { search, pathname: '/', hash: '' },
+    location: { search, pathname: '/', hash },
     localStorage,
-    history: { replaceState: () => {} },
+    history: { replaceState },
   };
   return new Function('window', arranqueDelToken(renderPage()))(window) as string;
 }
@@ -47,6 +52,26 @@ describe('panel: token de la URL sin almacenamiento', () => {
       },
     };
     expect(abrir('?token=nuevo', ls)).toBe('nuevo');
+  });
+
+  it('consume el fragmento del lanzador sin almacenamiento y conserva la consulta', () => {
+    const rutas: unknown[] = [];
+    expect(
+      abrir('?vista=tareas', bloqueado, '#paToken=nuevo%2B1', (...args) => {
+        rutas.push(args[2]);
+      }),
+    ).toBe('nuevo+1');
+    expect(rutas).toEqual(['/?vista=tareas']);
+  });
+
+  it('el enlace antiguo limpia solo su token y conserva un ancla ajena', () => {
+    const rutas: unknown[] = [];
+    expect(
+      abrir('?token=antiguo', bloqueado, '#tgWebAppData=dato', (...args) => {
+        rutas.push(args[2]);
+      }),
+    ).toBe('antiguo');
+    expect(rutas).toEqual(['/#tgWebAppData=dato']);
   });
 
   it('sin token en el enlace sigue leyendo el guardado', () => {

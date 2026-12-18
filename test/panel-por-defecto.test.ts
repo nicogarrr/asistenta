@@ -104,7 +104,7 @@ describe('pa panel', () => {
       0,
     );
     const token = readFileSync(panelTokenPath(dir), 'utf8').trim();
-    expect(open).toHaveBeenCalledWith(`http://127.0.0.1:8787/?token=${token}`);
+    expect(open).toHaveBeenCalledWith(`http://127.0.0.1:8787/#paToken=${token}`);
     expect(lines.join('\n')).toContain('http://127.0.0.1:8787/');
     expect(lines.join('\n')).not.toContain(token);
   });
@@ -113,7 +113,7 @@ describe('pa panel', () => {
     const open = vi.fn(async (_url: string) => true);
     const env = { PA_WEB_PORT: '8790', PA_WEB_TOKEN: 'propio'.repeat(5) };
     expect(await panelCommand({ env, stateDir: stateDir(), open, print: () => {} })).toBe(0);
-    expect(open).toHaveBeenCalledWith(`http://127.0.0.1:8790/?token=${'propio'.repeat(5)}`);
+    expect(open).toHaveBeenCalledWith(`http://127.0.0.1:8790/#paToken=${'propio'.repeat(5)}`);
   });
 
   it('apagado o sin navegador: lo dice y no enseña el token', async () => {
