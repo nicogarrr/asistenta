@@ -25,7 +25,10 @@
     "doctor": "cap doctor",
     "ios": "cap open ios",
     "recursos": "node generar-recursos.mjs",
-    "sync": "cap sync"
+    "sync": "cap sync",
+    "sync:android": "cap sync android",
+    "sync:ios": "cap sync ios",
+    "verificar": "node verificar-nativo.mjs"
   },
   "version": "0.1.0"
 }
