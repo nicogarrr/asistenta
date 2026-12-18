@@ -23,9 +23,9 @@
 import { lineasAdjuntos } from './mail/adjuntos.js';
 import { batchQuestion } from './mail/cleanup.js';
 import { unsubQuestion } from './mail/unsubscribe.js';
-import type { ToolCall } from './permissions.js';
 import { sharedElementLabel } from './screen/ui-map.js';
 import { sliceSafe } from './text.js';
+import type { ToolCall } from './tool-call.js';
 
 export interface ApprovalText {
   question: string;
