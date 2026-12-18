@@ -1,5 +1,6 @@
 import { type AvatarConfig, avatarConfig, escapeHtml, renderAvatarScript } from './avatar.js';
 import { renderBargeInScript } from './barge-in.js';
+import { renderEntornoLlamadaScript } from './entorno-llamada.js';
 import { renderMiniAppReadyScript } from './miniapp.js';
 import { VOZ_ENCARGO_JS } from './voz-encargo.js';
 import { VOZ_WAV_JS } from './voz-wav.js';
@@ -217,6 +218,7 @@ export function renderVozPage(cfg: AvatarConfig = avatarConfig()): string {
     <button id="boton" type="button">🎙️ Hablar</button>
   </div>
   <button id="reintentar" type="button" hidden>Reintentar</button>
+  <small id="aviso-entorno" role="note" hidden></small>
   <small id="ayuda-dictado">Toca el cuadro y usa el micrófono del teclado (iPhone, Hex o Gboard). Asistenta recibe solo el texto al enviar.</small>
   <form class="dictado" id="dictado">
     <textarea id="dictado-texto" aria-describedby="ayuda-dictado" rows="2" placeholder="Dicta con Hex o escribe aquí…" aria-label="Dicta con Hex o escribe aquí"></textarea>
@@ -231,6 +233,9 @@ export function renderVozPage(cfg: AvatarConfig = avatarConfig()): string {
 </footer>
 <script>
 ${renderMiniAppReadyScript()}
+</script>
+<script>
+${renderEntornoLlamadaScript()}
 </script>
 <script>
 ${renderAvatarScript(cfg)}
@@ -315,14 +320,18 @@ ${renderBargeInScript()}
   }
 
   var datos = new URLSearchParams((location.hash || '').slice(1)).get('tgWebAppData');
-  if (!token && datos) {
+  if (datos) {
+    // Como en el panel: la firma de Telegram renueva también un token guardado
+    // viejo (PA_WEB_TOKEN cambiado); si el canje falla pero había token, se
+    // sigue con él en vez de asustar con un rechazo.
+    var habiaToken = !!token;
     fetch('/api/miniapp', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ initData: datos }) })
       .then(function (r) { return r.ok ? r.json() : null; })
       .then(function (d) {
         if (d && d.token) { token = d.token; try { localStorage.setItem(CLAVE, token); } catch (e) {} decir('Listo. Pulsa el botón y habla.'); }
-        else decir('Telegram no ha confirmado que seas tú. Ábrelo desde tu chat con el bot (/voz).');
+        else if (!habiaToken) decir('Telegram no ha confirmado que seas tú. Ábrelo desde tu chat con el bot (/voz).');
       })
-      .catch(function () { decir(sinRed()); });
+      .catch(function () { if (!habiaToken) decir(sinRed()); });
   } else if (!token) {
     decir('Abre esto desde Telegram con /voz, o abre antes el panel con tu token en este navegador.');
   }
@@ -950,6 +959,26 @@ ${VOZ_ENCARGO_JS}
     if (!token || document.visibilityState === 'hidden') return;
     fetch('/api/voz/calentar', { headers: { Authorization: 'Bearer ' + token } }).catch(function () {});
   }, 120000);
+
+  // Puerta de llamada (?llamar=1: atajo PWA, push, Mini App, protocolo
+  // web+asistenta://) y compartir hacia /voz (share_target: titulo/texto/
+  // enlace). El micrófono nunca se abre solo —los navegadores exigen un
+  // toque—: se enfoca el botón y se dice. Lo compartido se deja escrito en
+  // el cuadro (value, nunca HTML) para enviarlo o decirlo por voz.
+  (function () {
+    var q = new URLSearchParams(location.search || '');
+    var compartido = [q.get('titulo'), q.get('texto'), q.get('enlace')]
+      .filter(function (t) { return t && t.trim(); })
+      .join('\\n')
+      .slice(0, 2000);
+    if (compartido && dictadoTexto && !dictadoTexto.value) {
+      dictadoTexto.value = compartido;
+      decir('Te han compartido esto: envíalo con el botón o pulsa Hablar y dímelo por voz.');
+    } else if (q.get('llamar') === '1') {
+      decir('Toca Hablar para empezar la llamada: el micrófono no se abre solo.');
+    }
+    if (q.get('llamar') === '1' && boton.focus) boton.focus();
+  })();
 
   if ('serviceWorker' in navigator) {
     window.addEventListener('load', function () {

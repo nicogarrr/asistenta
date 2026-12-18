@@ -41,3 +41,14 @@ El avatar (nombre, estilo orbe/inicial/emoji y color) se guarda solo en el
 navegador (`localStorage`, clave `asistenta.avatar.v1`), sin imágenes
 externas, y se aplica al panel y a `/voz`. Los valores se normalizan contra
 listas cerradas: nada de lo guardado llega tal cual al DOM.
+
+## Llamar desde el móvil
+
+Atajo **Llamar** del icono (Android), compartir texto/enlaces hacia `/voz`,
+push tipo llamada con botones Llamar/Descartar y enlace de voz dentro de la
+Mini App de Telegram (firma en el fragmento, sin token en la URL) abren
+`/voz?llamar=1`. Límites: el micrófono no se abre sin un toque, no hay
+timbre de llamada del sistema (sin CallKit/ConnectionService en la PWA) y
+en segundo plano el micro se corta en Telegram, Capacitor, PWA y pestaña;
+`/voz` lo avisa según el entorno detectado. Detalle en
+[pwa-movil.md](pwa-movil.md).

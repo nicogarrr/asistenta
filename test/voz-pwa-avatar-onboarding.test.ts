@@ -179,7 +179,7 @@ describe('PWA instalable', () => {
     );
     expect(manifest.icons).toContainEqual(expect.objectContaining({ purpose: 'maskable' }));
     expect(manifest.shortcuts.map((s) => s.url)).toEqual([
-      '/voz',
+      '/voz?llamar=1',
       '/#tarjeta-chat',
       '/#tarjeta-objetivos',
     ]);

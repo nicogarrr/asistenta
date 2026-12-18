@@ -3639,12 +3639,21 @@ export function renderManifest(cfg: AvatarConfig = avatarConfig()): string {
       { src: '/icon-512.png', sizes: '512x512', type: 'image/png', purpose: 'any' },
       { src: '/icon-maskable-512.png', sizes: '512x512', type: 'image/png', purpose: 'maskable' },
     ],
+    // Puerta de llamada (igual que pwa.ts): atajo «Llamar», compartir hacia
+    // /voz (share_target, Chrome/Android) y protocolo web+asistenta://.
+    // Ninguno abre el micrófono solo: /voz pide el toque del usuario.
+    share_target: {
+      action: '/voz',
+      method: 'GET',
+      params: { title: 'titulo', text: 'texto', url: 'enlace' },
+    },
+    protocol_handlers: [{ protocol: 'web+asistenta', url: '/voz?llamar=1&protocolo=%s' }],
     shortcuts: [
       {
-        name: 'Hablar',
-        short_name: 'Voz',
-        description: `Hablar con ${cfg.nombre} desde el móvil`,
-        url: '/voz',
+        name: 'Llamar',
+        short_name: 'Llamar',
+        description: `Llamar a ${cfg.nombre} por voz`,
+        url: '/voz?llamar=1',
         icons: [{ src: '/icon-192.png', sizes: '192x192', type: 'image/png' }],
       },
       {

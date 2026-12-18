@@ -71,7 +71,7 @@ describe('PWA instalable', () => {
       ]),
     );
     expect(manifest.shortcuts.map((s: { url: string }) => s.url)).toEqual([
-      '/voz',
+      '/voz?llamar=1',
       '/#tarjeta-chat',
       '/#tarjeta-estado',
     ]);
