@@ -2,7 +2,8 @@
  * Orbit funciona con texto y teclado desde el primer momento. La cámara
  * y el detector de manos solo se inician a petición de la persona.
  */
-export function orbitPage(): string {
+export function orbitPage(opts: { vozLive?: boolean } = {}): string {
+  const vozLive = opts.vozLive === true;
   return `<!doctype html>
 <html lang="es"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
@@ -69,6 +70,7 @@ export function orbitPage(): string {
 <script>
 (function(){
   var tk = new URLSearchParams(location.search).get('t') || '';
+  var VOZ_LIVE = ${vozLive ? 'true' : 'false'};
   var estado = document.getElementById('estado');
   var bienvenida = estado.textContent;
   var paneles = document.getElementById('paneles');
@@ -92,17 +94,68 @@ export function orbitPage(): string {
       speechSynthesis.speak(u);
     } catch(e) {}
   }
-  function pintar(lista){
+  var canvasActual = null;
+  function accionCanvas(panelId, actionId){
+    var eventId = 'orbit-' + Date.now() + '-' + Math.random().toString(36).slice(2, 10);
+    fetch('/api/orbit/canvas/action?t=' + encodeURIComponent(tk), {
+      method: 'POST', headers: {'content-type':'application/json'},
+      body: JSON.stringify({ canvasId: canvasActual ? canvasActual.canvasId : 'orbit', panelId: panelId, actionId: actionId, eventId: eventId })
+    }).then(function(r){ return r.json(); }).then(function(d){
+      if (d && !d.duplicate && typeof d.url === 'string') window.open(d.url, '_blank', 'noopener,noreferrer');
+    }).catch(function(){ estado.textContent = 'No he podido ejecutar esa acción.'; });
+  }
+  // Render A2UI: componentes de la lista cerrada de Canvas, texto plano siempre.
+  function pintarComponente(d, c, panel){
+    var el;
+    if (c.kind === 'heading') { el = document.createElement(c.level === 1 ? 'h3' : 'h4'); el.textContent = c.text; }
+    else if (c.kind === 'text' || c.kind === 'badge') { el = document.createElement('p'); el.textContent = c.text; if (c.kind === 'badge') el.className = 'badge'; }
+    else if (c.kind === 'metric') { el = document.createElement('p'); el.textContent = c.label + ': ' + c.value + (c.detail ? ' (' + c.detail + ')' : ''); }
+    else if (c.kind === 'list') {
+      el = document.createElement(c.ordered ? 'ol' : 'ul');
+      c.items.forEach(function(item){ var li = document.createElement('li'); li.textContent = item; el.appendChild(li); });
+    }
+    else if (c.kind === 'table') {
+      el = document.createElement('table');
+      var cab = document.createElement('tr');
+      c.columns.forEach(function(col){ var th = document.createElement('th'); th.textContent = col; cab.appendChild(th); });
+      el.appendChild(cab);
+      c.rows.forEach(function(fila){
+        var tr = document.createElement('tr');
+        fila.forEach(function(celda){ var td = document.createElement('td'); td.textContent = celda; tr.appendChild(td); });
+        el.appendChild(tr);
+      });
+    }
+    else if (c.kind === 'progress') {
+      el = document.createElement('p');
+      var barra = document.createElement('progress'); barra.max = 100; barra.value = Math.max(0, Math.min(100, c.value));
+      el.textContent = c.label + ' '; el.appendChild(barra);
+    }
+    else if (c.kind === 'divider') { el = document.createElement('hr'); }
+    else if (c.kind === 'button') {
+      el = document.createElement('button'); el.type = 'button';
+      var accion = (panel.actions || []).find(function(a){ return a.id === c.actionId; });
+      el.textContent = c.label || (accion && accion.label) || 'Abrir';
+      el.onclick = function(){ accionCanvas(panel.id, c.actionId); };
+    }
+    else return;
+    d.appendChild(el);
+  }
+  function pintar(lista, canvas){
+    canvasActual = canvas || null;
     var fragmento = document.createDocumentFragment();
     lista.forEach(function(p, i){
       var d = document.createElement('section'); d.className = 'panel';
       var h = document.createElement('h2'); h.id = 'panel-' + i; h.textContent = p.titulo;
       d.setAttribute('aria-labelledby', h.id); d.appendChild(h);
-      p.lineas.forEach(function(l){ var par = document.createElement('p'); par.textContent = l; d.appendChild(par); });
-      if (typeof p.url === 'string' && (p.url.startsWith('https://') || p.url.startsWith('http://'))) {
-        var b = document.createElement('button'); b.type = 'button'; b.textContent = 'Abrir ' + p.titulo;
-        b.onclick = function(){ window.open(p.url, '_blank', 'noopener,noreferrer'); };
-        d.appendChild(b); d.dataset.url = p.url;
+      if (p.canvas && Array.isArray(p.canvas.components)) {
+        p.canvas.components.forEach(function(c){ pintarComponente(d, c, p.canvas); });
+      } else {
+        p.lineas.forEach(function(l){ var par = document.createElement('p'); par.textContent = l; d.appendChild(par); });
+        if (typeof p.url === 'string' && (p.url.startsWith('https://') || p.url.startsWith('http://'))) {
+          var b = document.createElement('button'); b.type = 'button'; b.textContent = 'Abrir ' + p.titulo;
+          b.onclick = function(){ window.open(p.url, '_blank', 'noopener,noreferrer'); };
+          d.appendChild(b); d.dataset.url = p.url;
+        }
       }
       fragmento.appendChild(d);
     });
@@ -122,6 +175,7 @@ export function orbitPage(): string {
   function cerrarTodo(){
     terminarOrden(true);
     terminarEscucha(true);
+    if (llamada) terminarLlamada();
     paneles.replaceChildren();
     decir('Cierro todo.');
   }
@@ -187,7 +241,7 @@ export function orbitPage(): string {
       if (pendiente !== actual) return;
       if (!resultadoValido(datos)) { fallo('La respuesta de Orbit no es válida.'); return; }
       if (datos.cerrarTodo) { cerrarTodo(); return; }
-      pintar(datos.paneles);
+      pintar(datos.paneles, datos.canvas);
       decir(datos.resumen);
     } catch(e) {
       if (pendiente === actual) fallo('No he podido hablar con Asistenta en este PC.');
@@ -204,6 +258,125 @@ export function orbitPage(): string {
     if (e.key === 'Escape' && !e.repeat && !e.isComposing) cerrarTodo();
   });
 
+
+  // Voz en vivo: Hablar abre /api/voz/live contra Orbit (mismo origen); el
+  // puente de Orbit habla con el panel. Micrófono en PCM16 16 kHz por chunks
+  // del protocolo v1; la respuesta llega en texto y audio-tts reensamblado.
+  var llamada = null;
+  function terminarLlamada(mensaje){
+    var anterior = llamada;
+    llamada = null;
+    hablar.textContent = 'Hablar';
+    hablar.setAttribute('aria-pressed','false');
+    if (!anterior) return;
+    if (anterior.stream) anterior.stream.getTracks().forEach(function(t){ t.stop(); });
+    if (anterior.ctx) { try { anterior.ctx.close(); } catch(e) {} }
+    if (anterior.ws && anterior.ws.readyState <= 1) { try { anterior.ws.close(); } catch(e) {} }
+    if (mensaje) estado.textContent = mensaje;
+  }
+  function hablarVozLive(){
+    if (llamada) {
+      // Segundo toque: fin de habla; la respuesta llega por el mismo socket.
+      var actual = llamada;
+      if (actual.grabando) {
+        actual.grabando = false;
+        if (actual.stream) actual.stream.getTracks().forEach(function(t){ t.stop(); });
+        hablar.textContent = 'Pensando…';
+        estado.textContent = 'Pensando…';
+        actual.ws.send(JSON.stringify({ v: 1, tipo: 'fin-de-habla', llamadaId: actual.id, ts: Date.now(), ultimaSeq: actual.seq - 1 }));
+      } else {
+        actual.ws.send(JSON.stringify({ v: 1, tipo: 'interrumpir', llamadaId: actual.id, ts: Date.now(), motivo: 'boton' }));
+        terminarLlamada('Llamada interrumpida.');
+      }
+      return;
+    }
+    terminarOrden(true);
+    silenciar();
+    var id = 'orbit-' + Date.now();
+    var ws = new WebSocket('ws://' + location.host + '/api/voz/live?t=' + encodeURIComponent(tk), 'asistenta.voz-live.v1');
+    var sesion = { ws: ws, id: id, seq: 0, grabando: false, respuesta: '', audio: [], codec: 'wav' };
+    llamada = sesion;
+    hablar.textContent = 'Conectando…';
+    hablar.setAttribute('aria-pressed','true');
+    estado.textContent = 'Conectando la voz en vivo…';
+    ws.onopen = function(){
+      if (llamada !== sesion) return;
+      // Token de marcador: el puente de Orbit lo sustituye por el de sesión.
+      ws.send(JSON.stringify({ v: 1, tipo: 'hola', tokenSesion: 'orbit-puente-local-0000', cliente: { plataforma: 'pc', nombre: 'orbit' }, ts: Date.now() }));
+    };
+    ws.onerror = function(){ if (llamada === sesion) terminarLlamada('La voz en vivo no responde. Escribe la orden.'); };
+    ws.onclose = function(){ if (llamada === sesion && !sesion.respuesta) terminarLlamada(); };
+    ws.onmessage = async function(evento){
+      if (llamada !== sesion) return;
+      var m;
+      try { m = JSON.parse(evento.data); } catch(e) { return; }
+      if (m.tipo === 'bienvenida') {
+        ws.send(JSON.stringify({ v: 1, tipo: 'iniciar-llamada', llamadaId: id, ts: Date.now(), modo: 'pulsar-para-hablar', idioma: 'es-ES' }));
+        try {
+          var stream = await navigator.mediaDevices.getUserMedia({ audio: true, video: false });
+          if (llamada !== sesion) { stream.getTracks().forEach(function(t){ t.stop(); }); return; }
+          sesion.stream = stream;
+          var ctx = new (window.AudioContext || window.webkitAudioContext)({ sampleRate: 16000 });
+          sesion.ctx = ctx;
+          var fuente = ctx.createMediaStreamSource(stream);
+          var procesador = ctx.createScriptProcessor(4096, 1, 1);
+          sesion.grabando = true;
+          hablar.textContent = 'Parar';
+          estado.textContent = 'Escuchando… pulsa Parar al terminar.';
+          procesador.onaudioprocess = function(e){
+            if (llamada !== sesion || !sesion.grabando) return;
+            var entradaAudio = e.inputBuffer.getChannelData(0);
+            var ratio = ctx.sampleRate / 16000;
+            var muestras = Math.floor(entradaAudio.length / ratio);
+            var pcm = new Int16Array(muestras);
+            for (var i = 0; i < muestras; i++) {
+              var v = Math.max(-1, Math.min(1, entradaAudio[Math.floor(i * ratio)]));
+              pcm[i] = v < 0 ? v * 32768 : v * 32767;
+            }
+            var bytes = new Uint8Array(pcm.buffer);
+            var binario = '';
+            for (var j = 0; j < bytes.length; j += 8192) binario += String.fromCharCode.apply(null, bytes.subarray(j, j + 8192));
+            ws.send(JSON.stringify({ v: 1, tipo: 'audio', llamadaId: id, seq: sesion.seq++, ts: Date.now(), sampleRate: 16000, codec: 'pcm16', canales: 1, duracionMs: Math.max(10, Math.round(muestras / 16)), datosBase64: btoa(binario) }));
+          };
+          fuente.connect(procesador);
+          procesador.connect(ctx.destination);
+        } catch(e) {
+          terminarLlamada('Sin acceso al micrófono. Escribe la orden.');
+        }
+      } else if (m.tipo === 'final') {
+        entrada.value = m.texto;
+        estado.textContent = '«' + m.texto + '»';
+      } else if (m.tipo === 'respuesta-texto') {
+        if (m.delta) { sesion.respuesta += m.delta; estado.textContent = sesion.respuesta; }
+      } else if (m.tipo === 'audio-tts') {
+        sesion.codec = m.codec;
+        sesion.audio.push(m.datosBase64 || '');
+      } else if (m.tipo === 'fin-respuesta') {
+        var textoFinal = sesion.respuesta;
+        var trozos = sesion.audio;
+        var codec = sesion.codec;
+        terminarLlamada();
+        if (textoFinal) estado.textContent = textoFinal;
+        if (trozos.length) {
+          try {
+            var partes = trozos.map(function(b64){
+              var bin = atob(b64); var arr = new Uint8Array(bin.length);
+              for (var i = 0; i < bin.length; i++) arr[i] = bin.charCodeAt(i);
+              return arr;
+            });
+            var mime = codec === 'mp3' ? 'audio/mpeg' : codec === 'aac' ? 'audio/aac' : codec === 'opus' ? 'audio/ogg' : 'audio/wav';
+            var urlAudio = URL.createObjectURL(new Blob(partes, { type: mime }));
+            var reproductor = new Audio(urlAudio);
+            reproductor.onended = function(){ URL.revokeObjectURL(urlAudio); };
+            reproductor.play();
+          } catch(e) { if (textoFinal) decir(textoFinal); }
+        } else if (textoFinal) decir(textoFinal);
+      } else if (m.tipo === 'error') {
+        terminarLlamada(m.mensaje || 'La voz en vivo ha fallado. Escribe la orden.');
+      }
+    };
+  }
+
   var Rec = window.SpeechRecognition || window.webkitSpeechRecognition;
   function terminarEscucha(abortar){
     var previa = escucha;
@@ -214,6 +387,7 @@ export function orbitPage(): string {
   }
   hablar.onclick = function(){
     if (document.hidden) return;
+    if (VOZ_LIVE) { hablarVozLive(); return; }
     if (escucha) { terminarEscucha(true); estado.textContent = 'Dictado cancelado.'; return; }
     if (!Rec) { decir('Este navegador no transcribe voz; escribe la orden o usa el dictado del teclado.'); return; }
     terminarOrden(true);
@@ -306,19 +480,19 @@ export function orbitPage(): string {
 
   async function manos(actual){
     try {
-      var v = await import('https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/vision_bundle.mjs');
+      var v = await import('/mediapipe/vision_bundle.mjs');
       if (camara !== actual) return;
-      var fileset = await v.FilesetResolver.forVisionTasks('https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/wasm');
+      var fileset = await v.FilesetResolver.forVisionTasks('/mediapipe/wasm');
       if (camara !== actual) return;
       var detector = await v.HandLandmarker.createFromOptions(fileset, {
-        baseOptions: { modelAssetPath: 'https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task' },
+        baseOptions: { modelAssetPath: '/mediapipe/hand_landmarker.task' },
         runningMode: 'VIDEO', numHands: 1
       });
       if (camara !== actual) { detector.close(); return; }
       actual.detector = detector;
       estadoCamara.textContent = 'Pinza para pulsar. Barrido para cerrar los paneles.';
     } catch(e) {
-      if (camara === actual) estadoCamara.textContent = 'Cámara activa sin gestos. Usa el ratón o el teclado.';
+      if (camara === actual) estadoCamara.textContent = 'Cámara activa sin gestos (MediaPipe local no disponible). Usa el ratón o el teclado.';
       return;
     }
     var pinzando = false, historial = [], ultimoBarrido = -Infinity, ultimoFrame = -1;
