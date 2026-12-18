@@ -79,3 +79,32 @@ sistema por la puerta de atrás.
 
 La interfaz vendorizada de `/app` es otra PWA instalable con la misma
 interfaz en PC y móvil; ver [app-ui.md](app-ui.md).
+
+## Puerta de llamada: atajo, compartir, push y Telegram
+
+- **Atajo «Llamar»:** mantén pulsado el icono de la app instalada (Android)
+  y toca **Llamar**: abre `/voz?llamar=1` y enfoca el botón. El micrófono
+  nunca se abre solo —los navegadores exigen un toque—, así que la
+  «llamada» empieza cuando pulsas **Hablar**.
+- **Compartir hacia Asistenta** (Chrome/Android): la app aparece en el menú
+  Compartir (`share_target`); el texto/enlace compartido queda escrito en el
+  cuadro de `/voz` para enviarlo o decirlo por voz. También hay protocolo
+  `web+asistenta://` que abre `/voz?llamar=1`. En iPhone Safari no ofrece
+  ni atajos del manifest ni share target: se entra por el icono o Telegram.
+- **Push de llamada:** un aviso tipo `llamada` (`avisoLlamadaPush` en
+  `push.ts`) se queda en pantalla, vibra y trae botones **Llamar** /
+  **Descartar**; tocarlo abre `/voz?llamar=1`. No es una llamada del
+  sistema: la PWA no tiene CallKit (iOS) ni ConnectionService (Android),
+  así que no suena como llamada entrante ni mantiene el micro con la app
+  cerrada. En iPhone el push exige la app instalada (iOS 16.4+).
+- **Telegram Mini App:** desde el panel abierto en Telegram, el enlace a
+  voz lleva la firma de Telegram en el fragmento (`#tgWebAppData=…`, que no
+  viaja al servidor) y `/voz` la canjea en `/api/miniapp` igual que el
+  panel, renovando también un token guardado viejo; el enlace no lleva el
+  token del panel en la URL. Riesgo conocido del patrón actual del panel:
+  tras el canje recarga con `?token=` en la URL, que puede quedar en el
+  historial del WebView.
+- **Segundo plano honesto:** /voz detecta el entorno (Telegram, app
+  Capacitor, PWA instalada o pestaña) y avisa en pantalla: en todos, la
+  llamada vive mientras la pantalla esté abierta; si se cierra o se cambia
+  de app, el micrófono se corta.
