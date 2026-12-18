@@ -147,6 +147,8 @@ export interface WebUiDeps {
     verdict?: 'allow' | 'deny';
     limit?: number;
   }): unknown | Promise<unknown>;
+  /** Dashboard multimodal (evals/latencias/failover, solo lectura). Si falta, 503. */
+  multimodal?(): unknown | Promise<unknown>;
   /** Paquetes en camino según los correos de envío (solo lectura). Si falta o devuelve null, 503. */
   repartos?(): unknown | Promise<unknown>;
   /** Tarjeta «Páginas»: páginas vivas y salidas de rutinas (paginas-vivas.ts). Si falta, 503. */
@@ -443,6 +445,7 @@ type ApiRoute =
   | { method: 'GET'; kind: 'seguimiento' }
   | { method: 'POST'; kind: 'reciboLocal' }
   | { method: 'GET'; kind: 'actividad' }
+  | { method: 'GET'; kind: 'multimodal' }
   | { method: 'GET'; kind: 'repartos' }
   | { method: 'GET'; kind: 'paginas' }
   | { method: 'GET'; kind: 'pagina'; id: string }
@@ -637,6 +640,8 @@ function matchApiRoute(pathname: string): ApiRoute | null {
       return { method: 'GET', kind: 'programado' };
     case '/api/actividad':
       return { method: 'GET', kind: 'actividad' };
+    case '/api/multimodal':
+      return { method: 'GET', kind: 'multimodal' };
     case '/api/encargos/recibo':
       return { method: 'POST', kind: 'reciboLocal' };
     case '/api/seguimiento':
@@ -892,6 +897,13 @@ async function respondApi(
           ...(verdict ? { verdict } : {}),
           ...(limitRaw ? { limit: Number(limitRaw) } : {}),
         });
+        break;
+      }
+      case 'multimodal': {
+        if (!deps.multimodal) throw new HttpError(503, 'Dashboard multimodal aún no disponible');
+        payload = await deps.multimodal();
+        if (payload === null || payload === undefined)
+          throw new HttpError(503, 'Dashboard multimodal aún no disponible');
         break;
       }
       case 'tareas':
