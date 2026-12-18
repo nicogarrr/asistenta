@@ -82,6 +82,7 @@ import {
   tvStopperFromVault,
 } from './audio/tv-cast.js';
 import { verifyCallAudit } from './audit/calls.js';
+import { seedAutoformacion } from './autoformacion.js';
 import { answerPendingNovedades } from './autoupdate-novedades.js';
 import {
   BOOT_NOTICE_FILE,
@@ -3070,6 +3071,13 @@ async function serveCommand(control?: ControlStartup): Promise<number> {
       : null,
   );
   setOwnerIdActividad(vigilanteOwnerId ?? undefined);
+  // Autoformación diaria (src/autoformacion.ts): rutinas del sistema 08:00 y
+  // examen domingo 20:00 en PA_TIMEZONE, en el chat del dueño. Sin dueño
+  // resuelto no se siembra nada (fail-closed); PA_AUTOFORMACION=0 las apaga.
+  if (vigilanteOwnerId !== null) {
+    seedAutoformacion(store, `telegram:dm:${vigilanteOwnerId}`, envSwitchOn('PA_AUTOFORMACION'));
+    routineRunner.sync();
+  }
   // Chat privado del dueño (DM de Telegram verificado). Vigilante y resumen diario se
   // mandan ahí, así que solo leen los seguimientos de ese chat, no los de los grupos.
   const ownerDmFollowupKey = (): string | undefined => {
