@@ -244,8 +244,25 @@ ${renderBargeInScript()}
 <script>
 (function () {
   var CLAVE = 'asistenta.webui.token';
-  var token = '';
-  try { token = (localStorage.getItem(CLAVE) || '').trim(); } catch (e) {}
+  // «Llamar a Asistenta» (bandeja de Windows) abre /voz#paToken=… igual que
+  // «Abrir panel» abre el panel: el fragmento no viaja al servidor, el token
+  // se guarda una vez y desaparece de la barra de direcciones. El ?token=
+  // antiguo sigue valiendo y un ancla ajena (Telegram) se conserva. Sin esto,
+  // la primera llamada en un navegador nuevo pedía abrir antes el panel.
+  var parametros = new URLSearchParams(location.search);
+  var ancla = location.hash || '';
+  var desdeLanzador = ancla.indexOf('#paToken=') === 0;
+  var tokenDeLanzador = desdeLanzador ? new URLSearchParams(ancla.slice(1)).get('paToken') : '';
+  var token = (tokenDeLanzador || parametros.get('token') || '').trim();
+  if (desdeLanzador || parametros.has('token')) {
+    if (token) { try { localStorage.setItem(CLAVE, token); } catch (e) {} }
+    parametros.delete('token');
+    var resto = parametros.toString();
+    try {
+      history.replaceState(null, '', location.pathname + (resto ? '?' + resto : '') + (desdeLanzador ? '' : ancla));
+    } catch (e) {}
+  }
+  if (!token) { try { token = (localStorage.getItem(CLAVE) || '').trim(); } catch (e) {} }
   var chat = document.getElementById('chat');
   var estado = document.getElementById('estado');
   var estadoPunto = document.getElementById('estado-punto');
