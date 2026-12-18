@@ -55,6 +55,7 @@ import {
   notaEpisodiosRecientes,
 } from '../memory/carpeta.js';
 import { consolidationDue, runConsolidation } from '../memory/consolidate.js';
+import { generarResumenesEpisodicos } from '../memory/episodica-resumenes.js';
 import type { DocMemory } from '../memory/docs.js';
 import { createEntityExtractorFromConfig } from '../memory/entity-extract.js';
 import type { EntityGraphStore } from '../memory/entity-graph.js';
@@ -594,6 +595,16 @@ export function createSubsistemasFondo(deps: SubsistemasFondoDeps) {
       if (first !== undefined) void evolveIfDue(String(first));
       if (first !== undefined) void backupIfDue(String(first));
       if (envSwitchOn('PA_MEMORY_CONSOLIDATE')) void consolidateIfDue();
+      // Resúmenes episódicos día/semana + cierre de sesiones inactivas,
+      // solo con su interruptor; un fallo aquí no tumba el tic de fondo.
+      if (envSwitchOn('PA_RESUMENES_EPISODICOS')) {
+        try {
+          const r = generarResumenesEpisodicos(memoryDb, { timeZone: localTimeZone() });
+          if (r.cerradas || r.rollups) log.info('resúmenes episódicos', r);
+        } catch (err) {
+          log.warn('resúmenes episódicos fallaron; el daemon sigue', { err: String(err) });
+        }
+      }
       retentionTick();
       recallWeeklyIfDue();
     },
