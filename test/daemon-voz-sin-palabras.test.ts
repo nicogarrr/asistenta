@@ -508,3 +508,36 @@ describe('estado Stardive en Telegram, sin modelo', () => {
     }
   });
 });
+
+describe('Telegram: saludo literal del dueño', () => {
+  it.each(['Hola', '¡Hola!', 'BUENAS', 'Buenas tardes.'])(
+    'contesta a %s directamente, sin modelo ni acuse de progreso',
+    async (text) => {
+      const f = fixture();
+      const mensaje = { ...f.nota, audioFileId: undefined, text };
+      await f.recibir(mensaje);
+      expect(f.deps.say).toHaveBeenCalledOnce();
+      expect(f.deps.say).toHaveBeenCalledWith(mensaje, '¡Hola! ¿En qué te ayudo?', { quote: true });
+      expect(f.agentRun).not.toHaveBeenCalled();
+      expect(f.telegram.send).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each([
+    { text: 'Hola, mira esto' },
+    { text: 'hola?', replyToMessageId: 'anterior' },
+    { text: 'Hola', replyToMessageId: 'anterior' },
+    { text: 'Hola', forwardedFrom: 'otro chat' },
+    { text: 'Hola', linkUrls: ['https://example.test/'] },
+    { text: 'Hola', isGroup: true },
+    { text: 'Hola', userId: '8' },
+    { text: 'Hola', agenteId: 'especialista' },
+    { text: 'Sí' },
+    { text: 'No' },
+  ])('mantiene el turno de $text cuando tiene otro contexto o significado', async (cambio) => {
+    const f = fixture();
+    await f.recibir({ ...f.nota, audioFileId: undefined, ...cambio });
+    expect(f.visible).not.toContain('¡Hola! ¿En qué te ayudo?');
+    expect(f.agentRun).toHaveBeenCalledOnce();
+  });
+});
