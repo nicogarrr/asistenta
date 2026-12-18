@@ -30,7 +30,7 @@ describe('pa panel voz (llamar desde la bandeja)', () => {
     ).toBe(0);
     const token = readFileSync(panelTokenPath(dir), 'utf8').trim();
     expect(open).toHaveBeenCalledWith(
-      `http://127.0.0.1:8787/voz?token=${encodeURIComponent(token)}`,
+      `http://127.0.0.1:8787/voz#paToken=${encodeURIComponent(token)}`,
     );
     expect(lines.join('\n')).toContain('Abriendo la llamada: http://127.0.0.1:8787/voz');
     expect(lines.join('\n')).not.toContain(token);
@@ -69,9 +69,10 @@ describe('pa panel voz (llamar desde la bandeja)', () => {
     const ligero = readFileSync('src/pa-ligero.ts', 'utf8');
     expect(ligero).toContain("if (command === 'panel')");
     expect(ligero).toContain('panelCommand(');
-    // Primera llamada en un navegador nuevo: /voz acepta ?token=, lo guarda
+    // Primera llamada en un navegador nuevo: /voz acepta #paToken=… (y el ?token= antiguo), lo guarda
     // y lo quita de la barra de direcciones, igual que la página del panel.
     const voz = readFileSync('src/webui/voz-page.ts', 'utf8');
+    expect(voz).toContain("ancla.indexOf('#paToken=') === 0");
     expect(voz).toContain("parametros.get('token')");
     expect(voz).toContain('localStorage.setItem(CLAVE, token)');
     expect(voz).toContain("parametros.delete('token')");
