@@ -209,6 +209,28 @@ export const CATEGORIAS: readonly CategoriaDatos[] = [
     notaBorrado: 'No se borra desde aquí: es donde vive tu pausa de aprendizaje.',
   },
   {
+    id: 'avisos-movil',
+    nombre: 'Avisos y llamadas al móvil',
+    descripcion:
+      'Suscripciones Web Push de la PWA y tokens APNs/FCM de la app nativa (sin enseñarlos).',
+    origen: 'El permiso de notificaciones que concediste en cada dispositivo.',
+    rutas: ['push.json', 'push-nativo.json'],
+    sensibilidad: 'secreto',
+    salidas: [
+      {
+        destino: 'Apple APNs / Google FCM / servicio Web Push del navegador',
+        que: 'el título y cuerpo corto del aviso o la llamada y el token del dispositivo',
+        cuando:
+          'solo si activaste los avisos en ese dispositivo; el push nativo además exige PA_PUSH_NATIVO=1 y tus claves APNs/FCM',
+        porDefecto: false,
+      },
+    ],
+    exportable: false,
+    borrable: false,
+    notaBorrado:
+      'No se exporta ni se borra en bloque: cada dispositivo se da de baja en su propio flujo de avisos.',
+  },
+  {
     id: 'credenciales',
     nombre: 'Credenciales',
     descripcion: 'Claves y token del panel, en el almacén local.',
