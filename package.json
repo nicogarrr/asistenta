@@ -60,7 +60,7 @@
     "ws": "8.23.2"
   },
   "devDependencies": {
-    "@biomejs/biome": "2.6.11",
+    "@biomejs/biome": "2.3.5",
     "@types/node": "24.10.1",
     "@types/ws": "8.18.2",
     "@vitest/coverage-v8": "3.2.7",
