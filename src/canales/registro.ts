@@ -255,6 +255,7 @@ function mensajeDe(error: unknown): string {
 
 export interface BindingAgente {
   id: string;
+  /** Canal concreto o «*» para todos los canales. */
   canal: string;
   /** Cuenta concreta o «*» para todas las cuentas del canal. */
   cuentaId: string;
@@ -283,10 +284,13 @@ const ID_BINDING_RE = /^[A-Za-z0-9][A-Za-z0-9._:@/-]{0,127}$/;
 const ID_PEER_RE = /^-?[A-Za-z0-9][A-Za-z0-9._:@/-]{0,127}$/;
 
 function especificidad(binding: BindingAgente): number {
+  // Pesos lexicográficos (peer > cuenta > tipo > canal): es la ÚNICA
+  // resolución de bindings del proceso; multiagente delega aquí.
   let puntos = 0;
-  if (binding.cuentaId !== '*') puntos += 2;
-  if (binding.peerId !== undefined) puntos += 4;
-  if (binding.peerTipo !== undefined) puntos += 1;
+  if (binding.peerId !== undefined) puntos += 8;
+  if (binding.cuentaId !== '*') puntos += 4;
+  if (binding.peerTipo !== undefined) puntos += 2;
+  if (binding.canal !== '*') puntos += 1;
   return puntos;
 }
 
@@ -296,7 +300,8 @@ export class BindingsAgente {
   anadir(binding: BindingAgente): BindingAgente {
     const errores: string[] = [];
     if (!ID_BINDING_RE.test(binding.id)) errores.push('id de binding no válido');
-    if (!ID_BINDING_RE.test(binding.canal)) errores.push('canal no válido');
+    if (binding.canal !== '*' && !ID_BINDING_RE.test(binding.canal))
+      errores.push('canal no válido');
     if (binding.cuentaId !== '*' && !ID_BINDING_RE.test(binding.cuentaId)) {
       errores.push('cuentaId no válido');
     }
@@ -336,7 +341,7 @@ export class BindingsAgente {
     const candidatos = [...this.#bindings.values()].filter(
       (b) =>
         b.habilitado !== false &&
-        b.canal === destino.canal &&
+        (b.canal === '*' || b.canal === destino.canal) &&
         (b.cuentaId === '*' || b.cuentaId === destino.cuentaId) &&
         (b.peerId === undefined || b.peerId === destino.peerId) &&
         (b.peerTipo === undefined || b.peerTipo === destino.peerTipo),
