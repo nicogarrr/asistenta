@@ -24,8 +24,25 @@ describe('panel: chat sin conexión', () => {
   it('llamar() marca el fallo de red como sinConexion (y un error del servidor no)', async () => {
     const fuente = `${trozo(html, 'async function llamar(')}\nreturn llamar;`;
     const hacer = (fetch: () => Promise<unknown>) =>
-      new Function('token', 'fetch', 'errorSinToken', fuente)(
-        'demo',
+      new Function(
+        'sesion',
+        'sesionEstado',
+        'listoEsperado',
+        'vistaEncargo',
+        'desfasePC',
+        'formato',
+        'pedirToken',
+        'fetch',
+        'errorSinToken',
+        fuente,
+      )(
+        { listo: Promise.resolve('ok'), cabeceras: () => ({ 'X-Asistenta-Panel': '1' }) },
+        'ok',
+        true,
+        '',
+        0,
+        { mensajeDeError: (s: number) => `error ${s}`, desfaseReloj: () => 0 },
+        () => {},
         fetch,
         () => new Error('sin token'),
       ) as (r: string, o: { metodo: string; cuerpo?: unknown }) => Promise<unknown>;
