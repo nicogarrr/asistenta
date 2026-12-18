@@ -140,13 +140,13 @@ describe('panel: foco tras decidir una aprobación', () => {
 });
 
 describe('panel: foco tras guardar el token', () => {
-  it('el formulario se oculta y el foco pasa al contenido principal', () => {
+  it('el formulario se oculta y el foco pasa al contenido principal', async () => {
     const campo = el('input');
     campo.value = 'secreto';
     const formulario = el('form');
     const contenido = el('main');
     contenido.setAttribute('tabindex', '-1');
-    const fuente = `var vistaEncargo = ''; var nuevaVista = function () { return 'nueva'; }; var token = ''; var CLAVE_TOKEN = 'k';\nreturn ${trozo("function (evento) {\n        evento.preventDefault();\n        var campo = document.getElementById('campo-token')", '\n      });')}};`;
+    const fuente = `var vistaEncargo = ''; var nuevaVista = function () { return 'nueva'; }; var sesionEstado = 'sin'; var sesion = { canjear: function () { return Promise.resolve({ ok: true }); } };\nreturn ${trozo("function (evento) {\n        evento.preventDefault();\n        var campo = document.getElementById('campo-token')", '\n      });')}};`;
     const seguimiento = el('div');
     seguimiento.appendChild(el('p', '', 'Datos de la sesión anterior'));
     const enviarToken = new Function(
@@ -157,7 +157,12 @@ describe('panel: foco tras guardar el token', () => {
       'finCarga',
       fuente,
     )(
-      fakeDocument({ 'campo-token': campo, contenido, 'panel-seguimiento': seguimiento }),
+      fakeDocument({
+        'campo-token': campo,
+        'form-token': formulario,
+        contenido,
+        'panel-seguimiento': seguimiento,
+      }),
       { localStorage: { setItem() {} } },
       () => {},
       () => {},
@@ -165,6 +170,7 @@ describe('panel: foco tras guardar el token', () => {
     ) as (e: unknown) => void;
     campo.focus();
     enviarToken({ preventDefault() {}, currentTarget: formulario });
+    await new Promise((r) => setTimeout(r, 0));
     expect(formulario.hidden).toBe(true);
     expect(seguimiento.children).toEqual([]);
     expect(doc.activeElement).toBe(contenido);
