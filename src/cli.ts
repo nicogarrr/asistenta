@@ -165,6 +165,7 @@ import {
   cheapModelFor,
   parseBudgetOwnerIntent,
 } from './core/budget-brake.js';
+import { sharedCircuitBreaker } from './core/circuit-breaker.js';
 import { MODEL_ERROR_ACTION_LABEL, type ModelErrorAction } from './core/friendly-error.js';
 import { fetchGoQuota } from './core/go-quota.js';
 import { countUnverifiedInSummaries, dedupeNewFacts, splitCaducidad } from './core/history.js';
@@ -216,12 +217,7 @@ import {
   sinMencionDelBot,
   threadForSentIds,
 } from './daemon/inbound.js';
-import { sharedCircuitBreaker } from './core/circuit-breaker.js';
 import { LatencyStats, latencyLine } from './daemon/latency.js';
-import {
-  construirDashboardMultimodal,
-  latenciasMultimodalCompartidas,
-} from './screen/multimodal.js';
 import {
   Latidos,
   latidoLine,
@@ -439,6 +435,10 @@ import {
   saveComputerSwitch,
 } from './screen/computer-switch.js';
 import { listCaptureDevices, toPlayableAudio } from './screen/media.js';
+import {
+  construirDashboardMultimodal,
+  latenciasMultimodalCompartidas,
+} from './screen/multimodal.js';
 import { ocrAvailable, ocrImage } from './screen/ocr.js';
 import { ffmpegAvailable } from './screen/recorder.js';
 import { hasInteractiveDesktop, WindowsScreen } from './screen/windows.js';
