@@ -2792,6 +2792,7 @@ async function serveCommand(control?: ControlStartup): Promise<number> {
             speakWithin(tts, trimForSpeech(text), REPLY_TTS_BUDGET_MS, (reason) =>
               log.warn('voz movil: sin audio del PC', { reason }),
             ),
+          ttsLabel: () => tts.estado(),
           // Mini App (/panel desde Telegram): entra sin token si Telegram firma que es el dueño.
           miniApp: async (initData: string) => {
             const { verifyInitData } = await import('./webui/miniapp.js');
@@ -6058,6 +6059,7 @@ async function serveCommand(control?: ControlStartup): Promise<number> {
     { names: ['altavoz'], run: (inbound, args) => cmdAltavoz(inbound, args) },
     { names: ['tailscale'], run: (inbound) => cmdTailscale(inbound, 'estado') },
     { names: ['panel'], run: (inbound) => cmdTailscale(inbound, 'panel') },
+    { names: ['llamar', 'llamada', 'call'], run: (inbound) => cmdTailscale(inbound, 'llamar') },
     { names: ['atajos', 'atajo', 'siri'], run: (inbound) => cmdAtajos(inbound) },
     { names: ['obsidian', 'boveda'], run: (inbound) => cmdObsidian(inbound) },
     { names: ['iphone'], run: (inbound) => cmdIphone(inbound) },
