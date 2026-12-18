@@ -2,6 +2,7 @@ import { type AvatarConfig, avatarConfig, escapeHtml, renderAvatarScript } from 
 import { renderBargeInScript } from './barge-in.js';
 import { renderEntornoLlamadaScript } from './entorno-llamada.js';
 import { renderMiniAppReadyScript } from './miniapp.js';
+import { renderSesionScript } from './sesion-cliente.js';
 import { VOZ_ENCARGO_JS } from './voz-encargo.js';
 import { VOZ_WAV_JS } from './voz-wav.js';
 /**
@@ -232,6 +233,9 @@ export function renderVozPage(cfg: AvatarConfig = avatarConfig()): string {
   </div>
 </footer>
 <script>
+${renderSesionScript()}
+</script>
+<script>
 ${renderMiniAppReadyScript()}
 </script>
 <script>
@@ -243,26 +247,16 @@ ${renderBargeInScript()}
 </script>
 <script>
 (function () {
-  var CLAVE = 'asistenta.webui.token';
-  // «Llamar a Asistenta» (bandeja de Windows) abre /voz#paToken=… igual que
-  // «Abrir panel» abre el panel: el fragmento no viaja al servidor, el token
-  // se guarda una vez y desaparece de la barra de direcciones. El ?token=
-  // antiguo sigue valiendo y un ancla ajena (Telegram) se conserva. Sin esto,
-  // la primera llamada en un navegador nuevo pedía abrir antes el panel.
-  var parametros = new URLSearchParams(location.search);
-  var ancla = location.hash || '';
-  var desdeLanzador = ancla.indexOf('#paToken=') === 0;
-  var tokenDeLanzador = desdeLanzador ? new URLSearchParams(ancla.slice(1)).get('paToken') : '';
-  var token = (tokenDeLanzador || parametros.get('token') || '').trim();
-  if (desdeLanzador || parametros.has('token')) {
-    if (token) { try { localStorage.setItem(CLAVE, token); } catch (e) {} }
-    parametros.delete('token');
-    var resto = parametros.toString();
-    try {
-      history.replaceState(null, '', location.pathname + (resto ? '?' + resto : '') + (desdeLanzador ? '' : ancla));
-    } catch (e) {}
-  }
-  if (!token) { try { token = (localStorage.getItem(CLAVE) || '').trim(); } catch (e) {} }
+  // Sesión por cookie HttpOnly (sesion-cliente.ts): «Llamar a Asistenta»
+  // abre /voz#paToken=… y el token se canjea una vez; no se guarda en
+  // localStorage ni viaja en la URL. 'desconocida' = puede haber cookie de
+  // otra visita (panel o Mini App) y se comprueba llamando.
+  var sesion = window.asistentaSesion;
+  var sesionEstado = 'desconocida';
+  if (sesion) sesion.listo.then(function (estado) { sesionEstado = estado; });
+  document.addEventListener('asistenta:sesion', function () { sesionEstado = 'ok'; });
+  function cabeceras(extra) { return sesion ? sesion.cabeceras(extra) : Object.assign({ 'X-Asistenta-Panel': '1' }, extra || {}); }
+  function sinSesion() { return sesionEstado === 'sin'; }
   var chat = document.getElementById('chat');
   var estado = document.getElementById('estado');
   var estadoPunto = document.getElementById('estado-punto');
@@ -338,19 +332,35 @@ ${renderBargeInScript()}
 
   var datos = new URLSearchParams((location.hash || '').slice(1)).get('tgWebAppData');
   if (datos) {
-    // Como en el panel: la firma de Telegram renueva también un token guardado
-    // viejo (PA_WEB_TOKEN cambiado); si el canje falla pero había token, se
-    // sigue con él en vez de asustar con un rechazo.
-    var habiaToken = !!token;
-    fetch('/api/miniapp', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ initData: datos }) })
-      .then(function (r) { return r.ok ? r.json() : null; })
-      .then(function (d) {
-        if (d && d.token) { token = d.token; try { localStorage.setItem(CLAVE, token); } catch (e) {} decir('Listo. Pulsa el botón y habla.'); }
-        else if (!habiaToken) decir('Telegram no ha confirmado que seas tú. Ábrelo desde tu chat con el bot (/voz).');
+    // La firma de Telegram crea la cookie de sesión (sin token en el
+    // WebView). Si el canje falla pero ya había sesión, se sigue con ella
+    // en vez de asustar con un rechazo.
+    fetch('/api/miniapp', {
+      method: 'POST',
+      headers: cabeceras({ 'Content-Type': 'application/json' }),
+      credentials: 'same-origin',
+      body: JSON.stringify({ initData: datos, enmarcado: window.self !== window.top })
+    })
+      .then(function (r) { return r.ok; })
+      .then(function (ok) {
+        if (ok) {
+          sesionEstado = 'ok';
+          try { localStorage.removeItem('asistenta.webui.token'); } catch (e) {}
+          if (sesion) sesion.marcar();
+          decir('Listo. Pulsa el botón y habla.');
+        } else if (sesionEstado !== 'ok') {
+          decir('Telegram no ha confirmado que seas tú. Ábrelo desde tu chat con el bot (/voz).');
+        }
       })
-      .catch(function () { if (!habiaToken) decir(sinRed()); });
-  } else if (!token) {
-    decir('Abre esto desde Telegram con /voz, o abre antes el panel con tu token en este navegador.');
+      .catch(function () { if (sesionEstado !== 'ok') decir(sinRed()); });
+  } else if (sesion) {
+    sesion.listo.then(function (estado) {
+      var marca = '';
+      try { marca = localStorage.getItem('asistenta.webui.sesion') || ''; } catch (e) {}
+      if (estado !== 'ok' && !marca) {
+        decir('Abre esto desde Telegram con /voz, o abre antes el panel en este navegador.');
+      }
+    });
   }
 
 ${VOZ_ENCARGO_JS}
@@ -588,7 +598,7 @@ ${VOZ_ENCARGO_JS}
   }
   function pedirResto(id, corte) {
     if (!id) return null;
-    return fetch('/api/voz/resto?id=' + encodeURIComponent(id), { headers: { Authorization: 'Bearer ' + token }, signal: corte ? corte.signal : undefined })
+    return fetch('/api/voz/resto?id=' + encodeURIComponent(id), { headers: cabeceras(), credentials: 'same-origin', signal: corte ? corte.signal : undefined })
       .then(function (r) { return r.ok ? r.json() : null; })
       .catch(function () { return null; });
   }
@@ -641,7 +651,7 @@ ${VOZ_ENCARGO_JS}
       if (dictadoEnviar.disabled) return;
       var texto = (dictadoTexto.value || '').trim();
       if (!texto) { dictadoTexto.focus(); return; }
-      if (!token) { decir('Abre esto desde Telegram con /voz, o abre antes el panel con tu token en este navegador.'); return; }
+      if (sinSesion()) { decir('Abre esto desde Telegram con /voz, o abre antes el panel en este navegador.'); return; }
       descartarReintento();
       dictadoTexto.value = '';
       dictadoEnviar.disabled = true;
@@ -649,7 +659,8 @@ ${VOZ_ENCARGO_JS}
       fijarFase('pensando'); decir('Pensando…');
       var gen = generacion;
       fetch('/api/chat', { method: 'POST',
-        headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token },
+        headers: cabeceras({ 'Content-Type': 'application/json' }),
+        credentials: 'same-origin',
         body: JSON.stringify({ text: texto })
       }).then(function (r) {
         return r.json().catch(function () { return null; }).then(function (d) {
@@ -754,7 +765,7 @@ ${VOZ_ENCARGO_JS}
     apertura = null; fijarFase('reposo'); decir('Grabación cancelada.');
   }
   function empezar(automatica) {
-    if (!token || apertura || captura || document.visibilityState === 'hidden') return;
+    if (sinSesion() || apertura || captura || document.visibilityState === 'hidden') return;
     if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia || !window.MediaRecorder) { decir('Este navegador no deja grabar. Prueba en Chrome o Safari.'); return; }
     var solicitud = { automatica: !!automatica || manos.checked, contexto: null }; apertura = solicitud;
     fijarFase('pensando'); boton.textContent = '✕ Cancelar'; decir('Abriendo el micrófono…');
@@ -930,7 +941,7 @@ ${VOZ_ENCARGO_JS}
       }
     }
     if (navigator.onLine === false) { fallo(SIN_CONEXION, 'Sin conexión en el móvil.', true); return; }
-    fetch('/api/voz', { method: 'POST', headers: { 'Content-Type': mime, Accept: 'application/x-ndjson', Authorization: 'Bearer ' + token }, body: audio, signal: corte ? corte.signal : undefined })
+    fetch('/api/voz', { method: 'POST', headers: cabeceras({ 'Content-Type': mime, Accept: 'application/x-ndjson' }), credentials: 'same-origin', body: audio, signal: corte ? corte.signal : undefined })
       .then(function (r) {
         var tipo = r.headers.get('content-type') || '';
         if (r.ok && tipo.indexOf('ndjson') >= 0 && r.body && r.body.getReader && window.TextDecoder) {
@@ -973,8 +984,8 @@ ${VOZ_ENCARGO_JS}
   // Con la página abierta, el PC mantiene whisper y la voz cargados (recargar el
   // whisper grande tardaba hasta 2 min: la primera nota se quedaba sin respuesta).
   setInterval(function () {
-    if (!token || document.visibilityState === 'hidden') return;
-    fetch('/api/voz/calentar', { headers: { Authorization: 'Bearer ' + token } }).catch(function () {});
+    if (sinSesion() || document.visibilityState === 'hidden') return;
+    fetch('/api/voz/calentar', { headers: cabeceras(), credentials: 'same-origin' }).catch(function () {});
   }, 120000);
 
   // Puerta de llamada (?llamar=1: atajo PWA, push, Mini App, protocolo
