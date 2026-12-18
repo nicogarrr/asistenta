@@ -3,7 +3,9 @@
  * y las cabeceras de listas/baja/autenticación. Solo lectura (mailbox en readOnly).
  */
 import { uidValidityOf } from './move.js';
-import type { MailAccount } from './types.js';
+import type { ImapLike, MailAccount } from './types.js';
+
+export type { ImapLike } from './types.js';
 
 export const SCAN_HEADERS = [
   'list-unsubscribe',
@@ -23,15 +25,6 @@ export interface ScannedMail {
   at: number;
   seen: boolean;
   headers: Record<string, string>;
-}
-
-/** Lo mínimo de ImapFlow que usa el escaneo (los tests pasan uno falso). */
-export interface ImapLike {
-  connect(): Promise<unknown>;
-  mailboxOpen(path: string, opts: { readOnly: boolean }): Promise<unknown>;
-  search(query: Record<string, unknown>, opts: { uid: true }): Promise<number[] | false>;
-  fetchOne(uid: string, query: Record<string, unknown>, opts: { uid: true }): Promise<unknown>;
-  logout(): Promise<unknown>;
 }
 
 export function parseHeaders(raw: Buffer | string | undefined): Record<string, string> {
