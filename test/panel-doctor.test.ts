@@ -45,7 +45,7 @@ describe('F14: pa doctor sobre el panel web', () => {
     expect(l.find((x) => x.includes('panel.ejemplo.es'))).toContain('OJO, no es de Tailscale');
   });
   it('pa doctor las incluye y .env.example dice que el token se genera si falta', () => {
-    const cli = readFileSync(new URL('../src/cli.ts', import.meta.url), 'utf8');
+    const cli = readFileSync(new URL('../src/daemon/comandos-locales.ts', import.meta.url), 'utf8'); // troceo PR5: doctorCommand vive ahí;
     expect(cli).toMatch(/lines\.push\(\.\.\.panelDoctorLines\(\)\)/);
     const env = readFileSync(new URL('../.env.example', import.meta.url), 'utf8');
     expect(env).toMatch(/si falta se genera uno/);
