@@ -28,6 +28,13 @@ export type OrbitIntent =
   | 'asistente'
   | 'cerrar';
 
+export interface OrbitCorreoFila {
+  remitente: string;
+  asunto: string;
+  fecha: string | null;
+  leido: boolean;
+}
+
 export interface OrbitPanel {
   id: string;
   intent: OrbitIntent;
@@ -35,6 +42,8 @@ export interface OrbitPanel {
   subtitulo?: string;
   fuente?: 'asistente' | 'conector' | 'stardive' | 'local';
   lineas: string[];
+  /** Filas de correo estructuradas; la página las pinta sin repetir el contador de `lineas`. */
+  correo?: OrbitCorreoFila[];
   /** Enlace opcional que la página abre solo si la persona hace pinza/clic. */
   url?: string;
   imagenes?: string[];
@@ -60,7 +69,19 @@ const textoCanvas = (v: string, max: number): string =>
 export function canvasDePanel(panel: OrbitPanel): CanvasPanel {
   const components: CanvasComponent[] = [];
   const lista: string[] = [];
-  for (const linea of panel.lineas.slice(0, 24)) {
+  if (panel.correo?.length) {
+    components.push({
+      kind: 'table',
+      columns: ['Asunto', 'De', 'Estado', 'Fecha'],
+      rows: panel.correo.map((fila) => [
+        textoCanvas(fila.asunto, 512) || 'Sin asunto',
+        textoCanvas(fila.remitente, 160) || 'Remitente',
+        fila.leido ? 'Leído' : 'Sin leer',
+        textoCanvas(fila.fecha ?? '', 64) || '—',
+      ]),
+    });
+  }
+  for (const linea of panel.correo?.length ? [] : panel.lineas.slice(0, 24)) {
     const metrica = /^([^:]{1,60}):\s*(\S.*)$/.exec(linea.trim());
     if (metrica && /^-?[\d.,%€$ ]+$/.test(metrica[2] ?? '')) {
       components.push({
