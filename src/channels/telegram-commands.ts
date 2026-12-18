@@ -304,6 +304,11 @@ export const TELEGRAM_COMMAND_CATALOG: readonly TelegramCommandEntry[] = [
     group: 'voz',
   },
   {
+    command: 'llamar',
+    description: 'Abrir la llamada de voz en el móvil',
+    group: 'voz',
+  },
+  {
     command: 'status',
     description: 'Activar o desactivar avisos de progreso',
     group: 'voz',

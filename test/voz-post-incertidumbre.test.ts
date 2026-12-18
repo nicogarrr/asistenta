@@ -42,6 +42,15 @@ async function fixture(
       ++contador.stt === 1 && caso.startsWith('oir ') ? ' ' : 'orden simulada',
     chat,
   });
+  // La página ya no usa el token maestro en cada petición. El navegador
+  // aporta la cookie HttpOnly de su sesión al POST de voz.
+  const login = await fetch(`${web.url}/api/sesion`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'X-Asistenta-Panel': '1' },
+    body: JSON.stringify({ token }),
+  });
+  const cookie = login.headers.get('set-cookie')?.split(';')[0];
+  expect(cookie).toBeTruthy();
   const proxy = createServer((req, res) => {
     void (async () => {
       const n = ++contador.posts;
@@ -54,7 +63,8 @@ async function fixture(
         method: 'POST',
         body,
         headers: {
-          Authorization: req.headers.authorization ?? '',
+          Cookie: req.headers.cookie ?? '',
+          'X-Asistenta-Panel': String(req.headers['x-asistenta-panel'] ?? ''),
           'Content-Type': req.headers['content-type'] ?? '',
           Accept:
             (caso === 'json inválido' || caso === 'oir json') && n === 1
@@ -127,9 +137,11 @@ async function fixture(
       onLine: caso !== 'offline',
       mediaDevices: { getUserMedia: async () => ({ getTracks: () => [] }) },
     };
-    const peticiones = vi.fn<typeof fetch>((url, opts) =>
-      fetch(new URL(String(url), destino), opts),
-    );
+    const peticiones = vi.fn<typeof fetch>((url, opts) => {
+      const navegadorHeaders = new Headers(opts?.headers);
+      if (cookie) navegadorHeaders.set('Cookie', cookie);
+      return fetch(new URL(String(url), destino), { ...opts, headers: navegadorHeaders });
+    });
     runInNewContext(script, {
       document,
       MediaRecorder,

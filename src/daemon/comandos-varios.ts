@@ -607,7 +607,7 @@ export function createComandosVarios(deps: ComandosVariosDeps) {
   /** /tailscale y /panel: estado de Tailscale y botón de la Mini App (docs/SETUP-INTEGRACIONES.md). */
   const cmdTailscale = async (
     inbound: Inbound,
-    kind: 'estado' | 'panel' | 'voz',
+    kind: 'estado' | 'panel' | 'voz' | 'llamar',
   ): Promise<void> => {
     if (!isOwnerDm(inbound, vigilanteOwnerId)) {
       await say(inbound, 'Este comando solo funciona en el chat privado del dueño.', {

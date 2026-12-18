@@ -4,6 +4,7 @@ import { renderEntornoLlamadaScript } from './entorno-llamada.js';
 import { renderMiniAppReadyScript } from './miniapp.js';
 import { renderSesionScript } from './sesion-cliente.js';
 import { VOZ_ENCARGO_JS } from './voz-encargo.js';
+import { VOZ_LLAMADA_JS } from './voz-llamada.js';
 import { VOZ_WAV_JS } from './voz-wav.js';
 /**
  * /voz: hablar con Asistenta desde el móvil (Mini App de Telegram con /voz, o el
@@ -14,7 +15,7 @@ import { VOZ_WAV_JS } from './voz-wav.js';
  * mientras habla interrumpe al instante (barge-in) y vuelve a escuchar.
  * Página estática sin CDN, como el panel; el micrófono exige https (Tailscale Serve).
  */
-export function renderVozPage(cfg: AvatarConfig = avatarConfig()): string {
+export function renderVozPage(cfg: AvatarConfig = avatarConfig(), vozLive = false): string {
   const nombre = escapeHtml(cfg.nombre);
   return `<!doctype html>
 <html lang="es">
@@ -795,6 +796,9 @@ ${VOZ_ENCARGO_JS}
   }
 
   ${VOZ_WAV_JS}
+  ${VOZ_LLAMADA_JS}
+  var enlaceLlamada = new URLSearchParams(location.search).get('llamar') === '1';
+  var usarLlamada = ${vozLive} && enlaceLlamada;
 
   function parar(sinVoz, aMano) {
     if (sinVoz) { cancelarCaptura('No he detectado voz. Pulsa para hablar.'); return; }
@@ -941,6 +945,14 @@ ${VOZ_ENCARGO_JS}
       }
     }
     if (navigator.onLine === false) { fallo(SIN_CONEXION, 'Sin conexión en el móvil.', true); return; }
+    if (usarLlamada && corte) {
+      enviarLlamadaV1(audio, mime, cabeceras(), corte.signal, alEvento)
+        .catch(function (e) {
+          if (gen !== generacion || acabado || (corte.signal.aborted && !porTiempo)) return;
+          sinConfirmacion(porTiempo ? 'Se agotó el tiempo de la llamada.' : e.message);
+        });
+      return;
+    }
     fetch('/api/voz', { method: 'POST', headers: cabeceras({ 'Content-Type': mime, Accept: 'application/x-ndjson' }), credentials: 'same-origin', body: audio, signal: corte ? corte.signal : undefined })
       .then(function (r) {
         var tipo = r.headers.get('content-type') || '';
@@ -1003,7 +1015,9 @@ ${VOZ_ENCARGO_JS}
       dictadoTexto.value = compartido;
       decir('Te han compartido esto: envíalo con el botón o pulsa Hablar y dímelo por voz.');
     } else if (q.get('llamar') === '1') {
-      decir('Toca Hablar para empezar la llamada: el micrófono no se abre solo.');
+      decir(usarLlamada
+        ? 'Toca Hablar para empezar la llamada: el micrófono no se abre solo. Mantén esta pantalla abierta.'
+        : 'La llamada no está disponible. Puedes usar la voz por turnos con Hablar.');
     }
     if (q.get('llamar') === '1' && boton.focus) boton.focus();
   })();

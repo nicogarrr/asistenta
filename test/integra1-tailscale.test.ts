@@ -101,7 +101,7 @@ describe('Mini App: entrar al panel con la firma de Telegram', () => {
     expect(verifyInitData(initData(42, now / 1000), BOT, null, now)).toBe(false);
   });
 
-  it('/api/miniapp devuelve el token solo con initData válido', async () => {
+  it('/api/miniapp vincula por cookie HttpOnly solo con initData válido', async () => {
     const web = await startWebUi({
       token: 't'.repeat(32),
       status: () => ({}),
@@ -109,6 +109,8 @@ describe('Mini App: entrar al panel con la firma de Telegram', () => {
       memory: () => [],
       auditVerify: () => ({}),
       miniApp: (d) => verifyInitData(d, BOT, 42),
+      vozLive: true,
+      chat: async () => ({ text: 'ok' }),
     });
     try {
       const post = (initData: string) =>
@@ -119,10 +121,20 @@ describe('Mini App: entrar al panel con la firma de Telegram', () => {
         });
       const ok = await post(initData(42, Math.floor(Date.now() / 1000)));
       expect(ok.status).toBe(200);
-      expect(await ok.json()).toEqual({ token: 't'.repeat(32) });
+      expect(await ok.json()).toEqual({ ok: true });
+      const cookie = ok.headers.get('set-cookie');
+      expect(cookie).toMatch(/HttpOnly/i);
+      expect(cookie).not.toContain('t'.repeat(32));
+      const sesion = await fetch(`${web.url}/api/voz/live/sesion`, {
+        method: 'POST',
+        headers: { Cookie: cookie?.split(';')[0] ?? '', 'X-Asistenta-Panel': '1' },
+      });
+      expect(sesion.status).toBe(200);
+      expect(await sesion.json()).toMatchObject({ tokenSesion: expect.any(String) });
       const bad = await post(initData(7, Math.floor(Date.now() / 1000)));
       expect(bad.status).toBe(401);
       expect((await bad.json()).token).toBeUndefined();
+      expect(bad.headers.get('set-cookie')).toBeNull();
     } finally {
       await web.close();
     }
