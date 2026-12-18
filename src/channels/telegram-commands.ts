@@ -304,6 +304,16 @@ export const TELEGRAM_COMMAND_CATALOG: readonly TelegramCommandEntry[] = [
     group: 'voz',
   },
   {
+    command: 'voz',
+    description: 'Hablar conmigo desde el móvil (Mini App con Tailscale)',
+    group: 'voz',
+  },
+  {
+    command: 'llamar',
+    description: 'Llamada de voz en vivo conmigo desde el móvil (Mini App)',
+    group: 'voz',
+  },
+  {
     command: 'status',
     description: 'Activar o desactivar avisos de progreso',
     group: 'voz',
@@ -394,6 +404,11 @@ export const TELEGRAM_COMMAND_CATALOG: readonly TelegramCommandEntry[] = [
   {
     command: 'evolucion',
     description: 'Ver la auto-mejora y proponer una idea',
+    group: 'ajustes',
+  },
+  {
+    command: 'panel',
+    description: 'Abrir el panel web dentro de Telegram (con Tailscale)',
     group: 'ajustes',
   },
   // openGym; /start al final: solo se usa la primera vez.

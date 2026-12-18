@@ -3,6 +3,7 @@ import { renderBargeInScript } from './barge-in.js';
 import { renderEntornoLlamadaScript } from './entorno-llamada.js';
 import { renderMiniAppReadyScript } from './miniapp.js';
 import { VOZ_ENCARGO_JS } from './voz-encargo.js';
+import { renderVozLiveClientScript } from './voz-live-client.js';
 import { VOZ_WAV_JS } from './voz-wav.js';
 /**
  * /voz: hablar con Asistenta desde el móvil (Mini App de Telegram con /voz, o el
@@ -61,7 +62,6 @@ export function renderVozPage(cfg: AvatarConfig = avatarConfig()): string {
   }
   .cabecera-voz img { border-radius: 10px; }
   .cabecera-voz a { margin-left: auto; color: var(--accent); text-decoration: none; font-weight: 400; }
-  }
   .avatar-voz {
     width: 40px; height: 40px; border-radius: 13px; flex: none;
     display: grid; place-items: center;
@@ -182,6 +182,77 @@ export function renderVozPage(cfg: AvatarConfig = avatarConfig()): string {
   .dictado button:disabled { opacity: .55; cursor: progress; }
   label { font-size: 15px; display: inline-flex; align-items: center; gap: 6px; }
   #tiempos { min-height: 1em; font-size: 13px; color: var(--muted); font-variant-numeric: tabular-nums; }
+  .voz-live-hud {
+    width: 100%;
+    max-width: 560px;
+    display: grid;
+    gap: 8px;
+    justify-items: center;
+  }
+  .voz-live-fila {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 8px;
+  }
+  .voz-live-btn {
+    min-height: 44px;
+    padding: 8px 14px;
+    border-radius: 12px;
+    border: 1px solid var(--border);
+    background: var(--surface-2);
+    color: var(--text);
+    font: inherit;
+    font-size: 15px;
+    cursor: pointer;
+  }
+  .voz-live-btn.voz-live-principal {
+    border-color: rgba(56, 189, 248, 0.45);
+    color: var(--accent);
+    font-weight: 600;
+  }
+  .voz-live-btn.voz-live-colgar {
+    border-color: rgba(239, 68, 68, 0.5);
+    color: #fca5a5;
+  }
+  .voz-live-estado {
+    font-size: 14px;
+    color: var(--accent);
+    text-align: center;
+  }
+  .voz-live-parcial {
+    width: 100%;
+    padding: 8px 12px;
+    border-radius: 10px;
+    border: 1px dashed var(--border);
+    background: var(--surface);
+    color: var(--muted);
+    font-size: 14px;
+    white-space: pre-wrap;
+    word-break: break-word;
+  }
+  .voz-live-aprobacion {
+    width: 100%;
+    padding: 10px 12px;
+    border-radius: 12px;
+    border: 1px solid var(--think);
+    background: rgba(245, 158, 11, 0.1);
+    display: grid;
+    gap: 8px;
+  }
+  .voz-live-aprobacion-texto { margin: 0; font-size: 14px; color: var(--text); }
+  .voz-live-aprobacion-acciones { display: flex; flex-wrap: wrap; gap: 6px; }
+  .voz-live-aprobacion-acciones button {
+    min-height: 38px;
+    padding: 6px 10px;
+    border-radius: 8px;
+    border: 1px solid var(--border);
+    background: var(--surface);
+    color: var(--text);
+    font: inherit;
+    font-size: 13px;
+    cursor: pointer;
+  }
   @keyframes pulso-pensar {
     0%, 100% { transform: scale(0.95); opacity: 0.45; }
     50% { transform: scale(1.22); opacity: 0.9; }
@@ -218,6 +289,26 @@ export function renderVozPage(cfg: AvatarConfig = avatarConfig()): string {
     <button id="boton" type="button">🎙️ Hablar</button>
   </div>
   <button id="reintentar" type="button" hidden>Reintentar</button>
+  <section id="voz-live-hud" class="voz-live-hud" aria-label="Llamada en vivo">
+    <div class="voz-live-fila">
+      <button id="voz-live-llamar" type="button" class="voz-live-btn voz-live-principal">📞 Llamar en vivo</button>
+      <button id="voz-live-enviar" type="button" class="voz-live-btn" hidden>⏹ Enviar turno</button>
+      <button id="voz-live-interrumpir" type="button" class="voz-live-btn" hidden>✋ Interrumpir</button>
+      <button id="voz-live-silenciar" type="button" class="voz-live-btn" aria-pressed="false" hidden>🔇 Silenciar</button>
+      <button id="voz-live-colgar" type="button" class="voz-live-btn voz-live-colgar" hidden>📵 Colgar</button>
+    </div>
+    <div id="voz-live-estado" class="voz-live-estado" role="status" aria-live="polite" hidden></div>
+    <div id="voz-live-parcial" class="voz-live-parcial" aria-live="polite" hidden></div>
+    <div id="voz-live-aprobacion" class="voz-live-aprobacion" role="region" aria-label="Aprobación en llamada" hidden>
+      <p id="voz-live-aprobacion-texto" class="voz-live-aprobacion-texto"></p>
+      <div class="voz-live-aprobacion-acciones">
+        <button id="voz-live-aprobar-once" type="button" data-decision="once">Permitir una vez</button>
+        <button id="voz-live-aprobar-session" type="button" data-decision="session">Esta sesión</button>
+        <button id="voz-live-aprobar-always" type="button" data-decision="always">Siempre</button>
+        <button id="voz-live-aprobar-deny" type="button" data-decision="deny">Denegar</button>
+      </div>
+    </div>
+  </section>
   <small id="aviso-entorno" role="note" hidden></small>
   <small id="ayuda-dictado">Toca el cuadro y usa el micrófono del teclado (iPhone, Hex o Gboard). Asistenta recibe solo el texto al enviar.</small>
   <form class="dictado" id="dictado">
@@ -1012,6 +1103,9 @@ ${VOZ_ENCARGO_JS}
     else empezar();
   });
 })();
+</script>
+<script>
+${renderVozLiveClientScript()}
 </script>
 </body>
 </html>`;

@@ -103,6 +103,9 @@ describe('/funciones sale del registro, no de una lista a mano', () => {
     expect(areaOf('modelo')).toBe('modelo');
     expect(areaOf('estado')).toBe('sistema');
     expect(areaOf('funciones')).toBe('sistema');
+    expect(areaOf('panel')).toBe('sistema');
+    expect(areaOf('voz')).toBe('audio');
+    expect(areaOf('llamar')).toBe('audio');
   });
 });
 
@@ -135,6 +138,14 @@ describe('quién ve qué', () => {
     // Los que delegan con isOwner en un módulo aparte.
     expect(OWNER_ONLY_COMMANDS.has('tv')).toBe(true);
     expect(OWNER_ONLY_COMMANDS.has('ordenador')).toBe(true);
+    expect(OWNER_ONLY_COMMANDS.has('llamar')).toBe(true);
+  });
+
+  it('/llamar aparece en el catálogo de funciones para el dueño y no para otros chats', () => {
+    expect(TELEGRAM_COMMANDS.some((c) => c.command === 'llamar')).toBe(true);
+    expect(funcionesText(OWNER, 'audio')).toContain('/llamar');
+    expect(funcionesText(OTHER)).not.toContain('/llamar');
+    expect(allAreasText(false)).not.toContain('/llamar');
   });
 
   it('fuera del chat privado del dueño no salen sus comandos ni el área de la tele', () => {
