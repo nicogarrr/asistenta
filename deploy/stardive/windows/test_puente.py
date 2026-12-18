@@ -1,4 +1,5 @@
 """Contratos del puente, sin teléfonos y con HTTP solo en loopback."""
+import base64
 import json
 import subprocess
 import threading
@@ -517,6 +518,59 @@ class BridgeConcurrenciaTest(unittest.TestCase):
             self.assertEqual(rpc(puerto, "iphone", "tocar", confirmado=False)[0], 403)
             self.assertEqual(rpc(puerto, "iphone", cuerpo=" " * (65536 + 1))[0], 400)
             self.assertFalse(rpc(puerto, "android")[1]["ok"])
+
+    def test_health_y_mock_png(self):
+        def get(puerto, ruta, *, token=True):
+            headers = {"Authorization": "Bearer token-de-prueba"} if token else {}
+            conexion = HTTPConnection("127.0.0.1", puerto, timeout=3)
+            try:
+                conexion.request("GET", ruta, headers=headers)
+                r = conexion.getresponse()
+                return r.status, json.loads(r.read())
+            finally:
+                conexion.close()
+
+        class SinLlamadas(Mock):
+            def estado(self):
+                raise AssertionError("GET /health no debe llamar a estado()")
+
+        with servir({"iphone": SinLlamadas(), "android": Mock()}) as puerto:
+            self.assertEqual(get(puerto, "/health", token=False)[0], 401)
+            self.assertEqual(get(puerto, "/desconocido")[0], 404)
+            estado, datos = get(puerto, "/health")
+            self.assertEqual(estado, 200)
+            self.assertEqual(datos, {
+                "ok": True,
+                "backends": ["android", "iphone"],
+                "ocupado": {"iphone": False, "android": False},
+            })
+
+        captura = Mock().pantalla()
+        crudo = base64.b64decode(captura["imagen_png_base64"], validate=True)
+        self.assertTrue(crudo.startswith(b"\x89PNG\r\n\x1a\n"))
+
+    @patch("puente._run")
+    def test_pistas_seguras_y_utf8(self, run):
+        phone = IphoneIctrl("localhost:8200", "client.py")
+        for stderr, pista in [
+            (b"Connection reset by peer", "conexión reiniciada"),
+            (b"Connection refused", "puerto cerrado"),
+            (b"timed out", "tiempo agotado"),
+            (b"Device not paired (token-secreto)", "emparejar-iphone.ps1"),
+        ]:
+            run.return_value = subprocess.CompletedProcess([], 1, b"", stderr)
+            with self.assertRaises(Fallo) as err:
+                phone.estado()
+            self.assertIn(pista, str(err.exception))
+            self.assertNotIn("token-secreto", str(err.exception))
+
+        run.side_effect = [
+            ok("serial-1\tdevice\n".encode("utf-8")),
+            ok("Teléfono café ".encode("utf-8") + b"\xff"),
+        ]
+        estado = AndroidAdb().estado()["texto"]
+        self.assertIn("Teléfono café", estado)
+        self.assertIn("\ufffd", estado)
 
 
 if __name__ == "__main__":

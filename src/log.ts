@@ -204,6 +204,15 @@ function dedupeDecision(
 /** Las líneas fatales se escriben aunque el log del día esté lleno. */
 const FATAL = /^(uncaught exception|shutdown|startup failed)/;
 
+let stdoutBroken = false;
+if (typeof process.stdout?.on === 'function') {
+  process.stdout.on('error', (err: NodeJS.ErrnoException) => {
+    if (err?.code === 'EPIPE' || err?.code === 'ERR_STREAM_DESTROYED') {
+      stdoutBroken = true;
+    }
+  });
+}
+
 function write(
   level: LogLevel,
   msg: string,
@@ -241,8 +250,15 @@ function write(
   // como launcher.stdout.log en Windows) tampoco recibe más: si no, el tope del día
   // no servía de nada y un bucle de errores llenaba el disco por la consola.
   const capped = room === 'skip' && !process.stdout.isTTY && !FATAL.test(msg);
-  if (toConsole && LEVEL_ORDER[level] >= consoleLevel && !capped) {
-    process.stdout.write(`${line}\n`);
+  if (toConsole && LEVEL_ORDER[level] >= consoleLevel && !capped && !stdoutBroken) {
+    try {
+      process.stdout.write(`${line}\n`);
+    } catch (err) {
+      const code = (err as NodeJS.ErrnoException)?.code;
+      if (code === 'EPIPE' || code === 'ERR_STREAM_DESTROYED') {
+        stdoutBroken = true;
+      }
+    }
   }
 }
 

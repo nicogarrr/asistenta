@@ -17,15 +17,27 @@ import {
   validateCanvasMessage,
 } from '../canvas/protocol.js';
 
-export type OrbitIntent = 'tareas' | 'correo' | 'calendario' | 'resultados' | 'musica' | 'cerrar';
+export type OrbitIntent =
+  | 'tareas'
+  | 'correo'
+  | 'calendario'
+  | 'resultados'
+  | 'musica'
+  | 'movil'
+  | 'asistente'
+  | 'cerrar';
 
 export interface OrbitPanel {
   id: string;
   intent: OrbitIntent;
   titulo: string;
+  subtitulo?: string;
+  fuente?: 'asistente' | 'conector' | 'stardive' | 'local';
   lineas: string[];
   /** Enlace opcional que la página abre solo si la persona hace pinza/clic. */
   url?: string;
+  imagenes?: string[];
+  archivos?: Array<{ name: string; url: string }>;
   /** El mismo panel en A2UI declarativo; lo rellena `runOrbit`. */
   canvas?: CanvasPanel;
 }
@@ -115,6 +127,7 @@ const PATRONES: Array<[OrbitIntent, RegExp]> = [
   ['calendario', /\b(calendario|agenda|calendar|eventos?|citas?)\b/i],
   ['resultados', /\b(resultados?|scores?|marcadores?|partidos?|nba|nfl|f[uú]tbol)\b/i],
   ['musica', /\b(m[uú]sica|music|spotify|canci[oó]n|pon algo|play)\b/i],
+  ['movil', /\b(m[oó]vil|iphone|android|stardive|tel[eé]fono)\b/i],
 ];
 
 /** Descompone una orden compuesta en intenciones, en orden de aparición. */
@@ -216,6 +229,11 @@ export function orbitToolsPorDefecto(): OrbitTool[] {
       'Orbit no tiene el calendario activo. Abre «Conectar cuentas → Calendario, Drive y Telegram».',
     ),
     sinConectar('resultados', 'Resultados', 'Sin fuente de resultados conectada todavía.'),
+    sinConectar(
+      'movil',
+      'Móvil (Stardive)',
+      'Puente Stardive no configurado. Activa PA_MOVIL_PUENTE=1 y PA_MOVIL_PUENTE_TOKEN en .env y arranca «npm run movil».',
+    ),
     {
       intent: 'musica',
       run: async (orden) => {

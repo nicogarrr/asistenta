@@ -1,11 +1,15 @@
 import { join } from 'node:path';
+import { puenteActivo } from '../movil/puente.js';
 import { paths } from '../paths.js';
+import { crearPuenteAsistente } from './asistente.js';
 import { orbitConectoresActivos } from './conectores.js';
+import { orbitToolsPorDefecto } from './core.js';
 import { type OrbitServer, startOrbitServer } from './server.js';
+import { crearPuenteStardive, orbitToolMovil } from './stardive.js';
 import { orbitVozLiveActivo } from './voz-live.js';
 
 export const ORBIT_USAGE =
-  'pa orbit [--puerto N] [--tareas] [--conectores] [--voz-live] [--abrir]   interfaz espacial tipo Jarvis: webcam, voz, gestos de mano y paneles flotantes (solo en este PC; --conectores lee tareas/correo/calendario/Spotify en solo lectura, --voz-live habla por /api/voz/live del panel, --abrir abre su página en el navegador)';
+  'pa orbit [--puerto N] [--asistente] [--sin-asistente] [--tareas] [--conectores] [--voz-live] [--abrir]   interfaz espacial tipo Jarvis: webcam, voz, gestos de mano, Asistenta real y paneles flotantes (solo en este PC; --conectores lee tareas/correo/calendario/Spotify en solo lectura, --voz-live habla por /api/voz/live del panel, --abrir abre su página en el navegador)';
 
 export interface OrbitDeps {
   env?: NodeJS.ProcessEnv;
@@ -42,7 +46,19 @@ export async function orbitCommand(args: string[], deps: OrbitDeps = {}): Promis
     const conTareas = args.includes('--tareas');
     const conConectores = args.includes('--conectores') || orbitConectoresActivos(env);
     const conVozLive = args.includes('--voz-live') || orbitVozLiveActivo(env);
+    const soloTareas =
+      conTareas && !conConectores && !args.includes('--asistente') && !args.includes('--abrir');
     const config: Parameters<typeof startOrbitServer>[0] = { port };
+
+    if (!args.includes('--sin-asistente') && !soloTareas) {
+      const asistente = crearPuenteAsistente(env, stateDir, port);
+      if (asistente) config.asistente = asistente;
+    }
+    if (!soloTareas) {
+      const stardive = crearPuenteStardive(env);
+      if (stardive) config.stardive = stardive;
+    }
+
     if (conConectores) {
       // Conectores reales en solo lectura, tras flag: reutiliza el registro
       // de /conexiones, la bóveda y Spotify tal cual los usa el daemon.
@@ -68,7 +84,7 @@ export async function orbitCommand(args: string[], deps: OrbitDeps = {}): Promis
       const googleVault = await (await import('../google/oauth.js'))
         .googleLocalVault()
         .catch(() => undefined);
-      config.tools = conectores.orbitToolsConectores({
+      const toolsConectores = conectores.orbitToolsConectores({
         registro,
         env,
         tareas: tareas.orbitToolTareas(env, stateDir, port),
@@ -82,6 +98,11 @@ export async function orbitCommand(args: string[], deps: OrbitDeps = {}): Promis
           },
         },
       });
+      config.conectoresActivos = true;
+      config.tools =
+        config.stardive || puenteActivo(env)
+          ? [...toolsConectores, orbitToolMovil(env)]
+          : toolsConectores;
     } else if (conTareas) {
       const { orbitConTareas } = await import('./tareas.js');
       const tools = orbitConTareas(env, stateDir, port);
@@ -89,12 +110,21 @@ export async function orbitCommand(args: string[], deps: OrbitDeps = {}): Promis
         print('Para --tareas necesitas el panel local con su token y un puerto distinto de Orbit.');
         return 1;
       }
-      config.tools = tools;
+      config.tools =
+        !soloTareas && puenteActivo(env)
+          ? tools.map((t) => (t.intent === 'movil' ? orbitToolMovil(env) : t))
+          : tools;
+    } else if (!soloTareas && puenteActivo(env)) {
+      config.tools = orbitToolsPorDefecto().map((t) =>
+        t.intent === 'movil' ? orbitToolMovil(env) : t,
+      );
     }
-    if (conVozLive) {
+
+    const autoVozLive = !soloTareas && env.PA_VOZ_LIVE === '1';
+    if (conVozLive || autoVozLive) {
       // El puente pide sesiones al panel con su token (solo servidor a
       // servidor): si el panel no está configurado, Hablar sigue con el
-      // dictado del navegador y se dice por qué.
+      // dictado del navegador y se dice por qué cuando se pidió explícitamente.
       const [{ panelStartPlan }, { readPanelToken }] = await Promise.all([
         import('../panel-doctor.js'),
         import('../panel-token.js'),
@@ -102,12 +132,13 @@ export async function orbitCommand(args: string[], deps: OrbitDeps = {}): Promis
       const panel = panelStartPlan(env, () => readPanelToken(stateDir));
       if (panel.kind === 'start' && panel.port !== port) {
         config.vozLive = { port: panel.port, token: panel.token };
-      } else {
+      } else if (conVozLive) {
         print(
           'Voz en vivo no disponible: necesitas el panel local en marcha (con PA_VOZ_LIVE=1) y un puerto distinto de Orbit. Hablar usará el dictado del navegador.',
         );
       }
     }
+
     server = await (deps.start ?? startOrbitServer)(config);
     const direccion = `http://127.0.0.1:${server.port}/?t=${server.token}`;
     print('Orbit listo. Abre en el navegador de este PC:');
@@ -120,6 +151,16 @@ export async function orbitCommand(args: string[], deps: OrbitDeps = {}): Promis
       if (!(await open(direccion)))
         print('No he podido abrir el navegador: abre la dirección de arriba a mano.');
     }
+
+    const subsistemas: string[] = [];
+    if (config.asistente) subsistemas.push('Asistenta real');
+    if (config.conectoresActivos) subsistemas.push('Conectores');
+    if (config.vozLive) subsistemas.push('Voz en vivo');
+    if (config.stardive) subsistemas.push('Stardive');
+    if (subsistemas.length > 0) {
+      print(`Subsistemas conectados: ${subsistemas.join(', ')}.`);
+    }
+
     if (conConectores) {
       print(
         'Di o escribe «tareas, correo, calendario y música»: solo lectura, con tus cuentas conectadas.',
@@ -127,7 +168,7 @@ export async function orbitCommand(args: string[], deps: OrbitDeps = {}): Promis
     } else if (conTareas) {
       print('Escribe «tareas» para consultar los recuentos.');
     } else {
-      print('Di o escribe «tareas, correo, calendario y música».');
+      print('Di o escribe «tareas, correo, calendario y música» o pregunta cualquier cosa a Asistenta.');
     }
     print(
       config.vozLive
