@@ -33,23 +33,30 @@ export function renderVozPage(cfg: AvatarConfig = avatarConfig(), vozLive = fals
 <style>
   :root {
     color-scheme: dark;
-    --bg: #0b1118;
-    --surface: #131d28;
-    --surface-2: #1a2a3a;
-    --border: #223447;
-    --text: #e8eef3;
-    --muted: #93a7b9;
-    --accent: #38bdf8;
-    --rec: #ef4444;
+    --bg: #050a12;
+    --surface: #0b1522;
+    --surface-2: #102033;
+    --border: #1b3147;
+    --text: #e9f3fb;
+    --muted: #92adc4;
+    --accent: #38f2e6;
+    --rec: #fb7185;
     --speak: #34d399;
-    --think: #f59e0b;
+    --think: #fbbf24;
     --nivel: 0;
   }
   * { box-sizing: border-box; }
   body {
     margin: 0;
     font: 17px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
-    background: radial-gradient(900px 460px at 50% 100%, #10253a 0%, var(--bg) 65%);
+    background-color: var(--bg);
+    background-image:
+      radial-gradient(920px 520px at 50% 104%, rgba(56, 242, 230, 0.14) 0%, transparent 62%),
+      radial-gradient(840px 440px at 14% -8%, rgba(56, 189, 248, 0.13) 0%, transparent 60%),
+      linear-gradient(to right, rgba(56, 242, 230, 0.035) 1px, transparent 1px),
+      linear-gradient(to bottom, rgba(56, 242, 230, 0.035) 1px, transparent 1px);
+    background-size: auto, auto, 32px 32px, 32px 32px;
+    background-attachment: fixed;
     color: var(--text);
     display: flex;
     flex-direction: column;
@@ -57,43 +64,96 @@ export function renderVozPage(cfg: AvatarConfig = avatarConfig(), vozLive = fals
     min-height: 100dvh;
   }
   .cabecera-voz {
-    display: flex; align-items: center; gap: 10px;
-    padding: calc(10px + env(safe-area-inset-top, 0px)) 16px 6px;
+    position: sticky;
+    top: 0;
+    z-index: 10;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: calc(10px + env(safe-area-inset-top, 0px)) 16px 10px;
     font-weight: 700;
+    background: rgba(11, 21, 34, 0.72);
+    backdrop-filter: blur(14px);
+    -webkit-backdrop-filter: blur(14px);
+    border-bottom: 1px solid rgba(56, 242, 230, 0.18);
+    box-shadow: 0 4px 24px rgba(0, 0, 0, 0.35);
   }
   .cabecera-voz img { border-radius: 10px; }
-  .cabecera-voz a { margin-left: auto; color: var(--accent); text-decoration: none; font-weight: 400; }
-  }
   .avatar-voz {
     width: 40px; height: 40px; border-radius: 13px; flex: none;
     display: grid; place-items: center;
     font-size: 20px; font-weight: 700;
     color: var(--avatar-color, var(--accent));
-    border: 1px solid var(--avatar-color, var(--border));
-    background: var(--surface);
+    border: 1px solid var(--avatar-color, rgba(56, 242, 230, 0.35));
+    background: linear-gradient(145deg, var(--surface-2), var(--surface));
+    box-shadow: inset 0 0 12px rgba(56, 242, 230, 0.12);
   }
-  .cabecera-voz .nombre { font-weight: 700; }
-  .cabecera-voz a { margin-left: auto; color: var(--accent); font-size: 15px; }
-  .continuidad-voz { margin: 0 16px; }
+  .cabecera-voz .nombre { font-weight: 700; letter-spacing: 0.01em; }
+  .cabecera-voz a {
+    color: var(--accent);
+    text-decoration: none;
+    font-size: 14px;
+    font-weight: 600;
+    padding: 6px 12px;
+    border-radius: 999px;
+    border: 1px solid rgba(56, 242, 230, 0.24);
+    background: rgba(16, 32, 51, 0.72);
+    transition: background-color 160ms ease, border-color 160ms ease, box-shadow 160ms ease;
+  }
+  .cabecera-voz a:first-of-type { margin-left: auto; }
+  .cabecera-voz a:hover, .cabecera-voz a:focus-visible {
+    background: rgba(56, 242, 230, 0.14);
+    border-color: rgba(56, 242, 230, 0.55);
+    box-shadow: 0 0 12px rgba(56, 242, 230, 0.2);
+    outline: none;
+  }
+  .continuidad-voz { margin: 10px 16px 0; }
   .continuidad-voz button {
-    min-height: 44px; padding: 6px 12px; border-radius: 10px; border: 1px solid var(--border);
-    font: inherit; font-size: 15px; background: var(--surface); color: var(--accent);
+    min-height: 44px; padding: 8px 14px; border-radius: 999px;
+    border: 1px solid rgba(56, 242, 230, 0.26);
+    font: inherit; font-size: 14px; font-weight: 500;
+    background: rgba(11, 21, 34, 0.78);
+    backdrop-filter: blur(10px);
+    -webkit-backdrop-filter: blur(10px);
+    color: var(--accent);
     cursor: pointer;
+    transition: background-color 160ms ease, border-color 160ms ease, box-shadow 160ms ease;
+  }
+  .continuidad-voz button:hover:not(:disabled), .continuidad-voz button:focus-visible {
+    background: rgba(56, 242, 230, 0.12);
+    border-color: rgba(56, 242, 230, 0.55);
+    box-shadow: 0 0 14px rgba(56, 242, 230, 0.16);
+    outline: none;
   }
   .continuidad-voz button:disabled { opacity: .65; cursor: progress; }
   #estado-ultimo-encargo { color: var(--muted); font-size: 15px; overflow-wrap: anywhere; max-width: 62ch; }
   #estado-ultimo-encargo:not(:empty) { margin-top: 6px; }
-  main { flex: 1; padding: 16px; overflow-y: auto; display: flex; flex-direction: column; gap: 8px; }
-  .yo, .ella { margin: 0; padding: 10px 14px; border-radius: 14px; max-width: 88%; white-space: pre-wrap; word-break: break-word; }
-  .yo { background: #1c3a54; border: 1px solid #2a5579; margin-left: auto; }
-  .ella { background: var(--surface); border: 1px solid var(--border); }
+  main { flex: 1; padding: 16px; overflow-y: auto; display: flex; flex-direction: column; gap: 10px; }
+  .yo, .ella {
+    margin: 0; padding: 11px 15px; border-radius: 16px; max-width: 88%;
+    white-space: pre-wrap; word-break: break-word;
+    backdrop-filter: blur(8px);
+    -webkit-backdrop-filter: blur(8px);
+    box-shadow: 0 4px 16px rgba(0, 0, 0, 0.25);
+  }
+  .yo {
+    background: linear-gradient(135deg, rgba(16, 48, 72, 0.84), rgba(11, 29, 46, 0.88));
+    border: 1px solid rgba(56, 242, 230, 0.28);
+    margin-left: auto;
+  }
+  .ella {
+    background: rgba(11, 21, 34, 0.78);
+    border: 1px solid var(--border);
+  }
   footer {
     padding: 16px 16px calc(16px + env(safe-area-inset-bottom, 0px));
     display: grid;
     gap: 10px;
     justify-items: center;
-    border-top: 1px solid var(--border);
-    background: rgba(11, 17, 24, 0.85);
+    border-top: 1px solid rgba(56, 242, 230, 0.16);
+    background: rgba(5, 10, 18, 0.82);
+    backdrop-filter: blur(14px);
+    -webkit-backdrop-filter: blur(14px);
   }
   .estado-fila { display: inline-flex; align-items: center; gap: 8px; min-height: 1.5em; }
   .estado-punto {
@@ -106,69 +166,139 @@ export function renderVozPage(cfg: AvatarConfig = avatarConfig(), vozLive = fals
   .estado-punto[data-fase="hablando"] { background: var(--speak); box-shadow: 0 0 10px var(--speak); }
   .orbe-caja {
     position: relative;
-    width: 156px;
-    height: 156px;
+    width: 172px;
+    height: 172px;
     display: grid;
     place-items: center;
   }
   .orbe-halo {
     position: absolute;
-    inset: 10px;
+    inset: 8px;
     border-radius: 50%;
     pointer-events: none;
-    background: radial-gradient(circle, rgba(56, 189, 248, 0.34) 0%, transparent 70%);
-    transform: scale(calc(1 + var(--nivel, 0) * 0.42));
-    opacity: 0.45;
+    background: radial-gradient(circle, rgba(56, 242, 230, 0.34) 0%, transparent 70%);
+    transform: scale(calc(1 + var(--nivel, 0) * 0.44));
+    opacity: 0.48;
     transition: transform 90ms linear, opacity 180ms ease, background 200ms ease;
   }
+  .orbe-anillo {
+    position: absolute;
+    border-radius: 50%;
+    pointer-events: none;
+    transition: border-color 200ms ease, box-shadow 200ms ease, opacity 200ms ease, scale 90ms linear;
+  }
+  .orbe-anillo-ext {
+    inset: 4px;
+    border: 1.5px dashed rgba(56, 242, 230, 0.36);
+    border-top-color: rgba(56, 242, 230, 0.85);
+    border-right-color: rgba(56, 242, 230, 0.14);
+    box-shadow: 0 0 18px rgba(56, 242, 230, 0.12);
+    opacity: 0.72;
+    animation: girar-anillo 18s linear infinite;
+  }
+  .orbe-anillo-int {
+    inset: 14px;
+    border: 1.5px solid transparent;
+    border-top-color: rgba(56, 242, 230, 0.75);
+    border-bottom-color: rgba(56, 242, 230, 0.34);
+    opacity: 0.78;
+    animation: girar-anillo-inv 12s linear infinite;
+  }
   .orbe-caja[data-fase="grabando"] .orbe-halo {
-    background: radial-gradient(circle, rgba(239, 68, 68, 0.48) 0%, transparent 72%);
-    opacity: 0.95;
+    background: radial-gradient(circle, rgba(251, 113, 133, 0.48) 0%, transparent 72%);
+    opacity: 0.96;
+  }
+  .orbe-caja[data-fase="grabando"] .orbe-anillo-ext {
+    border-color: rgba(251, 113, 133, 0.42);
+    border-top-color: rgba(251, 113, 133, 0.95);
+    box-shadow: 0 0 22px rgba(251, 113, 133, 0.28);
+    opacity: 0.96;
+    scale: calc(1 + var(--nivel, 0) * 0.22);
+    animation: girar-anillo 5s linear infinite;
+  }
+  .orbe-caja[data-fase="grabando"] .orbe-anillo-int {
+    border-top-color: rgba(251, 113, 133, 0.92);
+    border-bottom-color: rgba(251, 113, 133, 0.46);
+    opacity: 0.94;
+    scale: calc(1 + var(--nivel, 0) * 0.14);
+    animation: girar-anillo-inv 3.5s linear infinite;
   }
   .orbe-caja[data-fase="pensando"] .orbe-halo {
-    background: radial-gradient(circle, rgba(245, 158, 11, 0.42) 0%, transparent 72%);
+    background: radial-gradient(circle, rgba(251, 191, 36, 0.42) 0%, transparent 72%);
     animation: pulso-pensar 1.3s ease-in-out infinite;
+  }
+  .orbe-caja[data-fase="pensando"] .orbe-anillo-ext {
+    border-color: rgba(251, 191, 36, 0.36);
+    border-top-color: rgba(251, 191, 36, 0.94);
+    box-shadow: 0 0 20px rgba(251, 191, 36, 0.24);
+    opacity: 0.92;
+    animation: girar-anillo 2.6s linear infinite;
+  }
+  .orbe-caja[data-fase="pensando"] .orbe-anillo-int {
+    border-top-color: rgba(251, 191, 36, 0.9);
+    border-bottom-color: rgba(251, 191, 36, 0.42);
+    opacity: 0.9;
+    animation: girar-anillo-inv 1.8s linear infinite;
   }
   .orbe-caja[data-fase="hablando"] .orbe-halo {
     background: radial-gradient(circle, rgba(52, 211, 153, 0.45) 0%, transparent 72%);
     animation: pulso-hablar 1.1s ease-in-out infinite;
   }
+  .orbe-caja[data-fase="hablando"] .orbe-anillo-ext {
+    border-color: rgba(52, 211, 153, 0.38);
+    border-top-color: rgba(52, 211, 153, 0.94);
+    box-shadow: 0 0 22px rgba(52, 211, 153, 0.26);
+    opacity: 0.94;
+    animation: girar-anillo 7s linear infinite;
+  }
+  .orbe-caja[data-fase="hablando"] .orbe-anillo-int {
+    border-top-color: rgba(52, 211, 153, 0.92);
+    border-bottom-color: rgba(52, 211, 153, 0.45);
+    opacity: 0.92;
+    animation: girar-anillo-inv 4.5s linear infinite;
+  }
   #boton {
     position: relative;
     z-index: 1;
-    width: 132px;
-    height: 132px;
+    width: 128px;
+    height: 128px;
     border-radius: 50%;
-    border: 2px solid rgba(255, 255, 255, 0.14);
+    border: 1.5px solid rgba(56, 242, 230, 0.55);
     font: inherit;
     font-weight: 600;
-    background: radial-gradient(circle at 35% 30%, #3b9ad9, #1f5f94);
-    color: #fff;
+    background: radial-gradient(circle at 38% 30%, rgba(56, 242, 230, 0.32), #0f2c44 58%, #071422 100%);
+    color: var(--text);
+    text-shadow: 0 1px 8px rgba(5, 10, 18, 0.7);
     cursor: pointer;
-    box-shadow: 0 10px 28px rgba(0, 0, 0, 0.45);
-    transition: transform 120ms ease, background 180ms ease, box-shadow 180ms ease;
+    box-shadow: inset 0 0 22px rgba(56, 242, 230, 0.26), 0 0 26px rgba(56, 242, 230, 0.2), 0 10px 28px rgba(0, 0, 0, 0.55);
+    transition: transform 120ms ease, background 180ms ease, border-color 180ms ease, box-shadow 180ms ease;
   }
   #boton:active { transform: scale(0.96); }
   #boton.grabando {
-    background: radial-gradient(circle at 35% 30%, #ef4444, #b91c1c);
-    box-shadow: 0 0 0 6px rgba(239, 68, 68, 0.22), 0 10px 28px rgba(0, 0, 0, 0.5);
+    border-color: rgba(251, 113, 133, 0.75);
+    background: radial-gradient(circle at 35% 30%, #fb7185, #be123c 72%, #7f1d1d 100%);
+    box-shadow: inset 0 0 20px rgba(255, 228, 230, 0.25), 0 0 0 6px rgba(251, 113, 133, 0.2), 0 10px 28px rgba(0, 0, 0, 0.55);
   }
   #boton.pensando {
-    background: radial-gradient(circle at 35% 30%, #f59e0b, #b45309);
+    border-color: rgba(251, 191, 36, 0.75);
+    background: radial-gradient(circle at 35% 30%, #fbbf24, #b45309 75%, #78350f 100%);
+    box-shadow: inset 0 0 20px rgba(254, 243, 199, 0.22), 0 0 24px rgba(251, 191, 36, 0.24), 0 10px 28px rgba(0, 0, 0, 0.55);
   }
   #boton.hablando {
-    background: radial-gradient(circle at 35% 30%, #34d399, #059669);
-    box-shadow: 0 0 0 6px rgba(52, 211, 153, 0.22), 0 10px 28px rgba(0, 0, 0, 0.5);
+    border-color: rgba(52, 211, 153, 0.75);
+    background: radial-gradient(circle at 35% 30%, #34d399, #059669 72%, #064e3b 100%);
+    box-shadow: inset 0 0 20px rgba(209, 250, 229, 0.24), 0 0 0 6px rgba(52, 211, 153, 0.2), 0 10px 28px rgba(0, 0, 0, 0.55);
   }
   #boton:disabled { opacity: .55; cursor: progress; }
   #reintentar {
     padding: 8px 16px;
-    border-radius: 10px;
-    border: 1px solid var(--border);
+    border-radius: 999px;
+    border: 1px solid rgba(56, 242, 230, 0.26);
     background: var(--surface-2);
-    color: var(--text);
+    color: var(--accent);
     font: inherit;
-    font-size: 15px;
+    font-size: 14px;
+    font-weight: 500;
     cursor: pointer;
   }
   #estado { min-height: 1.4em; font-size: 15px; color: var(--muted); text-align: center; }
@@ -176,14 +306,41 @@ export function renderVozPage(cfg: AvatarConfig = avatarConfig(), vozLive = fals
   /* Dictado con teclado (Hex): texto ya transcrito en el iPhone, gratis y en
      local; entra por /api/chat. Hex solo dicta: no toca la pantalla. */
   .dictado { display: flex; gap: 8px; width: 100%; max-width: 560px; }
-  .dictado textarea { flex: 1; min-height: 48px; max-height: 120px; resize: vertical;
-    border-radius: 12px; border: 1px solid var(--border); background: var(--surface);
-    color: var(--text); font: inherit; padding: 10px 12px; }
-  .dictado button { padding: 10px 16px; border-radius: 12px; border: 1px solid var(--border);
-    background: var(--surface-2); color: var(--text); font: inherit; cursor: pointer; }
+  .dictado textarea {
+    flex: 1; min-height: 48px; max-height: 120px; resize: vertical;
+    border-radius: 14px; border: 1px solid var(--border);
+    background: rgba(11, 21, 34, 0.86);
+    color: var(--text); font: inherit; padding: 10px 12px;
+    transition: border-color 160ms ease, box-shadow 160ms ease;
+  }
+  .dictado textarea:focus {
+    outline: none;
+    border-color: rgba(56, 242, 230, 0.6);
+    box-shadow: 0 0 0 3px rgba(56, 242, 230, 0.12);
+  }
+  .dictado button {
+    padding: 10px 18px; border-radius: 14px;
+    border: 1px solid rgba(56, 242, 230, 0.35);
+    background: linear-gradient(135deg, rgba(56, 242, 230, 0.18), rgba(16, 32, 51, 0.92));
+    color: var(--accent); font: inherit; font-weight: 600; cursor: pointer;
+    transition: background-color 160ms ease, border-color 160ms ease, box-shadow 160ms ease;
+  }
+  .dictado button:hover:not(:disabled), .dictado button:focus-visible {
+    border-color: rgba(56, 242, 230, 0.65);
+    box-shadow: 0 0 14px rgba(56, 242, 230, 0.18);
+    outline: none;
+  }
   .dictado button:disabled { opacity: .55; cursor: progress; }
   label { font-size: 15px; display: inline-flex; align-items: center; gap: 6px; }
   #tiempos { min-height: 1em; font-size: 13px; color: var(--muted); font-variant-numeric: tabular-nums; }
+  @keyframes girar-anillo {
+    from { transform: rotate(0deg); }
+    to { transform: rotate(360deg); }
+  }
+  @keyframes girar-anillo-inv {
+    from { transform: rotate(360deg); }
+    to { transform: rotate(0deg); }
+  }
   @keyframes pulso-pensar {
     0%, 100% { transform: scale(0.95); opacity: 0.45; }
     50% { transform: scale(1.22); opacity: 0.9; }
@@ -193,7 +350,7 @@ export function renderVozPage(cfg: AvatarConfig = avatarConfig(), vozLive = fals
     50% { transform: scale(1.28); opacity: 0.95; }
   }
   @media (prefers-reduced-motion: reduce) {
-    .orbe-halo, #boton, .estado-punto { animation: none !important; transition: none !important; }
+    .orbe-halo, .orbe-anillo, #boton, .estado-punto { animation: none !important; transition: none !important; }
   }
 </style>
 </head>
@@ -202,7 +359,7 @@ export function renderVozPage(cfg: AvatarConfig = avatarConfig(), vozLive = fals
   <span class="avatar-voz" data-avatar aria-hidden="true">${escapeHtml(cfg.inicial)}</span>
   <span class="nombre" data-avatar-nombre>${nombre}</span>
   <a href="/">Panel</a>
-  <a href="/#tarjeta-chat" style="margin-left:0">Chat</a>
+  <a href="/#tarjeta-chat">Chat</a>
 </header>
 <section class="continuidad-voz" aria-label="Continuidad entre dispositivos">
   <button id="ver-ultimo-encargo" type="button" aria-controls="estado-ultimo-encargo">Ver último encargo</button>
@@ -217,6 +374,8 @@ export function renderVozPage(cfg: AvatarConfig = avatarConfig(), vozLive = fals
   <div id="tiempos" hidden></div>
   <div id="orbe-caja" class="orbe-caja" data-fase="reposo">
     <span class="orbe-halo" aria-hidden="true"></span>
+    <span class="orbe-anillo orbe-anillo-ext" aria-hidden="true"></span>
+    <span class="orbe-anillo orbe-anillo-int" aria-hidden="true"></span>
     <button id="boton" type="button">🎙️ Hablar</button>
   </div>
   <button id="reintentar" type="button" hidden>Reintentar</button>

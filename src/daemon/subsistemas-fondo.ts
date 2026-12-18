@@ -587,9 +587,16 @@ export function createSubsistemasFondo(deps: SubsistemasFondoDeps) {
   };
 
   const PAGE_WATCH_EVERY_MS = 2 * 60 * 60 * 1000;
+  let stopped = false;
   const pageWatchTimer = setInterval(
     () => {
-      for (const w of pageWatches.due(PAGE_WATCH_EVERY_MS)) void checkPageWatch(w.id);
+      if (stopped) return;
+      try {
+        for (const w of pageWatches.due(PAGE_WATCH_EVERY_MS)) void checkPageWatch(w.id);
+      } catch (err) {
+        log.warn('page watch tick failed', { err: String(err) });
+      }
+      if (stopped) return;
       for (const userId of allowed) void sendWeeklyIfDue(String(userId));
       const first = [...allowed][0];
       if (first !== undefined) void evolveIfDue(String(first));
@@ -612,10 +619,10 @@ export function createSubsistemasFondo(deps: SubsistemasFondoDeps) {
   );
   pageWatchTimer.unref();
   // El resumen diario se comprueba cada minuto (antes, cada 2 h con las vigilancias).
-  startDailyBriefingTimer(briefingDeps);
+  const stopDailyBriefing = startDailyBriefingTimer(briefingDeps);
   // Briefings de tarde/noche, seguimiento y feed: mismo tic de un minuto, todo
   // por el árbitro de silencio/ritmo (src/proactividad.ts).
-  startProactividadTimer(proactividad);
+  const stopProactividad = startProactividadTimer(proactividad);
   return {
     briefingDeps,
     briefingOwner,
@@ -631,5 +638,11 @@ export function createSubsistemasFondo(deps: SubsistemasFondoDeps) {
     proactividad,
     runEvolveCycle,
     isEvolving: () => evolving,
+    stop: () => {
+      stopped = true;
+      clearInterval(pageWatchTimer);
+      stopDailyBriefing();
+      stopProactividad();
+    },
   };
 }

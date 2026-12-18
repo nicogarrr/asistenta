@@ -2682,6 +2682,9 @@ async function serveCommand(control?: ControlStartup): Promise<number> {
   const lateDownloadsCtl = lateSlot<ReturnType<typeof createDownloadsController>>();
   const lateRoutineRunner = lateSlot<RoutineRunner>();
   const lateGoalDeliveryTimer = lateSlot<ReturnType<typeof setInterval>>();
+  const lateCompromisosTimer = lateSlot<ReturnType<typeof setInterval>>();
+  const lateStopCalendarTriggers = lateSlot<() => void>();
+  const lateStopSubsistemas = lateSlot<() => void>();
   const lateStopConversation = lateSlot<() => void>();
   const lateStopWake = lateSlot<() => Promise<void>>();
   const lateStopTvButton = lateSlot<(strict?: boolean) => Promise<void>>();
@@ -2744,6 +2747,10 @@ async function serveCommand(control?: ControlStartup): Promise<number> {
       await drainThreadTails([...pending, ...backgroundDrain]);
       const goalTimer = lateGoalDeliveryTimer.get();
       if (goalTimer) clearInterval(goalTimer);
+      const compromisosTimer = lateCompromisosTimer.get();
+      if (compromisosTimer) clearInterval(compromisosTimer);
+      lateStopCalendarTriggers.get()?.();
+      lateStopSubsistemas.get()?.();
       lateRoutineRunner.get()?.stop();
       // Release the microphone before anything else slow: an ffmpeg that is still
       // holding the capture device would keep the next app (or the next start) from
@@ -2817,14 +2824,16 @@ async function serveCommand(control?: ControlStartup): Promise<number> {
   void goalNotifier.flushAll().catch(() => {}); // a reboot delivers at once
   // Avisos de compromisos: tras PA_COMPROMISOS_AVISOS, árbitro global aprobando.
   const compromisoStore = new CompromisoStore({ db: goalsDb });
-  arrancaAvisosCompromisos({
-    store: compromisoStore,
-    arbitro: arbitroAvisos,
-    targetOf: goalNotifyTarget,
-    telegram,
-    messageThread,
-    onError: (err) => log.warn('compromisos avisos failed', { err }),
-  });
+  lateCompromisosTimer.set(
+    arrancaAvisosCompromisos({
+      store: compromisoStore,
+      arbitro: arbitroAvisos,
+      targetOf: goalNotifyTarget,
+      telegram,
+      messageThread,
+      onError: (err) => log.warn('compromisos avisos failed', { err }),
+    }),
+  );
   // Tick de objetivo y tarea de rutina: src/daemon/goal-tick.ts y routine-task.ts.
   const threadTickDeps = {
     threadFor: getOrCreateThread,
@@ -3181,33 +3190,35 @@ async function serveCommand(control?: ControlStartup): Promise<number> {
   });
   // Disparador «evento» (token-cero): un evento del calendario a punto de empezar dispara
   // una rutina guardada. Sin disparadores «evento» no se lee el calendario.
-  startCalendarTriggers(
-    createCalendarTriggerTick({
-      leads: () =>
-        store
-          .listTriggers()
-          .filter((t) => t.enabled && t.event === 'evento')
-          .flatMap((t) => {
-            const m = parseEventoMatch(t.match);
-            return m.ok ? [m.leadMin] : [];
-          }),
-      load: async () =>
-        (
-          await loadCalendar({
-            readLocal: () => readLocalCalendar(join(paths.state, 'calendar', 'local.ics')),
-            getUrl: () => vaultGet('calendar:icsUrl'),
-            fetchText: (url) => fetchIcsText(url),
-            readGoogle: googleCalendarReader(),
-            days: 2,
-          })
-        ).events,
-      emit: (event) => triggerEngine.emit(event),
-      seen: kvSeenIds(
-        { get: (k) => store.kvGet(k), set: (k, v) => store.kvSet(k, v) },
-        'trigger:evento:seen',
-      ),
-      onError: (err) => log.warn('trigger evento falló', { err: String(err) }),
-    }),
+  lateStopCalendarTriggers.set(
+    startCalendarTriggers(
+      createCalendarTriggerTick({
+        leads: () =>
+          store
+            .listTriggers()
+            .filter((t) => t.enabled && t.event === 'evento')
+            .flatMap((t) => {
+              const m = parseEventoMatch(t.match);
+              return m.ok ? [m.leadMin] : [];
+            }),
+        load: async () =>
+          (
+            await loadCalendar({
+              readLocal: () => readLocalCalendar(join(paths.state, 'calendar', 'local.ics')),
+              getUrl: () => vaultGet('calendar:icsUrl'),
+              fetchText: (url) => fetchIcsText(url),
+              readGoogle: googleCalendarReader(),
+              days: 2,
+            })
+          ).events,
+        emit: (event) => triggerEngine.emit(event),
+        seen: kvSeenIds(
+          { get: (k) => store.kvGet(k), set: (k, v) => store.kvSet(k, v) },
+          'trigger:evento:seen',
+        ),
+        onError: (err) => log.warn('trigger evento falló', { err: String(err) }),
+      }),
+    ).stop,
   );
   /**
    * Las invitaciones de calendario de verdad (METHOD:REQUEST, futuras) que llegan al correo:
@@ -3723,6 +3734,7 @@ async function serveCommand(control?: ControlStartup): Promise<number> {
     isEvolving,
     proactividad,
     runEvolveCycle,
+    stop: stopSubsistemas,
   } = createSubsistemasFondo({
     allowed,
     arbitroAvisos,
@@ -3763,6 +3775,7 @@ async function serveCommand(control?: ControlStartup): Promise<number> {
     weeklyState,
     weeklyText,
   });
+  lateStopSubsistemas.set(stopSubsistemas);
   // 📥 La bandeja (src/bandeja, cableado en daemon/bandeja-daemon.ts): lo que
   // Nico guarda a secas se procesa en segundo plano y a las 21:30 le llega
   // el resumen con botones.

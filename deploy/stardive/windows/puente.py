@@ -37,6 +37,7 @@ import argparse
 import hashlib
 import shlex
 import secrets
+import struct
 import threading
 import base64
 import json
@@ -47,6 +48,7 @@ import sys
 import time
 import unicodedata
 import xml.etree.ElementTree as ET
+import zlib
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
@@ -79,7 +81,7 @@ class AndroidAdb:
     def _adb(self, *args: str, timeout: int = 30) -> bytes:
         if not self.serial:
             devices = _run([self.adb, "devices"], 8)
-            ready = [row.split()[0] for row in devices.stdout.decode().splitlines()
+            ready = [row.split()[0] for row in devices.stdout.decode("utf-8", "replace").splitlines()
                      if len(row.split()) == 2 and row.split()[1] == "device"]
             if devices.returncode or len(ready) != 1:
                 raise Fallo("Conecta y autoriza un Android o selecciona ANDROID_SERIAL.")
@@ -90,7 +92,7 @@ class AndroidAdb:
         return r.stdout
 
     def estado(self) -> dict:
-        modelo = self._adb("shell", "getprop", "ro.product.model").decode().strip()
+        modelo = self._adb("shell", "getprop", "ro.product.model").decode("utf-8", "replace").strip()
         return {"texto": f"Android conectado por ADB: {modelo or self.serial} ({self.serial})."}
 
     def pantalla(self) -> dict:
@@ -270,7 +272,17 @@ class IphoneIctrl:
         salida = r.stdout.decode("utf-8", "replace").strip()
         entrega = "desconocido" if metodo in {"tap", "type", "drag", "launch_app", "home"} else "no-enviado"
         if r.returncode:
-            raise Fallo(f"iCTRL {metodo}: revisa conexión y emparejamiento.", entrega)
+            err = (r.stderr or b"").decode("utf-8", "replace").lower()
+            pista = ""
+            if "connection reset" in err:
+                pista = " (conexión reiniciada: comprueba UDID hardware y runner activo)"
+            elif "refused" in err:
+                pista = " (puerto cerrado: abre el runner iCTRL)"
+            elif "timed out" in err:
+                pista = " (tiempo agotado)"
+            elif "not paired" in err or "pair" in err:
+                pista = " (empareja primero con emparejar-iphone.ps1)"
+            raise Fallo(f"iCTRL {metodo}: revisa conexión y emparejamiento.{pista}", entrega)
         try:
             out = json.loads(salida)
         except ValueError:
@@ -428,10 +440,24 @@ class IphoneIctrl:
         raise Fallo("iOS no tiene botón atrás del sistema; desliza desde el borde izquierdo")
 
 
+def _png_chunk(tipo: bytes, datos: bytes) -> bytes:
+    return struct.pack(">I", len(datos)) + tipo + datos + struct.pack(">I", zlib.crc32(tipo + datos) & 0xFFFFFFFF)
+
+
+def _png_1x1_base64() -> str:
+    ihdr = struct.pack(">IIBBBBB", 1, 1, 8, 2, 0, 0, 0)
+    idat = zlib.compress(b"\x00\x00\x00\x00")
+    png = b"\x89PNG\r\n\x1a\n" + _png_chunk(b"IHDR", ihdr) + _png_chunk(b"IDAT", idat) + _png_chunk(b"IEND", b"")
+    return base64.b64encode(png).decode("ascii")
+
+
+_MOCK_PNG_BASE64 = _png_1x1_base64()
+
+
 class Mock:
     """Para probar el puente y asistenta sin teléfono (--mock)."""
     def estado(self): return {"texto": "Mock conectado."}
-    def pantalla(self): return {"texto": "Pantalla mock (sin imagen)."}
+    def pantalla(self): return {"texto": "Pantalla mock (1x1 PNG).", "imagen_png_base64": _MOCK_PNG_BASE64}
     def leer(self): return {"texto": "«Aceptar» centro (100, 200) [pulsable]", "lectura_disponible": True}
     def tocar(self, x, y, etiqueta=""): return {"texto": f"Tocado mock ({x}, {y})."}
     def escribir(self, texto): return {"texto": "Escrito mock."}
@@ -516,6 +542,17 @@ def crear_handler(backends: dict, token: str):
             self.send_header("Content-Length", str(len(datos)))
             self.end_headers()
             self.wfile.write(datos)
+
+        def do_GET(self):
+            if self.path != "/health":
+                return self._json(404, {"ok": False, "texto": "solo GET /health o POST /rpc"})
+            if not token or self.headers.get("Authorization") != f"Bearer {token}":
+                return self._json(401, {"ok": False, "texto": "token del puente incorrecto"})
+            return self._json(200, {
+                "ok": True,
+                "backends": sorted(backends.keys()),
+                "ocupado": {nombre: cerrojos[_recurso_serial(b)].locked() for nombre, b in backends.items()},
+            })
 
         def do_POST(self):
             if self.path != "/rpc":

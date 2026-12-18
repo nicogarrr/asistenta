@@ -18,8 +18,9 @@ describe('/voz: dictado Hex gratuito sin claves', () => {
   it('el dictado entra por /api/chat con el token, como un turno normal', () => {
     const html = renderVozPage();
     expect(html).toContain("fetch('/api/chat'");
+    expect(html).toContain("headers: cabeceras({ 'Content-Type': 'application/json' })");
+    expect(html).toContain("credentials: 'same-origin'");
     expect(html).toContain('body: JSON.stringify({ text: texto })');
-    expect(html).toContain("Authorization: 'Bearer ' + token");
   });
 
   it('la respuesta se pinta y se lee si «Leer respuestas» está activo', () => {
@@ -30,6 +31,6 @@ describe('/voz: dictado Hex gratuito sin claves', () => {
 
   it('sin token no envía nada y lo dice claro', () => {
     const html = renderVozPage();
-    expect(html).toContain('if (!token) { decir(');
+    expect(html).toContain('if (sinSesion()) { decir(');
   });
 });
