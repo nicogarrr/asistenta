@@ -7,6 +7,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { AgentTool } from '@earendil-works/pi-agent-core';
+import { getCurrentTools } from '@earendil-works/pi-ai';
 import { afterAll, beforeEach, expect, it, vi } from 'vitest';
 import type { BrowserService } from '../src/browser/service.js';
 import type { Inbound } from '../src/channels/types.js';
@@ -14,6 +15,7 @@ import { PersonalAgent } from '../src/core/agent.js';
 import { ToolLoadout } from '../src/core/toolset.js';
 import { createDaemonGate } from '../src/daemon/gate.js';
 import { createRunTurn, type RunTurnDeps } from '../src/daemon/run-turn.js';
+import { HERRAMIENTAS_STARDIVE, stardiveParaTurno } from '../src/daemon/stardive-turn.js';
 import type { DraftStreamDeps } from '../src/daemon/telegram-stream.js';
 import type { Thread } from '../src/daemon/thread-tools.js';
 import { buildNowNote, localDay } from '../src/datecontext.js';
@@ -693,3 +695,74 @@ it.each(['incierto', 'stardive', 'atajo'] as const)(
     }
   },
 );
+
+it('un agente ya creado no expone PC, navegador o shell en el turno explícito de Stardive', async () => {
+  const modelo = new ScriptedModel();
+  const fakePc = vi.fn(async () => ({
+    content: [{ type: 'text' as const, text: 'PC' }],
+    details: {},
+  }));
+  const herramientas = ['shell', 'computer', 'browser'].map((name) => ({
+    name,
+    label: name,
+    description: name,
+    parameters: { type: 'object', properties: {} },
+    execute: fakePc,
+  })) as unknown as AgentTool[];
+  const key = threadKey();
+  const gate = createDaemonGate({
+    threadKey: key,
+    dbPath: join(root, 'stardive-scope.db'),
+    ownerChat: true,
+    ask: async (_id, tool) => ({ approved: tool === 'movil_control', scope: 'once' }),
+  });
+  const agente = await PersonalAgent.create(E2E_CONFIG, herramientas, gate, 'asistenta', {
+    sessionId: key,
+    desktop: true,
+    deferTools: true,
+    autoLoadTools: false,
+  });
+  const rpc = vi.fn(async () => ({
+    ok: true,
+    status: 200,
+    text: async () => '{"ok":true,"texto":"iPhone conectado"}',
+  }));
+  const movil = stardiveParaTurno({
+    chatKey: 'telegram:fake:7',
+    cuenta: 'fake',
+    ownerId: 7,
+    inbound: {
+      channel: 'telegram',
+      account: 'fake',
+      chatId: '7',
+      userId: '7',
+      authorised: true,
+      receivedAt: clock.toISOString(),
+      messageId: '1',
+      text: 'usa Stardive',
+    },
+    sigueActivo: () => true,
+    env: { PA_MOVIL_PUENTE: '1', PA_MOVIL_PUENTE_TOKEN: 'fixture' },
+    recibos: () => new RecibosFinalesMovil(join(root, 'stardive-scope-receipts.db'), 'fixture'),
+    puente: () => new PuenteMovil('http://127.0.0.1:8790', 'fixture', rpc),
+  });
+  expect(movil).toBeDefined();
+  if (!movil) throw new Error('falta movil_control');
+  agente.registerFactoryTool(movil);
+  modelo.script(() => {
+    const nombres = getCurrentTools(modelo.contexts.at(-1)?.messages ?? []).map((t) => t.name);
+    expect(nombres).toEqual(['movil_control']);
+    return call('movil_control', { plataforma: 'iphone', action: 'estado' });
+  }, say('Conectado'));
+  expect(
+    await agente.run('usa Stardive', undefined, { toolScope: HERRAMIENTAS_STARDIVE }),
+  ).toMatchObject({ text: 'Conectado', error: null });
+  agente.unregisterFactoryTool('movil_control');
+  modelo.script(say('Siguiente'));
+  await agente.run('Siguiente');
+  expect(getCurrentTools(modelo.contexts.at(-1)?.messages ?? []).map((t) => t.name)).not.toContain(
+    'movil_control',
+  );
+  expect(fakePc).not.toHaveBeenCalled();
+  expect(rpc).toHaveBeenCalledOnce();
+});

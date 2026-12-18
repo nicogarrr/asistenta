@@ -49,8 +49,8 @@ import { buildSystemPrompt } from './prompt.js';
 import { createProviderHandle } from './provider.js';
 import { currentQaClock, observeQaModel } from './qa-timing.js';
 import {
-  isContextOverflow,
   isBillingError,
+  isContextOverflow,
   isQuotaError,
   isTransientProviderError,
   retryAfterMs,
@@ -158,6 +158,8 @@ function delegateDenied(tool: string, result: unknown): string | undefined {
  * and there is no safe way to scrub them downstream.
  */
 export interface RunHooks {
+  /** Límite del canal para este turno: una herramienta no puede ampliar el destino. */
+  toolScope?: ReadonlySet<string>;
   /** Solo para la invocación actual: no abortar otro turno que comparta agente. */
   signal?: AbortSignal;
   /** Observador de estado del turno. No es una autorización ni un ejecutor. */
@@ -989,6 +991,7 @@ export class PersonalAgent {
   /** This run's tool-call ceiling, set by the request-level router. */
   #runToolCallCeiling: number;
   /** Guardas de bucle para los pasos internos de `varias`; solo existe durante un run. */
+  #toolScope?: ReadonlySet<string>;
   #stepGuard: ((tool: string, args: unknown) => string | null) | null = null;
   /**
    * False means the budget is refilled at the start of every `run()`, which is the
@@ -1277,7 +1280,7 @@ export class PersonalAgent {
             seenVersion = loadout.version;
             // pi conserva el contexto de este paso, pero al reintentar prompt()
             // reconstruye el catálogo desde state. Ambos deben ver el mismo lote.
-            const active = loadout.active(false);
+            const active = personal.#scopedTools(loadout.active(false));
             personal.#agent.state.tools = active;
             return { context: { ...ctx.context, tools: active } };
           }
@@ -1301,6 +1304,10 @@ export class PersonalAgent {
           args: (args ?? {}) as Record<string, unknown>,
           actor,
         };
+        if (personal.#toolScope && !personal.#toolScope.has(call.tool)) {
+          personal.markGateBlocked(toolCall.id);
+          return { block: true, reason: 'Esta petición está limitada al dispositivo indicado.' };
+        }
         // A tool may describe what its call would act on (a page element's own text),
         // so the gate judges the target and not only the model's selector. The hint is
         // for the gate only; the tool still runs with the model's original args.
@@ -1766,6 +1773,10 @@ export class PersonalAgent {
    * retry only adds a continuation note, so the user's message (and its images)
    * never lands twice in the transcript.
    */
+  #scopedTools(tools: AgentTool[]): AgentTool[] {
+    return this.#toolScope ? tools.filter((tool) => this.#toolScope?.has(tool.name)) : tools;
+  }
+
   async run(
     prompt: string,
     images?: Array<{ type: 'image'; mimeType: string; data: string }>,
@@ -1777,7 +1788,9 @@ export class PersonalAgent {
     const cortar = () => this.abort('external');
     const endBusy = busyBegin('turnos', prompt.replace(/\s+/g, ' ').trim(), this.busyOwner);
     try {
-      const replay = hooks?.route && routesOn() ? startReplay(hooks.route) : null;
+      this.#toolScope = hooks?.toolScope;
+      const replay =
+        !this.#toolScope && hooks?.route && routesOn() ? startReplay(hooks.route) : null;
       if (replay) await loadReplay();
       this.#replay = replay;
       if (replay)
@@ -1799,6 +1812,10 @@ export class PersonalAgent {
     } finally {
       signal?.removeEventListener('abort', cortar);
       this.#replay = null;
+      if (this.#toolScope) {
+        this.#toolScope = undefined;
+        this.#agent.state.tools = this.#loadout?.active() ?? this.#baseTools;
+      }
       endBusy();
     }
   }
@@ -2091,7 +2108,9 @@ export class PersonalAgent {
         if (this.#replay) {
           this.#loadout.load('browser');
         }
-        this.#agent.state.tools = this.#loadout.active();
+        this.#agent.state.tools = this.#scopedTools(this.#loadout.active());
+      } else if (this.#toolScope) {
+        this.#agent.state.tools = this.#scopedTools(this.#baseTools);
       }
       // Where this run's messages begin: a retry rewinds only its own attempt.
       const runStart = this.#agent.state.messages.length;

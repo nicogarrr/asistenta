@@ -84,6 +84,7 @@ import {
 import type { NudgeTracker } from '../memory/usermodel.js';
 import type { WorkstreamStore } from '../memory/workstreams.js';
 import { looksLikeCredential, type MemoryStore, memoryScopesFor } from '../memory.js';
+import { RecibosFinalesMovil } from '../movil/recibos.js';
 import { runOcrJob } from '../ocrdoc/job.js';
 import { windowsDeps } from '../ocrdoc/windows.js';
 import { paths } from '../paths.js';
@@ -131,6 +132,12 @@ import { type TurnOutput, withSpecialistNote } from './panel-chat.js';
 import { ProgressMilestones } from './progress-milestone.js';
 import type { PurchaseApprovals } from './purchase-approvals.js';
 import type { DurableMessageThread } from './reply-threads.js';
+import {
+  estadoStardive,
+  HERRAMIENTAS_STARDIVE,
+  stardiveParaTurno,
+  tipoTurnoStardive,
+} from './stardive-turn.js';
 import { DraftStream } from './telegram-stream.js';
 import type { ThreadOutputs } from './thread-context.js';
 import type { Thread } from './thread-tools.js';
@@ -397,8 +404,19 @@ export function createRunTurn(deps: RunTurnDeps) {
      * screenshot actions) but it can no longer forget the first one, and the user gets
      * to see the machine while the agent is still working on it.
      */
+    let herramientaStardive = false;
+    const candidataStardive =
+      !opts.external &&
+      !opts.panel &&
+      !opts.backgroundReceipt &&
+      opts.autoRetry === undefined &&
+      !inbound.agenteId &&
+      inbound.account === telegram.account;
+    const tipoStardive = candidataStardive ? tipoTurnoStardive(inbound, vigilanteOwnerId) : null;
+    const sigueActivo = () =>
+      thread.active && thread.generation === generation && !out?.signal?.aborted;
     // Una nota de subtarea puede mencionar la pantalla sin pedir una foto.
-    if (!out && !opts.backgroundReceipt && wantsScreenshot(inbound.text)) {
+    if (!tipoStardive && !out && !opts.backgroundReceipt && wantsScreenshot(inbound.text)) {
       if (wantsTvScreenshot(inbound.text)) {
         // «enséñame la pantalla de la tele» (o «ponme un vídeo»): la captura es de la
         // TELE por SSAP, no del escritorio del PC.
@@ -500,6 +518,15 @@ export function createRunTurn(deps: RunTurnDeps) {
     let draftStream: DraftStream | null = null;
     let discardDraft: () => Promise<void> = async () => {};
     try {
+      if (tipoStardive === 'estado') {
+        const texto = await estadoStardive();
+        if (sigueActivo()) {
+          log.info('stardive: consulta de estado sin modelo');
+          await tell(inbound, texto, { quote: true });
+        }
+        return;
+      }
+
       let images = opts.images;
       let photoDownloadNote = '';
       if (!images?.length && inbound.photoFileId) {
@@ -1033,6 +1060,7 @@ export function createRunTurn(deps: RunTurnDeps) {
       // Ruta aprendida: solo el dueño, solo texto escrito tal cual (sin voz, fotos ni citas).
       const routeAsked =
         routesOn() &&
+        !tipoStardive &&
         !opts.external &&
         prompt === text &&
         !images?.length &&
@@ -1048,6 +1076,7 @@ export function createRunTurn(deps: RunTurnDeps) {
         afirmacionTvSinPrueba(f, pendientesTv, recibosTv),
       );
       const runHooks: RunHooks = {
+        ...(tipoStardive === 'control' ? { toolScope: HERRAMIENTAS_STARDIVE } : {}),
         ...(out?.signal ? { signal: out.signal } : {}),
         ...(routeMatch ? { route: routeMatch } : {}),
         // /voz: el texto según llega, para empezar a hablar con la primera
@@ -1095,6 +1124,38 @@ export function createRunTurn(deps: RunTurnDeps) {
       // Preparar el turno puede haber esperado apuntes u otros datos: ni una
       // petición de voz interrumpida ni una generación antigua arrancan el agente.
       if (out?.signal?.aborted || thread.generation !== generation) return;
+      if (
+        candidataStardive &&
+        /\b(?:iphone|android|stardive|ictrl|movil_control)\b/iu.test(inbound.text)
+      ) {
+        const tool = stardiveParaTurno({
+          chatKey: thread.chatKey,
+          cuenta: telegram.account,
+          ownerId: vigilanteOwnerId,
+          inbound,
+          sigueActivo,
+          plataforma:
+            tipoStardive === 'control' && /\biphone\b/iu.test(inbound.text) ? 'iphone' : undefined,
+          recibos: () =>
+            new RecibosFinalesMovil(
+              join(paths.state, 'movil', 'recibos.sqlite3'),
+              (process.env.PA_MOVIL_PUENTE_TOKEN ?? '').trim(),
+            ),
+        });
+        if (tool) {
+          thread.agent.registerFactoryTool(tool);
+          herramientaStardive = true;
+        }
+      }
+      if (tipoStardive === 'control' && !herramientaStardive) {
+        await discardDraft();
+        await tell(
+          inbound,
+          'Stardive no está disponible en este turno. No he probado el ordenador.',
+          { quote: true },
+        );
+        return;
+      }
       result = await measureQaTurn(
         opts.panel || opts.out || opts.external || opts.autoRetry !== undefined
           ? undefined
@@ -1536,6 +1597,7 @@ export function createRunTurn(deps: RunTurnDeps) {
       });
     } finally {
       finished = true;
+      if (herramientaStardive) thread.agent.unregisterFactoryTool('movil_control');
       thread.active = false;
       turnWatchdog.end(thread.key);
       clearInterval(typing);
