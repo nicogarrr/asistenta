@@ -50,10 +50,11 @@ const DEFAULT_BILLING_THRESHOLD = 1;
 
 const AUTH_ERROR_RE =
   /invalid[ _]api[ _]key|incorrect api key|unauthori[sz]ed|\b401\b|\b403\b|forbidden|authentication/i;
-const QUOTA_ERROR_RE = /insufficient_quota|quota|freed?tiererror|model access is disabled/i;
-const RATE_LIMIT_ERROR_RE = /\b429\b|rate[ _-]?limit|too many requests/i;
+const QUOTA_ERROR_RE =
+  /insufficient_quota|resource_exhausted|quota|freed?tiererror|model access is disabled/i;
+const RATE_LIMIT_ERROR_RE = /\b429\b|rate_limit_exceeded|rate[ _-]?limit|too many requests/i;
 const OUTAGE_ERROR_RE =
-  /(?:status|error|http|code|api)[\s:=]*5\d\d\b|\b5(?:00|02|03|04|20|22|24|25|29)\b|overloaded|unavailable|bad gateway|upstream request failed|endpoint is unavailable|idle_stall|timeout|timed? ?out|socket hang up|ECONNRESET|ECONNREFUSED|ETIMEDOUT|ENOTFOUND|EAI_AGAIN|ENETUNREACH|EHOSTUNREACH|ENETDOWN|UND_ERR|fetch failed|other side closed|network ?error/i;
+  /(?:status|error|http|code|api)[\s:=]*5\d\d\b|\b5(?:00|02|03|04|20|22|24|25|29)\b|overloaded|unavailable|bad gateway|upstream request failed|upstream.*timed? ?out|endpoint is unavailable|idle_stall|timeout|timed? ?out|socket hang up|ECONNRESET|ECONNREFUSED|ETIMEDOUT|ENOTFOUND|EAI_AGAIN|ENETUNREACH|EHOSTUNREACH|ENETDOWN|UND_ERR|fetch failed|other side closed|network ?error/i;
 
 function normalizeKey(key: string): string {
   return key.trim().toLowerCase();
@@ -74,7 +75,12 @@ export function circuitModelKey(model: { provider?: string; id: string }): strin
 export function classifyCircuitError(msg: string | null | undefined): CircuitFailureKind | null {
   const text = (msg ?? '').trim();
   if (!text || /^Te detuve\b/.test(text)) return null;
-  if (isContextOverflow(text) || /max_tokens_exceeded/i.test(text)) return null;
+  if (
+    isContextOverflow(text) ||
+    /context_length_exceeded|context_window_exceeded|max_tokens_exceeded/i.test(text)
+  ) {
+    return null;
+  }
   if (isBillingError(text)) return 'billing';
   if (AUTH_ERROR_RE.test(text)) return 'auth';
   if (QUOTA_ERROR_RE.test(text)) return 'quota';
