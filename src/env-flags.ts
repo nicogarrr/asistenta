@@ -61,6 +61,9 @@ export const ENV_SWITCHES: ReadonlyArray<{ name: string; byDefault: boolean }> =
   // Proactividad adaptativa desde el feedback útil/no-útil
   // (personal/proactividad-adaptativa.ts): solo estrecha lo de /avisos.
   { name: 'PA_PROACTIVIDAD_ADAPTATIVA', byDefault: false },
+  // Autoformación diaria 08:00 + examen domingo 20:00 (src/autoformacion.ts):
+  // busca novedades, puntúa y entrega máximo 5; aplicar exige aprobación.
+  { name: 'PA_AUTOFORMACION', byDefault: true },
   // PA_MULTIUSUARIO no va aquí: es de seguridad (solo «1» exacto,
   // ver usuarios/roles.ts), como PA_DISPOSITIVOS.
 ];
