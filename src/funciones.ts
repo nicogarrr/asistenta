@@ -129,7 +129,7 @@ const SECTION_RULES: ReadonlyArray<readonly [RegExp, FuncionAreaId]> = [
   [/memoria/, 'memoria'],
   [/investigar|precio|documento/, 'investigar'],
   [/correo|aviso/, 'correo'],
-  [/\bvoz\b|audio/, 'audio'],
+  [/\bvoz\b|audio|llamar/, 'audio'],
   [/gimnasio|opengym/, 'gimnasio'],
   [/casa|hogar|domótica|luces/, 'casa'],
 ];
@@ -152,6 +152,9 @@ const COMMAND_AREA: Readonly<Record<string, FuncionAreaId>> = {
   borrar_chat: 'memoria',
   topic: 'memoria',
   topics: 'memoria',
+  panel: 'sistema',
+  voz: 'audio',
+  llamar: 'audio',
 };
 
 /**
@@ -176,6 +179,7 @@ export const OWNER_ONLY_COMMANDS: ReadonlySet<string> = new Set([
   'tailscale',
   'panel',
   'voz',
+  'llamar',
   'atajos',
   'obsidian',
   'iphone',

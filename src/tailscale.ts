@@ -152,17 +152,19 @@ export function panelPort(env: NodeJS.ProcessEnv = process.env): number {
   return Number.isInteger(n) && n > 0 && n < 65536 ? n : 8787;
 }
 
+export type TailscaleKind = 'estado' | 'panel' | 'voz' | 'llamar';
+
 export interface TailscaleReply {
   text: string;
   buttons?: Array<{ label: string; action: string }>;
 }
 
 /**
- * `/tailscale` (estado y qué falta) y `/panel` (botón de la Mini App con el panel).
- * Sin Tailscale listo, `/panel` explica el paso que falta en vez de un botón roto.
+ * `/tailscale` (estado y qué falta), `/panel`, `/voz` y `/llamar` (botón de la Mini App).
+ * Sin Tailscale listo, explica el paso que falta en vez de un botón roto.
  */
 export async function tailscaleCommand(
-  kind: 'estado' | 'panel' | 'voz',
+  kind: TailscaleKind,
   deps: { env: NodeJS.ProcessEnv; run: TailscaleRun },
 ): Promise<TailscaleReply> {
   const port = panelPort(deps.env);
@@ -189,9 +191,19 @@ export async function tailscaleCommand(
     url = tailnetPanelUrl(info, deps.env);
     if (!url) {
       return {
-        text: `Aún no puedo abrirte el panel en Telegram. ${report}`,
+        text:
+          kind === 'llamar'
+            ? `Aún no puedo abrir la llamada en vivo en Telegram. ${report}`
+            : `Aún no puedo abrirte el panel en Telegram. ${report}`,
       };
     }
+  }
+  if (kind === 'llamar') {
+    const base = url.replace(/\/+$/, '');
+    return {
+      text: '📞 Abre la llamada en vivo con Asistenta desde el móvil: hablas y te responde en tiempo real. Necesita Tailscale encendido en el móvil.',
+      buttons: [{ label: '📞 Llamar en vivo', action: `webapp:${base}/voz?llamar=1` }],
+    };
   }
   if (kind === 'voz') {
     return {
