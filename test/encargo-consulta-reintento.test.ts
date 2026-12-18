@@ -29,11 +29,11 @@ const dm: Inbound = {
  */
 function chatAntesDelAgente(panelStop: PanelStop, encargos: Encargos) {
   const cli = readFileSync(new URL('../src/cli.ts', import.meta.url), 'utf8');
-  const inicio = 'chat: async (said, opts) => {';
+  const inicio = '// Consultar desde otro dispositivo no inicia un turno ni caduca su recibo.';
   const offset = cli.indexOf(inicio);
-  const fin = cli.indexOf('// Desde /voz:', offset);
+  const fin = cli.indexOf('// Multiagente:', offset);
   if (offset < 0 || fin < 0) throw new Error('No se encuentra el despacho del chat del panel.');
-  const antes = cli.slice(offset + inicio.length, fin);
+  const antes = cli.slice(offset, fin);
   return runInNewContext(`(said, opts) => { ${antes}; return { intentoPanel }; }`, {
     panelStop,
     tareas: { encargos },
