@@ -184,7 +184,10 @@ function esUsuarioGuardado(value: unknown): value is UsuarioGuardado {
 
 export type ResultadoCanje =
   | { ok: true; usuario: Usuario; token: string }
-  | { ok: false; reason: 'sin-invitacion' | 'caducada' | 'codigo-incorrecto' | 'demasiados-intentos' };
+  | {
+      ok: false;
+      reason: 'sin-invitacion' | 'caducada' | 'codigo-incorrecto' | 'demasiados-intentos';
+    };
 
 export interface RegistroUsuariosOptions {
   now?: () => number;
