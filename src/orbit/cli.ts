@@ -1,13 +1,15 @@
 import { type OrbitServer, startOrbitServer } from './server.js';
 
 export const ORBIT_USAGE =
-  'pa orbit [--puerto N] [--tareas]   interfaz espacial tipo Jarvis: webcam, voz, gestos de mano y paneles flotantes (solo en este PC)';
+  'pa orbit [--puerto N] [--tareas] [--abrir]   interfaz espacial tipo Jarvis: webcam, voz, gestos de mano y paneles flotantes (solo en este PC; --abrir abre su página en el navegador)';
 
 export interface OrbitDeps {
   env?: NodeJS.ProcessEnv;
   stateDir?: string;
   start?: typeof startOrbitServer;
   print?: (line: string) => void;
+  /** Abre la dirección de Orbit en el navegador (--abrir); false si no se pudo. */
+  open?: (url: string) => Promise<boolean>;
   waitStop?: () => Promise<void>;
 }
 
@@ -43,8 +45,17 @@ export async function orbitCommand(args: string[], deps: OrbitDeps = {}): Promis
       config.tools = tools;
     }
     server = await (deps.start ?? startOrbitServer)(config);
+    const direccion = `http://127.0.0.1:${server.port}/?t=${server.token}`;
     print('Orbit listo. Abre en el navegador de este PC:');
-    print(`  http://127.0.0.1:${server.port}/?t=${server.token}`);
+    print(`  ${direccion}`);
+    if (args.includes('--abrir')) {
+      // Lo usa «Abrir Orbit» de la bandeja de Windows: Orbit no tiene una
+      // dirección fija (token por arranque), así que se abre a sí mismo en el
+      // navegador en vez de que la bandeja lea o pase el token.
+      const open = deps.open ?? (await import('../panel-abrir.js')).openInBrowser;
+      if (!(await open(direccion)))
+        print('No he podido abrir el navegador: abre la dirección de arriba a mano.');
+    }
     if (conTareas) {
       print(
         'Escribe «tareas» para consultar los recuentos. Los gestos por CDN están desactivados.',
