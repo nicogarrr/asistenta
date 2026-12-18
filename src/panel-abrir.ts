@@ -16,7 +16,18 @@ export interface PanelOpenDeps {
   print: (line: string) => void;
 }
 
-export async function panelCommand(deps: PanelOpenDeps): Promise<number> {
+export async function panelCommand(
+  deps: PanelOpenDeps,
+  args: readonly string[] = [],
+): Promise<number> {
+  // Destino opcional, lista cerrada: sin argumento el panel, «voz» la pantalla
+  // de llamada (/voz) que abre «Llamar a Asistenta» en la bandeja de Windows.
+  // Nada de rutas libres: el token va en la dirección que se abre.
+  const destino = args.length === 0 ? '' : args.length === 1 && args[0] === 'voz' ? 'voz' : null;
+  if (destino === null) {
+    deps.print('Uso: pa panel [voz]   abre el panel local, o la pantalla de voz con «voz».');
+    return 1;
+  }
   const plan = panelStartPlan(deps.env, () => ensurePanelToken(deps.stateDir));
   if (plan.kind === 'off') {
     deps.print(
@@ -28,7 +39,7 @@ export async function panelCommand(deps: PanelOpenDeps): Promise<number> {
     deps.print(plan.message);
     return 1;
   }
-  const base = `http://127.0.0.1:${plan.port}/`;
+  const base = `http://127.0.0.1:${plan.port}/${destino}`;
   const opened = await deps.open(`${base}?token=${encodeURIComponent(plan.token)}`);
   if (!opened) {
     deps.print(
@@ -38,7 +49,11 @@ export async function panelCommand(deps: PanelOpenDeps): Promise<number> {
     );
     return 1;
   }
-  deps.print(`Abriendo el panel: ${base} (si no carga, enciende Asistenta con «pa iniciar»).`);
+  deps.print(
+    destino === 'voz'
+      ? `Abriendo la llamada: ${base} (si no carga, enciende Asistenta con «pa iniciar»).`
+      : `Abriendo el panel: ${base} (si no carga, enciende Asistenta con «pa iniciar»).`,
+  );
   return 0;
 }
 
