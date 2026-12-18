@@ -2,7 +2,13 @@ import { createHash } from 'node:crypto';
 import type { AgentTool } from '@earendil-works/pi-agent-core';
 import { lazySchema, Type } from '../core/lazy-schema.js';
 import { impedimentoLectura, normalizarLectura } from '../movil/evidencia-lectura.js';
-import type { AccionMovil, PlataformaMovil, PuenteMovil, RespuestaMovil } from '../movil/puente.js';
+import type {
+  AccionMovil,
+  PlataformaMovil,
+  PuenteMovil,
+  RespuestaMovil,
+  SaludPuenteMovil,
+} from '../movil/puente.js';
 import {
   esIdReciboMovil,
   type ReciboFinalMovil,
@@ -171,6 +177,13 @@ export const CUENTA_ATRAS_RIESGO_MS = 3_000;
 export const RIESGO_MOVIL = RIESGO_FINAL_MOVIL;
 
 const text = (t: string) => ({ type: 'text' as const, text: t });
+
+function resumenSaludEstado(salud: SaludPuenteMovil | null, plataforma: PlataformaMovil): string {
+  if (!salud?.ok) return '';
+  const backends = salud.backends.length ? salud.backends.join(', ') : 'ninguno';
+  const ocupado = salud.ocupado?.[plataforma] ? ' · ocupado ahora mismo' : '';
+  return `\nPuente Stardive OK · backends: ${backends}${ocupado}`;
+}
 
 function esperaCancelable(ms: number, signal?: AbortSignal): Promise<boolean> {
   return new Promise((resolve) => {
@@ -743,7 +756,8 @@ export function createMovilControlTool(
           opts.recibos,
         );
       }
-      const r = await puente().llamar(
+      const cliente = puente();
+      const r = await cliente.llamar(
         {
           plataforma,
           accion,
@@ -757,22 +771,39 @@ export function createMovilControlTool(
         },
         signal,
       );
+      // En estado consultamos /health para informar backends y ocupación, pero si
+      // llamar() ya falló por conexión rechazada no repetimos la llamada al mismo puerto.
+      const rechazoEstado =
+        !r.ok && r.entrega === 'no-enviado' && r.texto.startsWith('El puente Stardive no responde.');
+      const salud =
+        accion === 'estado' &&
+        !rechazoEstado &&
+        typeof (cliente as { salud?: unknown }).salud === 'function'
+          ? await (cliente as PuenteMovil).salud(signal).catch(() => null)
+          : null;
       if (!r.ok) {
+        let mensajeError =
+          accion === 'leer'
+            ? `No se pudo leer la pantalla: ${r.texto}`
+            : accion === 'pantalla'
+              ? `No se pudo obtener la captura: ${r.texto}`
+              : r.entrega === 'no-enviado'
+                ? `No se ha hecho: ${r.texto}`
+                : `Sin saber si se ha hecho: ${r.texto}`;
+        if (accion === 'estado') {
+          if (!salud || !salud.ok) {
+            mensajeError +=
+              ' Puente Stardive no responde. Arranca «npm run movil» en el PC y comprueba con «npm run movil -- --salud».';
+          } else {
+            mensajeError += resumenSaludEstado(salud, plataforma);
+          }
+        }
         return {
-          content: [
-            text(
-              accion === 'leer'
-                ? `No se pudo leer la pantalla: ${r.texto}`
-                : accion === 'pantalla'
-                  ? `No se pudo obtener la captura: ${r.texto}`
-                  : r.entrega === 'no-enviado'
-                    ? `No se ha hecho: ${r.texto}`
-                    : `Sin saber si se ha hecho: ${r.texto}`,
-            ),
-          ],
+          content: [text(mensajeError)],
           details: {
             entrega: r.entrega,
             ...(r.problemaLectura ? { problema_lectura: r.problemaLectura } : {}),
+            ...(accion === 'estado' && salud?.ok ? { salud } : {}),
           },
         };
       }
@@ -868,7 +899,14 @@ export function createMovilControlTool(
         r.texto.length > MOVIL_MAX_LEER
           ? `${sliceSafe(r.texto, MOVIL_MAX_LEER)}\n[…recortado]`
           : r.texto;
-      return { content: [text(`${corto}${estadoLinea}`)], details: { entrega: r.entrega } };
+      const lineaSalud = accion === 'estado' ? resumenSaludEstado(salud, plataforma) : '';
+      return {
+        content: [text(`${corto}${lineaSalud}${estadoLinea}`)],
+        details: {
+          entrega: r.entrega,
+          ...(accion === 'estado' && salud?.ok ? { salud } : {}),
+        },
+      };
     },
   };
 }
