@@ -10,6 +10,7 @@
  * testable without a token or a network.
  */
 
+import { cleanChatText } from '../core/chat-clean.js';
 import { scrubLogText } from '../log.js';
 
 /** Appended when a reply is cut short, so the user knows more is available. */
@@ -46,7 +47,7 @@ const DEFAULT_HARD_MAX_CHARS = 3500;
 const GLUED_OUTCOME = /[.!?](?=[A-ZÁÉÍÓÚÑ¿¡])/;
 const SPLICE = /(?<=[.!?])(?=[ \t]*[A-ZÁÉÍÓÚÑ¿¡])|(?<=[a-záéíóúñ])(?=Getting bogged down\b)/g;
 const INTERNAL_MONOLOGUE =
-  /^(?:(?:i['’]ll|i will) start by checking what i know\b|the skill (?:says|requires)\b|getting bogged down\b|i['’]ve been stuck in a loop\b|(?:let me|i need to) (?:go directly|use|open|check|try|inspect|call)\b.*\b(?:browser|tool|skill)\b)/i;
+  /^(?:(?:i['’]ll|i will) start by checking what i know\b|the skill (?:says|requires)\b|getting bogged down\b|i['’]ve been stuck in a loop\b|(?:let me|i need to) (?:go directly|use|open|check|try|inspect|call)\b.*\b(?:browser|tool|skill)\b|(?:first,?\s+let me|now i(?:['’]ll| will)|wait,?\s+let me|okay,?\s+let me|i should (?:check|verify|look|use))\b.*\b(?:browser|tool|skill|command|check|status|page|file)\b)/i;
 // Quotes, lists, headings, indented code, inline code, and links are content.
 const PROTECTED_LINE =
   /^(?: {4}|\t|[ \t]*(?:[>"“«'‘#|*+-]|\[|\d+[.)][ \t]))|`|https?:\/\/|\bwww\.|@/i;
@@ -115,6 +116,13 @@ export const FENCE_LINE = /^\s*(?:```+|~~~+)\s*\w*\s*$/;
 /** `#`-style headings. The marks are noise in a chat bubble; the words are not. */
 const HEADER_LINE = /^#{1,6}\s+/;
 
+/** Pure markdown horizontal rules (`---`, `___`, `***`). */
+const HR_LINE = /^\s*(?:---+|___+|\*\*\*+)\s*$/;
+
+/** Empty headings (`###`) and empty bullet lines (`-`, `*`, `+`, `•`). */
+const EMPTY_HEADING = /^#{1,6}\s*$/;
+const EMPTY_BULLET = /^\s*[-*+•]\s*$/;
+
 /** Alignment row of a markdown table (`| --- | :---: |`); carries no content. */
 const TABLE_SEPARATOR = /^\s*\|?\s*:?-{2,}:?\s*(?:\|\s*:?-{2,}:?\s*)*\|?\s*$/;
 
@@ -137,6 +145,7 @@ const TABLE_ROW = /^\s*\|.+\|\s*$/;
  * never rewritten: they are content, not markup.
  */
 export function cleanForTelegram(text: string, opts: { keepMarks?: boolean } = {}): string {
+  text = cleanChatText(text);
   text = dropEnglishMonologue(text);
   const out: string[] = [];
   let inFence = false;
@@ -150,6 +159,9 @@ export function cleanForTelegram(text: string, opts: { keepMarks?: boolean } = {
     // Inside a fence the text is code: rewriting `**` or `|` there would corrupt it.
     if (inFence) {
       out.push(rawLine);
+      continue;
+    }
+    if (HR_LINE.test(rawLine) || EMPTY_HEADING.test(rawLine) || EMPTY_BULLET.test(rawLine)) {
       continue;
     }
     const row = toPlainTableRow(rawLine);
@@ -196,10 +208,19 @@ function toPlainTableRow(line: string): string | null {
   return cells.join(' - ');
 }
 
+/** Unescape markdown punctuation outside inline code spans, preserving Windows paths. */
+function unescapeMarkdown(line: string): string {
+  if (!line.includes('\\')) return line;
+  if (!line.includes('`')) return line.replace(/\\([*_#[\]])/g, '$1');
+  return line
+    .split(INLINE_CODE)
+    .map((part, i) => (i % 2 === 1 ? part : part.replace(/\\([*_#[\]])/g, '$1')))
+    .join('');
+}
+
 /** Inline markdown on one line: headings, bold, inline code, bullet marks. */
 function cleanInline(line: string): string {
-  return line
-    .replace(HEADER_LINE, '')
+  return unescapeMarkdown(line.replace(HEADER_LINE, ''))
     .replace(/\*\*(.+?)\*\*/g, '$1')
     .replace(/`([^`]+)`/g, '$1')
     .replace(/\*\*/g, '')
@@ -215,11 +236,13 @@ function cleanInline(line: string): string {
  */
 function keepInlineMarks(line: string): string {
   const heading = HEADER_LINE.test(line);
-  let out = line
-    .replace(HEADER_LINE, '')
-    .replace(/•/g, '-')
-    .replace(/^\s*[-*+]\s+/, '- ')
-    .trimEnd();
+  let out = unescapeMarkdown(
+    line
+      .replace(HEADER_LINE, '')
+      .replace(/•/g, '-')
+      .replace(/^\s*[-*+]\s+/, '- ')
+      .trimEnd(),
+  );
   if (heading) {
     const words = out.replace(/\*\*/g, '').trim();
     out = words ? `**${words}**` : '';
@@ -453,7 +476,12 @@ export function stripMarks(text: string): string {
       if (inFence) return line;
       return line
         .replace(BLOCKQUOTE_LINE, '$1')
-        .replace(MD_LINK, '$1 ($2)')
+        .replace(MD_LINK, (_m, label: string, url: string) => {
+          const l = label.trim();
+          const u = url.trim();
+          if (l === u || `https://${l}` === u || `http://${l}` === u) return u;
+          return `${label} (${url})`;
+        })
         .replace(/\*\*(.+?)\*\*/g, '$1')
         .replace(/`([^`]+)`/g, '$1')
         .replace(/\*\*/g, '')
@@ -807,6 +835,9 @@ const DISK_FULL_ERROR = /\bENOSPC\b|no space left on device|database or disk is 
 const DATA_CORRUPT_ERROR =
   /file is not a database|database disk image is malformed|SQLITE_CORRUPT|SQLITE_NOTADB/i;
 const DATA_BUSY_ERROR = /database is locked|SQLITE_BUSY|\bEBUSY\b/i;
+const DATA_INTERNAL_ERROR = /\b(?:SQLITE_ERROR|SQLITE_CONSTRAINT)\b/i;
+const SPAWN_ERROR = /\bspawn \S+ ENOENT\b|Command failed:/i;
+const HTML_ERROR_PAGE = /<!doctype html|<html\b/i;
 const FILE_DENIED_ERROR =
   /\b(?:EPERM|EACCES)\b(?:[^\n]*\b(?:open|mkdir|rename|unlink|scandir|copyfile)\b|: [^,\n]+, \w+)/;
 /**
@@ -852,8 +883,14 @@ export function friendlyError(err: unknown, prefix = ''): string {
   if (DATA_BUSY_ERROR.test(probe)) {
     return 'Otro programa está usando mis datos ahora mismo (¿OneDrive o el antivirus?). Prueba otra vez en un momento.';
   }
+  if (DATA_INTERNAL_ERROR.test(probe)) {
+    return 'Se me ha roto algo por dentro al guardar o leer mis datos. Vuelve a intentarlo en un momento.';
+  }
   if (FILE_DENIED_ERROR.test(probe)) {
     return 'Windows no me deja abrir un fichero (permiso denegado o lo tiene otro programa). Prueba otra vez en un momento.';
+  }
+  if (SPAWN_ERROR.test(probe)) {
+    return 'No he podido ejecutar un comando necesario en el PC. Vuelve a intentarlo en un momento.';
   }
   if (RATE_LIMIT_ERROR.test(probe)) {
     return 'El modelo de IA me está limitando por exceso de peticiones. Espera un minuto y repítemelo.';
@@ -872,6 +909,9 @@ export function friendlyError(err: unknown, prefix = ''): string {
     /\b(?:api|model|modelo|provider|proveedor|http|status)\b/i.test(probe)
   ) {
     return 'El servicio de IA está caído o saturado ahora mismo. Prueba de nuevo en unos minutos.';
+  }
+  if (HTML_ERROR_PAGE.test(probe)) {
+    return 'El proveedor o servicio externo ha devuelto un error inesperado. Prueba de nuevo en unos minutos.';
   }
   const clean = scrubLogText(firstLine.replace(/^Error:\s*/, '')).trim();
   const looksTechnical =
