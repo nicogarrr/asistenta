@@ -55,6 +55,8 @@ export interface ConversationOptions {
   transcribeTimeoutMs?: number;
   /** Consecutive transcription failures that close the session. Default 3. */
   maxFailures?: number;
+  /** Synchronous kickoff for model preparation only, with no audio or turn access. */
+  prepareTranscriber?: () => void;
   transcriber: (samples: Float32Array) => Promise<string>;
   /** Runs the agent turn for what was said and speaks the answer. Resolves when done. */
   onUtterance: (text: string) => Promise<void>;
@@ -277,6 +279,7 @@ export class ConversationSession {
     Omit<
       ConversationOptions,
       | 'transcriber'
+      | 'prepareTranscriber'
       | 'onUtterance'
       | 'onClose'
       | 'bargeIn'
@@ -292,6 +295,7 @@ export class ConversationSession {
       | 'bargeEchoCooldownMs'
     >
   >;
+  #prepareTranscriber: ConversationOptions['prepareTranscriber'];
   #transcriber: ConversationOptions['transcriber'];
   #onUtterance: ConversationOptions['onUtterance'];
   #onClose: ConversationOptions['onClose'];
@@ -406,6 +410,7 @@ export class ConversationSession {
     this.#bargeVadProb = opts.bargeVadProb ?? 0.5;
     this.#bargeVadRecheckMs = Math.max(0, opts.bargeVadRecheckMs ?? 1000);
     this.#bargeVadTimeoutMs = Math.max(1, opts.bargeVadTimeoutMs ?? 1500);
+    this.#prepareTranscriber = opts.prepareTranscriber;
     this.#transcriber = opts.transcriber;
     this.#onUtterance = opts.onUtterance;
     this.#onClose = opts.onClose;
@@ -539,7 +544,16 @@ export class ConversationSession {
       return;
     }
 
+    const before = this.#voicedSamples;
     this.#appendSpeech(pcm, voiced);
+    const threshold = msToSamples(Math.max(this.#o.startMs + 1, this.#o.minVoicedMs));
+    if (!thinking && before < threshold && this.#voicedSamples >= threshold) {
+      try {
+        this.#prepareTranscriber?.();
+      } catch {
+        // Preparation is optional. Only the final transcriber decides the turn.
+      }
+    }
     if (this.#phraseComplete()) void (thinking ? this.#finishSteer() : this.#finishUtterance());
   }
 

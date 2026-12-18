@@ -223,6 +223,7 @@ export type AsrPipeline = ((
 };
 
 const inflight = new Map<string, Promise<AsrPipeline>>();
+const localPreparations = new WeakSet<Promise<AsrPipeline>>();
 
 type TransformersModule = typeof import('@huggingface/transformers');
 
@@ -253,9 +254,14 @@ export function setImportTransformersForTests(
  * (wake.ts) usa este mismo memo: con las dos encendidas whisper-small se carga una
  * sola vez, no dos.
  */
-export function loadWhisperPipeline(model: string): Promise<AsrPipeline> {
+export function loadWhisperPipeline(model: string, localOnly = false): Promise<AsrPipeline> {
   const memo = inflight.get(model);
-  if (memo) return memo;
+  if (memo) {
+    if (!localOnly && localPreparations.has(memo)) {
+      return memo.catch(() => loadWhisperPipeline(model));
+    }
+    return memo;
+  }
   const loading = (async () => {
     const { LogLevel, env, pipeline } = await importTransformers();
     // Not the library default (`node_modules/@Users/.../.cache` under the repo):
@@ -267,6 +273,7 @@ export function loadWhisperPipeline(model: string): Promise<AsrPipeline> {
     const pipe = await withTimeout(
       pipeline('automatic-speech-recognition', model, {
         dtype: 'q8',
+        ...(localOnly ? { local_files_only: true } : {}),
         device: 'cpu',
         session_options: ORT_SIN_ESPERA_ACTIVA,
       }),
@@ -281,6 +288,7 @@ export function loadWhisperPipeline(model: string): Promise<AsrPipeline> {
     inflight.delete(model);
     throw err;
   });
+  if (localOnly) localPreparations.add(loading);
   inflight.set(model, loading);
   return loading;
 }
