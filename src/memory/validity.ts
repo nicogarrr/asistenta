@@ -1,4 +1,4 @@
-import type { MemoryEntry } from '../memory.js';
+import type { MemoryEntry } from './tipos.js';
 
 /** Strict YYYY-MM-DD that must also exist on the calendar. */
 export function isValidISODate(s: string): boolean {
