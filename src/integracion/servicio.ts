@@ -28,24 +28,25 @@ import {
   CANALES_OFICIALES,
   type CanalOficial,
   type CapacidadPlugin,
+  canalPuedeAprobar,
+  evaluarAccion,
+  RegistroPlugins,
+  type Veredicto,
 } from '../canales/index.js';
-import { canalPuedeAprobar, evaluarAccion, type Veredicto } from '../canales/index.js';
-import { RegistroPlugins } from '../canales/index.js';
 import { CanvasStore } from '../canvas/index.js';
 import { log } from '../log.js';
-import { LaneQueue } from '../multiagente/index.js';
-import { parseSessionKey } from '../multiagente/index.js';
-import { SubagentCoordinator } from '../multiagente/index.js';
-import { PairingNodos } from '../nodos/index.js';
+import { LaneQueue, parseSessionKey, SubagentCoordinator } from '../multiagente/index.js';
 import {
   ErrorNodo,
   esComandoNodo,
   esScopeNodo,
+  type InvocacionNodo,
   type NombreComandoNodo,
+  PairingNodos,
   parseMensajeNodo,
+  RegistroNodos,
   type ScopeNodo,
 } from '../nodos/index.js';
-import { type InvocacionNodo, RegistroNodos } from '../nodos/index.js';
 import {
   type GatewayExtensionHooks,
   type GatewayHookContext,
@@ -291,6 +292,30 @@ export class IntegracionOpenClaw {
       throw invalido(`sessionKey no válida o de un agente desconocido: ${sessionKey}`);
     }
     return sessionKey;
+  }
+
+  /** Estado Canvas para el panel web (misma sesión y store que el gateway). */
+  canvasEstado(sessionKey: string): unknown {
+    const sesion = this.#exigirSesion(sessionKey);
+    return this.canvas.get(sesion) ?? null;
+  }
+
+  /**
+   * Acción Canvas desde el panel web: mismo camino que `canvas.action` del
+   * gateway (declarada, idempotente y turno real del core con su Gate).
+   */
+  async canvasAccion(body: Record<string, unknown>): Promise<unknown> {
+    const hook = this.#hooksCanvas().find((h) => h.method === 'canvas.action');
+    if (!hook) throw invalido('Canvas no disponible');
+    return hook.handle(body, {
+      connectionId: 'panel-web',
+      clientId: 'panel',
+      mode: 'operator',
+      scopes: ['operator.write'],
+      emit: () => {},
+      broadcast: () => {},
+      onClose: () => {},
+    });
   }
 
   /** Métodos del gateway, agrupados. Solo lo que este servicio atiende. */

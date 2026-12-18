@@ -284,8 +284,7 @@ import { GoalRunner } from './goals/runner.js';
 import { GoalStore, splitGoalScope } from './goals/store.js';
 import { googleCalendarReader } from './google/calendar.js';
 import { eventoDeInvitacion } from './google/workspace.js';
-import { cargarConfigAgentes } from './integracion/index.js';
-import { IntegracionOpenClaw } from './integracion/index.js';
+import { cargarConfigAgentes, IntegracionOpenClaw } from './integracion/index.js';
 import { guardarDatosIphone, leerDatos, paraVoz } from './iphone/atajos.js';
 import { OrdenesStore, registrarResultado } from './iphone/ordenes.js';
 import { WdaClient, wdaUrl } from './iphone/wda.js';
@@ -2751,6 +2750,10 @@ async function serveCommand(control?: ControlStartup): Promise<number> {
           registrarTurno: (corte) => panelStop.registrar(corte),
           gatewayExtensions: integracion.gatewayHooks(),
           gatewayAgents: () => integracion.agentesGateway(),
+          canvas: {
+            estado: (sessionKey: string) => integracion.canvasEstado(sessionKey),
+            accion: (body: Record<string, unknown>) => integracion.canvasAccion(body),
+          },
           chat: chatPanel,
           // Atajos del iPhone (/api/atajo): una respuesta que tarda más de lo que espera
           // Atajos llega luego al chat privado del dueño.
