@@ -28,6 +28,8 @@
   #error { color: #ff8a8a; min-height: 1.4em; margin-top: 12px; }
   .nota { font-size: 13px; }
   button.secundario { background: transparent; border: 1px solid #2a3648; color: #c9d6e8; }
+  button.llamar { background: #1f9d63; }
+  #red { color: #f2c14e; }
   .demo-marca {
     display: inline-block; padding: 2px 10px; border-radius: 999px;
     border: 1px solid #b98a2f; color: #f2c14e; font-size: 13px; font-weight: 700;
@@ -55,7 +57,9 @@
   <input id="token" type="password" autocomplete="off"
          autocapitalize="none" autocorrect="off" spellcheck="false" enterkeyhint="go"
          placeholder="Token">
+  <button id="llamar" class="llamar" type="button" hidden>Llamar a Asistenta</button>
   <button id="entrar" type="button">Entrar</button>
+  <p id="red" class="nota" role="status" hidden></p>
   <p id="error" role="alert"></p>
   <p class="nota">La app guarda solo la dirección, nunca el token: el token se
      pasa una vez al panel y es el panel quien lo recuerda. Sin Tailscale
@@ -107,19 +111,119 @@
     return 'https://' + url.hostname;
   }
 
-  function entrar() {
+  // Destino pendiente: '/' por defecto; un deep-link asistenta://llamar (o
+  // asistenta://voz) lo precarga a '/voz' y Entrar/Llamar van directos ahí.
+  var destino = '/';
+  var llamarBtn = document.getElementById('llamar');
+  var red = document.getElementById('red');
+
+  // Plugins nativos sin importar Capacitor: en la app la cáscara inyecta
+  // window.Capacitor.Plugins; en un navegador normal no existe y todo esto
+  // degrada en silencio (la página sigue funcionando igual).
+  function plugin(nombre) {
+    var cap = window.Capacitor;
+    return (cap && cap.Plugins && cap.Plugins[nombre]) || null;
+  }
+  function seguro(promesa) {
+    if (promesa && typeof promesa.catch === 'function') promesa.catch(function () {});
+  }
+  function vibrar() {
+    var haptics = plugin('Haptics');
+    if (haptics && haptics.impact) seguro(haptics.impact({ style: 'MEDIUM' }));
+  }
+
+  // Solo se ofrece llamar de un toque si ya hay una URL guardada válida;
+  // si la escribes ahora, aparece en cuanto valida.
+  function refrescarLlamar() {
+    llamarBtn.hidden = !validarUrlPanel(urlInput.value || '');
+  }
+  urlInput.addEventListener('input', refrescarLlamar);
+  refrescarLlamar();
+
+  function ir(ruta) {
     var base = validarUrlPanel(urlInput.value);
     if (!base) {
       error.textContent =
         'Esa dirección no vale: tiene que ser la de tu panel por Tailscale, ' +
         'del estilo https://tu-pc.tu-red.ts.net';
-      return;
+      return false;
     }
+    // Se guarda solo la dirección; el token, si lo has escrito, viaja una
+    // vez en la URL hacia tu panel y nunca se guarda en la cáscara.
     try { localStorage.setItem(CLAVE_URL, base); } catch (e) { /* sin memoria: se entra igual */ }
     var token = tokenInput.value.trim();
-    window.location.replace(base + '/' + (token ? '?token=' + encodeURIComponent(token) : ''));
+    window.location.replace(base + ruta + (token ? '?token=' + encodeURIComponent(token) : ''));
+    return true;
   }
+
+  function entrar() { ir(destino); }
   document.getElementById('entrar').addEventListener('click', entrar);
+  llamarBtn.addEventListener('click', function () { vibrar(); ir('/voz'); });
+
+  // Deep-link entrante: asistenta://llamar y asistenta://voz precargan la
+  // llamada. El panel puede venir en ?panel= (se valida *.ts.net igual que
+  // a mano; cualquier otra cosa se ignora) o ser el ya guardado. Sin panel
+  // válido no se navega a ningún sitio: queda precargado /voz para cuando
+  // pegues tu dirección y toques Entrar.
+  function abrirDeepLink(texto) {
+    var url;
+    try { url = new URL(texto); } catch (e) { return; }
+    if (url.protocol !== 'asistenta:') return;
+    var ruta = ('/' + url.hostname + url.pathname).replace(/\/+$/, '') || '/';
+    if (ruta !== '/llamar' && ruta !== '/voz') return;
+    destino = '/voz';
+    var panel = url.searchParams.get('panel') || url.searchParams.get('url');
+    var base = panel ? validarUrlPanel(panel) : validarUrlPanel(urlInput.value || '');
+    if (base) {
+      urlInput.value = base;
+      refrescarLlamar();
+      ir('/voz');
+    } else {
+      error.textContent = 'Llamada precargada: pega la dirección de tu panel y toca Entrar.';
+      urlInput.focus();
+    }
+  }
+
+  function pintarRed(conectado) {
+    red.hidden = !!conectado;
+    if (!conectado) {
+      red.textContent = 'Sin conexión: revisa que Tailscale esté conectado en el móvil.';
+    }
+  }
+
+  (function nativo() {
+    var statusBar = plugin('StatusBar');
+    if (statusBar && statusBar.setStyle) seguro(statusBar.setStyle({ style: 'DARK' }));
+    if (statusBar && statusBar.setBackgroundColor) {
+      seguro(statusBar.setBackgroundColor({ color: '#0b0f14' }));
+    }
+    var network = plugin('Network');
+    if (network && network.getStatus) {
+      seguro(network.getStatus().then(function (estado) { pintarRed(estado.connected); }));
+    } else if (typeof navigator !== 'undefined' && 'onLine' in navigator) {
+      pintarRed(navigator.onLine);
+    }
+    if (network && network.addListener) {
+      seguro(network.addListener('networkStatusChange', function (estado) {
+        pintarRed(estado.connected);
+      }));
+    }
+    var app = plugin('App');
+    if (app && app.addListener) {
+      seguro(app.addListener('appUrlOpen', function (evento) {
+        if (evento && evento.url) abrirDeepLink(evento.url);
+      }));
+    }
+    if (app && app.getLaunchUrl) {
+      seguro(app.getLaunchUrl().then(function (lanzamiento) {
+        if (lanzamiento && lanzamiento.url) abrirDeepLink(lanzamiento.url);
+      }));
+    }
+    // El splash no se auto-oculta (launchAutoHide:false): se cierra aquí,
+    // con la pantalla de primer uso ya lista.
+    var splash = plugin('SplashScreen');
+    if (splash && splash.hide) seguro(splash.hide());
+  })();
   // Enter en cualquier campo entra igual que tocar el botón (teclado móvil).
   // Demo local para revisores (tiendas): sin red, sin cuentas, sin guardar
   // nada. Solo muestra y oculta secciones de esta misma página.
