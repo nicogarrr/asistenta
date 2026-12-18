@@ -133,7 +133,7 @@ describe('chat del panel → turno normal del daemon (paso 2)', () => {
         /const status = setInterval\(\(\) => \{\s*if \(finished \|\| out\) return;/,
       );
       expect(runTurnSrc).toMatch(
-        /if \(!out && !opts\.backgroundReceipt && wantsScreenshot\(inbound\.text\)\)/,
+        /if \((?:!tipoStardive && )?!out && !opts\.backgroundReceipt && wantsScreenshot\(inbound\.text\)\)/,
       );
     });
   });
