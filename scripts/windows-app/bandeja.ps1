@@ -26,13 +26,21 @@ $Ordenes = @{
     Pausar  = @('stop')
     Encender = @('iniciar')
     Panel   = @('panel')
+    Llamar  = @('panel', 'voz')
+    Orbit   = @('orbit', '--abrir')
+}
+
+function Get-EntradaPa {
+    # La entrada mínima (dist\pa.js) si existe; una versión sin pa.js usa cli.js.
+    $entrada = Join-Path $app 'dist\pa.js'
+    if (-not (Test-Path -LiteralPath $entrada)) { $entrada = $cli }
+    return $entrada
 }
 
 function Invoke-Pa([string[]] $Orden) {
-    # Por la entrada mínima (dist\pa.js): la consulta de estado de cada minuto ya no carga
-    # todo Asistenta (~265 ms de CPU por vez, ahora ~35). Una versión sin pa.js usa cli.js.
-    $entrada = Join-Path $app 'dist\pa.js'
-    if (-not (Test-Path -LiteralPath $entrada)) { $entrada = $cli }
+    # Por la entrada mínima: la consulta de estado de cada minuto ya no carga
+    # todo Asistenta (~265 ms de CPU por vez, ahora ~35).
+    $entrada = Get-EntradaPa
     $psi = New-Object System.Diagnostics.ProcessStartInfo
     $psi.FileName = $node
     $psi.Arguments = '"' + $entrada + '" ' + ($Orden -join ' ')
@@ -159,6 +167,44 @@ $abrir.add_Click({
     $r = Invoke-Pa $Ordenes.Panel
     if ($r.Code -ne 0) { Show-Aviso $r.Text }
 })
+$llamar = $menu.Items.Add('Llamar a Asistenta')
+$llamar.add_Click({
+    # La llamada es la pantalla de voz del panel local (/voz) en el navegador de
+    # este PC: pa panel voz la abre ya con el token, igual que «Abrir panel», y
+    # la bandeja no lee ni pasa el token. Sin Asistenta en marcha no hay panel
+    # que abrir: se dice y no se abre una página muerta.
+    Update-Estado
+    if (-not $script:enMarcha) {
+        Show-Aviso 'Asistenta está parada: enciéndela con «Reanudar» y vuelve a llamar.'
+        return
+    }
+    $r = Invoke-Pa $Ordenes.Llamar
+    if ($r.Code -ne 0) {
+        $texto = if ($r.Text) { $r.Text } else { 'No he podido abrir la llamada: el panel local no está configurado.' }
+        Show-Aviso $texto
+    }
+})
+# Orbit es su propio servidor local (pa orbit) y no tiene una dirección fija que
+# la bandeja pueda abrir: se lanza oculto con --abrir y es él quien abre su
+# página en el navegador, con su token de sesión. Sin shell: node y sus
+# argumentos, como el resto de órdenes. Se guarda el proceso lanzado para no
+# abrir dos Orbit y para cerrarlo al Salir; un pa orbit abierto a mano en una
+# consola es suyo y la bandeja no lo toca.
+$script:orbit = $null
+$orbitItem = $menu.Items.Add('Abrir Orbit')
+$orbitItem.add_Click({
+    if ($script:orbit -and -not $script:orbit.HasExited) {
+        Show-Aviso 'Orbit ya está abierto: busca su pestaña en el navegador.'
+        return
+    }
+    try {
+        $script:orbit = Start-Process -FilePath $node -ArgumentList (@("`"`$(Get-EntradaPa)`"") + $Ordenes.Orbit) -WorkingDirectory $app -WindowStyle Hidden -PassThru
+        Show-Aviso 'Abriendo Orbit en el navegador…'
+    } catch {
+        $script:orbit = $null
+        Show-Aviso 'No he podido abrir Orbit: no encuentro Node para lanzarlo.'
+    }
+})
 # Tras Encender/Reiniciar, el arranque real tarda bastante más que unos pocos
 # segundos (modelo, Telegram, correo…). Sin esta espera activa el punto se
 # quedaba rojo un buen rato aunque el botón SÍ hubiera funcionado, y parecía
@@ -221,6 +267,8 @@ $registro.add_Click({
 [void]$menu.Items.Add('-')
 $salir = $menu.Items.Add('Salir')
 $salir.add_Click({
+    # Solo el Orbit que lanzó esta bandeja; el de una consola a mano no se toca.
+    if ($script:orbit -and -not $script:orbit.HasExited) { try { $script:orbit.Kill() } catch {} }
     [void](Invoke-Pa $Ordenes.Pausar)
     $icono.Visible = $false
     [System.Windows.Forms.Application]::Exit()

@@ -22,6 +22,23 @@ export function lightCommand(argv: readonly string[]): Promise<number> | null {
     applyConfiguredTimeZone();
     return import('./autostart.js').then((m) => m.autostartCommand(rest));
   }
+  if (command === 'panel') {
+    // La bandeja abre el panel y la llamada («panel voz») por aquí: abrir una
+    // dirección local no necesita cargar todo Asistenta por cli.ts, y el
+    // destino tiene que llegar a panelCommand tal cual.
+    return Promise.all([import('./panel-abrir.js'), import('./paths.js')]).then(
+      ([{ openInBrowser, panelCommand }, { paths }]) =>
+        panelCommand(
+          {
+            env: process.env,
+            stateDir: paths.state,
+            open: (url) => openInBrowser(url),
+            print: (line) => console.log(line),
+          },
+          rest,
+        ),
+    );
+  }
   return null;
 }
 

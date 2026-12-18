@@ -10,6 +10,7 @@ imagen no sale de tu equipo.
 
 ```text
 pa orbit            # o: node dist/cli.js orbit [--puerto N]
+pa orbit --abrir    # además abre su página en el navegador (lo usa «Abrir Orbit» de la bandeja de Windows)
 ```
 
 Abre la URL que imprime (solo `127.0.0.1`, con token). Escribe «tareas,

@@ -18,7 +18,9 @@ Instalar encima de una versión anterior conserva tu `.env`, tus claves y tu mem
 
 Verde: Asistenta está en marcha y conectada a Telegram. Ámbar: en marcha, pero sin conexión con Telegram (reintenta sola). Rojo: parada o sin dar señales. Clic derecho:
 
-- **Abrir panel**: abre el panel en `http://127.0.0.1:<puerto>/` (solo en este PC). Necesita `PA_WEB_PORT` y `PA_WEB_TOKEN` en el `.env`; la primera vez el panel te pide el token y luego lo recuerda. El icono no lee ni pasa el token.
+- **Abrir panel**: abre el panel en `http://127.0.0.1:<puerto>/` (solo en este PC, encendido por defecto; `PA_WEB_PORT=0` en el `.env` lo apaga). Se abre ya con su token y el navegador lo recuerda. El icono no lee ni pasa el token.
+- **Llamar a Asistenta**: abre la pantalla de voz (`/voz` del panel local) en el navegador de este PC, ya con el token, igual que «Abrir panel». Hablas por el micrófono del PC y Asistenta responde con su voz en esa pestaña: no es una llamada telefónica ni suena en el móvil. El navegador te pedirá permiso de micrófono la primera vez. Si Asistenta está parada o el panel está apagado, el icono lo dice y no abre una página muerta.
+- **Abrir Orbit**: arranca Orbit (paneles flotantes sobre tu webcam, ver [orbit.md](orbit.md)) y abre su página en el navegador. Orbit es un servidor local aparte, con su propio token por arranque: el icono lo lanza oculto (`pa orbit --abrir`) y es Orbit quien abre la página. Un segundo clic con Orbit abierto avisa en vez de abrir otro; «Salir» cierra el Orbit que abrió el icono (un `pa orbit` abierto a mano en una consola no se toca, y si ese ya ocupa el puerto, ciérralo con Ctrl+C antes de usar el menú). La cámara y el micrófono los pide el navegador solo si activas la cámara o dictas.
 - **Pausar / Reanudar**: la apaga (`pa stop`) o la vuelve a encender.
 - **Reiniciar**: la apaga y la enciende.
 - **Ver estado**: verde, ámbar o rojo, con el detalle de `pa status`.
@@ -68,6 +70,12 @@ npm run build:instalador
 ```
 
 Sale `var/Asistenta-Instalador-<versión>.exe`. El script baja el Node portable oficial de nodejs.org (versión fija y SHA-256 comprobado) y las dependencias de producción para Windows x64. Nada de esto se sube a git.
+
+## Límites de la llamada y de Orbit en el PC
+
+- La llamada vive en una pestaña del navegador de este PC: si cierras la pestaña, se acaba. No hay llamada entrante ni aviso en el móvil por esta vía.
+- Sin micrófono (o sin dar permiso en el navegador) la pantalla de voz no puede oírte; el panel y el texto siguen funcionando.
+- Orbit y la llamada solo escuchan en `127.0.0.1`: desde el móvil no se llega por aquí (para el móvil, el panel por Tailscale, ver [panel-remoto.md](panel-remoto.md)).
 
 ## Lo que aún no hace
 
