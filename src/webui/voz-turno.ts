@@ -12,6 +12,8 @@
  *   momento, sin esperar a que acabe el turno.
  * - Cada etapa se mide y va al registro («voz movil: tiempos») y al móvil (`tiempos`).
  */
+import { chatStreamFilter, cleanChatText } from '../core/chat-clean.js';
+import { trimForSpeech } from '../daemon/speech-text.js';
 import { log } from '../log.js';
 import { guardarResto, partirPrimeraFrase, respuestaRapida } from './voz-rapida.js';
 
@@ -242,11 +244,16 @@ export async function turnoVoz(
   let cerrado = false;
   const dichas: string[] = [];
 
-  const sintetizar = async (texto: string): Promise<FraseVoz['audio']> => {
+  const sintetizar = async (
+    texto: string,
+    tipo: 'respuesta' | 'aviso' = 'respuesta',
+  ): Promise<FraseVoz['audio']> => {
     if (signal?.aborted || !deps.speak) return undefined;
+    const hablable = tipo === 'aviso' ? texto : trimForSpeech(texto);
+    if (!hablable) return undefined;
     const t0 = ahora();
     try {
-      const v = await deps.speak(texto);
+      const v = await deps.speak(hablable);
       return v && v.data.length > 0
         ? { mime: v.mimeType, data: v.data.toString('base64') }
         : undefined;
@@ -261,14 +268,16 @@ export async function turnoVoz(
   /** En cola (de una en una: con 4 núcleos, dos síntesis a la vez tardan más que en fila). */
   const decir = (texto: string, tipo: 'respuesta' | 'aviso' = 'respuesta'): void => {
     if (signal?.aborted || cerrado || !texto.trim() || hablado >= MAX_HABLADO) return;
-    let t = texto.trim();
+    const bruto = texto.trim();
+    // Los avisos de espera no son un prefijo del texto final del agente.
+    if (tipo === 'respuesta') dichas.push(bruto);
+    let t = tipo === 'aviso' ? bruto : trimForSpeech(bruto);
+    if (!t) return;
     hablado += t.length;
     if (hablado >= MAX_HABLADO) t = `${t} ${RESTO_ESCRITO}`;
-    // Los avisos de espera no son un prefijo del texto final del agente.
-    if (tipo === 'respuesta') dichas.push(texto.trim());
     const i = n++;
     cola = cola.then(async () => {
-      const a = await sintetizar(t);
+      const a = await sintetizar(t, tipo);
       if (signal?.aborted) return;
       const listaMs = ahora() - medidas.inicio;
       if (a && tiempos.primerAudioPcMs === null) tiempos.primerAudioPcMs = listaMs;
@@ -291,7 +300,8 @@ export async function turnoVoz(
     tiempos.totalMs = ahora() - medidas.inicio;
     if (extra.fallo) log.warn('voz movil: tiempos', { ...tiempos, fallo: extra.fallo });
     else log.info('voz movil: tiempos', { ...tiempos });
-    emit({ tipo: 'fin', oido, text, tiempos: { ...tiempos }, ...extra });
+    const textLimpio = text ? cleanChatText(text) || text : text;
+    emit({ tipo: 'fin', oido, text: textLimpio, tiempos: { ...tiempos }, ...extra });
   };
 
   emit({ tipo: 'estado', estado: 'oyendo' });
@@ -335,9 +345,12 @@ export async function turnoVoz(
   tiempos.rapida = rapida !== null;
   const tPensar = ahora();
   const cortador = new CortadorFrases();
+  const filtrarDelta = chatStreamFilter();
   const onDelta = (d: string): void => {
     if (signal?.aborted || modo !== 'flujo' || cerrado) return;
-    for (const frase of cortador.push(d)) decir(frase);
+    const limpio = filtrarDelta(d);
+    if (!limpio) return;
+    for (const frase of cortador.push(limpio)) decir(frase);
   };
   const enMarcha: Promise<unknown> = rapida
     ? Promise.resolve({ text: rapida })
@@ -366,10 +379,12 @@ export async function turnoVoz(
         enMarcha.then(
           async (a) => {
             if (signal?.aborted) return null;
-            const text = validar(a).text;
+            const rawText = validar(a).text;
+            const text = rawText.trim() ? cleanChatText(rawText) || rawText : PERDONA_PENSAR;
             const falta = restoPorDecir(text, dichas).slice(0, MAX_HABLADO);
-            const audio = falta ? await sintetizar(falta) : undefined;
-            return { text, decir: falta, ...(audio ? { audio } : {}) };
+            const decirFalta = trimForSpeech(falta);
+            const audio = decirFalta ? await sintetizar(decirFalta) : undefined;
+            return { text, decir: decirFalta, ...(audio ? { audio } : {}) };
           },
           () => ({ text: PERDONA_PENSAR }),
         ),
@@ -392,21 +407,23 @@ export async function turnoVoz(
   tiempos.pensarMs = ahora() - tPensar;
 
   // 3) Lo que falta por decir.
-  const text = answer.text.trim() ? answer.text : PERDONA_PENSAR;
+  const rawText = answer.text.trim() ? answer.text : PERDONA_PENSAR;
+  const text = cleanChatText(rawText) || rawText;
   const falta = restoPorDecir(text, dichas);
   if (modo === 'flujo') {
     for (const frase of trocear(falta)) decir(frase);
   } else if (falta) {
     const [primera, resto] = partirPrimeraFrase(falta);
     decir(primera);
-    if (resto && deps.speak) {
+    const restoHablable = resto ? trimForSpeech(resto) : '';
+    if (restoHablable && deps.speak) {
       const speak = deps.speak;
       answer = {
         ...answer,
         // Detrás de la primera (en fila: no le quita CPU a la que va a sonar ya).
         audioResto: guardarResto(
           cola
-            .then(() => (signal?.aborted ? null : speak(resto)))
+            .then(() => (signal?.aborted ? null : speak(restoHablable)))
             .then((v) =>
               v && v.data.length > 0 ? { mime: v.mimeType, data: v.data.toString('base64') } : null,
             )
