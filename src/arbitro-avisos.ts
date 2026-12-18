@@ -47,6 +47,7 @@ import {
   POLITICA_VACIA,
   type PoliticaProactividad,
 } from './personal/proactividad.js';
+import type { AjusteCarril } from './personal/proactividad-adaptativa.js';
 import { PERSONA_DEFECTO, RutinaPersonal } from './personal/rutina.js';
 
 export type Pace = 'normal' | 'menos' | 'minimo';
@@ -102,6 +103,13 @@ export interface ArbitroAvisosDeps {
    * Sin ella (o vacía) el árbitro se comporta como antes.
    */
   politica?: () => PoliticaProactividad;
+  /**
+   * Ajuste adaptativo por carril desde el feedback útil/no-útil
+   * (personal/proactividad-adaptativa.ts), tras PA_PROACTIVIDAD_ADAPTATIVA.
+   * Solo estrecha: pausa normal/baja de un carril mal valorado, recorta
+   * su presupuesto y alarga su cooldown. Sin él, como antes.
+   */
+  adaptativa?: () => ReadonlyMap<string, AjusteCarril>;
 }
 
 const HOUR = 3_600_000;
@@ -256,14 +264,24 @@ export class ArbitroAvisos {
       ) {
         return { permitido: false, motivo: 'descartes' };
       }
+      // Adaptativa: el feedback útil/no-útil del dueño frena el carril mal
+      // valorado (solo normal/baja; lo alto y lo crítico nunca esperan).
+      const ajuste =
+        persona === PERSONA_DEFECTO ? this.deps.adaptativa?.().get(intento.carril) : undefined;
+      if (ajuste?.pausado && intento.prioridad !== 'alta') {
+        return { permitido: false, motivo: 'proactividad' };
+      }
       const pace = this.deps.pace();
       // Presupuesto de ESTA persona: el del ritmo, estrechado por su tope
       // personal y por sus descartes recientes (personal/rutina.ts).
       const presupuestoBase = this.personal.presupuesto(persona, PRESUPUESTO_AVISOS[pace], now);
-      const presupuesto =
+      const presupuestoPolitica =
         politica.presupuestoMax === null
           ? presupuestoBase
           : Math.min(presupuestoBase, politica.presupuestoMax);
+      const presupuesto = ajuste
+        ? Math.max(0, Math.floor(presupuestoPolitica * ajuste.factorPresupuesto))
+        : presupuestoPolitica;
       // El último cuarto del presupuesto es reserva para avisos alta.
       const tope =
         intento.prioridad === 'alta'
@@ -274,7 +292,9 @@ export class ArbitroAvisos {
       }
       if (intento.prioridad !== 'alta') {
         const ultimo = this.ultimoAviso(now, persona);
-        const cooldown = Math.max(COOLDOWN_GLOBAL_MS[pace], politica.cooldownMinMs ?? 0);
+        const cooldown =
+          Math.max(COOLDOWN_GLOBAL_MS[pace], politica.cooldownMinMs ?? 0) +
+          (ajuste?.cooldownExtraMs ?? 0);
         if (ultimo !== null && now - ultimo < cooldown) {
           return { permitido: false, motivo: 'cooldown' };
         }

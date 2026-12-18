@@ -24,6 +24,7 @@
  */
 import { statSync } from 'node:fs';
 import { join } from 'node:path';
+import { envSwitchOn } from '../env-flags.js';
 import { aprendizajePausadoEn } from '../privacidad/control-datos.js';
 import { respuestasAplicables, resumenPersonal } from './entrevista.js';
 import {
@@ -37,6 +38,7 @@ import {
   politicaDesdeRespuestas,
   resumenPolitica,
 } from './proactividad.js';
+import { type AjusteCarril, ajustesAdaptativos } from './proactividad-adaptativa.js';
 
 const norm = (t: string): string => t.toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '');
 
@@ -218,6 +220,21 @@ export function notaPersonalTurno(stateDir: string, mensaje?: string): string {
 export function politicaProactividadTurno(stateDir: string): PoliticaProactividad {
   const estado = estadoCacheado(stateDir);
   return estado ? politicaDesdeEstado(estado) : politicaDesdeRespuestas([]);
+}
+
+/**
+ * Ajuste adaptativo por carril para el árbitro, desde el feedback
+ * guardado y con la misma caché por mtime. Apagado salvo
+ * PA_PROACTIVIDAD_ADAPTATIVA: sin el interruptor, mapa vacío y el
+ * árbitro se comporta como antes. Nunca lanza.
+ */
+export function adaptativaProactividadTurno(
+  stateDir: string,
+  ahora = Date.now(),
+): ReadonlyMap<string, AjusteCarril> {
+  if (!envSwitchOn('PA_PROACTIVIDAD_ADAPTATIVA')) return new Map();
+  const estado = estadoCacheado(stateDir);
+  return estado ? ajustesAdaptativos(estado.feedback, ahora) : new Map();
 }
 
 /**

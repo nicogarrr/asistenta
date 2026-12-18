@@ -64,6 +64,8 @@ export interface PairedDevice {
   name: string;
   kind: DeviceKind;
   capabilities: DeviceCapability[];
+  /** Usuario al que pertenece (usuarios/roles.ts); null = solo del dueño, como antes. */
+  usuarioId?: string | null;
   pairedAt: number;
   lastSeenAt: number | null;
   revokedAt: number | null;
@@ -81,6 +83,7 @@ interface PendingPairing {
   /** Nombre/tipo que el dueño dio al generar el código (superficie CLI). */
   name?: string;
   kind?: DeviceKind;
+  usuarioId?: string | null;
 }
 
 interface RegistryFile {
@@ -219,7 +222,7 @@ export class DeviceRegistry {
    */
   beginPairing(
     capabilities: readonly DeviceCapability[],
-    info: { name?: string; kind?: DeviceKind } = {},
+    info: { name?: string; kind?: DeviceKind; usuarioId?: string | null } = {},
   ): { code: string; expiresAt: number } {
     this.#reload();
     const digits = String(randomInt(0, 1_000_000)).padStart(6, '0');
@@ -231,6 +234,7 @@ export class DeviceRegistry {
       attempts: 0,
       ...(info.name?.trim() ? { name: info.name.trim().slice(0, 80) } : {}),
       ...(info.kind ? { kind: info.kind } : {}),
+      ...(info.usuarioId ? { usuarioId: info.usuarioId } : {}),
     };
     this.#save();
     return { code: `${digits.slice(0, 3)}-${digits.slice(3)}`, expiresAt };
@@ -271,6 +275,7 @@ export class DeviceRegistry {
       name: (info?.name ?? pending.name ?? '').trim().slice(0, 80) || 'Dispositivo',
       kind: info?.kind ?? pending.kind ?? 'otro',
       capabilities: pending.capabilities,
+      usuarioId: pending.usuarioId ?? null,
       pairedAt: this.#now(),
       lastSeenAt: this.#now(),
       revokedAt: null,
@@ -344,6 +349,7 @@ export class DeviceRegistry {
           name: d.nombre.trim().slice(0, 80) || 'Dispositivo',
           kind: 'otro',
           capabilities: [],
+          usuarioId: null,
           pairedAt: creado,
           lastSeenAt: typeof d.ultimoUsoMs === 'number' ? d.ultimoUsoMs : null,
           revokedAt: typeof d.revocadoMs === 'number' ? d.revocadoMs : this.#now(),
@@ -371,7 +377,7 @@ export class DeviceRegistry {
 
 function publicView(device: StoredDevice): PairedDevice {
   const { secretHash: _secretHash, ...view } = device;
-  return { ...view, capabilities: [...view.capabilities] };
+  return { ...view, capabilities: [...view.capabilities], usuarioId: view.usuarioId ?? null };
 }
 
 /** PA_DISPOSITIVOS viene apagado: sin opt-in explícito no hay dispositivos. */

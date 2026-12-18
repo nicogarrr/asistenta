@@ -14,6 +14,8 @@
   "scripts": {
     "build": "tsc -p tsconfig.build.json && node scripts/copy-page-scripts.mjs",
     "build:instalador": "node scripts/windows-app/build-installer.mjs",
+    "firmar:plan": "node scripts/windows-app/firmar.mjs --plan",
+    "tiendas:plan": "node scripts/tiendas/pipeline.mjs --plan",
     "movil": "node scripts/movil.mjs",
     "typecheck": "tsc --noEmit",
     "lint": "biome check --write --error-on-warnings .",
