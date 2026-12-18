@@ -1,5 +1,6 @@
 import { createHash, timingSafeEqual } from 'node:crypto';
 import type { IncomingMessage, ServerResponse } from 'node:http';
+import { createConnection } from 'node:net';
 import { join } from 'node:path';
 import { gzipSync } from 'node:zlib';
 import { approvals } from '../approvals/broker.js';
@@ -7,6 +8,7 @@ import { esReciboPanel } from '../daemon/reintento-panel.js';
 import { leerLugar } from '../iphone/atajos.js';
 import { log } from '../log.js';
 import { idMemoriaValido } from '../memoria-panel.js';
+import { PuenteMovil, puenteActivo } from '../movil/puente.js';
 import { ServicioPushNativo } from '../movil/push-nativo.js';
 import { createServer } from '../node-http.js';
 import { paths, REPO_DIR } from '../paths.js';
@@ -328,6 +330,8 @@ export interface WebUiDeps {
    * defecto: solo PA_VOZ_LIVE=1 exacto o esta inyección en tests la montan.
    */
   vozLive?: boolean;
+  /** Estado de Stardive y Orbit (GET /api/stardive). La inyección es para tests. */
+  stardiveStatus?: (signal?: AbortSignal) => unknown | Promise<unknown>;
 }
 
 /** Sesiones de voz en vivo del proceso (tokens de un solo uso, en memoria). */
@@ -524,6 +528,8 @@ type ApiRoute =
   | { method: 'GET'; kind: 'audit' }
   | { method: 'GET'; kind: 'approvals' }
   | { method: 'POST'; kind: 'chat' }
+  | { method: 'POST'; kind: 'chatStream' }
+  | { method: 'GET'; kind: 'stardive' }
   | { method: 'POST'; kind: 'atajo' }
   | { method: 'POST'; kind: 'atajoResultado' }
   | { method: 'GET'; kind: 'atajoOrdenes' }
@@ -802,6 +808,10 @@ function matchApiRoute(pathname: string): ApiRoute | null {
       return { method: 'GET', kind: 'approvals' };
     case '/api/chat':
       return { method: 'POST', kind: 'chat' };
+    case '/api/chat/stream':
+      return { method: 'POST', kind: 'chatStream' };
+    case '/api/stardive':
+      return { method: 'GET', kind: 'stardive' };
     case '/api/atajo':
       return { method: 'POST', kind: 'atajo' };
     case '/api/atajo/resultado':
@@ -990,10 +1000,18 @@ async function respondApi(
   const corte =
     route.kind === 'voz' || route.kind === 'reciboLocal'
       ? corteDeVoz(res)
-      : deps.registrarTurno && (route.kind === 'chat' || route.kind === 'chatRetry')
+      : deps.registrarTurno &&
+          (route.kind === 'chat' || route.kind === 'chatRetry' || route.kind === 'chatStream')
         ? new AbortController()
-        : undefined;
+        : route.kind === 'chatStream'
+          ? corteDeVoz(res)
+          : undefined;
   const liberar = corte && deps.registrarTurno?.(corte);
+  if (route.kind === 'chatStream' && deps.registrarTurno && corte) {
+    res.once('close', () => {
+      if (!res.writableEnded) corte.abort();
+    });
+  }
   // Solo los tres recursos del panel que componen este intercambio.
   const valor = req.headers['x-asistenta-vista'];
   const pestana = typeof valor === 'string' && /^[a-f0-9]{32}$/.test(valor) ? valor : undefined;
@@ -1181,6 +1199,72 @@ async function respondApi(
           throw new Error('deps.chat devolvio una respuesta invalida');
         }
         payload = panelReply(answer);
+        break;
+      }
+      case 'chatStream': {
+        const text = body.text;
+        if (typeof text !== 'string' || text.trim().length === 0) {
+          throw new HttpError(400, 'Falta el texto del mensaje');
+        }
+        if (!deps.chat) throw new HttpError(503, 'Chat no disponible');
+        const sessionKey =
+          typeof body.sessionKey === 'string' && body.sessionKey.trim().length > 0
+            ? body.sessionKey.trim()
+            : undefined;
+        res.writeHead(200, {
+          'content-type': 'application/x-ndjson; charset=utf-8',
+          'cache-control': 'no-store',
+          'x-content-type-options': 'nosniff',
+        });
+        res.flushHeaders?.();
+        const tChat = Date.now();
+        const escribir = (obj: Record<string, unknown>): void => {
+          if (!res.destroyed && !res.writableEnded) {
+            res.write(`${JSON.stringify(obj)}\n`);
+          }
+        };
+        try {
+          const opts = {
+            ...(pestana ? { pestana } : {}),
+            ...(sessionKey ? { sessionKey } : {}),
+            ...(corte ? { signal: corte.signal } : {}),
+            onDelta: (delta: string) => {
+              if (delta && !corte?.signal.aborted) {
+                escribir({ type: 'delta', delta });
+              }
+            },
+          };
+          const call = deps.chat(text, opts);
+          const answer = corte ? await hastaCorte(call, corte.signal) : await call;
+          log.info('panel chat stream: tiempos', { ms: Date.now() - tChat });
+          if (corte?.signal.aborted) {
+            escribir({ type: 'done', ...DETENIDO });
+          } else if (!isRecord(answer) || typeof answer.text !== 'string') {
+            escribir({ type: 'error', error: 'deps.chat devolvio una respuesta invalida' });
+          } else {
+            escribir({ type: 'done', ...panelReply(answer) });
+          }
+        } catch (error) {
+          log.warn('panel chat stream: falló', {
+            ms: Date.now() - tChat,
+            error: describeError(error),
+          });
+          escribir({
+            type: 'error',
+            error:
+              error instanceof HttpError ? error.message : describeError(error) || 'Error interno',
+          });
+        } finally {
+          if (!res.destroyed && !res.writableEnded) {
+            res.end();
+          }
+        }
+        return;
+      }
+      case 'stardive': {
+        payload = deps.stardiveStatus
+          ? await deps.stardiveStatus(corte?.signal)
+          : await probeStardiveStatus(corte?.signal);
         break;
       }
       case 'vozLiveSesion': {
@@ -2418,6 +2502,95 @@ export async function startWebUi(
   };
 
   return { url, close };
+}
+
+const ORBIT_DEFAULT_PORT = 8791;
+
+/** Comprueba si un puerto TCP en 127.0.0.1 acepta conexión sin enviar datos. */
+function probeTcpLocal(port: number, timeoutMs = 400): Promise<boolean> {
+  return new Promise<boolean>((resolve) => {
+    let settled = false;
+    const socket = createConnection({ host: '127.0.0.1', port });
+    const finish = (ok: boolean): void => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      socket.removeAllListeners();
+      socket.destroy();
+      resolve(ok);
+    };
+    const timer = setTimeout(() => finish(false), timeoutMs);
+    timer.unref?.();
+    socket.once('connect', () => finish(true));
+    socket.once('error', () => finish(false));
+  });
+}
+
+/** Sonda de solo estado para el puente Stardive y Orbit local; nunca expone secretos. */
+async function probeStardiveStatus(signal?: AbortSignal): Promise<Record<string, unknown>> {
+  const puertoRaw = Number(process.env.PA_ORBIT_PORT);
+  const puerto =
+    Number.isInteger(puertoRaw) && puertoRaw > 0 && puertoRaw <= 65_535
+      ? puertoRaw
+      : ORBIT_DEFAULT_PORT;
+  const activo = puenteActivo(process.env);
+  const orbitPromise = probeTcpLocal(puerto, 400);
+
+  let stardive: Record<string, unknown>;
+  if (!activo) {
+    stardive = { activo: false, conectado: false };
+  } else {
+    try {
+      const puente = PuenteMovil.desdeEnv(process.env);
+      const plazo = AbortSignal.timeout(2000);
+      const sig = signal ? AbortSignal.any([signal, plazo]) : plazo;
+      const salud = await puente.salud(sig);
+      if (!salud.ok) {
+        stardive = {
+          activo: true,
+          conectado: false,
+          salud: { ok: false, backends: salud.backends, ocupado: salud.ocupado },
+          ...(salud.error ? { error: salud.error } : {}),
+        };
+      } else {
+        const dispositivos: Record<string, { ok: boolean; texto?: string }> = {};
+        if (salud.backends.length > 0) {
+          await Promise.all(
+            salud.backends.map(async (plataforma) => {
+              try {
+                const est = await puente.llamar(
+                  { plataforma, accion: 'estado' },
+                  AbortSignal.timeout(2000),
+                );
+                dispositivos[plataforma] = { ok: est.ok, texto: est.texto };
+              } catch (err) {
+                dispositivos[plataforma] = { ok: false, texto: describeError(err) };
+              }
+            }),
+          );
+        }
+        stardive = {
+          activo: true,
+          conectado: true,
+          salud: { ok: true, backends: salud.backends, ocupado: salud.ocupado },
+          ...(Object.keys(dispositivos).length > 0 ? { dispositivos } : {}),
+        };
+      }
+    } catch (err) {
+      stardive = {
+        activo: true,
+        conectado: false,
+        error: describeError(err),
+      };
+    }
+  }
+
+  const orbitActivo = await orbitPromise;
+  return {
+    ok: true,
+    stardive,
+    orbit: { activo: orbitActivo, puerto },
+  };
 }
 
 /** Respuesta de un turno del panel (chat o «Reintentar»): texto, capturas y archivos filtrados. */

@@ -38,3 +38,23 @@ powershell -NoProfile -ExecutionPolicy Bypass -File deploy\windows\install-autos
 ```
 
 La para y borra; no borra vault, logs ni bases de datos. `-Status` solo consulta. `-TaskName`, `-RepoDir` y `-NodeExe` permiten indicar nombre/rutas; `-Force` reemplaza y `-Start` inicia ahora. El directorio del repo debe ser escribible solo por usuarios de confianza: la tarea ejecuta su código con tu cuenta. No eleves el daemon para corregir un permiso del instalador sin revisar la causa.
+
+## Orbit y navegador con sesión (CDP)
+
+Si quieres que `run-stack.ps1` arranque Orbit (`node dist/cli.js orbit`) en segundo plano junto al daemon, activa en tu `.env` o en las variables del usuario:
+
+```env
+PA_ORBIT_AUTOSTART=1
+```
+
+También puedes pasar `-EnableOrbit $true` o `$false` al invocar `run-stack.ps1`. Orbit es opcional: si falta `dist/cli.js` o falla al arrancar, emite un aviso y el daemon sigue iniciándose con normalidad.
+
+Para que la herramienta de navegador reutilice tu sesión de Chrome existente (cookies, cuentas iniciadas) en lugar de abrir un perfil vacío aparte, arranca Chrome con depuración remota en loopback y apunta `PA_BROWSER_CDP_URL` en `.env`:
+
+```powershell
+& "$env:ProgramFiles\Google\Chrome\Application\chrome.exe" --remote-debugging-port=9222
+```
+
+```env
+PA_BROWSER_CDP_URL=http://127.0.0.1:9222
+```
