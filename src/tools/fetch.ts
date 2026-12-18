@@ -113,20 +113,54 @@ export async function extractText(html: string, format: 'text' | 'markdown'): Pr
     .trim();
 }
 
-const ENTITIES: Record<string, string> = {
-  amp: '&',
-  lt: '<',
-  gt: '>',
-  quot: '"',
-  apos: "'",
-  nbsp: ' ',
-  euro: '€',
-  pound: '£',
-  deg: '°',
-  hellip: '…',
-  mdash: '—',
-  ndash: '–',
-};
+const ENTITIES: Record<string, string> = Object.assign(
+  Object.create(null) as Record<string, string>,
+  {
+    amp: '&',
+    lt: '<',
+    gt: '>',
+    quot: '"',
+    apos: "'",
+    nbsp: ' ',
+    euro: '€',
+    pound: '£',
+    deg: '°',
+    hellip: '…',
+    mdash: '—',
+    ndash: '–',
+    Aacute: 'Á',
+    aacute: 'á',
+    Eacute: 'É',
+    eacute: 'é',
+    Iacute: 'Í',
+    iacute: 'í',
+    Oacute: 'Ó',
+    oacute: 'ó',
+    Uacute: 'Ú',
+    uacute: 'ú',
+    Ntilde: 'Ñ',
+    ntilde: 'ñ',
+    Uuml: 'Ü',
+    uuml: 'ü',
+    Ccedil: 'Ç',
+    ccedil: 'ç',
+    iquest: '¿',
+    iexcl: '¡',
+    laquo: '«',
+    raquo: '»',
+    ldquo: '“',
+    rdquo: '”',
+    lsquo: '‘',
+    rsquo: '’',
+    ordm: 'º',
+    ordf: 'ª',
+    bull: '•',
+    middot: '·',
+    copy: '©',
+    reg: '®',
+    trade: '™',
+  },
+);
 
 export function decodeEntities(input: string): string {
   return input.replace(/&(#x?[0-9a-f]+|[a-z]+);/gi, (match, body: string) => {
@@ -139,7 +173,7 @@ export function decodeEntities(input: string): string {
         ? String.fromCodePoint(code)
         : match;
     }
-    return ENTITIES[body.toLowerCase()] ?? match;
+    return ENTITIES[body] ?? ENTITIES[body.toLowerCase()] ?? match;
   });
 }
 
@@ -258,6 +292,7 @@ async function readBody(
   res: Response,
   contentType: string,
   maxBytes: number,
+  signal?: AbortSignal,
 ): Promise<{ text: string; capped: boolean }> {
   const stream = res.body as ReadableStream<Uint8Array> | null | undefined;
   if (!stream || typeof stream.getReader !== 'function') {
@@ -268,18 +303,29 @@ async function readBody(
   const chunks: Uint8Array[] = [];
   let total = 0;
   let capped = false;
-  for (;;) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    if (total + value.byteLength > maxBytes) {
-      chunks.push(value.subarray(0, maxBytes - total));
-      total = maxBytes;
-      capped = true;
-      await reader.cancel().catch(() => {});
-      break;
+  const cancel = () => { void reader.cancel().catch(() => {}); };
+  signal?.addEventListener('abort', cancel, { once: true });
+  try {
+    for (;;) {
+      if (signal?.aborted) {
+        cancel();
+        throw new DOMException('Lectura web cancelada.', 'AbortError');
+      }
+      const { done, value } = await reader.read();
+      if (signal?.aborted) throw new DOMException('Lectura web cancelada.', 'AbortError');
+      if (done) break;
+      if (total + value.byteLength > maxBytes) {
+        chunks.push(value.subarray(0, maxBytes - total));
+        total = maxBytes;
+        capped = true;
+        await reader.cancel().catch(() => {});
+        break;
+      }
+      chunks.push(value);
+      total += value.byteLength;
     }
-    chunks.push(value);
-    total += value.byteLength;
+  } finally {
+    signal?.removeEventListener('abort', cancel);
   }
   const bytes = new Uint8Array(total);
   let at = 0;
@@ -326,6 +372,13 @@ export function isHostAllowed(host: string, allowed: readonly string[]): boolean
   return allowed.some((a) => h === a || h.endsWith(`.${a}`));
 }
 
+export interface FetchPageOptions {
+  format?: 'text' | 'markdown' | 'html';
+  maxChars?: number;
+  timeoutMs?: number;
+  signal?: AbortSignal;
+}
+
 /**
  * The fetch core shared by the `fetch` tool and the web router's direct backend:
  * same SSRF gate (lexical + DNS, re-checked on every redirect hop), same text
@@ -334,11 +387,15 @@ export function isHostAllowed(host: string, allowed: readonly string[]): boolean
  */
 export async function fetchPage(
   url: string,
-  opts: { format?: 'text' | 'markdown' | 'html'; maxChars?: number; timeoutMs?: number } = {},
+  opts: FetchPageOptions = {},
 ): Promise<FetchedPage> {
+  if (opts.signal?.aborted) {
+    throw new DOMException('Lectura web cancelada.', 'AbortError');
+  }
   const limit = opts.maxChars ?? DEFAULT_FETCH_MAX_CHARS;
   const timeoutMs = opts.timeoutMs ?? 30_000;
   const controller = new AbortController();
+  const signal = opts.signal ? AbortSignal.any([controller.signal, opts.signal]) : controller.signal;
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   const allowedHosts = parseAllowedHosts(process.env.PA_FETCH_ALLOWED_HOSTS);
 
@@ -349,8 +406,14 @@ export async function fetchPage(
     let current = url;
     let res: Response | null = null;
     for (let hop = 0; hop < 6; hop++) {
+      if (opts.signal?.aborted) {
+        throw new DOMException('Lectura web cancelada.', 'AbortError');
+      }
       if (!(await isFetchableResolved(current))) {
         throw new Error(`refusing to fetch ${current}: not a public http(s) URL`);
+      }
+      if (opts.signal?.aborted) {
+        throw new DOMException('Lectura web cancelada.', 'AbortError');
       }
       if (!isHostAllowed(new URL(current).hostname, allowedHosts)) {
         throw new Error(
@@ -359,7 +422,7 @@ export async function fetchPage(
         );
       }
       const hopRes = await fetch(current, {
-        signal: controller.signal,
+        signal,
         redirect: 'manual',
         headers: {
           'User-Agent': USER_AGENT,
@@ -383,7 +446,10 @@ export async function fetchPage(
     }
 
     const contentType = res.headers.get('content-type') ?? '';
-    const { text: body, capped } = await readBody(res, contentType, MAX_FETCH_BYTES);
+    const { text: body, capped } = await readBody(res, contentType, MAX_FETCH_BYTES, signal);
+    if (opts.signal?.aborted) {
+      throw new DOMException('Lectura web cancelada.', 'AbortError');
+    }
     log.info('fetch', { host: logHost(url), status: res.status, bytes: body.length });
 
     const isHtml = contentType.includes('html') || /^\s*<!doctype html/i.test(body);
@@ -412,12 +478,16 @@ export async function fetchPage(
       text: content,
     };
   } catch (err) {
+    if (opts.signal?.aborted) {
+      throw new DOMException('Lectura web cancelada.', 'AbortError');
+    }
     if (err instanceof Error && err.name === 'AbortError') {
       throw new Error(`fetch timed out after ${timeoutMs / 1000}s: ${url}`);
     }
     throw err;
   } finally {
     clearTimeout(timer);
+    controller.abort();
   }
 }
 
@@ -441,7 +511,10 @@ export function createFetchTool(
       'For a GitHub pull request, commit or compare link it returns the summary, changed files, automatic risk warnings and the diff; for a GitHub issue, its description and latest comments: use it for "revisa este PR" or "mira esta issue".',
     parameters: FetchParams(),
     executionMode: 'parallel',
-    execute: async (_id, args) => {
+    execute: async (_id, args, signal) => {
+      if (signal?.aborted) {
+        throw new DOMException('Lectura web cancelada.', 'AbortError');
+      }
       const url = args.url.trim();
       if (!(await isFetchableResolved(url))) {
         throw new Error(
@@ -501,6 +574,7 @@ export function createFetchTool(
       const page = await fetchPage(url, {
         format: args.format,
         maxChars: args.maxChars ?? defaultMaxChars,
+        ...(signal ? { signal } : {}),
       });
       return {
         content: [

@@ -50,7 +50,7 @@ export interface WebBackend {
     query: string,
     opts: { maxResults: number; signal?: AbortSignal },
   ): Promise<WebSearchResult>;
-  fetch?(url: string, opts: { maxChars: number }): Promise<WebFetchResult>;
+  fetch?(url: string, opts: { maxChars: number; signal?: AbortSignal }): Promise<WebFetchResult>;
 }
 
 /** HTTP tipado para que la política no dependa de leer el texto del proveedor. */
@@ -76,6 +76,10 @@ export class WebSearchBackpressure extends Error {
 
 export function requireSearchActive(signal?: AbortSignal): void {
   if (signal?.aborted) throw new DOMException('Búsqueda cancelada.', 'AbortError');
+}
+
+export function requireFetchActive(signal?: AbortSignal): void {
+  if (signal?.aborted) throw new DOMException('Lectura web cancelada.', 'AbortError');
 }
 
 export interface WebMetric {
@@ -261,8 +265,9 @@ export class WebRouter {
 
   async routeFetch(
     url: string,
-    opts: { maxChars?: number; host?: string } = {},
+    opts: { maxChars?: number; host?: string; signal?: AbortSignal } = {},
   ): Promise<RouteSuccess<WebFetchResult>> {
+    requireFetchActive(opts.signal);
     // SSRF antes de elegir backend: un backend remoto no debe eludir un
     // bloqueo que el directo rechazaria. Limite declarado: URL inicial.
     const validate = this.opts.validateFetchUrl ?? isFetchableResolved;
@@ -271,6 +276,7 @@ export class WebRouter {
         `me niego a leer ${url}: solo URLs http(s) publicas, nada de direcciones locales o privadas`,
       );
     }
+    requireFetchActive(opts.signal);
     const candidates = this.eligible('fetch').filter((b) => b.fetch);
     if (candidates.length === 0) {
       throw new Error(
@@ -279,11 +285,17 @@ export class WebRouter {
     }
     const attempts: RouteSuccess<WebFetchResult>['attempts'] = [];
     for (const backend of candidates) {
+      requireFetchActive(opts.signal);
       const started = Date.now();
+      let success: RouteSuccess<WebFetchResult> | undefined;
       try {
         const fetchFn = backend.fetch?.bind(backend);
         if (!fetchFn) continue;
-        const result = await fetchFn(url, { maxChars: opts.maxChars ?? 20_000 });
+        const result = await fetchFn(url, {
+          maxChars: opts.maxChars ?? 20_000,
+          ...(opts.signal ? { signal: opts.signal } : {}),
+        });
+        requireFetchActive(opts.signal);
         if (result.chars === 0) {
           throw new Error('contenido vacio');
         }
@@ -303,10 +315,14 @@ export class WebRouter {
           costEur: backend.costPerCallEur,
           host: opts.host,
         });
-        return { via: backend.id, result, attempts };
+        success = { via: backend.id, result, attempts };
       } catch (err) {
         const latencyMs = Date.now() - started;
-        const error = err instanceof Error ? err.name : 'Error';
+        const error = opts.signal?.aborted
+          ? 'AbortError'
+          : err instanceof Error
+            ? err.name
+            : 'Error';
         attempts.push({ backend: backend.id, ok: false, latencyMs, error });
         await this.record({
           ts: new Date().toISOString(),
@@ -321,6 +337,8 @@ export class WebRouter {
           error,
         });
       }
+      requireFetchActive(opts.signal);
+      if (success) return success;
     }
     throw new Error(
       `Todos los backends de lectura web dentro del tope fallaron: ${attempts

@@ -1,6 +1,7 @@
 import { sliceSafe } from '../text.js';
 import { fetchPage, type HostResolver, isFetchableResolved } from '../tools/fetch.js';
 import {
+  requireFetchActive,
   requireSearchActive,
   type WebBackend,
   type WebFetchResult,
@@ -49,7 +50,11 @@ export function createDirectFetchBackend(): WebBackend {
     ops: ['fetch'],
     costPerCallEur: 0,
     fetch: async (url, opts): Promise<WebFetchResult> => {
-      const page = await fetchPage(url, { format: 'markdown', maxChars: opts.maxChars });
+      const page = await fetchPage(url, {
+        format: 'markdown',
+        maxChars: opts.maxChars,
+        ...(opts.signal ? { signal: opts.signal } : {}),
+      });
       return { text: page.text, chars: page.chars, status: page.status };
     },
   };
@@ -136,7 +141,8 @@ export function createTinyfishBackend(opts: {
         controller.abort();
       }
     },
-    fetch: async (url, { maxChars }): Promise<WebFetchResult> => {
+    fetch: async (url, { maxChars, signal: parent }): Promise<WebFetchResult> => {
+      requireFetchActive(parent);
       // Puerta SSRF tambien AQUI, no solo en la tool: este backend lo puede
       // invocar cualquier consumidor (el benchmark lo hace directo) y una URL
       // que el fetch directo rechazaria no debe colarse por la via remota.
@@ -146,7 +152,9 @@ export function createTinyfishBackend(opts: {
       if (!(await validateUrl(url))) {
         throw new Error(`me niego a leer ${url}: solo URLs http(s) publicas`);
       }
+      requireFetchActive(parent);
       const controller = new AbortController();
+      const signal = parent ? AbortSignal.any([controller.signal, parent]) : controller.signal;
       const timer = setTimeout(() => controller.abort(), timeoutMs);
       try {
         const res = await httpPost(opts.fetchUrl ?? TINYFISH_FETCH_URL, {
@@ -157,14 +165,17 @@ export function createTinyfishBackend(opts: {
           // el host esta en su allowlist "never-expire"; eso es frescura
           // declarada por el propio origen, no una pagina vieja cualquiera.
           body: JSON.stringify({ urls: [url], format: 'markdown', ttl: 0 }),
-          signal: controller.signal,
+          signal,
           // Misma razon que en search: la clave no sigue redirects.
           redirect: 'manual',
         });
+        requireFetchActive(signal);
         if (res.status !== 200) {
           throw new Error(`tinyfish fetch HTTP ${res.status}`);
         }
-        const parsed = JSON.parse(await res.text()) as {
+        const body = await res.text();
+        requireFetchActive(signal);
+        const parsed = JSON.parse(body) as {
           results?: Array<{ url?: string; status?: number; content?: unknown; text?: unknown }>;
           errors?: Array<{ url?: string; error?: string }>;
         };
@@ -184,6 +195,7 @@ export function createTinyfishBackend(opts: {
         return { text, chars: content.length, status: first?.status };
       } finally {
         clearTimeout(timer);
+        controller.abort();
       }
     },
   };
@@ -213,10 +225,10 @@ async function readPublicSearchHtml(
   let bytes = 0;
   let html = '';
   try {
-    requireSearchActive(signal);
+    requireFetchActive(signal);
     for (;;) {
       const { done, value } = await reader.read();
-      requireSearchActive(signal);
+      requireFetchActive(signal);
       if (done) return html + decoder.decode();
       bytes += value.byteLength;
       if (bytes > PUBLIC_SEARCH_MAX_BYTES) {
@@ -241,7 +253,7 @@ export function createDuckDuckGoBackend(
     ops: ['search'],
     costPerCallEur: 0,
     search: async (query, { maxResults, signal: parent }): Promise<WebSearchResult> => {
-      requireSearchActive(parent);
+      requireFetchActive(parent);
       const controller = new AbortController();
       const signal = parent ? AbortSignal.any([controller.signal, parent]) : controller.signal;
       const timer = setTimeout(() => controller.abort(), timeoutMs);
@@ -259,15 +271,15 @@ export function createDuckDuckGoBackend(
         });
         if (res.status !== 200) {
           if (opts.publicOnly) await res.body?.cancel().catch(() => undefined);
-          requireSearchActive(signal);
+          requireFetchActive(signal);
           throw new WebSearchHttpError('ddg', res.status);
         }
         const html = opts.publicOnly
           ? await readPublicSearchHtml(res.body, signal)
           : await res.text();
-        requireSearchActive(signal);
+        requireFetchActive(signal);
         const items = parseDuckDuckGoHtml(html).slice(0, maxResults);
-        requireSearchActive(signal);
+        requireFetchActive(signal);
         return {
           items,
           chars: items.reduce((s, i) => s + i.title.length + i.snippet.length, 0),
