@@ -12,6 +12,7 @@ import {
 import {
   aggregateMetrics,
   readMetrics,
+  requireFetchActive,
   requireSearchActive,
   type WebBackend,
   WebRouter,
@@ -87,6 +88,7 @@ export function createWebTool(
     executionMode: 'parallel',
     execute: async (_id, args, signal) => {
       if (args.action === 'search') requireSearchActive(signal);
+      if (args.action === 'fetch') requireFetchActive(signal);
       const router = new WebRouter({
         backends: await buildBackends(),
         maxCostEur: config.webMaxCostEur,
@@ -117,6 +119,9 @@ export function createWebTool(
       }
 
       if (args.action === 'fetch') {
+        if (signal?.aborted) {
+          throw new DOMException('Lectura web cancelada.', 'AbortError');
+        }
         const url = args.url?.trim();
         if (!url) throw new Error('web fetch: falta "url".');
         // Puerta SSRF ANTES de llamar a cualquier backend: el fetch directo la
@@ -129,6 +134,7 @@ export function createWebTool(
         const routed = await router.routeFetch(url, {
           maxChars: args.maxChars ?? 20_000,
           host: logHost(url),
+          ...(signal ? { signal } : {}),
         });
         log.info('web fetch', { via: routed.via, host: logHost(url), chars: routed.result.chars });
         return {
