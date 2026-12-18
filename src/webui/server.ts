@@ -7,6 +7,7 @@ import { esReciboPanel } from '../daemon/reintento-panel.js';
 import { leerLugar } from '../iphone/atajos.js';
 import { log } from '../log.js';
 import { idMemoriaValido } from '../memoria-panel.js';
+import { ServicioPushNativo } from '../movil/push-nativo.js';
 import { createServer } from '../node-http.js';
 import { paths, REPO_DIR } from '../paths.js';
 import { ControlDatos } from '../privacidad/control-datos.js';
@@ -271,6 +272,12 @@ export interface WebUiDeps {
    */
   push?: ServicioPush;
   /**
+   * Push nativo APNs/FCM de la app Capacitor (movil/push-nativo.ts). Sin
+   * inyectar, el servidor crea el suyo apagado: solo PA_PUSH_NATIVO=1 exacto
+   * y las credenciales del dueño lo encienden de verdad.
+   */
+  pushNativo?: ServicioPushNativo;
+  /**
    * Control de datos personales (/privacidad y /api/privacidad/*). Sin
    * inyectar, el servidor crea el suyo sobre el directorio de estado, como
    * push: todo local, sin tocar cli.ts. La inyección es para tests.
@@ -309,10 +316,20 @@ function controlDatos(deps: WebUiDeps): ControlDatos {
 
 /** Servicio push por defecto (uno por proceso); la inyección es para tests. */
 let pushPorDefecto: ServicioPush | null = null;
+let pushNativoPorDefecto: ServicioPushNativo | null = null;
+function servicioPushNativo(deps: WebUiDeps): ServicioPushNativo {
+  if (deps.pushNativo) return deps.pushNativo;
+  if (!pushNativoPorDefecto)
+    pushNativoPorDefecto = new ServicioPushNativo({ stateDir: paths.state });
+  return pushNativoPorDefecto;
+}
 function servicioPush(deps: WebUiDeps): ServicioPush {
   if (deps.push) return deps.push;
   if (!pushPorDefecto) {
-    pushPorDefecto = new ServicioPush({ stateDir: paths.state });
+    pushPorDefecto = new ServicioPush({
+      stateDir: paths.state,
+      nativo: servicioPushNativo(deps),
+    });
     // Aprobación nueva → aviso push al móvil (no-op con PA_PUSH apagado).
     // Una sola vez por proceso: el singleton del broker es el del daemon.
     conectarPushAprobaciones(approvals, pushPorDefecto);
@@ -490,6 +507,9 @@ type ApiRoute =
   | { method: 'POST'; kind: 'pushSuscribir' }
   | { method: 'POST'; kind: 'pushBaja' }
   | { method: 'POST'; kind: 'pushPrueba' }
+  | { method: 'GET'; kind: 'pushNativoEstado' }
+  | { method: 'POST'; kind: 'pushNativoRegistrar' }
+  | { method: 'POST'; kind: 'pushNativoBaja' }
   | { method: 'GET'; kind: 'privacidadInventario' }
   | { method: 'GET'; kind: 'privacidadSalidas' }
   | { method: 'POST'; kind: 'privacidadExportar' }
@@ -713,6 +733,12 @@ function matchApiRoute(pathname: string): ApiRoute | null {
       return { method: 'POST', kind: 'pushBaja' };
     case '/api/push/prueba':
       return { method: 'POST', kind: 'pushPrueba' };
+    case '/api/push/nativo':
+      return { method: 'GET', kind: 'pushNativoEstado' };
+    case '/api/push/nativo/registrar':
+      return { method: 'POST', kind: 'pushNativoRegistrar' };
+    case '/api/push/nativo/baja':
+      return { method: 'POST', kind: 'pushNativoBaja' };
     case '/api/privacidad':
       return { method: 'GET', kind: 'privacidadInventario' };
     case '/api/privacidad/salidas':
@@ -1360,6 +1386,27 @@ async function respondApi(
           tag: 'prueba',
         });
         payload = { ok: r.enviadas > 0, ...r };
+        break;
+      }
+      case 'pushNativoEstado': {
+        payload = servicioPushNativo(deps).estado();
+        break;
+      }
+      case 'pushNativoRegistrar': {
+        const nativo = servicioPushNativo(deps);
+        if (!nativo.activo())
+          throw new HttpError(
+            403,
+            'El push nativo está apagado (pon PA_PUSH_NATIVO=1 en el .env del PC).',
+          );
+        const etiqueta = typeof body.etiqueta === 'string' ? body.etiqueta : '';
+        const r = nativo.registrar(body.dispositivo, etiqueta);
+        if (!r.ok) throw new HttpError(400, r.error ?? 'Dispositivo no válido.');
+        payload = { ok: true };
+        break;
+      }
+      case 'pushNativoBaja': {
+        payload = { ok: true, baja: servicioPushNativo(deps).baja(body.dispositivo) };
         break;
       }
       case 'privacidadInventario': {

@@ -1,9 +1,12 @@
 # Móvil nativo y camino a tiendas: Capacitor sí, TWA no (todavía)
 
 Decisión preparada el 13-dic-2026 sobre el encaje real de Asistenta, sin crear
-cuentas, sin gastar y sin publicar nada. La cáscara vive en `movil/` y nace
-apagada: el generador de recursos exige `PA_MOVIL_NATIVO=1` exacto y el daemon
-no cambia en nada.
+cuentas, sin gastar y sin publicar nada. La cáscara vive en `movil/` con los
+proyectos `movil/ios/` y `movil/android/` ya generados (Capacitor 8) y código
+de llamada nativa; el generador de recursos exige `PA_MOVIL_NATIVO=1` exacto
+y el emisor APNs/FCM del daemon nace apagado (`PA_PUSH_NATIVO=1` exacto y
+credenciales del dueño). No se ha compilado con Xcode/Android Studio ni
+probado en móvil real: eso exige tu Mac/tu móvil.
 
 ## El encaje real manda
 
@@ -25,27 +28,63 @@ no lo guarda la cáscara (se pasa una vez al panel, igual que al abrir
 limitada a `*.ts.net` en `movil/capacitor.config.json`: la app no puede abrir
 cualquier web.
 
-## Plugins nativos y llamada directa (cáscara)
+## Plugins nativos, llamada entrante y push APNs/FCM
 
 La cáscara declara los plugins oficiales de Capacitor 8 `app`, `network`,
 `haptics`, `splash-screen`, `status-bar` y `push-notifications`
-(`movil/package.json`, todos `^8.0.0`). Con la URL guardada, el primer uso
-ofrece **«Llamar a Asistenta»** hacia `<panel>/voz`, y los deep-links
-`asistenta://llamar` / `asistenta://voz` precargan ese destino validando el
-panel `*.ts.net` (el token nunca se guarda). `www/` usa
-`window.Capacitor.Plugins` con guardas, sin importar Capacitor, porque carga
-el panel remoto; en navegador degrada. La navegación sigue limitada a
-`*.ts.net` y `push-notifications` solo lleva `presentationOptions`
-(badge/sound/alert): sin cuentas APNs/FCM no se registra ni llega push real.
+(`movil/package.json`, todos `^8.0.0`, con `movil/package-lock.json`). Con la
+URL guardada, el primer uso ofrece **«Llamar a Asistenta»** hacia
+`<panel>/voz` y **«Activar llamadas y avisos»** (permisos nativos). `www/`
+usa `window.Capacitor.Plugins` con guardas; en navegador degrada.
 
-Al generar las plataformas (`npm run add:android` / `add:ios` en `movil/`)
-queda por hacer en el proyecto nativo, y no está hecho en esta ronda:
-registrar el esquema `asistenta://` (intent-filter en `AndroidManifest.xml`;
-`CFBundleURLTypes` en `Info.plist`), declarar el permiso de micrófono para
-`/voz` (`RECORD_AUDIO` / `NSMicrophoneUsageDescription`), compilar en Android
-Studio/Xcode y probar en móvil real. CallKit/PushKit para que una llamada
-entrante suene como llamada del sistema en iPhone, y el push APNs/FCM con su
-servidor de envío, son frentes aparte sin hacer.
+Ya hecho en código (sin compilar en Xcode/Android Studio ni probar en móvil
+real, ver límites):
+
+- **Proyectos generados**: `movil/ios/` y `movil/android/` versionados
+  (sin los PNG de icono/splash, que se generan; ver abajo), con
+  `movil/verificar-nativo.mjs` como chequeo estructural en Linux.
+- **Deep-links y permisos**: esquema `asistenta://llamar|voz` registrado en
+  `AndroidManifest.xml` e `Info.plist`; micrófono, notificaciones, Bluetooth
+  de audio, `MANAGE_OWN_CALLS` y `USE_FULL_SCREEN_INTENT` declarados.
+- **iOS CallKit/PushKit** (`AsistentaLlamada.swift`): el push VoIP despierta
+  la app y se reporta a CallKit en el acto (obligación de Apple); al
+  contestar abre `/voz` con audio Bluetooth. Entitlements `aps-environment`
+  en `App.entitlements`; modos de fondo `voip`/`audio`/`remote-notification`.
+- **Android ConnectionService/FullScreenIntent**: cuenta autogestionada,
+  pantalla de llamada sobre el bloqueo y reserva con notificación de
+  pantalla completa si Telecom la rechaza; audio por auriculares
+  Bluetooth/cable o altavoz (`setCommunicationDevice`).
+- **Emisor del daemon** (`src/movil/push-nativo.ts`, cableado al mismo
+  `ServicioPush` de aprobaciones/prueba): APNs HTTP/2 con JWT ES256 de tu
+  `.p8` (alerta y VoIP con topic `<appId>.voip`) y FCM HTTP v1 con OAuth2 de
+  tu cuenta de servicio. Solo con `PA_PUSH_NATIVO=1` exacto; sin
+  credenciales cuenta `sinCredenciales` y no manda nada. Registro de tokens
+  desde la guía del panel (`/api/push/nativo/registrar`, con sesión) a
+  `push-nativo.json` 0600. `PA_PUSH=0` apaga también el nativo.
+
+Lo que sigue sin hacer porque necesita tus cuentas/hardware: compilar en
+Xcode/Android Studio, firmar, probar push/llamada en iPhone y Android
+reales, y publicar en tiendas. Sin tu clave `.p8` ni tu Firebase, el código
+está completo pero inerte a propósito.
+
+## Privacidad y appId (para las fichas de tienda)
+
+- **appId**: hoy `es.asistenta.app` de marcador en
+  `movil/capacitor.config.json`, `PRODUCT_BUNDLE_IDENTIFIER` (iOS) y
+  `applicationId` (Android). Es permanente una vez publicado: decidirlo es
+  tuyo, y si cambia hay que tocar los tres sitios + `PA_APNS_BUNDLE_ID`.
+- **Qué guarda la app**: solo la URL de tu panel (nunca el token; sin copia
+  de seguridad en Android, `allowBackup=false`). Sin cuentas, sin analítica,
+  sin publicidad, sin rastreo.
+- **Qué sale a Apple/Google**: solo si enciendes `PA_PUSH_NATIVO=1` con tus
+  claves: el token del dispositivo y el título/cuerpo corto del aviso o la
+  llamada (en aprobaciones, solo el nombre de la herramienta). Declarado en
+  el panel en Privacidad > salidas (categoría «Avisos y llamadas al móvil»).
+- **Declaraciones de tienda**: Play Data safety y etiquetas de privacidad de
+  Apple deben decir: identificadores de dispositivo (token push) solo para
+  notificaciones/llamadas, micrófono solo en `/voz` con tu permiso, datos
+  del panel en tu propio PC (no en un servidor del desarrollador). La URL
+  pública de política de privacidad sigue pendiente antes de publicar.
 
 ## Iconos y splash
 
@@ -90,11 +129,13 @@ hoy el push es el de la PWA). Nadie debe pagar nada de esto sin tu sí expreso.
   44px y texto que envuelve sin desbordar; guía/push sin scroll horizontal.
 - [x] Iconos/splash generados tras `PA_MOVIL_NATIVO=1` exacto; sin flag, el
   generador se niega y no escribe.
+- [x] Proyectos `movil/ios/` y `movil/android/` generados y versionados,
+  esquema `asistenta://`, permisos, CallKit/PushKit,
+  ConnectionService/FullScreenIntent, audio Bluetooth y emisor APNs/FCM tras
+  flag sin credenciales (tests estructurales y del emisor en main).
 - [ ] Compilar en Android Studio/Xcode y probar en móvil real (tu PC/Mac):
-  hasta entonces la cáscara es «preparada», no «probada en tienda».
-- [ ] Registrar esquema `asistenta://` y permiso de micrófono nativo al
-  generar android/ios; CallKit/PushKit y push APNs/FCM siguen sin hacer
-  (la llamada de hoy es saliente: abre `/voz` en tu panel).
+  hasta entonces es código completo sin verificar en hardware, no «probado
+  en tienda». Incluye generar iconos/splash antes de compilar.
 
 ### Antes de pagar nada (código/decisión)
 
@@ -107,10 +148,10 @@ hoy el push es el de la PWA). Nadie debe pagar nada de esto sin tu sí expreso.
   guardar nada. Un revisor ya puede recorrer la app sin tu PC ni tu token;
   en la nota de revisión hay que decirlo y explicar el modelo «tu PC es el
   servidor» para el uso real.
-- [ ] **Función nativa que supere «web envuelta»**: Apple rechaza apps que no
-  elevan la experiencia sobre una web reempaquetada (guía 4.2 de revisión).
-  Push nativo, compartir, atajos/widgets o voz nativa tienen que ser reales y
-  visibles para el revisor, no solo la WebView.
+- [x] **Función nativa que supere «web envuelta»** en código: llamada entrante
+  CallKit/ConnectionService, push APNs/FCM, deep-links y demo local. Falta
+  que sea real y visible para el revisor: compilar, firmar con tus cuentas y
+  demostrarla en dispositivo (guía 4.2 de Apple).
 - [ ] **Política de privacidad en URL pública** y declaraciones de datos
   (Play: Data safety; Apple: etiquetas de privacidad). La app en sí solo
   guarda la URL del panel, pero el panel trata datos personales: hay que
@@ -122,10 +163,13 @@ hoy el push es el de la PWA). Nadie debe pagar nada de esto sin tu sí expreso.
 
 - [ ] Cuenta personal de Play Console + verificación de identidad (y de
   dispositivo Android para cuentas personales nuevas).
-- [ ] `cd movil && npm install && npx cap add android` (Android Studio
-  2025.2.1+; Capacitor 8 compila con target API 36, que es el mínimo que Play
-  exige a apps nuevas desde el 31-ago-2026:
+- [ ] `cd movil && npm install` y abrir `movil/android/` en Android Studio
+  2025.2.1+ (ya generado; Capacitor 8 compila con target API 36, que es el
+  mínimo que Play exige a apps nuevas desde el 31-ago-2026:
   [target API](https://developer.android.com/google/play/requirements/target-sdk)).
+- [ ] Proyecto Firebase tuyo: `google-services.json` en `movil/android/app/`
+  (ignorado por git) y cuenta de servicio para el daemon
+  (`PA_FCM_CUENTA_SERVICIO`, fuera del repo).
 - [ ] Generar iconos/splash (arriba) y `npx cap sync android`.
 - [ ] Firmar el AAB y guardar la clave de subida en sitio seguro (perderla
   bloquea actualizaciones).
@@ -141,10 +185,12 @@ hoy el push es el de la PWA). Nadie debe pagar nada de esto sin tu sí expreso.
 
 - [ ] Inscripción individual en el Apple Developer Program (Apple Account con
   2FA y nombre legal; ese nombre sale como vendedor).
-- [ ] Mac con Xcode 26+: `cd movil && npm install && npx cap add ios`,
-  iconos/splash, `npx cap sync ios`.
-- [ ] Permisos con texto claro (micrófono para `/voz`) y nota para el revisor
-  explicando el modelo «tu PC es el servidor» + demo.
+- [ ] Mac con Xcode 26+: `cd movil && npm install`, abrir `movil/ios/`
+  (ya generado), iconos/splash, `npx cap sync ios`, tu equipo de firma.
+- [ ] Capacidad Push Notifications en el App ID, clave `.p8` APNs y
+  `PA_APNS_*` en el `.env` del PC (sandbox/producción según build).
+- [x] Permisos con texto claro (micrófono y Bluetooth en `Info.plist`).
+- [ ] Nota para el revisor explicando el modelo «tu PC es el servidor» + demo.
 - [ ] TestFlight primero (interno, sin revisión pública) y solo después
   envío a revisión de la App Store.
 
@@ -155,9 +201,11 @@ panel a Internet (Funnel/dominio) ni activar push nativo. Todo eso es tuyo.
 
 ## Límites declarados
 
-- La cáscara está preparada y verificada por tests (flag, config, validación
-  de URL, generación de recursos); **no** se ha compilado con Xcode/Android
-  Studio ni probado en un móvil real en esta ronda: eso exige tu Mac/tu móvil.
+- Los proyectos nativos y el emisor están verificados por tests en Linux
+  (estructura, payloads, JWT, flags, registro); **no** se ha compilado con
+  Xcode/Android Studio ni probado push/llamada en un móvil real: eso exige
+  tu Mac, tus cuentas Apple/Firebase y tu móvil. Sin credenciales, el push
+  nativo no manda nada aunque el flag esté a 1.
 - Con la demo local el revisor puede entrar, pero la ficha pública sigue
   necesitando función nativa real (guía 4.2) y política de privacidad:
   hasta entonces, uso propio (APK directo, TestFlight o prueba interna).

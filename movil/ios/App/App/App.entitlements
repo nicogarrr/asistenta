@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<!-- Push APNs + VoIP (PushKit). Xcode lo pasa a "production" al firmar
+	     para TestFlight/App Store con tu equipo de Apple Developer; en
+	     desarrollo es "development" y el daemon usa PA_APNS_ENTORNO=sandbox. -->
+	<key>aps-environment</key>
+	<string>development</string>
+</dict>
+</plist>

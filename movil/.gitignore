@@ -1,2 +1,18 @@
 node_modules/
 assets/
+
+# Iconos/splash generados (sin binarios en el repo): se regeneran con
+# PA_MOVIL_NATIVO=1 node movil/generar-recursos.mjs && npx @capacitor/assets generate
+android/app/src/main/res/drawable*/splash.png
+android/app/src/main/res/mipmap*/ic_launcher*.png
+ios/App/App/Assets.xcassets/AppIcon.appiconset/*.png
+ios/App/App/Assets.xcassets/Splash.imageset/*.png
+
+# Credenciales y firma: nunca en el repo
+*.p8
+*cuenta-servicio*.json
+*service-account*.json
+android/app/google-services.json
+android/*.jks
+android/*.keystore
+ios/App/App/GoogleService-Info.plist
