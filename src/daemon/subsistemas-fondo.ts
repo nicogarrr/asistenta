@@ -55,10 +55,10 @@ import {
   notaEpisodiosRecientes,
 } from '../memory/carpeta.js';
 import { consolidationDue, runConsolidation } from '../memory/consolidate.js';
-import { generarResumenesEpisodicos } from '../memory/episodica-resumenes.js';
 import type { DocMemory } from '../memory/docs.js';
 import { createEntityExtractorFromConfig } from '../memory/entity-extract.js';
 import type { EntityGraphStore } from '../memory/entity-graph.js';
+import { generarResumenesEpisodicos } from '../memory/episodica-resumenes.js';
 import type { InstinctStore } from '../memory/instincts.js';
 import type { RecallTelemetry } from '../memory/recall-telemetry.js';
 import { recallHealth } from '../memory/recall-telemetry.js';
