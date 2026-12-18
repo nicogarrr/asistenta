@@ -321,7 +321,10 @@ describe('páginas: sin token maestro guardado ni en URL', () => {
   it('sandbox visible: auditoría lo señala y el estado del panel lo lleva', () => {
     const snapshot = snapshotFromEnv({ PA_SHELL_SANDBOX: 'off' });
     expect(renderSecurityAudit(snapshot)).toContain('sandbox-off');
-    const cli = readFileSync(new URL('../src/cli.ts', import.meta.url), 'utf8');
+    // Troceo PR5: sandboxDoctorLines lo usa doctorCommand en comandos-locales; el resto sigue en cli.ts.
+    const cli =
+      readFileSync(new URL('../src/cli.ts', import.meta.url), 'utf8') +
+      readFileSync(new URL('../src/daemon/comandos-locales.ts', import.meta.url), 'utf8');
     expect(cli).toContain('sandboxShell');
     expect(cli).toContain('sandboxDoctorLines');
     expect(cli).toContain('securityAuditCommand');
