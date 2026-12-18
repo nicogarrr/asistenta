@@ -52,7 +52,13 @@ import { log } from '../log.js';
 import { listCaptureDevices } from '../screen/media.js';
 import { Mutex, withTimeout } from '../utils.js';
 import { WHISPER_SAMPLE_RATE } from './audio.js';
-import { loadWhisperPipeline, SMALL_STT_MODEL, setWakeListening, usingWhisper } from './stt.js';
+import {
+  loadWhisperPipeline,
+  SMALL_STT_MODEL,
+  setWakeListening,
+  usingWhisper,
+  whisperCached,
+} from './stt.js';
 import { OWW_FRAME_SAMPLES, OwwWakeDetector } from './wakeword-oww.js';
 
 /**
@@ -519,6 +525,18 @@ type WakeAsrPipeline = (
  */
 function loadWakePipeline(model: string): Promise<WakeAsrPipeline> {
   return loadWhisperPipeline(model) as unknown as Promise<WakeAsrPipeline>;
+}
+
+let warmConversation: Promise<unknown> | undefined;
+
+/** Prepara el motor local; nunca recibe audio ni inicia un turno. */
+export function prepareConversationTranscriber(): void {
+  if (warmConversation || !whisperCached(DEFAULT_MODEL)) return;
+  warmConversation = usingWhisper(DEFAULT_MODEL, () => loadWhisperPipeline(DEFAULT_MODEL, true))
+    .catch(() => undefined)
+    .finally(() => {
+      warmConversation = undefined;
+    });
 }
 
 /**

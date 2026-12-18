@@ -529,6 +529,7 @@ import { speakerProfilesFile } from './voice/voice-cli.js';
 import { createTtsConVozLocal } from './voice/voz-local.js';
 import {
   defaultTranscriber,
+  prepareConversationTranscriber,
   stripWakeWord,
   WakeWordListener,
   wakeVadEnabled,
@@ -6025,6 +6026,7 @@ async function serveCommand(control?: ControlStartup): Promise<number> {
         speakerRejected++;
         log.info('voz no enrolada rechazada en la conversación', { total: speakerRejected });
       },
+      prepareTranscriber: prepareConversationTranscriber,
       transcriber: (samples) => defaultTranscriber(samples),
       // Hablar mientras piensa: corrige el turno en curso (como /steer) o, con una
       // orden exacta de parar, lo aborta (como /stop). Nada en marcha: se descarta.
