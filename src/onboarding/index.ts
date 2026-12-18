@@ -1,7 +1,7 @@
 /**
  * Onboarding + doctor + auditoría de seguridad estilo OpenClaw.
  * Ver docs/openclaw-onboarding.md. Módulo puro: no lee disco, ni red, ni
- * secretos, y no toca `cli.ts` (el cableado de comandos va aparte).
+ * secretos. El cableado de comandos vive en `src/integracion/onboarding-cli.ts`.
  */
 
 export type { DoctorCheck, EstadoCheck, InformeDoctor } from './doctor.js';
