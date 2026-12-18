@@ -10,7 +10,7 @@ import { SUBAGENT_DEFAULT_LIMITS, type SubagentPool } from '../src/core/subagent
 import { createDelegateTool } from '../src/tools/delegate.js';
 
 // `delegate` en segundo plano: la subtarea larga corre aparte, el turno termina ya y
-// el resultado entra después en el mismo hilo. Límites 2/2/25 iguales; el hijo no
+// el resultado entra después en el mismo hilo. Límites 2/4/25 iguales; el hijo no
 // hereda aprobaciones; /stop lo corta.
 
 type Req = { signal?: AbortSignal; specialist?: string; context?: Record<string, unknown> };
@@ -92,20 +92,43 @@ describe('delegate background: true', () => {
     await expect(jobs[1]?.run(new AbortController().signal)).rejects.toThrow(/sin devolver/);
   });
 
-  it('con especialista no va en segundo plano: espera como siempre', async () => {
-    const { pool, seen } = fakePool(async () => ({ text: 'Hecho.' }));
-    let asked = 0;
+  it('especialista de solo lectura sí va en segundo plano; especialista con efectos queda bloqueado', async () => {
+    const { pool, seen } = fakePool(async () => ({ text: 'Resumen correo.' }));
+    const jobs: BackgroundJob[] = [];
     const tool = createDelegateTool(pool, () => 0, {
       parentTools: () => [],
-      background: () => {
-        asked++;
+      background: (job) => {
+        jobs.push(job);
         return true;
       },
     });
-    const r = await tool.execute('t', { task: 'x', specialist: 'correo', background: true });
-    expect(asked).toBe(0);
+    const ok = await tool.execute('t1', { task: 'x', specialist: 'correo', background: true });
+    expect(jobs).toHaveLength(1);
+    expect(ok.details.background).toBe(true);
+    expect(ok.details.specialist).toBe('correo');
+    expect(textOf(ok)).toMatch(/Empezado en segundo plano/);
+    await expect(jobs[0]?.run(new AbortController().signal)).resolves.toBe('Resumen correo.');
     expect(seen).toHaveLength(1);
-    expect(textOf(r)).not.toMatch(/segundo plano/);
+    expect(seen[0]?.specialist).toBe('correo');
+
+    const blocked = await tool.execute('t2', {
+      task: 'pon la tele',
+      specialist: 'tv',
+      background: true,
+    });
+    expect(jobs).toHaveLength(1);
+    expect(seen).toHaveLength(1);
+    expect(blocked.details.error).toMatch(/aprobación en vivo/i);
+    expect(textOf(blocked)).toMatch(/aprobación en vivo/i);
+
+    const blockedMovil = await tool.execute('t3', {
+      task: 'toca el botón',
+      specialist: 'movil',
+      background: true,
+    });
+    expect(jobs).toHaveLength(1);
+    expect(seen).toHaveLength(1);
+    expect(blockedMovil.details.error).toMatch(/aprobación en vivo/i);
   });
 
   it('si no se puede lanzar aparte (tope, panel), se hace esperando', async () => {
@@ -118,10 +141,10 @@ describe('delegate background: true', () => {
     expect(seen).toHaveLength(1);
   });
 
-  it('los límites del pool siguen en 2 de profundidad, 2 a la vez y 25 llamadas', () => {
+  it('los límites del pool siguen en 2 de profundidad, 4 a la vez y 25 llamadas', () => {
     expect(SUBAGENT_DEFAULT_LIMITS).toMatchObject({
       maxDepth: 2,
-      maxConcurrent: 2,
+      maxConcurrent: 4,
       maxToolCalls: 25,
     });
   });

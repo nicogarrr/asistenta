@@ -18,7 +18,7 @@ import { createDelegateTool } from '../tools/delegate.js';
 import type { AgentRunResult } from './agent.js';
 import { PersonalAgent } from './agent.js';
 import type { BackgroundJob } from './background-delegate.js';
-import type { BudgetBrakeRun } from './budget-brake.js';
+import { type BudgetBrakeRun, cheapModelFor } from './budget-brake.js';
 import { SPECIALIST_READ_TOOLS, type SpecialistSpec, specialistAllowsCall } from './specialists.js';
 import { SubagentPool, type SubagentPoolOptions } from './subagent.js';
 import {
@@ -253,6 +253,25 @@ function recordChildUsage(
   }
 }
 
+/**
+ * Modelo rápido/barato para subagentes de solo lectura: prioriza
+ * PA_SUBAGENT_FAST_MODEL, luego PA_MODELO_RAPIDO, PA_UTILITY_MODEL y por último
+ * `cheapModelFor(config, config.model)`. `off`/`0`/`false` lo desactiva.
+ */
+export function resolveSubagentFastConfig(
+  config: Config,
+  env: NodeJS.ProcessEnv = process.env,
+): Config {
+  const raw = (env.PA_SUBAGENT_FAST_MODEL ?? '').trim();
+  if (['off', '0', 'false'].includes(raw.toLowerCase())) return config;
+  const candidate =
+    [raw, env.PA_MODELO_RAPIDO, env.PA_UTILITY_MODEL]
+      .map((v) => v?.trim() ?? '')
+      .find((v) => v.length > 0) || cheapModelFor(config, config.model);
+  if (!candidate || candidate === config.model) return config;
+  return { ...config, model: candidate };
+}
+
 /** `makeChild` real: historial nuevo, Gate propia y toolset ya aislado por spec. */
 export function createChildFactory(
   options: ChildFactoryOptions,
@@ -270,10 +289,16 @@ export function createChildFactory(
             spec.signal.aborted ? Promise.resolve(false) : approve(question, spec.signal),
           )
         : createChildGate(options, spec.specialist);
+    const baseConfig = !spec.specialist?.effectful
+      ? resolveSubagentFastConfig(options.config)
+      : options.config;
+    const explicitModel = spec.model?.trim();
     const config: Config = {
-      ...options.config,
+      ...baseConfig,
+      ...(explicitModel ? { model: explicitModel } : {}),
       maxToolCalls: Math.max(0, Math.min(spec.maxToolCalls, options.config.maxToolCalls)),
     };
+    spec.setModel?.(config.model);
     const workText = spec.specialist ? undefined : spec.budgetWorkText;
     const brake = options.budgetBrake;
     const needsDesktop =
@@ -304,11 +329,11 @@ export function createChildFactory(
           r = await agent.run(prompt);
         } catch (error) {
           if (!spec.specialist?.effectful)
-            recordChildUsage(usageSession, config, undefined, spec.signal.aborted);
+            recordChildUsage(usageSession, options.config, undefined, spec.signal.aborted);
           throw error;
         }
         if (!spec.specialist?.effectful)
-          recordChildUsage(usageSession, config, r, spec.signal.aborted);
+          recordChildUsage(usageSession, options.config, r, spec.signal.aborted);
         return {
           text: r.text,
           toolCalls: r.toolCalls,

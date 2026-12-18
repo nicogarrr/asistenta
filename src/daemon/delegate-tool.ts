@@ -7,6 +7,7 @@ import type { AgentTool } from '@earendil-works/pi-agent-core';
 import type { Config } from '../config.js';
 import type { BackgroundJob } from '../core/background-delegate.js';
 import { BudgetBrakeStore, budgetBrakeDecision, cheapModelFor } from '../core/budget-brake.js';
+import type { SubagentStatus } from '../core/subagent.js';
 import { createDelegateWiring } from '../core/subagent-wiring.js';
 import { localDay, usageToday } from '../core/usage.js';
 import { paths } from '../paths.js';
@@ -71,4 +72,43 @@ export function delegateTool(
 /** Pool del wiring de delegación (para reanudar trabajos de fondo al arrancar). */
 export function delegatePool(): ReturnType<typeof createDelegateWiring>['pool'] | undefined {
   return delegateWiring?.pool;
+}
+
+export interface LiveSubagentView {
+  id: string;
+  especialista: string;
+  label: string;
+  modelo?: string;
+  estado: SubagentStatus;
+  enFondo: boolean;
+  iniciadoEn: number;
+  duracionMs: number;
+}
+
+/** Vista limpia de los subagentes registrados en el pool para el panel web. */
+export function listLiveSubagents(): LiveSubagentView[] {
+  const pool = delegatePool();
+  if (!pool) return [];
+  const now = Date.now();
+  return pool.list().map((info) => {
+    const iniciadoEn = info.startedAt ?? info.queuedAt;
+    const duracionMs = info.durationMs ?? Math.max(0, now - iniciadoEn);
+    return {
+      id: info.id,
+      especialista: info.specialist ?? info.role ?? 'explorer',
+      label: info.label,
+      ...(info.model ? { modelo: info.model } : {}),
+      estado: info.status,
+      enFondo: info.background === true,
+      iniciadoEn,
+      duracionMs,
+    };
+  });
+}
+
+/** Corta un subagente vivo concreto desde el panel web. */
+export function abortLiveSubagent(id: string): boolean {
+  const pool = delegatePool();
+  if (!pool) return false;
+  return pool.close(id, undefined, 'Cortado desde el panel web.').ok;
 }
