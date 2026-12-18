@@ -14,13 +14,15 @@
  */
 import { leerCalendario } from '../conexiones/calendario.js';
 import { ConexionDenegada, type RegistroConexiones } from '../conexiones/ficha.js';
+import { leerPrsAbiertas } from '../conexiones/github.js';
 import { type BuscarCorreo, leerCorreo } from '../conexiones/gmail.js';
 import { buscarGmailOAuth } from '../conexiones/gmail-oauth.js';
 import { leerCalendarioOAuth } from '../conexiones/oauth-marco.js';
 import { GoogleAuth, GoogleNotConnectedError, type GoogleVault } from '../google/oauth.js';
 import { type SpotifyDeps, spotifyDo } from '../spotify.js';
 import { lineaLimpia } from '../tools/conexiones-leer.js';
-import { type OrbitPanel, type OrbitTool, orbitToolsPorDefecto } from './core.js';
+import { filtrarArchivos, filtrarImagenes, type OrbitAsistenteBridge } from './asistente.js';
+import type { OrbitPanel, OrbitTool } from './core.js';
 
 export const FLAG_ORBIT_CONECTORES = 'PA_ORBIT_CONECTORES';
 
@@ -42,6 +44,8 @@ export interface OrbitConectoresDeps {
   /** Deps de Spotify (env + bóveda); sin ellas el panel dice cómo conectarlo. */
   spotify?: SpotifyDeps;
   buscarCorreo?: BuscarCorreo;
+  leerPrs?: typeof leerPrsAbiertas;
+  asistente?: OrbitAsistenteBridge;
   fetchFn?: typeof fetch;
   now?: () => number;
 }
@@ -181,6 +185,87 @@ function toolCalendario(deps: OrbitConectoresDeps): OrbitTool {
   };
 }
 
+function toolGithub(deps: OrbitConectoresDeps): OrbitTool {
+  const leerPrs = deps.leerPrs ?? leerPrsAbiertas;
+  return {
+    intent: 'github',
+    soloLocal: true,
+    run: async () => {
+      const ficha = deps.registro
+        .listar()
+        .find((f) => f.conector === 'github' && f.estado === 'conectada');
+      if (!ficha || ficha.recursos.length === 0) {
+        return panel('github', 'GitHub', [
+          'No hay GitHub conectado. Usa /conexiones → Conectar una app → GitHub o «pa conexiones conectar github dueño/repo».',
+        ]);
+      }
+      const lineas: string[] = [];
+      for (const repo of ficha.recursos.slice(0, 3)) {
+        try {
+          const prs = await leerPrs(deps.registro, ficha.id, repo, { fetch: deps.fetchFn });
+          for (const pr of prs) {
+            const borrador = pr.borrador ? ' [borrador]' : '';
+            lineas.push(`#${pr.numero} ${pr.titulo}${borrador} (${repo})`);
+            if (lineas.length >= MAX_LINEAS) break;
+          }
+        } catch (e) {
+          lineas.push(`${repo}: ${motivo(e)}`);
+        }
+        if (lineas.length >= MAX_LINEAS) break;
+      }
+      if (lineas.length === 0) {
+        lineas.push('No hay PRs abiertas en los repositorios conectados.');
+      }
+      return panel('github', 'GitHub', lineas);
+    },
+  };
+}
+
+/** Herramienta de resultados respaldada por Asistenta (o mensaje honesto si no está conectada). */
+export function orbitToolResultados(asistente?: OrbitAsistenteBridge): OrbitTool {
+  if (!asistente) {
+    return {
+      intent: 'resultados',
+      soloLocal: true,
+      run: async () =>
+        panel('resultados', 'Resultados', ['Sin fuente de resultados conectada todavía.']),
+    };
+  }
+  return {
+    intent: 'resultados',
+    soloLocal: true,
+    run: async (orden, signal) => {
+      const r = await asistente.chat(orden, signal);
+      if (!r.ok) {
+        return {
+          ...panel('resultados', 'Resultados', [motivo(new Error(r.error))]),
+          fuente: 'asistente',
+        };
+      }
+      const rawLineas = r.text
+        .split(/\r?\n/)
+        .map((l) => l.trim())
+        .filter(Boolean);
+      const imagenes = filtrarImagenes(r.images);
+      const archivos = filtrarArchivos(r.files);
+      return {
+        ...panel(
+          'resultados',
+          'Resultados',
+          rawLineas.length > 0 ? rawLineas : ['Sin datos de resultados.'],
+        ),
+        fuente: 'asistente',
+        ...(imagenes ? { imagenes } : {}),
+        ...(archivos ? { archivos } : {}),
+      };
+    },
+  };
+}
+
+function toolResultados(deps: OrbitConectoresDeps): OrbitTool {
+  return orbitToolResultados(deps.asistente);
+}
+
 function toolMusica(deps: OrbitConectoresDeps): OrbitTool {
   return {
     intent: 'musica',
@@ -214,11 +299,10 @@ function toolMusica(deps: OrbitConectoresDeps): OrbitTool {
 
 /**
  * Herramientas con conectores reales. Tareas viene del panel (recuentos);
- * resultados sigue sin fuente y lo dice. Todas `soloLocal`: la página se
- * sirve con CSP local y sin scripts de terceros.
+ * GitHub lee PRs en solo lectura y resultados delega en Asistenta si está conectada.
+ * Todas `soloLocal`: la página se sirve con CSP local y sin scripts de terceros.
  */
 export function orbitToolsConectores(deps: OrbitConectoresDeps): OrbitTool[] {
-  const porDefecto = new Map(orbitToolsPorDefecto().map((t) => [t.intent, t]));
   const tareas: OrbitTool = deps.tareas ?? {
     intent: 'tareas',
     soloLocal: true,
@@ -227,12 +311,12 @@ export function orbitToolsConectores(deps: OrbitConectoresDeps): OrbitTool[] {
         'Tareas no disponibles: el panel local no está en marcha o su token no coincide. Arranca Asistenta y vuelve a abrir Orbit.',
       ]),
   };
-  const resultados = porDefecto.get('resultados') as OrbitTool;
   return [
     tareas,
     toolCorreo(deps),
     toolCalendario(deps),
-    { ...resultados, soloLocal: true },
+    toolGithub(deps),
+    toolResultados(deps),
     toolMusica(deps),
   ];
 }

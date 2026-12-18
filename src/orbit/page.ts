@@ -3,12 +3,7 @@
  * y el detector de manos solo se inician a petición de la persona.
  */
 export function orbitPage(
-  opts: {
-    vozLive?: boolean;
-    asistente?: boolean;
-    stardive?: boolean;
-    conectores?: boolean;
-  } = {},
+  opts: { vozLive?: boolean; asistente?: boolean; stardive?: boolean; conectores?: boolean } = {},
 ): string {
   const vozLive = opts.vozLive === true;
   const asistente = opts.asistente === true;
@@ -168,6 +163,7 @@ export function orbitPage(
   #jarvis-core.fase-alerta{border-color:var(--crimson);box-shadow:0 0 26px rgba(251,113,133,.55)}
   #jarvis-core.fase-alerta .core-ring-ext,
   #jarvis-core.fase-alerta .core-center{stroke:var(--crimson)}
+  #jarvis-core.manos-libres .core-halo{stroke:rgba(52,211,153,.6);stroke-width:2.4}
   .hud-title-wrap{display:flex;flex-direction:column;min-width:0}
   h1{font-size:19px;font-weight:700;letter-spacing:.12em;text-transform:uppercase;margin:0;color:var(--cyan)}
   .hud-sub{font:600 10px/1.2 var(--mono);letter-spacing:.16em;color:var(--muted);text-transform:uppercase}
@@ -218,17 +214,21 @@ export function orbitPage(
     border:1px solid rgba(56,242,230,.32);background:rgba(10,27,44,.72);color:#d6f5ff;
   }
   .chip-util{margin-left:auto;border-color:rgba(14,165,233,.4);color:var(--sky)}
+  .chip-util + .chip-util{margin-left:0}
+  #manos-libres[aria-pressed="true"]{background:rgba(16,185,129,.22);border-color:var(--emerald);color:#d1fae5;box-shadow:0 0 12px rgba(52,211,153,.35)}
   #paneles{
     display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,280px),1fr));gap:14px;
     align-content:start;align-items:start;min-height:0;overflow:auto;overscroll-behavior:contain;padding:4px;
   }
   .panel{
+    --panel-scale:1;
     position:relative;min-width:0;overflow-wrap:anywhere;
     background:var(--glass);backdrop-filter:blur(18px);-webkit-backdrop-filter:blur(18px);
     border:1px solid rgba(56,242,230,.42);border-radius:16px;padding:14px 16px;
     box-shadow:0 12px 32px rgba(2,8,20,.65),inset 0 0 18px rgba(56,242,230,.06);
     animation:holo-in .22s ease-out;
   }
+  .panel.panel-streaming{border-color:var(--amber);box-shadow:0 0 24px rgba(251,191,36,.22),inset 0 0 18px rgba(56,242,230,.08)}
   .panel::before,.panel::after{
     content:'';position:absolute;width:12px;height:12px;pointer-events:none;
     border-color:var(--cyan);border-style:solid;opacity:.75;
@@ -296,11 +296,12 @@ export function orbitPage(
   .stardive-plat[aria-pressed="true"]{background:rgba(56,242,230,.22);border-color:var(--cyan);color:#fff}
   .panel-accion{margin-top:8px}
   #barra{
-    max-width:960px;display:grid;grid-template-columns:auto minmax(0,1fr) auto auto auto;gap:8px;
+    max-width:960px;display:grid;grid-template-columns:auto minmax(0,1fr) auto auto auto auto;gap:8px;
     padding:8px;border-radius:18px;
     background:var(--glass-strong);backdrop-filter:blur(18px);-webkit-backdrop-filter:blur(18px);
     border:1px solid var(--border);box-shadow:0 8px 28px rgba(2,8,20,.65);
   }
+  #cancelar-stream{background:rgba(244,63,94,.22);border-color:var(--crimson);color:#ffe4e6;font-weight:700}
   #orden{
     min-width:0;width:100%;padding:11px 14px;border-radius:12px;
     border:1px solid rgba(56,242,230,.35);background:rgba(4,12,24,.9);color:var(--text);font:inherit;
@@ -391,7 +392,7 @@ export function orbitPage(
       <details class="cuentas-app">
         <summary>GitHub</summary>
         <p>Solo lectura de PRs en los repositorios que elijas. Hoy usa un token limitado a esos repositorios, no un inicio de sesión con GitHub. No pegues el token en Orbit ni en el chat.</p>
-        <p>En el chat privado de Asistenta: <strong>/conexiones → Conectar una app → GitHub</strong>. La cuenta se usa en Asistenta; Orbit no muestra PRs todavía.</p>
+        <p>En el chat privado de Asistenta: <strong>/conexiones → Conectar una app → GitHub</strong>. Con conectores activos, di «github» o «mis PRs» para ver las PR abiertas.</p>
         <a href="https://github.com/nicogarrr/asistenta/blob/main/docs/conectores-1-paso.md" target="_blank" rel="noopener noreferrer">Ver los pasos de GitHub</a>
       </details>
       <details class="cuentas-app">
@@ -405,9 +406,11 @@ export function orbitPage(
     <button type="button" class="chip-accion" data-orden="tareas">Tareas</button>
     <button type="button" class="chip-accion" data-orden="correo">Correo</button>
     <button type="button" class="chip-accion" data-orden="calendario">Calendario</button>
+    <button type="button" class="chip-accion" data-orden="github">GitHub</button>
     <button type="button" class="chip-accion" data-orden="música">Música</button>
     <button type="button" class="chip-accion" data-orden="stardive">Stardive</button>
     <button type="button" id="acceso-asistenta" class="chip-accion">Asistenta</button>
+    <button type="button" id="manos-libres" class="chip-accion chip-util" aria-pressed="false">Manos libres</button>
     <button type="button" id="reordenar" class="chip-accion chip-util">Reordenar</button>
   </nav>
 </header>
@@ -423,6 +426,7 @@ export function orbitPage(
   <button id="modo-orden" type="button" aria-label="Modo de orden: Auto" title="Cambiar modo: Auto / Asistenta / Paneles">Auto</button>
   <input id="orden" autocomplete="off" placeholder="¿Qué quieres abrir?" aria-label="Orden para Orbit" enterkeyhint="go">
   <button id="enviar" type="button" aria-controls="paneles">Abrir</button>
+  <button id="cancelar-stream" type="button" hidden>Detener</button>
   <button id="hablar" type="button" aria-pressed="false">Hablar</button>
   <button id="cerrar" type="button" aria-controls="paneles" aria-keyshortcuts="Escape">Cerrar todo</button>
 </div>
@@ -452,6 +456,8 @@ export function orbitPage(
   var botonTts = document.getElementById('voz-tts');
   var aprobacionesEl = document.getElementById('aprobaciones');
   var modoOrdenBtn = document.getElementById('modo-orden');
+  var cancelarStreamBtn = document.getElementById('cancelar-stream');
+  var manosLibresBtn = document.getElementById('manos-libres');
   var hudCanvas = document.getElementById('hud-canvas');
   var hudCtx = hudCanvas && typeof hudCanvas.getContext === 'function' ? hudCanvas.getContext('2d') : null;
   var lightbox = document.getElementById('lightbox');
@@ -460,6 +466,8 @@ export function orbitPage(
 
   var pendiente = null, escucha = null, camara = null, grabacion = null, pendienteVoz = null;
   var llamada = null, audioPcActual = null, urlAudioPcActual = null;
+  var streamAbort = null, manosLibres = false, ultimaFirmaCanvasDaemon = '', zoomBimanual = null, rearmTimer = null;
+  var WAKE_RE = /^\\s*(?:okey\\s+|oye\\s+|hey\\s+)?(?:jarvis|asistenta|orbit)[\\s,:]+(.+)$/i;
   var ttsActivo = true;
   var modoActual = 'auto';
   var modos = ['auto', 'asistenta', 'paneles'];
@@ -467,6 +475,22 @@ export function orbitPage(
   var topZ = 1;
   var firmaAprobaciones = '';
   var sesionRevocada = false;
+
+  function interpretarAprobacion(texto){
+    var t = String(texto || '').trim().replace(/[.!¡¿?]+$/g, '').trim();
+    if (!t) return null;
+    if (/^(?:aprueba(?:\\s+una\\s+vez)?|acepta|permite)$/i.test(t)) return 'once';
+    if (/^(?:deniega|rechaza|cancela|no\\s+apruebes)$/i.test(t)) return 'deny';
+    return null;
+  }
+
+  function aplicarTransformPanel(el){
+    if (!el || !el.style) return;
+    var x = el._hudX || 0, y = el._hudY || 0, s = el._hudScale || 1;
+    if (typeof el.style.setProperty === 'function') el.style.setProperty('--panel-scale', s.toFixed(3));
+    if (x === 0 && y === 0 && s === 1) { el.style.transform = ''; return; }
+    el.style.transform = 'translate3d(' + x + 'px,' + y + 'px,0)' + (s !== 1 ? ' scale(' + s.toFixed(3) + ')' : '');
+  }
 
   function fijarFase(fase){
     if (!coreBtn || !coreBtn.classList) return;
@@ -530,10 +554,14 @@ export function orbitPage(
   function decir(texto){
     estado.textContent = texto;
     silenciar();
-    if (!ttsActivo) return;
+    if (!ttsActivo) {
+      if (manosLibres && VOZ_LIVE) rearmarManosLibres();
+      return;
+    }
     try {
       var u = new SpeechSynthesisUtterance(texto);
       u.lang = 'es-ES';
+      if (manosLibres && VOZ_LIVE) u.onend = function(){ rearmarManosLibres(); };
       speechSynthesis.speak(u);
     } catch(e) {}
   }
@@ -610,13 +638,20 @@ export function orbitPage(
   }
 
   var canvasActual = null;
-  function accionCanvas(panelId, actionId){
+  function accionCanvas(panelId, actionId, canvasIdOverride){
     var eventId = 'orbit-' + Date.now() + '-' + Math.random().toString(36).slice(2, 10);
+    var cid = canvasIdOverride || (canvasActual ? canvasActual.canvasId : 'orbit');
     fetch('/api/orbit/canvas/action?t=' + encodeURIComponent(tk), {
       method: 'POST', headers: {'content-type':'application/json'},
-      body: JSON.stringify({ canvasId: canvasActual ? canvasActual.canvasId : 'orbit', panelId: panelId, actionId: actionId, eventId: eventId })
-    }).then(function(r){ return r.json(); }).then(function(d){
+      body: JSON.stringify({ canvasId: cid, panelId: panelId, actionId: actionId, eventId: eventId })
+    }).then(function(r){ return r.json().then(function(d){ return { ok: r.ok, d: d }; }); }).then(function(res){
+      var d = res.d;
+      if (!res.ok || (d && d.ok === false)) {
+        estado.textContent = (d && typeof d.error === 'string' && d.error) || 'No he podido ejecutar esa acción.';
+        return;
+      }
       if (d && !d.duplicate && typeof d.url === 'string') window.open(d.url, '_blank', 'noopener,noreferrer');
+      else if (canvasIdOverride) { estado.textContent = 'Acción enviada.'; consultarEstado(); }
     }).catch(function(){ estado.textContent = 'No he podido ejecutar esa acción.'; });
   }
 
@@ -644,7 +679,7 @@ export function orbitPage(
   }
 
   // Render A2UI: componentes de la lista cerrada de Canvas, texto plano siempre.
-  function pintarComponente(d, c, panel){
+  function pintarComponente(d, c, panel, canvasIdOverride){
     var el;
     if (c.kind === 'heading') { el = document.createElement(c.level === 1 ? 'h3' : 'h4'); el.textContent = c.text; }
     else if (c.kind === 'text') { el = document.createElement('p'); agregarTextoHolografico(el, c.text); }
@@ -690,7 +725,7 @@ export function orbitPage(
       el = document.createElement('button'); el.type = 'button'; el.className = 'panel-accion';
       var accion = (panel.actions || []).find(function(a){ return a.id === c.actionId; });
       el.textContent = c.label || (accion && accion.label) || 'Abrir';
-      el.onclick = function(){ accionCanvas(panel.id, c.actionId); };
+      el.onclick = function(){ accionCanvas(panel.id, c.actionId, canvasIdOverride); };
     }
     else return;
     d.appendChild(el);
@@ -738,7 +773,7 @@ export function orbitPage(
       var dx = moviendo.bx + (e.clientX - moviendo.sx);
       var dy = moviendo.by + (e.clientY - moviendo.sy);
       panelEl._hudX = dx; panelEl._hudY = dy;
-      panelEl.style.transform = 'translate3d(' + dx + 'px,' + dy + 'px,0)';
+      aplicarTransformPanel(panelEl);
     });
     function soltar(){
       if (!moviendo) return;
@@ -818,9 +853,10 @@ export function orbitPage(
     d.appendChild(bar);
   }
 
-  function construirPanel(p, i){
+  function construirPanel(p, i, canvasIdOverride){
     var d = document.createElement('section'); d.className = 'panel';
-    d._hudX = 0; d._hudY = 0;
+    if (p.id === 'asistente') d.id = 'panel-asistente';
+    d._hudX = 0; d._hudY = 0; d._hudScale = 1;
     var cab = document.createElement('div'); cab.className = 'panel-head';
     var h = document.createElement('h2'); h.id = 'panel-' + i; h.textContent = p.titulo;
     var badge = document.createElement('span'); badge.className = 'panel-badge';
@@ -839,7 +875,7 @@ export function orbitPage(
     habilitarArrastrePanel(cab, d);
 
     if (p.canvas && Array.isArray(p.canvas.components)) {
-      p.canvas.components.forEach(function(c){ pintarComponente(d, c, p.canvas); });
+      p.canvas.components.forEach(function(c){ pintarComponente(d, c, p.canvas, canvasIdOverride); });
     } else {
       p.lineas.forEach(function(l){
         var par = document.createElement('p');
@@ -894,10 +930,60 @@ export function orbitPage(
 
   function pintar(lista, canvas){
     canvasActual = canvas || null;
+    var daemonEls = Array.from(paneles.querySelectorAll('[data-canvas-origen="daemon"]'));
     var fragmento = document.createDocumentFragment();
     lista.forEach(function(p, i){ fragmento.appendChild(construirPanel(p, i)); });
+    daemonEls.forEach(function(el){ fragmento.appendChild(el); });
     paneles.replaceChildren(fragmento);
     paneles.scrollTop = 0;
+  }
+
+  function extraerCanvasDaemon(raw){
+    if (!raw || typeof raw !== 'object') return null;
+    var st = raw.state && typeof raw.state === 'object' ? raw.state : raw;
+    if (!st || typeof st !== 'object') return null;
+    if (st.dismissed === true) {
+      return {
+        canvasId: typeof st.canvasId === 'string' && st.canvasId ? st.canvasId : 'daemon',
+        revision: typeof st.revision === 'number' ? st.revision : 0,
+        panels: [],
+        dismissed: true
+      };
+    }
+    if (!Array.isArray(st.panels)) return null;
+    return {
+      canvasId: typeof st.canvasId === 'string' && st.canvasId ? st.canvasId : 'daemon',
+      revision: typeof st.revision === 'number' ? st.revision : 0,
+      panels: st.panels,
+      dismissed: false
+    };
+  }
+
+  function renderizarCanvasDaemon(rawCanvas){
+    var cv = extraerCanvasDaemon(rawCanvas);
+    var firma = cv ? (cv.canvasId + ':' + cv.revision + ':' + (cv.dismissed ? 'dismissed' : JSON.stringify(cv.panels))) : '';
+    if (firma === ultimaFirmaCanvasDaemon) return;
+    ultimaFirmaCanvasDaemon = firma;
+    var previos = paneles.querySelectorAll('[data-canvas-origen="daemon"]');
+    for (var i = 0; i < previos.length; i++) previos[i].remove();
+    if (!cv || cv.dismissed || !cv.panels.length) return;
+    var frag = document.createDocumentFragment();
+    cv.panels.forEach(function(cp, idx){
+      if (!cp || typeof cp !== 'object') return;
+      var el = construirPanel({
+        id: cp.id || ('daemon-' + idx),
+        intent: 'asistente',
+        fuente: 'A2UI',
+        titulo: cp.title || cp.id || 'Canvas',
+        lineas: [],
+        canvas: cp
+      }, 'daemon-' + idx, cv.canvasId);
+      el.setAttribute('data-canvas-origen', 'daemon');
+      el.setAttribute('data-canvas-id', cv.canvasId);
+      if (cp.id) el.setAttribute('data-panel-id', cp.id);
+      frag.appendChild(el);
+    });
+    paneles.appendChild(frag);
   }
 
   function terminarOrden(abortar){
@@ -907,10 +993,24 @@ export function orbitPage(
       clearTimeout(anterior.plazo);
       if (abortar) anterior.control.abort();
     }
+    streamAbort = null;
+    if (cancelarStreamBtn) cancelarStreamBtn.hidden = true;
+    var ps = document.getElementById('panel-asistente');
+    if (ps && ps.classList) ps.classList.remove('panel-streaming');
     paneles.setAttribute('aria-busy', 'false');
     if (!llamada && !escucha && !grabacion) fijarFase('reposo');
   }
+  function desactivarManosLibres(){
+    if (rearmTimer) { clearTimeout(rearmTimer); rearmTimer = null; }
+    manosLibres = false;
+    if (manosLibresBtn) {
+      manosLibresBtn.setAttribute('aria-pressed', 'false');
+      manosLibresBtn.textContent = 'Manos libres';
+    }
+    if (coreBtn && coreBtn.classList) coreBtn.classList.remove('manos-libres');
+  }
   function cerrarTodo(){
+    if (streamAbort) { try { streamAbort.abort(); } catch(e) {} streamAbort = null; }
     terminarOrden(true);
     terminarEscucha(true);
     terminarGrabacion(true);
@@ -923,6 +1023,7 @@ export function orbitPage(
   // El navegador puede conservar el DOM al volver con Atrás. Al salir o
   // perder la sesión no dejamos ni el resultado anterior ni la orden escrita.
   function limpiarVista(){
+    desactivarManosLibres();
     terminarOrden(true);
     terminarEscucha(true);
     terminarGrabacion(true);
@@ -932,6 +1033,7 @@ export function orbitPage(
     paneles.replaceChildren();
     if (aprobacionesEl) aprobacionesEl.replaceChildren();
     firmaAprobaciones = '';
+    ultimaFirmaCanvasDaemon = '';
     entrada.value = '';
     estado.textContent = bienvenida;
     apagarCamara();
@@ -950,33 +1052,62 @@ export function orbitPage(
       });
   }
 
-  async function ordenar(texto, modoForzado){
-    texto = texto.trim();
-    if (!texto || (pendiente && pendiente.texto === texto)) return;
-    terminarEscucha(true);
-    terminarGrabacion(true);
-    terminarOrden(true);
-    silenciar();
-    // Abortar ahorra trabajo del navegador. La identidad también protege
-    // tras cada await si ya venía una respuesta o se estaba leyendo el JSON.
-    var actual = { texto: texto, control: new AbortController() };
-    pendiente = actual;
-    paneles.setAttribute('aria-busy', 'true');
-    estado.textContent = 'Consultando…';
-    fijarFase('pensando');
-    var modo = modoForzado || modoActual;
-    var ruta = modo === 'asistenta' ? '/api/orbit/chat' : '/api/orbit/orden';
-    var cuerpo = modo === 'asistenta' ? { texto: texto } : { orden: texto };
-    var tiempoLimite = modo === 'asistenta' ? 60000 : 20000;
-    actual.plazo = setTimeout(function(){
-      if (pendiente !== actual) return;
-      terminarOrden(true);
-      fallo('La consulta tarda demasiado. Inténtalo de nuevo.');
-    }, tiempoLimite);
+  function actualizarCuerpoStream(contenedor, texto){
+    var frag = document.createDocumentFragment();
+    var lineas = String(texto || '').split(/\\r?\\n/);
+    for (var i = 0; i < lineas.length; i++) {
+      var par = document.createElement('p');
+      agregarTextoHolografico(par, lineas[i]);
+      frag.appendChild(par);
+    }
+    contenedor.replaceChildren(frag);
+  }
+
+  async function resolverAprobacion(id, decision, cardEl){
+    if (!EN_NAVEGADOR) return;
     try {
-      var respuesta = await fetch(ruta + '?t=' + encodeURIComponent(tk), {
+      var r = await fetch('/api/orbit/aprobar?t=' + encodeURIComponent(tk), {
         method: 'POST', headers: {'content-type':'application/json'},
-        body: JSON.stringify(cuerpo), signal: actual.control.signal
+        body: JSON.stringify({ id: id, decision: decision })
+      });
+      if (r.status === 401 || r.status === 403) {
+        sesionRevocada = true;
+        limpiarVista();
+        decir((r.status === 401 ? 'Sesión no válida.' : 'Acceso denegado.') + ' Abre el último enlace de Orbit que muestra Asistenta.');
+        return;
+      }
+      if (!r.ok) { decir('No se pudo enviar la decisión.'); return; }
+      firmaAprobaciones = '';
+      if (cardEl && cardEl.parentNode) cardEl.remove();
+      decir(decision === 'deny' ? 'Aprobación denegada.' : 'Aprobación concedida.');
+      consultarEstado();
+    } catch(e) {
+      decir('Error al enviar la aprobación.');
+    }
+  }
+
+  async function preguntarAsistente(texto, actual){
+    streamAbort = actual.control;
+    if (cancelarStreamBtn) cancelarStreamBtn.hidden = false;
+    var usarStream = typeof ReadableStream !== 'undefined';
+    var respuesta = null;
+    if (usarStream) {
+      respuesta = await fetch('/api/orbit/chat/stream?t=' + encodeURIComponent(tk), {
+        method: 'POST',
+        headers: {'content-type':'application/json', accept: 'application/x-ndjson'},
+        body: JSON.stringify({ texto: texto }),
+        signal: actual.control.signal
+      });
+      if (pendiente !== actual) return;
+      if (respuesta.status === 404 || respuesta.status === 405 || !respuesta.body || typeof respuesta.body.getReader !== 'function') {
+        if (respuesta.body && typeof respuesta.body.cancel === 'function') { try { respuesta.body.cancel(); } catch(e) {} }
+        respuesta = null;
+      }
+    }
+    if (!respuesta) {
+      respuesta = await fetch('/api/orbit/chat?t=' + encodeURIComponent(tk), {
+        method: 'POST', headers: {'content-type':'application/json'},
+        body: JSON.stringify({ texto: texto }), signal: actual.control.signal
       });
       if (pendiente !== actual) return;
       if (!respuesta.ok) {
@@ -1001,12 +1132,12 @@ export function orbitPage(
         else decir(datos.resumen);
         return;
       }
-      if (modo === 'asistenta' && datos && typeof datos === 'object' && !('error' in datos)) {
+      if (datos && typeof datos === 'object' && !('error' in datos)) {
         var textoAsis = typeof datos.text === 'string' ? datos.text :
           (typeof datos.respuesta === 'string' ? datos.respuesta : (typeof datos.resumen === 'string' ? datos.resumen : ''));
         if (textoAsis.trim()) {
           pintar([{
-            id: 'asistenta', intent: 'asistente', fuente: 'ASISTENTA',
+            id: 'asistente', intent: 'asistente', fuente: 'ASISTENTA',
             titulo: 'Asistenta',
             lineas: [textoAsis],
             imagenes: datos.imagenes || datos.images,
@@ -1019,6 +1150,150 @@ export function orbitPage(
         }
       }
       fallo('La respuesta de Orbit no es válida.');
+      return;
+    }
+
+    if (!respuesta.ok) {
+      if (respuesta.status === 401 || respuesta.status === 403) {
+        sesionRevocada = true;
+        limpiarVista();
+        var motivoS = respuesta.status === 401 ? 'Sesión no válida.' : 'Acceso denegado.';
+        decir(motivoS + ' Abre el último enlace de Orbit que muestra Asistenta.');
+      } else {
+        fallo('No he podido actualizar los paneles. Inténtalo de nuevo.');
+      }
+      return;
+    }
+
+    var panelStream = construirPanel({ id: 'asistente', intent: 'asistente', fuente: 'ASISTENTA', titulo: 'Asistenta', lineas: [] }, 'asistente');
+    panelStream.id = 'panel-asistente';
+    if (panelStream.classList) panelStream.classList.add('panel-streaming');
+    var cuerpoStream = document.createElement('div');
+    cuerpoStream.className = 'stream-cuerpo';
+    panelStream.appendChild(cuerpoStream);
+    pintar([], null);
+    paneles.insertBefore(panelStream, paneles.firstChild);
+
+    var reader = respuesta.body.getReader();
+    var decoder = typeof TextDecoder !== 'undefined' ? new TextDecoder() : null;
+    var buf = '', textoAcum = '', finalizado = false;
+    function manejarLinea(linea){
+      var limpia = linea.trim();
+      if (!limpia || finalizado) return;
+      var ev;
+      try { ev = JSON.parse(limpia); } catch(e) { return; }
+      if (!ev || typeof ev !== 'object') return;
+      if (ev.type === 'delta' && typeof ev.delta === 'string') {
+        textoAcum += ev.delta;
+        actualizarCuerpoStream(cuerpoStream, textoAcum);
+        estado.textContent = 'Asistenta respondiendo…';
+        return;
+      }
+      if (ev.type === 'error') {
+        finalizado = true;
+        if (panelStream.classList) panelStream.classList.remove('panel-streaming');
+        fijarFase('alerta');
+        fallo((typeof ev.error === 'string' && ev.error) || 'No he podido hablar con Asistenta.');
+        return;
+      }
+      if (ev.type === 'done') {
+        finalizado = true;
+        if (panelStream.classList) panelStream.classList.remove('panel-streaming');
+        if (ev.cerrarTodo) { cerrarTodo(); return; }
+        if (resultadoValido(ev)) {
+          pintar(ev.paneles, ev.canvas);
+          decir(ev.resumen);
+        } else if (textoAcum.trim()) {
+          pintar([{
+            id: 'asistente', intent: 'asistente', fuente: 'ASISTENTA',
+            titulo: 'Asistenta',
+            lineas: textoAcum.split(/\\r?\\n/).filter(Boolean),
+            imagenes: ev.imagenes || ev.images,
+            archivos: ev.archivos || ev.files
+          }], ev.canvas);
+          decir(typeof ev.resumen === 'string' && ev.resumen.trim() ? ev.resumen : textoAcum.slice(0, 260));
+        }
+      }
+    }
+
+    while (!finalizado) {
+      var chunk = await reader.read();
+      if (pendiente !== actual) { try { reader.cancel(); } catch(e) {} return; }
+      if (chunk.done) break;
+      buf += decoder ? decoder.decode(chunk.value, { stream: true }) : String(chunk.value || '');
+      var idx = buf.indexOf('\\n');
+      while (idx >= 0) {
+        manejarLinea(buf.slice(0, idx));
+        buf = buf.slice(idx + 1);
+        if (finalizado) break;
+        idx = buf.indexOf('\\n');
+      }
+    }
+    if (!finalizado && buf.trim()) manejarLinea(buf);
+    if (panelStream.classList) panelStream.classList.remove('panel-streaming');
+  }
+
+  async function ordenar(texto, modoForzado){
+    texto = texto.trim();
+    if (!texto) return;
+    var primeraAprob = aprobacionesEl ? aprobacionesEl.querySelector('[data-aprobar-id]') : null;
+    var decAprob = primeraAprob ? interpretarAprobacion(texto) : null;
+    if (primeraAprob && decAprob) {
+      var idAprob = primeraAprob.getAttribute('data-aprobar-id');
+      if (idAprob) { resolverAprobacion(idAprob, decAprob, primeraAprob); return; }
+    }
+    if (pendiente && pendiente.texto === texto) return;
+    terminarEscucha(true);
+    terminarGrabacion(true);
+    terminarOrden(true);
+    silenciar();
+    // Abortar ahorra trabajo del navegador. La identidad también protege
+    // tras cada await si ya venía una respuesta o se estaba leyendo el JSON.
+    var actual = { texto: texto, control: new AbortController() };
+    pendiente = actual;
+    paneles.setAttribute('aria-busy', 'true');
+    estado.textContent = 'Consultando…';
+    fijarFase('pensando');
+    var modo = modoForzado || modoActual;
+    var tiempoLimite = modo === 'asistenta' ? 120000 : 20000;
+    actual.plazo = setTimeout(function(){
+      if (pendiente !== actual) return;
+      terminarOrden(true);
+      fallo('La consulta tarda demasiado. Inténtalo de nuevo.');
+    }, tiempoLimite);
+    try {
+      if (modo === 'asistenta') {
+        await preguntarAsistente(texto, actual);
+        return;
+      }
+      var respuesta = await fetch('/api/orbit/orden?t=' + encodeURIComponent(tk), {
+        method: 'POST', headers: {'content-type':'application/json'},
+        body: JSON.stringify({ orden: texto }), signal: actual.control.signal
+      });
+      if (pendiente !== actual) return;
+      if (!respuesta.ok) {
+        if (respuesta.status === 401 || respuesta.status === 403) {
+          sesionRevocada = true;
+          limpiarVista();
+          var motivo = respuesta.status === 401 ? 'Sesión no válida.' : 'Acceso denegado.';
+          decir(motivo + ' Abre el último enlace de Orbit que muestra Asistenta.');
+        } else if (respuesta.status === 400) {
+          fallo('No he entendido la orden. Prueba con «tareas» o «música».');
+        } else {
+          fallo('No he podido actualizar los paneles. Inténtalo de nuevo.');
+        }
+        return;
+      }
+      var datos = await respuesta.json();
+      if (pendiente !== actual) return;
+      if (resultadoValido(datos)) {
+        if (datos.cerrarTodo) { cerrarTodo(); return; }
+        pintar(datos.paneles, datos.canvas);
+        if (datos.audio) { estado.textContent = datos.resumen; reproducirAudioPc(datos.audio, datos.resumen); }
+        else decir(datos.resumen);
+        return;
+      }
+      fallo('La respuesta de Orbit no es válida.');
     } catch(e) {
       if (pendiente === actual) fallo('No he podido hablar con Asistenta en este PC.');
     } finally {
@@ -1027,6 +1302,14 @@ export function orbitPage(
   }
 
   document.getElementById('enviar').onclick = function(){ ordenar(entrada.value); };
+  if (cancelarStreamBtn) {
+    cancelarStreamBtn.onclick = function(){
+      if (streamAbort) { try { streamAbort.abort(); } catch(e) {} streamAbort = null; }
+      terminarOrden(true);
+      estado.textContent = 'Respuesta detenida.';
+      fijarFase('reposo');
+    };
+  }
   entrada.addEventListener('keydown', function(e){
     if (e.key === 'Enter' && !e.repeat && !e.isComposing) ordenar(entrada.value);
   });
@@ -1079,8 +1362,8 @@ export function orbitPage(
     reordenarBtn.onclick = function(){
       var lista = paneles.querySelectorAll('.panel');
       for (var i = 0; i < lista.length; i++) {
-        lista[i]._hudX = 0; lista[i]._hudY = 0;
-        lista[i].style.transform = '';
+        lista[i]._hudX = 0; lista[i]._hudY = 0; lista[i]._hudScale = 1;
+        aplicarTransformPanel(lista[i]);
         lista[i].style.zIndex = '';
       }
       estado.textContent = 'Paneles reordenados.';
@@ -1228,10 +1511,11 @@ export function orbitPage(
             var reproductor = new Audio(urlAudio);
             audioPcActual = reproductor;
             fijarFase('hablando');
-            reproductor.onended = function(){ if (audioPcActual === reproductor) { liberarAudioPc(); fijarFase('reposo'); } };
+            reproductor.onended = function(){ if (audioPcActual === reproductor) { liberarAudioPc(); fijarFase('reposo'); if (manosLibres && VOZ_LIVE) rearmarManosLibres(); } };
             reproductor.play();
           } catch(e) { if (textoFinal) decir(textoFinal); }
-        } else if (textoFinal) decir(textoFinal);
+        } else if (textoFinal) { decir(textoFinal); }
+        else if (manosLibres && VOZ_LIVE) { rearmarManosLibres(); }
       } else if (m.tipo === 'error') {
         terminarLlamada(m.mensaje || 'La voz en vivo ha fallado. Escribe la orden.');
       }
@@ -1430,40 +1714,66 @@ export function orbitPage(
     if (!llamada && !grabacion && !pendiente && !pendienteVoz) fijarFase('reposo');
     if (abortar && previa) { try { previa.abort(); } catch(e) {} }
   }
-  hablar.onclick = function(){
-    if (document.hidden) return;
-    if (VOZ_LIVE) { hablarVozLive(); return; }
-    if (ASISTENTE && EN_NAVEGADOR && typeof MediaRecorder === 'function') { hablarMediaRecorder(); return; }
-    if (escucha) { terminarEscucha(true); estado.textContent = 'Dictado cancelado.'; return; }
+  function iniciarDictado(continuo){
     if (!Rec) { decir('Este navegador no transcribe voz; escribe la orden o usa el dictado del teclado.'); return; }
-    terminarOrden(true);
-    silenciar();
+    if (!continuo) { terminarOrden(true); silenciar(); }
     try {
       var rec = new Rec();
       escucha = rec;
-      rec.lang = 'es-ES'; rec.interimResults = false;
+      rec.lang = 'es-ES';
+      rec.interimResults = false;
+      if (continuo) rec.continuous = true;
       hablar.textContent = 'Parar';
       hablar.setAttribute('aria-pressed','true');
-      estado.textContent = 'Escuchando…';
+      estado.textContent = continuo ? 'Manos libres activo: di «Jarvis, ...»' : 'Escuchando…';
       fijarFase('escuchando');
       rec.onresult = function(e){
         if (escucha !== rec) return;
-        terminarEscucha(false);
-        var texto = (e.results?.[0]?.[0]?.transcript || '').trim();
-        if (!texto) { estado.textContent = 'No se detectó voz.'; return; }
-        entrada.value = texto;
-        ordenar(texto);
+        var resIdx = e && e.results && e.results.length ? e.results.length - 1 : 0;
+        var texto = (e.results?.[resIdx]?.[0]?.transcript || '').trim();
+        if (!continuo) {
+          terminarEscucha(false);
+          if (!texto) { estado.textContent = 'No se detectó voz.'; return; }
+          entrada.value = texto;
+          ordenar(texto);
+          return;
+        }
+        if (!texto) return;
+        var primeraAprob = aprobacionesEl ? aprobacionesEl.querySelector('[data-aprobar-id]') : null;
+        if (primeraAprob && interpretarAprobacion(texto)) {
+          ordenar(texto);
+          return;
+        }
+        var mWake = WAKE_RE.exec(texto);
+        if (mWake && mWake[1]) {
+          var cmd = mWake[1].trim();
+          entrada.value = cmd;
+          ordenar(cmd);
+        } else {
+          estado.textContent = 'Manos libres: di «Jarvis, ...»';
+        }
       };
       rec.onerror = function(e){
         if (escucha !== rec) return;
         terminarEscucha(false);
-        estado.textContent = e.error === 'not-allowed'
-          ? 'Micrófono no disponible. Escribe la orden o revisa los permisos.'
-          : 'No te he oído bien. Prueba otra vez o escribe la orden.';
+        if (e.error === 'not-allowed') {
+          desactivarManosLibres();
+          estado.textContent = 'Micrófono no disponible. Escribe la orden o revisa los permisos.';
+          return;
+        }
+        if (continuo && manosLibres && !document.hidden && !sesionRevocada) {
+          rearmarManosLibres();
+          return;
+        }
+        estado.textContent = 'No te he oído bien. Prueba otra vez o escribe la orden.';
       };
       rec.onend = function(){
         if (escucha !== rec) return;
         terminarEscucha(false);
+        if (continuo && manosLibres && !document.hidden && !sesionRevocada) {
+          rearmarManosLibres();
+          return;
+        }
         estado.textContent = 'No se detectó voz.';
       };
       rec.start();
@@ -1471,6 +1781,42 @@ export function orbitPage(
       terminarEscucha(true);
       estado.textContent = 'No se pudo iniciar el dictado. Escribe la orden.';
     }
+  }
+  function rearmarManosLibres(){
+    if (!manosLibres || document.hidden || sesionRevocada) return;
+    if (rearmTimer) clearTimeout(rearmTimer);
+    rearmTimer = setTimeout(function(){
+      rearmTimer = null;
+      if (!manosLibres || document.hidden || sesionRevocada || llamada || escucha || grabacion) return;
+      if (VOZ_LIVE) { hablarVozLive(); return; }
+      if (Rec) { iniciarDictado(true); }
+    }, 450);
+  }
+  if (manosLibresBtn) {
+    manosLibresBtn.onclick = function(){
+      if (document.hidden) return;
+      manosLibres = !manosLibres;
+      manosLibresBtn.setAttribute('aria-pressed', manosLibres ? 'true' : 'false');
+      manosLibresBtn.textContent = manosLibres ? 'Manos libres ON' : 'Manos libres';
+      if (coreBtn && coreBtn.classList) coreBtn.classList.toggle('manos-libres', manosLibres);
+      if (manosLibres) {
+        if (VOZ_LIVE) { if (!llamada) hablarVozLive(); }
+        else if (Rec) { if (!escucha) iniciarDictado(true); }
+        else if (ASISTENTE && EN_NAVEGADOR && typeof MediaRecorder === 'function') { if (!grabacion) hablarMediaRecorder(); }
+        else { desactivarManosLibres(); decir('Este navegador no admite escucha continua; usa Hablar o escribe la orden.'); }
+      } else {
+        if (rearmTimer) { clearTimeout(rearmTimer); rearmTimer = null; }
+        if (escucha) terminarEscucha(true);
+        estado.textContent = 'Modo manos libres desactivado.';
+      }
+    };
+  }
+  hablar.onclick = function(){
+    if (document.hidden) return;
+    if (VOZ_LIVE) { hablarVozLive(); return; }
+    if (ASISTENTE && EN_NAVEGADOR && typeof MediaRecorder === 'function') { hablarMediaRecorder(); return; }
+    if (escucha) { terminarEscucha(true); estado.textContent = 'Dictado cancelado.'; return; }
+    iniciarDictado(false);
   };
 
   function pintarAprobaciones(lista){
@@ -1483,6 +1829,7 @@ export function orbitPage(
     var frag = document.createDocumentFragment();
     items.forEach(function(a){
       var card = document.createElement('div'); card.className = 'aprobacion-card';
+      card.setAttribute('data-aprobar-id', String(a.id));
       var info = document.createElement('div'); info.className = 'aprobacion-info';
       var tag = document.createElement('span'); tag.className = 'aprobacion-tag'; tag.textContent = 'Gate · Aprobación requerida';
       var tit = document.createElement('p'); tit.className = 'aprobacion-titulo';
@@ -1501,7 +1848,7 @@ export function orbitPage(
         try {
           var r = await fetch('/api/orbit/aprobar?t=' + encodeURIComponent(tk), {
             method: 'POST', headers: {'content-type':'application/json'},
-            body: JSON.stringify({ id: a.id, aprobado: aprobado, decision: aprobado ? 'once' : 'deny' })
+            body: JSON.stringify({ id: a.id, decision: aprobado ? 'once' : 'deny' })
           });
           if (r.status === 401 || r.status === 403) {
             sesionRevocada = true;
@@ -1573,6 +1920,7 @@ export function orbitPage(
         }
       }
       pintarAprobaciones((d.asistente && Array.isArray(d.asistente.aprobaciones) ? d.asistente.aprobaciones : null) || d.aprobaciones || d.pendientes || d.approvals || []);
+      if (d.asistente && d.asistente.canvas !== undefined) renderizarCanvasDaemon(d.asistente.canvas);
     } catch(e) {}
   }
   if (EN_NAVEGADOR) {
@@ -1615,7 +1963,7 @@ export function orbitPage(
     window.addEventListener('resize', ajustarHudCanvas);
   }
 
-  function dibujarHud(lm, ahora, pinza, px, py, vidW, vidH, escala){
+  function dibujarHud(lm, ahora, pinza, px, py, vidW, vidH, escala, zoomInfo){
     if (!hudCtx || !hudCanvas) return;
     var vw = typeof innerWidth === 'number' ? innerWidth : 1280;
     var vh = typeof innerHeight === 'number' ? innerHeight : 720;
@@ -1704,6 +2052,21 @@ export function orbitPage(
         hudCtx.beginPath(); hudCtx.arc(px, py, 26, 0, Math.PI * 2); hudCtx.stroke();
       }
     }
+    if (zoomInfo) {
+      hudCtx.strokeStyle = 'rgba(56, 242, 230, 0.92)';
+      hudCtx.lineWidth = 2.5;
+      hudCtx.beginPath();
+      hudCtx.moveTo(zoomInfo.x1, zoomInfo.y1);
+      hudCtx.lineTo(zoomInfo.x2, zoomInfo.y2);
+      hudCtx.stroke();
+      hudCtx.fillStyle = '#38f2e6';
+      hudCtx.beginPath(); hudCtx.arc(zoomInfo.x1, zoomInfo.y1, 6, 0, Math.PI * 2); hudCtx.fill();
+      hudCtx.beginPath(); hudCtx.arc(zoomInfo.x2, zoomInfo.y2, 6, 0, Math.PI * 2); hudCtx.fill();
+      var zmx = (zoomInfo.x1 + zoomInfo.x2) / 2, zmy = (zoomInfo.y1 + zoomInfo.y2) / 2;
+      hudCtx.font = '700 13px ui-monospace, Consolas, monospace';
+      hudCtx.fillStyle = '#e6f6ff';
+      hudCtx.fillText(zoomInfo.ratio.toFixed(2) + 'x', zmx + 8, zmy - 8);
+    }
     hudCtx.restore();
   }
 
@@ -1715,6 +2078,7 @@ export function orbitPage(
     if (cursor.classList) cursor.classList.remove('pinzando');
     setHoverEl(null);
     pinzaDrag = null;
+    zoomBimanual = null;
     smoothX = null; smoothY = null;
     ondas = []; estela = [];
     limpiarHudCanvas();
@@ -1757,6 +2121,7 @@ export function orbitPage(
   };
   document.addEventListener('visibilitychange', function(){
     if (document.hidden) {
+      desactivarManosLibres();
       if (escucha) {
         terminarEscucha(true);
         estado.textContent = 'Dictado cancelado al ocultar esta pestaña.';
@@ -1778,10 +2143,18 @@ export function orbitPage(
       if (camara !== actual) return;
       var fileset = await v.FilesetResolver.forVisionTasks('/mediapipe/wasm');
       if (camara !== actual) return;
-      var detector = await v.HandLandmarker.createFromOptions(fileset, {
-        baseOptions: { modelAssetPath: '/mediapipe/hand_landmarker.task' },
-        runningMode: 'VIDEO', numHands: 1
-      });
+      var detector;
+      try {
+        detector = await v.HandLandmarker.createFromOptions(fileset, {
+          baseOptions: { modelAssetPath: '/mediapipe/hand_landmarker.task' },
+          runningMode: 'VIDEO', numHands: 2
+        });
+      } catch(errOpt) {
+        detector = await v.HandLandmarker.createFromOptions(fileset, {
+          baseOptions: { modelAssetPath: '/mediapipe/hand_landmarker.task' },
+          runningMode: 'VIDEO', numHands: 1
+        });
+      }
       if (camara !== actual) { detector.close(); return; }
       actual.detector = detector;
       estadoCamara.textContent = 'Pinza para pulsar o arrastrar paneles. Barrido para cerrar todo.';
@@ -1798,7 +2171,8 @@ export function orbitPage(
       try {
         var ahora = typeof performance !== 'undefined' ? performance.now() : Date.now();
         var r = detector.detectForVideo(video, ahora);
-        var lm = r.landmarks && r.landmarks[0];
+        var manosArr = Array.isArray(r.landmarks) ? r.landmarks : [];
+        var lm = manosArr[0];
         var vw = typeof innerWidth === 'number' ? innerWidth : 1280;
         var vh = typeof innerHeight === 'number' ? innerHeight : 720;
         var vidW = video.videoWidth || vw;
@@ -1811,9 +2185,10 @@ export function orbitPage(
           pinzando = false;
           if (pinzaDrag && pinzaDrag.panel.classList) pinzaDrag.panel.classList.remove('arrastrando');
           pinzaDrag = null;
+          zoomBimanual = null;
           smoothX = null; smoothY = null;
           historial = [];
-          dibujarHud(null, ahora, false, null, null, vidW, vidH, escala);
+          dibujarHud(null, ahora, false, null, null, vidW, vidH, escala, null);
           return;
         }
         var x = 1 - lm[8].x, y = lm[8].y;
@@ -1830,6 +2205,42 @@ export function orbitPage(
 
         var pinza = Math.hypot(lm[4].x - lm[8].x, lm[4].y - lm[8].y) < 0.045;
         if (cursor.classList) cursor.classList.toggle('pinzando', pinza);
+
+        // Zoom bimanual cuando ambas manos están en pinza.
+        var zoomInfo = null;
+        var lm2 = manosArr[1];
+        if (manosArr.length >= 2 && lm2 && lm2[4] && lm2[8]) {
+          var pinza2 = Math.hypot(lm2[4].x - lm2[8].x, lm2[4].y - lm2[8].y) < 0.045;
+          if (pinza && pinza2) {
+            var cx1 = vw / 2 + ((1 - (lm[4].x + lm[8].x) / 2) - 0.5) * vidW * escala;
+            var cy1 = vh / 2 + (((lm[4].y + lm[8].y) / 2) - 0.5) * vidH * escala;
+            var cx2 = vw / 2 + ((1 - (lm2[4].x + lm2[8].x) / 2) - 0.5) * vidW * escala;
+            var cy2 = vh / 2 + (((lm2[4].y + lm2[8].y) / 2) - 0.5) * vidH * escala;
+            var distBim = Math.hypot(cx2 - cx1, cy2 - cy1);
+            if (!zoomBimanual && distBim > 10) {
+              var elMid = typeof document.elementFromPoint === 'function' ? document.elementFromPoint((cx1 + cx2) / 2, (cy1 + cy2) / 2) : null;
+              var panelZoom = (hoverEl && hoverEl.closest && hoverEl.closest('.panel')) ||
+                (elMid && elMid.closest && elMid.closest('.panel')) ||
+                paneles.querySelector('.panel');
+              if (panelZoom) {
+                zoomBimanual = { baseDist: distBim, baseScale: panelZoom._hudScale || 1, panel: panelZoom };
+              }
+            }
+            if (zoomBimanual && zoomBimanual.panel) {
+              var nuevoScale = Math.max(0.7, Math.min(1.65, zoomBimanual.baseScale * (distBim / Math.max(10, zoomBimanual.baseDist))));
+              zoomBimanual.panel._hudScale = nuevoScale;
+              aplicarTransformPanel(zoomBimanual.panel);
+              zoomInfo = { x1: cx1, y1: cy1, x2: cx2, y2: cy2, ratio: nuevoScale };
+            }
+            if (pinzaDrag && pinzaDrag.panel.classList) pinzaDrag.panel.classList.remove('arrastrando');
+            pinzaDrag = null;
+            pinzando = true;
+            historial = [];
+            dibujarHud(lm, ahora, true, px, py, vidW, vidH, escala, zoomInfo);
+            return;
+          }
+        }
+        zoomBimanual = null;
 
         var el = typeof document.elementFromPoint === 'function' ? document.elementFromPoint(px, py) : null;
         var objetivo = el && el.closest ? el.closest('button, a, summary, input, .panel-head, [role="button"]') : el;
@@ -1859,7 +2270,7 @@ export function orbitPage(
           var dy = pinzaDrag.baseY + (py - pinzaDrag.startPy);
           pinzaDrag.panel._hudX = dx;
           pinzaDrag.panel._hudY = dy;
-          pinzaDrag.panel.style.transform = 'translate3d(' + dx + 'px,' + dy + 'px,0)';
+          aplicarTransformPanel(pinzaDrag.panel);
         }
         if (!pinza && pinzaDrag) {
           if (pinzaDrag.panel.classList) pinzaDrag.panel.classList.remove('arrastrando');
@@ -1868,7 +2279,7 @@ export function orbitPage(
 
         pinzando = pinza;
         if (!pinza) estela.push({ x: px, y: py, t: ahora });
-        dibujarHud(lm, ahora, pinza, px, py, vidW, vidH, escala);
+        dibujarHud(lm, ahora, pinza, px, py, vidW, vidH, escala, null);
 
         // La pinza no inicia un barrido ni debe cerrar lo que acaba de abrir.
         if (pinza) { historial = []; return; }
