@@ -8,6 +8,7 @@ import { log } from '../log.js';
 import { sliceSafe } from '../text.js';
 import type { ScreenBackend } from '../tools/computer.js';
 import { TypePartialCancel, UiaOutcomeUnknown, VerifiedTypeTargetLost } from '../tools/computer.js';
+import { focoScript, parseFoco, type VentanaFoco } from './foco.js';
 import {
   escapeForSendKeys,
   highFunctionKeyVirtualKeys,
@@ -44,7 +45,6 @@ import {
   type UiMap,
   uiaControlPatternScript,
 } from './ui-map.js';
-import { focoScript, parseFoco, type VentanaFoco } from './foco.js';
 import { jpegGeometry, parseCaptureGeometry, physicalScript } from './windows-geometry.js';
 
 const execFileAsync = promisify(execFile);
