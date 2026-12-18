@@ -23,8 +23,9 @@ multiusuario, ni URL pública. Eso decide la vía:
 | TWA (Trusted Web Activity) | **Descartada hoy** | Solo Android y exige un origen HTTPS **público** con `/.well-known/assetlinks.json` verificable por Chrome. Publicar el panel (Funnel o dominio abierto) rompe el modelo de seguridad actual: está prohibido en [panel-remoto.md](panel-remoto.md). Si algún día hay dominio público con login de verdad, se reevalúa. |
 
 La cáscara de `movil/` guarda **solo la URL** de tu panel en el móvil; el token
-no lo guarda la cáscara (se pasa una vez al panel, igual que al abrir
-`/?token=…`, y es el panel quien lo recuerda en su origen). La navegación está
+no lo guarda la cáscara (se pasa una vez en el fragmento `#paToken=` y el
+panel lo canjea por una cookie de sesión HttpOnly en su origen, sin guardarlo
+en localStorage ni en la URL). La navegación está
 limitada a `*.ts.net` en `movil/capacitor.config.json`: la app no puede abrir
 cualquier web.
 
