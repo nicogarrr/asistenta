@@ -254,6 +254,14 @@ export function orbitPage(
     font-size:16px;line-height:1;background:rgba(15,34,52,.75);border-color:rgba(56,242,230,.28);color:var(--muted);
   }
   .panel p{margin:5px 0;line-height:1.45}
+  .panel-correo{grid-column:1/-1}
+  .correo-lista{list-style:none;padding:0;margin:0}
+  .correo-fila{display:grid;grid-template-columns:minmax(0,1fr) max-content;gap:2px 12px;padding:11px 0;border-top:1px solid rgba(56,242,230,.16)}
+  .correo-asunto{font-size:15px;line-height:1.35;min-width:0;font-weight:560}
+  .correo-fila.no-leido .correo-asunto{font-weight:730}
+  .correo-meta{grid-column:1/-1;font-size:13px;color:var(--muted);overflow-wrap:anywhere}
+  .correo-estado{font-size:12px;color:var(--cyan);font-weight:650;align-self:start}
+  .bandeja-link{display:inline-flex;align-items:center;min-height:44px;margin-top:6px;color:var(--cyan);text-underline-offset:3px}
   .panel h3,.panel h4{margin:8px 0 4px;color:#bae6fd;letter-spacing:.04em}
   .panel .badge{
     display:inline-block;padding:3px 9px;border-radius:999px;font:600 11px/1.2 var(--mono);
@@ -345,7 +353,7 @@ export function orbitPage(
     #estado-camara{max-height:7vh;overflow:auto}
   }
 </style></head><body>
-<video id="cam" autoplay playsinline muted aria-hidden="true"></video>
+<video id="cam" autoplay playsinline muted aria-hidden="true" hidden></video>
 <div class="hud-grid" aria-hidden="true"></div>
 <div class="hud-scanlines" aria-hidden="true"></div>
 <div class="hud-reticles" aria-hidden="true"></div>
@@ -853,6 +861,38 @@ export function orbitPage(
     d.appendChild(bar);
   }
 
+  function pintarCorreo(d, filas){
+    d.classList.add('panel-correo');
+    var lista = document.createElement('ul');
+    lista.className = 'correo-lista';
+    filas.forEach(function(f){
+      var li = document.createElement('li');
+      li.className = f.leido ? 'correo-fila' : 'correo-fila no-leido';
+      var asunto = document.createElement('span');
+      asunto.className = 'correo-asunto';
+      asunto.textContent = f.asunto;
+      li.appendChild(asunto);
+      if (!f.leido) {
+        var noLeido = document.createElement('span');
+        noLeido.className = 'correo-estado';
+        noLeido.textContent = 'Sin leer';
+        li.appendChild(noLeido);
+      }
+      var meta = document.createElement('span');
+      meta.className = 'correo-meta';
+      meta.textContent = f.remitente + (f.fecha ? ' \u00b7 ' + f.fecha : '');
+      li.appendChild(meta);
+      lista.appendChild(li);
+    });
+    d.appendChild(lista);
+    var link = document.createElement('a');
+    link.className = 'bandeja-link';
+    link.href = 'https://mail.google.com/mail/';
+    link.target = '_blank';
+    link.rel = 'noopener noreferrer';
+    link.textContent = 'Abrir Gmail';
+    d.appendChild(link);
+  }
   function construirPanel(p, i, canvasIdOverride){
     var d = document.createElement('section'); d.className = 'panel';
     if (p.id === 'asistente') d.id = 'panel-asistente';
@@ -874,7 +914,12 @@ export function orbitPage(
     d.appendChild(cab);
     habilitarArrastrePanel(cab, d);
 
-    if (p.canvas && Array.isArray(p.canvas.components)) {
+    if (p.intent === 'correo' && Array.isArray(p.correo) && p.correo.length && p.correo.every(function(f){
+      return f && typeof f.asunto === 'string' && typeof f.remitente === 'string' &&
+        (f.fecha === null || typeof f.fecha === 'string') && typeof f.leido === 'boolean';
+    })) {
+      pintarCorreo(d, p.correo);
+    } else if (p.canvas && Array.isArray(p.canvas.components)) {
       p.canvas.components.forEach(function(c){ pintarComponente(d, c, p.canvas, canvasIdOverride); });
     } else {
       p.lineas.forEach(function(l){
@@ -2085,6 +2130,7 @@ export function orbitPage(
     botonCamara.textContent = 'Activar cámara';
     botonCamara.setAttribute('aria-pressed','false');
     estadoCamara.textContent = mensaje || '';
+    video.hidden = true;
     if (!anterior) return;
     if (anterior.frame != null && typeof cancelAnimationFrame === 'function') cancelAnimationFrame(anterior.frame);
     if (anterior.stream) anterior.stream.getTracks().forEach(function(pista){ pista.stop(); });
@@ -2111,6 +2157,7 @@ export function orbitPage(
         pista.onended = function(){ if (camara === actual) apagarCamara('Cámara desconectada.'); };
       });
       video.srcObject = stream;
+      video.hidden = false;
       botonCamara.textContent = 'Apagar cámara';
       botonCamara.setAttribute('aria-pressed','true');
       estadoCamara.textContent = 'Cámara activa. Preparando gestos…';
