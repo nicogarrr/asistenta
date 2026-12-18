@@ -479,7 +479,6 @@ export function orbitPage(
   function interpretarAprobacion(texto){
     var t = String(texto || '').trim().replace(/[.!¡¿?]+$/g, '').trim();
     if (!t) return null;
-    if (/^(?:aprueba|acepta|permite)\\s+siempre$/i.test(t)) return 'always';
     if (/^(?:aprueba(?:\\s+una\\s+vez)?|acepta|permite)$/i.test(t)) return 'once';
     if (/^(?:deniega|rechaza|cancela|no\\s+apruebes)$/i.test(t)) return 'deny';
     return null;
