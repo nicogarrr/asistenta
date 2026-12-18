@@ -44,7 +44,8 @@ describe('pa opengym: consola en castellano llano', () => {
   });
 
   it('cli.ts usa estos textos en vez de String(err) y del aviso con el vault', () => {
-    const cli = readFileSync(new URL('../src/cli.ts', import.meta.url), 'utf8');
+    // Troceo PR5: openGymCommand vive en comandos-locales.
+    const cli = readFileSync(new URL('../src/daemon/comandos-locales.ts', import.meta.url), 'utf8');
     const i = cli.indexOf('async function openGymCommand');
     const cuerpo = cli.slice(i, cli.indexOf('\n}\n', i));
     expect(cuerpo).toContain('openGymCliError(err)');
