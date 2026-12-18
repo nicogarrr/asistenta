@@ -328,16 +328,24 @@ export function scrubLogText(text: string): string {
         /\b(?:sk-[A-Za-z0-9_-]+|gh[pousr]_[A-Za-z0-9_]+|github_pat_[A-Za-z0-9_]+|xox[baprs]-[A-Za-z0-9-]+)\b/g,
         '[redacted]',
       )
-      // Token de bot de Telegram (`123456789:AA…`, 35 caracteres tras los dos puntos) y
-      // clave de Google/Gemini (`AIza…`): fuera de una URL no los tapaba nada.
-      .replace(/\b\d{6,12}:[A-Za-z0-9_-]{35}(?![A-Za-z0-9_-])/g, '[redacted]')
-      .replace(/\bAIza[0-9A-Za-z_-]{35}(?![A-Za-z0-9_-])/g, '[redacted]')
+      // JWTs (header.payload.signature).
+      .replace(/\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{5,}\b/g, '[redacted]')
+      // Token de bot de Telegram (`123456789:AA…`, 30+ caracteres tras los dos puntos) y
+      // clave de Google/Gemini (`AIza…`, 30+ caracteres): fuera de una URL no los tapaba nada.
+      .replace(/\b\d{6,12}:[A-Za-z0-9_-]{30,}(?![A-Za-z0-9_-])/g, '[redacted]')
+      .replace(/\bAIza[0-9A-Za-z_-]{30,}(?![A-Za-z0-9_-])/g, '[redacted]')
+      // Parámetros secretos de PowerShell (`-Password …`, `-Token "…"`).
+      .replace(
+        /(\B-(?:Password|Pass|Token|ApiKey|Secret|Credential)(?:\s*:\s*|\s+))(?:"(?:\x60[^\r\n]|""|[^"\x60\r\n])*"|'(?:''|[^'\r\n])*'|[^\s;&|<>]+)/gi,
+        '$1[redacted]',
+      )
       // También en castellano: «contraseña: …», «clave=…».
       .replace(/\b(Bearer|Basic)\s+[A-Za-z0-9+/_=.:-]+/gi, '$1 [redacted]')
       .replace(
         /\b(password|passwd|passphrase|pwd|token|secret|api[_-]?key|authorization|cookie|set-cookie|contrase(?:ñ|n)a|clave)\s*[:=]\s*(?:"[^"\r\n]*"|'[^'\r\n]*'|[^\s,;]+)/gi,
         '$1=[redacted]',
       )
+
   );
 }
 
