@@ -81,12 +81,18 @@ process.chdir(join(dirname(fileURLToPath(import.meta.url)), '..'));
 // daemon/comandos-pantalla-temas.ts con dependencias inyectadas
 // (startLiveView/stopLiveView/enqueue tardías, por getter).
 // Presupuesto = cifra medida tras la extracción: 7.528 / 5.860 / 353.
+// Bajada (PR5, 2026-12-18): comandos locales (evolve/openGym/conexiones/
+// vault/doctor/chat/run/pausa) a daemon/comandos-locales.ts, registro de
+// canales a daemon/canales-serve.ts y pantalla/voz/presupuesto/expertos a
+// daemon/superficie-serve.ts. Main venía en 7.780/6.048/362 (por encima
+// del presupuesto por el cableado OpenClaw); presupuesto = cifra medida
+// tras la extracción: 6.879/5.858/333.
 const BUDGET = {
-  cliLines: 7_528,
-  serveLines: 5_860,
-  cliFanout: 353,
-  sccCount: 11,
-  sccMaxSize: 4,
+  cliLines: 6_879,
+  serveLines: 5_858,
+  cliFanout: 333,
+  sccCount: 1,
+  sccMaxSize: 2,
 };
 
 const walk = (d) =>
