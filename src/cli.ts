@@ -479,7 +479,7 @@ import {
 // prepara-viaje (docs/prepara-viaje.md), de solo lectura y sin compra, porque el
 // navegador genérico fallaba en silencio con el autocompletado de renfe.com.
 // `searchRenfe` se llama desde src/tools/prepara-viaje.ts; `createRenfeTool` no se cablea.
-import { sandboxDoctorLines } from './tools/shell-sandbox.js';
+import { sandboxDoctorLines, sandboxMode } from './tools/shell-sandbox.js';
 import { TraficoVistosStore } from './tools/trafico.js';
 import { createTvTool, tvLastOrderAt } from './tools/tv.js';
 import { geocodePlace } from './tools/weather.js';
@@ -2679,6 +2679,20 @@ async function serveCommand(control?: ControlStartup): Promise<number> {
             modelosDisponibles: MODELOS_PANEL,
             threads: threads.size,
             uptimeSeconds: Math.round(process.uptime()),
+            // Seguridad visible en la tarjeta Estado (y en `pa doctor` /
+            // `pa security audit`): sandbox de la shell y sesión web por
+            // cookie, sin ningún secreto.
+            seguridad: {
+              sandboxShell: (() => {
+                const modo = sandboxMode(process.env);
+                return modo.ok
+                  ? modo.mode === 'docker'
+                    ? 'docker (shell aislada en contenedor sin red)'
+                    : 'off (la shell corre en el PC; PA_SHELL_SANDBOX=docker para aislarla)'
+                  : 'INVÁLIDO: revisa PA_SHELL_SANDBOX (off o docker)';
+              })(),
+              sesionWeb: 'cookie HttpOnly (el token no se guarda en el navegador)',
+            },
             // Próximo recordatorio y rutina del dueño (las rutinas arrancan más abajo:
             // antes de eso, o si algo falla, la tarjeta simplemente no los muestra).
             ...(() => {
