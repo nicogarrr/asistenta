@@ -198,7 +198,9 @@ export class ResumenesEpisodicos {
         .all(fila.id) as unknown as TurnoEpisodico[];
       const resumen = resumirTurnos(turnos, fila.title ?? '');
       this.#db
-        .prepare('UPDATE sessions SET ended_at = ?, summary = COALESCE(NULLIF(summary, \'\'), ?) WHERE id = ?')
+        .prepare(
+          "UPDATE sessions SET ended_at = ?, summary = COALESCE(NULLIF(summary, ''), ?) WHERE id = ?",
+        )
         .run(ahora, resumen, fila.id);
       cerradas += 1;
     }
