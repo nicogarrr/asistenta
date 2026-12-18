@@ -1,10 +1,10 @@
 # Canvas/A2UI y multiagente estilo OpenClaw
 
-Piezas nuevas, sin cablear todavía al daemon: protocolo y estado Canvas
-(`src/canvas/`) y la base multiagente (`src/multiagente/`). Están pensadas
-para que el cableado posterior (canales, panel web, delegate) las use tal
-cual, con los tests de `test/openclaw-canvas-multiagente.test.ts` como
-contrato.
+Protocolo y estado Canvas (`src/canvas/`) y base multiagente
+(`src/multiagente/`), cableados al daemon desde `src/integracion/`
+(ver `docs/openclaw-integracion.md`): Canvas vive en el gateway de /app
+y una acción corre un turno real; el inbound enruta por bindings
+unificados al hilo de cada agente.
 
 ## Canvas: paneles declarativos, nunca HTML
 
@@ -103,12 +103,6 @@ gastado vuelve a estar disponible. Pasarse marca el hijo como
 runner. Techos configurables: profundidad de anidamiento y hijos vivos por
 padre.
 
-## Qué falta para cablearlo
+## Cableado
 
-- Que el daemon enrute cada canal por `AgentRegistry.resolveAgent` y ejecute
-  los turnos a través de `LaneQueue` con la session key jerárquica.
-- Que el panel web y los canales con botones pinten Canvas y devuelvan
-  `canvas.action` al `CanvasStore`.
-- Que la herramienta de delegación use `SubagentCoordinator` (hoy el pool de
-  `src/core/subagent.ts` sigue siendo el que corre; este coordinador aporta
-  session keys, presupuesto del padre y anuncio, y puede envolverlo).
+Hecho en `src/integracion/`; ver `docs/openclaw-integracion.md` para las rutas reales y los residuales honestos.
