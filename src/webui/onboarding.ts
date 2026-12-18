@@ -355,7 +355,84 @@ export function renderOnboardingScript(): string {
     notaPush.hidden = !texto;
     notaPush.textContent = texto || '';
   }
-  if (botonPush && 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window) {
+  // App nativa Capacitor (movil/): el bridge inyecta window.Capacitor también
+  // en el panel remoto. Aquí sí hay sesión del panel, así que el registro de
+  // tokens APNs/FCM/VoIP se hace desde la guía, no desde la cáscara.
+  var capPlugins = (window.Capacitor && window.Capacitor.Plugins) || {};
+  var esAppNativa = !!(capPlugins.PushNotifications && capPlugins.AsistentaLlamada);
+  if (esAppNativa && botonPush) {
+    var plataformaNativa = window.Capacitor.getPlatform ? window.Capacitor.getPlatform() : '';
+    function registrarDispositivo(tipo, token) {
+      if (!tipo || !token) return;
+      apiPush('/api/push/nativo/registrar', {
+        dispositivo: { tipo: tipo, token: token },
+        etiqueta: plataformaNativa || 'móvil'
+      }).then(function (r) {
+        if (r && r.ok) {
+          botonPush.textContent = 'Llamadas y avisos activados en este móvil ✓';
+          botonPush.disabled = true;
+          if (botonPushPrueba) botonPushPrueba.hidden = false;
+          decirPush('Listo: este móvil puede recibir avisos y llamadas de Asistenta.');
+        }
+      }).catch(function () {});
+    }
+    capPlugins.PushNotifications.addListener('registration', function (evento) {
+      registrarDispositivo(plataformaNativa === 'ios' ? 'apns' : 'fcm', evento && evento.value);
+    });
+    capPlugins.AsistentaLlamada.addListener('tokenPush', function (evento) {
+      if (evento) registrarDispositivo(evento.tipo, evento.token);
+    });
+    capPlugins.AsistentaLlamada.addListener('llamadaContestada', function () {
+      window.location.assign('/voz?llamar=1');
+    });
+    if (capPlugins.App && capPlugins.App.addListener) {
+      capPlugins.App.addListener('appUrlOpen', function (evento) {
+        var url = evento && evento.url ? String(evento.url) : '';
+        if (url.indexOf('asistenta://llamar') === 0 || url.indexOf('asistenta://voz') === 0) {
+          window.location.assign('/voz?llamar=1');
+        }
+      });
+    }
+    capPlugins.PushNotifications.addListener('pushNotificationActionPerformed', function (evento) {
+      if (evento && evento.actionId === 'CONTESTAR') window.location.assign('/voz?llamar=1');
+    });
+    apiPush('/api/push/nativo').then(function (datos) {
+      if (!datos.activo) {
+        decirPush('App nativa detectada. Para llamadas como llamada del sistema, pon PA_PUSH_NATIVO=1 y tus claves APNs/FCM en el PC (docs/movil-nativo-tiendas.md).');
+        return;
+      }
+      botonPush.hidden = false;
+      botonPush.textContent = 'Activar llamadas y avisos en este móvil';
+    }).catch(function () {});
+    botonPush.addEventListener('click', function () {
+      botonPush.disabled = true;
+      decirPush('Pidiendo permisos de notificaciones, micrófono y Bluetooth…');
+      var pasos = [];
+      if (capPlugins.AsistentaLlamada.requestPermissions) {
+        pasos.push(capPlugins.AsistentaLlamada.requestPermissions().catch(function () {}));
+      }
+      pasos.push(capPlugins.AsistentaLlamada.preparar().catch(function () {}));
+      Promise.all(pasos).then(function () {
+        return capPlugins.PushNotifications.requestPermissions();
+      }).then(function (permiso) {
+        if (permiso && permiso.receive === 'denied') throw new Error('permiso denegado');
+        return capPlugins.PushNotifications.register();
+      }).then(function () {
+        decirPush('Registrando este móvil en tu PC…');
+      }).catch(function (e) {
+        botonPush.disabled = false;
+        decirPush('No se pudo activar: ' + (e && e.message ? e.message : 'error') + '.');
+      });
+    });
+    if (botonPushPrueba) {
+      botonPushPrueba.addEventListener('click', function () {
+        apiPush('/api/push/prueba', {}).then(function (r) {
+          decirPush(r.ok ? 'Aviso de prueba enviado.' : 'No salió el aviso: revisa PA_PUSH_NATIVO y las claves APNs/FCM en el PC.');
+        }).catch(function () { decirPush('No salió el aviso de prueba.'); });
+      });
+    }
+  }
+  if (!esAppNativa && botonPush && 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window) {
     function pintarPushActivo() {
       botonPush.textContent = 'Avisos activados en este dispositivo ✓';
       botonPush.disabled = true;
