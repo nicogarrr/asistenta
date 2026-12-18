@@ -248,6 +248,42 @@ export class PairingNodos {
   }
 
   /**
+   * Concede un grant sin código porque la identidad ya se autenticó por la
+   * otra puerta: el secreto persistente de `src/dispositivos/registro.ts`.
+   * Es la unificación dispositivos+nodos: un solo aparato, una sola
+   * identidad; el registro de dispositivos dice quién es y qué capacidades
+   * aprobó el dueño, y este grant acota la sesión del nodo a los scopes que
+   * el transporte derivó de esas capacidades. Quien llame aquí TIENE que
+   * haber autenticado antes (secreto del dispositivo verificado); llamar
+   * sin autenticar sería regalar un grant. El token devuelto es el mismo
+   * tipo de sesión que el del canje por código y se guarda solo hasheado.
+   */
+  concederGrantAutenticado(
+    nodoId: string,
+    scopes: readonly ScopeNodo[],
+    opciones: { grantTtlMs?: number } = {},
+  ): CanjePairingNodo {
+    if (!esIdNodoValido(nodoId)) {
+      throw new ErrorNodo('pairing-invalido', 'nodoId no válido para conceder grant.');
+    }
+    const scopesValidos = validarScopes(scopes);
+    const grantTtlMs = ttlAcotado(opciones.grantTtlMs, GRANT_NODO_TTL_MS, GRANT_NODO_TTL_MAX_MS);
+    const ahora = this.#ahora();
+    const token = randomBytes(32).toString('base64url');
+    const grant: GrantGuardado = {
+      grantId: randomUUID(),
+      nodoId,
+      scopes: scopesValidos,
+      creadoEn: ahora,
+      caducaEn: ahora + grantTtlMs,
+      revocadoEn: null,
+      tokenHash: hash(token),
+    };
+    this.#grants.set(grant.grantId, grant);
+    return { grant: vistaGrant(grant), token };
+  }
+
+  /**
    * Comprueba el token de sesión que presenta un nodo al registrarse.
    * Devuelve el grant vigente o lanza con el motivo exacto.
    */
