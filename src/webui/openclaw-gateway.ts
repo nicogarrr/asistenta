@@ -1346,6 +1346,9 @@ export function attachOpenClawGateway(
     } catch {
       pathname = '/';
     }
+    // La voz en vivo comparte servidor y puerto: su upgrade lo atiende
+    // voz-live-server.ts, no este gateway.
+    if (pathname === '/api/voz/live') return;
     const isGatewayPath =
       pathname === APP_BASE_PATH ||
       pathname === `${APP_BASE_PATH}/` ||
