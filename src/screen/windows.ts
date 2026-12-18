@@ -44,6 +44,7 @@ import {
   type UiMap,
   uiaControlPatternScript,
 } from './ui-map.js';
+import { focoScript, parseFoco, type VentanaFoco } from './foco.js';
 import { jpegGeometry, parseCaptureGeometry, physicalScript } from './windows-geometry.js';
 
 const execFileAsync = promisify(execFile);
@@ -562,6 +563,20 @@ Add-Type -AssemblyName System.Windows.Forms
         await this.#ps(releaseModifiersScript());
       } catch {}
       throw err;
+    }
+  }
+
+  /**
+   * Ventana en primer plano ahora (guarda de foco/UAC del loop multimodal).
+   * Null si no se puede probar: el veredicto de `foco.ts` falla cerrado.
+   * Sin probar en Windows real en esta ronda.
+   */
+  async focoActual(): Promise<VentanaFoco | null> {
+    try {
+      const { stdout } = await this.#ps(focoScript());
+      return parseFoco(stdout);
+    } catch {
+      return null;
     }
   }
 

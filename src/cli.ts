@@ -216,7 +216,12 @@ import {
   sinMencionDelBot,
   threadForSentIds,
 } from './daemon/inbound.js';
+import { sharedCircuitBreaker } from './core/circuit-breaker.js';
 import { LatencyStats, latencyLine } from './daemon/latency.js';
+import {
+  construirDashboardMultimodal,
+  latenciasMultimodalCompartidas,
+} from './screen/multimodal.js';
 import {
   Latidos,
   latidoLine,
@@ -2734,6 +2739,14 @@ async function serveCommand(control?: ControlStartup): Promise<number> {
           // Vista Actividad: lo que hizo el agente, leído del registro encadenado de llamadas.
           actividad: (q) =>
             panelActividadAsync(undefined, { ...q, acciones: actions.recent(2000) }),
+          // Dashboard multimodal: failover real del proceso y latencias del
+          // loop medidas en este proceso; sin evals corridas aquí, nota null
+          // (el dashboard lo dice, no se inventa una nota).
+          multimodal: () =>
+            construirDashboardMultimodal({
+              latencias: latenciasMultimodalCompartidas,
+              failover: sharedCircuitBreaker.snapshot(),
+            }),
           // Compartimos el corte, no el hilo ni los permisos del DM.
           registrarTurno: (corte) => panelStop.registrar(corte),
           gatewayExtensions: integracion.gatewayHooks(),

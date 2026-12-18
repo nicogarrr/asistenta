@@ -192,6 +192,21 @@ export class ModelCircuitBreaker {
     return undefined;
   }
 
+  /**
+   * Foto de todos los circuitos con fallos, para el dashboard multimodal
+   * (evals/latencias/failover). Solo lectura; ordenada por modelo.
+   */
+  snapshot(now = this.#now()): { modelo: string; fallos: number; kind: CircuitFailureKind; restanteMs: number }[] {
+    return [...this.#states.entries()]
+      .map(([modelo, st]) => ({
+        modelo,
+        fallos: st.failures,
+        kind: st.kind,
+        restanteMs: Math.max(0, st.openUntilMs - now),
+      }))
+      .sort((a, b) => a.modelo.localeCompare(b.modelo));
+  }
+
   /** Reinicia todos los circuitos (pensado para tests). */
   reset(): void {
     this.#states.clear();

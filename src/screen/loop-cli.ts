@@ -20,13 +20,18 @@ import { FfmpegMicCapture } from '../voice/wake.js';
 import {
   LOOP_SYSTEM_PROMPT,
   type LoopCommand,
-  LoopEngine,
   type LoopExecutor,
   type LoopFrame,
   type LoopModel,
   loopHabilitado,
   speechText,
 } from './loop.js';
+import {
+  construirDashboardMultimodal,
+  dashboardTexto,
+  LatenciasMultimodal,
+  SesionMultimodal,
+} from './multimodal.js';
 import { WindowsScreen } from './windows.js';
 
 export const LOOP_USAGE =
@@ -151,7 +156,13 @@ async function runLoopReal(
   screen.setScaling(1280);
   const gate = new Gate({ approver: async () => false });
   const preguntar = aprobadorTerminal(print);
-  const engine = new LoopEngine({
+  // Una sola sesión multimodal sobre el mismo LoopEngine: guarda de
+  // foco/ventana/UAC antes de ejecutar y latencia por etapa instrumentada.
+  const latencias = new LatenciasMultimodal();
+  const engine = new SesionMultimodal({
+    fuente: 'pc',
+    latencias,
+    sondaFoco: () => screen.focoActual(),
     model: await modeloLoop(),
     executor: executorWindows(screen),
     approver: async (cmd) => {
@@ -171,6 +182,8 @@ async function runLoopReal(
     },
     onEvent: (e) => {
       if (e.type === 'ejecutado') print(`▶ ${JSON.stringify(e.cmd)}`);
+      else if (e.type === 'descartado-foco')
+        print(`⏭ comando descartado por guarda de foco (${e.motivo})`);
       else if (e.type === 'descartado-caducado') print('⏭ comando caducado, descartado');
       else if (e.type === 'denegado-gate') print('⛔ denegado por la Gate');
       else if (e.type === 'done') print(`✅ ${e.summary || 'hecho'}`);
@@ -187,11 +200,14 @@ async function runLoopReal(
   let soniox: ReturnType<typeof createSonioxPartialStream> | null = null;
   let mic: FfmpegMicCapture | null = null;
   if (opts.orden) {
-    engine.setSpeech({ finalText: opts.orden, provisionalText: '', ended: true, at: Date.now() });
+    engine.setSpeech(
+      { finalText: opts.orden, provisionalText: '', ended: true, at: Date.now() },
+      'daemon',
+    );
   } else if (sonioxLoopHabilitado(env)) {
     soniox = createSonioxPartialStream({
       onPartial: (p) => {
-        engine.setSpeech({ ...p, at: Date.now() });
+        engine.setSpeech({ ...p, at: Date.now() }, 'soniox');
         if (p.provisionalText || p.finalText) {
           print(`🎙 ${p.finalText} ${p.provisionalText}`.trim());
         }
@@ -218,10 +234,15 @@ async function runLoopReal(
 
   print(`Loop armado ${opts.minutos} min. Ctrl+C para parar.`);
   try {
-    while (!abort.signal.aborted && !engine.done && Date.now() < deadline) {
+    while (!abort.signal.aborted && !engine.contadores.done && Date.now() < deadline) {
       try {
+        const tCaptura = Date.now();
         const shot = await screen.screenshot();
-        engine.frames.offer({ ...shot, at: Date.now() });
+        const foco = await screen.focoActual();
+        engine.ofrecerFrame(
+          { ...shot, at: Date.now() },
+          { foco, capturaMs: Date.now() - tCaptura },
+        );
       } catch (err) {
         log.warn('loop captura', { err: String(err) });
       }
@@ -236,7 +257,14 @@ async function runLoopReal(
     soniox?.close();
     await mic?.stop().catch(() => undefined);
   }
-  print(`Loop parado. Ticks: ${engine.ticks}.`);
+  print(`Loop parado. Ticks: ${engine.contadores.ticks}.`);
+  // Dashboard de la sesión: latencias medidas aquí; evals/failover de este
+  // proceso no se inventan (null / vacío lo dice el propio texto).
+  print(
+    dashboardTexto(
+      construirDashboardMultimodal({ latencias, sesion: engine.contadores }),
+    ),
+  );
   return 0;
 }
 
