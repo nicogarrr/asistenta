@@ -306,7 +306,10 @@ describe('pa conexiones (comando)', () => {
   });
 
   it('cli.ts enlaza `pa conexiones` al comando y al mismo fichero de fichas (guard textual declarado)', () => {
-    const cli = readFileSync(join(import.meta.dirname, '..', 'src/cli.ts'), 'utf8');
+    // Troceo PR5: el case sigue en cli.ts; conexionesCli/comandoConexiones en comandos-locales.
+    const cli =
+      readFileSync(join(import.meta.dirname, '..', 'src/cli.ts'), 'utf8') +
+      readFileSync(join(import.meta.dirname, '..', 'src/daemon/comandos-locales.ts'), 'utf8');
     expect(cli).toContain("case 'conexiones':\n      return conexionesCli(rest);");
     expect(cli).toContain('return comandoConexiones(args, {');
     expect(
