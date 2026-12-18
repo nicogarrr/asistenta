@@ -1,7 +1,7 @@
 /**
  * `pa panel`: abre el panel web en el navegador, ya con su token (Nico, 31 oct:
  * «actívalo por defecto»). El panel está encendido por defecto en 127.0.0.1:8787 con
- * un token guardado; aquí se abre `?token=…` una vez y la página lo guarda y lo quita
+ * un token guardado; aquí se abre `#paToken=…` una vez y la página lo guarda y lo quita
  * de la barra de direcciones. El token nunca se imprime ni se registra.
  */
 import { spawn } from 'node:child_process';
@@ -29,7 +29,7 @@ export async function panelCommand(deps: PanelOpenDeps): Promise<number> {
     return 1;
   }
   const base = `http://127.0.0.1:${plan.port}/`;
-  const opened = await deps.open(`${base}?token=${encodeURIComponent(plan.token)}`);
+  const opened = await deps.open(`${base}#paToken=${encodeURIComponent(plan.token)}`);
   if (!opened) {
     deps.print(
       plan.tokenAuto

@@ -844,11 +844,16 @@ ${renderMiniAppScript()}
 
       var CLAVE_TOKEN = 'asistenta.webui.token';
       var parametros = new URLSearchParams(window.location.search);
+      // El lanzador usa el fragmento: el navegador no lo envía al servidor.
+      // Solo consumimos nuestro prefijo, no anclas ni datos de Telegram.
+      var ancla = window.location.hash || '';
+      var desdeLanzador = ancla.indexOf('#paToken=') === 0;
+      var tokenDeLanzador = desdeLanzador ? new URLSearchParams(ancla.slice(1)).get('paToken') : '';
       // Sin espacios ni saltos de línea: el enlace copiado a veces los arrastra.
-      var tokenDeUrl = (parametros.get('token') || '').trim();
+      var tokenDeUrl = (tokenDeLanzador || parametros.get('token') || '').trim();
 
       // El token de la URL se guarda una vez y desaparece de la barra de direcciones.
-      if (parametros.has('token')) {
+      if (desdeLanzador || parametros.has('token')) {
         if (tokenDeUrl) {
           try {
             window.localStorage.setItem(CLAVE_TOKEN, tokenDeUrl);
@@ -862,7 +867,7 @@ ${renderMiniAppScript()}
           window.history.replaceState(
             null,
             '',
-            window.location.pathname + (resto ? '?' + resto : '') + window.location.hash
+            window.location.pathname + (resto ? '?' + resto : '') + (desdeLanzador ? '' : ancla)
           );
         } catch (error) {}
       }
