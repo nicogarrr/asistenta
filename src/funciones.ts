@@ -138,6 +138,7 @@ const SECTION_RULES: ReadonlyArray<readonly [RegExp, FuncionAreaId]> = [
 const COMMAND_AREA: Readonly<Record<string, FuncionAreaId>> = {
   tv: 'tele',
   altavoz: 'audio',
+  llamar: 'audio',
   mic: 'audio',
   play: 'audio',
   vigila: 'compras',
@@ -176,6 +177,7 @@ export const OWNER_ONLY_COMMANDS: ReadonlySet<string> = new Set([
   'tailscale',
   'panel',
   'voz',
+  'llamar',
   'atajos',
   'obsidian',
   'iphone',

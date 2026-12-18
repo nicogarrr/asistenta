@@ -162,7 +162,7 @@ export interface TailscaleReply {
  * Sin Tailscale listo, `/panel` explica el paso que falta en vez de un botón roto.
  */
 export async function tailscaleCommand(
-  kind: 'estado' | 'panel' | 'voz',
+  kind: 'estado' | 'panel' | 'voz' | 'llamar',
   deps: { env: NodeJS.ProcessEnv; run: TailscaleRun },
 ): Promise<TailscaleReply> {
   const port = panelPort(deps.env);
@@ -192,6 +192,19 @@ export async function tailscaleCommand(
         text: `Aún no puedo abrirte el panel en Telegram. ${report}`,
       };
     }
+  }
+  if (kind === 'llamar') {
+    const activa = deps.env.PA_VOZ_LIVE === '1';
+    return {
+      text: activa
+        ? 'Abre la llamada y toca Hablar. Con Manos libres, el silencio envía el turno. Mantén la app abierta y Tailscale conectado.'
+        : 'La llamada en vivo está desactivada en el PC. Puedes hablar por turnos con /voz.',
+      buttons: [
+        activa
+          ? { label: 'Abrir llamada', action: `webapp:${url}voz?llamar=1` }
+          : { label: 'Abrir voz por turnos', action: `webapp:${url}voz` },
+      ],
+    };
   }
   if (kind === 'voz') {
     return {

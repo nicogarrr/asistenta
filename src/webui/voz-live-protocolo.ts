@@ -24,6 +24,7 @@ export const PROTOCOLO_VOZ_LIVE = 'asistenta.voz-live' as const;
 export const VERSION_PROTOCOLO_VOZ_LIVE = 1 as const;
 /** Subprotocolo WebSocket sugerido para negociar la versión en el handshake. */
 export const SUBPROTOCOLO_VOZ_LIVE = 'asistenta.voz-live.v1' as const;
+export const RUTA_VOZ_LIVE = '/api/voz/live';
 
 export const SAMPLE_RATES_VOZ_LIVE = [8000, 16000, 22050, 24000, 44100, 48000] as const;
 export type SampleRateVozLive = (typeof SAMPLE_RATES_VOZ_LIVE)[number];
@@ -1252,7 +1253,13 @@ export function validarMarcoBinario(bytes: number): ResultadoVozLive<number> {
 /* ------------------------------------------------------ máquina de estados */
 
 export type EstadoLlamadaVozLive =
-  'idle' | 'conectando' | 'escuchando' | 'pensando' | 'hablando' | 'terminada' | 'error';
+  | 'idle'
+  | 'conectando'
+  | 'escuchando'
+  | 'pensando'
+  | 'hablando'
+  | 'terminada'
+  | 'error';
 
 export type EventoLlamadaVozLive =
   | 'conectar'

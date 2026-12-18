@@ -483,9 +483,18 @@ export function pageCsp(telegramFrame: boolean): string {
   );
 }
 
-function setPageFrameHeaders(req: IncomingMessage, res: ServerResponse): void {
+function setPageFrameHeaders(req: IncomingMessage, res: ServerResponse, vozLive = false): void {
   const telegram = isTelegramFrame(req.headers);
-  res.setHeader('Content-Security-Policy', pageCsp(telegram));
+  let csp = pageCsp(telegram);
+  // Safari no siempre incluye WebSocket en 'self'. Solo el host exacto del
+  // panel (ya verificado por handleRequest); HTTP local, WSS fuera del PC.
+  const host = req.headers.host;
+  if (vozLive && host && /^[a-z0-9.:[\]-]+$/i.test(host)) {
+    const local = /^(localhost|127\.0\.0\.1|\[::1\])(?::\d+)?$/i.test(host);
+    const socket = local ? `ws://${host} wss://${host}` : `wss://${host}`;
+    csp = csp.replace("connect-src 'self'", `connect-src 'self' ${socket}`);
+  }
+  res.setHeader('Content-Security-Policy', csp);
   // X-Frame-Options no admite listas: con Telegram se quita y manda frame-ancestors.
   if (telegram) res.removeHeader('X-Frame-Options');
 }
@@ -2109,8 +2118,9 @@ async function handleRequest(
       );
       return;
     }
-    case '/voz':
-      setPageFrameHeaders(req, res);
+    case '/voz': {
+      const llamada = vozLiveActivo(deps) && Boolean(deps.chat && deps.transcribe);
+      setPageFrameHeaders(req, res, llamada && url.searchParams.get('llamar') === '1');
       res.setHeader('Cache-Control', 'no-store');
       // Mientras Nico pulsa «Hablar», el PC ya carga whisper y la voz.
       try {
@@ -2118,8 +2128,14 @@ async function handleRequest(
       } catch {
         // Calentar es opcional: nunca rompe la página.
       }
-      sendPage(req, res, renderVozPage(avatarDe(deps).servidor()), 'text/html; charset=utf-8');
+      sendPage(
+        req,
+        res,
+        renderVozPage(avatarDe(deps).servidor(), llamada),
+        'text/html; charset=utf-8',
+      );
       return;
+    }
     case '/manifest.webmanifest':
       res.setHeader('Cache-Control', 'no-cache');
       send(
@@ -2345,6 +2361,7 @@ export async function startWebUi(
     vozLiveActivo(deps) && chatDep
       ? attachVozLive(server, {
           sesiones: sesionesVozLive,
+          ...(deps.registrarTurno ? { registrarTurno: deps.registrarTurno } : {}),
           chat: (text, chatOpts) => chatDep(text, chatOpts),
           ...(deps.transcribe ? { transcribe: deps.transcribe } : {}),
           ...(deps.speak ? { speak: deps.speak } : {}),

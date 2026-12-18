@@ -24,6 +24,7 @@ import {
   LIMITES_VOZ_LIVE,
   type MensajeServidorVozLive,
   mensajeErrorVozLive,
+  RUTA_VOZ_LIVE,
   registrarActividadEnSesion,
   registrarAudioEnSesion,
   SUBPROTOCOLO_VOZ_LIVE,
@@ -32,7 +33,8 @@ import {
 } from './voz-live-protocolo.js';
 
 export const FLAG_VOZ_LIVE = 'PA_VOZ_LIVE';
-export const RUTA_VOZ_LIVE = '/api/voz/live';
+export { RUTA_VOZ_LIVE } from './voz-live-protocolo.js';
+
 const SESION_TTL_MS = 2 * 60_000;
 const MAX_SESIONES_PENDIENTES = 16;
 const TTS_CHUNK_BYTES = 48 * 1024;
@@ -84,6 +86,7 @@ export interface VozLiveDeps {
   ): Promise<{ text: string }>;
   transcribe?(audio: Buffer, mime: string): Promise<string>;
   speak?(text: string): Promise<{ data: Buffer; mimeType: string } | null>;
+  registrarTurno?(corte: AbortController): () => void;
   ahora?: () => number;
 }
 
@@ -158,6 +161,7 @@ function atender(ws: WebSocket, deps: VozLiveDeps, ahora: () => number): void {
   let sesion: EstadoSesionVozLive | null = null;
   let turno: AbortController | null = null;
   let turnoId = '';
+  let captura = 0;
   let seqRespuesta = 0;
   let audio: Buffer[] = [];
   let codecAudio = 'pcm16';
@@ -202,12 +206,38 @@ function atender(ws: WebSocket, deps: VozLiveDeps, ahora: () => number): void {
   }, 10_000);
   plazoHola.unref?.();
 
-  async function correrTurno(texto: string): Promise<void> {
+  async function conTurno(fn: (corte: AbortController) => Promise<void>): Promise<void> {
     if (!sesion) return;
-    const llamadaId = sesion.llamadaId;
-    turno?.abort();
+    turno?.abort('corte-voz-live');
     const corte = new AbortController();
+    const llamadaId = sesion.llamadaId;
     turno = corte;
+    const liberar = deps.registrarTurno?.(corte);
+    const parar = () => {
+      if (corte.signal.reason === 'corte-voz-live') return;
+      if (turno !== corte || sesion?.llamadaId !== llamadaId) return;
+      enviar({
+        v: VERSION_PROTOCOLO_VOZ_LIVE,
+        tipo: 'interrumpido',
+        llamadaId,
+        ts: ahora(),
+        motivo: 'servidor',
+      });
+    };
+    corte.signal.addEventListener('abort', parar, { once: true });
+    try {
+      if (corte.signal.aborted) parar();
+      else await fn(corte);
+    } finally {
+      corte.signal.removeEventListener('abort', parar);
+      liberar?.();
+      if (turno === corte) turno = null;
+    }
+  }
+
+  async function correrTurno(texto: string, corte: AbortController): Promise<void> {
+    if (!sesion || corte.signal.aborted) return;
+    const llamadaId = sesion.llamadaId;
     turnoId = randomUUID().slice(0, 16);
     const esteTurno = turnoId;
     seqRespuesta = 0;
@@ -296,8 +326,6 @@ function atender(ws: WebSocket, deps: VozLiveDeps, ahora: () => number): void {
         error('interno', 'No he podido completar el turno. Prueba otra vez.');
         estado('escuchando');
       }
-    } finally {
-      if (turno === corte) turno = null;
     }
   }
 
@@ -365,6 +393,8 @@ function atender(ws: WebSocket, deps: VozLiveDeps, ahora: () => number): void {
         case 'pong':
           return;
         case 'iniciar-llamada':
+          captura++;
+          turno?.abort('corte-voz-live');
           sesion = crearEstadoSesionVozLive(mensaje.llamadaId, ahora());
           audio = [];
           estado('escuchando');
@@ -384,7 +414,7 @@ function atender(ws: WebSocket, deps: VozLiveDeps, ahora: () => number): void {
       sesion = actividad.valor;
       switch (mensaje.tipo) {
         case 'terminar-llamada': {
-          turno?.abort();
+          turno?.abort('corte-voz-live');
           enviar({
             v: VERSION_PROTOCOLO_VOZ_LIVE,
             tipo: 'llamada-terminada',
@@ -397,7 +427,10 @@ function atender(ws: WebSocket, deps: VozLiveDeps, ahora: () => number): void {
           return;
         }
         case 'interrumpir':
-          turno?.abort();
+          captura++;
+          audio = [];
+          binarioPendiente = null;
+          turno?.abort('corte-voz-live');
           enviar({
             v: VERSION_PROTOCOLO_VOZ_LIVE,
             tipo: 'interrumpido',
@@ -409,7 +442,7 @@ function atender(ws: WebSocket, deps: VozLiveDeps, ahora: () => number): void {
           estado('escuchando');
           return;
         case 'texto':
-          await correrTurno(mensaje.texto);
+          await conTurno((corte) => correrTurno(mensaje.texto, corte));
           return;
         case 'audio': {
           codecAudio = mensaje.codec;
@@ -429,6 +462,11 @@ function atender(ws: WebSocket, deps: VozLiveDeps, ahora: () => number): void {
           return;
         }
         case 'fin-de-habla': {
+          const intento = ++captura;
+          const vigente = () =>
+            intento === captura &&
+            ws.readyState === WebSocket.OPEN &&
+            sesion?.llamadaId === mensaje.llamadaId;
           const trozos = audio;
           audio = [];
           if (trozos.length === 0) {
@@ -439,32 +477,37 @@ function atender(ws: WebSocket, deps: VozLiveDeps, ahora: () => number): void {
             error('interno', 'La transcripción local no está disponible en este PC.');
             return;
           }
-          estado('pensando');
-          const crudo = Buffer.concat(trozos);
-          const fichero = codecAudio === 'pcm16' ? wavPcm16(crudo, sampleRateAudio) : crudo;
-          let texto = '';
-          try {
-            texto = (await deps.transcribe(fichero, MIME_CODEC[codecAudio] ?? 'audio/wav')).trim();
-          } catch {
-            error('interno', 'No he podido transcribir el audio.');
-            estado('escuchando');
-            return;
-          }
-          if (!texto) {
-            error('mensaje-invalido', 'No se detectó voz.');
-            estado('escuchando');
-            return;
-          }
-          enviar({
-            v: VERSION_PROTOCOLO_VOZ_LIVE,
-            tipo: 'final',
-            llamadaId: sesion.llamadaId,
-            turnoId: randomUUID().slice(0, 16),
-            seq: 0,
-            ts: ahora(),
-            texto: texto.slice(0, LIMITES_VOZ_LIVE.maxTextoChars),
+          const transcribe = deps.transcribe;
+          await conTurno(async (corte) => {
+            estado('pensando');
+            const crudo = Buffer.concat(trozos);
+            const fichero = codecAudio === 'pcm16' ? wavPcm16(crudo, sampleRateAudio) : crudo;
+            let texto = '';
+            try {
+              texto = (await transcribe(fichero, MIME_CODEC[codecAudio] ?? 'audio/wav')).trim();
+            } catch {
+              if (corte.signal.aborted || !vigente()) return;
+              error('interno', 'No he podido transcribir el audio.');
+              estado('escuchando');
+              return;
+            }
+            if (corte.signal.aborted || !vigente()) return;
+            if (!texto) {
+              error('mensaje-invalido', 'No se detectó voz.');
+              estado('escuchando');
+              return;
+            }
+            enviar({
+              v: VERSION_PROTOCOLO_VOZ_LIVE,
+              tipo: 'final',
+              llamadaId: mensaje.llamadaId,
+              turnoId: randomUUID().slice(0, 16),
+              seq: 0,
+              ts: ahora(),
+              texto: texto.slice(0, LIMITES_VOZ_LIVE.maxTextoChars),
+            });
+            await correrTurno(texto, corte);
           });
-          await correrTurno(texto);
           return;
         }
         case 'silenciar':
@@ -475,7 +518,8 @@ function atender(ws: WebSocket, deps: VozLiveDeps, ahora: () => number): void {
   });
 
   ws.on('close', () => {
+    captura++;
     clearTimeout(plazoHola);
-    turno?.abort();
+    turno?.abort('corte-voz-live');
   });
 }

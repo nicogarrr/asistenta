@@ -5720,6 +5720,7 @@ async function serveCommand(control?: ControlStartup): Promise<number> {
     { names: ['proyecto'], run: (inbound, args) => cmdProyecto(inbound, args) },
     { names: ['altavoz'], run: (inbound, args) => cmdAltavoz(inbound, args) },
     { names: ['tailscale'], run: (inbound) => cmdTailscale(inbound, 'estado') },
+    { names: ['llamar'], run: (inbound) => cmdTailscale(inbound, 'llamar') },
     { names: ['panel'], run: (inbound) => cmdTailscale(inbound, 'panel') },
     { names: ['atajos', 'atajo', 'siri'], run: (inbound) => cmdAtajos(inbound) },
     { names: ['obsidian', 'boveda'], run: (inbound) => cmdObsidian(inbound) },
@@ -5893,7 +5894,6 @@ async function serveCommand(control?: ControlStartup): Promise<number> {
     // «/ayuda»: la palabra que escribe quien usa el bot en español; mismo handler.
     { names: ['help', 'ayuda'], run: (inbound, args) => cmdHelp(inbound, args) },
   ]);
-
   const strangerHint = makeStrangerHint();
   await registry.startAll({
     // Un canal caido avisa una vez por caida y reintenta solo (antes: una linea
