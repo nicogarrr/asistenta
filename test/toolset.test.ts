@@ -1,6 +1,11 @@
 import type { AgentTool } from '@earendil-works/pi-agent-core';
 import { describe, expect, it } from 'vitest';
-import { LOADER_TOOL_NAME, THREAD_ALLOW_TOOLS, ToolLoadout } from '../src/core/toolset.js';
+import {
+  DEFERRED_DEFAULTS,
+  LOADER_TOOL_NAME,
+  THREAD_ALLOW_TOOLS,
+  ToolLoadout,
+} from '../src/core/toolset.js';
 import { Gate } from '../src/permissions.js';
 
 const tool = (name: string) =>
@@ -92,14 +97,35 @@ describe('loader and the permission gate', () => {
 
 it('carga solo el controlador pedido sin perder PC explícito ni alternativas', () => {
   const make = () =>
-    new ToolLoadout(['computer', 'iphone', 'iphone_pantalla', 'movil_control', 'tv'].map(tool));
+    new ToolLoadout(
+      ['computer', 'iphone_pantalla', 'iphone_orden', 'movil_control', 'tv'].map(tool),
+    );
   expect(make().loadFor('captura de mi Android')).toEqual(['movil_control']);
   expect(make().loadFor('pantalla del iPhone')).toEqual(['movil_control']);
   expect(make().loadFor('captura de la tele')).toEqual(['tv']);
   expect(make().loadFor('pantalla del PC y del iPhone')).toContain('computer');
   expect(make().loadFor('mira el iPhone por WDA')).toContain('iphone_pantalla');
   expect(make().loadFor('gracias por los cambios')).toEqual([]);
-  expect(new ToolLoadout([tool('iphone')]).loadFor('mira mi iPhone')).toEqual(['iphone']);
+  expect(
+    make().loadFor('Usa solo movil_control, iPhone, acción estado. No uses navegador ni consola.'),
+  ).toEqual(['movil_control']);
+  expect(make().loadFor('abre Mapas en el iPhone con Stardive, no WDA')).toEqual(['movil_control']);
+  expect(
+    new ToolLoadout([tool('iphone_pantalla'), tool('iphone_orden')]).loadFor(
+      'abre Mapas en el iPhone con Stardive',
+    ),
+  ).toEqual([]);
+});
+
+it('ni el catálogo ni el cargador reactivan la herramienta archivada', async () => {
+  expect(Object.hasOwn(DEFERRED_DEFAULTS, 'iphone')).toBe(false);
+  const l = new ToolLoadout(
+    ['computer', 'iphone_pantalla', 'iphone_orden', 'movil_control'].map(tool),
+  );
+  const loader = l.active().find((t) => t.name === LOADER_TOOL_NAME) as AgentTool;
+  const r = await loader.execute('legacy', { nombre: 'iphone' } as never);
+  expect(JSON.stringify(r.content)).toContain('No existe');
+  expect(names(l)).not.toContain('iphone');
 });
 
 it('precarga: OCR sin media, captura con media y aire también en inglés', () => {

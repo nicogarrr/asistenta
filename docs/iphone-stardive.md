@@ -1,5 +1,8 @@
 # Control de Android y iPhone desde Asistenta
 
+En Asistenta, Stardive usa `movil_control` y no necesita ESP32. La antigua herramienta `iphone` solo se conserva en [`archive/iphone-esp32`](https://github.com/nicogarrr/asistenta/tree/archive/iphone-esp32).
+
+
 El puente se incluye en este repositorio. Usa el modelo que tengas configurado en Asistenta. No requiere la app de voz de Stardive, OpenRouter ni Soniox. Revisado contra Stardive upstream `815b825` (release 0.1.0-beta.1, 18-dic-2026, Apache-2.0): su selector de modelos y claves en la app iPhone no hace falta aquí porque el cerebro y las claves viven en tu PC; de ese update sí se tomó la transcripción OpenRouter tras pausa como oído opcional (abajo). El modelo puede recibir texto y capturas del teléfono y aplicar sus tarifas normales.
 
 ## Voz sin otra API de pago

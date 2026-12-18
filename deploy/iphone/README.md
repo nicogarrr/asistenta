@@ -1,5 +1,8 @@
 # iPhone con ESP32 (esp32-iphone-agent)
 
+> Histórico. La herramienta `iphone` (ESP32/BLE) se conserva en [`archive/iphone-esp32`](https://github.com/nicogarrr/asistenta/tree/archive/iphone-esp32). En la versión principal usa [Stardive/iCTRL](../../docs/iphone-stardive.md), sin ESP32.
+
+
 Asistenta maneja un iPhone real: ve la pantalla por AirPlay y toca con una ESP32-S3
 que hace de raton y teclado USB. Sin Mac, sin cuenta de desarrollador, sin jailbreak,
 sin instalar nada en el telefono. Upstream (MIT): https://github.com/onehumanbeing/esp32-iphone-agent,
