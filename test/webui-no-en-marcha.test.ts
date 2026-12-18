@@ -23,7 +23,11 @@ function cargar(fetch: Fetch) {
   const relojes: Array<() => void> = [];
   const fuente = `${trozo(html, 'async function llamar(', 'function pedir(ruta)')}\nreturn llamar;`;
   const llamar = new Function(
-    'token',
+    'sesion',
+    'sesionEstado',
+    'listoEsperado',
+    'vistaEncargo',
+    'desfasePC',
     'fetch',
     'errorSinToken',
     'pedirToken',
@@ -32,11 +36,15 @@ function cargar(fetch: Fetch) {
     'clearTimeout',
     fuente,
   )(
-    'tok',
+    { listo: Promise.resolve('ok'), cabeceras: () => ({ 'X-Asistenta-Panel': '1' }) },
+    'ok',
+    true,
+    '',
+    0,
     fetch,
     () => new Error('sin token'),
     () => {},
-    { mensajeDeError: (s: number) => `error ${s}` },
+    { mensajeDeError: (s: number) => `error ${s}`, desfaseReloj: () => 0 },
     (fn: () => void) => {
       relojes.push(fn);
       return relojes.length;
