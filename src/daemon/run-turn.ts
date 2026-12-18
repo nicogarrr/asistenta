@@ -527,6 +527,41 @@ export function createRunTurn(deps: RunTurnDeps) {
         return;
       }
 
+      // Un saludo literal en el DM del dueño no necesita modelo: evita que
+      // devuelva una nota de actividad en vez de hablarle a la persona.
+      // No tratar «sí/no», citas, agentes vinculados o mensajes con contenido
+      // adicional como cortesías: pueden ser respuestas o turnos de trabajo.
+      if (
+        inbound.authorised &&
+        !inbound.isGroup &&
+        !inbound.agenteId &&
+        !inbound.replyToMessageId &&
+        !inbound.replyQuote &&
+        !inbound.replyQuotePart &&
+        !inbound.forwardedFrom &&
+        !inbound.linkUrls?.length &&
+        !inbound.images?.length &&
+        !inbound.albumMessageIds?.length &&
+        !kind &&
+        !opts.images?.length &&
+        !opts.external &&
+        !opts.out &&
+        !opts.panel &&
+        !opts.spoken &&
+        opts.autoRetry === undefined &&
+        generation === thread.generation &&
+        isOwnerDm(inbound, vigilanteOwnerId) &&
+        text === inbound.text &&
+        /^¡?(?:hola|buenas|buenos días|buenas tardes|buenas noches)[!.]*$/iu.test(text.trim())
+      ) {
+        const saludo = '¡Hola! ¿En qué te ayudo?';
+        if (await tell(inbound, saludo, { quote: true })) {
+          safeRemember(() => {
+            if (sessionId) sessions.addTurn(sessionId, 'assistant', saludo);
+          });
+        }
+        return;
+      }
       let images = opts.images;
       let photoDownloadNote = '';
       if (!images?.length && inbound.photoFileId) {
