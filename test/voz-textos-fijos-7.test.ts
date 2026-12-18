@@ -4,7 +4,8 @@ import { doctorLineEs } from '../src/doctor-labels.js';
 
 // Nico (31 oct): que Asistenta hable como en un chat. `pa doctor` sin «SAPI»,
 // «bytes», «libx264», «pwsh», «(on)» ni «vault» como respuesta.
-const cli = readFileSync('src/cli.ts', 'utf8');
+// Troceo PR5: doctorCommand (y sus textos) vive en comandos-locales.
+const cli = readFileSync('src/daemon/comandos-locales.ts', 'utf8');
 
 describe('pa doctor sin jerga en los valores', () => {
   it('captura y vídeo de pantalla dicen «funciona», sin bytes ni códecs', () => {
