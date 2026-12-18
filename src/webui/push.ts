@@ -242,7 +242,7 @@ function estadoValido(raw: unknown): EstadoPush | null {
 /** Texto del aviso ya recortado y con la URL reducida a ruta propia. */
 export function cuerpoAviso(aviso: AvisoPush): Buffer {
   const url = aviso.url && /^\/(?!\/)[^\s]*$/.test(aviso.url) ? aviso.url.slice(0, 200) : '/';
-  const datos: Record<string, string> = {
+  const datos: { titulo: string; cuerpo: string; url: string; tag: string; tipo?: 'llamada' } = {
     titulo: aviso.titulo.replace(/\s+/g, ' ').trim().slice(0, 120) || 'Asistenta',
     cuerpo: aviso.cuerpo.replace(/\s+/g, ' ').trim().slice(0, 500),
     url,

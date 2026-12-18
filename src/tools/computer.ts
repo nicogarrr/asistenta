@@ -1101,7 +1101,7 @@ export function createComputerTool(
       baseline.remember(shot);
       // A change (or an unanswerable comparison) is the answer. Only an inert
       // frame keeps polling, and never past the configured ceiling.
-      if (diff.changed || diff.failed) break;
+      if (diff?.changed || diff?.failed) break;
       if (Date.now() - startedAt >= budgetMs) break;
     }
     return diff;
@@ -2184,7 +2184,7 @@ export function createComputerTool(
           const wantsLook = record.look === true && args.action !== 'screenshot';
           // A frame diff (even a positive one) is not evidence that the requested
           // result happened. Keep the existing observation and dispatch behavior.
-          const evidenceScope = (content: ContentBlock[]) => {
+          const evidenceScope = (content: ContentBlock[]): ContentBlock[] => {
             if (
               args.action !== 'batch' &&
               args.action !== 'scroll' &&
