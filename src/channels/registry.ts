@@ -1,5 +1,8 @@
 import { EventEmitter } from 'node:events';
+import { destinoDeEntrante, resolverAgenteConvergente } from '../canales/convergencia.js';
+import type { BindingsAgente } from '../canales/registro.js';
 import { log } from '../log.js';
+import type { AgentRegistry } from '../multiagente/bindings.js';
 import { capabilitiesFor } from './capabilities.js';
 import { parseApprovalReply } from './gateway.js';
 import type { MessageJournal } from './message-journal.js';
@@ -17,7 +20,16 @@ import type {
  * tiene su journal de updates y el canal QA renumera al arrancar: en esos
  * el journal solo apunta, no descarta.
  */
-const JOURNAL_DEDUP_CHANNELS = new Set(['whatsapp', 'signal', 'correo']);
+const JOURNAL_DEDUP_CHANNELS = new Set([
+  'whatsapp',
+  'signal',
+  'correo',
+  // Socket Mode / Gateway / sync reentregan tras reconectar y su id es
+  // estable: sin dedup, una reconexión repetiría el turno del dueño.
+  'slack',
+  'discord',
+  'matrix',
+]);
 
 /**
  * Adapter registry and the approval broker.
@@ -33,11 +45,32 @@ export class ChannelRegistry {
   readonly #events = new EventEmitter();
   readonly #journal?: MessageJournal;
   readonly #env: NodeJS.ProcessEnv;
+  readonly #bindings?: BindingsAgente;
+  readonly #agentes?: AgentRegistry;
+  readonly #bindingsPermitirDefecto: boolean;
   #handlers: ChannelHandlers | null = null;
 
-  constructor(opts: { journal?: MessageJournal; env?: NodeJS.ProcessEnv } = {}) {
+  constructor(
+    opts: {
+      journal?: MessageJournal;
+      env?: NodeJS.ProcessEnv;
+      /**
+       * Bindings canal/cuenta/peer → agente (canales/convergencia.ts). Con
+       * bindings configurados, cada entrante sale con `agenteId` resuelto y
+       * una ambigüedad no enruta a nadie (fail-closed). Sin bindings, el
+       * comportamiento de siempre: agente por defecto del daemon.
+       */
+      bindings?: BindingsAgente;
+      agentes?: AgentRegistry;
+      /** Sin binding, caer al agente por defecto multiagente en vez de denegar. */
+      bindingsPermitirDefecto?: boolean;
+    } = {},
+  ) {
     this.#journal = opts.journal;
     this.#env = opts.env ?? process.env;
+    this.#bindings = opts.bindings;
+    this.#agentes = opts.agentes;
+    this.#bindingsPermitirDefecto = opts.bindingsPermitirDefecto ?? false;
   }
 
   register(adapter: ChannelAdapter): void {
@@ -119,6 +152,26 @@ export class ChannelRegistry {
         applied: ok,
       });
       return;
+    }
+    if (this.#bindings && this.#agentes) {
+      const resolucion = resolverAgenteConvergente(
+        this.#bindings,
+        this.#agentes,
+        destinoDeEntrante(inbound),
+        { permitirDefecto: this.#bindingsPermitirDefecto },
+      );
+      if (!resolucion.ok) {
+        // Fail-closed: con bindings configurados, un destino ambiguo o sin
+        // binding no cae «al agente que sea»; se apunta y no abre turno.
+        log.warn('mensaje sin agente por bindings; no enrutado', {
+          channel: inbound.channel,
+          chatId: inbound.chatId,
+          motivo: resolucion.motivo,
+          detalle: resolucion.detalle,
+        });
+        return;
+      }
+      inbound.agenteId = resolucion.agenteId;
     }
     await handlers.onMessage(inbound);
   }
