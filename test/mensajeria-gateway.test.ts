@@ -79,13 +79,17 @@ const tmpJournal = () =>
   new MessageJournal(join(mkdtempSync(join(tmpdir(), 'pa-journal-')), 'j.jsonl'));
 
 describe('tabla de capacidades', () => {
-  it('telegram real; correo/whatsapp/signal tras flag apagado por defecto', () => {
+  it('telegram real; el resto tras flag apagado por defecto', () => {
     const caps = channelCapabilities({});
     expect(caps.map((c) => [c.channel, c.state])).toEqual([
       ['telegram', 'real'],
       ['correo', 'flag-apagado'],
       ['whatsapp', 'flag-apagado'],
       ['signal', 'flag-apagado'],
+      ['slack', 'flag-apagado'],
+      ['discord', 'flag-apagado'],
+      ['matrix', 'flag-apagado'],
+      ['webchat', 'flag-apagado'],
     ]);
     expect(capabilitiesSummary({})).toContain('Telegram real');
   });
