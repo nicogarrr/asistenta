@@ -208,12 +208,12 @@ export function orbitToolsPorDefecto(): OrbitTool[] {
     sinConectar(
       'correo',
       'Correo',
-      'Conectores de Orbit apagados: arranca con --conectores (o PA_ORBIT_CONECTORES=1) y una cuenta conectada en /conexiones.',
+      'Orbit no tiene el correo activo. Abre «Conectar cuentas → Gmail» para ver los pasos.',
     ),
     sinConectar(
       'calendario',
       'Calendario',
-      'Conectores de Orbit apagados: arranca con --conectores (o PA_ORBIT_CONECTORES=1) y una cuenta conectada en /conexiones.',
+      'Orbit no tiene el calendario activo. Abre «Conectar cuentas → Calendario, Drive y Telegram».',
     ),
     sinConectar('resultados', 'Resultados', 'Sin fuente de resultados conectada todavía.'),
     {

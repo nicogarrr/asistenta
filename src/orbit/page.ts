@@ -23,6 +23,13 @@ export function orbitPage(opts: { vozLive?: boolean } = {}): string {
   #estado{grid-column:1/-1;max-height:19vh;overflow:auto;line-height:1.4}
   #estado-camara{grid-column:1/-1;color:#b1cbd9;font-size:14px}
   #estado-camara:empty{display:none}
+  #cuentas{grid-column:1/-1;color:#c6dbea;min-width:0}
+  #cuentas summary{width:fit-content;min-height:44px;padding:10px 0;color:#5eead4;cursor:pointer}
+  .cuentas-panel{max-height:34vh;overflow:auto;overscroll-behavior:contain}
+  .cuentas-app{padding:10px 12px;border:1px solid #49717c;border-radius:12px;margin:6px 0}
+  .cuentas-app summary{padding:10px 0}
+  .cuentas-app p{margin:4px 0 8px;line-height:1.45}
+  .cuentas-app a{display:inline-block;padding:8px 0;color:#5eead4}
   #paneles{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,245px),1fr));gap:14px;
     align-content:start;align-items:start;min-height:0;overflow:auto;overscroll-behavior:contain;padding:3px}
   .panel{min-width:0;overflow-wrap:anywhere;background:rgba(10,20,35,.94);border:1px solid rgba(94,234,212,.45);border-radius:16px;padding:16px}
@@ -58,6 +65,28 @@ export function orbitPage(opts: { vozLive?: boolean } = {}): string {
   <button id="camara" type="button" aria-pressed="false" aria-describedby="estado-camara">Activar cámara</button>
   <p id="estado" role="status" aria-live="polite" aria-atomic="true">Prueba: «tareas, correo, resultados y música».</p>
   <p id="estado-camara" role="status"></p>
+  <details id="cuentas">
+    <summary>Conectar cuentas</summary>
+    <div class="cuentas-panel">
+      <p>Esto no conecta nada automáticamente. Elige la app para ver qué acceso pide y cómo autorizarlo.</p>
+      <details class="cuentas-app">
+        <summary>Gmail</summary>
+        <p>Solo lectura. Conexiones te indica el paso de autorización en tu PC. Das permiso en Google; Orbit solo muestra cabeceras cuando le pides tu correo.</p>
+        <p>En el chat privado de Asistenta: <strong>/conexiones → Conectar una app → Gmail</strong>. Después abre Orbit con los conectores activados.</p>
+        <a href="https://github.com/nicogarrr/asistenta/blob/main/docs/conectores-1-paso.md#google-gmail-calendar-drive--una-vez-en-el-pc" target="_blank" rel="noopener noreferrer">Preparar Google por primera vez</a>
+      </details>
+      <details class="cuentas-app">
+        <summary>GitHub</summary>
+        <p>Solo lectura de PRs en los repositorios que elijas. Hoy usa un token limitado a esos repositorios, no un inicio de sesión con GitHub. No pegues el token en Orbit ni en el chat.</p>
+        <p>En el chat privado de Asistenta: <strong>/conexiones → Conectar una app → GitHub</strong>. La cuenta se usa en Asistenta; Orbit no muestra PRs todavía.</p>
+        <a href="https://github.com/nicogarrr/asistenta/blob/main/docs/conectores-1-paso.md" target="_blank" rel="noopener noreferrer">Ver los pasos de GitHub</a>
+      </details>
+      <details class="cuentas-app">
+        <summary>Calendario, Drive y Telegram</summary>
+        <p>En el chat privado de Asistenta, abre <strong>/conexiones → Conectar una app</strong> y elige qué quieres autorizar.</p>
+      </details>
+    </div>
+  </details>
 </header>
 <main id="paneles" aria-label="Paneles de Orbit" aria-busy="false" tabindex="0"></main>
 <div id="cursor" aria-hidden="true"></div>

@@ -84,7 +84,7 @@ describe('PR7 Orbit: conectores reales solo lectura', () => {
     const tools = orbitToolsConectores({ registro: reg, tareas: null });
     const r = await runOrbit('correo, calendario, tareas y música', tools);
     const texto = r.paneles.map((p) => p.lineas.join(' ')).join(' | ');
-    expect(texto).toContain('Sin cuenta de correo conectada');
+    expect(texto).toContain('Conectar cuentas → Gmail');
     expect(texto).toContain('Sin cuenta de calendario conectada');
     expect(texto).toContain('Tareas no disponibles');
     expect(texto).toContain('Spotify no está conectado');

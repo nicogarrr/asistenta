@@ -400,3 +400,24 @@ describe('Orbit: la captura es optativa y solo en la vista activa', () => {
     expect(ui.camara).not.toHaveBeenCalled();
   });
 });
+
+describe('Orbit: entrada al asistente de cuentas', () => {
+  it('ofrece Gmail y GitHub incluso sin conectores, sin formularios de credenciales', () => {
+    const { document } = parseHTML(orbitPage());
+    const cuentas = document.querySelector('#cuentas');
+    expect(cuentas?.querySelector('summary')?.textContent).toBe('Conectar cuentas');
+    expect(
+      Array.from(cuentas?.querySelectorAll('.cuentas-app > summary') ?? []).map(
+        (s) => s.textContent,
+      ),
+    ).toEqual(['Gmail', 'GitHub', 'Calendario, Drive y Telegram']);
+    expect(cuentas?.textContent).toContain('/conexiones → Conectar una app → Gmail');
+    expect(cuentas?.textContent).toContain('/conexiones → Conectar una app → GitHub');
+    expect(cuentas?.querySelectorAll('input, form')).toHaveLength(0);
+    for (const link of cuentas?.querySelectorAll('a') ?? []) {
+      expect(link.getAttribute('href')).toMatch(/^https:\/\/github\.com\/nicogarrr\/asistenta\//);
+      expect(link.getAttribute('rel')).toBe('noopener noreferrer');
+      expect(link.getAttribute('href')).not.toContain('t=');
+    }
+  });
+});
