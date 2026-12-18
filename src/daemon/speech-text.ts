@@ -1,4 +1,17 @@
+import { cleanChatText } from '../core/chat-clean.js';
 import { sliceSafe } from '../text.js';
+
+const VOICE_PROMPT_PREFIX =
+  /^\s*(?:\[Por voz desde \/voz[^\]]*\]|\[nota de voz transcrita(?:\s*\([^)]*\))?\]\s*[:\-–—]?)\s*/i;
+const HORIZONTAL_RULE_LINE = /^[ \t]*(?:---+|_{3,}|\*{3,})[ \t]*$/;
+
+function stripVoicePromptPrefixes(text: string): string {
+  let out = text;
+  while (VOICE_PROMPT_PREFIX.test(out)) {
+    out = out.replace(VOICE_PROMPT_PREFIX, '');
+  }
+  return out;
+}
 
 /**
  * El texto que se va a decir en voz alta (nota de voz, altavoz, tele): sin
@@ -62,10 +75,22 @@ function omitCodeBlocks(text: string): string {
  * marker, because a model quoting a stack trace at 2am on a phone is useless.
  */
 export function trimForSpeech(text: string): string {
-  const cleaned = omitCodeBlocks(text)
+  const withoutMarkers = stripVoicePromptPrefixes(cleanChatText(stripVoicePromptPrefixes(text)));
+  const withoutRules = omitCodeBlocks(withoutMarkers)
+    .split('\n')
+    .filter((line) => !HORIZONTAL_RULE_LINE.test(line))
+    .join('\n');
+  const cleaned = withoutRules
+    .replace(/<(think|thinking|reasoning|tool_call|tool_result)>[\s\S]*?<\/\1>/gi, '')
+    .replace(/\[object Object\]|<\|(?:im_end|endoftext|eot_id)\|>/g, '')
     .replace(/`([^`]+)`/g, '$1')
     .replace(/\[([^\]]+)\]\([^)]+\)/g, '$1')
-    .replace(/https?:\/\/\S+/g, '')
+    .replace(/https?:\/\/\S+/gi, '')
+    .replace(/file:\/\/\S+/gi, '')
+    .replace(/\b[A-Za-z]:\\[^\s,;)]+/g, '')
+    .replace(/\\\\[A-Za-z0-9._?-]+\\[^\s,;)]+/g, '')
+    .replace(/\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/gi, '')
+    .replace(/\b(?=[0-9a-f]*\d)(?=[0-9a-f]*[a-f])[0-9a-f]{24,}\b/gi, '')
     // Emojis y viñetas: la voz los lee como nombres («cara sonriente», «guion»).
     .replace(/\p{Extended_Pictographic}\uFE0F?/gu, '')
     .replace(/^[ \t]*[-•·][ \t]+/gm, '')
@@ -80,6 +105,9 @@ export function trimForSpeech(text: string): string {
     .replace(/([^\s.!?…:;,])[ \t]*\n+/g, '$1. ')
     .replace(/[*_#>|]/g, ' ')
     .replace(/\s+/g, ' ')
+    .replace(/\s+([.,!?;:])/g, '$1')
+    .replace(/,\s*,+/g, ',')
+    .replace(/\.{2,}/g, '.')
     .trim();
   if (cleaned.length <= 900) return cleaned;
   // Cortar en el último fin de frase (o palabra) antes del tope: nunca a media palabra.
