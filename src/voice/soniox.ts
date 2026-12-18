@@ -67,6 +67,11 @@ export function sonioxHabilitado(env: NodeJS.ProcessEnv = process.env): boolean 
 export interface SonioxStartOptions {
   /** Pistas de idioma; por defecto castellano e inglés (code-switching). */
   languageHints?: string[];
+  /** Formato del audio; `auto` para ficheros, `pcm_s16le` para micrófono en bruto. */
+  audioFormat?: string;
+  /** Solo con audio en bruto: frecuencia y canales del PCM. */
+  sampleRate?: number;
+  numChannels?: number;
   /** Endpointing semántico: 500–3000 ms; para comandos, ~1000. */
   maxEndpointDelayMs?: number;
   /** Términos del dueño (apps, nombres) para el contexto de Soniox. */
@@ -81,7 +86,9 @@ export function buildSonioxStart(opts: SonioxStartOptions = {}): Record<string, 
   const delay = Math.min(3000, Math.max(500, Math.round(opts.maxEndpointDelayMs ?? 1000)));
   const start: Record<string, unknown> = {
     model: SONIOX_RT_MODEL,
-    audio_format: 'auto',
+    audio_format: opts.audioFormat ?? 'auto',
+    ...(opts.sampleRate ? { sample_rate: opts.sampleRate } : {}),
+    ...(opts.numChannels ? { num_channels: opts.numChannels } : {}),
     language_hints: opts.languageHints?.length ? opts.languageHints : ['es', 'en'],
     enable_language_identification: true,
     enable_endpoint_detection: true,
@@ -232,6 +239,120 @@ export function createSonioxStt(opts: SonioxSttOptions = {}): Stt {
       const durationSeconds = Math.max(0.1, (Date.now() - started) / 1000);
       log.info('soniox stt ok', { chars: text.finalText.length, ms: Date.now() - started });
       return { text: text.finalText, language: text.language, durationSeconds };
+    },
+  };
+}
+
+/**
+ * ¿Soniox para el loop continuo (`PA_LOOP=1`)? Misma doble llave que la
+ * prueba iPhone pero con el flag del loop: el audio del micrófono sale a
+ * Soniox solo si el dueño encendió el loop y hay clave.
+ */
+export function sonioxLoopHabilitado(env: NodeJS.ProcessEnv = process.env): boolean {
+  if (env.PA_MOVIL_PUENTE === '1') return false;
+  return env.PA_LOOP === '1' && Boolean((env.SONIOX_API_KEY ?? '').trim());
+}
+
+export interface SonioxPartial {
+  /** Texto final acumulado. */
+  finalText: string;
+  /** Cola provisional que Soniox aún puede reescribir. */
+  provisionalText: string;
+  /** Endpointing: la frase terminó. */
+  ended: boolean;
+  language?: string;
+}
+
+export interface SonioxPartialStream {
+  /** Audio PCM s16le 16 kHz mono según se captura. Antes de abrir, se encola. */
+  sendAudio(chunk: Buffer): void;
+  close(): void;
+}
+
+/**
+ * Oído en streaming para el loop: micrófono → Soniox → parciales. Cada
+ * respuesta emite el estado completo (final acumulado + provisional de esa
+ * respuesta), para que el tick prepare con lo parcial sin esperar al final
+ * de la frase. El token `<end>` marca fin de frase y reinicia el acumulado
+ * para la siguiente.
+ */
+export function createSonioxPartialStream(
+  opts: SonioxSttOptions & { onPartial: (p: SonioxPartial) => void; onError?: (e: Error) => void },
+): SonioxPartialStream {
+  const apiKey = (opts.apiKey ?? process.env.SONIOX_API_KEY ?? '').trim();
+  if (!apiKey) throw new Error('Soniox sin SONIOX_API_KEY');
+  const factory = opts.socketFactory ?? defaultFactory;
+  const socket = factory(SONIOX_RT_URL, apiKey);
+  let open = false;
+  let closed = false;
+  const queued: Buffer[] = [];
+  let finalText = '';
+  socket.on('open', () => {
+    open = true;
+    socket.send(
+      JSON.stringify(
+        buildSonioxStart({ ...opts, audioFormat: 'pcm_s16le', sampleRate: 16_000, numChannels: 1 }),
+      ),
+    );
+    for (const chunk of queued.splice(0)) socket.send(chunk);
+  });
+  socket.on('message', (data: unknown) => {
+    let parsed: SonioxResponse;
+    try {
+      parsed = JSON.parse(String(data)) as SonioxResponse;
+    } catch {
+      return;
+    }
+    if (parsed.error_code !== undefined || parsed.error_message !== undefined) {
+      const detail =
+        typeof parsed.error_message === 'string'
+          ? parsed.error_message
+          : `error ${String(parsed.error_code ?? parsed.error_type ?? 'desconocido')}`;
+      opts.onError?.(new Error(`Soniox: ${detail}`));
+      return;
+    }
+    let provisionalText = '';
+    let ended = false;
+    let language: string | undefined;
+    if (Array.isArray(parsed.tokens)) {
+      for (const raw of parsed.tokens as SonioxToken[]) {
+        if (typeof raw?.text !== 'string') continue;
+        if (raw.text === '<end>') {
+          ended = true;
+          continue;
+        }
+        if (typeof raw.language === 'string' && raw.language) language = raw.language;
+        if (raw.is_final === true) finalText += raw.text;
+        else provisionalText += raw.text;
+      }
+    }
+    opts.onPartial({
+      finalText: finalText.trim(),
+      provisionalText: provisionalText.trim(),
+      ended,
+      language,
+    });
+    if (ended) finalText = '';
+  });
+  socket.on('error', (err: Error) => opts.onError?.(err));
+  socket.on('close', () => {
+    open = false;
+  });
+  return {
+    sendAudio(chunk: Buffer): void {
+      if (closed || chunk.length === 0) return;
+      if (open) socket.send(chunk);
+      else queued.push(chunk);
+    },
+    close(): void {
+      if (closed) return;
+      closed = true;
+      try {
+        if (open) socket.send('');
+        socket.close();
+      } catch {
+        // Ya cerrado por el servidor.
+      }
     },
   };
 }
