@@ -87,12 +87,17 @@ process.chdir(join(dirname(fileURLToPath(import.meta.url)), '..'));
 // daemon/superficie-serve.ts. Main venía en 7.780/6.048/362 (por encima
 // del presupuesto por el cableado OpenClaw); presupuesto = cifra medida
 // tras la extracción: 6.879/5.858/333.
+// Bajada (PR5 continuación, 2026-12-18): bootstrap de almacenes de
+// serveCommand a daemon/serve-stores.ts y último ciclo SCC roto
+// (daemon-control <-> windows-daemon-control) con el contrato en
+// daemon-control-shared.ts. Presupuesto = cifra medida: 6.704/5.717/311,
+// ciclos 0.
 const BUDGET = {
-  cliLines: 6_879,
-  serveLines: 5_858,
-  cliFanout: 333,
-  sccCount: 1,
-  sccMaxSize: 2,
+  cliLines: 6_704,
+  serveLines: 5_717,
+  cliFanout: 311,
+  sccCount: 0,
+  sccMaxSize: 0,
 };
 
 const walk = (d) =>

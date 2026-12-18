@@ -12,7 +12,7 @@ troceo de `src/cli.ts` de la auditoría de arquitectura del 2026-12-12.
   daemon (`serveCommand`). Es el cuello de botella conocido: ver §6.
 - Dominios en `src/<dominio>/` (`memory/`, `channels/`, `voice/`, `tv/`,
   `tools/`, `watch/`, `webui/`…): módulos acotados, mediana ~188 líneas,
-  casi sin ciclos (guarda en `qa/arquitectura.mjs`; la cifra viva sale de ahí).
+  sin ciclos (0 SCC desde 2026-12-18; guarda en `qa/arquitectura.mjs`, la cifra viva sale de ahí). El último ciclo, `daemon-control` <-> `windows-daemon-control`, se rompió moviendo el contrato compartido a `src/daemon-control-shared.ts` (reexportado desde `daemon-control.ts`).
 - `src/daemon/`: piezas ya extraídas de `cli.ts` (gate, cron, contexto,
   botones, álbum, avisos…). Patrón de extracción: mover tal cual,
   reexportar desde `cli.ts` para no cambiar imports, retirar el
@@ -69,7 +69,7 @@ baja la cifra).
 | 5 | `threadTools` a `daemon/thread-tools.ts`; alinear con plugins/capacidades y test de paridad chat/run/daemon | Parcial: extracción hecha, alineación pendiente |
 | 6 | Panel web y wake/conversación como subsistemas con `start/stop` | Pendiente |
 | 7 | `runTurnInner` a `daemon/run-turn.ts` con dependencias inyectadas | Hecha (2026-12-13) |
-| 8 | Bootstrap por subsistemas + registro `start/stop` (timers incluidos); los slots tardíos de la fase 1 son el puente | Pendiente |
+| 8 | Bootstrap por subsistemas + registro `start/stop` (timers incluidos); los slots tardíos de la fase 1 son el puente | Parcial (2026-12-18, PR5): bootstrap de almacenes a `daemon/serve-stores.ts`; registro `start/stop` pendiente |
 | 9 | Retirar reexports, tests importan del módulo dueño, `cli.ts` < 800 líneas | Pendiente |
 
 Criterio de aceptación por PR de movimiento: diff revisable como

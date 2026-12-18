@@ -17,6 +17,17 @@ import {
 import { createConnection, createServer, type Socket } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
+import {
+  type DaemonControl,
+  DaemonNotRunningError,
+  isMissingFile,
+} from './daemon-control-shared.js';
+
+export {
+  type DaemonControl,
+  DaemonNotRunningError,
+  isMissingFile,
+} from './daemon-control-shared.js';
 
 type State = 'READY' | 'STOPPING';
 type Action = 'status' | 'stop';
@@ -200,31 +211,6 @@ function receive(socket: Socket, timeoutMs = TIMEOUT): Promise<Record<string, un
     socket.once('end', end);
   });
 }
-/**
- * `pa stop` needs to tell «there is no Asistenta to stop» apart from «stopping failed».
- * Both control paths (Unix socket and Windows) throw this only when it is certain that no
- * daemon owns the state dir: no signed ready record, no control socket, or (Windows) no
- * owner holding the lock. Anything ambiguous keeps throwing its own error.
- */
-export class DaemonNotRunningError extends Error {
-  constructor() {
-    super('Asistenta no está en marcha.');
-    this.name = 'DaemonNotRunningError';
-  }
-}
-
-export function isMissingFile(error: unknown): boolean {
-  return (error as NodeJS.ErrnoException | undefined)?.code === 'ENOENT';
-}
-
-export interface DaemonControl {
-  instanceId: string;
-  /** Publish READY only after the daemon has finished startup. */
-  ready(): void;
-  /** Await shutdown completion before releasing OS ownership. */
-  close(clean?: boolean): Promise<void>;
-}
-
 export async function openDaemonControl(
   stateDir: string,
   onStop: () => void,
