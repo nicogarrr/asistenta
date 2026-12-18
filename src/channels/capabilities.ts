@@ -10,6 +10,10 @@
  * - whatsapp / signal: adaptador completo tras flag apagado; encenderlos
  *   exige cuenta/puente de Nicolás (ver docs/mensajeria.md). Sin flag no se
  *   registra adaptador y no se toca ninguna cuenta.
+ * - slack / discord / matrix / webchat: adaptadores sobre la API oficial
+ *   (Socket Mode, Gateway, protocolo Matrix) y panel local, tras flag
+ *   apagado (channels/externos.ts). Slack/Discord/Matrix exigen cuenta de
+ *   bot del dueño; webchat no exige cuenta pero su entrada es el panel.
  *
  * Los flags de canal son de seguridad (como PA_CORREO_CANAL): solo el valor
  * exacto «1» enciende; «sí»/«true» no, para que un .env ambiguo no abra un
@@ -102,6 +106,58 @@ const BASE: ReadonlyArray<Omit<ChannelCapabilities, 'state'>> = [
     maxTextChars: 4_000,
     approvals: 'codigo',
     needsAccount: 'número de Signal enlazado en un puente signal-cli local',
+  },
+  {
+    channel: 'slack',
+    label: 'Slack',
+    flag: 'PA_SLACK_CANAL',
+    buttons: false,
+    editable: false,
+    voiceNote: false,
+    images: false,
+    documents: false,
+    maxTextChars: 4_000,
+    approvals: 'codigo',
+    needsAccount: 'app de Slack del dueño con Socket Mode (tokens xapp-/xoxb-) y su user id',
+  },
+  {
+    channel: 'discord',
+    label: 'Discord',
+    flag: 'PA_DISCORD_CANAL',
+    buttons: false,
+    editable: false,
+    voiceNote: false,
+    images: false,
+    documents: false,
+    maxTextChars: 2_000,
+    approvals: 'codigo',
+    needsAccount: 'bot de Discord del dueño con intent Message Content y su user id',
+  },
+  {
+    channel: 'matrix',
+    label: 'Matrix',
+    flag: 'PA_MATRIX_CANAL',
+    buttons: false,
+    editable: false,
+    voiceNote: false,
+    images: false,
+    documents: false,
+    maxTextChars: 8_000,
+    approvals: 'codigo',
+    needsAccount: 'cuenta Matrix del bot (homeserver + token) y el MXID del dueño',
+  },
+  {
+    channel: 'webchat',
+    label: 'WebChat',
+    flag: 'PA_WEBCHAT_CANAL',
+    buttons: false,
+    editable: false,
+    voiceNote: false,
+    images: false,
+    documents: false,
+    maxTextChars: 8_000,
+    approvals: 'codigo',
+    needsAccount: 'panel local; sin cuenta externa',
   },
 ];
 
