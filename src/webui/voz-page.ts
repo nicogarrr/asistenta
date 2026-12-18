@@ -239,8 +239,21 @@ ${renderBargeInScript()}
 <script>
 (function () {
   var CLAVE = 'asistenta.webui.token';
-  var token = '';
-  try { token = (localStorage.getItem(CLAVE) || '').trim(); } catch (e) {}
+  // «Llamar a Asistenta» (bandeja de Windows) abre /voz?token=… igual que
+  // «Abrir panel» abre el panel: el token se guarda una vez y desaparece de
+  // la barra de direcciones, como en la página del panel. Sin esto, la
+  // primera llamada en un navegador nuevo pedía abrir antes el panel.
+  var parametros = new URLSearchParams(location.search);
+  var token = (parametros.get('token') || '').trim();
+  if (parametros.has('token')) {
+    if (token) { try { localStorage.setItem(CLAVE, token); } catch (e) {} }
+    parametros.delete('token');
+    var resto = parametros.toString();
+    try {
+      history.replaceState(null, '', location.pathname + (resto ? '?' + resto : '') + location.hash);
+    } catch (e) {}
+  }
+  if (!token) { try { token = (localStorage.getItem(CLAVE) || '').trim(); } catch (e) {} }
   var chat = document.getElementById('chat');
   var estado = document.getElementById('estado');
   var estadoPunto = document.getElementById('estado-punto');
