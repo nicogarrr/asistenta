@@ -230,14 +230,14 @@ describe('túnel de viento: manifiesto y estados', () => {
       expect(env.HTTP_PROXY).toBeUndefined();
       expect(env.SSH_AUTH_SOCK).toBeUndefined();
       if (c === process.execPath) {
-        expect(existsSync(env.HOME)).toBe(true);
+        expect(existsSync(env.HOME ?? '')).toBe(true);
         expect(args.slice(0, 4)).toEqual([
           '--import',
           './scripts/tunel-viento-stdout.mjs',
           '--import',
           'tsx',
         ]);
-        vistos.push(env.HOME);
+        vistos.push(env.HOME ?? '');
       }
       return undefined;
     });

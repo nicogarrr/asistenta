@@ -33,6 +33,7 @@ import {
   APP_CSP,
   appUiBuilt,
   attachOpenClawGateway,
+  type GatewayAgentInfo,
   type GatewayExtensionHooks,
   readAppStaticFile,
   resolveAppStaticFile,
@@ -190,6 +191,8 @@ export interface WebUiDeps {
       onDelta?: (delta: string) => void;
       onOcupado?: () => void;
       signal?: AbortSignal;
+      /** Sesión multiagente (`agent:<id>:main`); ausente = hilo principal. */
+      sessionKey?: string;
     },
   ): Promise<RespuestaChatPanel>;
   /**
@@ -297,6 +300,8 @@ export interface WebUiDeps {
    * cuando exista, sin duplicar su lógica en el gateway.
    */
   gatewayExtensions?: GatewayExtensionHooks;
+  /** Agentes reales para `agents.list`/health del gateway de /app. */
+  gatewayAgents?: () => { defaultId: string; agents: GatewayAgentInfo[] };
 }
 
 /** Control de datos por defecto (uno por proceso); la inyección es para tests. */
@@ -2067,6 +2072,7 @@ export async function startWebUi(
       ...(approvalsDep ? { approvals: () => approvalsDep() } : {}),
       ...(approveDep ? { approve: (id, decision) => approveDep(id, decision) } : {}),
       onApprovalRegistered: (listener) => approvals.onRegister(listener),
+      ...(deps.gatewayAgents ? { agents: deps.gatewayAgents } : {}),
       ...(gatewayExtensions ? { extensions: gatewayExtensions } : {}),
     },
     {

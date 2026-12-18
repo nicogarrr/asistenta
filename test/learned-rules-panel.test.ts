@@ -96,11 +96,11 @@ describe('aprender de las correcciones escritas en el chat del panel', () => {
     expect(loose).toBeNull();
   });
 
-  it('cableado: solo los dos turnos del panel marcan `panel: true`, en el hilo principal', () => {
+  it('cableado: los turnos del panel marcan `panel: true` (principal, reintento y sesión de agente), en el hilo principal', () => {
     const src = readFileSync(new URL('../src/cli.ts', import.meta.url), 'utf8');
     const calls = src.match(/runTurn\(t, panelInbound, said, \{\s*out,\s*panel: true,/g) ?? [];
     expect(calls).toHaveLength(2);
-    expect(src.match(/panel: true/g) ?? []).toHaveLength(2);
+    expect(src.match(/panel: true/g) ?? []).toHaveLength(3);
     expect(src).toContain('const panelTranscript = opts?.voz === true ? said : undefined;');
     expect(src).toContain('panelTranscript: last.panelTranscript');
     // Fase 3 del troceo: panelOwner lo calcula el turno (daemon/run-turn.ts).

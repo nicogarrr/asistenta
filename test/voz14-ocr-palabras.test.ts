@@ -102,7 +102,7 @@ describe('el archivo que llega después de «/ocr» sin archivo', () => {
     const comandosCorreoOjoSrc = readFileSync('src/daemon/comandos-correo-ojo.ts', 'utf8');
     const control = cli.indexOf("if (control === 'handled') return;");
     const hook = cli.indexOf('const ocrMode = ocrByWords(inbound);', control);
-    const turn = cli.indexOf('const thread = await resolveThread(inbound);', control);
+    const turn = cli.indexOf(': await resolveThread(inbound);', control);
     expect(hook).toBeGreaterThan(control);
     expect(hook).toBeLessThan(turn);
     expect(comandosCorreoOjoSrc).toMatch(

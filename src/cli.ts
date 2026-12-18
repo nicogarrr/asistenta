@@ -279,6 +279,8 @@ import { GoalRunner } from './goals/runner.js';
 import { GoalStore, splitGoalScope } from './goals/store.js';
 import { googleCalendarReader } from './google/calendar.js';
 import { eventoDeInvitacion } from './google/workspace.js';
+import { cargarConfigAgentes } from './integracion/index.js';
+import { IntegracionOpenClaw } from './integracion/index.js';
 import { guardarDatosIphone, leerDatos, paraVoz } from './iphone/atajos.js';
 import { OrdenesStore, registrarResultado } from './iphone/ordenes.js';
 import { WdaClient, wdaUrl } from './iphone/wda.js';
@@ -400,7 +402,7 @@ import {
   panelListenProblem,
   panelStartPlan,
 } from './panel-doctor.js';
-import { ensurePanelToken } from './panel-token.js';
+import { ensurePanelToken, readPanelToken } from './panel-token.js';
 import { ensureDirs, paths, REPO_DIR } from './paths.js';
 import { launchPausaHelper, pausaPcButtons } from './pausa-cli.js';
 import {
@@ -630,6 +632,8 @@ Uso:
   pa stop                 parar Asistenta con un cierre limpio (Windows y Linux; no mata por PID)
   pa restart              no disponible: para y vuelve a abrir levantar.bat (o pa iniciar)
   pa doctor               revisar la configuración del PC
+  pa onboard [--check]    asistente de configuración paso a paso (sin pedir secretos)
+  pa security audit       auditoría de seguridad de la configuración (sin imprimir secretos)
   pa panel                abrir el panel web en el navegador (ya con su token)
   pa backup [lista]       copias de seguridad; pa backup verificar [fecha|ultima]; pa backup restaurar <AAAA-MM-DD|ultima> con el daemon parado
   pa auditoria [--tool <n>] [--verdict allow|deny] [--since 24h|7d] [--last N] [--json]  registro de llamadas (solo lectura)
@@ -928,6 +932,14 @@ export async function main(argv: string[]): Promise<number> {
     }
     case 'doctor':
       return doctorCommand();
+    case 'onboard': {
+      const { onboardCommand } = await import('./integracion/index.js');
+      return onboardCommand(rest, snapshotDepsIntegracion());
+    }
+    case 'security': {
+      const { securityAuditCommand } = await import('./integracion/index.js');
+      return securityAuditCommand(rest, snapshotDepsIntegracion());
+    }
     case 'panel': {
       const { openInBrowser, panelCommand } = await import('./panel-abrir.js');
       return panelCommand({
@@ -1154,6 +1166,33 @@ async function vaultCommand(args: string[]): Promise<number> {
   return 2;
 }
 
+/**
+ * Foto real para onboarding/doctor/auditoría: de la caja fuerte solo
+ * nombres y conteos, del token del panel solo su veredicto. Ningún
+ * secreto entra en el snapshot ni sale en los textos.
+ */
+function snapshotDepsIntegracion() {
+  return {
+    vaultKeys: () => vaultList(),
+    allowlistCount: async () =>
+      ((await vaultGet('telegram:allowedUserIds')) ?? '')
+        .split(',')
+        .map((x) => Number(x.trim()))
+        .filter((n) => Number.isInteger(n) && n > 0).length,
+    duenoIdentificado: async () =>
+      Boolean((await vaultGet('vigilante:ownerUserId'))?.trim()) ||
+      Boolean((await vaultGet('telegram:allowedUserIds'))?.trim()),
+    panelToken: () => readPanelToken(paths.state),
+    daemonCorriendo: () => {
+      try {
+        return existsSync(paths.pidFile);
+      } catch {
+        return false;
+      }
+    },
+  };
+}
+
 async function doctorCommand(): Promise<number> {
   ensureDirs();
   const lines: string[] = [];
@@ -1286,6 +1325,9 @@ async function doctorCommand(): Promise<number> {
   }
 
   process.stdout.write(`${doctorLinesEs(lines).join('\n')}\n`);
+  // Doctor + auditoría de seguridad sobre la foto real (onboarding).
+  const { doctorSeccionIntegracion } = await import('./integracion/index.js');
+  process.stdout.write(await doctorSeccionIntegracion(snapshotDepsIntegracion()));
   return 0;
 }
 
@@ -2322,7 +2364,120 @@ async function serveCommand(control?: ControlStartup): Promise<number> {
     const iphone = process.env.PA_IPHONE_CORREO?.trim() || account.address;
     return { iphone, remitente: account.address };
   };
+  const chatPanel = async (
+    said: string,
+    opts?: {
+      voz?: boolean;
+      pestana?: string;
+      onDelta?: (delta: string) => void;
+      onOcupado?: () => void;
+      signal?: AbortSignal;
+      sessionKey?: string;
+    },
+  ) => {
+    // Consultar desde otro dispositivo no inicia un turno ni caduca su recibo.
+    const estado = tareas.encargos.consulta(said, vigilanteOwnerId, opts?.signal);
+    if (estado !== null) return { text: estado };
+    // Un turno de voz o Atajos también desplaza al anterior, sin adquirir su recibo.
+    const intentoPanel = panelStop.reintentos.iniciar();
+    // Multiagente: la sesión principal de otro agente corre en su propio
+    // hilo del core (su Gate, su ámbito de memoria, su sesión), no en el
+    // hilo del dueño. La principal de main sigue el camino de siempre.
+    if (opts?.sessionKey && opts.sessionKey !== 'agent:main:main') {
+      const agentId = opts.sessionKey.split(':')[1] ?? 'main';
+      const thread = await getOrCreateThread(opts.sessionKey, 'main', agentId);
+      const agentInbound: Inbound = {
+        channel: 'webchat',
+        account: 'panel',
+        chatId: agentId,
+        userId: String(vigilanteOwnerId ?? 'local'),
+        text: said,
+        authorised: true,
+        messageId: `${thread.key}#panel`,
+        receivedAt: new Date().toISOString(),
+      };
+      return runPanelChat(thread, said, {
+        remember: () => {},
+        runTurn: (t, s, out) => runTurn(t, agentInbound, s, { out, panel: true }),
+        command: () => null,
+        ...(opts.signal ? { signal: opts.signal } : {}),
+        ...(opts.onDelta ? { onDelta: opts.onDelta } : {}),
+        ...(opts.onOcupado ? { onOcupado: opts.onOcupado } : {}),
+      });
+    }
+    // Desde /voz: la respuesta se dice en voz alta, así que corta (1–3 frases).
+    const panelTranscript = opts?.voz === true ? said : undefined;
+    const text = panelTranscript !== undefined ? vozPanelPrompt(panelTranscript) : said;
+    const thread = await getOrCreateThread(
+      `telegram:dm:${String(vigilanteOwnerId ?? 'local')}`,
+      'main',
+      'principal',
+    );
+    // Paso 2 (ARCHITECTURE.md §5): el turno normal, con la salida al panel.
+    // Un mensaje del panel no trae adjuntos ni respuesta citada: solo el texto.
+    const base = inboundFor(thread);
+    const panelInbound: Inbound = {
+      channel: base.channel,
+      account: base.account,
+      chatId: base.chatId,
+      threadId: base.threadId,
+      userId: base.userId,
+      displayName: base.displayName,
+      isGroup: base.isGroup,
+      text,
+      authorised: true,
+      messageId: `${thread.key}#panel`,
+      receivedAt: new Date().toISOString(),
+    };
+    return runPanelChat(thread, text, {
+      remember: (t, said) =>
+        lastTurns.remember(t.key, {
+          intentoPanel,
+          panelVigente: panelStop.vigente(opts?.signal),
+          text: said,
+          panelTranscript,
+          images: undefined,
+          agent: t.agent,
+          mark: t.agent.messages.length,
+          compactions: t.agent.compactions,
+        }),
+      runTurn: (t, said, out) =>
+        runTurn(t, panelInbound, said, {
+          out,
+          panel: true,
+          panelTranscript,
+          pestana: opts?.pestana,
+        }),
+      // /aprendido y /olvida <n> como en Telegram (borrar sigue siendo escrito).
+      command: (t, said) =>
+        learnedRulesCommand(
+          memory,
+          ownerReadScopes(t.key, memory.scopes(), vigilanteOwnerId),
+          said,
+        ),
+      ...(opts?.signal ? { signal: opts.signal } : {}),
+      ...(opts?.onDelta ? { onDelta: opts.onDelta } : {}),
+      ...(opts?.onOcupado ? { onOcupado: opts.onOcupado } : {}),
+    }).then((respuesta) =>
+      !opts?.signal || opts.voz || opts.signal.aborted
+        ? respuesta
+        : panelStop.reintentos.terminar(intentoPanel, respuesta),
+    );
+  };
   const panelStop = new PanelStop(gateOwnerId);
+  // Integración OpenClaw sobre el core: Canvas/nodos en el gateway de /app,
+  // multiagente sobre chat/sesiones/Gate/memoria, bindings unificados y
+  // política de canales sobre los adaptadores reales ya registrados.
+  const integracion = new IntegracionOpenClaw({
+    config: cargarConfigAgentes({ stateDir: paths.state, workspaceDir: REPO_DIR }),
+    chat: (text, opts) => chatPanel(text, opts),
+    sessions: (q) => (q ? sessions.search(q) : sessions.recent(undefined, 20)),
+    approvals,
+    sandboxDisponible: (process.env.PA_SHELL_SANDBOX ?? '').trim().toLowerCase() === 'docker',
+  });
+  await integracion.registrarCanalesReales(
+    registry.all().map((a) => ({ name: a.name, account: a.account, ready: a.isReady() })),
+  );
   const panelPlan = panelStartPlan(process.env, () => ensurePanelToken(paths.state));
   const tareas = crearLecturaTareas(paths.state, store, panelPlan, gateOwnerId);
   panelStop.alRevocar = tareas.encargos.revocar;
@@ -2573,71 +2728,9 @@ async function serveCommand(control?: ControlStartup): Promise<number> {
             panelActividadAsync(undefined, { ...q, acciones: actions.recent(2000) }),
           // Compartimos el corte, no el hilo ni los permisos del DM.
           registrarTurno: (corte) => panelStop.registrar(corte),
-          chat: async (said, opts) => {
-            // Consultar desde otro dispositivo no inicia un turno ni caduca su recibo.
-            const estado = tareas.encargos.consulta(said, vigilanteOwnerId, opts?.signal);
-            if (estado !== null) return { text: estado };
-            // Un turno de voz o Atajos también desplaza al anterior, sin adquirir su recibo.
-            const intentoPanel = panelStop.reintentos.iniciar();
-            // Desde /voz: la respuesta se dice en voz alta, así que corta (1–3 frases).
-            const panelTranscript = opts?.voz === true ? said : undefined;
-            const text = panelTranscript !== undefined ? vozPanelPrompt(panelTranscript) : said;
-            const thread = await getOrCreateThread(
-              `telegram:dm:${String(vigilanteOwnerId ?? 'local')}`,
-              'main',
-              'principal',
-            );
-            // Paso 2 (ARCHITECTURE.md §5): el turno normal, con la salida al panel.
-            // Un mensaje del panel no trae adjuntos ni respuesta citada: solo el texto.
-            const base = inboundFor(thread);
-            const panelInbound: Inbound = {
-              channel: base.channel,
-              account: base.account,
-              chatId: base.chatId,
-              threadId: base.threadId,
-              userId: base.userId,
-              displayName: base.displayName,
-              isGroup: base.isGroup,
-              text,
-              authorised: true,
-              messageId: `${thread.key}#panel`,
-              receivedAt: new Date().toISOString(),
-            };
-            return runPanelChat(thread, text, {
-              remember: (t, said) =>
-                lastTurns.remember(t.key, {
-                  intentoPanel,
-                  panelVigente: panelStop.vigente(opts?.signal),
-                  text: said,
-                  panelTranscript,
-                  images: undefined,
-                  agent: t.agent,
-                  mark: t.agent.messages.length,
-                  compactions: t.agent.compactions,
-                }),
-              runTurn: (t, said, out) =>
-                runTurn(t, panelInbound, said, {
-                  out,
-                  panel: true,
-                  panelTranscript,
-                  pestana: opts?.pestana,
-                }),
-              // /aprendido y /olvida <n> como en Telegram (borrar sigue siendo escrito).
-              command: (t, said) =>
-                learnedRulesCommand(
-                  memory,
-                  ownerReadScopes(t.key, memory.scopes(), vigilanteOwnerId),
-                  said,
-                ),
-              ...(opts?.signal ? { signal: opts.signal } : {}),
-              ...(opts?.onDelta ? { onDelta: opts.onDelta } : {}),
-              ...(opts?.onOcupado ? { onOcupado: opts.onOcupado } : {}),
-            }).then((respuesta) =>
-              !opts?.signal || opts.voz || opts.signal.aborted
-                ? respuesta
-                : panelStop.reintentos.terminar(intentoPanel, respuesta),
-            );
-          },
+          gatewayExtensions: integracion.gatewayHooks(),
+          gatewayAgents: () => integracion.agentesGateway(),
+          chat: chatPanel,
           // Atajos del iPhone (/api/atajo): una respuesta que tarda más de lo que espera
           // Atajos llega luego al chat privado del dueño.
           avisarTelegram: (text: string) => avisarDueno(text),
@@ -3185,8 +3278,13 @@ async function serveCommand(control?: ControlStartup): Promise<number> {
     threadKey: string,
     chatId: string,
     holder: { agent: PersonalAgent | null },
-  ): Gate =>
-    createDaemonGate({
+  ): Gate => {
+    // Hilos sin chat de Telegram propio (agente multiagente, webchat): la
+    // pregunta de la Gate va al DM del dueño. No heredan ownerChat ni
+    // fullControl: eso sigue siendo solo del DM verificado.
+    const approvalChatId =
+      /^-?\d+$/.test(chatId) || gateOwnerId === null ? chatId : String(gateOwnerId);
+    return createDaemonGate({
       threadKey,
       dbPath: approvalsDb,
       // Solo el DM del dueño verificado: allí lo de solo lectura no pregunta y fullControl aplica.
@@ -3202,7 +3300,7 @@ async function serveCommand(control?: ControlStartup): Promise<number> {
           .send({
             channel: 'telegram',
             account: telegram.account,
-            chatId,
+            chatId: approvalChatId,
             text: 'No he podido guardar el Siempre, te preguntaré de nuevo.',
           })
           .catch(() => {});
@@ -3211,7 +3309,7 @@ async function serveCommand(control?: ControlStartup): Promise<number> {
         log.info('approval requested', { thread: key, tool, reason });
         const choice = await telegram.offerApproval(
           randomUUID(),
-          chatId,
+          approvalChatId,
           question ?? `¿Permito ${tool}?\n${reason}`,
           {
             // Un shell arriesgado no admite «Siempre» ni «Por ahora»: no se ofrecen.
@@ -3223,6 +3321,7 @@ async function serveCommand(control?: ControlStartup): Promise<number> {
         return choice;
       },
     });
+  };
 
   // La confirmación de una compra (una pregunta por compra y turno): src/daemon/purchase-approvals.ts.
   /** Telegram question with no scope buttons: "always pay" is not a thing. */
@@ -3231,7 +3330,9 @@ async function serveCommand(control?: ControlStartup): Promise<number> {
     summary: string,
     signal?: AbortSignal,
   ): Promise<boolean> => {
-    const chatId = chatIdOf(thread.chatKey);
+    const chatIdCrudo = chatIdOf(thread.chatKey);
+    const chatId =
+      /^-?\d+$/.test(chatIdCrudo) || gateOwnerId === null ? chatIdCrudo : String(gateOwnerId);
     thread.agent.setAwaitingApproval(true);
     try {
       const choice = await telegram.offerApproval(
@@ -3313,7 +3414,16 @@ async function serveCommand(control?: ControlStartup): Promise<number> {
       deferTools: toolOptions.deferTools,
       autoLoadTools: toolOptions.autoLoadTools,
     });
-    thread.agent = await PersonalAgent.create(config, threadTools(thread), gate, 'telegram-user', {
+    // Multiagente: un hilo de agente (`agent:<id>:…`) solo recibe las
+    // herramientas que su definición permite (deny gana). El resto de
+    // hilos, el toolset completo de siempre.
+    const agenteDelHilo = integracion.enrutador.agenteDeSesion(chatKey_);
+    const herramientas = agenteDelHilo
+      ? threadTools(thread).filter((tool) =>
+          integracion.enrutador.puedeUsarHerramienta(agenteDelHilo.id, tool.name),
+        )
+      : threadTools(thread);
+    thread.agent = await PersonalAgent.create(config, herramientas, gate, 'telegram-user', {
       sessionId: key,
       ...toolOptions,
       // Freno de presupuesto diario (F2): los turnos nuevos van al modelo barato
@@ -7253,7 +7363,33 @@ async function serveCommand(control?: ControlStartup): Promise<number> {
           )
             return;
 
-          const thread = await resolveThread(inbound);
+          // Multiagente: el binding unificado decide qué agente atiende.
+          // Sin bindings configurados, el de siempre y su hilo de siempre.
+          // Con bindings, un destino sin binding o ambiguo no enruta a
+          // nadie (fail-closed) y se dice por qué, sin abrir turno.
+          const resolucionAgente = integracion.enrutador.resolverInbound(inbound);
+          if (!resolucionAgente.ok) {
+            log.warn('binding sin resolución: mensaje no enrutado', {
+              channel: inbound.channel,
+              motivo: resolucionAgente.motivo,
+              detalle: resolucionAgente.detalle,
+            });
+            await say(
+              inbound,
+              'No tengo claro qué agente debe atender esta conversación (bindings), así que no he hecho nada. Revisa agentes.json.',
+              { quote: true },
+            );
+            return;
+          }
+          const thread =
+            integracion.enrutador.hayBindings &&
+            resolucionAgente.agent.id !== integracion.enrutador.defaultAgentId
+              ? await getOrCreateThread(
+                  resolucionAgente.sessionKey,
+                  'main',
+                  resolucionAgente.agent.id,
+                )
+              : await resolveThread(inbound);
           messageThread.set(dedupKey, thread.key);
           linkAlbumPieces(messageThread, chatKey_, inbound, thread.key);
           // «no te entiendo», «¿cómo?» tras una respuesta: re-explicarlo en llano (skill wait-what).

@@ -13,12 +13,15 @@
  *   daemon/telegram-stream.ts, que sigue siendo el llamante de Telegram en
  *   el turno); en los demás acumula y manda una sola vez al final, que es
  *   lo único honesto sin edición.
- * - Aprobaciones por canal: Telegram con botones; WhatsApp/Signal con
- *   código textual de un solo uso («APROBAR <id>») solo desde un remitente
- *   autorizado; correo nunca. El código es el id de la petición, que caduca
- *   y se consume al resolver: reenviarlo no aprueba nada dos veces.
+ * - Aprobaciones por canal: Telegram con botones; WhatsApp (Cloud API
+ *   oficial) con código textual de un solo uso («APROBAR <id>») solo desde
+ *   un remitente autorizado. La política de canales (`src/canales/`)
+ *   deniega aprobar desde canales sin API oficial (Signal) y desde el
+ *   correo, siempre. El código es el id de la petición, que caduca y se
+ *   consume al resolver: reenviarlo no aprueba nada dos veces.
  */
 
+import { canalPuedeAprobar } from '../canales/politica.js';
 import { DraftStream } from '../daemon/telegram-stream.js';
 import { approvalCapableChannels, capabilitiesFor } from './capabilities.js';
 import type { MessageJournal } from './message-journal.js';
@@ -68,7 +71,11 @@ export class MessageGateway {
     this.#env = deps.env ?? process.env;
   }
 
-  /** Canales listos que pueden pedir una aprobación (correo nunca). */
+  /**
+   * Canales listos que pueden pedir una aprobación: la tabla de
+   * capacidades dice el cómo (botones/código) y la política de canales
+   * dice el quién puede (solo oficial + dueño; correo y Signal nunca).
+   */
   approvalChannels() {
     return approvalCapableChannels(
       this.#registry
@@ -76,7 +83,7 @@ export class MessageGateway {
         .filter((a) => a.isReady())
         .map((a) => a.name),
       this.#env,
-    );
+    ).filter((caps) => canalPuedeAprobar(canalOficialDe(caps.channel), true));
   }
 
   /**
@@ -211,9 +218,19 @@ export class MessageGateway {
 }
 
 /**
+ * Canal real → id oficial del SDK de canales. WhatsApp aquí es la Cloud
+ * API de Meta (`whatsapp-cloud`); el resto conserva su nombre y la
+ * política decide si es cimiento admisible.
+ */
+export function canalOficialDe(channel: string): string {
+  return channel === 'whatsapp' ? 'whatsapp-cloud' : channel;
+}
+
+/**
  * Lee una respuesta de aprobación por código. Solo vale si el entrante ya
- * viene autorizado por su adaptador (lista del dueño) y el canal aprueba
- * por código: un «APROBAR x» por correo o de un desconocido no es nada.
+ * viene autorizado por su adaptador (lista del dueño), el canal aprueba
+ * por código y la política de canales lo admite como cimiento oficial:
+ * un «APROBAR x» por correo, por Signal o de un desconocido no es nada.
  * Devuelve null si el texto no es una respuesta de aprobación.
  */
 export function parseApprovalReply(
@@ -221,6 +238,7 @@ export function parseApprovalReply(
   env: NodeJS.ProcessEnv = process.env,
 ): { id: string; approved: boolean } | null {
   if (!inbound.authorised) return null;
+  if (!canalPuedeAprobar(canalOficialDe(inbound.channel), true)) return null;
   if (capabilitiesFor(inbound.channel, env)?.approvals !== 'codigo') return null;
   const m = /^\s*(APROBAR|DENEGAR)\s+([A-Za-z0-9_-]{4,64})\s*$/i.exec(inbound.text);
   if (!m) return null;

@@ -72,7 +72,7 @@ describe('enganche en el daemon', () => {
   it('va antes de abrir el turno del modelo', () => {
     const hook = cli.indexOf('pdfToTextIntent(inbound)');
     const control = cli.indexOf("if (control === 'handled') return;");
-    const turn = cli.indexOf('const thread = await resolveThread(inbound);', control);
+    const turn = cli.indexOf(': await resolveThread(inbound);', control);
     expect(hook).toBeGreaterThan(control);
     expect(hook).toBeLessThan(turn);
   });

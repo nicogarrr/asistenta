@@ -1,10 +1,10 @@
 # Onboarding, doctor y auditoría de seguridad (estilo OpenClaw)
 
 Tres piezas puras en `src/onboarding/` que reproducen la experiencia de
-`openclaw onboard`, `openclaw doctor` y `openclaw security audit` sin
-tocar `cli.ts`: el cableado de comandos (`pa onboard`, `pa doctor`,
-`pa security audit`) va en una PR aparte que solo pinte y recoja
-respuestas. Ninguna pieza lee disco, ni red, ni secretos.
+`openclaw onboard`, `openclaw doctor` y `openclaw security audit`,
+cableadas en `pa onboard`, `pa doctor` y `pa security audit` desde
+`src/integracion/onboarding-cli.ts` sobre la foto real. Ninguna pieza
+pura lee disco, ni red, ni secretos.
 
 ## La regla: nunca se guarda un secreto
 
