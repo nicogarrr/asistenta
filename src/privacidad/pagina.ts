@@ -5,6 +5,8 @@
  * enlace de salto, foco visible y una sola región viva para resultados.
  * Sin ratón se puede hacer todo; sin pantalla, lo mismo por voz (voz.ts).
  */
+
+import { renderSesionScript } from '../webui/sesion-cliente.js';
 import { cssAccesibilidad, type PreferenciasAccesibilidad } from './accesibilidad.js';
 import type { Inventario } from './control-datos.js';
 import type { DeclaracionSalidas } from './salidas.js';
@@ -143,24 +145,25 @@ con lector de pantalla o por voz: «qué sabes de mí», «pausa el aprendizaje�
 <h2 id="titulo-token">Token del panel</h2>
 <label for="campo-token">Token (solo si una acción lo pide)</label>
 <input id="campo-token" type="password" autocomplete="off" spellcheck="false">
-<button type="button" data-accion="guardar-token">Guardar token en este navegador</button>
+<button type="button" data-accion="guardar-token">Entrar con este token (sesión segura)</button>
 </section>
 </main>
 <footer><p class="suave">Panel local de Asistenta. Sin cuentas, sin nube por defecto.</p></footer>
 <script>
+${renderSesionScript()}
+</script>
+<script>
 (function () {
-  var CLAVE = 'asistenta-privacidad-token';
   var resultado = document.getElementById('resultado');
   function anunciar(texto) { resultado.textContent = texto; }
-  function token() {
-    var deUrl = new URLSearchParams(location.search).get('token');
-    if (deUrl) { localStorage.setItem(CLAVE, deUrl); return deUrl; }
-    return localStorage.getItem(CLAVE) || '';
-  }
+  var sesion = window.asistentaSesion;
   function pedir(ruta, cuerpo) {
     return fetch(ruta, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token() },
+      headers: sesion
+        ? sesion.cabeceras({ 'Content-Type': 'application/json' })
+        : { 'Content-Type': 'application/json', 'X-Asistenta-Panel': '1' },
+      credentials: 'same-origin',
       body: JSON.stringify(cuerpo || {}),
     }).then(function (r) {
       return r.json().then(function (datos) {
@@ -175,8 +178,14 @@ con lector de pantalla o por voz: «qué sabes de mí», «pausa el aprendizaje�
     var accion = boton.getAttribute('data-accion');
     var categoria = boton.getAttribute('data-categoria');
     if (accion === 'guardar-token') {
-      localStorage.setItem(CLAVE, document.getElementById('campo-token').value.trim());
-      anunciar('Token guardado en este navegador.');
+      // Canje por cookie HttpOnly: el token no se guarda en el navegador.
+      var campo = document.getElementById('campo-token');
+      var valor = campo.value.trim();
+      campo.value = '';
+      if (!valor || !sesion) { anunciar('Pega primero el token del panel.'); return; }
+      sesion.canjear(valor).then(function (r) {
+        anunciar(r.ok ? 'Sesión creada en este navegador.' : (r.error || 'Token rechazado.'));
+      });
     } else if (accion === 'pausar') {
       var pausar = boton.getAttribute('aria-pressed') !== 'true';
       pedir('/api/privacidad/aprendizaje', { pausar: pausar })
