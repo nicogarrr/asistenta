@@ -103,22 +103,32 @@ describe('controlador: no confirmar sin la cadena completa de requisitos', () =>
     expect(pool.list()).toHaveLength(1);
   });
 
-  it('si se llena el pool y vence un hijo, conserva la rama que sí terminó', async () => {
+  it('si el ejecutor cierra al vencer, admite el control independiente aún vigente', async () => {
     vi.useFakeTimers();
     try {
       const starts: string[] = [];
       const pool = new SubagentPool(
         {
-          run: async ({ task }) => {
+          run: async ({ task, budget }) => {
             starts.push(task.split('\n')[0] ?? '');
-            if (task.startsWith('lenta')) return new Promise(() => {});
+            if (task.startsWith('lenta')) {
+              await new Promise<void>((resolve) =>
+                budget.signal.addEventListener('abort', () => resolve(), { once: true }),
+              );
+              return { text: 'Dato tardío', toolCalls: 0 };
+            }
             return { text: 'Dato confirmado', toolCalls: 0 };
           },
         },
         { maxConcurrent: 1, maxQueued: 1, timeoutMs: 50 },
       );
       const pending = runOrchestration(
-        [step('lenta'), step('control'), step('sobrante'), step('informe', 'lenta')],
+        [
+          { ...step('lenta'), timeoutMs: 20 },
+          step('control'),
+          step('sobrante'),
+          step('informe', 'lenta'),
+        ],
         poolRunner(pool),
         { budget: { maxToolCalls: 8, maxConcurrent: 3 } },
       );
@@ -133,9 +143,51 @@ describe('controlador: no confirmar sin la cadena completa de requisitos', () =>
         'skipped-dependency',
       ]);
       expect(result.synthesis).toContain('Dato confirmado');
+      expect(result.synthesis).not.toContain('Dato tardío');
       expect(result.synthesis).toContain('Tiempo agotado');
       expect(result.synthesis).toContain('Cola de subagentes llena');
       expect(pool.load).toEqual({ active: 0, queued: 0 });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('si el ejecutor ignora el corte, retiene su plaza y descarta el resultado tardío', async () => {
+    vi.useFakeTimers();
+    try {
+      const starts: string[] = [];
+      const late = Promise.withResolvers<{ text: string; toolCalls: number }>();
+      const pool = new SubagentPool(
+        {
+          run: async ({ task }) => {
+            starts.push(task.split('\n')[0] ?? '');
+            return late.promise;
+          },
+        },
+        { maxConcurrent: 1, maxQueued: 1, timeoutMs: 50 },
+      );
+      const pending = runOrchestration(
+        [{ ...step('lenta'), timeoutMs: 20 }, step('control')],
+        poolRunner(pool),
+        { budget: { maxToolCalls: 8, maxConcurrent: 2 } },
+      );
+      await vi.advanceTimersByTimeAsync(21);
+      expect(pool.load).toEqual({ active: 1, queued: 1 });
+      expect(pool.list().filter((entry) => entry.draining)).toHaveLength(1);
+      await vi.advanceTimersByTimeAsync(30);
+      const result = await pending;
+      expect(starts).toEqual(['lenta']);
+      expect(result.outcomes.map((outcome) => outcome.status)).toEqual(['failed', 'failed']);
+      expect(result.synthesis).toContain('en la cola de subagentes');
+      expect(pool.load).toEqual({ active: 1, queued: 0 });
+
+      late.resolve({ text: 'Dato tardío', toolCalls: 0 });
+      await vi.advanceTimersByTimeAsync(0);
+      expect(pool.load).toEqual({ active: 0, queued: 0 });
+      expect(pool.list().filter((entry) => entry.draining)).toHaveLength(0);
+      expect(starts).toEqual(['lenta']);
+      expect(result.synthesis).not.toContain('Dato tardío');
+      expect(pool.list().some((entry) => entry.resultExcerpt?.includes('Dato tardío'))).toBe(false);
     } finally {
       vi.useRealTimers();
     }
