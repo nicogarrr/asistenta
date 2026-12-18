@@ -29,15 +29,18 @@ export const VOZ_ENCARGO_JS = `
     });
     window.addEventListener('pagehide', ocultar);
     window.addEventListener('storage', function (e) {
-      if (e.key !== CLAVE && e.key !== null) return;
+      if (e.key !== 'asistenta.webui.sesion' && e.key !== null) return;
       volverAbrir = true;
       ocultar();
     });
 
     control.addEventListener('click', async function () {
       if (activa || document.visibilityState === 'hidden') return;
+      // Un toque muy rápido puede llegar antes de que el canje inicial
+      // resuelva: esperar ese estado (sin pisar un 'ok' posterior).
+      if (sesion && sesionEstado === 'desconocida') sesionEstado = await sesion.listo;
       resultado.textContent = '';
-      if (!token || volverAbrir) {
+      if (sinSesion() || volverAbrir) {
         resultado.textContent = 'Vuelve a abrir Voz desde tu chat para consultar el encargo.';
         return;
       }
@@ -46,7 +49,7 @@ export const VOZ_ENCARGO_JS = `
         return;
       }
 
-      var peticion = { token: token, corte: new AbortController(), reloj: null };
+      var peticion = { corte: new AbortController(), reloj: null };
       activa = peticion;
       control.disabled = true;
       control.setAttribute('aria-busy', 'true');
@@ -60,7 +63,8 @@ export const VOZ_ENCARGO_JS = `
       try {
         var r = await fetch('/api/seguimiento?vista=ultimo-encargo', {
           method: 'GET',
-          headers: { Authorization: 'Bearer ' + peticion.token },
+          headers: cabeceras(),
+          credentials: 'same-origin',
           cache: 'no-store',
           redirect: 'error',
           signal: peticion.corte.signal
@@ -77,7 +81,7 @@ export const VOZ_ENCARGO_JS = `
         // No reutilizar un estado anterior ni ofrecer repetir la orden.
       }
       if (!terminar(peticion)) return;
-      if (token !== peticion.token || volverAbrir || document.visibilityState === 'hidden') {
+      if (volverAbrir || document.visibilityState === 'hidden') {
         resultado.textContent = '';
         return;
       }

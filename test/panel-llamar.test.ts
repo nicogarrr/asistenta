@@ -69,12 +69,10 @@ describe('pa panel voz (llamar desde la bandeja)', () => {
     const ligero = readFileSync('src/pa-ligero.ts', 'utf8');
     expect(ligero).toContain("if (command === 'panel')");
     expect(ligero).toContain('panelCommand(');
-    // Primera llamada en un navegador nuevo: /voz acepta #paToken=… (y el ?token= antiguo), lo guarda
-    // y lo quita de la barra de direcciones, igual que la página del panel.
+    // Primera llamada en un navegador nuevo: /voz canjea el #paToken= por
+    // una cookie de sesión (sesion-cliente.ts), sin guardar el token.
     const voz = readFileSync('src/webui/voz-page.ts', 'utf8');
-    expect(voz).toContain("ancla.indexOf('#paToken=') === 0");
-    expect(voz).toContain("parametros.get('token')");
-    expect(voz).toContain('localStorage.setItem(CLAVE, token)');
-    expect(voz).toContain("parametros.delete('token')");
+    expect(voz).toContain('renderSesionScript');
+    expect(voz).not.toContain('localStorage.setItem(CLAVE, token)');
   });
 });

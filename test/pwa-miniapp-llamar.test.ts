@@ -175,7 +175,8 @@ describe('entorno de llamada', () => {
     expect(html).toContain("q.get('llamar') === '1'");
     expect(html).toContain('el micrófono no se abre solo');
     expect(html).toContain("q.get('texto')");
-    // La firma de Telegram renueva también un token guardado viejo.
-    expect(html).toContain('habiaToken');
+    // La firma de Telegram crea la cookie de sesión, sin token en el WebView.
+    expect(html).toContain('/api/miniapp');
+    expect(html).not.toContain('habiaToken');
   });
 });

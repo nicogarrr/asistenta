@@ -329,16 +329,15 @@ export function renderOnboardingScript(): string {
   var botonPush = document.getElementById('guia-push');
   var botonPushPrueba = document.getElementById('guia-push-prueba');
   var notaPush = document.getElementById('guia-push-nota');
-  function tokenPanel() {
-    try { return (localStorage.getItem('asistenta.webui.token') || '').trim(); } catch (e) { return ''; }
-  }
+  // Sesión por cookie HttpOnly (sesion-cliente.ts): sin token en la página.
   function apiPush(ruta, cuerpo) {
+    var sesion = window.asistentaSesion;
     return fetch(ruta, {
       method: cuerpo ? 'POST' : 'GET',
-      headers: {
-        Authorization: 'Bearer ' + tokenPanel(),
-        'Content-Type': 'application/json'
-      },
+      headers: sesion
+        ? sesion.cabeceras({ 'Content-Type': 'application/json' })
+        : { 'Content-Type': 'application/json', 'X-Asistenta-Panel': '1' },
+      credentials: 'same-origin',
       body: cuerpo ? JSON.stringify(cuerpo) : undefined
     }).then(function (r) { return r.json().catch(function () { return {}; }); });
   }
@@ -525,16 +524,15 @@ export function renderOnboardingScript(): string {
   }
   pintarInstalar();
 
-  // Primer uso: solo con token guardado, para no tapar ese paso. El token de
-  // la URL lo guarda otro script que corre DESPUÉS de este durante la carga;
-  // si el chequeo se hace aquí a secas, la primera visita con ?token= nunca
-  // abre la guía (solo se abría a partir de la segunda visita). Esperar al
-  // load deja que el token ya esté guardado.
+  // Primer uso: solo con sesión (marca local o canje recién hecho), para no
+  // tapar el paso del token. La cookie es HttpOnly y no se puede leer aquí;
+  // la marca la deja sesion-cliente.ts al canjear y el evento avisa en vivo.
   function autoAbrirPrimerUso() {
-    var hayToken = false;
-    try { hayToken = !!(localStorage.getItem('asistenta.webui.token') || '').trim(); } catch (e) {}
-    if (hayToken && !estado.completado) abrir();
+    var haySesion = false;
+    try { haySesion = !!localStorage.getItem('asistenta.webui.sesion'); } catch (e) {}
+    if (haySesion && !estado.completado) abrir();
   }
+  document.addEventListener('asistenta:sesion', autoAbrirPrimerUso);
   if (document.readyState === 'complete') autoAbrirPrimerUso();
   else window.addEventListener('load', autoAbrirPrimerUso);
 })();`;

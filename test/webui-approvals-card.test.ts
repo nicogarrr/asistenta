@@ -67,7 +67,7 @@ describe('panel: tarjeta de aprobación legible', () => {
   it('la página incluye sus scripts válidos (formato, Mini App, panel y los de la barra/voz), botones claros y confirmación para «siempre»', () => {
     const html = renderPage();
     const bloques = scripts(html);
-    expect(bloques.length).toBe(5);
+    expect(bloques.length).toBe(6); // + sesión (sesion-cliente.ts)
     for (const bloque of bloques) expect(() => new Function(bloque)).not.toThrow();
     expect(html).toContain('Permitir una vez');
     expect(html).toContain('Permitir por ahora');

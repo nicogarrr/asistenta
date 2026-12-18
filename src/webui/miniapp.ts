@@ -103,15 +103,15 @@ export function rutaLlamarMiniApp(hash: string): string | null {
 }
 
 /**
- * Entrada desde Telegram en el panel: manda `initData` a /api/miniapp y, con el token que
- * devuelve, recarga el panel ya dentro. Si falla, lo dice en castellano en #aviso (con el
- * motivo que da el PC) en vez de dejar la pantalla vacía. Va siempre que haya `initData`,
- * aunque haya un token guardado: uno viejo (PA_WEB_TOKEN cambiado) se renueva solo.
- *
- * Riesgo conocido (patrón actual, no se empeora aquí): tras canjear initData se
- * recarga con `?token=` en la URL, que puede quedar en el historial del WebView.
- * El enlace «Llamar» a /voz no lo necesita: lleva la firma en el fragmento y
- * /voz la canjea igual, sin token en la URL.
+ * Entrada desde Telegram en el panel: manda `initData` a /api/miniapp y el PC
+ * entrega una cookie de sesión HttpOnly (sesion.ts): el token del panel ya
+ * no viaja al WebView, no se guarda en localStorage y no aparece en la URL.
+ * Al entrar avisa con `asistenta:sesion` y el panel recarga sus tarjetas sin
+ * recargar la página. Si falla, lo dice en castellano en #aviso (con el
+ * motivo que da el PC) en vez de dejar la pantalla vacía. Va siempre que haya
+ * `initData`: una sesión caducada o de un token viejo se renueva sola.
+ * Enmarcada por Telegram Web se avisa (`enmarcado`) para que la cookie sea
+ * SameSite=None; Secure, que es lo único que viaja en un iframe cross-site.
  */
 export function renderMiniAppScript(): string {
   const t = JSON.stringify(MINIAPP_TEXTOS);
@@ -119,7 +119,6 @@ export function renderMiniAppScript(): string {
 (function () {
   'use strict';
   var TEXTOS = ${t};
-  var CLAVE = 'asistenta.webui.token';
   var datos = new URLSearchParams((window.location.hash || '').slice(1)).get('tgWebAppData');
   if (!datos) return;
   // Puerta de llamada: los enlaces a /voz del panel conservan la firma de
@@ -142,13 +141,14 @@ export function renderMiniAppScript(): string {
     a.textContent = texto;
     a.hidden = !texto;
   }
-  var guardado = '';
-  try { guardado = (window.localStorage.getItem(CLAVE) || '').trim(); } catch (error) {}
-  if (!guardado) aviso(TEXTOS.entrando);
+  var marca = '';
+  try { marca = window.localStorage.getItem('asistenta.webui.sesion') || ''; } catch (error) {}
+  if (!marca) aviso(TEXTOS.entrando);
   fetch('/api/miniapp', {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ initData: datos })
+    headers: { 'Content-Type': 'application/json', 'X-Asistenta-Panel': '1' },
+    credentials: 'same-origin',
+    body: JSON.stringify({ initData: datos, enmarcado: window.self !== window.top })
   })
     .then(function (r) {
       return r.json().catch(function () { return null; }).then(function (d) {
@@ -156,12 +156,12 @@ export function renderMiniAppScript(): string {
       });
     })
     .then(function (x) {
-      var nuevo = x.ok && x.d && typeof x.d.token === 'string' ? x.d.token : '';
-      if (nuevo) {
-        try { window.localStorage.setItem(CLAVE, nuevo); } catch (error) {}
-        if (nuevo !== guardado) {
-          window.location.replace(window.location.pathname + '?token=' + encodeURIComponent(nuevo));
-        }
+      if (x.ok) {
+        // Sesión creada por cookie: fuera el token que una versión anterior
+        // hubiera dejado en localStorage, y el panel recarga sus tarjetas.
+        try { window.localStorage.removeItem('asistenta.webui.token'); } catch (error) {}
+        if (window.asistentaSesion) window.asistentaSesion.marcar();
+        aviso('');
         return;
       }
       var motivo = x.d && typeof x.d.error === 'string' && x.d.error ? x.d.error : '';

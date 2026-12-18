@@ -153,13 +153,13 @@ describe('panel: Rutinas al volver a la pestaña', () => {
     const fuente = `var ocultaDesde = 0;\n${trozo(renderPage(), 'function alCambiarVisibilidad(')}\nreturn alCambiarVisibilidad;`;
     const cambiar = new Function(
       'document',
-      'token',
+      'sesionEstado',
       'cargarAprobacionesEnSilencio',
       'cargarRutinas',
       fuente,
     )(
       documento,
-      token,
+      token ? 'ok' : 'sin',
       () => {},
       (silencio: unknown) => {
         cargas.push(silencio);

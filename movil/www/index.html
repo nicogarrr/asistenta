@@ -151,10 +151,12 @@
       return false;
     }
     // Se guarda solo la dirección; el token, si lo has escrito, viaja una
-    // vez en la URL hacia tu panel y nunca se guarda en la cáscara.
+    // vez en el fragmento (#paToken=, que no sale hacia el servidor ni
+    // queda en logs) y el panel lo canjea por una cookie de sesión.
     try { localStorage.setItem(CLAVE_URL, base); } catch (e) { /* sin memoria: se entra igual */ }
     var token = tokenInput.value.trim();
-    window.location.replace(base + ruta + (token ? '?token=' + encodeURIComponent(token) : ''));
+    tokenInput.value = '';
+    window.location.replace(base + ruta + (token ? '#paToken=' + encodeURIComponent(token) : ''));
     return true;
   }
 
