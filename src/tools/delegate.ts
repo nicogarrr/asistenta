@@ -15,11 +15,20 @@ import { type BackgroundJob, backgroundStartedText } from '../core/background-de
 import { lazySchema, Type } from '../core/lazy-schema.js';
 import { poolRunner, runOrchestration } from '../core/orchestrator.js';
 import { resolveSpecialist, SPECIALISTS, specialistNames } from '../core/specialists.js';
-import type { SubagentInfo, SubagentPool } from '../core/subagent.js';
+import {
+  parseSubagentMaxConcurrent,
+  SUBAGENT_DEFAULT_LIMITS,
+  type SubagentInfo,
+  type SubagentPool,
+} from '../core/subagent.js';
 import type { RunStep } from '../skills/lessons.js';
 
 export const DELEGATE_TOOL_NAME = 'delegate';
-const PLAN_MAX_CONCURRENT = 2;
+export const PLAN_MAX_CONCURRENT = 4;
+
+export function planMaxConcurrent(env: NodeJS.ProcessEnv = process.env): number {
+  return parseSubagentMaxConcurrent(env);
+}
 
 const DelegateParams = lazySchema(() =>
   Type.Object({
@@ -105,7 +114,7 @@ const DelegateParams = lazySchema(() =>
     background: Type.Optional(
       Type.Boolean({
         description:
-          'true para una lectura larga (varias fuentes, varios minutos): corre aparte, tú contestas ya y el resultado llega solo a esta conversación. No con specialist.',
+          'true para una lectura larga (varias fuentes, varios minutos): corre aparte, tú contestas ya y el resultado llega solo a esta conversación. Solo sin especialista o con especialista de solo lectura.',
       }),
     ),
     plan: Type.Optional(
@@ -415,7 +424,7 @@ export function createDelegateTool(
       'Usalo para trabajo paralelizable o de lectura larga (buscar, resumir, comparar fuentes) que ensuciaria este hilo.',
       'No lo uses para pagos, compras, mensajes a terceros, borrados, escrituras ni decisiones irreversibles: el hijo no hereda aprobaciones previas y esas acciones seguirian necesitando permiso.',
       'Pasa en tools solo herramientas sin efectos secundarios; el hijo no recibe el transcript del padre ni sus permisos, y devuelve un resumen en texto.',
-      `Con plan (2-8 subtareas, hasta ${Math.min(PLAN_MAX_CONCURRENT, pool.limits.maxConcurrent)} simultáneas) repartes el trabajo («swarm» o «enjambre»). El resto espera. Si te piden seis agentes, plantea hasta seis subtareas si hay seis útiles; no inventes pasos de relleno ni prometas simultaneidad. Declara dependencias, presupuesto total y un contrato por subtarea cuando necesites secciones, menciones, tamaño o fuentes concretas.`,
+      `Con plan (2-8 subtareas, hasta ${Math.min(planMaxConcurrent(), pool.limits?.maxConcurrent ?? SUBAGENT_DEFAULT_LIMITS.maxConcurrent)} simultáneas) repartes el trabajo («swarm» o «enjambre»). El resto espera. Si te piden seis agentes, plantea hasta seis subtareas si hay seis útiles; no inventes pasos de relleno ni prometas simultaneidad. Declara dependencias, presupuesto total y un contrato por subtarea cuando necesites secciones, menciones, tamaño o fuentes concretas.`,
       specialistLine(),
     ].join(' '),
     parameters: DelegateParams(),
@@ -540,7 +549,13 @@ export function createDelegateTool(
               ...(thread ? { parentTools: thread.parentTools } : {}),
             }),
             {
-              budget: { maxToolCalls: budgetToolCalls, maxConcurrent: PLAN_MAX_CONCURRENT },
+              budget: {
+                maxToolCalls: budgetToolCalls,
+                maxConcurrent: Math.min(
+                  planMaxConcurrent(),
+                  pool.limits?.maxConcurrent ?? SUBAGENT_DEFAULT_LIMITS.maxConcurrent,
+                ),
+              },
               ...(signal ? { signal } : {}),
             },
           );
@@ -589,12 +604,23 @@ export function createDelegateTool(
       }
       const specialist =
         args.specialist === undefined ? undefined : resolveSpecialist(args.specialist);
-      // En segundo plano solo el subagente genérico (lectura): un especialista con
-      // efectos pregunta al humano y eso no puede quedarse colgado fuera del turno.
-      if (args.background === true && args.specialist === undefined && thread?.background) {
+      if (args.background === true && specialist?.effectful) {
+        return fail(
+          `El especialista ${specialist.title} (${specialist.changes ?? 'actúa con efectos'}) requiere aprobación en vivo y no puede ejecutarse en segundo plano.`,
+        );
+      }
+      // En segundo plano solo el subagente genérico o especialistas de solo lectura: un
+      // especialista con efectos pregunta al humano y eso no puede quedarse fuera del turno.
+      if (
+        args.background === true &&
+        (args.specialist === undefined || (specialist !== undefined && !specialist.effectful)) &&
+        thread?.background
+      ) {
         const bgId = `bg-${Date.now().toString(36)}-${++backgroundSeq}`;
         const parentTools = thread.parentTools;
         const owner = thread.owner;
+        const specialistName = specialist?.name;
+        const specialistTitle = specialist?.title;
         const started = thread.background({
           task,
           // Se guardan en el diario para reaplicarlos al retomar tras un reinicio.
@@ -605,18 +631,20 @@ export function createDelegateTool(
               id: bgId,
               task,
               parentDepth: depthOf(),
+              ...(specialistName ? { specialist: specialistName } : {}),
               ...(args.role ? { role: args.role } : {}),
               ...(args.tools ? { tools: args.tools } : {}),
               ...(args.contexto ? { contexto: args.contexto } : {}),
               ...(args.etiqueta ? { label: args.etiqueta } : {}),
               ...(args.presupuesto !== undefined ? { maxToolCalls: args.presupuesto } : {}),
               ...(owner ? { owner } : {}),
+              background: true,
               signal: jobSignal,
               // Sin approve: el hijo no hereda aprobaciones ni puede pedirlas.
-              context: { parentTools, ...(owner ? { owner } : {}) },
+              context: { parentTools, ...(owner ? { owner } : {}), background: true },
             });
             if (result.error !== undefined) throw new Error(result.error);
-            if (result.text.trim() === '') throw new Error(emptyResultNotice(undefined));
+            if (result.text.trim() === '') throw new Error(emptyResultNotice(specialistTitle));
             return result.text;
           },
         });
@@ -628,7 +656,12 @@ export function createDelegateTool(
                 text: `${backgroundStartedText(task)} Id: ${bgId} (delegate accion=listar para verlo, enviar para instruirlo, cerrar para cortarlo).`,
               },
             ],
-            details: { depth: depthOf() + 1, background: true, id: bgId },
+            details: {
+              depth: depthOf() + 1,
+              background: true,
+              id: bgId,
+              ...(specialistName ? { specialist: specialistName } : {}),
+            },
           };
         }
       }

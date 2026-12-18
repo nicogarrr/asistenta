@@ -1284,11 +1284,15 @@ export class Gate {
         id: 'allow-actions',
         verdict: 'allow',
         reason: 'tool:action is on the allow list',
-        match: (c) =>
-          (options.allowActions ?? []).includes(`${c.tool}:${argString(c.args, 'action')}`) &&
-          // «media:play» libre es para los altavoces del PC. En la tele abre un servidor en
-          // la red de casa y actúa sobre otro aparato: eso pregunta siempre.
-          !isMediaPlayOnTv(c),
+        match: (c) => {
+          const action = argString(c.args, 'action') || argString(c.args, 'accion');
+          return (
+            (options.allowActions ?? []).includes(`${c.tool}:${action}`) &&
+            // «media:play» libre es para los altavoces del PC. En la tele abre un servidor en
+            // la red de casa y actúa sobre otro aparato: eso pregunta siempre.
+            !isMediaPlayOnTv(c)
+          );
+        },
       },
       {
         id: 'deny-write-protected',

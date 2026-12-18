@@ -63,6 +63,23 @@ describe('Tailscale: /tailscale y /panel', () => {
     expect(usableButtons([{ label: 'x', action: 'webapp:http://inseguro' }])).toEqual([]);
   });
 
+  it('con todo listo /llamar da el botón de Mini App a /voz?llamar=1', async () => {
+    const env = { PA_WEB_ALLOWED_HOSTS: 'mi-pc.cola-123.ts.net' };
+    const r = await tailscaleCommand('llamar', { env, run: run(STATUS) });
+    expect(r.buttons).toEqual([
+      { label: '📞 Llamar en vivo', action: 'webapp:https://mi-pc.cola-123.ts.net/voz?llamar=1' },
+    ]);
+    expect(r.text).toContain('llamada en vivo');
+    expect(r.text).toContain('Tailscale');
+  });
+
+  it('sin Tailscale listo /llamar no da botón y explica qué falta', async () => {
+    const r = await tailscaleCommand('llamar', { env: {}, run: run(null) });
+    expect(r.buttons).toBeUndefined();
+    expect(r.text).toContain('llamada en vivo');
+    expect(r.text).toContain('Tailscale no está instalado');
+  });
+
   it('con funnel encendido avisa y no da botón', async () => {
     const serve = JSON.stringify({
       ...JSON.parse(SERVE),

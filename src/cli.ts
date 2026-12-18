@@ -695,7 +695,13 @@ import { createComandosRutinas } from './daemon/comandos-rutinas.js';
 import { createComandosVarios } from './daemon/comandos-varios.js';
 import { createComandosVigila } from './daemon/comandos-vigila.js';
 import { looksLikeFollowUp, parseCommand } from './daemon/command-parse.js';
-import { defaultDelegateParentTools, delegatePool, delegateTool } from './daemon/delegate-tool.js';
+import {
+  abortLiveSubagent,
+  defaultDelegateParentTools,
+  delegatePool,
+  delegateTool,
+  listLiveSubagents,
+} from './daemon/delegate-tool.js';
 import { failedReply } from './daemon/owner-notices.js';
 import { createRunTurn } from './daemon/run-turn.js';
 import { lateSlot } from './daemon/shutdown-late.js';
@@ -2658,6 +2664,8 @@ async function serveCommand(control?: ControlStartup): Promise<number> {
           // Vista Actividad: lo que hizo el agente, leído del registro encadenado de llamadas.
           actividad: (q) =>
             panelActividadAsync(undefined, { ...q, acciones: actions.recent(2000) }),
+          subagentes: () => listLiveSubagents(),
+          cortarSubagente: (id) => abortLiveSubagent(id),
           // Compartimos el corte, no el hilo ni los permisos del DM.
           registrarTurno: (corte) => panelStop.registrar(corte),
           gatewayExtensions: integracion.gatewayHooks(),
@@ -2784,6 +2792,7 @@ async function serveCommand(control?: ControlStartup): Promise<number> {
             speakWithin(tts, trimForSpeech(text), REPLY_TTS_BUDGET_MS, (reason) =>
               log.warn('voz movil: sin audio del PC', { reason }),
             ),
+          ttsLabel: () => tts.estado(),
           // Mini App (/panel desde Telegram): entra sin token si Telegram firma que es el dueño.
           miniApp: async (initData: string) => {
             const { verifyInitData } = await import('./webui/miniapp.js');
@@ -6050,6 +6059,7 @@ async function serveCommand(control?: ControlStartup): Promise<number> {
     { names: ['altavoz'], run: (inbound, args) => cmdAltavoz(inbound, args) },
     { names: ['tailscale'], run: (inbound) => cmdTailscale(inbound, 'estado') },
     { names: ['panel'], run: (inbound) => cmdTailscale(inbound, 'panel') },
+    { names: ['llamar', 'llamada', 'call'], run: (inbound) => cmdTailscale(inbound, 'llamar') },
     { names: ['atajos', 'atajo', 'siri'], run: (inbound) => cmdAtajos(inbound) },
     { names: ['obsidian', 'boveda'], run: (inbound) => cmdObsidian(inbound) },
     { names: ['iphone'], run: (inbound) => cmdIphone(inbound) },

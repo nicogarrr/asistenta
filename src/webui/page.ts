@@ -34,6 +34,7 @@ import {
 } from './client-format.js';
 import { renderMiniAppScript } from './miniapp.js';
 import { renderOnboardingHtml, renderOnboardingScript } from './onboarding.js';
+import { renderSubagentesCardHtml, renderSubagentesScript } from './subagentes.js';
 
 // El avatar (nombre, inicial y colores) es configurable con PA_AVATAR_* (avatar.ts).
 function iconDataUri(cfg: AvatarConfig): string {
@@ -202,6 +203,22 @@ export function renderPage(cfg: AvatarConfig = avatarConfig()): string {
     h1 { margin: 0; font-size: 20px; letter-spacing: -0.02em; }
     .subtitulo { margin: 1px 0 0; color: var(--suave); font-size: 13px; }
     .acciones { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+    .enlaces-cabecera { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+    .enlace-cabecera {
+      display: inline-flex;
+      align-items: center;
+      min-height: 36px;
+      padding: 6px 11px;
+      border-radius: 10px;
+      border: 1px solid #2a3a4d;
+      background: #1b2735;
+      color: var(--texto);
+      text-decoration: none;
+      font-size: 13px;
+      font-weight: 600;
+      transition: border-color 120ms ease, background 120ms ease;
+    }
+    .enlace-cabecera:hover { border-color: var(--acento); background: #213143; }
     .actualizado {
       color: var(--suave);
       font-size: 13px;
@@ -572,6 +589,11 @@ export function renderPage(cfg: AvatarConfig = avatarConfig()): string {
       </div>
     </a>
     <div class="acciones">
+      <nav class="enlaces-cabecera" aria-label="Vistas rápidas">
+        <a class="enlace-cabecera" href="/voz?llamar=1">Llamar</a>
+        <a class="enlace-cabecera" href="/orbit">Orbit</a>
+        <a class="enlace-cabecera" href="/app">App</a>
+      </nav>
       <span id="actualizado" class="actualizado" role="status" aria-live="polite">Sin actualizar</span>
       <button id="instalar" type="button" data-instalar hidden>📲 Instalar app</button>
       <button type="button" data-abrir-guia>Guía</button>
@@ -734,6 +756,8 @@ export function renderPage(cfg: AvatarConfig = avatarConfig()): string {
         </div>
       </article>
 
+${renderSubagentesCardHtml()}
+
       <article class="tarjeta" aria-labelledby="titulo-contexto">
         <header class="tarjeta-cabecera">
           <h2 id="titulo-contexto">Contexto</h2>
@@ -836,6 +860,9 @@ ${renderFormatScript()}
   </script>
   <script>
 ${renderMiniAppScript()}
+  </script>
+  <script>
+${renderSubagentesScript()}
   </script>
   <script>
     (function () {

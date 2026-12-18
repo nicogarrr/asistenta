@@ -1,6 +1,7 @@
 import { createHash, timingSafeEqual } from 'node:crypto';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { join } from 'node:path';
+import type { Duplex } from 'node:stream';
 import { gzipSync } from 'node:zlib';
 import { approvals } from '../approvals/broker.js';
 import { esReciboPanel } from '../daemon/reintento-panel.js';
@@ -38,12 +39,24 @@ import {
   readAppStaticFile,
   resolveAppStaticFile,
 } from './openclaw-gateway.js';
+import {
+  buildOrbitPanelSnapshot,
+  type OrbitPanelDeps,
+  renderOrbitPanelPage,
+} from './orbit-panel.js';
 import { renderManifest, renderPage } from './page.js';
 import type { PanelEditResultado } from './panel-edit.js';
 import { conectarPushAprobaciones, ServicioPush } from './push.js';
 import { iconoPng, RUTAS_ICONO, renderServiceWorkerPwa } from './pwa.js';
 import type { LecturaSeguimiento, VistaSeguimiento } from './seguimiento.js';
+import { buildSubagentesSnapshot, type SubagenteVista } from './subagentes.js';
 import { resumenTareasPanel } from './tareas.js';
+import {
+  attachVozLiveWs,
+  isVozLiveUpgradePath,
+  type VozLiveApprovalItem,
+  type VozLiveDeps,
+} from './voz-live.js';
 import { renderVozPage } from './voz-page.js';
 import { liberarTrasResto, tomarResto } from './voz-rapida.js';
 import {
@@ -302,6 +315,29 @@ export interface WebUiDeps {
   gatewayExtensions?: GatewayExtensionHooks;
   /** Agentes reales para `agents.list`/health del gateway de /app. */
   gatewayAgents?: () => { defaultId: string; agents: GatewayAgentInfo[] };
+  /** Subagentes en vivo y recientes para la tarjeta «Subagentes en vivo». */
+  subagentes?: () => SubagenteVista[] | Promise<SubagenteVista[]>;
+  /** Corta un subagente vivo por id desde el panel web. */
+  cortarSubagente?: (id: string) => boolean | Promise<boolean>;
+  /** Etiqueta del motor TTS activo para `/api/voz/live`. */
+  ttsLabel?: () => string;
+  /** Configuración opcional de Soniox streaming para `/api/voz/live`. */
+  soniox?: VozLiveDeps['soniox'];
+  /** Overrides opcionales para el WebSocket `/api/voz/live`. */
+  vozLive?: Partial<VozLiveDeps>;
+  /** Overrides opcionales para el snapshot de `/api/orbit`. */
+  orbit?: OrbitPanelDeps;
+}
+
+export interface WebUiOptions {
+  port?: number;
+  host?: string;
+  allowedHosts?: readonly string[];
+  appUiDist?: string;
+  gatewayTickMs?: number;
+  gatewayExtensions?: GatewayExtensionHooks;
+  vozLive?: Partial<VozLiveDeps>;
+  orbit?: OrbitPanelDeps;
 }
 
 /** Control de datos por defecto (uno por proceso); la inyección es para tests. */
@@ -517,6 +553,9 @@ type ApiRoute =
   | { method: 'POST'; kind: 'pushNativoBaja' }
   | { method: 'GET'; kind: 'privacidadInventario' }
   | { method: 'GET'; kind: 'privacidadSalidas' }
+  | { method: 'GET'; kind: 'orbit' }
+  | { method: 'GET'; kind: 'subagentes' }
+  | { method: 'POST'; kind: 'subagenteCortar'; id: string }
   | { method: 'POST'; kind: 'privacidadExportar' }
   | { method: 'POST'; kind: 'privacidadBorrarConfirmar' }
   | { method: 'POST'; kind: 'privacidadBorrar' }
@@ -762,8 +801,17 @@ function matchApiRoute(pathname: string): ApiRoute | null {
       return { method: 'POST', kind: 'privacidadVoz' };
     case '/api/avatar':
       return { method: 'POST', kind: 'avatar' };
+    case '/api/orbit':
+      return { method: 'GET', kind: 'orbit' };
+    case '/api/subagentes':
+      return { method: 'GET', kind: 'subagentes' };
     default:
       break;
+  }
+  const subagenteCortar = /^\/api\/subagentes\/([^/]+)\/cortar$/.exec(pathname);
+  if (subagenteCortar?.[1]) {
+    const id = safeDecode(subagenteCortar[1]);
+    return id ? { method: 'POST', kind: 'subagenteCortar', id } : null;
   }
   const creado = /^\/api\/creados\/([^/]+)$/.exec(pathname);
   if (creado?.[1]) {
@@ -868,6 +916,7 @@ async function respondApi(
   deps: WebUiDeps,
   route: ApiRoute,
   url: URL,
+  orbitOpts?: OrbitPanelDeps,
 ): Promise<void> {
   // Antes de leer el cuerpo: /stop puede llegar en plena subida de la nota.
   const corte =
@@ -1533,6 +1582,63 @@ async function respondApi(
         payload = { ok: true };
         break;
       }
+      case 'orbit': {
+        const orbitOverrides = { ...deps.orbit, ...orbitOpts };
+        payload = await buildOrbitPanelSnapshot({
+          estado:
+            orbitOverrides.estado ??
+            (async () => {
+              const raw = await deps.status();
+              return isRecord(raw) ? raw : {};
+            }),
+          tareas:
+            orbitOverrides.tareas ??
+            (async () => {
+              const raw = await deps.tareas?.();
+              if (Array.isArray(raw)) return raw;
+              if (isRecord(raw)) {
+                const atrasadas = Array.isArray(raw.atrasadas) ? raw.atrasadas : [];
+                const tareas = Array.isArray(raw.tareas) ? raw.tareas : [];
+                return [...atrasadas, ...tareas];
+              }
+              return [];
+            }),
+          subagentes:
+            orbitOverrides.subagentes ??
+            (async () => {
+              const raw = await deps.subagentes?.();
+              return Array.isArray(raw) ? raw : [];
+            }),
+          approvals:
+            orbitOverrides.approvals ??
+            (async () => {
+              const raw = await deps.approvals?.();
+              return Array.isArray(raw) ? raw : [];
+            }),
+        });
+        break;
+      }
+      case 'subagentes': {
+        const entries = (await deps.subagentes?.()) ?? [];
+        payload = buildSubagentesSnapshot(entries);
+        break;
+      }
+      case 'subagenteCortar': {
+        if (!deps.cortarSubagente) {
+          sendJson(res, 501, { ok: false, error: 'Cortar subagente no disponible' });
+          return;
+        }
+        const cortado = await deps.cortarSubagente(route.id);
+        if (!cortado) {
+          sendJson(res, 404, {
+            ok: false,
+            error: 'Subagente no encontrado o ya terminado',
+          });
+          return;
+        }
+        payload = { ok: true, id: route.id };
+        break;
+      }
     }
   } catch (error) {
     if (error instanceof HttpError) {
@@ -1762,6 +1868,7 @@ async function handleRequest(
   deps: WebUiDeps,
   allowedHosts: readonly string[] = [],
   appUiDist: string = defaultAppUiDist(deps),
+  orbitOpts?: OrbitPanelDeps,
 ): Promise<void> {
   setBaseHeaders(res);
   const method = req.method ?? 'GET';
@@ -1828,7 +1935,7 @@ async function handleRequest(
       await respondAtajoExtra(req, res, deps, route.kind);
       return;
     }
-    await respondApi(req, res, deps, route, url);
+    await respondApi(req, res, deps, route, url, orbitOpts);
     return;
   }
 
@@ -1876,6 +1983,16 @@ async function handleRequest(
         // Calentar es opcional: nunca rompe la página.
       }
       sendPage(req, res, renderVozPage(avatarDe(deps).servidor()), 'text/html; charset=utf-8');
+      return;
+    case '/orbit':
+      setPageFrameHeaders(req, res);
+      res.setHeader('Cache-Control', 'no-store');
+      sendPage(
+        req,
+        res,
+        renderOrbitPanelPage(avatarDe(deps).servidor()),
+        'text/html; charset=utf-8',
+      );
       return;
     case '/manifest.webmanifest':
       res.setHeader('Cache-Control', 'no-cache');
@@ -2019,14 +2136,7 @@ function listen(
 
 export async function startWebUi(
   deps: WebUiDeps,
-  opts?: {
-    port?: number;
-    host?: string;
-    allowedHosts?: readonly string[];
-    appUiDist?: string;
-    gatewayTickMs?: number;
-    gatewayExtensions?: GatewayExtensionHooks;
-  },
+  opts?: WebUiOptions,
 ): Promise<{ url: string; close(): Promise<void> }> {
   if (deps.token.trim().length === 0) {
     throw new Error('startWebUi: falta el token del panel');
@@ -2044,16 +2154,18 @@ export async function startWebUi(
   const appUiDist = opts?.appUiDist || defaultAppUiDist(deps);
 
   const server = createServer((req, res) => {
-    void handleRequest(req, res, deps, allowedHosts, appUiDist).catch((error: unknown) => {
-      log.warn('webui: error no controlado', { error: describeError(error) });
-      if (res.headersSent) {
-        res.destroy();
-        return;
-      }
-      setBaseHeaders(res);
-      res.setHeader('Cache-Control', 'no-store');
-      sendJson(res, 500, { error: 'Error interno' });
-    });
+    void handleRequest(req, res, deps, allowedHosts, appUiDist, opts?.orbit).catch(
+      (error: unknown) => {
+        log.warn('webui: error no controlado', { error: describeError(error) });
+        if (res.headersSent) {
+          res.destroy();
+          return;
+        }
+        setBaseHeaders(res);
+        res.setHeader('Cache-Control', 'no-store');
+        sendJson(res, 500, { error: 'Error interno' });
+      },
+    );
   });
   server.keepAliveTimeout = 5_000;
   // Gateway WS de /app en el mismo servidor y puerto que el panel: la UI
@@ -2080,10 +2192,83 @@ export async function startWebUi(
       ...(opts?.gatewayTickMs ? { tickIntervalMs: opts.gatewayTickMs } : {}),
     },
   );
+  // Captura el listener 'upgrade' del gateway para multiplexarlo limpiamente con /api/voz/live.
+  const gwUpgrade = server.rawListeners('upgrade')[0] as
+    | ((req: IncomingMessage, socket: Duplex, head: Buffer) => void)
+    | undefined;
+  if (gwUpgrade) server.off('upgrade', gwUpgrade);
+
+  const liveTranscribe = opts?.vozLive?.transcribe ?? deps.vozLive?.transcribe ?? deps.transcribe;
+  const liveChat =
+    opts?.vozLive?.chat ??
+    deps.vozLive?.chat ??
+    (chatDep
+      ? (text: string, chatOpts: Parameters<VozLiveDeps['chat']>[1]) =>
+          chatDep(text, { ...chatOpts, voz: true })
+      : undefined);
+  const liveMiniApp =
+    opts?.vozLive?.miniApp ??
+    deps.vozLive?.miniApp ??
+    (deps.miniApp
+      ? async (initData: string) =>
+          typeof initData === 'string' && Boolean(await deps.miniApp?.(initData))
+      : undefined);
+  const liveSpeak = opts?.vozLive?.speak ?? deps.vozLive?.speak ?? deps.speak;
+  const livePrewarm = opts?.vozLive?.prewarm ?? deps.vozLive?.prewarm ?? deps.prewarm;
+  const liveRegistrarTurno =
+    opts?.vozLive?.registrarTurno ?? deps.vozLive?.registrarTurno ?? deps.registrarTurno;
+  const liveApprovals =
+    opts?.vozLive?.approvals ??
+    deps.vozLive?.approvals ??
+    (approvalsDep
+      ? async () => {
+          const list = await approvalsDep();
+          return Array.isArray(list) ? (list as VozLiveApprovalItem[]) : [];
+        }
+      : undefined);
+  const liveApprove =
+    opts?.vozLive?.approve ??
+    deps.vozLive?.approve ??
+    (approveDep ? (id: string, decision: ApprovalDecision) => approveDep(id, decision) : undefined);
+  const liveTtsLabel = opts?.vozLive?.ttsLabel ?? deps.vozLive?.ttsLabel ?? deps.ttsLabel;
+  const liveSoniox = opts?.vozLive?.soniox ?? deps.vozLive?.soniox ?? deps.soniox;
+
+  const vozLive =
+    liveChat && liveTranscribe
+      ? attachVozLiveWs(
+          server,
+          {
+            token: opts?.vozLive?.token ?? deps.vozLive?.token ?? deps.token,
+            allowedHosts: opts?.vozLive?.allowedHosts ?? deps.vozLive?.allowedHosts ?? allowedHosts,
+            transcribe: liveTranscribe,
+            chat: liveChat,
+            ...(liveMiniApp ? { miniApp: liveMiniApp } : {}),
+            ...(liveSpeak ? { speak: liveSpeak } : {}),
+            ...(livePrewarm ? { prewarm: livePrewarm } : {}),
+            ...(liveRegistrarTurno ? { registrarTurno: liveRegistrarTurno } : {}),
+            ...(liveApprovals ? { approvals: liveApprovals } : {}),
+            ...(liveApprove ? { approve: liveApprove } : {}),
+            ...(liveTtsLabel ? { ttsLabel: liveTtsLabel } : {}),
+            ...(liveSoniox ? { soniox: liveSoniox } : {}),
+          },
+          { attachUpgradeListener: false, handleOtherRoutes: false },
+        )
+      : null;
+
+  const onUpgrade = (req: IncomingMessage, socket: Duplex, head: Buffer): void => {
+    if (vozLive && isVozLiveUpgradePath(req)) {
+      vozLive.handleUpgrade(req, socket, head);
+      return;
+    }
+    gwUpgrade?.(req, socket, head);
+  };
+  server.on('upgrade', onUpgrade);
 
   try {
     await listen(server, port, host);
   } catch (error) {
+    server.off('upgrade', onUpgrade);
+    await vozLive?.close();
     gateway.close();
     server.close();
     throw error;
@@ -2096,6 +2281,9 @@ export async function startWebUi(
 
   const address = server.address();
   if (address === null || typeof address === 'string') {
+    server.off('upgrade', onUpgrade);
+    await vozLive?.close();
+    gateway.close();
     await new Promise<void>((resolve) => {
       server.close(() => resolve());
     });
@@ -2107,24 +2295,25 @@ export async function startWebUi(
   let closing: Promise<void> | null = null;
   const close = (): Promise<void> => {
     if (closing) return closing;
-    closing = new Promise<void>((resolve, reject) => {
+    closing = (async () => {
+      server.off('upgrade', onUpgrade);
+      await vozLive?.close();
       gateway.close();
-      if (!server.listening) {
-        resolve();
-        return;
-      }
-      let timer: ReturnType<typeof setTimeout> | undefined;
-      server.close((error) => {
-        if (timer !== undefined) clearTimeout(timer);
-        if (error) reject(error);
-        else resolve();
+      if (!server.listening) return;
+      await new Promise<void>((resolve, reject) => {
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        server.close((error) => {
+          if (timer !== undefined) clearTimeout(timer);
+          if (error) reject(error);
+          else resolve();
+        });
+        // Los keep-alive inactivos se cierran ya; una petición en vuelo tiene un
+        // margen corto antes de que se destruyan sus sockets.
+        server.closeIdleConnections();
+        timer = setTimeout(() => server.closeAllConnections(), 500);
+        timer.unref?.();
       });
-      // Los keep-alive inactivos se cierran ya; una petición en vuelo tiene un
-      // margen corto antes de que se destruyan sus sockets.
-      server.closeIdleConnections();
-      timer = setTimeout(() => server.closeAllConnections(), 500);
-      timer.unref?.();
-    });
+    })();
     return closing;
   };
 

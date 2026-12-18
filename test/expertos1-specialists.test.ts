@@ -119,10 +119,10 @@ describe('registro de especialistas', () => {
     expect(specialistToolNames(web)).toEqual([...web.tools]);
   });
 
-  it('los limites del pool no cambian', () => {
+  it('los limites del pool reflejan maxConcurrent 4 por defecto', () => {
     expect({ ...SUBAGENT_DEFAULT_LIMITS }).toEqual({
       maxDepth: 2,
-      maxConcurrent: 2,
+      maxConcurrent: 4,
       maxToolCalls: 25,
       maxQueued: 8,
     });

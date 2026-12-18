@@ -156,8 +156,9 @@ beforeEach(() => {
 
 describe('registro: notas', () => {
   it('alias, efectos y herramientas', () => {
-    for (const a of ['notas', 'nota', 'Recordatorios', 'recordatorio', 'memoria', 'apuntes'])
+    for (const a of ['notas', 'nota', 'Recordatorios', 'recordatorio', 'memoria'])
       expect(resolveSpecialist(a)?.name).toBe('notas');
+    expect(resolveSpecialist('apuntes')?.name).toBe('documentos');
     const notas = resolveSpecialist('notas') as SpecialistSpec;
     expect(notas.effectful).toBe(true);
     expect(notas.tools).toEqual(['memory', 'reminder', 'agenda']);
