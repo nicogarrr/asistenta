@@ -264,6 +264,12 @@ export interface PushDeps {
   env?: Record<string, string | undefined>;
   fetch?: typeof fetch;
   now?: () => number;
+  /**
+   * Emisor nativo APNs/FCM de la app Capacitor (`movil/push-nativo.ts`), si
+   * el servidor lo cablea. Tiene su propio flag (`PA_PUSH_NATIVO=1` exacto);
+   * `PA_PUSH=0` sigue apagando todo el push, también el nativo.
+   */
+  nativo?: { enviar(aviso: AvisoPush): Promise<ResultadoPush> };
 }
 
 /**
@@ -275,6 +281,7 @@ export class ServicioPush {
   readonly #env: Record<string, string | undefined>;
   readonly #fetch: typeof fetch;
   readonly #now: () => number;
+  readonly #nativo?: PushDeps['nativo'];
   #estado: EstadoPush | null = null;
 
   constructor(deps: PushDeps) {
@@ -282,6 +289,7 @@ export class ServicioPush {
     this.#env = deps.env ?? process.env;
     this.#fetch = deps.fetch ?? fetch;
     this.#now = deps.now ?? Date.now;
+    this.#nativo = deps.nativo;
   }
 
   activo(): boolean {
@@ -394,6 +402,18 @@ export class ServicioPush {
   async enviar(aviso: AvisoPush): Promise<ResultadoPush> {
     const resultado: ResultadoPush = { enviadas: 0, caducadas: 0, fallos: 0 };
     if (!this.activo()) return resultado;
+    // La app nativa recibe el mismo aviso (llamada: CallKit/ConnectionService
+    // si hay credenciales; sin ellas, su emisor cuenta y no manda nada).
+    if (this.#nativo) {
+      try {
+        const nativo = await this.#nativo.enviar(aviso);
+        resultado.enviadas += nativo.enviadas;
+        resultado.caducadas += nativo.caducadas;
+        resultado.fallos += nativo.fallos;
+      } catch {
+        resultado.fallos += 1;
+      }
+    }
     const estado = this.#cargarSiExiste();
     if (!estado || estado.suscripciones.length === 0) return resultado;
     const texto = cuerpoAviso(aviso);
@@ -470,7 +490,9 @@ export function conectarPushAprobaciones(
  * Aviso push de llamada listo para `ServicioPush.enviar`: tocarlo (o su botón
  * «Llamar») abre /voz?llamar=1 en la PWA instalada. Quien quiera «llamar» al
  * móvil (p. ej. un recordatorio hablado) usa esto en vez de montar el aviso a
- * mano; el timbre es el de una notificación, no el de una llamada del sistema.
+ * mano; en la PWA el timbre es el de una notificación; en la app nativa con
+ * credenciales APNs/FCM suena como llamada del sistema (CallKit/
+ * ConnectionService, ver `movil/push-nativo.ts`).
  */
 export function avisoLlamadaPush(nombre = 'Asistenta', motivo?: string): AvisoPush {
   const limpio = (motivo ?? '').replace(/\s+/g, ' ').trim().slice(0, 200);
