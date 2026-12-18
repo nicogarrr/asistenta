@@ -74,6 +74,12 @@ export function isModelNotFoundError(message: string | null | undefined): boolea
   }
 }
 
+/** HTTP billing denial is eligible for a separately configured provider, never same-plan retry. */
+export function isProviderBillingDenial(message: string | null | undefined): boolean {
+  const body = (message ?? '').trim().replace(/^opencode serve:\s*/i, '');
+  return /^(?:HTTP(?:\s+error)?\s*)?402\b/i.test(body);
+}
+
 export function isTransientProviderError(message: string | null | undefined): boolean {
   if (!message) return false;
   if (isModelNotFoundError(message) || PERMANENT_MARKERS.some((p) => p.test(message))) return false;

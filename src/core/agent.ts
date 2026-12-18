@@ -50,6 +50,7 @@ import { createProviderHandle } from './provider.js';
 import { currentQaClock, observeQaModel } from './qa-timing.js';
 import {
   isContextOverflow,
+  isProviderBillingDenial,
   isQuotaError,
   isTransientProviderError,
   retryAfterMs,
@@ -2167,7 +2168,57 @@ export class PersonalAgent {
       // teniendo derecho a los reintentos transitorios que queden: antes, un 503
       // justo después de compactar mataba el turno sin volver a intentarlo.
       let overflowRetried = false;
+      const deniedProviders = new Set<string>();
+      const deniedOrigins = new Set<string>();
+      const modelOrigin = (model: Model<string>): string => {
+        try {
+          return new URL(model.baseUrl).origin;
+        } catch {
+          return '';
+        }
+      };
+      const eligibleAfterBilling = (model: Model<string>): boolean =>
+        !deniedProviders.has(model.provider) && !deniedOrigins.has(modelOrigin(model));
       for (;;) {
+        if (
+          isProviderBillingDenial(result.error) &&
+          !this.#externalAbort &&
+          !this.#runAbort.signal.aborted &&
+          Date.now() < shared.deadline &&
+          result.toolCalls === 0 &&
+          shared.steps.length === 0
+        ) {
+          const denied = this.#agent.state.model;
+          if (!outcomeRecorded) {
+            this.#recordCircuitOutcome(denied, result.error);
+            outcomeRecorded = true;
+          }
+          // No rotating credentials, aliases of the same endpoint, or same-provider
+          // alternatives: a billing denial is terminal for that provider in this turn.
+          deniedProviders.add(denied.provider);
+          deniedOrigins.add(modelOrigin(denied));
+          const nextIdx = chain.findIndex(
+            (model, idx) => idx > chainAt && eligibleAfterBilling(model),
+          );
+          const alternative =
+            nextIdx >= 0
+              ? chain[nextIdx]
+              : !chain.length && !fellBack
+                ? this.#fallbackFor?.(`pa-${this.#sessionId}`)
+                : undefined;
+          if (alternative && modelOrigin(alternative) && eligibleAfterBilling(alternative)) {
+            chainAt = nextIdx;
+            fellBack = true;
+            failsHere = 0;
+            this.#agent.state.model = alternative;
+            syncThinkingLevel();
+            const next = retryInput();
+            result = await this.#attempt(next.text, next.images, hooks, shared);
+            outcomeRecorded = !result.error;
+            if (outcomeRecorded) this.#recordCircuitOutcome(alternative, null);
+            continue;
+          }
+        }
         while (
           attempt < this.#config.retry.attempts + extraAttempts &&
           !this.#externalAbort &&
@@ -2182,7 +2233,7 @@ export class PersonalAgent {
           // de la cadena (PA_FALLBACK_MODEL, luego PA_FALLBACK_MODELS).
           const quota = isQuotaError(result.error);
           let switchedTarget = false;
-          if (quota && this.#rotateKey?.()) {
+          if (quota && !deniedProviders.size && this.#rotateKey?.()) {
             extraAttempts++;
             failsHere = 0;
             switchedTarget = true;
@@ -2192,7 +2243,12 @@ export class PersonalAgent {
               this.#recordCircuitOutcome(this.#agent.state.model, result.error);
               outcomeRecorded = true;
             }
-            const nextIdx = quota || failsHere >= 2 ? this.#pickNextChainIndex(chain, chainAt) : -1;
+            const nextIdx =
+              quota || failsHere >= 2
+                ? deniedProviders.size
+                  ? chain.findIndex((model, idx) => idx > chainAt && eligibleAfterBilling(model))
+                  : this.#pickNextChainIndex(chain, chainAt)
+                : -1;
             if (nextIdx >= 0) {
               chainAt = nextIdx;
               if (chainAt > 0) extraAttempts++;

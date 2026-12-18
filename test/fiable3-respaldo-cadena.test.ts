@@ -31,6 +31,7 @@ vi.mock('../src/log.js', () => ({
 
 const { PersonalAgent } = await import('../src/core/agent.js');
 const { Gate } = await import('../src/permissions.js');
+const { sharedCircuitBreaker } = await import('../src/core/circuit-breaker.js');
 
 afterAll(() => {
   rmSync(stateDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
@@ -69,9 +70,16 @@ const quota = (): AssistantMessage =>
   fauxAssistantMessage('', { stopReason: 'error', errorMessage: '429 daily quota exhausted' });
 const ok = (): AssistantMessage => fauxAssistantMessage('hecho');
 
-function handle(opts: { chain: string[]; keys: boolean[] }) {
+function handle(opts: { chain: string[]; keys: boolean[]; independent?: boolean }) {
   const model = faux.getModel();
-  const named = (id: string) => ({ ...model, id }) as typeof model;
+  const named = (id: string) =>
+    ({
+      ...model,
+      id,
+      ...(opts.independent
+        ? { provider: 'backup-provider', baseUrl: 'https://backup.example.test/v1' }
+        : {}),
+    }) as typeof model;
   let keyTurns = [...opts.keys];
   const rotateKey = vi.fn(() => keyTurns.shift() ?? false);
   providerState.handle = {
@@ -114,6 +122,7 @@ async function agent(attempts: number) {
 }
 
 beforeEach(() => {
+  sharedCircuitBreaker.reset();
   wire = [];
   faux = createFauxCore({
     provider: 'test-provider',
@@ -186,5 +195,30 @@ describe('fallbackChainIds', async () => {
     ).toEqual(['b', 'c', 'd']);
     expect(fallbackChainIds({ model: 'a', fallbackModels: ['c'] })).toEqual(['c']);
     expect(fallbackChainIds({ model: 'a' })).toEqual([]);
+  });
+});
+
+describe('HTTP 402 apunta solo a un proveedor de respaldo independiente', () => {
+  const billing = (): AssistantMessage =>
+    fauxAssistantMessage('', { stopReason: 'error', errorMessage: 'HTTP 402: insufficient funds' });
+
+  it('salta al respaldo independiente sin rotar claves ni reintentar el plan', async () => {
+    const h = handle({ chain: ['independiente'], keys: [true], independent: true });
+    faux.setResponses([billing, ok]);
+    const a = await agent(1);
+    const result = await a.run('hola');
+    expect(result.error).toBeFalsy();
+    expect(wire).toEqual(['test-model', 'independiente']);
+    expect(h.rotateKey).not.toHaveBeenCalled();
+  });
+
+  it('no utiliza alias del proveedor rechazado aunque haya otra clave', async () => {
+    const h = handle({ chain: ['alias'], keys: [true] });
+    faux.setResponses([billing]);
+    const a = await agent(3);
+    const result = await a.run('hola');
+    expect(result.error).toContain('402');
+    expect(wire).toEqual(['test-model']);
+    expect(h.rotateKey).not.toHaveBeenCalled();
   });
 });
