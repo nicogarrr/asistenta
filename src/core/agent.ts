@@ -50,7 +50,7 @@ import { createProviderHandle } from './provider.js';
 import { currentQaClock, observeQaModel } from './qa-timing.js';
 import {
   isContextOverflow,
-  isProviderBillingDenial,
+  isBillingError,
   isQuotaError,
   isTransientProviderError,
   retryAfterMs,
@@ -1947,12 +1947,22 @@ export class PersonalAgent {
     return { chainAt: -1, fellBack: false, restorePrimary: false };
   }
 
-  #pickNextChainIndex(chain: Model<string>[], startAfter: number): number {
+  #pickNextChainIndex(
+    chain: Model<string>[],
+    startAfter: number,
+    exclude?: ReadonlySet<string>,
+  ): number {
     const remaining = chain.slice(startAfter + 1);
     if (remaining.length === 0) return -1;
-    const pickedKey = sharedCircuitBreaker.pickAvailable(remaining.map(circuitModelKey));
+    // Estricto dentro del turno: no cambiar a un respaldo en enfriamiento ni a
+    // un destino excluido (p. ej. ya devolvió 402 en esta corrida). Si no queda
+    // ninguno disponible se devuelve -1 y el llamador decide (parar o reintento
+    // acotado), en vez de golpear el circuito abierto con menos espera restante.
+    const candidates = remaining.filter((m) => !exclude?.has(circuitModelKey(m)));
+    const pickedKey = sharedCircuitBreaker.pickAvailableStrict(candidates.map(circuitModelKey));
+    if (!pickedKey) return -1;
     const rel = remaining.findIndex((m) => circuitModelKey(m) === pickedKey);
-    return startAfter + 1 + (rel >= 0 ? rel : 0);
+    return rel >= 0 ? startAfter + 1 + rel : -1;
   }
 
   #recordCircuitOutcome(model: Model<string>, error: string | null): void {
@@ -2177,11 +2187,24 @@ export class PersonalAgent {
           return '';
         }
       };
+      // Elegible tras un 402: otro proveedor Y otro origen (no un alias del
+      // mismo plan/saldo), o un modelo gratuito configurado como respaldo
+      // (-free / :free, p. ej. el space-bunny-free por defecto de
+      // opencode-local): no tira del saldo denegado y, si también devuelve
+      // 402, queda denegado y con el circuito abierto sin más intentos.
+      // Nunca un destino cuyo circuito siga en enfriamiento.
+      const isFreeModel = (model: Model<string>): boolean =>
+        /(?:^|[-/:])free$/i.test(model.id.trim());
       const eligibleAfterBilling = (model: Model<string>): boolean =>
-        !deniedProviders.has(model.provider) && !deniedOrigins.has(modelOrigin(model));
+        (!deniedProviders.has(model.provider) && !deniedOrigins.has(modelOrigin(model))) ||
+        isFreeModel(model);
+      const availableAfterBilling = (model: Model<string>): boolean =>
+        eligibleAfterBilling(model) &&
+        Boolean(modelOrigin(model)) &&
+        !sharedCircuitBreaker.isOpen(circuitModelKey(model));
       for (;;) {
         if (
-          isProviderBillingDenial(result.error) &&
+          isBillingError(result.error) &&
           !this.#externalAbort &&
           !this.#runAbort.signal.aborted &&
           Date.now() < shared.deadline &&
@@ -2193,12 +2216,16 @@ export class PersonalAgent {
             this.#recordCircuitOutcome(denied, result.error);
             outcomeRecorded = true;
           }
-          // No rotating credentials, aliases of the same endpoint, or same-provider
-          // alternatives: a billing denial is terminal for that provider in this turn.
+          // No rotating credentials or paid aliases of the same endpoint/plan:
+          // a billing denial is terminal for that provider in this turn. The
+          // outcome is recorded as circuit kind `billing` (opens at the first
+          // failure, long cooldown), so the next turn skips straight to the
+          // backup instead of dying against the same empty balance again.
+          // Bounded by the chain: each backup is tried at most once per run.
           deniedProviders.add(denied.provider);
           deniedOrigins.add(modelOrigin(denied));
           const nextIdx = chain.findIndex(
-            (model, idx) => idx > chainAt && eligibleAfterBilling(model),
+            (model, idx) => idx > chainAt && availableAfterBilling(model),
           );
           const alternative =
             nextIdx >= 0
@@ -2206,7 +2233,7 @@ export class PersonalAgent {
               : !chain.length && !fellBack
                 ? this.#fallbackFor?.(`pa-${this.#sessionId}`)
                 : undefined;
-          if (alternative && modelOrigin(alternative) && eligibleAfterBilling(alternative)) {
+          if (alternative && availableAfterBilling(alternative)) {
             chainAt = nextIdx;
             fellBack = true;
             failsHere = 0;
@@ -2246,7 +2273,7 @@ export class PersonalAgent {
             const nextIdx =
               quota || failsHere >= 2
                 ? deniedProviders.size
-                  ? chain.findIndex((model, idx) => idx > chainAt && eligibleAfterBilling(model))
+                  ? chain.findIndex((model, idx) => idx > chainAt && availableAfterBilling(model))
                   : this.#pickNextChainIndex(chain, chainAt)
                 : -1;
             if (nextIdx >= 0) {
@@ -2269,15 +2296,18 @@ export class PersonalAgent {
               this.#fallbackFor &&
               (quota || nextAttempt >= 2)
             ) {
-              fellBack = true;
-              switchedTarget = true;
-              this.#agent.state.model = this.#fallbackFor(`pa-${this.#sessionId}`);
-              log.warn(
-                quota
-                  ? 'primary model quota exhausted: falling back for this run'
-                  : 'primary model keeps failing: falling back for this run',
-                { from: this.#config.model, to: this.#config.fallbackModel },
-              );
+              const fb = this.#fallbackFor(`pa-${this.#sessionId}`);
+              if (!sharedCircuitBreaker.isOpen(circuitModelKey(fb))) {
+                fellBack = true;
+                switchedTarget = true;
+                this.#agent.state.model = fb;
+                log.warn(
+                  quota
+                    ? 'primary model quota exhausted: falling back for this run'
+                    : 'primary model keeps failing: falling back for this run',
+                  { from: this.#config.model, to: this.#config.fallbackModel },
+                );
+              }
             }
           }
           const retryAfter = switchedTarget ? 0 : (retryAfterMs(result.error) ?? 0);
