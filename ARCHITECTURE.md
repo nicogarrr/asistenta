@@ -12,7 +12,7 @@ troceo de `src/cli.ts` de la auditoría de arquitectura del 2026-12-12.
   daemon (`serveCommand`). Es el cuello de botella conocido: ver §6.
 - Dominios en `src/<dominio>/` (`memory/`, `channels/`, `voice/`, `tv/`,
   `tools/`, `watch/`, `webui/`…): módulos acotados, mediana ~188 líneas,
-  casi sin ciclos (9 SCC, la mayor de 4; guarda en `qa/arquitectura.mjs`).
+  casi sin ciclos (guarda en `qa/arquitectura.mjs`; la cifra viva sale de ahí).
 - `src/daemon/`: piezas ya extraídas de `cli.ts` (gate, cron, contexto,
   botones, álbum, avisos…). Patrón de extracción: mover tal cual,
   reexportar desde `cli.ts` para no cambiar imports, retirar el
@@ -63,12 +63,12 @@ baja la cifra).
 |---|---|---|
 | 0 | Guardas con trinquete + este documento | Hecha (2026-12-12) |
 | 1 | Cola pura y helpers previos a `serveCommand` a `daemon/` (`command-parse`, `turn-helpers`, `watch-buttons`, `watch-replies`, `album`, `owner-notices`); apagado sin TDZ con slots tardíos (`daemon/shutdown-late.ts`) | Hecha (2026-12-12) |
-| 2 | Subcomandos de consola (`doctor`, `vault`, `chat`, `run`, USAGE) a `src/cli/`; desentrelazar imports | Pendiente |
+| 2 | Subcomandos de consola (`doctor`, `vault`, `chat`, `run`, evolve, openGym, conexiones, pausa) a `daemon/comandos-locales.ts`; registro de canales a `daemon/canales-serve.ts`; pantalla/voz/presupuesto/expertos a `daemon/superficie-serve.ts` | Hecha (2026-12-18, PR5) |
 | 3 | Tipo `Thread` y `ServeContext`/`CommandDeps` (solo tipos) en `daemon/thread.ts`/`daemon/context.ts` | Pendiente |
-| 4 | Handlers `cmd*` por dominio a `daemon/commands/*.ts`, un dominio por PR, misma `commandTable` | Pendiente |
-| 5 | `threadTools` a `daemon/thread-tools.ts` con plugins/capacidades; test de paridad chat/run/daemon | Pendiente |
+| 4 | Handlers `cmd*` por dominio a `daemon/comandos-*.ts` (correo/ojo, rutinas, vigila, varios, personales, directo, pantalla/temas) | Hecha (2026-12-13) |
+| 5 | `threadTools` a `daemon/thread-tools.ts`; alinear con plugins/capacidades y test de paridad chat/run/daemon | Parcial: extracción hecha, alineación pendiente |
 | 6 | Panel web y wake/conversación como subsistemas con `start/stop` | Pendiente |
-| 7 | `runTurnInner` a `daemon/run-turn.ts` con `TurnDeps` explícito | Pendiente |
+| 7 | `runTurnInner` a `daemon/run-turn.ts` con dependencias inyectadas | Hecha (2026-12-13) |
 | 8 | Bootstrap por subsistemas + registro `start/stop` (timers incluidos); los slots tardíos de la fase 1 son el puente | Pendiente |
 | 9 | Retirar reexports, tests importan del módulo dueño, `cli.ts` < 800 líneas | Pendiente |
 
