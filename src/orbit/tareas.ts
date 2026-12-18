@@ -65,12 +65,12 @@ async function leerResumen(
   return valido(datos) ? datos : null;
 }
 
-/** Solo se crea con --tareas. Credencial fija por sesión: no sigue una rotación. */
-export function orbitConTareas(
+/** Herramienta de tareas sola (la reutilizan --tareas y --conectores). */
+export function orbitToolTareas(
   env: NodeJS.ProcessEnv,
   stateDir = paths.state,
   puertoOrbit?: number,
-): OrbitTool[] | null {
+): OrbitTool | null {
   const configuracion = () => panelStartPlan(env, () => readPanelToken(stateDir));
   const panel = configuracion();
   if (panel.kind !== 'start' || panel.port === puertoOrbit) return null;
@@ -110,5 +110,16 @@ export function orbitConTareas(
       };
     },
   };
+  return tareas;
+}
+
+/** Solo se crea con --tareas. Credencial fija por sesión: no sigue una rotación. */
+export function orbitConTareas(
+  env: NodeJS.ProcessEnv,
+  stateDir = paths.state,
+  puertoOrbit?: number,
+): OrbitTool[] | null {
+  const tareas = orbitToolTareas(env, stateDir, puertoOrbit);
+  if (!tareas) return null;
   return orbitToolsPorDefecto().map((t) => (t.intent === 'tareas' ? tareas : t));
 }
