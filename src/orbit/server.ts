@@ -46,7 +46,9 @@ class HttpStatusError extends Error {
   }
 }
 
-const DECISIONES_APROBACION = new Set(['once', 'session', 'always', 'deny']);
+// Orbit solo resuelve una vez o deniega: «siempre»/sesión no se conceden desde
+// esta superficie (ni por voz ni por POST directo), exigen el Gate.
+const DECISIONES_APROBACION = new Set(['once', 'deny']);
 const PLATAFORMAS_STARDIVE = new Set(['iphone', 'android']);
 const ACCIONES_STARDIVE = new Set(['estado', 'leer', 'pantalla']);
 
@@ -352,7 +354,7 @@ export async function startOrbitServer(opts: OrbitServerOpts = {}): Promise<Orbi
     const signal = signalDePeticion(res);
     const r = await opts.asistente.aprobar(
       obj.id,
-      obj.decision as 'once' | 'session' | 'always' | 'deny',
+      obj.decision as 'once' | 'deny',
       signal,
     );
     if (res.destroyed) return;
