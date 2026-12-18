@@ -81,7 +81,11 @@ export function argumentosVerificar(archivo) {
 }
 
 const xml = (v) =>
-  String(v).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+  String(v)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
 
 /**
  * AppxManifest.xml para empaquetar como MSIX. La identidad (Name y
