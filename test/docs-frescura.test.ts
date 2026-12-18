@@ -15,7 +15,13 @@ import { describe, expect, it } from 'vitest';
 
 const root = join(import.meta.dirname, '..');
 const leer = (rel: string) => readFileSync(join(root, rel), 'utf8');
-const cli = leer('src/cli.ts') + leer('src/daemon/thread-tools.ts');
+// Troceo PR5: el cableado del daemon vive en cli.ts + daemon/*-serve/comandos-locales.
+const cli =
+  leer('src/cli.ts') +
+  leer('src/daemon/thread-tools.ts') +
+  leer('src/daemon/comandos-locales.ts') +
+  leer('src/daemon/canales-serve.ts') +
+  leer('src/daemon/superficie-serve.ts');
 const readmes = [
   { fichero: 'README.md', texto: leer('README.md') },
   { fichero: 'README.es.md', texto: leer('README.es.md') },
