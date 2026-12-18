@@ -32,7 +32,9 @@
     "bench:independiente": "node --import tsx qa/bench-independiente.ts",
     "start": "node dist/pa.js",
     "dev": "tsx src/cli.ts",
-    "puerta": "node scripts/puerta-local.mjs"
+    "puerta": "node scripts/puerta-local.mjs",
+    "app:sync": "node vendor/openclaw-ui/sync.mjs",
+    "app:build": "node vendor/openclaw-ui/build.mjs"
   },
   "dependencies": {
     "@earendil-works/pi-agent-core": "1.10.0",
