@@ -1,14 +1,23 @@
 /**
  * Orbit: núcleo puro (sin red, sin DOM) de la interfaz espacial tipo Jarvis.
  *
- * Una orden hablada se descompone en intenciones (tareas, correo, resultados,
- * música, cerrar) que se ejecutan en paralelo con herramientas inyectadas;
- * cada resultado es un panel flotante. Los gestos de mano (pinza = clic,
- * barrido = cerrar todo) se detectan aquí a partir de landmarks, para poder
- * probarlos sin webcam. La página (page.ts) solo pinta y captura.
+ * Una orden hablada se descompone en intenciones (tareas, correo, calendario,
+ * resultados, música, cerrar) que se ejecutan en paralelo con herramientas
+ * inyectadas; cada resultado es un panel flotante y también un panel Canvas
+ * A2UI (`src/canvas/`): la misma declaración la pintan Orbit y el panel web,
+ * sin HTML del agente. Los gestos de mano (pinza = clic, barrido = cerrar
+ * todo) se detectan aquí a partir de landmarks, para poder probarlos sin
+ * webcam. La página (page.ts) solo pinta y captura.
  */
+import {
+  CANVAS_PROTOCOL_VERSION,
+  type CanvasComponent,
+  type CanvasPanel,
+  type CanvasPresentMessage,
+  validateCanvasMessage,
+} from '../canvas/protocol.js';
 
-export type OrbitIntent = 'tareas' | 'correo' | 'resultados' | 'musica' | 'cerrar';
+export type OrbitIntent = 'tareas' | 'correo' | 'calendario' | 'resultados' | 'musica' | 'cerrar';
 
 export interface OrbitPanel {
   id: string;
@@ -17,6 +26,76 @@ export interface OrbitPanel {
   lineas: string[];
   /** Enlace opcional que la página abre solo si la persona hace pinza/clic. */
   url?: string;
+  /** El mismo panel en A2UI declarativo; lo rellena `runOrbit`. */
+  canvas?: CanvasPanel;
+}
+
+/** Acción Canvas declarada para abrir el enlace del panel (la URL no viaja en A2UI). */
+export const ORBIT_ACCION_ABRIR = 'abrir-enlace';
+
+const textoCanvas = (v: string, max: number): string =>
+  v
+    // Canvas rechaza HTML en origen: el dato de terceros se pinta como texto
+    // plano, así que los ángulos se neutralizan en vez de tumbar el panel.
+    .replace(/[<>]/g, ' ')
+    .replace(/^\s*(javascript|data|vbscript)\s*:/i, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, max);
+
+/** Panel Orbit → panel Canvas A2UI (métricas «Etiqueta: valor», resto lista). */
+export function canvasDePanel(panel: OrbitPanel): CanvasPanel {
+  const components: CanvasComponent[] = [];
+  const lista: string[] = [];
+  for (const linea of panel.lineas.slice(0, 24)) {
+    const metrica = /^([^:]{1,60}):\s*(\S.*)$/.exec(linea.trim());
+    if (metrica && /^-?[\d.,%€$ ]+$/.test(metrica[2] ?? '')) {
+      components.push({
+        kind: 'metric',
+        label: textoCanvas(metrica[1] ?? '', 160) || 'Dato',
+        value: textoCanvas(metrica[2] ?? '', 160) || '—',
+      });
+    } else {
+      const texto = textoCanvas(linea, 4000);
+      if (texto) lista.push(texto);
+    }
+  }
+  if (lista.length === 1) components.unshift({ kind: 'text', text: lista[0] as string });
+  else if (lista.length > 1) components.push({ kind: 'list', items: lista });
+  if (components.length === 0) components.push({ kind: 'text', text: 'Sin datos.' });
+  const canvas: CanvasPanel = {
+    id: textoCanvas(panel.id, 64).replace(/[^a-zA-Z0-9._-]/g, '-') || panel.intent,
+    title: textoCanvas(panel.titulo, 160) || panel.intent,
+    components,
+  };
+  if (panel.url) {
+    canvas.actions = [{ id: ORBIT_ACCION_ABRIR, label: `Abrir ${canvas.title}` }];
+    components.push({ kind: 'button', actionId: ORBIT_ACCION_ABRIR });
+  }
+  return canvas;
+}
+
+/**
+ * Mensaje `canvas.present` de una tanda de paneles, validado entero contra el
+ * protocolo: si algo no encaja devuelve null y Orbit pinta las líneas de
+ * siempre, nunca un Canvas a medias.
+ */
+export function canvasPresentOrbit(
+  paneles: OrbitPanel[],
+  revision: number,
+  sessionKey = 'agent:main:orbit',
+): CanvasPresentMessage | null {
+  if (paneles.length === 0) return null;
+  const mensaje: CanvasPresentMessage = {
+    type: 'canvas.present',
+    version: CANVAS_PROTOCOL_VERSION,
+    sessionKey,
+    canvasId: 'orbit',
+    revision,
+    panels: paneles.map((p) => p.canvas ?? canvasDePanel(p)),
+  };
+  const validado = validateCanvasMessage(mensaje);
+  return validado.ok && validado.message.type === 'canvas.present' ? validado.message : null;
 }
 
 export interface OrbitTool {
@@ -33,6 +112,7 @@ const PATRONES: Array<[OrbitIntent, RegExp]> = [
   ],
   ['tareas', /\b(tareas?|tasks?|pendientes?|to-do|to ?do list)\b/i],
   ['correo', /\b(correo|correos|email|e-?mail|gmail|bandeja|inbox)\b/i],
+  ['calendario', /\b(calendario|agenda|calendar|eventos?|citas?)\b/i],
   ['resultados', /\b(resultados?|scores?|marcadores?|partidos?|nba|nfl|f[uú]tbol)\b/i],
   ['musica', /\b(m[uú]sica|music|spotify|canci[oó]n|pon algo|play)\b/i],
 ];
@@ -75,7 +155,7 @@ export async function runOrbit(
     return {
       paneles: [],
       cerrarTodo: false,
-      resumen: 'No he entendido qué paneles abrir. Prueba: «tareas, correo, resultados y música».',
+      resumen: 'No he entendido qué paneles abrir. Prueba: «tareas, correo, calendario y música».',
     };
   }
   const porIntent = new Map(tools.map((t) => [t.intent, t]));
@@ -105,6 +185,7 @@ export async function runOrbit(
           ],
         },
   );
+  for (const panel of paneles) panel.canvas = canvasDePanel(panel);
   return {
     paneles,
     cerrarTodo: false,
@@ -127,7 +208,12 @@ export function orbitToolsPorDefecto(): OrbitTool[] {
     sinConectar(
       'correo',
       'Correo',
-      'Conecta Gmail en Asistenta (tras su flag) para ver aquí tu bandeja.',
+      'Conectores de Orbit apagados: arranca con --conectores (o PA_ORBIT_CONECTORES=1) y una cuenta conectada en /conexiones.',
+    ),
+    sinConectar(
+      'calendario',
+      'Calendario',
+      'Conectores de Orbit apagados: arranca con --conectores (o PA_ORBIT_CONECTORES=1) y una cuenta conectada en /conexiones.',
     ),
     sinConectar('resultados', 'Resultados', 'Sin fuente de resultados conectada todavía.'),
     {
