@@ -28,7 +28,12 @@ describe('ajustes adaptativos desde feedback', () => {
 
   it('carril mal valorado se pausa para normal/baja y recorta presupuesto', () => {
     const ajustes = ajustesAdaptativos(
-      [fb('resumen', 'no-util'), fb('resumen', 'no-util'), fb('resumen', 'no-util'), fb('resumen', 'util')],
+      [
+        fb('resumen', 'no-util'),
+        fb('resumen', 'no-util'),
+        fb('resumen', 'no-util'),
+        fb('resumen', 'util'),
+      ],
       AHORA,
     );
     const briefing = ajustes.get('briefing');
