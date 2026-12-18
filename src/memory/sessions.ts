@@ -397,9 +397,9 @@ export class SessionStore {
       const turnos = this.#db
         .prepare('SELECT role, text, at FROM session_turns WHERE session_id = ? ORDER BY id')
         .all(sessionId) as unknown as Array<{ role: string; text: string; at: number }>;
-      const fila = this.#db
-        .prepare('SELECT title FROM sessions WHERE id = ?')
-        .get(sessionId) as { title: string | null } | undefined;
+      const fila = this.#db.prepare('SELECT title FROM sessions WHERE id = ?').get(sessionId) as
+        | { title: string | null }
+        | undefined;
       texto = resumirTurnos(turnos, fila?.title ?? '');
     }
     this.#db

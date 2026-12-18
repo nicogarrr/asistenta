@@ -75,9 +75,10 @@ describe('rollups día/semana por scope', () => {
     // Regenerar no duplica: misma fila, mismo texto.
     generarResumenesEpisodicos(db, { ahora, timeZone: 'Europe/Madrid' });
     expect(store.listar('local', 'dia')).toHaveLength(1);
-    const fila = db
-      .prepare('SELECT ended_at, summary FROM sessions WHERE id = ?')
-      .get(vieja) as { ended_at: number | null; summary: string | null };
+    const fila = db.prepare('SELECT ended_at, summary FROM sessions WHERE id = ?').get(vieja) as {
+      ended_at: number | null;
+      summary: string | null;
+    };
     expect(fila.ended_at).not.toBeNull();
     expect(fila.summary).toContain('Petición');
   });

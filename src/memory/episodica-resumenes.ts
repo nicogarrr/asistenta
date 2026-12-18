@@ -132,11 +132,7 @@ export function claveSemana(at: number, timeZone: string): string {
   return `${fecha.getUTCFullYear()}-W${String(semana).padStart(2, '0')}`;
 }
 
-export function clavePeriodo(
-  periodo: PeriodoEpisodico,
-  at: number,
-  timeZone: string,
-): string {
+export function clavePeriodo(periodo: PeriodoEpisodico, at: number, timeZone: string): string {
   return periodo === 'dia' ? claveDia(at, timeZone) : claveSemana(at, timeZone);
 }
 

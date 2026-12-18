@@ -50,7 +50,11 @@ import {
 } from './loop.js';
 
 export type FuenteMultimodal = 'pc' | 'iphone' | 'android';
-export type EtapaLatencia = 'captura' | 'modelo-primer-comando' | 'ejecucion' | 'instruccion-accion';
+export type EtapaLatencia =
+  | 'captura'
+  | 'modelo-primer-comando'
+  | 'ejecucion'
+  | 'instruccion-accion';
 
 export const ETAPAS_LATENCIA: readonly EtapaLatencia[] = [
   'captura',
@@ -634,4 +638,3 @@ export function dashboardHtml(d: DashboardMultimodal): string {
     .join('');
   return `<section class="multimodal-dashboard"><h2>Multimodal</h2><ul>${filas}</ul></section>`;
 }
-

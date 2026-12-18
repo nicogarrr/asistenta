@@ -18,10 +18,7 @@ describe('firma Windows preparada, no fingida', () => {
   });
 
   it('fuera de Windows también bloqueado aunque haya certificado', () => {
-    const plan = planFirma(
-      { PA_FIRMAR: '1', PA_SIGN_CERT_THUMBPRINT: 'a'.repeat(40) },
-      'linux',
-    );
+    const plan = planFirma({ PA_FIRMAR: '1', PA_SIGN_CERT_THUMBPRINT: 'a'.repeat(40) }, 'linux');
     expect(plan.listo).toBe(false);
     expect(plan.bloqueos.join('\n')).toContain('signtool');
   });

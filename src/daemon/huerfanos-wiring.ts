@@ -41,6 +41,7 @@ import {
 } from '../tools/tarea-navegador.js';
 
 export { createBrowserTaskTool } from '../tools/tarea-navegador.js';
+
 import { esRol, openRegistroUsuarios, ROLES } from '../usuarios/roles.js';
 
 // Un solo registro en disco: el mismo fichero que delega `pa fiabilidad
@@ -184,11 +185,7 @@ export const USUARIOS_FILE = 'usuarios.json';
  * eso `dueno` solo funciona con el registro vacío y el resto exige el
  * id de un actor con permiso, que el registro comprueba siempre.
  */
-function usuariosCommand(
-  rest: readonly string[],
-  stateDir: string,
-  deps: HuerfanosDeps,
-): number {
+function usuariosCommand(rest: readonly string[], stateDir: string, deps: HuerfanosDeps): number {
   const print = deps.print ?? ((line: string) => console.log(line));
   const registro = openRegistroUsuarios(join(stateDir, USUARIOS_FILE), deps.env ?? process.env);
   if (!registro) {

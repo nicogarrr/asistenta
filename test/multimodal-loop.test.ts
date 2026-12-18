@@ -67,9 +67,7 @@ describe('guarda foco/ventana/UAC', () => {
 
   it('UAC/escritorio seguro no se toca ni con move', () => {
     expect(evaluarGuardaFoco(focoChrome, focoUac, click).motivo).toBe('escritorio-seguro');
-    expect(evaluarGuardaFoco(focoUac, focoUac, { kind: 'move', x: 1, y: 1 }).permitido).toBe(
-      false,
-    );
+    expect(evaluarGuardaFoco(focoUac, focoUac, { kind: 'move', x: 1, y: 1 }).permitido).toBe(false);
   });
 
   it('script y parser de foco: JSON válido, null y basura', () => {
@@ -94,11 +92,15 @@ describe('voz-live y daemon → mismo LoopSpeech', () => {
       v.aceptar({ ...base, tipo: 'parcial', turnoId: 't1', seq: 1, ts: 2, texto: 'viejo' }, 110),
     ).toBeNull();
     expect(
-      v.aceptar({ ...base, tipo: 'final', turnoId: 't1', seq: 2, ts: 3, texto: 'pulsa el botón' }, 120),
+      v.aceptar(
+        { ...base, tipo: 'final', turnoId: 't1', seq: 2, ts: 3, texto: 'pulsa el botón' },
+        120,
+      ),
     ).toMatchObject({ finalText: 'pulsa el botón', ended: true });
-    expect(
-      v.aceptar({ ...base, tipo: 'texto', ts: 4, texto: ' abre notas ' }, 130),
-    ).toMatchObject({ finalText: 'abre notas', ended: true });
+    expect(v.aceptar({ ...base, tipo: 'texto', ts: 4, texto: ' abre notas ' }, 130)).toMatchObject({
+      finalText: 'abre notas',
+      ended: true,
+    });
   });
 
   it('orden daemon vacía no manda nada', () => {

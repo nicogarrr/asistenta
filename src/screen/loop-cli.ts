@@ -260,11 +260,7 @@ async function runLoopReal(
   print(`Loop parado. Ticks: ${engine.contadores.ticks}.`);
   // Dashboard de la sesión: latencias medidas aquí; evals/failover de este
   // proceso no se inventan (null / vacío lo dice el propio texto).
-  print(
-    dashboardTexto(
-      construirDashboardMultimodal({ latencias, sesion: engine.contadores }),
-    ),
-  );
+  print(dashboardTexto(construirDashboardMultimodal({ latencias, sesion: engine.contadores })));
   return 0;
 }
 

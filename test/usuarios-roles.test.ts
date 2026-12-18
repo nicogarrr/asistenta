@@ -2,8 +2,8 @@ import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { DeviceRegistry } from '../src/dispositivos/registro.js';
 import { huerfanosCommand } from '../src/daemon/huerfanos-wiring.js';
+import { DeviceRegistry } from '../src/dispositivos/registro.js';
 import {
   multiusuarioEnabled,
   openRegistroUsuarios,
