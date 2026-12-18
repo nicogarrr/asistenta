@@ -412,7 +412,11 @@ import {
 } from './pausa-pc.js';
 import { pdfToTextIntent } from './pdfmd/chat-intent.js';
 import { Gate, runPermisosCommand } from './permissions.js';
-import { aprendizajeTurnoPermitido, politicaProactividadTurno } from './personal/contexto.js';
+import {
+  adaptativaProactividadTurno,
+  aprendizajeTurnoPermitido,
+  politicaProactividadTurno,
+} from './personal/contexto.js';
 import { DESKTOP_OFF_MESSAGE, desktopEnabled } from './platform.js';
 import { tvToolDeps } from './plugins/tv.js';
 import { AskFirstStore, askFirstFromText, runAskFirstCommand } from './preguntar-antes.js';
@@ -909,6 +913,7 @@ export async function main(argv: string[]): Promise<number> {
       return (await import('./watch/overview-cli.js')).vigilanciasCommand(rest);
     case 'fiabilidad':
     case 'dispositivos':
+    case 'usuarios':
     case 'personal':
     case 'tareas-navegador':
       return huerfanosCommand(command, rest, paths.state);
@@ -1887,6 +1892,9 @@ async function serveCommand(control?: ControlStartup): Promise<number> {
     // Entrevista consentida: mínima/solo-urgente/silencio declarado
     // estrechan el árbitro; revocar la categoría lo deshace solo.
     politica: () => politicaProactividadTurno(paths.state),
+    // Feedback útil/no-útil: frena el carril mal valorado, solo con
+    // PA_PROACTIVIDAD_ADAPTATIVA (apagado por defecto).
+    adaptativa: () => adaptativaProactividadTurno(paths.state),
   });
   // S5 (encendido; PA_SEMANTIC_RECALL=0 lo apaga): embeddings locales para recall híbrido.
   // El modelo se descarga en segundo plano al arrancar; hasta entonces el recall es léxico.
