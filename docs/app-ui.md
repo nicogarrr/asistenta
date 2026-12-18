@@ -34,25 +34,19 @@ El adaptador (`src/webui/openclaw-gateway.ts`) implementa sobre lo que
 Asistenta ya expone: `health`, `status`, `agents.list`, `sessions.list`,
 suscripciones de sesiones, `chat.history`/`chat.startup`, `chat.send`
 con streaming (`chat` delta/final), `chat.abort`/`sessions.abort` y
-aprobaciones (`exec.approval.list`/`resolve`). Solo se anuncia lo que
-está cableado de verdad: sin chat inyectado no hay `chat.*`, sin
-aprobaciones no hay `exec.approval.*`, y aprobaciones de plugin/sistema,
-configuración, modelos, canales, cron, nodos, Canvas y multiagente no
-se anuncian y responden error (fail-closed): esas pantallas de la UI se
-ven degradadas, no fingidas.
-
-Nodos, Canvas/A2UI y multiagente tienen hooks tipados
-(`GatewayExtensionHooks` en el adaptador, inyectables vía
-`gatewayExtensions` de `WebUiDeps`/`startWebUi`) para enchufar su core
-cuando exista, sin duplicar su lógica en el gateway. Hasta que un hook
-se inyecte, su método y sus eventos no existen para la UI; al inyectarlo
-se anuncian solo ese método, sus eventos declarados y sus capacidades,
-con el ámbito que declare. La integración con ese core es posterior a
-que aterrice; esta PR no la anticipa ni la simula.
+aprobaciones (`exec.approval.list`/`resolve`) y, vía hooks de
+`src/integracion/`, Canvas (`canvas.*`), nodos (`nodes.*`), multiagente
+(`multiagent.*`) y canales (`channels.*`). Solo se anuncia lo que está
+cableado de verdad: sin chat inyectado no hay `chat.*`, sin aprobaciones
+no hay `exec.approval.*` y sin hooks no hay métodos de extensión; el
+resto (configuración, modelos, cron…) responde error (fail-closed) y
+esas pantallas de la UI se ven degradadas, no fingidas. Ver
+`docs/openclaw-integracion.md`.
 
 Límites honestos de esta primera pasada:
 
-- El chat vivo es el hilo principal del panel. Las sesiones históricas se
+- El chat vivo es la sesión principal de un agente conocido
+  (`agent:<id>:main`); la de main es el hilo principal del panel. Las sesiones históricas se
   listan como solo lectura y no exponen transcript; el historial que se
   ve en `/app` es el de los turnos hechos desde `/app` en esta ejecución.
 - Los adjuntos del compositor se rechazan con error visible: el chat del
