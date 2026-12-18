@@ -19,7 +19,7 @@ import type { SubagentInfo, SubagentPool } from '../core/subagent.js';
 import type { RunStep } from '../skills/lessons.js';
 
 export const DELEGATE_TOOL_NAME = 'delegate';
-const PLAN_MAX_CONCURRENT = 2;
+const PLAN_MAX_CONCURRENT = 6;
 
 const DelegateParams = lazySchema(() =>
   Type.Object({
@@ -406,6 +406,9 @@ export function createDelegateTool(
     owner?: string;
   },
 ): AgentTool<ReturnType<typeof DelegateParams>, DelegateDetails> {
+  // El pool compartido fija el límite operativo (2 por defecto). Solo un
+  // pool construido explícitamente con más capacidad permite superar ese valor.
+  const planConcurrency = Math.min(PLAN_MAX_CONCURRENT, pool.limits.maxConcurrent);
   return {
     name: DELEGATE_TOOL_NAME,
     label: 'Delegar',
@@ -415,7 +418,7 @@ export function createDelegateTool(
       'Usalo para trabajo paralelizable o de lectura larga (buscar, resumir, comparar fuentes) que ensuciaria este hilo.',
       'No lo uses para pagos, compras, mensajes a terceros, borrados, escrituras ni decisiones irreversibles: el hijo no hereda aprobaciones previas y esas acciones seguirian necesitando permiso.',
       'Pasa en tools solo herramientas sin efectos secundarios; el hijo no recibe el transcript del padre ni sus permisos, y devuelve un resumen en texto.',
-      `Con plan (2-8 subtareas, hasta ${Math.min(PLAN_MAX_CONCURRENT, pool.limits.maxConcurrent)} simultáneas) repartes el trabajo («swarm» o «enjambre»). El resto espera. Si te piden seis agentes, plantea hasta seis subtareas si hay seis útiles; no inventes pasos de relleno ni prometas simultaneidad. Declara dependencias, presupuesto total y un contrato por subtarea cuando necesites secciones, menciones, tamaño o fuentes concretas.`,
+      `Con plan (2-8 subtareas, hasta ${planConcurrency} simultáneas) repartes el trabajo («swarm» o «enjambre»). El resto espera. Si te piden seis agentes, plantea hasta seis subtareas si hay seis útiles; no inventes pasos de relleno ni prometas simultaneidad. Declara dependencias, presupuesto total y un contrato por subtarea cuando necesites secciones, menciones, tamaño o fuentes concretas.`,
       specialistLine(),
     ].join(' '),
     parameters: DelegateParams(),
@@ -540,7 +543,7 @@ export function createDelegateTool(
               ...(thread ? { parentTools: thread.parentTools } : {}),
             }),
             {
-              budget: { maxToolCalls: budgetToolCalls, maxConcurrent: PLAN_MAX_CONCURRENT },
+              budget: { maxToolCalls: budgetToolCalls, maxConcurrent: planConcurrency },
               ...(signal ? { signal } : {}),
             },
           );
