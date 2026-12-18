@@ -1074,9 +1074,11 @@ export function createRunTurn(deps: RunTurnDeps) {
         !out && !opts.external && isOwnerDm(inbound, vigilanteOwnerId)
           ? new DraftStream({
               stream: (text) =>
-                telegram.streamDraft(Number(inbound.chatId), inbound.threadId, text, {
-                  session: inbound.messageId,
-                }),
+                sigueActivo()
+                  ? telegram.streamDraft(Number(inbound.chatId), inbound.threadId, text, {
+                      session: inbound.messageId,
+                    })
+                  : Promise.resolve(null),
               clean: (text) => cleanForTelegram(stripVoicePrefix(text)),
               onError: (err) =>
                 log.warn('telegram draft stream failed, final will send normally', {
@@ -1086,7 +1088,7 @@ export function createRunTurn(deps: RunTurnDeps) {
           : null;
       /** Borra el borrador si el turno no llega a responder (stop, reintento). */
       discardDraft = async (): Promise<void> => {
-        const draftId = await draftStream?.settle().catch(() => null);
+        const draftId = await draftStream?.discard().catch(() => null);
         if (draftId) await telegram.deleteMessage(inbound.chatId, draftId).catch(() => {});
       };
       /** Especialistas que hicieron algo en este turno (Telegram los dice al final). */
@@ -1119,6 +1121,7 @@ export function createRunTurn(deps: RunTurnDeps) {
         ...(out?.delta || draftStream
           ? {
               onTextDelta: (raw: string) => {
+                if (!sigueActivo()) return;
                 const delta = revisorTv.delta(envio.delta(filterDelta(raw)));
                 if (!delta) return;
                 out?.delta?.(delta);

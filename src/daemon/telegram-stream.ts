@@ -43,6 +43,7 @@ export class DraftStream {
   #failed = false;
   #publishing: Promise<void> = Promise.resolve();
   #dirty = false;
+  #discarded = false;
 
   constructor(deps: DraftStreamDeps) {
     this.#deps = {
@@ -62,7 +63,7 @@ export class DraftStream {
 
   /** Un delta de texto del agente. Nunca lanza: es un gancho del bucle. */
   delta(delta: string): void {
-    if (!delta || this.#failed) return;
+    if (!delta || this.#failed || this.#discarded) return;
     if (this.#firstDeltaAt === null) this.#firstDeltaAt = this.#deps.now();
     this.#text += delta;
     if (!this.#ready()) return;
@@ -87,6 +88,14 @@ export class DraftStream {
     return this.#draftId;
   }
 
+  /** No publica nada nuevo; conserva el id para poder retirar lo que ya salió. */
+  async discard(): Promise<string | null> {
+    this.#discarded = true;
+    this.#dirty = false;
+    await this.#publishing;
+    return this.#draftId;
+  }
+
   #ready(): boolean {
     if (this.#firstDeltaAt === null) return false;
     if (this.#text.trim().length < this.#deps.minChars) return false;
@@ -94,7 +103,7 @@ export class DraftStream {
   }
 
   async #publish(): Promise<void> {
-    if (!this.#dirty || this.#failed) return;
+    if (!this.#dirty || this.#failed || this.#discarded) return;
     this.#dirty = false;
     const raw = this.#text;
     const text = (this.#deps.clean ? this.#deps.clean(raw) : raw).trim();
@@ -104,7 +113,7 @@ export class DraftStream {
       if (id) this.#draftId = id;
       // Si el texto creció mientras se publicaba, la siguiente vuelta de
       // la cadena (o settle) lo recoge: #dirty lo marca delta().
-      if (this.#text !== raw) this.#dirty = true;
+      if (!this.#discarded && this.#text !== raw) this.#dirty = true;
     } catch (err) {
       // El borrador es una mejora visual: si Telegram lo rechaza, el turno
       // sigue. Sin borrador publicado, la final sale como mensaje normal;
