@@ -88,7 +88,10 @@ class Client {
   private waiters: { match: (f: Frame) => boolean; resolve: (f: Frame) => void }[] = [];
   private seq = 0;
 
-  constructor(private readonly socket: WebSocket) {
+  private readonly socket: WebSocket;
+
+  constructor(socket: WebSocket) {
+    this.socket = socket;
     socket.on('message', (data) => {
       const frame = JSON.parse(data.toString()) as Frame;
       this.frames.push(frame);
