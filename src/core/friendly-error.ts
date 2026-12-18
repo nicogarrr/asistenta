@@ -157,12 +157,31 @@ export const MODEL_ERROR_QUESTION = {
   reintentar: '¿Lo intento otra vez? Dime «sí».',
 } as const;
 
+function isErrorPayloadNoise(cleaned: string): boolean {
+  if (/^<!doctype html|^<html\b/i.test(cleaned)) return true;
+  if (/^\s*\{[\s\S]*\}\s*$/.test(cleaned)) {
+    try {
+      const parsed: unknown = JSON.parse(cleaned);
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        const keys = Object.keys(parsed);
+        if (keys.length <= 4 && ('error' in parsed || 'errors' in parsed)) {
+          return true;
+        }
+      }
+    } catch {
+      return false;
+    }
+  }
+  return false;
+}
+
 /** Texto final de un turno de chat: la respuesta, o el fallo dicho en claro. */
 export function chatReplyText(result: { text: string; error: string | null }): string {
-  return (
-    cleanChatText(result.text) ||
-    (result.error ? friendlyModelError(result.error) : 'Sin respuesta.')
-  );
+  const cleaned = cleanChatText(result.text);
+  if (cleaned && isErrorPayloadNoise(cleaned)) {
+    return friendlyModelError(result.error || result.text);
+  }
+  return cleaned || (result.error ? friendlyModelError(result.error) : 'Sin respuesta.');
 }
 
 /**
