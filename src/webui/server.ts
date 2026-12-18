@@ -43,6 +43,15 @@ import type { PanelEditResultado } from './panel-edit.js';
 import { conectarPushAprobaciones, ServicioPush } from './push.js';
 import { iconoPng, RUTAS_ICONO, renderServiceWorkerPwa } from './pwa.js';
 import type { LecturaSeguimiento, VistaSeguimiento } from './seguimiento.js';
+import {
+  CABECERA_PANEL,
+  cookieSesion,
+  cookieSesionBorrada,
+  ipDe,
+  LimiteFallos,
+  peticionSegura,
+  SesionesWeb,
+} from './sesion.js';
 import { resumenTareasPanel } from './tareas.js';
 import { attachVozLive, FLAG_VOZ_LIVE, SesionesVozLive } from './voz-live-server.js';
 import { renderVozPage } from './voz-page.js';
@@ -254,7 +263,8 @@ export interface WebUiDeps {
   setClave?(clave: string): Promise<unknown>;
   /**
    * Mini App de Telegram (miniapp.ts): ¿este `initData` está firmado por el bot y es del
-   * dueño? Si dice que sí, /api/miniapp devuelve el token del panel. Si falta, 503.
+   * dueño? Si dice que sí, /api/miniapp entrega una cookie de sesión (sesion.ts),
+   * nunca el token del panel. Si falta, 503.
    */
   miniApp?(initData: string): boolean | Promise<boolean>;
   /**
@@ -515,6 +525,8 @@ type ApiRoute =
   | { method: 'POST'; kind: 'modelo' }
   | { method: 'POST'; kind: 'clave' }
   | { method: 'POST'; kind: 'miniapp' }
+  | { method: 'POST'; kind: 'sesion' }
+  | { method: 'DELETE'; kind: 'sesionCerrar' }
   | { method: 'POST'; kind: 'voz' }
   | { method: 'POST'; kind: 'vozLiveSesion' }
   | { method: 'GET'; kind: 'canvas' }
@@ -661,9 +673,65 @@ function tokenMatches(received: string, expected: string): boolean {
   return timingSafeEqual(a, b);
 }
 
-function authorized(req: IncomingMessage, token: string): boolean {
-  const received = extractBearer(req);
-  return received !== null && tokenMatches(received, token);
+/** Estado de seguridad de una instancia del panel (sesion.ts). */
+interface EstadoSeguridad {
+  sesiones: SesionesWeb;
+  /** Fallos del intercambio (token o firma de Telegram) por IP. */
+  limiteIntercambio: LimiteFallos;
+  /** Bearer/gateway rechazados por IP: cubo aparte del intercambio. */
+  limiteBearer: LimiteFallos;
+  /** Última auditoría por IP+ruta+estado, para no inundar el ledger. */
+  ultimoAudit: Map<string, number>;
+}
+
+function crearEstadoSeguridad(): EstadoSeguridad {
+  return {
+    sesiones: new SesionesWeb(),
+    limiteIntercambio: new LimiteFallos(),
+    limiteBearer: new LimiteFallos(),
+    ultimoAudit: new Map(),
+  };
+}
+
+/**
+ * Cada 401/429 del panel queda en el ledger (actor panel, vía panelAudit):
+ * ruta sin query, IP y método; nunca el token ni la cookie. Un polling con
+ * la sesión caducada no escribe más de una línea por minuto y ruta.
+ */
+function auditarRechazo(
+  deps: WebUiDeps,
+  estado: EstadoSeguridad,
+  req: IncomingMessage,
+  pathname: string,
+  status: 401 | 403 | 429,
+): void {
+  const ip = ipDe(req);
+  const clave = `${ip}|${pathname}|${status}`;
+  const now = Date.now();
+  if (now - (estado.ultimoAudit.get(clave) ?? 0) < 60_000) return;
+  estado.ultimoAudit.set(clave, now);
+  try {
+    deps.panelAudit?.(`webui:${status}`, pathname, `ip=${ip} metodo=${req.method ?? 'GET'}`);
+  } catch {
+    // El registro nunca tira la respuesta.
+  }
+  log.warn('webui: acceso rechazado', { status, ruta: pathname, ip });
+}
+
+/** 429 con Retry-After, auditado. El mensaje dice cuánto esperar, en llano. */
+function responder429(
+  req: IncomingMessage,
+  res: ServerResponse,
+  deps: WebUiDeps,
+  estado: EstadoSeguridad,
+  pathname: string,
+  retryAfterS: number,
+): void {
+  auditarRechazo(deps, estado, req, pathname, 429);
+  res.setHeader('Retry-After', String(retryAfterS));
+  sendJson(res, 429, {
+    error: `Demasiados intentos fallidos. Espera ${retryAfterS} segundos y vuelve a intentarlo.`,
+  });
 }
 
 function queryParam(url: URL, name: string): string | undefined {
@@ -745,6 +813,10 @@ function matchApiRoute(pathname: string): ApiRoute | null {
       return { method: 'POST', kind: 'clave' };
     case '/api/miniapp':
       return { method: 'POST', kind: 'miniapp' };
+    case '/api/sesion':
+      // POST canjea el token por cookie; DELETE cierra la sesión. El método
+      // exacto se comprueba en handleRequest (la ruta admite los dos).
+      return { method: 'POST', kind: 'sesion' };
     case '/api/voz':
       return { method: 'POST', kind: 'voz' };
     case '/api/voz/live/sesion':
@@ -903,6 +975,7 @@ async function respondApi(
   deps: WebUiDeps,
   route: ApiRoute,
   url: URL,
+  estado: EstadoSeguridad,
 ): Promise<void> {
   // Antes de leer el cuerpo: /stop puede llegar en plena subida de la nota.
   const corte =
@@ -1256,16 +1329,73 @@ async function respondApi(
         payload = respuesta;
         break;
       }
+      case 'sesion': {
+        // Intercambio: el token maestro se presenta una vez (en el cuerpo,
+        // desde el fragmento/formulario, o como Bearer) y sale una cookie de
+        // sesión HttpOnly. El token no vuelve en la respuesta ni se guarda
+        // en el navegador. El bloqueo por IP ya se comprobó en handleRequest.
+        const presentado =
+          typeof body.token === 'string' && body.token.trim() !== ''
+            ? body.token.trim()
+            : extractBearer(req);
+        if (!presentado || !tokenMatches(presentado, deps.token)) {
+          const retry = estado.limiteIntercambio.registrarFallo(ipDe(req));
+          if (retry !== null) {
+            res.setHeader('Retry-After', String(retry));
+            auditarRechazo(deps, estado, req, '/api/sesion', 429);
+            throw new HttpError(
+              429,
+              `Demasiados intentos fallidos. Espera ${retry} segundos y vuelve a intentarlo.`,
+            );
+          }
+          auditarRechazo(deps, estado, req, '/api/sesion', 401);
+          throw new HttpError(401, 'El token no coincide con el del panel (PA_WEB_TOKEN).');
+        }
+        estado.limiteIntercambio.limpiar(ipDe(req));
+        res.setHeader(
+          'Set-Cookie',
+          cookieSesion(estado.sesiones.crear(), { secure: peticionSegura(req) }),
+        );
+        payload = { ok: true };
+        break;
+      }
+      case 'sesionCerrar': {
+        estado.sesiones.revocar(req.headers.cookie);
+        res.setHeader('Set-Cookie', cookieSesionBorrada({ secure: peticionSegura(req) }));
+        payload = { ok: true };
+        break;
+      }
       case 'miniapp': {
         if (!deps.miniApp) throw new HttpError(503, 'La Mini App no está disponible');
         const initData = body.initData;
         if (typeof initData !== 'string' || !(await deps.miniApp(initData))) {
+          const retry = estado.limiteIntercambio.registrarFallo(ipDe(req));
+          if (retry !== null) {
+            res.setHeader('Retry-After', String(retry));
+            auditarRechazo(deps, estado, req, '/api/miniapp', 429);
+            throw new HttpError(
+              429,
+              `Demasiados intentos fallidos. Espera ${retry} segundos y vuelve a intentarlo.`,
+            );
+          }
+          auditarRechazo(deps, estado, req, '/api/miniapp', 401);
           throw new HttpError(
             401,
             'Telegram no ha confirmado que seas tú. Ábrelo desde tu chat con el bot.',
           );
         }
-        payload = { token: deps.token };
+        estado.limiteIntercambio.limpiar(ipDe(req));
+        // Cookie de sesión, nunca el token. Enmarcada por Telegram Web
+        // (cross-site) Strict no viajaría: None+Secure, con la cabecera
+        // anti-CSRF como defensa en las mutaciones (ver sesion.ts).
+        res.setHeader(
+          'Set-Cookie',
+          cookieSesion(estado.sesiones.crear(), {
+            secure: peticionSegura(req),
+            crossSite: body.enmarcado === true && peticionSegura(req),
+          }),
+        );
+        payload = { ok: true };
         break;
       }
       case 'chatRetry': {
@@ -1831,6 +1961,7 @@ async function handleRequest(
   deps: WebUiDeps,
   allowedHosts: readonly string[] = [],
   appUiDist: string = defaultAppUiDist(deps),
+  estado: EstadoSeguridad = crearEstadoSeguridad(),
 ): Promise<void> {
   setBaseHeaders(res);
   const method = req.method ?? 'GET';
@@ -1847,23 +1978,66 @@ async function handleRequest(
 
   if (apiPath) {
     res.setHeader('Cache-Control', 'no-store');
-    const route = matchApiRoute(pathname);
-    if (!route) {
+    const matched = matchApiRoute(pathname);
+    if (!matched) {
       sendJson(res, 404, { error: 'No encontrado' });
       return;
     }
+    // /api/sesion admite POST (canje) y DELETE (cerrar sesión).
+    const route: ApiRoute =
+      matched.kind === 'sesion' && method === 'DELETE'
+        ? { method: 'DELETE', kind: 'sesionCerrar' }
+        : matched;
     if (method !== route.method) {
-      res.setHeader('Allow', route.method);
+      res.setHeader('Allow', route.kind === 'sesion' ? 'POST, DELETE' : route.method);
       sendJson(res, 405, { error: 'Método no permitido' });
       return;
     }
-    // /api/miniapp es la puerta para entrar SIN token: su prueba es la firma de Telegram.
-    if (route.kind !== 'miniapp' && !authorized(req, deps.token)) {
-      res.setHeader('WWW-Authenticate', 'Bearer realm="asistenta"');
-      // El atajo lee en voz alta lo que recibe: una frase, no JSON.
-      if (esRutaAtajo(route.kind)) send(res, 401, ATAJO_SIN_TOKEN, 'text/plain; charset=utf-8');
-      else sendJson(res, 401, { error: 'No autorizado' });
-      return;
+    const ip = ipDe(req);
+    // Puertas de entrada sin sesión previa: la firma de Telegram (miniapp) y
+    // el canje del token (sesion). Ambas con rate-limit anti fuerza bruta.
+    if (route.kind === 'miniapp' || route.kind === 'sesion') {
+      const retry = estado.limiteIntercambio.bloqueada(ip);
+      if (retry !== null) {
+        responder429(req, res, deps, estado, pathname, retry);
+        return;
+      }
+    } else {
+      // Navegador: cookie de sesión HttpOnly. Sin navegador (atajos,
+      // scripts): Bearer presentado a propósito. El token en la URL
+      // (?token=) nunca es una credencial.
+      const bearer = extractBearer(req);
+      const bearerOk = bearer !== null && tokenMatches(bearer, deps.token);
+      const cookieOk = !bearerOk && estado.sesiones.valida(req.headers.cookie);
+      if (!bearerOk && !cookieOk) {
+        if (bearer !== null) {
+          const retry = estado.limiteBearer.registrarFallo(ip);
+          if (retry !== null) {
+            responder429(req, res, deps, estado, pathname, retry);
+            return;
+          }
+        }
+        auditarRechazo(deps, estado, req, pathname, 401);
+        res.setHeader('WWW-Authenticate', 'Bearer realm="asistenta"');
+        // El atajo lee en voz alta lo que recibe: una frase, no JSON.
+        if (esRutaAtajo(route.kind)) send(res, 401, ATAJO_SIN_TOKEN, 'text/plain; charset=utf-8');
+        else sendJson(res, 401, { error: 'No autorizado' });
+        return;
+      }
+      // CSRF: una mutación autenticada solo por cookie exige la cabecera
+      // propia, que un formulario de otra web no puede poner (SameSite
+      // Strict ya corta casi todo; esto cubre la Mini App enmarcada).
+      const metodo: string = method;
+      if (
+        cookieOk &&
+        metodo !== 'GET' &&
+        metodo !== 'HEAD' &&
+        req.headers[CABECERA_PANEL] !== '1'
+      ) {
+        auditarRechazo(deps, estado, req, pathname, 403);
+        sendJson(res, 403, { error: 'Falta la cabecera del panel' });
+        return;
+      }
     }
     if (route.kind === 'atajo') {
       await respondAtajo(req, res, deps);
@@ -1897,7 +2071,7 @@ async function handleRequest(
       await respondAtajoExtra(req, res, deps, route.kind);
       return;
     }
-    await respondApi(req, res, deps, route, url);
+    await respondApi(req, res, deps, route, url, estado);
     return;
   }
 
@@ -2112,8 +2286,9 @@ export async function startWebUi(
   const allowedHosts = (opts?.allowedHosts ?? []).map((h) => hostHeaderName(h)).filter(Boolean);
   const appUiDist = opts?.appUiDist || defaultAppUiDist(deps);
 
+  const estado = crearEstadoSeguridad();
   const server = createServer((req, res) => {
-    void handleRequest(req, res, deps, allowedHosts, appUiDist).catch((error: unknown) => {
+    void handleRequest(req, res, deps, allowedHosts, appUiDist, estado).catch((error: unknown) => {
       log.warn('webui: error no controlado', { error: describeError(error) });
       if (res.headersSent) {
         res.destroy();
@@ -2126,7 +2301,8 @@ export async function startWebUi(
   });
   server.keepAliveTimeout = 5_000;
   // Gateway WS de /app en el mismo servidor y puerto que el panel: la UI
-  // conecta a ws(s)://<host>/app y se autentica con el token del panel.
+  // conecta a ws(s)://<host>/app y se autentica con la cookie de sesión del
+  // panel o, si la presenta, con el token (clientes sin navegador).
   const chatDep = deps.chat;
   const approvalsDep = deps.approvals;
   const approveDep = deps.approve;
@@ -2135,6 +2311,21 @@ export async function startWebUi(
     server,
     {
       token: deps.token,
+      sesionValida: (cookie) => estado.sesiones.valida(cookie),
+      authBloqueado: (ip) => estado.limiteBearer.bloqueada(ip),
+      onAuthFailure: (ip, reason) => {
+        const retry = estado.limiteBearer.registrarFallo(ip);
+        try {
+          deps.panelAudit?.(
+            retry !== null ? 'webui:429' : 'webui:401',
+            '/app/ws',
+            `ip=${ip} metodo=WS ${reason}`,
+          );
+        } catch {
+          // El registro nunca tira el gateway.
+        }
+        return retry;
+      },
       status: () => deps.status(),
       sessions: (query) => deps.sessions(query),
       ...(chatDep ? { chat: (text, chatOpts) => chatDep(text, chatOpts) } : {}),
