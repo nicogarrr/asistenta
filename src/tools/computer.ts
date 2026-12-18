@@ -2222,7 +2222,7 @@ export function createComputerTool(
       'Always screenshot first; never guess coordinates. Coordinates are screenshot pixels (top-left origin); with roi {x,y,width,height}, keep passing the same roi to clicks (x/y become roi-relative).',
       'On Windows prefer screenshot with mapOnly: true for text controls (no image). For visual layout, map: true numbers active UI controls so click/type/scroll can target element: N (exact center even if window moved; prefer over x/y) or fill/click multiple controls in one batch.',
       'Add look: true to an action or batch to get the post-action screenshot (and fresh map if map: true) in the same call.',
-      'Every mutating action or batch returns a VERIFICACION line; if unchanged, take a fresh screenshot and relocate the target instead of repeating blind coordinates.',
+      'Every mutating action or batch returns a VERIFICACION line; a screen change does not confirm the requested outcome. Before claiming success, check the exact outcome in the post-action view or a read-only observation. If not confirmed, report it as unverified and do not replay the action.',
       'A batch also stops on its own when the user grabs the mouse (toma de control, only when enabled with PA_COMPUTER_TAKEOVER=1): if a batch reports one, stop clicking and let the user drive until they ask you to continue.',
     ].join(' '),
     parameters: ComputerParams(),
@@ -2248,12 +2248,30 @@ export function createComputerTool(
           const signupBlock = await desktopSignupBlock(record);
           if (signupBlock) throw new Error(signupBlock);
           const wantsLook = record.look === true && args.action !== 'screenshot';
+          // A frame diff (even a positive one) is not evidence that the requested
+          // result happened. Keep the existing observation and dispatch behavior.
+          const evidenceScope = (content: ContentBlock[]) => {
+            if (
+              args.action !== 'batch' &&
+              args.action !== 'scroll' &&
+              !isMutatingAction(args.action)
+            )
+              return content;
+            return [
+              ...content,
+              {
+                type: 'text',
+                text: 'RESULTADO SOLICITADO: no confirmado por esta acción. Comprueba en la vista actual la señal concreta de éxito (o haz solo una lectura si falta). Si no hay evidencia, di que no se ha podido confirmar; no repitas la acción por esta duda.',
+              },
+            ];
+          };
           const despues = () =>
             record.mapOnly === true ? controlsAfter(signal) : lookAfter(record.map === true, signal);
           if (args.action === 'batch') {
             const out = await runBatch(record, signal);
-            if (!wantsLook || signal?.aborted) return out;
-            return { ...out, content: [...out.content, ...(await despues())] };
+            if (!wantsLook || signal?.aborted)
+              return { ...out, content: evidenceScope(out.content) };
+            return { ...out, content: [...evidenceScope(out.content), ...(await despues())] };
           }
           if (signal?.aborted && args.action !== 'screenshot') {
             // A queued call that arrives after /stop must not touch mouse or keyboard.
@@ -2276,9 +2294,10 @@ export function createComputerTool(
               after: () => {},
             },
           });
-          if (!wantsLook || signal?.aborted) return { content: out.content, details: out.details };
+          if (!wantsLook || signal?.aborted)
+            return { content: evidenceScope(out.content), details: out.details };
           return {
-            content: [...out.content, ...(await despues())],
+            content: [...evidenceScope(out.content), ...(await despues())],
             details: out.details,
           };
         })();
