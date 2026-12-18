@@ -33,3 +33,8 @@ test-output/
 secrets.json
 vault.enc
 agent.db
+
+# UI vendorizada de /app: fuente y dist se regeneran (npm run app:build).
+vendor/openclaw-ui/upstream/
+vendor/openclaw-ui/dist/
+vendor/openclaw-ui/.cache/

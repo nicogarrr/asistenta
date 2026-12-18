@@ -27,3 +27,7 @@ Antes de publicar en cualquier tienda: decide el `appId` de
 `capacitor.config.json` (hoy `es.asistenta.app` de marcador; es permanente),
 lee el checklist de tiendas y no pagues nada sin decidir el modo demo para
 revisores. La navegación de la app está limitada a `*.ts.net` a propósito.
+
+La misma cáscara puede abrir la interfaz de `/app` (remota por Tailscale o
+empaquetada desde `vendor/openclaw-ui/dist`); ver
+[../docs/app-ui.md](../docs/app-ui.md).

@@ -174,3 +174,18 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
+
+## OpenClaw (Control UI vendorizada en /app)
+
+- Origen: https://github.com/openclaw/openclaw, commit
+  `c40d69681b2b4db941359b629ef342e7f642b77e` (v2026.12.14), fijado en
+  `vendor/openclaw-ui/pin.json` con el SHA-256 del tarball.
+- Qué se usa: su Control UI exacta (Solid + Vite) servida en `/app`, sin
+  copiar su marca ni su logo: el sync sustituye nombre, wordmark, mascota,
+  favicons y arte promocional por los de Asistenta. El fuente y el dist no
+  se versionan; se descargan y construyen con `npm run app:build`
+  (`vendor/openclaw-ui/sync.mjs` y `build.mjs`). El adaptador de protocolo
+  Gateway WebSocket v4 (`src/webui/openclaw-gateway.ts`) es código nuestro
+  escrito contra su contrato público de frames y métodos.
+- Licencia: MIT, Copyright (c) 2026 OpenClaw Foundation. Texto completo en
+  `vendor/openclaw-ui/LICENSE`.

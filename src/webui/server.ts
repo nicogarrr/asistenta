@@ -1,5 +1,6 @@
 import { createHash, timingSafeEqual } from 'node:crypto';
 import type { IncomingMessage, ServerResponse } from 'node:http';
+import { join } from 'node:path';
 import { gzipSync } from 'node:zlib';
 import { approvals } from '../approvals/broker.js';
 import { esReciboPanel } from '../daemon/reintento-panel.js';
@@ -7,7 +8,7 @@ import { leerLugar } from '../iphone/atajos.js';
 import { log } from '../log.js';
 import { idMemoriaValido } from '../memoria-panel.js';
 import { createServer } from '../node-http.js';
-import { paths } from '../paths.js';
+import { paths, REPO_DIR } from '../paths.js';
 import { ControlDatos } from '../privacidad/control-datos.js';
 import { renderPaginaPrivacidad } from '../privacidad/pagina.js';
 import { declaracionSalidas } from '../privacidad/salidas.js';
@@ -26,6 +27,15 @@ import { avatarPng } from './avatar.js';
 import { type AvatarEstado, avatarEstado } from './avatar-estado.js';
 import { DETENIDO, hastaCorte } from './corte-turno.js';
 import { panelFunciones } from './funciones-view.js';
+import {
+  APP_BASE_PATH,
+  APP_CSP,
+  appUiBuilt,
+  attachOpenClawGateway,
+  type GatewayExtensionHooks,
+  readAppStaticFile,
+  resolveAppStaticFile,
+} from './openclaw-gateway.js';
 import { renderManifest, renderPage } from './page.js';
 import type { PanelEditResultado } from './panel-edit.js';
 import { conectarPushAprobaciones, ServicioPush } from './push.js';
@@ -268,6 +278,18 @@ export interface WebUiDeps {
   privacidad?: ControlDatos;
   /** Proveedor del modelo configurado, para declararlo en las salidas. */
   proveedorModelo?: string;
+  /**
+   * Dist de la UI vendorizada que se sirve en /app (vendor/openclaw-ui).
+   * Sin inyectar manda PA_APP_UI_DIST o vendor/openclaw-ui/dist del repo;
+   * si no existe, /app responde 503 con el comando para construirla.
+   */
+  appUiDist?: string;
+  /**
+   * Hooks del gateway de /app para nodos/Canvas/multiagente. Sin inyectar
+   * no se anuncia ninguno; el core dueño de cada capacidad los pasa aquí
+   * cuando exista, sin duplicar su lógica en el gateway.
+   */
+  gatewayExtensions?: GatewayExtensionHooks;
 }
 
 /** Control de datos por defecto (uno por proceso); la inyección es para tests. */
@@ -1622,11 +1644,72 @@ async function respondAtajoExtra(
   }
 }
 
+/** Dónde vive el dist de /app si nadie lo inyecta (tests) ni lo fija el entorno. */
+function defaultAppUiDist(deps: WebUiDeps): string {
+  return (
+    deps.appUiDist ||
+    process.env.PA_APP_UI_DIST?.trim() ||
+    join(REPO_DIR, 'vendor', 'openclaw-ui', 'dist')
+  );
+}
+
+/**
+ * /app: la Control UI vendorizada (misma en PC y móvil, PWA instalable).
+ * El HTML y los assets son públicos como la página del panel; los datos
+ * van por el WebSocket del gateway, que exige el token del panel.
+ */
+function serveAppUi(
+  req: IncomingMessage,
+  res: ServerResponse,
+  pathname: string,
+  appUiDist: string,
+): void {
+  const method = req.method ?? 'GET';
+  if (method !== 'GET' && method !== 'HEAD') {
+    send(res, 404, 'No encontrado', 'text/plain; charset=utf-8');
+    return;
+  }
+  res.setHeader('Content-Security-Policy', APP_CSP);
+  if (pathname === `${APP_BASE_PATH}/control-ui-config.json`) {
+    res.setHeader('Cache-Control', 'no-cache');
+    sendJson(res, 200, {
+      basePath: APP_BASE_PATH,
+      assistantName: 'Asistenta',
+      assistantAvatar: '',
+    });
+    return;
+  }
+  if (!appUiBuilt(appUiDist)) {
+    res.setHeader('Cache-Control', 'no-store');
+    send(
+      res,
+      503,
+      'La interfaz /app aún no está construida en este PC. ' +
+        'Ejecuta «npm run app:build» en la carpeta de Asistenta y recarga. ' +
+        'El panel de siempre sigue en /.\n',
+      'text/plain; charset=utf-8',
+    );
+    return;
+  }
+  const file = resolveAppStaticFile(appUiDist, pathname);
+  if (!file) {
+    send(res, 404, 'No encontrado', 'text/plain; charset=utf-8');
+    return;
+  }
+  const body = readAppStaticFile(file);
+  res.statusCode = 200;
+  res.setHeader('Content-Type', file.contentType);
+  res.setHeader('Cache-Control', file.cacheControl);
+  res.setHeader('Content-Length', body.length);
+  res.end(method === 'HEAD' ? undefined : body);
+}
+
 async function handleRequest(
   req: IncomingMessage,
   res: ServerResponse,
   deps: WebUiDeps,
   allowedHosts: readonly string[] = [],
+  appUiDist: string = defaultAppUiDist(deps),
 ): Promise<void> {
   setBaseHeaders(res);
   const method = req.method ?? 'GET';
@@ -1694,6 +1777,11 @@ async function handleRequest(
       return;
     }
     await respondApi(req, res, deps, route, url);
+    return;
+  }
+
+  if (pathname === APP_BASE_PATH || pathname.startsWith(`${APP_BASE_PATH}/`)) {
+    serveAppUi(req, res, pathname, appUiDist);
     return;
   }
 
@@ -1879,7 +1967,14 @@ function listen(
 
 export async function startWebUi(
   deps: WebUiDeps,
-  opts?: { port?: number; host?: string; allowedHosts?: readonly string[] },
+  opts?: {
+    port?: number;
+    host?: string;
+    allowedHosts?: readonly string[];
+    appUiDist?: string;
+    gatewayTickMs?: number;
+    gatewayExtensions?: GatewayExtensionHooks;
+  },
 ): Promise<{ url: string; close(): Promise<void> }> {
   if (deps.token.trim().length === 0) {
     throw new Error('startWebUi: falta el token del panel');
@@ -1894,9 +1989,10 @@ export async function startWebUi(
   // (sin tocar disco ni red mientras PA_PUSH no valga 1).
   if (!deps.push) servicioPush(deps);
   const allowedHosts = (opts?.allowedHosts ?? []).map((h) => hostHeaderName(h)).filter(Boolean);
+  const appUiDist = opts?.appUiDist || defaultAppUiDist(deps);
 
   const server = createServer((req, res) => {
-    void handleRequest(req, res, deps, allowedHosts).catch((error: unknown) => {
+    void handleRequest(req, res, deps, allowedHosts, appUiDist).catch((error: unknown) => {
       log.warn('webui: error no controlado', { error: describeError(error) });
       if (res.headersSent) {
         res.destroy();
@@ -1908,10 +2004,34 @@ export async function startWebUi(
     });
   });
   server.keepAliveTimeout = 5_000;
+  // Gateway WS de /app en el mismo servidor y puerto que el panel: la UI
+  // conecta a ws(s)://<host>/app y se autentica con el token del panel.
+  const chatDep = deps.chat;
+  const approvalsDep = deps.approvals;
+  const approveDep = deps.approve;
+  const gatewayExtensions = opts?.gatewayExtensions ?? deps.gatewayExtensions;
+  const gateway = attachOpenClawGateway(
+    server,
+    {
+      token: deps.token,
+      status: () => deps.status(),
+      sessions: (query) => deps.sessions(query),
+      ...(chatDep ? { chat: (text, chatOpts) => chatDep(text, chatOpts) } : {}),
+      ...(approvalsDep ? { approvals: () => approvalsDep() } : {}),
+      ...(approveDep ? { approve: (id, decision) => approveDep(id, decision) } : {}),
+      onApprovalRegistered: (listener) => approvals.onRegister(listener),
+      ...(gatewayExtensions ? { extensions: gatewayExtensions } : {}),
+    },
+    {
+      allowedHosts,
+      ...(opts?.gatewayTickMs ? { tickIntervalMs: opts.gatewayTickMs } : {}),
+    },
+  );
 
   try {
     await listen(server, port, host);
   } catch (error) {
+    gateway.close();
     server.close();
     throw error;
   }
@@ -1935,6 +2055,7 @@ export async function startWebUi(
   const close = (): Promise<void> => {
     if (closing) return closing;
     closing = new Promise<void>((resolve, reject) => {
+      gateway.close();
       if (!server.listening) {
         resolve();
         return;

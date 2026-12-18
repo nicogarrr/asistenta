@@ -76,3 +76,6 @@ push corto («Asistenta te pregunta por …», sin el texto de la pregunta) que
 abre la tarjeta de Aprobaciones. Briefings y seguimiento siguen por
 Telegram hasta pasar por el árbitro global de avisos: no se duplica ese
 sistema por la puerta de atrás.
+
+La interfaz vendorizada de `/app` es otra PWA instalable con la misma
+interfaz en PC y móvil; ver [app-ui.md](app-ui.md).
