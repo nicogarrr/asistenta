@@ -127,7 +127,7 @@ function toolCorreo(deps: OrbitConectoresDeps): OrbitTool {
         return panel('correo', 'Correo', [motivo(e)]);
       }
       return panel('correo', 'Correo', [
-        'Sin cuenta de correo conectada. Conéctala en Asistenta con /conexiones (Gmail, solo lectura) y vuelve a abrir Orbit con --conectores.',
+        'No hay correo conectado. Abre «Conectar cuentas → Gmail» para ver cómo autorizar la lectura.',
       ]);
     },
   };
