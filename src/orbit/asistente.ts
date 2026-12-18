@@ -56,6 +56,11 @@ export type OrbitVozResultado =
 
 export interface OrbitAsistenteBridge {
   chat: (texto: string, signal?: AbortSignal) => Promise<OrbitChatResultado>;
+  chatStream?: (
+    texto: string,
+    onDelta: (delta: string) => void,
+    signal?: AbortSignal,
+  ) => Promise<OrbitChatResultado>;
   voz: (audio: Buffer, mime: string, signal?: AbortSignal) => Promise<OrbitVozResultado>;
   estado: (signal?: AbortSignal) => Promise<OrbitEstadoAsistente>;
   aprobar: (
@@ -83,7 +88,7 @@ function esRecord(v: unknown): v is Record<string, unknown> {
   return Boolean(v) && typeof v === 'object' && !Array.isArray(v);
 }
 
-function filtrarImagenes(raw: unknown): string[] | undefined {
+export function filtrarImagenes(raw: unknown): string[] | undefined {
   if (!Array.isArray(raw)) return undefined;
   const imgs = raw
     .filter((u): u is string => typeof u === 'string' && IMAGEN_DATA_RE.test(u))
@@ -91,7 +96,7 @@ function filtrarImagenes(raw: unknown): string[] | undefined {
   return imgs.length > 0 ? imgs : undefined;
 }
 
-function filtrarArchivos(raw: unknown): Array<{ name: string; url: string }> | undefined {
+export function filtrarArchivos(raw: unknown): Array<{ name: string; url: string }> | undefined {
   if (!Array.isArray(raw)) return undefined;
   const files = raw
     .filter(
@@ -150,11 +155,7 @@ async function enviarPanel(opts: {
     };
   }
   const tope = AbortSignal.timeout(opts.timeoutMs);
-  const corte = AbortSignal.any([
-    opts.sesion.signal,
-    tope,
-    ...(opts.signal ? [opts.signal] : []),
-  ]);
+  const corte = AbortSignal.any([opts.sesion.signal, tope, ...(opts.signal ? [opts.signal] : [])]);
   let respuesta: IncomingMessage;
   try {
     respuesta = await new Promise<IncomingMessage>((resolve, reject) => {
@@ -367,28 +368,235 @@ export function crearPuenteAsistente(
       ...opts,
     });
 
+  const ejecutarChat = async (texto: string, signal?: AbortSignal): Promise<OrbitChatResultado> => {
+    const r = await llamar('POST', '/api/chat', 120_000, MAX_CHAT_BYTES, {
+      body: JSON.stringify({ text: texto }),
+      contentType: 'application/json',
+      ...(signal ? { signal } : {}),
+    });
+    if (!r.ok) {
+      return { ok: false, status: r.status, error: r.error ?? 'Error al hablar con Asistenta.' };
+    }
+    if (!esRecord(r.datos) || typeof r.datos.text !== 'string') {
+      return { ok: false, status: 502, error: 'Asistenta devolvió un formato inesperado.' };
+    }
+    const images = filtrarImagenes(r.datos.images);
+    const files = filtrarArchivos(r.datos.files);
+    return {
+      ok: true,
+      text: r.datos.text,
+      ...(images ? { images } : {}),
+      ...(files ? { files } : {}),
+      ...(r.datos.outage === true ? { outage: true } : {}),
+    };
+  };
+
   return {
-    async chat(texto, signal) {
-      const r = await llamar('POST', '/api/chat', 120_000, MAX_CHAT_BYTES, {
-        body: JSON.stringify({ text: texto }),
-        contentType: 'application/json',
-        ...(signal ? { signal } : {}),
-      });
-      if (!r.ok) {
-        return { ok: false, status: r.status, error: r.error ?? 'Error al hablar con Asistenta.' };
+    chat: ejecutarChat,
+
+    async chatStream(texto, onDelta, signal) {
+      if (!vigente()) {
+        return {
+          ok: false,
+          status: 401,
+          error: 'Sesión de Asistenta no disponible o revocada.',
+        };
       }
-      if (!esRecord(r.datos) || typeof r.datos.text !== 'string') {
-        return { ok: false, status: 502, error: 'Asistenta devolvió un formato inesperado.' };
+      const body = JSON.stringify({ text: texto });
+      const tope = AbortSignal.timeout(120_000);
+      const corte = AbortSignal.any([sesion.signal, tope, ...(signal ? [signal] : [])]);
+      let respuesta: IncomingMessage;
+      try {
+        respuesta = await new Promise<IncomingMessage>((resolve, reject) => {
+          const req = request(
+            {
+              hostname: '127.0.0.1',
+              port: panel.port,
+              method: 'POST',
+              path: '/api/chat/stream',
+              agent: false,
+              signal: corte,
+              headers: {
+                authorization: `Bearer ${panel.token}`,
+                accept: 'application/x-ndjson',
+                'content-type': 'application/json',
+                'content-length': Buffer.byteLength(body),
+              },
+            },
+            resolve,
+          );
+          req.once('error', reject);
+          req.end(body);
+        });
+      } catch (err) {
+        const raw = err instanceof Error ? err.message : 'Sin conexión con Asistenta.';
+        return {
+          ok: false,
+          status: 503,
+          error: sanitizarMensaje(raw, panel.token),
+        };
       }
-      const images = filtrarImagenes(r.datos.images);
-      const files = filtrarArchivos(r.datos.files);
-      return {
-        ok: true,
-        text: r.datos.text,
-        ...(images ? { images } : {}),
-        ...(files ? { files } : {}),
-        ...(r.datos.outage === true ? { outage: true } : {}),
+
+      const status = respuesta.statusCode ?? 0;
+      if (status === 401 || status === 403) {
+        respuesta.destroy();
+        sesion.abort();
+        return {
+          ok: false,
+          status,
+          error: 'El panel rechazó la credencial de esta sesión.',
+        };
+      }
+      if (status >= 300 && status < 400) {
+        respuesta.destroy();
+        return {
+          ok: false,
+          status,
+          error: 'El panel devolvió una redirección no permitida.',
+        };
+      }
+      if (status === 404 || status === 405) {
+        respuesta.destroy();
+        return ejecutarChat(texto, signal);
+      }
+      if (status < 200 || status >= 300) {
+        const trozosErr: Buffer[] = [];
+        let bytesErr = 0;
+        try {
+          for await (const trozo of respuesta) {
+            bytesErr += trozo.length;
+            if (bytesErr > MAX_META_BYTES) {
+              respuesta.destroy();
+              break;
+            }
+            trozosErr.push(trozo);
+          }
+        } catch {
+          // Ignorar fallo al leer el cuerpo de error.
+        }
+        let datosErr: unknown = null;
+        const rawErr = Buffer.concat(trozosErr).toString('utf8').trim();
+        if (rawErr) {
+          try {
+            datosErr = JSON.parse(rawErr);
+          } catch {
+            datosErr = null;
+          }
+        }
+        return {
+          ok: false,
+          status,
+          error: sanitizarMensaje(
+            extraerErrorJson(datosErr, `El panel respondió ${status}.`),
+            panel.token,
+          ),
+        };
+      }
+
+      const decoder = new TextDecoder('utf-8', { fatal: false });
+      let buffer = '';
+      let recibidos = 0;
+      let acumulado = '';
+      let resultado: OrbitChatResultado | null = null;
+
+      const procesarLinea = (linea: string): void => {
+        const limpia = linea.trim();
+        if (!limpia || resultado) return;
+        let obj: unknown;
+        try {
+          obj = JSON.parse(limpia);
+        } catch {
+          return;
+        }
+        if (!esRecord(obj) || typeof obj.type !== 'string') return;
+        if (obj.type === 'delta' && typeof obj.delta === 'string') {
+          acumulado += obj.delta;
+          onDelta(obj.delta);
+          return;
+        }
+        if (obj.type === 'error') {
+          const msg =
+            typeof obj.error === 'string' && obj.error.trim()
+              ? obj.error.trim()
+              : 'Error al hablar con Asistenta.';
+          resultado = { ok: false, status: 502, error: sanitizarMensaje(msg, panel.token) };
+          return;
+        }
+        if (obj.type === 'done') {
+          if (obj.text !== undefined && typeof obj.text !== 'string') {
+            resultado = {
+              ok: false,
+              status: 502,
+              error: 'Asistenta devolvió un formato inesperado.',
+            };
+            return;
+          }
+          const text = typeof obj.text === 'string' ? obj.text : acumulado;
+          const images = filtrarImagenes(obj.images);
+          const files = filtrarArchivos(obj.files);
+          resultado = {
+            ok: true,
+            text,
+            ...(images ? { images } : {}),
+            ...(files ? { files } : {}),
+            ...(obj.outage === true ? { outage: true } : {}),
+          };
+        }
       };
+
+      try {
+        for await (const trozo of respuesta) {
+          recibidos += trozo.length;
+          if (recibidos > MAX_CHAT_BYTES) {
+            respuesta.destroy();
+            return {
+              ok: false,
+              status: 502,
+              error: 'La respuesta del panel supera el límite permitido.',
+            };
+          }
+          buffer += decoder.decode(trozo, { stream: true });
+          let salto = buffer.indexOf('\n');
+          while (salto >= 0) {
+            procesarLinea(buffer.slice(0, salto));
+            buffer = buffer.slice(salto + 1);
+            if (resultado) {
+              respuesta.destroy();
+              break;
+            }
+            salto = buffer.indexOf('\n');
+          }
+          if (resultado) break;
+        }
+        if (!resultado) {
+          buffer += decoder.decode();
+          if (buffer.trim()) procesarLinea(buffer);
+        }
+        if (!resultado) corte.throwIfAborted();
+      } catch {
+        if (!resultado) {
+          return {
+            ok: false,
+            status: 504,
+            error: 'La petición a Asistenta se interrumpió o caducó.',
+          };
+        }
+      }
+
+      if (!vigente()) {
+        return {
+          ok: false,
+          status: 401,
+          error: 'Sesión de Asistenta revocada durante la consulta.',
+        };
+      }
+      return (
+        resultado ?? {
+          ok: false,
+          status: 502,
+          error: 'Asistenta cerró el flujo sin respuesta final.',
+        }
+      );
     },
 
     async voz(audio, mime, signal) {
@@ -405,7 +613,11 @@ export function crearPuenteAsistente(
         };
       }
       if (!esRecord(r.datos) || typeof r.datos.text !== 'string') {
-        return { ok: false, status: 502, error: 'Asistenta devolvió una respuesta de voz inválida.' };
+        return {
+          ok: false,
+          status: 502,
+          error: 'Asistenta devolvió una respuesta de voz inválida.',
+        };
       }
       const images = filtrarImagenes(r.datos.images);
       const files = filtrarArchivos(r.datos.files);
@@ -442,7 +654,10 @@ export function crearPuenteAsistente(
       const s = statusRes.datos;
       const aprobaciones: OrbitAprobacionPendiente[] = Array.isArray(approvalsRes.datos)
         ? approvalsRes.datos
-            .filter((item): item is Record<string, unknown> => esRecord(item) && typeof item.id === 'string')
+            .filter(
+              (item): item is Record<string, unknown> =>
+                esRecord(item) && typeof item.id === 'string',
+            )
             .map((item) => ({
               id: item.id as string,
               ...(typeof item.tool === 'string' ? { tool: item.tool } : {}),

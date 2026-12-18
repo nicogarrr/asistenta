@@ -3,10 +3,7 @@ import type { IncomingMessage, Server, ServerResponse } from 'node:http';
 import { WebSocketServer } from 'ws';
 import { CanvasStore } from '../canvas/store.js';
 import { createServer } from '../node-http.js';
-import {
-  type OrbitAsistenteBridge,
-  panelDesdeRespuestaAsistente,
-} from './asistente.js';
+import { type OrbitAsistenteBridge, panelDesdeRespuestaAsistente } from './asistente.js';
 import {
   canvasDePanel,
   canvasPresentOrbit,
@@ -94,7 +91,11 @@ async function leerJson(req: IncomingMessage, maxBytes: number): Promise<unknown
   return JSON.parse(buf.toString('utf8'));
 }
 
-function leerObjetoEstricto(dato: unknown, claves: number, msgError: string): Record<string, unknown> {
+function leerObjetoEstricto(
+  dato: unknown,
+  claves: number,
+  msgError: string,
+): Record<string, unknown> {
   if (!dato || typeof dato !== 'object' || Array.isArray(dato)) {
     throw new HttpStatusError(400, msgError);
   }
@@ -148,7 +149,20 @@ export async function startOrbitServer(opts: OrbitServerOpts = {}): Promise<Orbi
 
   async function manejarCanvasAccion(req: IncomingMessage, res: ServerResponse): Promise<void> {
     const cuerpo = (await leerJson(req, 16_384)) as Record<string, unknown> | null;
-    if (!cuerpo || typeof cuerpo !== 'object') throw new HttpStatusError(400, 'acción no válida');
+    if (!cuerpo || typeof cuerpo !== 'object' || Array.isArray(cuerpo)) {
+      throw new HttpStatusError(400, 'acción no válida');
+    }
+    if (typeof cuerpo.canvasId === 'string' && cuerpo.canvasId !== 'orbit' && opts.asistente) {
+      const signal = signalDePeticion(res);
+      const r = await opts.asistente.canvasAccion(cuerpo, signal);
+      if (res.destroyed) return;
+      enviarJson(res, r.ok ? 200 : r.status >= 400 ? r.status : 502, {
+        ok: r.ok,
+        ...(r.data !== undefined ? { data: r.data } : {}),
+        ...(r.error ? { error: r.error } : {}),
+      });
+      return;
+    }
     const resultado = canvas.dispatchAction({
       type: 'canvas.action',
       version: 1,
@@ -176,8 +190,12 @@ export async function startOrbitServer(opts: OrbitServerOpts = {}): Promise<Orbi
   async function manejarEstado(res: ServerResponse): Promise<void> {
     const signal = signalDePeticion(res);
     const [asistente, stardive] = await Promise.all([
-      opts.asistente ? opts.asistente.estado(signal).catch(() => undefined) : Promise.resolve(undefined),
-      opts.stardive ? opts.stardive.estado(signal).catch(() => undefined) : Promise.resolve(undefined),
+      opts.asistente
+        ? opts.asistente.estado(signal).catch(() => undefined)
+        : Promise.resolve(undefined),
+      opts.stardive
+        ? opts.stardive.estado(signal).catch(() => undefined)
+        : Promise.resolve(undefined),
     ]);
     if (res.destroyed) return;
     enviarJson(res, 200, {
@@ -219,6 +237,60 @@ export async function startOrbitServer(opts: OrbitServerOpts = {}): Promise<Orbi
       ...(present ? { canvas: present } : {}),
       ...(r.outage ? { outage: true } : {}),
     });
+  }
+
+  async function manejarChatStream(req: IncomingMessage, res: ServerResponse): Promise<void> {
+    const obj = leerObjetoEstricto(await leerJson(req, 16_384), 1, 'petición no válida');
+    if (typeof obj.texto !== 'string' || obj.texto.trim().length === 0) {
+      throw new HttpStatusError(400, 'Falta el texto del mensaje.');
+    }
+    if (!opts.asistente) {
+      enviarJson(res, 503, { error: 'Asistenta no disponible en este Orbit.' });
+      return;
+    }
+    const signal = signalDePeticion(res);
+    res.writeHead(200, {
+      'content-type': 'application/x-ndjson; charset=utf-8',
+      'cache-control': 'no-store',
+    });
+    const onDelta = (delta: string): void => {
+      if (res.destroyed || signal.aborted) return;
+      res.write(`${JSON.stringify({ type: 'delta', delta })}\n`);
+    };
+    try {
+      const r = opts.asistente.chatStream
+        ? await opts.asistente.chatStream(obj.texto, onDelta, signal)
+        : await opts.asistente.chat(obj.texto, signal);
+      if (res.destroyed) return;
+      if (signal.aborted) {
+        res.write(
+          `${JSON.stringify({ type: 'done', paneles: [], cerrarTodo: true, resumen: 'Cierro todo.' })}\n`,
+        );
+      } else if (!r.ok) {
+        res.write(`${JSON.stringify({ type: 'error', error: r.error, status: r.status })}\n`);
+      } else {
+        const { panel, resumen } = panelDesdeRespuestaAsistente(obj.texto, r);
+        const present = aplicarCanvas([panel]);
+        res.write(
+          `${JSON.stringify({
+            type: 'done',
+            paneles: [panel],
+            cerrarTodo: false,
+            resumen,
+            ...(present ? { canvas: present } : {}),
+            ...(r.outage ? { outage: true } : {}),
+          })}\n`,
+        );
+      }
+      res.end();
+    } catch {
+      if (!res.destroyed) {
+        res.write(
+          `${JSON.stringify({ type: 'error', error: 'Error al hablar con Asistenta.', status: 502 })}\n`,
+        );
+        res.end();
+      }
+    }
   }
 
   async function manejarVoz(req: IncomingMessage, res: ServerResponse): Promise<void> {
@@ -442,6 +514,10 @@ export async function startOrbitServer(opts: OrbitServerOpts = {}): Promise<Orbi
     }
     if (req.method === 'POST' && url.pathname === '/api/orbit/chat') {
       await manejarChat(req, res);
+      return;
+    }
+    if (req.method === 'POST' && url.pathname === '/api/orbit/chat/stream') {
+      await manejarChatStream(req, res);
       return;
     }
     if (req.method === 'POST' && url.pathname === '/api/orbit/voz') {

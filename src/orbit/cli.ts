@@ -88,6 +88,7 @@ export async function orbitCommand(args: string[], deps: OrbitDeps = {}): Promis
         registro,
         env,
         tareas: tareas.orbitToolTareas(env, stateDir, port),
+        ...(config.asistente ? { asistente: config.asistente } : {}),
         ...(googleVault ? { googleVault } : {}),
         spotify: {
           env,
@@ -110,14 +111,28 @@ export async function orbitCommand(args: string[], deps: OrbitDeps = {}): Promis
         print('Para --tareas necesitas el panel local con su token y un puerto distinto de Orbit.');
         return 1;
       }
-      config.tools =
+      const conMovil =
         !soloTareas && puenteActivo(env)
           ? tools.map((t) => (t.intent === 'movil' ? orbitToolMovil(env) : t))
           : tools;
-    } else if (!soloTareas && puenteActivo(env)) {
-      config.tools = orbitToolsPorDefecto().map((t) =>
-        t.intent === 'movil' ? orbitToolMovil(env) : t,
-      );
+      if (!soloTareas && config.asistente) {
+        const { orbitToolResultados } = await import('./conectores.js');
+        const resultadosTool = orbitToolResultados(config.asistente);
+        config.tools = conMovil.map((t) => (t.intent === 'resultados' ? resultadosTool : t));
+      } else {
+        config.tools = conMovil;
+      }
+    } else if ((!soloTareas && puenteActivo(env)) || config.asistente) {
+      let tools = orbitToolsPorDefecto();
+      if (!soloTareas && puenteActivo(env)) {
+        tools = tools.map((t) => (t.intent === 'movil' ? orbitToolMovil(env) : t));
+      }
+      if (config.asistente) {
+        const { orbitToolResultados } = await import('./conectores.js');
+        const resultadosTool = orbitToolResultados(config.asistente);
+        tools = tools.map((t) => (t.intent === 'resultados' ? resultadosTool : t));
+      }
+      config.tools = tools;
     }
 
     const autoVozLive = !soloTareas && env.PA_VOZ_LIVE === '1';
@@ -168,7 +183,9 @@ export async function orbitCommand(args: string[], deps: OrbitDeps = {}): Promis
     } else if (conTareas) {
       print('Escribe «tareas» para consultar los recuentos.');
     } else {
-      print('Di o escribe «tareas, correo, calendario y música» o pregunta cualquier cosa a Asistenta.');
+      print(
+        'Di o escribe «tareas, correo, calendario y música» o pregunta cualquier cosa a Asistenta.',
+      );
     }
     print(
       config.vozLive

@@ -21,6 +21,7 @@ export type OrbitIntent =
   | 'tareas'
   | 'correo'
   | 'calendario'
+  | 'github'
   | 'resultados'
   | 'musica'
   | 'movil'
@@ -125,6 +126,7 @@ const PATRONES: Array<[OrbitIntent, RegExp]> = [
   ['tareas', /\b(tareas?|tasks?|pendientes?|to-do|to ?do list)\b/i],
   ['correo', /\b(correo|correos|email|e-?mail|gmail|bandeja|inbox)\b/i],
   ['calendario', /\b(calendario|agenda|calendar|eventos?|citas?)\b/i],
+  ['github', /\b(github|prs?|pull requests?|repos?|commits?|issues?)\b/i],
   ['resultados', /\b(resultados?|scores?|marcadores?|partidos?|nba|nfl|f[uú]tbol)\b/i],
   ['musica', /\b(m[uú]sica|music|spotify|canci[oó]n|pon algo|play)\b/i],
   ['movil', /\b(m[oó]vil|iphone|android|stardive|tel[eé]fono)\b/i],
@@ -228,6 +230,11 @@ export function orbitToolsPorDefecto(): OrbitTool[] {
       'Calendario',
       'Orbit no tiene el calendario activo. Abre «Conectar cuentas → Calendario, Drive y Telegram».',
     ),
+    sinConectar(
+      'github',
+      'GitHub',
+      'Orbit no tiene GitHub conectado. Usa «/conexiones → Conectar una app → GitHub» o «pa conexiones conectar github dueño/repo».',
+    ),
     sinConectar('resultados', 'Resultados', 'Sin fuente de resultados conectada todavía.'),
     sinConectar(
       'movil',
@@ -250,6 +257,22 @@ export function orbitToolsPorDefecto(): OrbitTool[] {
   ];
 }
 
+/**
+ * Interpreta órdenes cortas de aprobación por voz o texto.
+ * Solo acepta frases exactas para evitar aprobaciones accidentales en preguntas normales.
+ */
+export function interpretarOrdenAprobacion(texto: string): 'once' | 'always' | 'deny' | null {
+  const limpio = texto
+    .trim()
+    .replace(/[.!¡¿?]+$/g, '')
+    .trim();
+  if (!limpio) return null;
+  if (/^(?:aprueba|acepta|permite)\s+siempre$/i.test(limpio)) return 'always';
+  if (/^(?:aprueba(?:\s+una\s+vez)?|acepta|permite)$/i.test(limpio)) return 'once';
+  if (/^(?:deniega|rechaza|cancela|no\s+apruebes)$/i.test(limpio)) return 'deny';
+  return null;
+}
+
 // --- Gestos de mano -------------------------------------------------------
 
 export interface Landmark {
@@ -261,6 +284,44 @@ export type OrbitGesto =
   | { tipo: 'cursor'; x: number; y: number }
   | { tipo: 'pinza'; x: number; y: number }
   | { tipo: 'barrido' };
+
+/** Detecta si una mano forma pinza (pulgar 4 e índice 8 juntos) y su punto medio. */
+export function esPinza(
+  landmarks: Landmark[] | undefined,
+  umbralPinza = 0.045,
+): { pinza: boolean; centro?: Landmark } {
+  const pulgar = landmarks?.[4];
+  const indice = landmarks?.[8];
+  if (!pulgar || !indice) return { pinza: false };
+  const distancia = Math.hypot(pulgar.x - indice.x, pulgar.y - indice.y);
+  return {
+    pinza: distancia < umbralPinza,
+    centro: { x: (pulgar.x + indice.x) / 2, y: (pulgar.y + indice.y) / 2 },
+  };
+}
+
+/**
+ * Detecta zoom bimanual cuando ambas manos están en pinza simultánea.
+ * Devuelve la distancia y el punto medio entre los centros de ambas pinzas.
+ */
+export function detectarZoomBimanual(
+  manos: Landmark[][],
+  umbralPinza = 0.045,
+): { distancia: number; centro: Landmark } | null {
+  if (!Array.isArray(manos) || manos.length < 2) return null;
+  const p1 = esPinza(manos[0], umbralPinza);
+  const p2 = esPinza(manos[1], umbralPinza);
+  if (!p1.pinza || !p2.pinza || !p1.centro || !p2.centro) return null;
+  const dx = p2.centro.x - p1.centro.x;
+  const dy = p2.centro.y - p1.centro.y;
+  return {
+    distancia: Math.hypot(dx, dy),
+    centro: {
+      x: (p1.centro.x + p2.centro.x) / 2,
+      y: (p1.centro.y + p2.centro.y) / 2,
+    },
+  };
+}
 
 /**
  * Detector de gestos sobre landmarks tipo MediaPipe Hands (21 puntos;
@@ -296,8 +357,7 @@ export class DetectorGestos {
     const y = indice.y;
     const gestos: OrbitGesto[] = [{ tipo: 'cursor', x, y }];
 
-    const distancia = Math.hypot(pulgar.x - indice.x, pulgar.y - indice.y);
-    const pinza = distancia < this.umbralPinza;
+    const { pinza } = esPinza(landmarks, this.umbralPinza);
     if (pinza && !this.pinzando) gestos.push({ tipo: 'pinza', x, y });
     this.pinzando = pinza;
     // La pinza no debe cerrar el panel que acaba de abrir ni iniciar un barrido.
