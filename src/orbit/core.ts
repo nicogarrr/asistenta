@@ -260,14 +260,15 @@ export function orbitToolsPorDefecto(): OrbitTool[] {
 /**
  * Interpreta órdenes cortas de aprobación por voz o texto.
  * Solo acepta frases exactas para evitar aprobaciones accidentales en preguntas normales.
+ * Sin aprobación permanente por voz: «aprueba siempre» no concede nada; una
+ * aprobación «siempre» exige la superficie de confirmación del Gate, no Orbit.
  */
-export function interpretarOrdenAprobacion(texto: string): 'once' | 'always' | 'deny' | null {
+export function interpretarOrdenAprobacion(texto: string): 'once' | 'deny' | null {
   const limpio = texto
     .trim()
     .replace(/[.!¡¿?]+$/g, '')
     .trim();
   if (!limpio) return null;
-  if (/^(?:aprueba|acepta|permite)\s+siempre$/i.test(limpio)) return 'always';
   if (/^(?:aprueba(?:\s+una\s+vez)?|acepta|permite)$/i.test(limpio)) return 'once';
   if (/^(?:deniega|rechaza|cancela|no\s+apruebes)$/i.test(limpio)) return 'deny';
   return null;
