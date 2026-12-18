@@ -6,11 +6,19 @@ aparato— y al que el núcleo invoca comandos de un catálogo cerrado. El dise�
 toma ideas de los sistemas de nodos con pairing tipo OpenClaw (MIT),
 reimplementadas desde cero en `src/nodos/`, sin copiar código ni marca.
 
-Esto es el núcleo del protocolo, todavía sin cablear: no abre sockets, no
-tiene CLI ni clientes. La identidad persistente del aparato sigue siendo
-`src/dispositivos/registro.ts` (interruptor `PA_DISPOSITIVOS`, secreto
-hasheado, capacidades); esta capa añade la **sesión del nodo**: qué puede
-ejercer ahora mismo, con qué scopes y bajo qué aprobación.
+El transporte ya está cableado (`src/nodos/transporte-ws.ts`, arranque en
+el daemon tras `PA_NODOS_WS=1`): WebSocket solo en loopback o en la IP de
+Tailscale de la máquina, nunca en una interfaz pública. La identidad
+persistente del aparato es `src/dispositivos/registro.ts` (interruptor
+`PA_DISPOSITIVOS`, secreto hasheado, capacidades) y es la MISMA identidad
+del nodo: el `nodoId` del hello es el id del dispositivo. El nodo entra
+por el secreto del dispositivo (los scopes salen de las capacidades que
+el dueño aprobó al emparejar; revocar el dispositivo corta la sesión
+viva) o por el token del grant de pairing. Esta capa añade la **sesión
+del nodo**: qué puede ejercer ahora mismo, con qué scopes y bajo qué
+aprobación. La Gate de lo sensible es la pregunta al dueño del daemon,
+en cada invocación y sin alcance reutilizable
+(`src/daemon/nodos-wiring.ts`).
 
 ## Piezas
 
@@ -19,6 +27,8 @@ ejercer ahora mismo, con qué scopes y bajo qué aprobación.
 | `src/nodos/protocolo.ts` | Catálogo cerrado de capacidades/comandos con sensibilidad declarada, scopes, mensajes versionados (`hello`/`heartbeat`/`result`) validados y params acotados. |
 | `src/nodos/pairing.ts` | Código corto hasheado que caduca y se quema; grant de sesión con scopes, caducidad y revocación inmediata. |
 | `src/nodos/registro.ts` | Nodos en línea (presencia por heartbeat) e invocación con timeout, idempotencia y Gate fail-closed para lo sensible. |
+| `src/nodos/transporte-ws.ts` | WebSocket loopback/Tailscale: hello autenticado (secreto de dispositivo o token de grant), correlación invoke/result, heartbeat y corte al revocar. |
+| `src/daemon/nodos-wiring.ts` | Arranque tras `PA_NODOS_WS=1` y aprobador de la Gate sobre la pregunta al dueño. |
 | `src/nodos/index.ts` | Reexporta todo lo anterior. |
 
 ## Capacidades y comandos
@@ -115,20 +125,23 @@ rechaza versiones, capacidades y tipos desconocidos antes de tocar nada.
 
 ## Lo que falta por cablear (residuales)
 
-- Transporte real (WebSocket local/Tailscale) que autentique el `hello`
-  contra el token y correlacione `invoke`/`result` por `invocacionId`.
-- Adaptador del aprobador a la Gate del daemon y superficie CLI/panel para
-  emitir códigos, listar nodos y revocar grants.
-- Herramienta del agente que invoque nodos (con su clasificación en la Gate
-  general) y clientes de nodo (móvil/reloj/altavoz).
+- Superficie CLI/panel para emitir códigos de pairing de nodo, listar
+  nodos en línea y revocar grants (hoy: código por API interna y
+  revocación del dispositivo, que corta la sesión).
+- Herramienta del agente que invoque nodos (con su clasificación en la
+  Gate general) y clientes de nodo (móvil/reloj/altavoz). El transporte y
+  la invocación ya existen y están testeados con un cliente de mentira.
 - Persistencia cifrada de grants si se quiere sobrevivir a reinicios sin
-  re-emparejar, coordinada con `src/dispositivos/registro.ts` para no crear
-  una segunda identidad de aparato.
-- Límites de params por comando (hoy: objeto acotado genérico) y de tamaño
-  del `result` (foto/clip) según el transporte elegido.
+  re-emparejar ni re-presentar el secreto del dispositivo.
+- Límites de params por comando (hoy: objeto acotado genérico) y
+  troceado de resultados grandes (foto/clip) por encima del tope de
+  mensaje de 1 MiB.
 
 ## Tests
 
 `test/openclaw-nodos-pairing.test.ts` cubre protocolo, pairing
 (caducidad/quema/scopes/revocación), registro, Gate fail-closed,
 idempotencia (secuencial y en paralelo), timeout con aborto y presencia.
+`test/pr8-nodos-canales.test.ts` cubre el transporte WS real en
+loopback (token, secreto de dispositivo unificado, revocación en
+caliente, Gate del daemon) y el arranque tras flag.

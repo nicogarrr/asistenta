@@ -98,6 +98,12 @@ export interface Inbound {
   albumDocuments?: AlbumDocument[];
   /** Set by the adapter after its own auth check. */
   authorised: boolean;
+  /**
+   * Agente que atiende esta conversación según los bindings canal/cuenta/
+   * peer (canales/convergencia.ts). Lo pone el ChannelRegistry cuando hay
+   * bindings configurados; ausente = agente por defecto del daemon.
+   */
+  agenteId?: string;
   replyToMessageId?: string;
   /**
    * Texto del mensaje al que responde, marcado como cita («[Respondiendo a un mensaje de

@@ -89,6 +89,13 @@ interface RegistryFile {
   pending: PendingPairing | null;
 }
 
+/**
+ * Fichero del registro dentro del directorio de estado. Una sola constante
+ * para todas las superficies (CLI `pa dispositivos`, transporte de nodos):
+ * dos literales sueltos acabarían en dos registros que no se ven.
+ */
+export const DISPOSITIVOS_FILE = 'dispositivos.json';
+
 /** Vida del código de emparejamiento. */
 export const PAIRING_TTL_MS = 10 * 60_000;
 /** Intentos de código antes de quemar el emparejamiento pendiente. */

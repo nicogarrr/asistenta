@@ -1,9 +1,10 @@
 /**
- * Nodos emparejados: protocolo de capacidades, pairing con scopes y
- * registro/invocación con Gate fail-closed. Ver
- * docs/openclaw-nodos-pairing.md para el diseño y lo que falta por cablear
- * (transporte, daemon, clientes).
+ * Nodos emparejados: protocolo de capacidades, pairing con scopes,
+ * registro/invocación con Gate fail-closed y transporte WebSocket
+ * loopback/Tailscale unificado con el registro de dispositivos. Ver
+ * docs/openclaw-nodos-pairing.md.
  */
 export * from './pairing.js';
 export * from './protocolo.js';
 export * from './registro.js';
+export * from './transporte-ws.js';

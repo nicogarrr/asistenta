@@ -11,6 +11,10 @@ página la resume y un test contrasta que no se desincronicen.
 | Correo | tras `PA_CORREO_CANAL=1` | no | no | nunca | 8000 |
 | WhatsApp | tras `PA_WHATSAPP_CANAL=1` | sí, máx. 3 | no | código `APROBAR <id>` | 4096 |
 | Signal | tras `PA_SIGNAL_CANAL=1` | no | no | código `APROBAR <id>` | 4000 |
+| Slack | tras `PA_SLACK_CANAL=1` | no | no | código `APROBAR <id>` | 4000 |
+| Discord | tras `PA_DISCORD_CANAL=1` | no | no | código `APROBAR <id>` | 2000 |
+| Matrix | tras `PA_MATRIX_CANAL=1` | no | no | código `APROBAR <id>` | 8000 |
+| WebChat | tras `PA_WEBCHAT_CANAL=1` | no | no | código `APROBAR <id>` | 8000 |
 
 ## Qué hace el gateway
 
@@ -77,3 +81,39 @@ hace falta, en este orden:
 
 Ya existía: `PA_CORREO_CANAL=1` y `PA_CORREO_CANAL_REMITENTES`, ver
 `docs/correo-canal.md`. Sigue sin poder aprobar nada.
+
+## Encender Slack / Discord / Matrix / WebChat
+
+Adaptadores sobre la API oficial o el protocolo estándar, cada uno tras
+su flag apagado y registrado por la puerta del manifiesto
+(`src/channels/externos.ts`). Sin flag no se crea adaptador ni se toca
+ninguna cuenta; con flag y sin cuenta, el daemon apunta el motivo en el
+log. En los cuatro, solo los ids del dueño entran como autorizados y las
+aprobaciones van por código `APROBAR <id>`.
+
+- **Slack** (`PA_SLACK_CANAL=1`): app propia con Socket Mode (sin webhook
+  público). En el `.env`: `PA_SLACK_APP_TOKEN` (xapp-…),
+  `PA_SLACK_BOT_TOKEN` (xoxb-…) y `PA_SLACK_CANAL_DUENO` con tu user id.
+- **Discord** (`PA_DISCORD_CANAL=1`): bot propio con el intent
+  privilegiado Message Content activado en el portal de desarrollador.
+  En el `.env`: `PA_DISCORD_BOT_TOKEN` y `PA_DISCORD_CANAL_DUENO` con tu
+  user id.
+- **Matrix** (`PA_MATRIX_CANAL=1`): cuenta de bot en un homeserver. En el
+  `.env`: `PA_MATRIX_HOMESERVER` (https, o loopback para pruebas),
+  `PA_MATRIX_TOKEN`, `PA_MATRIX_CUENTA` (@bot:servidor) y
+  `PA_MATRIX_CANAL_DUENO` con tu MXID.
+- **WebChat** (`PA_WEBCHAT_CANAL=1`): canal local del panel, sin cuenta
+  externa. Residual: la ruta del panel que inyecta mensajes y pinta las
+  respuestas es del frente de frontend; el adaptador ya está registrado
+  y testeado (`recibir()`/`alEnviar`).
+
+## Nodos emparejados (no es un canal)
+
+Los aparatos emparejados (móvil, reloj, altavoz) se conectan como nodos
+por WebSocket loopback/Tailscale tras `PA_NODOS_WS=1`
+(`PA_NODOS_WS_HOST`/`PA_NODOS_WS_PORT`, por defecto 127.0.0.1:18790;
+nunca una interfaz pública). La identidad es la del registro de
+dispositivos (`PA_DISPOSITIVOS=1`): el nodo entra con el secreto del
+dispositivo o con el token del grant de pairing, y los comandos
+sensibles (cámara, micrófono, ubicación…) preguntan al dueño en cada
+invocación. Diseño y protocolo en `docs/openclaw-nodos-pairing.md`.
