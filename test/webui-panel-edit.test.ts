@@ -383,7 +383,11 @@ describe('panel editable: rutas HTTP contra el router real', () => {
         expect(ok.status).toBe(200);
         expect(await ok.json()).toEqual({ ok: true, mensaje: expect.any(String) });
         expect(store.read(g.id)?.status).toBe('paused');
-        expect(auditoria).toEqual([{ action: 'panel:meta:pausar', target: g.id }]);
+        // El 401 sin credenciales también queda auditado (PR6), sin secreto.
+        expect(auditoria).toEqual([
+          { action: 'webui:401', target: `/api/goals/${g.id}/pausar` },
+          { action: 'panel:meta:pausar', target: g.id },
+        ]);
         // Un POST a la colección sigue siendo 405, como antes.
         expect((await fetch(`${ui.url}/api/goals`, { method: 'POST', headers })).status).toBe(405);
       } finally {
@@ -401,7 +405,7 @@ describe('panel editable: rutas HTTP contra el router real', () => {
         expect(r.status).toBe(403);
         expect(await r.json()).toEqual({ error: expect.stringMatching(/PA_PANEL_EDIT/) });
         expect(store.read(g.id)?.status).toBe('paused');
-        expect(auditoria).toHaveLength(1);
+        expect(auditoria).toHaveLength(2);
       } finally {
         await apagado.close();
       }
