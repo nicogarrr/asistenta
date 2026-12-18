@@ -51,7 +51,7 @@ try {
         $notify = {
             param($event)
             try {
-                $notice=Invoke-BoundedProgram $node ('"'+$cli+'" autostart-notify '+$event) 12 $repo
+                $notice=Invoke-BoundedProgram $node ('"'+$cli+'" autostart-notify '+$event) 30 $repo
                 if($notice.Code -ne 0){Add-Content -LiteralPath (Join-Path $logDir 'launcher.stderr.log') -Value 'Aviso Telegram no entregado; revisa owner, red y vault.'}
             }catch{Add-Content -LiteralPath (Join-Path $logDir 'launcher.stderr.log') -Value 'Aviso Telegram no entregado dentro del plazo.'}
         }

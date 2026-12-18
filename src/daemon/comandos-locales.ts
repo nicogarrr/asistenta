@@ -336,6 +336,8 @@ export async function doctorCommand(): Promise<number> {
 
   lines.push(...(await sandboxDoctorLines()));
   lines.push(...panelDoctorLines());
+  const { subsistemasDoctorLines } = await import('../doctor-subsistemas.js');
+  lines.push(...(await subsistemasDoctorLines().catch(() => [])));
   lines.push(...(await mcpHttpDoctorLines()));
   lines.push(...mcpResourcesDoctorLines());
 
