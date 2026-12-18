@@ -312,7 +312,7 @@ export function renderSubagentesCardHtml(): string {
 export function renderSubagentesScript(): string {
   return `(function () {
   'use strict';
-  var CLAVE_TOKEN = 'asistenta.webui.token';
+  var TOKEN_KEY = 'asistenta.webui.token';
   var INTERVALO_MS = 3000;
   var card = document.getElementById('subagentes-card');
   var lista = document.getElementById('subagentes-lista');
@@ -333,11 +333,14 @@ export function renderSubagentesScript(): string {
   function leerToken() {
     var t = '';
     try {
-      t = (window.localStorage.getItem(CLAVE_TOKEN) || '').trim();
+      t = (window.localStorage.getItem(TOKEN_KEY) || '').trim();
     } catch (e) {}
     if (!t) {
       try {
-        t = (new URLSearchParams(window.location.search).get('token') || '').trim();
+        var ancla = (window.location && window.location.hash) || '';
+        if (ancla.indexOf('#paToken=') === 0) {
+          t = (new URLSearchParams(ancla.replace(/^#/, '')).get('paToken') || '').trim();
+        }
       } catch (e) {}
     }
     return t;

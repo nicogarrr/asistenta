@@ -1,6 +1,7 @@
 import { runInNewContext } from 'node:vm';
 import { parseHTML } from 'linkedom';
 import { describe, expect, it } from 'vitest';
+import { startWebUi, type WebUiDeps } from '../src/webui/server.js';
 import {
   buildSubagentesSnapshot,
   renderSubagentesCardHtml,
@@ -244,5 +245,197 @@ describe('webui/subagentes: HTML y script CSP-safe', () => {
     Object.defineProperty(document, 'visibilityState', { value: 'hidden', configurable: true });
     for (const fn of intervalHandlers) fn();
     expect(llamadas.length).toBe(conteoAntes);
+  });
+
+  it('leerToken usa #paToken= si falta localStorage e ignora ?token= en search', async () => {
+    const { document } = parseHTML(
+      `<!doctype html><html><body>${renderSubagentesCardHtml()}</body></html>`,
+    );
+    const llamadasHash: string[] = [];
+    runInNewContext(renderSubagentesScript(), {
+      document,
+      window: {
+        localStorage: { getItem: () => null },
+        location: { search: '?token=ignorado', hash: '#paToken=desde-hash%2B1' },
+        setInterval: () => 0,
+      },
+      fetch: (_url: string, init?: { headers?: Record<string, string> }) => {
+        llamadasHash.push(init?.headers?.Authorization ?? '');
+        return Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve({}) });
+      },
+      URLSearchParams,
+      encodeURIComponent,
+    });
+    await new Promise((r) => setTimeout(r, 20));
+    expect(llamadasHash).toEqual(['Bearer desde-hash+1']);
+
+    const llamadasSearch: string[] = [];
+    runInNewContext(renderSubagentesScript(), {
+      document,
+      window: {
+        localStorage: { getItem: () => null },
+        location: { search: '?token=solo-query', hash: '' },
+        setInterval: () => 0,
+      },
+      fetch: (_url: string, init?: { headers?: Record<string, string> }) => {
+        llamadasSearch.push(init?.headers?.Authorization ?? '');
+        return Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve({}) });
+      },
+      URLSearchParams,
+      encodeURIComponent,
+    });
+    await new Promise((r) => setTimeout(r, 20));
+    expect(llamadasSearch).toEqual([]);
+  });
+});
+
+describe('webui/server: rutas /api/subagentes y tarjeta en GET /', () => {
+  const baseDeps: WebUiDeps = {
+    token: 'secreto-panel',
+    status: () => ({}),
+    sessions: () => [],
+    memory: () => [],
+    auditVerify: () => ({}),
+  };
+
+  it('GET / incluye #subagentes-card y el script de subagentes', async () => {
+    const ui = await startWebUi(baseDeps);
+    try {
+      const res = await fetch(`${ui.url}/`);
+      expect(res.status).toBe(200);
+      const html = await res.text();
+      expect(html).toContain('id="subagentes-card"');
+      expect(html).toContain('Subagentes en vivo');
+      expect(html).toContain('/api/subagentes');
+      expect(html).toContain('/cortar');
+    } finally {
+      await ui.close();
+    }
+  });
+
+  it('GET /api/subagentes exige Bearer y devuelve snapshot válido', async () => {
+    const activos: SubagenteVista[] = [
+      {
+        id: 'sub/1',
+        especialista: 'investigador',
+        label: 'Revisar C:\\Users\\nicoi\\secreto.txt',
+        modelo: 'gpt-5',
+        estado: 'en-marcha',
+        enFondo: true,
+        iniciadoEn: 1000,
+        duracionMs: 250,
+      },
+      {
+        id: 'sub-2',
+        label: 'Completado',
+        estado: 'hecho',
+        iniciadoEn: 500,
+        duracionMs: 100,
+      },
+    ];
+    const ui = await startWebUi({
+      ...baseDeps,
+      subagentes: () => activos,
+    });
+    try {
+      const sinAuth = await fetch(`${ui.url}/api/subagentes`);
+      expect(sinAuth.status).toBe(401);
+
+      const conAuth = await fetch(`${ui.url}/api/subagentes`, {
+        headers: { Authorization: 'Bearer secreto-panel' },
+      });
+      expect(conAuth.status).toBe(200);
+      const data = (await conAuth.json()) as {
+        activos: SubagenteVista[];
+        recientes: SubagenteVista[];
+        totalActivos: number;
+        actualizadoEn: number;
+      };
+      expect(data.totalActivos).toBe(1);
+      expect(data.activos).toHaveLength(1);
+      expect(data.activos[0]?.id).toBe('sub/1');
+      expect(data.activos[0]?.label).not.toContain('C:\\Users\\nicoi');
+      expect(data.recientes).toHaveLength(1);
+      expect(data.recientes[0]?.id).toBe('sub-2');
+      expect(typeof data.actualizadoEn).toBe('number');
+    } finally {
+      await ui.close();
+    }
+  });
+
+  it('GET /api/subagentes sin callback devuelve snapshot vacío', async () => {
+    const ui = await startWebUi(baseDeps);
+    try {
+      const res = await fetch(`${ui.url}/api/subagentes`, {
+        headers: { Authorization: 'Bearer secreto-panel' },
+      });
+      expect(res.status).toBe(200);
+      const data = (await res.json()) as {
+        activos: unknown[];
+        recientes: unknown[];
+        totalActivos: number;
+        actualizadoEn: number;
+      };
+      expect(data.activos).toEqual([]);
+      expect(data.recientes).toEqual([]);
+      expect(data.totalActivos).toBe(0);
+      expect(typeof data.actualizadoEn).toBe('number');
+    } finally {
+      await ui.close();
+    }
+  });
+
+  it('POST /api/subagentes/:id/cortar exige auth, decodifica id y responde 200 o 404', async () => {
+    const vivos = new Set(['sub/1', 'sub-2']);
+    const ui = await startWebUi({
+      ...baseDeps,
+      cortarSubagente: (id) => vivos.delete(id),
+    });
+    try {
+      const sinAuth = await fetch(`${ui.url}/api/subagentes/sub%2F1/cortar`, {
+        method: 'POST',
+      });
+      expect(sinAuth.status).toBe(401);
+
+      const ok = await fetch(`${ui.url}/api/subagentes/sub%2F1/cortar`, {
+        method: 'POST',
+        headers: { Authorization: 'Bearer secreto-panel' },
+      });
+      expect(ok.status).toBe(200);
+      expect(await ok.json()).toEqual({ ok: true, id: 'sub/1' });
+
+      const yaTerminado = await fetch(`${ui.url}/api/subagentes/sub%2F1/cortar`, {
+        method: 'POST',
+        headers: { Authorization: 'Bearer secreto-panel' },
+      });
+      expect(yaTerminado.status).toBe(404);
+      expect(await yaTerminado.json()).toEqual({
+        ok: false,
+        error: 'Subagente no encontrado o ya terminado',
+      });
+
+      const desconocido = await fetch(`${ui.url}/api/subagentes/unknown-id/cortar`, {
+        method: 'POST',
+        headers: { Authorization: 'Bearer secreto-panel' },
+      });
+      expect(desconocido.status).toBe(404);
+      expect(await desconocido.json()).toEqual({
+        ok: false,
+        error: 'Subagente no encontrado o ya terminado',
+      });
+    } finally {
+      await ui.close();
+    }
+
+    const sinHandler = await startWebUi(baseDeps);
+    try {
+      const res501 = await fetch(`${sinHandler.url}/api/subagentes/unknown-id/cortar`, {
+        method: 'POST',
+        headers: { Authorization: 'Bearer secreto-panel' },
+      });
+      expect(res501.status).toBe(501);
+    } finally {
+      await sinHandler.close();
+    }
   });
 });

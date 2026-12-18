@@ -34,6 +34,7 @@ import {
 } from './client-format.js';
 import { renderMiniAppScript } from './miniapp.js';
 import { renderOnboardingHtml, renderOnboardingScript } from './onboarding.js';
+import { renderSubagentesCardHtml, renderSubagentesScript } from './subagentes.js';
 
 // El avatar (nombre, inicial y colores) es configurable con PA_AVATAR_* (avatar.ts).
 function iconDataUri(cfg: AvatarConfig): string {
@@ -734,6 +735,8 @@ export function renderPage(cfg: AvatarConfig = avatarConfig()): string {
         </div>
       </article>
 
+${renderSubagentesCardHtml()}
+
       <article class="tarjeta" aria-labelledby="titulo-contexto">
         <header class="tarjeta-cabecera">
           <h2 id="titulo-contexto">Contexto</h2>
@@ -836,6 +839,9 @@ ${renderFormatScript()}
   </script>
   <script>
 ${renderMiniAppScript()}
+  </script>
+  <script>
+${renderSubagentesScript()}
   </script>
   <script>
     (function () {

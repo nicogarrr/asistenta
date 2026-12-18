@@ -695,7 +695,13 @@ import { createComandosRutinas } from './daemon/comandos-rutinas.js';
 import { createComandosVarios } from './daemon/comandos-varios.js';
 import { createComandosVigila } from './daemon/comandos-vigila.js';
 import { looksLikeFollowUp, parseCommand } from './daemon/command-parse.js';
-import { defaultDelegateParentTools, delegatePool, delegateTool } from './daemon/delegate-tool.js';
+import {
+  abortLiveSubagent,
+  defaultDelegateParentTools,
+  delegatePool,
+  delegateTool,
+  listLiveSubagents,
+} from './daemon/delegate-tool.js';
 import { failedReply } from './daemon/owner-notices.js';
 import { createRunTurn } from './daemon/run-turn.js';
 import { lateSlot } from './daemon/shutdown-late.js';
@@ -2658,6 +2664,8 @@ async function serveCommand(control?: ControlStartup): Promise<number> {
           // Vista Actividad: lo que hizo el agente, leído del registro encadenado de llamadas.
           actividad: (q) =>
             panelActividadAsync(undefined, { ...q, acciones: actions.recent(2000) }),
+          subagentes: () => listLiveSubagents(),
+          cortarSubagente: (id) => abortLiveSubagent(id),
           // Compartimos el corte, no el hilo ni los permisos del DM.
           registrarTurno: (corte) => panelStop.registrar(corte),
           gatewayExtensions: integracion.gatewayHooks(),

@@ -43,6 +43,7 @@ import type { PanelEditResultado } from './panel-edit.js';
 import { conectarPushAprobaciones, ServicioPush } from './push.js';
 import { iconoPng, RUTAS_ICONO, renderServiceWorkerPwa } from './pwa.js';
 import type { LecturaSeguimiento, VistaSeguimiento } from './seguimiento.js';
+import { buildSubagentesSnapshot, type SubagenteVista } from './subagentes.js';
 import { resumenTareasPanel } from './tareas.js';
 import { renderVozPage } from './voz-page.js';
 import { liberarTrasResto, tomarResto } from './voz-rapida.js';
@@ -302,6 +303,10 @@ export interface WebUiDeps {
   gatewayExtensions?: GatewayExtensionHooks;
   /** Agentes reales para `agents.list`/health del gateway de /app. */
   gatewayAgents?: () => { defaultId: string; agents: GatewayAgentInfo[] };
+  /** Subagentes en vivo y recientes para la tarjeta «Subagentes en vivo». */
+  subagentes?: () => SubagenteVista[] | Promise<SubagenteVista[]>;
+  /** Corta un subagente vivo por id desde el panel web. */
+  cortarSubagente?: (id: string) => boolean | Promise<boolean>;
 }
 
 /** Control de datos por defecto (uno por proceso); la inyección es para tests. */
@@ -517,6 +522,8 @@ type ApiRoute =
   | { method: 'POST'; kind: 'pushNativoBaja' }
   | { method: 'GET'; kind: 'privacidadInventario' }
   | { method: 'GET'; kind: 'privacidadSalidas' }
+  | { method: 'GET'; kind: 'subagentes' }
+  | { method: 'POST'; kind: 'subagenteCortar'; id: string }
   | { method: 'POST'; kind: 'privacidadExportar' }
   | { method: 'POST'; kind: 'privacidadBorrarConfirmar' }
   | { method: 'POST'; kind: 'privacidadBorrar' }
@@ -762,8 +769,15 @@ function matchApiRoute(pathname: string): ApiRoute | null {
       return { method: 'POST', kind: 'privacidadVoz' };
     case '/api/avatar':
       return { method: 'POST', kind: 'avatar' };
+    case '/api/subagentes':
+      return { method: 'GET', kind: 'subagentes' };
     default:
       break;
+  }
+  const subagenteCortar = /^\/api\/subagentes\/([^/]+)\/cortar$/.exec(pathname);
+  if (subagenteCortar?.[1]) {
+    const id = safeDecode(subagenteCortar[1]);
+    return id ? { method: 'POST', kind: 'subagenteCortar', id } : null;
   }
   const creado = /^\/api\/creados\/([^/]+)$/.exec(pathname);
   if (creado?.[1]) {
@@ -1531,6 +1545,27 @@ async function respondApi(
         // hubiera caducado: el usuario creía haber decidido algo que no pasó.
         if (applied === false) throw new HttpError(404, 'La aprobación ya no está pendiente');
         payload = { ok: true };
+        break;
+      }
+      case 'subagentes': {
+        const entries = (await deps.subagentes?.()) ?? [];
+        payload = buildSubagentesSnapshot(entries);
+        break;
+      }
+      case 'subagenteCortar': {
+        if (!deps.cortarSubagente) {
+          sendJson(res, 501, { ok: false, error: 'Cortar subagente no disponible' });
+          return;
+        }
+        const cortado = await deps.cortarSubagente(route.id);
+        if (!cortado) {
+          sendJson(res, 404, {
+            ok: false,
+            error: 'Subagente no encontrado o ya terminado',
+          });
+          return;
+        }
+        payload = { ok: true, id: route.id };
         break;
       }
     }
