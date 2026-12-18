@@ -30,9 +30,11 @@
  */
 import { randomUUID } from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
+import { envSwitchOn } from '../env-flags.js';
 import { log } from '../log.js';
 import { memoryScopesFor, RECALL_STOPWORDS } from '../memory.js';
 import { foldAccents, sliceSafe } from '../text.js';
+import { resumirTurnos } from './episodica-resumenes.js';
 import {
   type Embedder,
   type EmbeddingCacheStore,
@@ -383,11 +385,26 @@ export class SessionStore {
     return Number(row?.n ?? 0) > 0;
   }
 
-  /** Closing writes the summary, which is what later searches and prompts use. */
+  /**
+   * Closing writes the summary, which is what later searches and prompts use.
+   * Con PA_RESUMENES_EPISODICOS y sin resumen escrito, se guarda el
+   * extractivo de los turnos (episodica-resumenes.ts): ninguna sesión
+   * cerrada queda muda. Un resumen escrito por quien cierra manda siempre.
+   */
   end(sessionId: string, summary: string): void {
+    let texto = summary;
+    if (!texto.trim() && envSwitchOn('PA_RESUMENES_EPISODICOS')) {
+      const turnos = this.#db
+        .prepare('SELECT role, text, at FROM session_turns WHERE session_id = ? ORDER BY id')
+        .all(sessionId) as unknown as Array<{ role: string; text: string; at: number }>;
+      const fila = this.#db
+        .prepare('SELECT title FROM sessions WHERE id = ?')
+        .get(sessionId) as { title: string | null } | undefined;
+      texto = resumirTurnos(turnos, fila?.title ?? '');
+    }
     this.#db
       .prepare('UPDATE sessions SET ended_at = ?, summary = ? WHERE id = ?')
-      .run(Date.now(), summary, sessionId);
+      .run(Date.now(), texto, sessionId);
   }
 
   search(query: string, scope?: string, limit = 5): SessionHit[] {
