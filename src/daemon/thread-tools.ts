@@ -77,7 +77,6 @@ import { paths } from '../paths.js';
 import type { Gate } from '../permissions.js';
 import { toolsForMode } from '../platform.js';
 import { computerPlugin } from '../plugins/computer.js';
-import { iphonePlugin } from '../plugins/iphone.js';
 import { ocrLocalPlugin } from '../plugins/ocr.js';
 import { tvPlugin } from '../plugins/tv.js';
 import type { RoutineDeliveryStore } from '../routine-delivery.js';
@@ -1098,8 +1097,6 @@ export function createThreadTools(deps: ThreadToolsDeps): (thread: Thread) => Ag
           staleTvOrderNotice(inboundFor(thread).sentAt, inboundFor(thread).receivedAt),
       }),
     );
-    // El iPhone (esp32-iphone-agent): pantalla por AirPlay y toques por ESP32.
-    all.push(...iphonePlugin.tools({}));
     // iPhone por WebDriverAgent (experimental, PA_IPHONE_WDA=1): solo el dueño; cada toque pregunta.
     if (wdaActivo() && isOwnerDm(inboundFor(thread), vigilanteOwnerId)) {
       all.push(createIphonePantallaTool(() => iphoneWda()));
