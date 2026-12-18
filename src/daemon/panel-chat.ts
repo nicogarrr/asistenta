@@ -12,6 +12,7 @@
  * Usa la misma cola por hilo que el resto (`queueThreadTurn`), así que espera al turno
  * vivo y se descarta si el hilo se reinició (/nuevo, /borrar_chat) mientras esperaba.
  */
+import { cleanChatText } from '../core/chat-clean.js';
 import { resolveSpecialist } from '../core/specialists.js';
 import { sliceSafe } from '../text.js';
 import { queueThreadTurn } from './inbound.js';
@@ -209,7 +210,8 @@ export async function runPanelChat<T extends PanelChatThread>(
         answer = t;
       },
       note: (t) => {
-        if (t.trim()) notes.push(t.trim());
+        const cleaned = cleanChatText(t);
+        if (cleaned) notes.push(cleaned);
       },
       photo: (bytes) => {
         const url = imageDataUrl(bytes);
@@ -236,7 +238,7 @@ export async function runPanelChat<T extends PanelChatThread>(
     const worked = specialistNote(specialists, deniedSpecialists);
     if (worked) notes.push(worked);
     if (dropped > 0) notes.push(`(${dropped} imagen(es) más no se muestran en el panel)`);
-    const reply = [...new Set([answer.trim(), ...notes].filter(Boolean))].join('\n\n');
+    const reply = [...new Set([cleanChatText(answer), ...notes].filter(Boolean))].join('\n\n');
     const result: PanelChatReply = { text: reply };
     if (images.length > 0) result.images = images;
     if (files.length > 0) result.files = files;
