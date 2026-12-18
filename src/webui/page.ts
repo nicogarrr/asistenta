@@ -905,6 +905,16 @@ export function renderPage(cfg: AvatarConfig = avatarConfig()): string {
         </div>
       </article>
 
+      <section id="sec-stardive" class="tarjeta" data-vista="sistema" data-grupo="sistema" aria-labelledby="titulo-stardive">
+        <header class="tarjeta-cabecera">
+          <h2 id="titulo-stardive">Stardive y Orbit</h2>
+          <button id="refrescar-stardive" class="mini" type="button" data-refrescar="stardive" aria-label="Refrescar Stardive y Orbit">Refrescar</button>
+        </header>
+        <div id="panel-stardive" class="tarjeta-cuerpo">
+          <p class="muted">Cargando…</p>
+        </div>
+      </section>
+
       <article class="tarjeta" data-grupo="memoria sistema" aria-labelledby="titulo-contexto">
         <header class="tarjeta-cabecera">
           <h2 id="titulo-contexto">Contexto</h2>
@@ -1196,7 +1206,7 @@ ${renderMiniAppScript()}
           return sinRed;
         }
         var cabeceras = sesion ? sesion.cabeceras() : { 'X-Asistenta-Panel': '1' };
-        if (typeof vistaEncargo === 'string' && vistaEncargo && (ruta === '/api/chat' || ruta === '/api/tareas' || ruta === '/api/encargos/recibo'))
+        if (typeof vistaEncargo === 'string' && vistaEncargo && (ruta === '/api/chat' || ruta === '/api/chat/stream' || ruta === '/api/tareas' || ruta === '/api/encargos/recibo'))
           cabeceras['X-Asistenta-Vista'] = vistaEncargo;
         if (opciones.cuerpo !== undefined) cabeceras['Content-Type'] = 'application/json';
         // Las lecturas tienen tope de 30 s; una orden (POST) solo si trae el suyo (el chat,
@@ -1267,8 +1277,155 @@ ${renderMiniAppScript()}
         return llamar(ruta, { metodo: 'GET' });
       }
 
-      function enviar(ruta, cuerpo, tope) {
+      function enviar(ruta, cuerpo, tope, streamOpts) {
+        if (streamOpts && typeof enviarStream === 'function') {
+          return enviarStream(ruta, cuerpo, tope, streamOpts);
+        }
         return llamar(ruta, { metodo: 'POST', cuerpo: cuerpo, tope: tope });
+      }
+
+      async function enviarStream(ruta, cuerpo, tope, streamOpts) {
+        if (sesion && !listoEsperado) {
+          listoEsperado = true;
+          sesionEstado = await sesion.listo;
+        }
+        if (sesionEstado === 'sin') throw errorSinToken();
+        var cabeceras = sesion ? sesion.cabeceras() : { 'X-Asistenta-Panel': '1' };
+        if (typeof vistaEncargo === 'string' && vistaEncargo && (ruta === '/api/chat' || ruta === '/api/chat/stream')) {
+          cabeceras['X-Asistenta-Vista'] = vistaEncargo;
+        }
+        cabeceras['Content-Type'] = 'application/json';
+        var corte = (streamOpts && streamOpts.corte) || (typeof AbortController === 'function' ? new AbortController() : null);
+        var topeMs = tope || 90000;
+        var relojStream = corte
+          ? window.setTimeout(function () {
+              corte.abort();
+            }, topeMs)
+          : null;
+        var pedidoEn = Date.now();
+        var respuesta;
+        try {
+          respuesta = await fetch(ruta, {
+            method: 'POST',
+            redirect: cabeceras['X-Asistenta-Vista'] ? 'error' : 'follow',
+            headers: cabeceras,
+            body: JSON.stringify(cuerpo),
+            cache: 'no-store',
+            credentials: 'same-origin',
+            signal: corte ? corte.signal : undefined
+          });
+        } catch (errStream) {
+          if (relojStream) window.clearTimeout(relojStream);
+          if (streamOpts && streamOpts.esCancelado && streamOpts.esCancelado()) {
+            var canceladoErr = new Error('Cancelado');
+            canceladoErr.cancelado = true;
+            throw canceladoErr;
+          }
+          if (corte && corte.signal.aborted) {
+            var lento = new Error(
+              'Asistenta lleva más de ' +
+                Math.round(topeMs / 1000) +
+                ' s sin contestar. Comprueba el resultado antes de volver a intentarlo.'
+            );
+            lento.tiempoAgotado = true;
+            throw lento;
+          }
+          var sinRed = new Error(
+            'Asistenta no está en marcha: reiníciala (bandeja → Reiniciar o pa iniciar).'
+          );
+          sinRed.sinConexion = true;
+          throw sinRed;
+        }
+        if (respuesta && respuesta.headers && typeof respuesta.headers.get === 'function') {
+          desfasePC = formato.desfaseReloj(respuesta.headers.get('Date'), pedidoEn, Date.now(), desfasePC);
+        }
+        if (respuesta.status === 401) {
+          if (relojStream) window.clearTimeout(relojStream);
+          sesionEstado = 'sin';
+          pedirToken('Sesión caducada o token rechazado: pega el token correcto (PA_WEB_TOKEN).');
+          var rechazo = new Error(formato.mensajeDeError(401, null));
+          rechazo.sinToken = true;
+          throw rechazo;
+        }
+        if (
+          respuesta.status === 404 ||
+          !respuesta.body ||
+          typeof respuesta.body.getReader !== 'function'
+        ) {
+          if (relojStream) window.clearTimeout(relojStream);
+          if (streamOpts && streamOpts.antesDeFallback) streamOpts.antesDeFallback();
+          return enviar('/api/chat', cuerpo, topeMs);
+        }
+        if (!respuesta.ok) {
+          if (relojStream) window.clearTimeout(relojStream);
+          var errBody = null;
+          try {
+            errBody = await respuesta.json();
+          } catch (e) {}
+          var fallo = new Error(formato.mensajeDeError(respuesta.status, errBody));
+          fallo.estado = respuesta.status;
+          throw fallo;
+        }
+        var reader = respuesta.body.getReader();
+        var decoder = new TextDecoder();
+        var buffer = '';
+        var acumulado = '';
+        var datosFinal = null;
+        var procesarLinea = function (linea) {
+          var trimmed = linea.trim();
+          if (!trimmed) return;
+          var evt = JSON.parse(trimmed);
+          if (!evt || typeof evt !== 'object') return;
+          if (evt.type === 'delta' && typeof evt.delta === 'string') {
+            acumulado += evt.delta;
+            if (streamOpts && streamOpts.onDelta) streamOpts.onDelta(evt.delta, acumulado);
+          } else if (evt.type === 'done') {
+            datosFinal = evt;
+          } else if (evt.type === 'error') {
+            throw new Error(
+              typeof evt.error === 'string' && evt.error
+                ? evt.error
+                : 'No se pudo completar la respuesta.'
+            );
+          }
+        };
+        try {
+          while (true) {
+            var parte = await reader.read();
+            if (parte.done) break;
+            if (relojStream && corte) {
+              window.clearTimeout(relojStream);
+              relojStream = window.setTimeout(function () {
+                corte.abort();
+              }, topeMs);
+            }
+            buffer += decoder.decode(parte.value, { stream: true });
+            var idx;
+            while ((idx = buffer.indexOf('\\n')) !== -1) {
+              var linea = buffer.slice(0, idx);
+              buffer = buffer.slice(idx + 1);
+              procesarLinea(linea);
+            }
+          }
+          buffer += decoder.decode();
+          if (buffer.trim()) procesarLinea(buffer);
+        } catch (errLectura) {
+          if (relojStream) window.clearTimeout(relojStream);
+          if (streamOpts && streamOpts.esCancelado && streamOpts.esCancelado()) {
+            var canceladoLectura = new Error('Cancelado');
+            canceladoLectura.cancelado = true;
+            canceladoLectura.parcial = acumulado;
+            throw canceladoLectura;
+          }
+          throw errLectura;
+        }
+        if (relojStream) window.clearTimeout(relojStream);
+        sesionEstado = 'ok';
+        if (datosFinal) return datosFinal;
+        if (acumulado) return { text: acumulado };
+        var sinCierre = new Error('No se recibió el cierre de la respuesta.');
+        sinCierre.sinConexion = true;
+        throw sinCierre;
       }
 
       function listaDeSesiones(datos) {
@@ -1863,8 +2020,43 @@ ${renderMiniAppScript()}
         var reloj = window.setInterval(function () {
           segundos.textContent = formato.textoEspera(Date.now() - inicio).replace('Pensando…', '');
         }, 1000);
+        var btnCancelar = null;
+        var canceladoPorUsuario = false;
         try {
-          var datos = await enviar('/api/chat', { text: texto }, 90000 /* tope: error claro y «Reintentar» */);
+          var datos;
+          if (typeof ReadableStream !== 'undefined' && typeof enviarStream === 'function') {
+            var corte = typeof AbortController === 'function' ? new AbortController() : null;
+            if (corte) {
+              btnCancelar = nodo('button', 'mini', 'Cancelar');
+              btnCancelar.type = 'button';
+              btnCancelar.addEventListener('click', function () {
+                canceladoPorUsuario = true;
+                corte.abort();
+              });
+              espera.appendChild(btnCancelar);
+            }
+            var primerDelta = false;
+            datos = await enviar('/api/chat/stream', { text: texto }, 90000, {
+              corte: corte,
+              esCancelado: function () { return canceladoPorUsuario; },
+              antesDeFallback: function () {
+                if (btnCancelar && btnCancelar.parentNode) btnCancelar.parentNode.removeChild(btnCancelar);
+                btnCancelar = null;
+              },
+              onDelta: function (_delta, acumulado) {
+                if (!primerDelta) {
+                  primerDelta = true;
+                  window.clearInterval(reloj);
+                  espera.className = 'turno asistente';
+                  cuerpo.textContent = '';
+                }
+                cuerpo.textContent = acumulado;
+                espera.scrollIntoView({ block: 'nearest' });
+              }
+            });
+          } else {
+            datos = await enviar('/api/chat', { text: texto }, 90000 /* tope: error claro y «Reintentar» */);
+          }
           var respuesta =
             datos && typeof datos === 'object' && typeof datos.text === 'string'
               ? datos.text
@@ -1878,6 +2070,12 @@ ${renderMiniAppScript()}
             programarReintento(espera, 0, datos.recibo);
           }
         } catch (error) {
+          if (error && error.cancelado) {
+            espera.className = 'turno asistente';
+            var parcial = typeof error.parcial === 'string' ? error.parcial.trim() : '';
+            cuerpo.textContent = parcial || '(Respuesta cancelada.)';
+            return;
+          }
           if (error && error.sinConexion) {
             avisoConexion(true, true);
           }
@@ -1903,6 +2101,7 @@ ${renderMiniAppScript()}
           if (!campo.value) campo.value = texto;
           if (!volverAlCampo) devolverFoco(reintentar);
         } finally {
+          if (btnCancelar && btnCancelar.parentNode) btnCancelar.parentNode.removeChild(btnCancelar);
           chatOcupado = false;
           window.clearInterval(reloj);
           boton.disabled = false;
@@ -2237,7 +2436,7 @@ ${renderMiniAppScript()}
                 var bot = objetivo.telegramAnswer.bot;
                 if (typeof bot === 'string' && /^[A-Za-z][A-Za-z0-9_]{4,31}$/.test(bot)) {
                   var abrirTelegram = nodo('a', null, 'Abrir Telegram');
-                  abrirTelegram.href = 'https://t.me/' + bot;
+                  abrirTelegram.href = ['https:', '', 't.me', bot].join('/');
                   abrirTelegram.setAttribute('target', '_blank');
                   abrirTelegram.setAttribute('rel', 'noopener noreferrer');
                   abrirTelegram.setAttribute('aria-label', 'Abrir Telegram para responder a «' + titulo + '»');
@@ -2370,6 +2569,55 @@ ${renderMiniAppScript()}
           finCarga(contenedor, true);
         } catch (error) {
           pintarError(contenedor, error, cargarEstado); return false;
+        }
+        return true;
+      }
+
+      function pintarStardive(contenedor, datos) {
+        contenedor.replaceChildren();
+        var sd = datos && datos.stardive && typeof datos.stardive === 'object' ? datos.stardive : {};
+        var orb = datos && datos.orbit && typeof datos.orbit === 'object' ? datos.orbit : {};
+        var lista = nodo('dl', 'datos');
+
+        lista.appendChild(nodo('dt', null, 'Stardive'));
+        var ddSd = nodo('dd');
+        var estadoSd = sd.conectado ? 'Conectado' : (sd.activo ? 'Sin respuesta' : 'Apagado');
+        ddSd.appendChild(insignia(sd.conectado ? 'ok' : 'mal', estadoSd));
+        if (sd.salud && Array.isArray(sd.salud.backends) && sd.salud.backends.length) {
+          ddSd.appendChild(nodo('p', 'muted', 'Dispositivos: ' + sd.salud.backends.map(function (b) {
+            return b === 'iphone' ? 'iPhone' : (b === 'android' ? 'Android' : String(b));
+          }).join(', ')));
+        } else if (sd.dispositivos && typeof sd.dispositivos === 'object') {
+          var activos = Object.keys(sd.dispositivos).filter(function (k) { return sd.dispositivos[k]; });
+          if (activos.length) ddSd.appendChild(nodo('p', 'muted', 'Dispositivos: ' + activos.join(', ')));
+        } else if (!sd.activo) {
+          ddSd.appendChild(nodo('p', 'muted', 'Apagado (activa PA_MOVIL_PUENTE=1 y PA_MOVIL_PUENTE_TOKEN).'));
+        } else if (sd.error) {
+          ddSd.appendChild(nodo('p', 'muted', String(sd.error)));
+        }
+        lista.appendChild(ddSd);
+
+        lista.appendChild(nodo('dt', null, 'Orbit'));
+        var ddOrb = nodo('dd');
+        var puertoOrb = Number(orb.puerto) || 8791;
+        ddOrb.appendChild(insignia(orb.activo ? 'ok' : 'mal', orb.activo ? 'Activo' : 'En espera'));
+        ddOrb.appendChild(nodo('p', 'muted', '127.0.0.1:' + puertoOrb + ' · pa orbit --abrir'));
+        lista.appendChild(ddOrb);
+
+        contenedor.appendChild(lista);
+      }
+
+      async function cargarStardive() {
+        var contenedor = document.getElementById('panel-stardive');
+        if (!contenedor) return true;
+        pintarCarga(contenedor);
+        try {
+          var datos = await pedir('/api/stardive');
+          pintarStardive(contenedor, datos);
+          finCarga(contenedor, true);
+        } catch (error) {
+          pintarError(contenedor, error, cargarStardive);
+          return false;
         }
         return true;
       }
@@ -3688,6 +3936,7 @@ ${renderMiniAppScript()}
         apuntes: cargarApuntes,
         funciones: cargarFunciones,
         estado: cargarEstado,
+        stardive: cargarStardive,
         contexto: cargarContexto,
         sesiones: cargarSesiones,
         memoria: cargarMemoria,
@@ -3704,34 +3953,45 @@ ${renderMiniAppScript()}
         boton.disabled = true;
         marca.textContent = 'Actualizando…';
         document.body.setAttribute('aria-busy', 'true');
-        Promise.all([
-          cargarSeguimiento(),
-          cargarObjetivos(),
-          cargarRutinas(),
-          cargarFunciones(),
-          cargarProgramado(),
-          cargarTareas(),
-          cargarEstado(),
-          cargarContexto(),
-          cargarSesiones(),
-          cargarMemoria(),
-          cargarMapa(),
-          cargarAmbitos(),
-          cargarActividad(),
-          cargarAuditoria(),
-          cargarAprobaciones(),
-          cargarRepartos(),
-          cargarPaginas(),
-          cargarApuntes(),
-          cargarCanvas()
-        ])
-          .then(function (resultados) {
-            var fallos = resultados.filter(function (ok) { return !ok; }).length;
-            var hora = new Date().toLocaleTimeString('es-ES');
-            if (sesionEstado === 'sin') marca.textContent = 'Falta el token';
-            else if (fallos === 0) marca.textContent = 'Actualizado · ' + hora;
-            else marca.textContent = fallos + (fallos === 1 ? ' sección sin cargar · ' : ' secciones sin cargar · ') + hora;
-          })
+        function finalizarRefresco(resultados) {
+          var fallos = resultados.filter(function (ok) { return !ok; }).length;
+          var hora = new Date().toLocaleTimeString('es-ES');
+          if (sesionEstado === 'sin') marca.textContent = 'Falta el token';
+          else if (fallos === 0) marca.textContent = 'Actualizado · ' + hora;
+          else marca.textContent = fallos + (fallos === 1 ? ' sección sin cargar · ' : ' secciones sin cargar · ') + hora;
+        }
+        function cargarResto(estadoOk) {
+          return Promise.all([
+            cargarSeguimiento(),
+            cargarObjetivos(),
+            cargarRutinas(),
+            cargarFunciones(),
+            cargarProgramado(),
+            cargarTareas(),
+            estadoOk !== undefined ? Promise.resolve(estadoOk) : cargarEstado(),
+            cargarStardive(),
+            cargarContexto(),
+            cargarSesiones(),
+            cargarMemoria(),
+            cargarMapa(),
+            cargarAmbitos(),
+            cargarActividad(),
+            cargarAuditoria(),
+            cargarAprobaciones(),
+            cargarRepartos(),
+            cargarPaginas(),
+            cargarApuntes(),
+            cargarCanvas()
+          ]);
+        }
+        var tarea = sesionEstado !== 'ok'
+          ? cargarEstado().then(function (ok) {
+              if (sesionEstado === 'sin') return [ok];
+              return cargarResto(ok);
+            })
+          : cargarResto();
+        tarea
+          .then(finalizarRefresco)
           .catch(function (error) {
             marca.textContent = 'No he podido actualizar';
           })
@@ -3851,7 +4111,7 @@ ${renderMiniAppScript()}
             b.setAttribute('aria-pressed', b.getAttribute('data-vista-grupo') === elegido ? 'true' : 'false');
           }
         }
-        var tarjetas = document.querySelectorAll('.rejilla > article[data-grupo]');
+        var tarjetas = document.querySelectorAll('.rejilla > [data-grupo]');
         for (var j = 0; j < tarjetas.length; j += 1) {
           var tarjeta = tarjetas[j];
           var grupos = (tarjeta.getAttribute('data-grupo') || '').split(/\\s+/);
@@ -3876,7 +4136,7 @@ ${renderMiniAppScript()}
           if (!hash || hash.length < 2) return;
           var objetivo = document.getElementById(hash.slice(1));
           if (!objetivo) return;
-          var tarjeta = objetivo.closest ? objetivo.closest('article[data-grupo]') : null;
+          var tarjeta = objetivo.closest ? objetivo.closest('article[data-grupo], section[data-grupo]') : null;
           if (tarjeta && tarjeta.hidden) aplicarVista('todo');
         }
         window.addEventListener('hashchange', function () { revelarAncla(window.location.hash); });
