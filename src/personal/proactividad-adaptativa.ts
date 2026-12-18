@@ -64,7 +64,11 @@ export const CARRIL_POR_TIPO_FEEDBACK: Readonly<Record<string, string>> = {
 export const carrilDeTipoFeedback = (tipo: string): string =>
   CARRIL_POR_TIPO_FEEDBACK[tipo.trim().toLowerCase()] ?? tipo.trim().toLowerCase();
 
-const AJUSTE_NEUTRO = (carril: string, muestras: number, tasaUtil: number | null): AjusteCarril => ({
+const AJUSTE_NEUTRO = (
+  carril: string,
+  muestras: number,
+  tasaUtil: number | null,
+): AjusteCarril => ({
   carril,
   muestras,
   tasaUtil,
