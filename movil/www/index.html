@@ -59,6 +59,8 @@
          placeholder="Token">
   <button id="llamar" class="llamar" type="button" hidden>Llamar a Asistenta</button>
   <button id="entrar" type="button">Entrar</button>
+  <button id="activar-nativo" class="secundario" type="button" hidden>Activar llamadas y avisos en este móvil</button>
+  <p id="nativo-nota" class="nota" role="status" hidden></p>
   <p id="red" class="nota" role="status" hidden></p>
   <p id="error" role="alert"></p>
   <p class="nota">La app guarda solo la dirección, nunca el token: el token se
@@ -218,6 +220,40 @@
       seguro(app.getLaunchUrl().then(function (lanzamiento) {
         if (lanzamiento && lanzamiento.url) abrirDeepLink(lanzamiento.url);
       }));
+    }
+    // Llamada nativa: preparar CallKit/PushKit (iOS) o la cuenta telefónica
+    // (Android) y pedir permisos. El registro del token en tu PC se hace
+    // dentro del panel (guía > avisos), donde ya hay sesión; aquí la cáscara
+    // no guarda token del panel ni puede registrar nada.
+    var llamadaNativa = plugin('AsistentaLlamada');
+    var pushNativo = plugin('PushNotifications');
+    var botonNativo = document.getElementById('activar-nativo');
+    var notaNativo = document.getElementById('nativo-nota');
+    if (llamadaNativa && pushNativo && botonNativo) {
+      botonNativo.hidden = false;
+      seguro(llamadaNativa.preparar && llamadaNativa.preparar());
+      botonNativo.addEventListener('click', function () {
+        botonNativo.disabled = true;
+        var pasos = [];
+        if (llamadaNativa.requestPermissions) {
+          pasos.push(llamadaNativa.requestPermissions().catch(function () {}));
+        }
+        if (llamadaNativa.preparar) pasos.push(llamadaNativa.preparar().catch(function () {}));
+        Promise.all(pasos).then(function () {
+          return pushNativo.requestPermissions();
+        }).then(function (permiso) {
+          if (permiso && permiso.receive === 'denied') throw new Error('denegado');
+          return pushNativo.register();
+        }).then(function () {
+          notaNativo.hidden = false;
+          notaNativo.textContent =
+            'Permisos listos. Entra en tu panel y activa los avisos en la guía para registrar este móvil.';
+        }).catch(function () {
+          botonNativo.disabled = false;
+          notaNativo.hidden = false;
+          notaNativo.textContent = 'No se concedieron los permisos de notificaciones.';
+        });
+      });
     }
     // El splash no se auto-oculta (launchAutoHide:false): se cierra aquí,
     // con la pantalla de primer uso ya lista.
