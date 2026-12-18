@@ -50,12 +50,22 @@ export function renderManifestPwa(iconSvgDataUri: string): string {
       },
       { src: iconSvgDataUri, sizes: 'any', type: 'image/svg+xml', purpose: 'any' },
     ],
+    // Puerta de llamada: atajo «Llamar» (mantener pulsado el icono en
+    // Android), compartir texto/enlaces hacia /voz (share_target, solo
+    // Chrome/Android) y protocolo web+asistenta:// para enlaces propios.
+    // Ninguno abre el micrófono solo: /voz pide el toque (gesto del usuario).
+    share_target: {
+      action: '/voz',
+      method: 'GET',
+      params: { title: 'titulo', text: 'texto', url: 'enlace' },
+    },
+    protocol_handlers: [{ protocol: 'web+asistenta', url: '/voz?llamar=1&protocolo=%s' }],
     shortcuts: [
       {
-        name: 'Hablar',
-        short_name: 'Voz',
-        description: 'Hablar con Asistenta por voz',
-        url: '/voz',
+        name: 'Llamar',
+        short_name: 'Llamar',
+        description: 'Llamar a Asistenta por voz',
+        url: '/voz?llamar=1',
         icons: [{ src: '/icono-192.png', sizes: '192x192', type: 'image/png' }],
       },
       {
@@ -215,27 +225,41 @@ self.addEventListener('fetch', function (event) {
 // Avisos push (PA_PUSH=1 en el PC): el texto llega cifrado y solo se pinta
 // aquí. Sin suscripción este manejador nunca se dispara.
 self.addEventListener('push', function (event) {
-  var datos = { titulo: 'Asistenta', cuerpo: '', url: '/', tag: 'asistenta' };
+  var datos = { titulo: 'Asistenta', cuerpo: '', url: '/', tag: 'asistenta', tipo: 'aviso' };
   try {
     if (event.data) {
       var leido = event.data.json();
       if (leido && typeof leido === 'object') {
         if (typeof leido.titulo === 'string' && leido.titulo) datos.titulo = leido.titulo;
         if (typeof leido.cuerpo === 'string') datos.cuerpo = leido.cuerpo;
-        if (typeof leido.url === 'string' && leido.url.charAt(0) === '/') datos.url = leido.url;
+        // Solo rutas propias: «//otro-host» es URL externa disfrazada.
+        if (typeof leido.url === 'string' && /^\\/(?!\\/)[^\\s\\\\]*$/.test(leido.url)) datos.url = leido.url;
         if (typeof leido.tag === 'string' && leido.tag) datos.tag = leido.tag;
+        if (leido.tipo === 'llamada') datos.tipo = 'llamada';
       }
     }
   } catch (e) {}
-  event.waitUntil(
-    self.registration.showNotification(datos.titulo, {
-      body: datos.cuerpo,
-      tag: datos.tag,
-      icon: '/icon-192.png',
-      badge: '/icon-192.png',
-      data: { url: datos.url }
-    })
-  );
+  // Aviso de llamada: se queda en pantalla (requireInteraction), vibra y
+  // ofrece «Llamar»/«Descartar». No es una llamada del sistema (sin CallKit
+  // ni ConnectionService en la PWA): al tocar abre /voz y ahí se pulsa hablar.
+  var esLlamada = datos.tipo === 'llamada';
+  var opciones = {
+    body: datos.cuerpo,
+    tag: datos.tag,
+    icon: '/icon-192.png',
+    badge: '/icon-192.png',
+    renotify: esLlamada,
+    requireInteraction: esLlamada,
+    data: { url: esLlamada && datos.url === '/' ? '/voz?llamar=1' : datos.url }
+  };
+  if (esLlamada) {
+    opciones.vibrate = [200, 100, 200, 100, 400];
+    opciones.actions = [
+      { action: 'llamar', title: 'Llamar' },
+      { action: 'descartar', title: 'Descartar' }
+    ];
+  }
+  event.waitUntil(self.registration.showNotification(datos.titulo, opciones));
 });
 
 // El navegador puede rotar la suscripción (endpoint nuevo) sin avisar a la
@@ -259,7 +283,9 @@ self.addEventListener('pushsubscriptionchange', function (event) {
 // Tocar el aviso abre el panel (o enfoca la ventana ya abierta) en su ruta.
 self.addEventListener('notificationclick', function (event) {
   event.notification.close();
+  if (event.action === 'descartar') return;
   var destino = (event.notification.data && event.notification.data.url) || '/';
+  if (!/^\\/(?!\\/)[^\\s\\\\]*$/.test(destino)) destino = '/';
   event.waitUntil(
     self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then(function (ventanas) {
       for (var i = 0; i < ventanas.length; i += 1) {
