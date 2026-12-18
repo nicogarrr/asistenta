@@ -484,3 +484,27 @@ describe('ciclo de la nota de progreso', () => {
     expect(f.telegram.deleteMessage).toHaveBeenCalledOnce();
   });
 });
+
+describe('estado Stardive en Telegram, sin modelo', () => {
+  it('resuelve la misma pregunta del incidente mediante un único RPC de lectura', async () => {
+    const f = fixture();
+    vi.stubEnv('PA_MOVIL_PUENTE', '1');
+    vi.stubEnv('PA_MOVIL_PUENTE_TOKEN', 'fixture');
+    const rpc = vi.fn(async () => new Response('{"ok":true,"texto":"iPhone conectado"}'));
+    vi.stubGlobal('fetch', rpc);
+    try {
+      const m = { ...f.nota, audioFileId: undefined, text: 'Estas conectada a mi iphone?' };
+      await f.recibir(m);
+      expect(rpc).toHaveBeenCalledOnce();
+      expect(rpc).toHaveBeenCalledWith(
+        expect.stringMatching(/\/rpc$/u),
+        expect.objectContaining({ body: '{"plataforma":"iphone","accion":"estado"}' }),
+      );
+      expect(f.agentRun).not.toHaveBeenCalled();
+      expect(f.visible).toEqual(['Tu iPhone está conectado por Stardive.']);
+    } finally {
+      vi.unstubAllEnvs();
+      vi.unstubAllGlobals();
+    }
+  });
+});

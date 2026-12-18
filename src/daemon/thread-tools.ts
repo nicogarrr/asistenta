@@ -69,8 +69,6 @@ import type { MemorySnapshot } from '../memory/snapshot.js';
 import type { WorkstreamStore } from '../memory/workstreams.js';
 import { type MemoryStore, memoryScopesFor } from '../memory.js';
 import { createMercadonaTool } from '../mercadona/pedido.js';
-import { PuenteMovil, puenteActivo } from '../movil/puente.js';
-import { RecibosFinalesMovil } from '../movil/recibos.js';
 import { createTemasTool, type TemasStore, type tarjetasDeTemas } from '../noticias-temas.js';
 import { createPaginaVivaTool, type PaginasVivas } from '../paginas-vivas.js';
 import { paths } from '../paths.js';
@@ -127,7 +125,6 @@ import { createMailTool } from '../tools/mail.js';
 import { createMailRulesTool } from '../tools/mail-rules.js';
 import { createMediaTool } from '../tools/media.js';
 import { createMemoryTool } from '../tools/memory.js';
-import { createMovilControlTool } from '../tools/movil-control.js';
 import { createOcrTool } from '../tools/ocr.js';
 import { createOpenGymTool, type OpenGymDeps } from '../tools/opengym.js';
 import { createPagoIphoneTool } from '../tools/pago-iphone.js';
@@ -1101,18 +1098,7 @@ export function createThreadTools(deps: ThreadToolsDeps): (thread: Thread) => Ag
     if (wdaActivo() && isOwnerDm(inboundFor(thread), vigilanteOwnerId)) {
       all.push(createIphonePantallaTool(() => iphoneWda()));
     }
-    // Móvil por el puente Stardive-Windows (iPhone iCTRL / Android ADB, doble
-    // llave PA_MOVIL_PUENTE=1 + token): solo el dueño; cada toque pregunta.
-    if (puenteActivo() && isOwnerDm(inboundFor(thread), vigilanteOwnerId)) {
-      all.push(
-        createMovilControlTool(() => PuenteMovil.desdeEnv(), {
-          recibos: new RecibosFinalesMovil(
-            join(paths.state, 'movil', 'recibos.sqlite3'),
-            (process.env.PA_MOVIL_PUENTE_TOKEN ?? '').trim(),
-          ),
-        }),
-      );
-    }
+    // Stardive se registra en run-turn, cuando existe un remitente verificado.
     // Órdenes al iPhone por correo: solo en el chat privado del dueño, y cada una pregunta.
     if (isOwnerDm(inboundFor(thread), vigilanteOwnerId)) {
       all.push(
