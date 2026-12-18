@@ -9,7 +9,11 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { join, resolve } from 'node:path';
-import { type DaemonControl, DaemonNotRunningError, isMissingFile } from './daemon-control.js';
+import {
+  type DaemonControl,
+  DaemonNotRunningError,
+  isMissingFile,
+} from './daemon-control-shared.js';
 import { watchOrPoll } from './watch-or-poll.js';
 import { windowsNative, windowsOwnership } from './windows-control-native.js';
 
