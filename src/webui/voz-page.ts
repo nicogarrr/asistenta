@@ -1016,7 +1016,7 @@ ${VOZ_ENCARGO_JS}
       decir('Te han compartido esto: envíalo con el botón o pulsa Hablar y dímelo por voz.');
     } else if (q.get('llamar') === '1') {
       decir(usarLlamada
-        ? 'Toca Hablar para empezar la llamada. Mantén esta pantalla abierta.'
+        ? 'Toca Hablar para empezar la llamada: el micrófono no se abre solo. Mantén esta pantalla abierta.'
         : 'La llamada no está disponible. Puedes usar la voz por turnos con Hablar.');
     }
     if (q.get('llamar') === '1' && boton.focus) boton.focus();
