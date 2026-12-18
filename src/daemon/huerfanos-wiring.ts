@@ -22,6 +22,7 @@ import {
   DEVICE_CAPABILITIES,
   type DeviceCapability,
   type DeviceKind,
+  DISPOSITIVOS_FILE,
   openDeviceRegistry,
 } from '../dispositivos/registro.js';
 import { fiabilidadCommand } from '../fiabilidad/comando.js';
@@ -42,8 +43,9 @@ import {
 export { createBrowserTaskTool } from '../tools/tarea-navegador.js';
 
 // Un solo registro en disco: el mismo fichero que delega `pa fiabilidad
-// dispositivos` (duplicados ronda 3). Dos superficies, un dueño.
-export const DISPOSITIVOS_FILE = 'dispositivos.json';
+// dispositivos` (duplicados ronda 3). Dos superficies, un dueño. La
+// constante vive en dispositivos/registro.ts y aquí solo se reexporta.
+export { DISPOSITIVOS_FILE };
 
 export const HUERFANOS_USAGE = [
   'Uso:',
