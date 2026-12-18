@@ -10,8 +10,13 @@ afterEach(() => olvidarPrecargaOrt());
 
 describe('Windows: orden fijo de onnxruntime al arrancar', () => {
   it('serve y chat cargan onnxruntime-node lo primero', () => {
-    const cli = readFileSync(new URL('../src/cli.ts', import.meta.url), 'utf8');
+    // Troceo PR5: serveCommand sigue en cli.ts; chatCommand vive en comandos-locales.
+    const fuentes = [
+      readFileSync(new URL('../src/cli.ts', import.meta.url), 'utf8'),
+      readFileSync(new URL('../src/daemon/comandos-locales.ts', import.meta.url), 'utf8'),
+    ];
     for (const fn of ['async function serveCommand(', 'async function chatCommand(']) {
+      const cli = fuentes.find((f) => f.includes(fn)) ?? '';
       const cuerpo = cli.slice(cli.indexOf(fn), cli.indexOf(fn) + 400);
       expect(cuerpo.indexOf('precargarOnnxRuntime();')).toBeGreaterThan(0);
       expect(cuerpo.indexOf('precargarOnnxRuntime();')).toBeLessThan(
