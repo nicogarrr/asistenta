@@ -9,6 +9,8 @@
 // puertas; todo lo demás debería pasar por ellas.
 
 import { isAbsolute, join, resolve, sep } from 'node:path';
+import type { TipoPeer } from '../canales/manifiesto.js';
+import { BindingsAgente } from '../canales/registro.js';
 import { isValidSegment, sessionBelongsToAgent } from './session-key.js';
 
 export interface AgentDefinition {
@@ -54,20 +56,6 @@ export interface AgentContext {
   canUseTool(tool: string): boolean;
 }
 
-function specificity(binding: AgentBinding): number {
-  const m = binding.match;
-  return (m.peerId ? 8 : 0) + (m.peerKind ? 4 : 0) + (m.accountId ? 2 : 0) + (m.channel ? 1 : 0);
-}
-
-function matches(binding: AgentBinding, query: BindingQuery): boolean {
-  const m = binding.match;
-  if (m.channel !== undefined && m.channel !== query.channel) return false;
-  if (m.accountId !== undefined && m.accountId !== query.accountId) return false;
-  if (m.peerKind !== undefined && m.peerKind !== query.peerKind) return false;
-  if (m.peerId !== undefined && m.peerId !== query.peerId) return false;
-  return true;
-}
-
 function resolveInside(base: string, parts: string[]): string {
   if (parts.some((part) => isAbsolute(part))) {
     throw new Error(`ruta fuera del directorio del agente: ${parts.join('/')}`);
@@ -80,9 +68,17 @@ function resolveInside(base: string, parts: string[]): string {
   return target;
 }
 
+const PEER_TIPO: Record<string, TipoPeer> = {
+  direct: 'dm',
+  group: 'grupo',
+  channel: 'canal',
+  thread: 'hilo',
+};
+
 export class AgentRegistry {
   private readonly agents = new Map<string, AgentDefinition>();
-  private readonly bindings: AgentBinding[] = [];
+  /** Resolución única de bindings: la de canales (fail-closed en empate). */
+  private readonly bindings = new BindingsAgente();
   private readonly defaultAgentId: string;
 
   constructor(agents: AgentDefinition[], bindings: AgentBinding[] = [], defaultAgentId?: string) {
@@ -101,12 +97,21 @@ export class AgentRegistry {
       states.add(state);
       this.agents.set(agent.id, agent);
     }
-    for (const binding of bindings) {
+    bindings.forEach((binding, i) => {
       if (!this.agents.has(binding.agentId)) {
         throw new Error(`binding hacia un agente desconocido: ${binding.agentId}`);
       }
-      this.bindings.push(binding);
-    }
+      this.bindings.anadir({
+        id: `binding-${i}`,
+        canal: binding.match.channel ?? '*',
+        cuentaId: binding.match.accountId ?? '*',
+        ...(binding.match.peerId !== undefined ? { peerId: binding.match.peerId } : {}),
+        ...(binding.match.peerKind !== undefined
+          ? { peerTipo: PEER_TIPO[binding.match.peerKind] ?? 'dm' }
+          : {}),
+        agenteId: binding.agentId,
+      });
+    });
     const fallback = defaultAgentId ?? (agents[0] as AgentDefinition).id;
     if (!this.agents.has(fallback)) throw new Error(`agente por defecto desconocido: ${fallback}`);
     this.defaultAgentId = fallback;
@@ -121,21 +126,25 @@ export class AgentRegistry {
   }
 
   /** Agente que atiende esta conversación: el binding más específico que
-   * encaje, o el por defecto. A igual especificidad gana el primero
-   * declarado, para que el orden de la config signifique algo. */
+   * encaje (resolución única de canales), o el por defecto si ninguno
+   * encaja. Un empate entre agentes distintos lanza: enrutar al azar
+   * mezclaría memorias y permisos. */
   resolveAgent(query: BindingQuery): AgentDefinition {
-    let best: AgentBinding | undefined;
-    let bestScore = -1;
-    for (const binding of this.bindings) {
-      if (!matches(binding, query)) continue;
-      const score = specificity(binding);
-      if (score > bestScore) {
-        best = binding;
-        bestScore = score;
-      }
+    const resolucion = this.bindings.resolver({
+      canal: query.channel,
+      cuentaId: query.accountId ?? '*',
+      peerId: query.peerId ?? '',
+      peerTipo: PEER_TIPO[query.peerKind ?? 'direct'] ?? 'dm',
+    });
+    if (!resolucion.ok) {
+      if (resolucion.motivo === 'ambiguo') throw new Error(resolucion.detalle);
+      return this.agents.get(this.defaultAgentId) as AgentDefinition;
     }
-    const agentId = best?.agentId ?? this.defaultAgentId;
-    return this.agents.get(agentId) as AgentDefinition;
+    return this.agents.get(resolucion.agenteId) as AgentDefinition;
+  }
+
+  get defaultId(): string {
+    return this.defaultAgentId;
   }
 
   context(agentId: string): AgentContext {
