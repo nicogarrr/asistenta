@@ -414,7 +414,7 @@ describe('Orbit: entrada al asistente de cuentas', () => {
     expect(cuentas?.textContent).toContain('/conexiones → Conectar una app → Gmail');
     expect(cuentas?.textContent).toContain('/conexiones → Conectar una app → GitHub');
     expect(cuentas?.querySelectorAll('input, form')).toHaveLength(0);
-    for (const link of cuentas?.querySelectorAll('a') ?? []) {
+    for (const link of Array.from(cuentas?.querySelectorAll('a') ?? [])) {
       expect(link.getAttribute('href')).toMatch(/^https:\/\/github\.com\/nicogarrr\/asistenta\//);
       expect(link.getAttribute('rel')).toBe('noopener noreferrer');
       expect(link.getAttribute('href')).not.toContain('t=');

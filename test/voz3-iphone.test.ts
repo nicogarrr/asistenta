@@ -91,9 +91,9 @@ describe('voz 3: «hola» desde el iPhone se transcribe sin ffmpeg en el PC', ()
     const html = renderVozPage();
     expect(html).toContain('function wavMono16k(');
     expect(html).toContain('decodeAudioData');
-    expect(html).toMatch(/mandar\(wav, 'audio\/wav'\)/);
+    expect(html).toMatch(/mandar(?:SiVigente)?\(wav, 'audio\/wav'\)/);
     // Si el navegador no sabe decodificar, va lo grabado tal cual (ffmpeg en el PC).
-    expect(html).toMatch(/mandar\(audio, tipo/);
+    expect(html).toMatch(/mandar(?:SiVigente)?\(audio, tipo/);
   });
 
   it('el error genérico dice el motivo real en una frase corta', () => {

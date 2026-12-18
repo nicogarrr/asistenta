@@ -2040,6 +2040,9 @@ export class PersonalAgent {
       // olvidar las escrituras que el intento anterior ya hizo (#134 ronda 3).
       fileWrites: new FileWriteTracker(),
       deadline: Date.now() + this.#config.runTimeoutMs,
+      routingLevel: routing.level,
+      routingOverride: routing.override,
+      escalatedFromLevel1: false,
     };
     let attempt = 0;
     // Quota fallback (P2-17): a quota-class error means retrying the primary is
@@ -2494,6 +2497,18 @@ export class PersonalAgent {
         }
       }
       if (!guardReason && shared.toolCalls >= this.#runToolCallCeiling) {
+        if (shared.routingLevel === 1 && !shared.routingOverride && !shared.escalatedFromLevel1) {
+          const nextCeiling = iterationBudgetFor(2, this.#config.maxToolCalls);
+          if (nextCeiling > this.#runToolCallCeiling) {
+            this.#runToolCallCeiling = nextCeiling;
+            shared.escalatedFromLevel1 = true;
+            log.info('tool budget escalated from level 1', {
+              toolCalls: shared.toolCalls,
+              newCeiling: nextCeiling,
+            });
+            return;
+          }
+        }
         guardReason =
           `Te detuve porque superaste el presupuesto de ${this.#runToolCallCeiling} acciones ` +
           'sin terminar. Resume lo conseguido hasta ahora y qué falta.';
@@ -2977,4 +2992,7 @@ interface AttemptState {
    * ceiling on one agent run»: los reintentos gastan del mismo plazo, no lo reinician.
    */
   deadline: number;
+  routingLevel: RequestLevel;
+  routingOverride: boolean;
+  escalatedFromLevel1: boolean;
 }
