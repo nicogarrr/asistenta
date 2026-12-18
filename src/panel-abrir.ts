@@ -1,8 +1,10 @@
 /**
  * `pa panel`: abre el panel web en el navegador, ya con su token (Nico, 31 oct:
  * «actívalo por defecto»). El panel está encendido por defecto en 127.0.0.1:8787 con
- * un token guardado; aquí se abre `#paToken=…` una vez y la página lo guarda y lo quita
- * de la barra de direcciones. El token nunca se imprime ni se registra.
+ * un token guardado; aquí se abre `#paToken=…` una vez y la página lo canjea
+ * por una cookie de sesión HttpOnly (sesion.ts) y lo quita de la barra de
+ * direcciones: el token no queda guardado en el navegador. Nunca se imprime
+ * ni se registra.
  */
 import { spawn } from 'node:child_process';
 import { panelStartPlan } from './panel-doctor.js';
