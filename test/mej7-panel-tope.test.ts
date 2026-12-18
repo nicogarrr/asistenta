@@ -31,7 +31,9 @@ describe('panel: el chat no se queda en «Pensando…» para siempre', () => {
         init.signal?.addEventListener('abort', () => ko(new Error('abort')));
       });
     const llamar = new Function(
-      'token',
+      'sesion',
+      'sesionEstado',
+      'listoEsperado',
       'fetch',
       'errorSinToken',
       'pedirToken',
@@ -40,7 +42,14 @@ describe('panel: el chat no se queda en «Pensando…» para siempre', () => {
       'clearTimeout',
       fuente,
     )(
-      'tok',
+      {
+        cabeceras: (extra?: Record<string, string>) => ({
+          'X-Asistenta-Panel': '1',
+          ...extra,
+        }),
+      },
+      'ok',
+      true,
       fetch,
       () => new Error('sin token'),
       () => {},
@@ -67,14 +76,16 @@ describe('panel: el chat no se queda en «Pensando…» para siempre', () => {
 });
 
 describe('/voz: tope de 60 s y botón «Reintentar»', () => {
-  it('corta /api/voz a los 60 s y ofrece reintentar con el mismo audio', () => {
+  it('corta /api/voz a los 60 s y no reenvia si el resultado es incierto', () => {
     const html = renderVozPage();
     expect(html).toContain('<button id="reintentar" type="button" hidden>Reintentar</button>');
     expect(html).toContain('var TOPE_VOZ_MS = 60000;');
     const mandar = trozo(html, 'function mandar(audio, mime)', "boton.addEventListener('click'");
     expect(mandar).toContain('signal: corte ? corte.signal : undefined');
     expect(mandar).toContain('corte.abort()');
-    expect(mandar).toContain('sin contestar');
+    expect(mandar).toContain('if (porTiempo) sinConfirmacion(');
+    expect(mandar).toContain('Comprueba qué pasó antes de repetir la orden.');
+    expect(mandar).toContain('if (seguro) reintentable();');
     expect(mandar).toContain('mandar(audio, mime)');
   });
 });
