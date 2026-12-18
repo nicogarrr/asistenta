@@ -125,6 +125,12 @@ Ver [«Solapes conocidos»](#solapes-conocidos) más abajo.
 - [Control de Android y iPhone desde Asistenta](iphone-stardive.md)
 - [Orbit: interfaz espacial tipo Jarvis](orbit.md)
 - [Mensajería multicanal](mensajeria.md)
+- [Roadmap estilo OpenClaw: PR4–PR10](openclaw-roadmap.md)
+- [Nodos y pairing](openclaw-nodos-pairing.md)
+- [Canales, plugins y SKILL.md estilo OpenClaw](openclaw-canales-plugins.md)
+- [Onboarding, doctor y auditoría de seguridad](openclaw-onboarding.md)
+- [Canvas/A2UI y multiagente estilo OpenClaw](openclaw-canvas-multiagente.md)
+- [Control UI en /app](app-ui.md)
 - [Navegador: descargas, subidas y dominios aprobados](navegador-ficheros.md)
 
 ## Fiabilidad y primeros pasos
