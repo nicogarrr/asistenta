@@ -118,3 +118,47 @@ describe('computer · verificación cuando falla una captura', () => {
     expect(r.details).toMatchObject({ verified: null });
   });
 });
+
+describe('computer · evidencia del resultado solicitado', () => {
+  const fullText = (r: { content: Array<{ type: string; text?: string }> }) =>
+    r.content
+      .filter((block) => block.type === 'text')
+      .map((block) => block.text)
+      .join('\n');
+  it.each([false, true])('no convierte el cambio visual (%s) en éxito', async (changed) => {
+    compareFrames.mockResolvedValue({
+      changed,
+      ratio: changed ? 0.2 : 0,
+      localRatio: changed ? 0.5 : 0,
+      movedAway: false,
+      verdict: 'VERIFICACION: comparación de pantalla.',
+    });
+    const { backend, calls } = fake();
+    const tool = createComputerTool(makeConfig({ verifyActions: true }), backend, allowAll);
+    const r = await tool.execute('k', { action: 'key', key: 'enter' });
+    expect(r.details).toMatchObject({ verified: changed });
+    expect(fullText(r)).toContain('RESULTADO SOLICITADO: no confirmado');
+    expect(fullText(r)).toContain('no repitas la acción');
+    expect(calls.filter((call) => call === 'key:enter')).toHaveLength(1);
+  });
+
+  it('un lote sin comparación no convierte el acuse del backend en éxito', async () => {
+    const { backend, calls } = fake();
+    const tool = createComputerTool(makeConfig(), backend, allowAll);
+    const r = await tool.execute('b', {
+      action: 'batch',
+      actions: [{ action: 'key', key: 'enter' }],
+    });
+    expect(fullText(r)).toContain('RESULTADO SOLICITADO: no confirmado');
+    expect(calls.filter((call) => call === 'key:enter')).toHaveLength(1);
+    expect(calls).not.toContain('screenshot');
+  });
+
+  it('no modifica la observación de solo lectura', async () => {
+    const { backend, calls } = fake();
+    const tool = createComputerTool(makeConfig(), backend, allowAll);
+    const r = await tool.execute('s', { action: 'screenshot' });
+    expect(fullText(r)).not.toContain('RESULTADO SOLICITADO');
+    expect(calls).toEqual(['screenshot']);
+  });
+});

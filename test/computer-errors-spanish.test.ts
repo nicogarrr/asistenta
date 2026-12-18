@@ -156,7 +156,8 @@ describe('errores de computer en español', () => {
   it('arrastre y pantalla cambiada', async () => {
     const { tool } = await rig();
     const drag = await said(tool, { action: 'drag', x: 100, y: 100, toX: 200, toY: 300 });
-    expect(drag).toBe('Arrastre de 150,150 a 300,450');
+    expect(drag.split('\n')[0]).toBe('Arrastre de 150,150 a 300,450');
+    expect(drag).toContain('RESULTADO SOLICITADO: no confirmado');
     const f = fake({ native: { width: 1920, height: 1080 } });
     let native = { width: 1920, height: 1080 };
     f.backend.screenSize = async () => ({ ...native });
