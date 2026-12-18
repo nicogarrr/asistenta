@@ -28,7 +28,7 @@
 
 import WebSocket from 'ws';
 import { log } from '../log.js';
-import type { Stt, SttResult } from './stt.js';
+import type { Stt, SttResult } from './stt-tipos.js';
 
 export const SONIOX_RT_URL = 'wss://stt-rt.soniox.com/transcribe-websocket';
 export const SONIOX_RT_MODEL = 'stt-rt-v6';
