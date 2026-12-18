@@ -1,8 +1,8 @@
 /** Shared calendar inputs. Local events do not depend on a working remote feed. */
 import { readFile } from 'node:fs/promises';
-import type { CalendarEvent } from '../tools/calendar.js';
 import { isFetchable } from '../tools/fetch.js';
 import { withTimeout } from '../utils.js';
+import type { CalendarEvent } from './tipos.js';
 
 export interface CalendarSources {
   getUrl: () => Promise<string | undefined>;
