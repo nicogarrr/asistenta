@@ -2,6 +2,31 @@
   "appId": "es.asistenta.app",
   "appName": "Asistenta",
   "backgroundColor": "#0b0f14",
-  "server": { "allowNavigation": ["*.ts.net"] },
+  "plugins": {
+    "PushNotifications": {
+      "presentationOptions": [
+        "badge",
+        "sound",
+        "alert"
+      ]
+    },
+    "SplashScreen": {
+      "backgroundColor": "#0b0f14",
+      "launchAutoHide": false,
+      "launchShowDuration": 800,
+      "showSpinner": false
+    },
+    "StatusBar": {
+      "backgroundColor": "#0b0f14",
+      "overlaysWebView": false,
+      "style": "DARK"
+    }
+  },
+  "server": {
+    "allowNavigation": [
+      "*.ts.net"
+    ],
+    "androidScheme": "https"
+  },
   "webDir": "www"
 }

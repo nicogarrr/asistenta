@@ -25,6 +25,28 @@ no lo guarda la cáscara (se pasa una vez al panel, igual que al abrir
 limitada a `*.ts.net` en `movil/capacitor.config.json`: la app no puede abrir
 cualquier web.
 
+## Plugins nativos y llamada directa (cáscara)
+
+La cáscara declara los plugins oficiales de Capacitor 8 `app`, `network`,
+`haptics`, `splash-screen`, `status-bar` y `push-notifications`
+(`movil/package.json`, todos `^8.0.0`). Con la URL guardada, el primer uso
+ofrece **«Llamar a Asistenta»** hacia `<panel>/voz`, y los deep-links
+`asistenta://llamar` / `asistenta://voz` precargan ese destino validando el
+panel `*.ts.net` (el token nunca se guarda). `www/` usa
+`window.Capacitor.Plugins` con guardas, sin importar Capacitor, porque carga
+el panel remoto; en navegador degrada. La navegación sigue limitada a
+`*.ts.net` y `push-notifications` solo lleva `presentationOptions`
+(badge/sound/alert): sin cuentas APNs/FCM no se registra ni llega push real.
+
+Al generar las plataformas (`npm run add:android` / `add:ios` en `movil/`)
+queda por hacer en el proyecto nativo, y no está hecho en esta ronda:
+registrar el esquema `asistenta://` (intent-filter en `AndroidManifest.xml`;
+`CFBundleURLTypes` en `Info.plist`), declarar el permiso de micrófono para
+`/voz` (`RECORD_AUDIO` / `NSMicrophoneUsageDescription`), compilar en Android
+Studio/Xcode y probar en móvil real. CallKit/PushKit para que una llamada
+entrante suene como llamada del sistema en iPhone, y el push APNs/FCM con su
+servidor de envío, son frentes aparte sin hacer.
+
 ## Iconos y splash
 
 Sin binarios en el repo (como la PWA): se generan desde el mismo logo que dibuja
@@ -70,6 +92,9 @@ hoy el push es el de la PWA). Nadie debe pagar nada de esto sin tu sí expreso.
   generador se niega y no escribe.
 - [ ] Compilar en Android Studio/Xcode y probar en móvil real (tu PC/Mac):
   hasta entonces la cáscara es «preparada», no «probada en tienda».
+- [ ] Registrar esquema `asistenta://` y permiso de micrófono nativo al
+  generar android/ios; CallKit/PushKit y push APNs/FCM siguen sin hacer
+  (la llamada de hoy es saliente: abre `/voz` en tu panel).
 
 ### Antes de pagar nada (código/decisión)
 
