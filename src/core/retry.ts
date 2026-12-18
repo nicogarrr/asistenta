@@ -20,6 +20,9 @@ const FLAKY_MARKERS = [
   /model access is disabled/i,
   /overloaded/i,
   /rate limit/i,
+  /rate_limit_exceeded/i,
+  /resource_exhausted/i,
+  /too many requests/i,
   // Quota exhaustion must enter the retry loop so the loop can FALL BACK to the
   // secondary model (isQuotaError decides the swap). Without this marker a bare
   // "daily quota exhausted" was neither retried nor fallen back (auditor #162).
@@ -121,13 +124,23 @@ export function isTransientProviderError(message: string | null | undefined): bo
  * win: a 402 with "quota" in the text is a billing error (isBillingError),
  * not a free-tier hiccup, and never rotates keys or retries the same target.
  */
-const QUOTA_MARKERS = [/\b429\b/, /rate limit/i, /quota/i, /freed?tiererror/i];
+const QUOTA_MARKERS = [
+  /\b429\b/,
+  /rate limit/i,
+  /rate_limit_exceeded/i,
+  /resource_exhausted/i,
+  /too many requests/i,
+  /quota/i,
+  /freed?tiererror/i,
+];
 
 /** Desbordamiento de contexto: se compacta y se reintenta, no es terminal. */
 export function isContextOverflow(error: string | undefined | null): boolean {
   return (
     !!error &&
-    /context length|too many tokens|maximum context|context window|prompt is too long/i.test(error)
+    /context length|too many tokens|maximum context|context window|prompt is too long|context_length_exceeded|context_window_exceeded|max_tokens_exceeded|input is too long|exceeds the maximum context/i.test(
+      error,
+    )
   );
 }
 
@@ -171,18 +184,25 @@ export function retryDelay(attempt: number, policy: RetryPolicy = DEFAULT_RETRY)
 }
 
 /**
- * Espera que pide el proveedor («retry-after: 7», «try again in 2.5s»), en ms.
+ * Espera que pide el proveedor («retry-after: 7», «try again in 2.5s»,
+ * «try again in 500ms», «try again in 2 minutes»), en ms.
  * Es una espera mínima: si no cabe en el tope o el plazo del turno, no se
  * reintenta contra el mismo destino antes de tiempo.
  */
 export function retryAfterMs(message: string | null | undefined): number | undefined {
   if (!message) return undefined;
-  const m =
-    /retry[- ]after["':\s]*(\d+(?:\.\d+)?)/i.exec(message) ??
-    /try again in (\d+(?:\.\d+)?) ?s/i.exec(message);
-  if (!m?.[1]) return undefined;
-  const seconds = Number(m[1]);
-  return Number.isFinite(seconds) && seconds >= 0 ? Math.round(seconds * 1000) : undefined;
+  const header = /retry[- ]after["':\s]*(\d+(?:\.\d+)?)/i.exec(message);
+  if (header?.[1]) {
+    const ms = Number(header[1]) * 1000;
+    return Number.isFinite(ms) && ms >= 0 ? Math.round(ms) : undefined;
+  }
+  const phrase =
+    /try again in (\d+(?:\.\d+)?)\s*(ms|m(?:ins?|inutes?)?|s(?:ecs?|econds?)?)\b/i.exec(message);
+  if (!phrase?.[1] || !phrase[2]) return undefined;
+  const unit = phrase[2].toLowerCase();
+  const multiplier = unit === 'ms' ? 1 : unit.startsWith('m') ? 60_000 : 1000;
+  const ms = Number(phrase[1]) * multiplier;
+  return Number.isFinite(ms) && ms >= 0 ? Math.round(ms) : undefined;
 }
 
 export function sleep(ms: number, signal?: AbortSignal): Promise<void> {

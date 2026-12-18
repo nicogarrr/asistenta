@@ -46,7 +46,7 @@ const SECRET_PS_FLAG =
   /(-(?:Password|Pass|Token|ApiKey|Secret|Credential)\s+)("[^"]*"|'[^']*'|[^\s;&|<>]+)/gi;
 const SECRET_BEARER = /\b(Bearer\s+)([^\s;&|<>]+)/gi;
 const SECRET_TOKEN =
-  /\b(sk-[A-Za-z0-9_-]{8,}|ghp_[A-Za-z0-9]{16,}|xox[baprs]-[A-Za-z0-9-]{8,}|eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{5,})/g;
+  /\b(sk-[A-Za-z0-9_-]{8,}|ghp_[A-Za-z0-9]{16,}|github_pat_[A-Za-z0-9_]{20,}|gh[ousr]_[A-Za-z0-9]{20,}|AIza[0-9A-Za-z_-]{30,}|\d{8,10}:[A-Za-z0-9_-]{30,}\b|xox[baprs]-[A-Za-z0-9-]{8,}|eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{5,})/g;
 
 /**
  * Best-effort masking of secret-shaped values in prose (the reason) and as a
@@ -83,6 +83,13 @@ export function approvalReasonSpanish(reason: string): string {
     'not on the allow list': 'No está en la lista de acciones permitidas',
     'downloads a file from the page or uploads a file from this PC':
       'Descarga un fichero de la página o sube un fichero de este PC',
+    'writes or modifies a file': 'Crea o modifica un archivo en este PC',
+    'deletes a file': 'Borra un archivo en este PC',
+    'sends a message': 'Envía un mensaje externo',
+    'external network request': 'Hace una petición de red externa',
+    'tainted by external content': 'La acción viene después de leer contenido externo',
+    'runs an external MCP tool': 'Ejecuta una herramienta externa (MCP)',
+    'modifies system configuration': 'Modifica configuración del sistema',
   };
   return Object.hasOwn(reasons, reason) ? (reasons[reason] ?? reason) : reason;
 }
