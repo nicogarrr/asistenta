@@ -2,11 +2,12 @@
 
 Cimiento en `src/canales/` para crecer como OpenClaw — muchos canales,
 plugins con manifiesto y skills en `SKILL.md` — sin heredar su superficie de
-riesgo. Esta PR no enciende ningún canal nuevo ni carga código de terceros:
-deja el SDK, el registro validado, los bindings y la política que cualquier
-adaptador futuro tiene que pasar. Nada de esto sustituye a
-`src/channels/` (los adaptadores reales de hoy); es la puerta por la que
-entrarán los siguientes.
+riesgo. No carga código de terceros: deja el SDK, el registro validado, los
+bindings y la política que cualquier adaptador tiene que pasar, y la
+convergencia (`src/canales/convergencia.ts`) que los conecta con el
+`ChannelRegistry` real, con el registro multiagente y con el almacén de
+skills. Los adaptadores Slack/Discord/Matrix/WebChat ya entran por esta
+puerta, cada uno tras su flag apagado (ver `docs/mensajeria.md`).
 
 ## Regla de cimiento: solo canales oficiales
 
@@ -157,13 +158,20 @@ por acción, siempre con motivos:
 oficial, y nunca por correo (un «sí» por correo se falsifica demasiado
 fácil), en línea con `src/channels/capabilities.ts`.
 
-## Qué falta para cablearlo (fuera de esta PR)
+## Qué falta para cablearlo (residuales)
 
 - Cargador de paquetes desde disco que verifique el `sha256` del manifiesto
-  contra los bytes reales antes de importar el entrypoint.
-- Adaptadores nuevos (Slack/Discord/Matrix) sobre este SDK, cada uno tras
-  su flag y con su cuenta del dueño.
-- Sustituir los bindings por configuración persistente del dueño y
-  enrutar `src/channels/registry.ts` a través de ellos.
-- Importación de skills de terceros pasando por `admitirSkill` además del
-  cribado de texto actual (`src/skills/import.ts`).
+  contra los bytes reales antes de importar el entrypoint (los adaptadores
+  propios ya entran por manifiesto declarado, ver
+  `src/channels/externos.ts`).
+- Cuentas del dueño para encender Slack/Discord/Matrix (cada uno tras su
+  flag; sin cuenta el motivo queda declarado en el log) y la ruta del
+  panel que inyecta/pinta WebChat.
+- Configuración persistente de bindings del dueño que alimente el
+  `ChannelRegistry` al arrancar (la resolución convergente ya enruta con
+  `agenteId` y fail-closed cuando hay bindings configurados, ver
+  `src/canales/convergencia.ts`).
+- Importación de skills de terceros desde la superficie del dueño pasando
+  por `admitirSkillMdParaStore` además del cribado de texto actual
+  (`src/skills/import.ts`): la puerta de admisión ya existe y devuelve el
+  `SkillDraft`; falta el comando que la llame.
