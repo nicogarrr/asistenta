@@ -68,6 +68,7 @@ export function renderVozPage(cfg: AvatarConfig = avatarConfig(), vozLive = fals
     top: 0;
     z-index: 10;
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
     gap: 10px;
     padding: calc(10px + env(safe-area-inset-top, 0px)) 16px 10px;
@@ -107,6 +108,39 @@ export function renderVozPage(cfg: AvatarConfig = avatarConfig(), vozLive = fals
     box-shadow: 0 0 12px rgba(56, 242, 230, 0.2);
     outline: none;
   }
+  .chip-modo {
+    display: inline-flex;
+    align-items: center;
+    padding: 4px 10px;
+    border-radius: 999px;
+    border: 1px solid rgba(56, 242, 230, 0.34);
+    background: rgba(8, 24, 38, 0.85);
+    color: var(--accent);
+    font-size: 13px;
+    font-weight: 600;
+    letter-spacing: 0.04em;
+    white-space: nowrap;
+  }
+  .btn-cabecera {
+    min-height: 36px;
+    padding: 6px 12px;
+    border-radius: 999px;
+    border: 1px solid var(--border);
+    background: rgba(11, 21, 34, 0.86);
+    color: var(--text);
+    font: inherit;
+    font-size: 13px;
+    font-weight: 600;
+    cursor: pointer;
+    transition: background-color 160ms ease, border-color 160ms ease, box-shadow 160ms ease, color 160ms ease;
+  }
+  .btn-cabecera:hover, .btn-cabecera:focus-visible {
+    border-color: rgba(56, 242, 230, 0.55);
+    background: rgba(56, 242, 230, 0.12);
+    color: var(--accent);
+    box-shadow: 0 0 12px rgba(56, 242, 230, 0.18);
+    outline: none;
+  }
   .continuidad-voz { margin: 10px 16px 0; }
   .continuidad-voz button {
     min-height: 44px; padding: 8px 14px; border-radius: 999px;
@@ -144,6 +178,31 @@ export function renderVozPage(cfg: AvatarConfig = avatarConfig(), vozLive = fals
   .ella {
     background: rgba(11, 21, 34, 0.78);
     border: 1px solid var(--border);
+  }
+  .ella .texto-voz {
+    display: block;
+  }
+  .btn-copiar-voz {
+    display: inline-flex;
+    align-items: center;
+    margin-top: 8px;
+    padding: 4px 10px;
+    border-radius: 999px;
+    border: 1px solid rgba(56, 242, 230, 0.28);
+    background: rgba(16, 32, 51, 0.85);
+    color: var(--accent);
+    font: inherit;
+    font-size: 13px;
+    font-weight: 600;
+    line-height: 1.3;
+    cursor: pointer;
+    transition: background-color 160ms ease, border-color 160ms ease, box-shadow 160ms ease;
+  }
+  .btn-copiar-voz:hover, .btn-copiar-voz:focus-visible {
+    background: rgba(56, 242, 230, 0.14);
+    border-color: rgba(56, 242, 230, 0.65);
+    box-shadow: 0 0 0 3px rgba(56, 242, 230, 0.16);
+    outline: none;
   }
   footer {
     padding: 16px 16px calc(16px + env(safe-area-inset-bottom, 0px));
@@ -350,7 +409,7 @@ export function renderVozPage(cfg: AvatarConfig = avatarConfig(), vozLive = fals
     50% { transform: scale(1.28); opacity: 0.95; }
   }
   @media (prefers-reduced-motion: reduce) {
-    .orbe-halo, .orbe-anillo, #boton, .estado-punto { animation: none !important; transition: none !important; }
+    .orbe-halo, .orbe-anillo, #boton, .estado-punto, .btn-cabecera, .btn-copiar-voz { animation: none !important; transition: none !important; }
   }
 </style>
 </head>
@@ -358,8 +417,10 @@ export function renderVozPage(cfg: AvatarConfig = avatarConfig(), vozLive = fals
 <header class="cabecera-voz">
   <span class="avatar-voz" data-avatar aria-hidden="true">${escapeHtml(cfg.inicial)}</span>
   <span class="nombre" data-avatar-nombre>${nombre}</span>
+  <span id="modo-voz-chip" class="chip-modo" aria-live="polite">VOZ · PC</span>
   <a href="/">Panel</a>
   <a href="/#tarjeta-chat">Chat</a>
+  <button id="limpiar-chat" type="button" class="btn-cabecera" title="Limpiar conversación visible">Limpiar</button>
 </header>
 <section class="continuidad-voz" aria-label="Continuidad entre dispositivos">
   <button id="ver-ultimo-encargo" type="button" aria-controls="estado-ultimo-encargo">Ver último encargo</button>
@@ -376,7 +437,7 @@ export function renderVozPage(cfg: AvatarConfig = avatarConfig(), vozLive = fals
     <span class="orbe-halo" aria-hidden="true"></span>
     <span class="orbe-anillo orbe-anillo-ext" aria-hidden="true"></span>
     <span class="orbe-anillo orbe-anillo-int" aria-hidden="true"></span>
-    <button id="boton" type="button">🎙️ Hablar</button>
+    <button id="boton" type="button" aria-keyshortcuts="Space">🎙️ Hablar</button>
   </div>
   <button id="reintentar" type="button" hidden>Reintentar</button>
   <small id="aviso-entorno" role="note" hidden></small>
@@ -486,7 +547,36 @@ ${renderBargeInScript()}
   window.addEventListener('offline', function () { decir(SIN_CONEXION); });
   window.addEventListener('online', function () { decir('Conexión de vuelta. Pulsa el botón y habla.'); });
   function linea(clase, t) {
-    var p = document.createElement('p'); p.className = clase; p.textContent = t;
+    var p = document.createElement('p'); p.className = clase;
+    if (clase === 'ella' && typeof t === 'string' && t.trim()) {
+      var cuerpo = document.createElement('span');
+      cuerpo.className = 'texto-voz';
+      cuerpo.textContent = t;
+      p.appendChild(cuerpo);
+      var copiar = document.createElement('button');
+      copiar.type = 'button';
+      copiar.className = 'btn-copiar-voz';
+      copiar.setAttribute('aria-label', 'Copiar respuesta');
+      copiar.textContent = 'Copiar';
+      var timerCopiar = null;
+      copiar.addEventListener('click', function () {
+        var clip = typeof navigator !== 'undefined' && navigator.clipboard;
+        if (!clip || typeof clip.writeText !== 'function') return;
+        try {
+          Promise.resolve(clip.writeText(t)).then(function () {
+            copiar.textContent = 'Copiado';
+            if (timerCopiar !== null) clearTimeout(timerCopiar);
+            timerCopiar = setTimeout(function () {
+              copiar.textContent = 'Copiar';
+              timerCopiar = null;
+            }, 1400);
+          }, function () {});
+        } catch (e) {}
+      });
+      p.appendChild(copiar);
+    } else {
+      p.textContent = t;
+    }
     chat.appendChild(p); chat.scrollTop = chat.scrollHeight;
   }
 
@@ -958,6 +1048,8 @@ ${VOZ_ENCARGO_JS}
   ${VOZ_LLAMADA_JS}
   var enlaceLlamada = new URLSearchParams(location.search).get('llamar') === '1';
   var usarLlamada = ${vozLive} && enlaceLlamada;
+  var modoVozChip = document.getElementById('modo-voz-chip');
+  if (modoVozChip) modoVozChip.textContent = usarLlamada ? 'VOZ · EN VIVO' : 'VOZ · PC';
 
   function parar(sinVoz, aMano) {
     if (sinVoz) { cancelarCaptura('No he detectado voz. Pulsa para hablar.'); return; }
@@ -1194,6 +1286,43 @@ ${VOZ_ENCARGO_JS}
     if (grabador && grabador.state === 'recording') parar(false, true);
     else if (estaHablando() || peticionActiva || convirtiendo) interrumpir();
     else empezar();
+  });
+
+  var limpiarChat = document.getElementById('limpiar-chat');
+  if (limpiarChat) {
+    limpiarChat.addEventListener('click', function () {
+      chat.replaceChildren();
+      estado.textContent = 'Conversación limpiada. Pulsa el botón o Espacio para hablar.';
+    });
+  }
+
+  function esEntradaTexto(el) {
+    if (!el) return false;
+    var tag = (el.tagName || '').toUpperCase();
+    return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || !!el.isContentEditable;
+  }
+  document.addEventListener('keydown', function (ev) {
+    if (ev.ctrlKey || ev.altKey || ev.metaKey) return;
+    if (esEntradaTexto(ev.target) || esEntradaTexto(document.activeElement)) return;
+    if ((ev.code === 'Space' || ev.key === ' ') && !ev.repeat) {
+      ev.preventDefault();
+      if (!boton.disabled) boton.click();
+      return;
+    }
+    if (ev.key === 'Escape') {
+      if (apertura) {
+        ev.preventDefault();
+        cancelarApertura();
+      } else if (captura) {
+        ev.preventDefault();
+        cancelarCaptura('Grabación cancelada.');
+        if (estaHablando() || peticionActiva) interrumpir(true);
+      } else if (estaHablando() || peticionActiva || convirtiendo) {
+        ev.preventDefault();
+        interrumpir(true);
+        decir('Turno cancelado.');
+      }
+    }
   });
 })();
 </script>
