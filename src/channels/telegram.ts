@@ -391,7 +391,7 @@ export class TelegramChannel implements ChannelAdapter {
 
   /** Nombre devuelto por Telegram tras inicializar el bot; nunca abre otra consulta. */
   get publicUsername(): string | null {
-    return !this.#stopped && this.#bot.isInited() ? this.#bot.botInfo.username : null;
+    return !this.#stopped && this.#bot.isInited() ? (this.#bot.botInfo.username ?? null) : null;
   }
 
   /** Texto de las respuestas recientes, para citar la que recibe una reacción (en disco). */
@@ -634,7 +634,7 @@ export class TelegramChannel implements ChannelAdapter {
     // sus piezas va dirigida al bot (ver #flushAlbum).
     const addressed =
       !isGroup ||
-      isAddressedToBot(text, msg, ctx.me.username, ctx.me.id) ||
+      isAddressedToBot(text, msg, ctx.me.username ?? '', ctx.me.id) ||
       this.#continuesHeldSplit(ctx, msg, user.id);
     const groupAlbum = (msg as { media_group_id?: string }).media_group_id;
     if (
