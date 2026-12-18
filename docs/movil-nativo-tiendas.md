@@ -161,3 +161,11 @@ panel a Internet (Funnel/dominio) ni activar push nativo. Todo eso es tuyo.
 - Con la demo local el revisor puede entrar, pero la ficha pública sigue
   necesitando función nativa real (guía 4.2) y política de privacidad:
   hasta entonces, uso propio (APK directo, TestFlight o prueba interna).
+
+## Pipeline AAB/TestFlight (preparado, sin publicar)
+
+Los comandos exactos y sus bloqueos están en código:
+`scripts/tiendas/pipeline.mjs` (`npm run tiendas:plan`). Sin
+`PA_TIENDAS=1`, sin plataformas generadas, sin clave de subida/Team ID y
+sin Mac para iOS, el plan se declara bloqueado y no construye nada: ver
+[packaging-firmado-tiendas.md](packaging-firmado-tiendas.md).
