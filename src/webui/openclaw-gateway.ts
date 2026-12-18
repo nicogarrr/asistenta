@@ -688,7 +688,7 @@ export function attachOpenClawGateway(
   }
 
   function historyPayload(params: Record<string, unknown>): Record<string, unknown> {
-    const key = str(params.sessionKey) || str(params.key);
+    const key = str(params.sessionKey) || str(params.key) || str(params.shortId);
     if (key && !isMainSessionKey(key)) {
       // Las sesiones históricas de Asistenta no exponen transcript al panel;
       // no se inventan mensajes: historial vacío y veraz.
