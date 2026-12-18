@@ -41,9 +41,81 @@ export function consoleThreshold(raw: string | undefined, fileThreshold: number)
     : Math.max(fileThreshold, LEVEL_ORDER[parsed.level]);
 }
 
+const STREAM_GUARD_SYM = Symbol.for('pa.log.streamErrorGuard');
+
+type GuardedWriteStream = NodeJS.WriteStream & {
+  [STREAM_GUARD_SYM]?: (err: unknown) => void;
+};
+
+let stdoutClosed = false;
+let stderrClosed = false;
+
+function isBrokenPipeError(err: unknown): boolean {
+  const code = (err as { code?: unknown } | null)?.code;
+  return code === 'EPIPE' || code === 'ERR_STREAM_DESTROYED';
+}
+
+function attachStreamErrorGuard(stream: GuardedWriteStream, markClosed: () => void): void {
+  const prev = stream[STREAM_GUARD_SYM];
+  if (prev) stream.off('error', prev);
+  const listener = (err: unknown): void => {
+    if (isBrokenPipeError(err)) {
+      markClosed();
+      return;
+    }
+    if (stream.listenerCount('error') <= 1) {
+      throw err;
+    }
+  };
+  stream[STREAM_GUARD_SYM] = listener;
+  stream.on('error', listener);
+}
+
+/** Registra listeners seguros una sola vez para EPIPE/ERR_STREAM_DESTROYED en consola. */
+export function ensureConsoleStreamGuards(): void {
+  attachStreamErrorGuard(process.stdout as GuardedWriteStream, () => {
+    stdoutClosed = true;
+  });
+  attachStreamErrorGuard(process.stderr as GuardedWriteStream, () => {
+    stderrClosed = true;
+  });
+}
+
+/** Para pruebas: reinicia el estado de cierre de stdout/stderr y reengancha los listeners. */
+export function resetLogConsoleForTest(): void {
+  stdoutClosed = false;
+  stderrClosed = false;
+  ensureConsoleStreamGuards();
+}
+
+function safeStreamWrite(
+  stream: NodeJS.WriteStream,
+  isClosed: () => boolean,
+  markClosed: () => void,
+  text: string,
+): void {
+  if (isClosed() || stream.destroyed || stream.writableEnded) return;
+  try {
+    stream.write(text);
+  } catch (err) {
+    if (isBrokenPipeError(err)) {
+      markClosed();
+      return;
+    }
+    throw err;
+  }
+}
+
+ensureConsoleStreamGuards();
+
 const consoleLevel = consoleThreshold(process.env.PA_LOG_CONSOLE, threshold);
 if (parsedLevel.invalid !== undefined) {
-  process.stderr.write(
+  safeStreamWrite(
+    process.stderr,
+    () => stderrClosed,
+    () => {
+      stderrClosed = true;
+    },
     `PA_LOG_LEVEL=${JSON.stringify(parsedLevel.invalid)} no es válido (debug | info | warn | error); uso info.\n`,
   );
 }
@@ -242,7 +314,14 @@ function write(
   // no servía de nada y un bucle de errores llenaba el disco por la consola.
   const capped = room === 'skip' && !process.stdout.isTTY && !FATAL.test(msg);
   if (toConsole && LEVEL_ORDER[level] >= consoleLevel && !capped) {
-    process.stdout.write(`${line}\n`);
+    safeStreamWrite(
+      process.stdout,
+      () => stdoutClosed,
+      () => {
+        stdoutClosed = true;
+      },
+      `${line}\n`,
+    );
   }
 }
 

@@ -50,8 +50,7 @@ const DEFAULT_BILLING_THRESHOLD = 1;
 
 const AUTH_ERROR_RE =
   /invalid[ _]api[ _]key|incorrect api key|unauthori[sz]ed|\b401\b|\b403\b|forbidden|authentication/i;
-const QUOTA_ERROR_RE =
-  /insufficient_quota|quota|freed?tiererror|model access is disabled/i;
+const QUOTA_ERROR_RE = /insufficient_quota|quota|freed?tiererror|model access is disabled/i;
 const RATE_LIMIT_ERROR_RE = /\b429\b|rate[ _-]?limit|too many requests/i;
 const OUTAGE_ERROR_RE =
   /(?:status|error|http|code|api)[\s:=]*5\d\d\b|\b5(?:00|02|03|04|20|22|24|25|29)\b|overloaded|unavailable|bad gateway|upstream request failed|endpoint is unavailable|idle_stall|timeout|timed? ?out|socket hang up|ECONNRESET|ECONNREFUSED|ETIMEDOUT|ENOTFOUND|EAI_AGAIN|ENETUNREACH|EHOSTUNREACH|ENETDOWN|UND_ERR|fetch failed|other side closed|network ?error/i;

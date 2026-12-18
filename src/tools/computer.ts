@@ -1155,9 +1155,12 @@ export function createComputerTool(
         log.warn('verification post-action capture failed', { err });
         return notCompared(`la captura posterior ha fallado (${errorText(err)})`);
       }
-      if (!signal?.aborted) {
-        diff = await compareFrames(before, shot.image, at ? { at, radius: 48 } : {});
+      if (signal?.aborted) {
+        baseline.clear();
+        lastAfter = null;
+        return notCompared('parada solicitada después de la acción');
       }
+      diff = await compareFrames(before, shot.image, at ? { at, radius: 48 } : {});
       if (signal?.aborted) {
         baseline.clear();
         lastAfter = null;
@@ -2250,7 +2253,7 @@ export function createComputerTool(
           const wantsLook = record.look === true && args.action !== 'screenshot';
           // A frame diff (even a positive one) is not evidence that the requested
           // result happened. Keep the existing observation and dispatch behavior.
-          const evidenceScope = (content: ContentBlock[]) => {
+          const evidenceScope = (content: ContentBlock[]): ContentBlock[] => {
             if (
               args.action !== 'batch' &&
               args.action !== 'scroll' &&
@@ -2260,7 +2263,7 @@ export function createComputerTool(
             return [
               ...content,
               {
-                type: 'text',
+                type: 'text' as const,
                 text: 'RESULTADO SOLICITADO: no confirmado por esta acción. Comprueba en la vista actual la señal concreta de éxito (o haz solo una lectura si falta). Si no hay evidencia, di que no se ha podido confirmar; no repitas la acción por esta duda.',
               },
             ];

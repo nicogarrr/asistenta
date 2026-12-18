@@ -4,11 +4,7 @@
   "backgroundColor": "#0b0f14",
   "plugins": {
     "PushNotifications": {
-      "presentationOptions": [
-        "badge",
-        "sound",
-        "alert"
-      ]
+      "presentationOptions": ["badge", "sound", "alert"]
     },
     "SplashScreen": {
       "backgroundColor": "#0b0f14",
@@ -23,9 +19,7 @@
     }
   },
   "server": {
-    "allowNavigation": [
-      "*.ts.net"
-    ],
+    "allowNavigation": ["*.ts.net"],
     "androidScheme": "https"
   },
   "webDir": "www"

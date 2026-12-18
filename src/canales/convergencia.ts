@@ -206,8 +206,7 @@ export function entornoSkillDesdeProceso(
 }
 
 export type AdmisionSkillParaStore =
-  | { ok: true; skill: SkillMd; draft: SkillDraft }
-  | { ok: false; errores: string[] };
+  { ok: true; skill: SkillMd; draft: SkillDraft } | { ok: false; errores: string[] };
 
 /**
  * Puerta única de una SKILL.md de terceros hacia el almacén de skills:

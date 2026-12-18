@@ -83,8 +83,7 @@ export interface NodosDaemon {
 }
 
 export type ArranqueNodos =
-  | { nodos: NodosDaemon; reason?: undefined }
-  | { nodos: null; reason: string };
+  { nodos: NodosDaemon; reason?: undefined } | { nodos: null; reason: string };
 
 /**
  * Arranca el transporte si el flag está encendido. Un fallo de arranque

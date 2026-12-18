@@ -22,10 +22,8 @@ const KNOWN_UNWIRED: Record<string, string> = {
   'src/evals/memoria-bucle.ts':
     'solo evals: puerta aprender→aplicar (test/memoria-bucle-evals.test.ts)',
   'src/tv/diagnostics.ts': 'rescate telnet de la tele (#145), solo manual; no se toca la TV',
-  'src/web/public-search.ts':
-    'transporte de búsqueda pública autorizado, aún sin camino de investigación que lo invoque desde el daemon',
   'src/webui/voz-live-protocolo.ts':
-    'contrato puro de voz en vivo (#2883): lo consumirá el servidor /api/voz/live, aún sin cablear',
+    'contrato puro voz-live v1 (#2883); se cablea en /api/voz/live (docs/voz-live-protocolo.md)',
 };
 
 function walk(dir: string): string[] {

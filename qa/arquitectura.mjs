@@ -81,11 +81,17 @@ process.chdir(join(dirname(fileURLToPath(import.meta.url)), '..'));
 // daemon/comandos-pantalla-temas.ts con dependencias inyectadas
 // (startLiveView/stopLiveView/enqueue tardías, por getter).
 // Presupuesto = cifra medida tras la extracción: 7.528 / 5.860 / 353.
+// Bajada (troceo fase 10, 2026-12-18): voz/wake, botón TV, alertas y
+// /permisos salieron de cli.ts a daemon/voz-wake.ts con dependencias
+// inyectadas (rebasado sobre origin/main e5458a9e: 6.866 / 5.217 / 344 /
+// 10 ciclos). Re-medido tras rebasar sobre origin/main c4edfce8 (#2909
+// muse/openclaw-integracion-core: 7.033 / 5.341 / 347 / 10 ciclos).
+// Presupuesto con margen de +60 líneas y +6 fan-out sobre lo medido.
 const BUDGET = {
-  cliLines: 7_528,
-  serveLines: 5_860,
+  cliLines: 7_093,
+  serveLines: 5_401,
   cliFanout: 353,
-  sccCount: 11,
+  sccCount: 10,
   sccMaxSize: 4,
 };
 

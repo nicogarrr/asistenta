@@ -28,24 +28,25 @@ import {
   CANALES_OFICIALES,
   type CanalOficial,
   type CapacidadPlugin,
+  canalPuedeAprobar,
+  evaluarAccion,
+  RegistroPlugins,
+  type Veredicto,
 } from '../canales/index.js';
-import { canalPuedeAprobar, evaluarAccion, type Veredicto } from '../canales/index.js';
-import { RegistroPlugins } from '../canales/index.js';
 import { CanvasStore } from '../canvas/index.js';
 import { log } from '../log.js';
-import { LaneQueue } from '../multiagente/index.js';
-import { parseSessionKey } from '../multiagente/index.js';
-import { SubagentCoordinator } from '../multiagente/index.js';
-import { PairingNodos } from '../nodos/index.js';
+import { LaneQueue, parseSessionKey, SubagentCoordinator } from '../multiagente/index.js';
 import {
   ErrorNodo,
   esComandoNodo,
   esScopeNodo,
+  type InvocacionNodo,
   type NombreComandoNodo,
+  PairingNodos,
   parseMensajeNodo,
+  RegistroNodos,
   type ScopeNodo,
 } from '../nodos/index.js';
-import { type InvocacionNodo, RegistroNodos } from '../nodos/index.js';
 import {
   type GatewayExtensionHooks,
   type GatewayHookContext,

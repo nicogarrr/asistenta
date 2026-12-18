@@ -1,4 +1,6 @@
-import type { MemoryEntry } from '../memory.js';
+export interface CaducaEntry {
+  caduca?: string;
+}
 
 /** Strict YYYY-MM-DD that must also exist on the calendar. */
 export function isValidISODate(s: string): boolean {
@@ -12,7 +14,7 @@ export function isValidISODate(s: string): boolean {
 }
 
 /** true si el hecho tiene caducidad y `hoy` (YYYY-MM-DD) ya la pasó. */
-export function memoriaCaducada(entry: Pick<MemoryEntry, 'caduca'>, hoy: string): boolean {
+export function memoriaCaducada(entry: Pick<CaducaEntry, 'caduca'>, hoy: string): boolean {
   return entry.caduca !== undefined && entry.caduca < hoy;
 }
 
@@ -20,7 +22,7 @@ export function memoriaCaducada(entry: Pick<MemoryEntry, 'caduca'>, hoy: string)
  * El último día es inclusivo. Si una nota se abre desde el histórico,
  * hacer inequívoco que no debe aplicarse como una preferencia actual.
  */
-export function marcaCaducidad(entry: Pick<MemoryEntry, 'caduca'>, hoy: string): string {
+export function marcaCaducidad(entry: Pick<CaducaEntry, 'caduca'>, hoy: string): string {
   if (!entry.caduca) return '';
   return memoriaCaducada(entry, hoy)
     ? ` CADUCADA (válida hasta ${entry.caduca})`
