@@ -88,9 +88,10 @@ describe('Orbit Fase 2: núcleo puro (GitHub, aprobaciones por voz, zoom bimanua
     expect(interpretarOrdenAprobacion('  Aprueba una vez. ')).toBe('once');
     expect(interpretarOrdenAprobacion('acepta')).toBe('once');
     expect(interpretarOrdenAprobacion('permite')).toBe('once');
-    expect(interpretarOrdenAprobacion('aprueba siempre')).toBe('always');
-    expect(interpretarOrdenAprobacion('Acepta siempre!')).toBe('always');
-    expect(interpretarOrdenAprobacion('permite siempre')).toBe('always');
+    // La aprobación permanente nunca se concede por voz/texto en Orbit.
+    expect(interpretarOrdenAprobacion('aprueba siempre')).toBeNull();
+    expect(interpretarOrdenAprobacion('Acepta siempre!')).toBeNull();
+    expect(interpretarOrdenAprobacion('permite siempre')).toBeNull();
     expect(interpretarOrdenAprobacion('deniega')).toBe('deny');
     expect(interpretarOrdenAprobacion('rechaza')).toBe('deny');
     expect(interpretarOrdenAprobacion('cancela')).toBe('deny');
