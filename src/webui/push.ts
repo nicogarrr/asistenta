@@ -252,7 +252,7 @@ export function cuerpoAviso(aviso: AvisoPush): Buffer {
   if (aviso.tipo === 'llamada') datos.tipo = 'llamada';
   let texto = Buffer.from(JSON.stringify(datos), 'utf8');
   if (texto.length > PUSH_MAX_BYTES) {
-    datos.cuerpo = datos.cuerpo.slice(0, 200);
+    datos.cuerpo = (datos.cuerpo ?? '').slice(0, 200);
     texto = Buffer.from(JSON.stringify(datos), 'utf8');
   }
   return texto;

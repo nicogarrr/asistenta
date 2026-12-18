@@ -4,7 +4,9 @@ import { PreguntasPendientes, SI_RESPUESTA } from '../src/daemon/pregunta-pendie
 import { corteAnswer, corteAsk, MIC_CLOSED_ASK } from '../src/wake-texts.js';
 
 // Nico (1 nov): que Asistenta hable como un amigo, sin mandarle a comandos.
-const cli = readFileSync(new URL('../src/cli.ts', import.meta.url), 'utf8');
+const cli =
+  readFileSync(new URL('../src/cli.ts', import.meta.url), 'utf8') +
+  readFileSync(new URL('../src/daemon/voz-wake.ts', import.meta.url), 'utf8');
 
 describe('/conversacion estado y corte sin mandar a /conversacion', () => {
   it('el micrófono cerrado pregunta y «sí» lo abre', () => {

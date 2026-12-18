@@ -155,6 +155,27 @@ export function vozLocalDesdeEnv(
   );
 }
 
+/** Línea de estado para `pa doctor` (`voice tts`). */
+export function voiceTtsDoctorValue(
+  env: NodeJS.ProcessEnv = process.env,
+  raiz: string = paths.models,
+  plataforma: NodeJS.Platform = process.platform,
+): string {
+  const voz = vozLocalDesdeEnv(env, plataforma);
+  const respaldo = plataforma === 'win32' ? 'la voz de Windows' : 'sistema';
+  if (!voz) {
+    return plataforma === 'win32' ? 'la voz de Windows (sin internet, gratis)' : 'voz del sistema';
+  }
+  if (vozLocalLista(raiz, voz)) {
+    return `${voz.clave} (local neuronal, sin internet, gratis; respaldo: ${respaldo})`;
+  }
+  const puente = vozPuente(voz);
+  if (puente && vozLocalLista(raiz, puente)) {
+    return `${puente.clave} (local neuronal, sin internet, gratis; ${voz.clave} aún sin descargar; respaldo: ${respaldo})`;
+  }
+  return `${voz.clave} (aún sin descargar; respaldo: ${respaldo})`;
+}
+
 /** La carpeta lleva el principio del SHA-256: cambiar el modelo fijado obliga a bajarlo. */
 export function carpetaVozLocal(raiz: string, voz: VozLocal): string {
   return join(raiz, 'tts', `${voz.id}-${voz.sha256.slice(0, 12)}`);

@@ -258,10 +258,10 @@ describe('cableado de voz mientras piensa', () => {
     expect(side.text).toBe(`${VOICE_PREFIX} usa mayo`);
   });
 
-  it('cli.ts pasa onSteer con steerChat y onStop con cmdStop', () => {
-    const cli = readFileSync(new URL('../src/cli.ts', import.meta.url), 'utf8');
-    expect(cli).toMatch(/onSteer: \(heard\): boolean =>/);
-    expect(cli).toMatch(/steerChat\(threads\.values\(\), side\.chatKey, side\.text\)/);
-    expect(cli).toMatch(/cmdStop\(voiceSideInbound\(/);
+  it('voz-wake.ts pasa onSteer con steerChat y onStop con cmdStop', () => {
+    const vozWake = readFileSync(new URL('../src/daemon/voz-wake.ts', import.meta.url), 'utf8');
+    expect(vozWake).toMatch(/onSteer: \(heard\): boolean =>/);
+    expect(vozWake).toMatch(/steerChat\(threads\.values\(\), side\.chatKey, side\.text\)/);
+    expect(vozWake).toMatch(/cmdStop\(voiceSideInbound\(/);
   });
 });

@@ -2,7 +2,7 @@ import { setImmediate } from 'node:timers/promises';
 import { describe, expect, it, vi } from 'vitest';
 import { type OrchestratedTask, poolRunner, runOrchestration } from '../src/core/orchestrator.js';
 import { verifyReceipts } from '../src/core/receipt-chain.js';
-import { SubagentPool } from '../src/core/subagent.js';
+import { type SubagentBudget, SubagentPool } from '../src/core/subagent.js';
 import { createDelegateTool } from '../src/tools/delegate.js';
 
 function step(id: string, dependency?: string): OrchestratedTask {
@@ -113,7 +113,9 @@ describe('controlador: no confirmar sin la cadena completa de requisitos', () =>
             starts.push(task.split('\n')[0] ?? '');
             if (task.startsWith('lenta')) {
               await new Promise<void>((resolve) =>
-                budget.signal.addEventListener('abort', () => resolve(), { once: true }),
+                (budget as SubagentBudget).signal.addEventListener('abort', () => resolve(), {
+                  once: true,
+                }),
               );
               return { text: 'Dato tardío', toolCalls: 0 };
             }

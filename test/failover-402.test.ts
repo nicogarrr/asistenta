@@ -97,7 +97,7 @@ function handle(opts: { chain: string[]; keys?: boolean[]; sameProvider?: boolea
         ? {}
         : { provider: `backup-${id}`, baseUrl: `https://${id}.example.test/v1` }),
     }) as typeof model;
-  let keyTurns = [...(opts.keys ?? [])];
+  const keyTurns = [...(opts.keys ?? [])];
   const rotateKey = vi.fn(() => keyTurns.shift() ?? false);
   providerState.handle = {
     model,

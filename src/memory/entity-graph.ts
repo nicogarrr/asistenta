@@ -19,7 +19,7 @@
  */
 import type { DatabaseSync } from 'node:sqlite';
 import { log } from '../log.js';
-import { foldText } from './consolidate.js';
+import { foldText } from './text.js';
 
 export type EntityKind = 'persona' | 'proyecto' | 'fecha';
 

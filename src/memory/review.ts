@@ -22,7 +22,7 @@ import { randomBytes } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { log } from '../log.js';
-import { foldText, tokenJaccard } from './consolidate.js';
+import { foldText, tokenJaccard } from './text.js';
 
 /** Tope de la bandeja: lo mas antiguo se descarta al entrar una nueva. */
 export const REVIEW_MAX_ITEMS = 100;

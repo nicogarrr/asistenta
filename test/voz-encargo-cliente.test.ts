@@ -236,6 +236,7 @@ it('HTML servido y GET reales conservan el intento del PC; otra sesión o titula
     sessions: () => [],
     auditVerify: () => ({}),
     ...backend,
+    seguimiento: (vista) => backend.seguimiento(vista),
     registrarTurno: registrar,
     chat: agente,
   });

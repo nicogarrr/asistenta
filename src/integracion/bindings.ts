@@ -29,8 +29,14 @@ import { join } from 'node:path';
 import type { TipoPeer } from '../canales/index.js';
 import { type BindingAgente, BindingsAgente, type DestinoMensaje } from '../canales/index.js';
 import type { Inbound } from '../channels/types.js';
-import { type AgentBinding, type AgentDefinition, AgentRegistry } from '../multiagente/index.js';
-import { channelSessionKey, mainSessionKey, parseSessionKey } from '../multiagente/index.js';
+import {
+  type AgentBinding,
+  type AgentDefinition,
+  AgentRegistry,
+  channelSessionKey,
+  mainSessionKey,
+  parseSessionKey,
+} from '../multiagente/index.js';
 
 export interface ConfigAgentes {
   agents: AgentDefinition[];

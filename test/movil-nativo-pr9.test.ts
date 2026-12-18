@@ -63,7 +63,9 @@ describe('push nativo APNs/FCM (PA_PUSH_NATIVO)', () => {
     const servicio = new ServicioPushNativo({ stateDir: dir, env: { PA_PUSH_NATIVO: '1' } });
     expect(servicio.registrar({ tipo: 'apns-voip', token: TOKEN_VOIP }, 'iPhone').ok).toBe(true);
     expect(servicio.registrar({ tipo: 'fcm', token: TOKEN_FCM }, 'Android').ok).toBe(true);
-    expect(statSync(join(dir, 'push-nativo.json')).mode & 0o777).toBe(0o600);
+    if (process.platform !== 'win32') {
+      expect(statSync(join(dir, 'push-nativo.json')).mode & 0o777).toBe(0o600);
+    }
     const r = await servicio.enviar(avisoLlamadaPush('Asistenta', 'La pastilla'));
     expect(r).toMatchObject({ enviadas: 0, fallos: 0, sinCredenciales: 2 });
     // El estado nunca enseña tokens.

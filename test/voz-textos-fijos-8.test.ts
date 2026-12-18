@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest';
 // Nico (31 oct): que Asistenta hable como en un chat. /conversacion estado y
 // /conversacion corte sin «clasificadas», «falsas estimadas», «sesión abierta»
 // ni el error en crudo.
-const cli = readFileSync('src/cli.ts', 'utf8');
+const cli = readFileSync('src/cli.ts', 'utf8') + readFileSync('src/daemon/voz-wake.ts', 'utf8');
 
 describe('/conversacion en castellano llano', () => {
   it('estado: sin la jerga de las estadísticas de cortes', () => {

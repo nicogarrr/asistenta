@@ -49,8 +49,8 @@ import { buildSystemPrompt } from './prompt.js';
 import { createProviderHandle } from './provider.js';
 import { currentQaClock, observeQaModel } from './qa-timing.js';
 import {
-  isContextOverflow,
   isBillingError,
+  isContextOverflow,
   isQuotaError,
   isTransientProviderError,
   retryAfterMs,

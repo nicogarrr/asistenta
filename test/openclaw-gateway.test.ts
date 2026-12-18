@@ -85,10 +85,9 @@ type Frame = Record<string, unknown> & {
 
 class Client {
   readonly frames: Frame[] = [];
+  private readonly socket: WebSocket;
   private waiters: { match: (f: Frame) => boolean; resolve: (f: Frame) => void }[] = [];
   private seq = 0;
-
-  private readonly socket: WebSocket;
 
   constructor(socket: WebSocket) {
     this.socket = socket;

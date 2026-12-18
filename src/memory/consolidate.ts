@@ -47,6 +47,9 @@ import * as review from './review.js';
 import type { Embedder } from './semantic.js';
 import { cosine } from './semantic.js';
 import { ENTRY_SEPARATOR, looksLikeSecret, type MemorySnapshot } from './snapshot.js';
+import { foldText, tokenJaccard } from './text.js';
+
+export { foldText, tokenJaccard } from './text.js';
 
 /** Etiqueta que llevan las balas creadas por una fusion. */
 export const CONSOLIDATE_TAG = 'consolidada';
@@ -96,33 +99,6 @@ export function consolidationDue(lastRunMs: number | undefined, now: Date): bool
   if (!shouldConsolidateDaily(now)) return false;
   if (lastRunMs === undefined || !Number.isFinite(lastRunMs)) return true;
   return lastRunMs < dailyWindowStart(now);
-}
-
-/** Misma normalizacion en todo el modulo: acentos, mayusculas y espacios fuera. */
-export function foldText(text: string): string {
-  return text
-    .normalize('NFD')
-    .replace(/[\u0300-\u036f]/g, '')
-    .toLowerCase()
-    .replace(/\s+/g, ' ')
-    .trim();
-}
-
-function tokens(text: string): Set<string> {
-  return new Set(
-    foldText(text)
-      .split(/[^\p{L}\p{N}]+/u)
-      .filter((t) => t.length > 1),
-  );
-}
-
-export function tokenJaccard(a: string, b: string): number {
-  const ta = tokens(a);
-  const tb = tokens(b);
-  if (ta.size === 0 || tb.size === 0) return 0;
-  let shared = 0;
-  for (const t of ta) if (tb.has(t)) shared++;
-  return shared / (ta.size + tb.size - shared);
 }
 
 interface NegationSplit {
