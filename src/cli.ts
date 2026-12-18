@@ -9,8 +9,7 @@ import { crearBotonConexiones } from './conexiones/panel.js';
 import { persistenciaEnFichero, persistenciaUsosEnFichero } from './conexiones/persistencia.js';
 import { manejarTokenPegado } from './conexiones/token-pegado.js';
 import { harnessToolOptions, resolveHarness } from './core/harness.js';
-import { RouteStore } from './core/rutas.js';
-import { CREADOS_MAX_FIJADOS, CreadosStore } from './creados.js';
+import { CREADOS_MAX_FIJADOS } from './creados.js';
 import { PreguntasPendientes, SI_RESPUESTA } from './daemon/pregunta-pendiente.js';
 import {
   ERASE_BUSY_ASK,
@@ -22,7 +21,6 @@ import {
 import {
   chatRepos,
   GithubAvisos,
-  githubAvisosConfig,
   githubAvisosEveryMs,
   githubTokenSource,
   githubTriggerNote,
@@ -30,11 +28,10 @@ import {
 } from './github-avisos.js';
 import { corregirRecuerdoPanel, olvidarRecuerdoPanel } from './memoria-panel.js';
 import { ModelChoiceStore } from './model-choice.js';
-import { PaginasVivas, panelPagina, panelPaginas } from './paginas-vivas.js';
+import { panelPagina, panelPaginas } from './paginas-vivas.js';
 import { crearRunPersonalChat, respuestaPersonalArgs } from './personal/chat.js';
 import {
   cleanProjectPath,
-  ProjectContextStore,
   projectAnswer,
   projectLinkedReply,
   projectStateReply,
@@ -43,7 +40,6 @@ import {
   compactarRetryTarget,
   compactForRetry,
   formatTokens,
-  LastTurns,
   RETRY_BUTTON_LABEL,
   RETRY_STALE_TEXT,
   retryMatches,
@@ -69,10 +65,9 @@ import { readLocalCalendar } from './agenda/sources.js';
 import { buildAgenda, calendarDaysFor } from './agenda/unified.js';
 import { AhorroEscaneo } from './ahorro/escaneo.js';
 import { imapMailSource } from './ahorro/fuente-correo.js';
-import { FollowupTracker, ownerDmFollowups, ownerDmKeyFor } from './alerts/followups.js';
+import { ownerDmFollowups, ownerDmKeyFor } from './alerts/followups.js';
 import { type AlertInbox, startAlertInbox } from './alerts/inbox.js';
 import { approvals } from './approvals/broker.js';
-import { ArbitroAvisos } from './arbitro-avisos.js';
 import { AltavozStore, altavozWords, createAltavozPlayer, stopReplyText } from './audio/altavoz.js';
 import {
   altavozConfirmText,
@@ -87,7 +82,6 @@ import {
   tvStopperFromVault,
 } from './audio/tv-cast.js';
 import { verifyCallAudit } from './audit/calls.js';
-import { ActionLog } from './audit/log.js';
 import { answerPendingNovedades } from './autoupdate-novedades.js';
 import {
   BOOT_NOTICE_FILE,
@@ -147,7 +141,7 @@ import {
   formatUsageReport,
   parseUsageDays,
 } from './core/usage-format.js';
-import { AUTO_RETRY_DELAYS_MS, AutoRetries } from './daemon/auto-retry.js';
+import { AUTO_RETRY_DELAYS_MS } from './daemon/auto-retry.js';
 import {
   BUSY_STOP_GONE,
   BUSY_STOP_LABEL,
@@ -162,11 +156,7 @@ import { CloseLoop, closedLine } from './daemon/close-loop.js';
 import { buildCommandTable, dispatchCommand } from './daemon/commands.js';
 import { createGoalNotifySend } from './daemon/goal-notify.js';
 import { createGoalTickExecute } from './daemon/goal-tick.js';
-import {
-  arranqueRecuperacion,
-  diarioDelEstado,
-  huerfanosCommand,
-} from './daemon/huerfanos-wiring.js';
+import { diarioDelEstado, huerfanosCommand } from './daemon/huerfanos-wiring.js';
 import {
   beginInbound,
   cachedFullReply,
@@ -181,7 +171,7 @@ import {
   sinMencionDelBot,
   threadForSentIds,
 } from './daemon/inbound.js';
-import { LatencyStats, latencyLine } from './daemon/latency.js';
+import { latencyLine } from './daemon/latency.js';
 import {
   Latidos,
   latidoLine,
@@ -230,7 +220,6 @@ import {
   TOOL_ABILITIES,
 } from './funciones.js';
 import { recordIncomingAlert } from './gerarai/ingest.js';
-import { PlaybookStore } from './gestor/playbooks.js';
 import { effectOverrideReason, GestorStore } from './gestor/store.js';
 import { GoalNotifier, goalNotifyTarget, NOTIFY_FLUSH_INTERVAL_MS } from './goals/notify.js';
 import { GoalRunner } from './goals/runner.js';
@@ -254,7 +243,6 @@ import {
 } from './llegada.js';
 import { endpointKind, llmHealthCommand, providerKeyFor } from './llm-health.js';
 import { log, logFile } from './log.js';
-import { configurarAdjuntos, raicesPorDefecto } from './mail/adjuntos.js';
 import { loadAccount as loadMailAccount, searchMail } from './mail/client.js';
 import { activeDeliveries } from './mail/deliveries.js';
 import { type IdleCursor, loadReadMailAccount, MailIdleTransport } from './mail/idle.js';
@@ -270,11 +258,8 @@ import { withRea } from './mcp/rea.js';
 import { closeAllMcpClients, createMcpTools, mcpCommandText } from './mcp/tools.js';
 import { findCurlImpersonate } from './media/download.js';
 import { AudioRecall } from './media/recall.js';
-import { asegurarCarpetaMemoria, diaLocal, escribirIndiceMemoria } from './memory/carpeta.js';
-import { DecisionLedger } from './memory/decisions.js';
-import { DocMemory } from './memory/docs.js';
-import { EntityGraphStore } from './memory/entity-graph.js';
-import { formatInstinctsNote, InstinctStore } from './memory/instincts.js';
+import { diaLocal } from './memory/carpeta.js';
+import { formatInstinctsNote } from './memory/instincts.js';
 import { instinctsCommand, instinctsSummaryLine } from './memory/instincts-command.js';
 import {
   forgetLearnedRule,
@@ -295,23 +280,16 @@ import {
   supersededBy,
 } from './memory/owner-facts.js';
 import { answerOwnerQuestion } from './memory/owner-questions.js';
-import { ownerQuietHours } from './memory/owner-quiet.js';
 import { ESPEJO_PERFIL, OwnerProfile } from './memory/profile.js';
-import { RecallTelemetry } from './memory/recall-telemetry.js';
 import { aboutTopicAnywhere } from './memory/recuerdas.js';
-import { semanticFromEnv } from './memory/semantic.js';
-import { SessionStore } from './memory/sessions.js';
-import { ENTRY_SEPARATOR, MemorySnapshot } from './memory/snapshot.js';
+import { ENTRY_SEPARATOR } from './memory/snapshot.js';
 import {
   esDmDuenoMensajeria,
   esHiloDuenoMensajeria,
   ownerInstinctScopes,
   ownerReadScopes,
 } from './memory/superficies.js';
-import { NudgeTracker } from './memory/usermodel.js';
-import { WorkstreamStore } from './memory/workstreams.js';
 import {
-  abrirMemoriaPrincipal,
   looksLikeCredential,
   memoryScopesFor,
   panelMemoryEntries,
@@ -330,12 +308,11 @@ import {
   textoAjustes,
 } from './mercadona/pedido.js';
 import { aplicarModeloPanel, MODELOS_PANEL } from './modelos-panel.js';
-import { currentLimits, getPace } from './notice-pace.js';
-import { type Resumidor, TemasStore, tarjetasDeTemas, temasDelPerfil } from './noticias-temas.js';
+import { currentLimits } from './notice-pace.js';
 import { OcrFolderWatcher, watchModeFromEnv } from './ocrdoc/watcher.js';
 import { windowsDeps } from './ocrdoc/windows.js';
 import { describeBusy, openBusyItems, releaseBusyOpenedBefore, trackBusyIn } from './ocupada.js';
-import { inQuietHours, type QuietHours } from './ojo.js';
+import { inQuietHours } from './ojo.js';
 import { createDownloadsController, getDownloadsEnabled } from './ojo-downloads.js';
 import { AttentionQueue } from './ojo-events.js';
 import { type ScanOutcome, scanScreenOnce } from './ojo-screen.js';
@@ -360,16 +337,11 @@ import {
 } from './pausa-pc.js';
 import { pdfToTextIntent } from './pdfmd/chat-intent.js';
 import { type Gate, runPermisosCommand } from './permissions.js';
-import {
-  adaptativaProactividadTurno,
-  aprendizajeTurnoPermitido,
-  politicaProactividadTurno,
-} from './personal/contexto.js';
+import { aprendizajeTurnoPermitido } from './personal/contexto.js';
 import { DESKTOP_OFF_MESSAGE, desktopEnabled } from './platform.js';
 import { tvToolDeps } from './plugins/tv.js';
 import { AskFirstStore, askFirstFromText, runAskFirstCommand } from './preguntar-antes.js';
 import { migrateLocalPresetPin } from './preset-migration.js';
-import { ProactividadStore } from './proactividad.js';
 import { RoutineDeliveryStore } from './routine-delivery.js';
 import { routineHistoryAt } from './routine-history.js';
 import { RoutineRunner } from './routines.js';
@@ -389,16 +361,11 @@ import { ffmpegAvailable } from './screen/recorder.js';
 import { hasInteractiveDesktop, WindowsScreen } from './screen/windows.js';
 import { type ScriptEvent, scriptsCommand, UserScripts } from './scripts-eventos.js';
 import { esHiloDelDueno, seguimientoNoteSeguro } from './seguimiento/nota.js';
-import { formatServicesList, ServiceStore } from './services/store.js';
+import { formatServicesList } from './services/store.js';
 import { drainThreadTails } from './shutdown-drain.js';
 
 import { guardarSitioIntent } from './sitios.js';
-import { seedBuiltinSkills } from './skills/builtin.js';
-import { seedGeneralSkills } from './skills/general.js';
-import { RepeatTracker } from './skills/repeats.js';
-import { SkillStore } from './skills/store.js';
 import { repitchText, wantsRepitch } from './skills/wait-what.js';
-import { openSqlite } from './sqlite.js';
 import {
   checkTelegramToken,
   faltaClaveModelo,
@@ -443,8 +410,8 @@ import {
   tvButtons,
   tvChatCommand,
 } from './tv/tv-chat-command.js';
-import { setUndoDir, undoCommand, withCheckpoint } from './undo.js';
-import { SkillUsage, toolUseCounts, USO_VENTANA_MS, usoPanel } from './uso-funciones.js';
+import { undoCommand, withCheckpoint } from './undo.js';
+import { toolUseCounts, USO_VENTANA_MS, usoPanel } from './uso-funciones.js';
 import { unlock, vaultDelete, vaultExists, vaultGet, vaultSet } from './vault.js';
 import {
   getOjoEnabled,
@@ -454,7 +421,7 @@ import {
   startVigilanteLoop,
 } from './vigilante.js';
 import { createAloudSpeaker } from './voice/aloud.js';
-import { BargeStats, bargeFalseRate } from './voice/barge-stats.js';
+import { bargeFalseRate } from './voice/barge-stats.js';
 import { createBargeVadScorer } from './voice/barge-vad.js';
 import { type BargeInLevel, ConversationSession } from './voice/conversation.js';
 import { splitPhrases } from './voice/phrases.js';
@@ -493,7 +460,6 @@ import {
  * protection, not a full cage.
  */
 
-import { PageWatchStore } from './watch/pages.js';
 import { panelActividadAsync } from './webui/actividad.js';
 import { textoPlano } from './webui/atajo.js';
 import { panelContextoDeHilos } from './webui/contexto.js';
@@ -505,7 +471,6 @@ import { panelRepartos } from './webui/repartos.js';
 import { panelAllowedHosts, startWebUi } from './webui/server.js';
 import { crearLecturaTareas } from './webui/tareas.js';
 import { vozPanelPrompt } from './webui/voz-turno.js';
-import { WeeklyState } from './weekly.js';
 
 const USAGE = `Asistenta (pa): tu asistente personal en tu propio PC
 En Windows, "pa" es "node dist\\cli.js" dentro de la carpeta de Asistenta.
@@ -606,7 +571,7 @@ import {
 import { BACKGROUND_JOB_MAX_AGE_MS, BackgroundJobJournal } from './core/background-journal.js';
 import { buildContextNote } from './daemon/context-note.js';
 import { commandRoutineTag, inChatScope } from './daemon/cron-command.js';
-import { approvalsDbPath, createDaemonGate } from './daemon/gate.js';
+import { createDaemonGate } from './daemon/gate.js';
 import { inspectionThreadKey } from './daemon/inspection-thread.js';
 import { formatSessionHits } from './daemon/session-hits.js';
 import { trimForSpeech } from './daemon/speech-text.js';
@@ -661,11 +626,12 @@ import { looksLikeFollowUp, parseCommand } from './daemon/command-parse.js';
 import { defaultDelegateParentTools, delegatePool, delegateTool } from './daemon/delegate-tool.js';
 import { failedReply } from './daemon/owner-notices.js';
 import { createRunTurn } from './daemon/run-turn.js';
-import { lateSlot } from './daemon/shutdown-late.js';
-import { createSubsistemasFondo } from './daemon/subsistemas-fondo.js';
 // Fase 1 del troceo de cli.ts: la cola pura y los helpers previos a
 // serveCommand viven en daemon/; aquí se importan para uso interno y se
 // reexportan para no cambiar ningún import existente (tests incluidos).
+import { crearStoresServe } from './daemon/serve-stores.js';
+import { lateSlot } from './daemon/shutdown-late.js';
+import { createSubsistemasFondo } from './daemon/subsistemas-fondo.js';
 import { crearExpertosServe, crearSuperficieServe } from './daemon/superficie-serve.js';
 import { createThreadTools, type Thread } from './daemon/thread-tools.js';
 import { runMemoryCommand, safeRemember, VIGILANTE_AGENDA_DAYS } from './daemon/turn-helpers.js';
@@ -1050,194 +1016,53 @@ async function serveCommand(control?: ControlStartup): Promise<number> {
     if (other) throw new Error(other);
   }
   control?.beginResources();
-  const store = new Store();
-  store.sweepExpired();
-  void arranqueRecuperacion(paths.state); // PA_RECUPERACION: retoma lo abierto, sin re-ejecutar
-  /** Cuándo se creó la rutina que hoy lleva ese nombre (el historial no enseña lo de antes). */
-  const routineBornAt = (scope: string, name: string): string | undefined =>
-    store.getRoutine(scope, name)?.createdAt;
-  // Notas por tema (memoria/notas/<tema>.md); lo escrito a mano sin chat es del dueño.
-  const memory = abrirMemoriaPrincipal(
-    allowed.length === 1 ? `telegram:dm:${String(allowed[0])}#main` : null,
-    // indice.md con los temas y sus cuentas al momento de cada escritura.
-    () => safeRemember(() => escribirIndiceMemoria(paths.memoria)),
-  );
-  // La carpeta de memoria legible existe desde el primer arranque (src/memory/carpeta.ts).
-  safeRemember(() => asegurarCarpetaMemoria(paths.memoria));
-  const docMemory = new DocMemory({
-    dbPath: join(paths.docs, 'docs.sqlite'),
-    directory: join(paths.docs, 'mirror'),
-  });
-  /**
-   * The one file the gates of every conversation read their standing approvals from.
-   *
-   * Computed once and shared: the point is that it is the same path for all of them.
-   * A per-thread file would make "Siempre" survive a restart while still asking again
-   * on the next message, which is exactly the behaviour that made the button useless.
-   */
-  const approvalsDb = approvalsDbPath();
-  /**
-   * Episodic memory, instincts, workstreams and follow-ups share one SQLite file,
-   * separate from the transcript `Store` owns.
-   *
-   * Separate because both `Store` and `SessionStore` define a table called
-   * `sessions` with different columns and neither can be edited here: on one
-   * connection the second `CREATE TABLE IF NOT EXISTS` silently no-ops and every
-   * write then fails on a missing column. Two files, two schemas, no collision.
-   * WAL so the four stores can share the one connection without locking each
-   * other out mid-turn.
-   */
-  setUndoDir(join(paths.state, 'undo'));
-  // Las tres bases con espera si otro proceso las tiene cogidas (backup, pa mcp…).
-  const memoryDb = openSqlite(join(paths.state, 'memory.db'), { wal: true });
-  // Grafo ligero persona/proyecto/fecha sobre los hechos (src/memory/entity-graph.ts):
-  // la consolidación nocturna lo alimenta con el modelo barato y el recall lo lee.
-  const entityGraph = new EntityGraphStore(memoryDb);
-  // Que olvidar un hecho borre también sus derivados del grafo, desde todas
-  // las superficies (tool, /memoria olvidar, panel, reglas): el camino común
-  // de borrado es el propio almacén.
-  memory.attachEntityGraph(entityGraph);
-  const goalsDb = openSqlite(join(paths.state, 'goals.db'), { wal: true });
-  const sessions = new SessionStore({ db: memoryDb });
-  const instincts = new InstinctStore({ db: memoryDb });
-  const workstreams = new WorkstreamStore({ db: memoryDb });
-  const decisionLedger = new DecisionLedger(memoryDb, workstreams);
-  const followups = new FollowupTracker({ db: memoryDb });
-  const pageWatches = new PageWatchStore(memoryDb);
-  // Páginas vivas del panel (tarjeta «Páginas»): las crea el agente y las rehace una rutina.
-  const paginasVivas = new PaginasVivas(memoryDb);
-  // Copia de las gráficas/Excel/PDF que genero, para bajarlas otra vez desde «Páginas».
-  const creados = new CreadosStore(join(paths.state, 'creados'));
-  // Adjuntos de «correo»: lo de «creados» y Documentos/Escritorio/Descargas (src/mail/adjuntos.ts).
-  configurarAdjuntos({
-    creadosDir: join(paths.state, 'creados'),
-    stateDir: paths.state,
-    roots: raicesPorDefecto(),
-    // La carpeta del programa no sale aunque esté en Documentos (config/, scripts).
-    excluir: [REPO_DIR, process.cwd()],
-  });
-  // Config de avisos de GitHub del .env; la vigilancia arranca más abajo (o al pedirla en el chat).
-  const githubAvisosConf = githubAvisosConfig();
+  const {
+    store,
+    routineBornAt,
+    memory,
+    docMemory,
+    approvalsDb,
+    memoryDb,
+    entityGraph,
+    goalsDb,
+    sessions,
+    instincts,
+    workstreams,
+    decisionLedger,
+    followups,
+    pageWatches,
+    paginasVivas,
+    creados,
+    githubAvisosConf,
+    projectContexts,
+    latency,
+    lastTurns,
+    autoRetries,
+    autoRetryOn,
+    weeklyState,
+    proactividadStore,
+    bargeStats,
+    snapshot,
+    temasResumidor,
+    temasStore,
+    temasDeNico,
+    noticiasDeTemas,
+    ownerQuiet,
+    arbitroAvisos,
+    semanticRecall,
+    recallTelemetry,
+    nudgeTracker,
+    skills,
+    skillUsage,
+    skillRepeats,
+    learnedRoutes,
+    playbooks,
+    adoptedServices,
+    actions,
+    getOwnerIdActividad,
+    setOwnerIdActividad,
+  } = crearStoresServe({ allowed, config });
   let ensureGithubAvisos: () => void = () => {};
-  const projectContexts = new ProjectContextStore(join(paths.state, 'proyectos.json'));
-  // Lo que tarda en contestar en Telegram (/estado), acotado a las últimas 100.
-  const latency = new LatencyStats(100);
-  const lastTurns = new LastTurns<unknown, NonNullable<Inbound['images']>[number]>();
-  // Sin red o con el modelo caído: el mensaje se reintenta solo (PA_AUTO_RETRY=0 lo apaga).
-  const autoRetries = new AutoRetries();
-  const autoRetryOn = envSwitchOn('PA_AUTO_RETRY');
-  const weeklyState = new WeeklyState(memoryDb);
-  // Proactividad programada (src/proactividad.ts): briefings tarde/noche, feed y
-  // seguimiento tras conversación, con su config persistida (/briefings, /feed).
-  const proactividadStore = new ProactividadStore(memoryDb);
-  const voiceDb = openSqlite(join(paths.state, 'voice.db'), { wal: true });
-  const bargeStats = new BargeStats(voiceDb);
-  // One sweep at boot: patterns the user stopped showing lose their weight and
-  // the ones that hit zero go, so old accidents cannot steer the daemon forever.
-  instincts.decay(90);
-
-  /**
-   * The durable memory the model is shown at the start of every turn.
-   *
-   * Frozen on disk rather than assembled per message: a person should not have to
-   * re-explain who they are every morning, and a snapshot costs one read instead of
-   * rebuilding the same context from scattered rows each time.
-   */
-  const snapshot = new MemorySnapshot({ dir: paths.perfil });
-  /** El modelo barato (PA_UTILITY_MODEL) para resumir «Tus temas»; sin él, undefined. */
-  const temasResumidor = async (): Promise<Resumidor | undefined> => {
-    if (!config.utilityModel?.trim()) return undefined;
-    try {
-      const handle = await createProviderHandle(config);
-      const model = handle.utilityFor?.('pa-temas');
-      if (!model) return undefined;
-      return async (prompt, signal) => {
-        const reply = await handle.models.completeSimple(
-          model,
-          {
-            systemPrompt: 'Resumes titulares de noticias en una frase, fiel y sin añadir nada.',
-            messages: [
-              { role: 'user', content: [{ type: 'text', text: prompt }], timestamp: Date.now() },
-            ],
-          },
-          { maxTokens: 200, sessionId: 'pa-temas', signal },
-        );
-        return reply.content
-          .map((b) => (b.type === 'text' ? b.text : ''))
-          .join('')
-          .trim();
-      };
-    } catch (err) {
-      log.warn('temas: sin modelo barato, van los titulares', { err: String(err) });
-      return undefined;
-    }
-  };
-  // «Tus temas» (noticias-temas.ts): lo que sigue y los titulares que ya vio.
-  const temasStore = new TemasStore(join(paths.state, 'temas.json'));
-  const temasDeNico = (): string[] => {
-    const all = [...temasStore.list()];
-    for (const t of temasDelPerfil(snapshot.load().split(ENTRY_SEPARATOR))) {
-      if (!all.some((x) => x.toLowerCase() === t.toLowerCase())) all.push(t);
-    }
-    return all;
-  };
-  const noticiasDeTemas = () =>
-    tarjetasDeTemas(
-      temasDeNico(),
-      async (url) => {
-        const res = await fetch(url, {
-          signal: AbortSignal.timeout(10_000),
-          headers: { 'user-agent': 'Mozilla/5.0 (Asistenta)' },
-        });
-        if (!res.ok) throw new Error(`HTTP ${res.status}`);
-        return (await res.text()).slice(0, 1_000_000);
-      },
-      temasStore,
-      Date.now(),
-    );
-  // Las horas en que el dueño dijo que no le escriban («no me escribas antes de las 9»).
-  const ownerQuiet = (): QuietHours => ownerQuietHours(snapshot.load().split(ENTRY_SEPARATOR));
-  // Hasta resolver el dueño, Actividad y el aprendizaje solo ven lo local.
-  let ownerIdActividad: number | undefined;
-  // Árbitro global de avisos: presupuesto, cooldown, silencio y dedup compartidos
-  // entre vigilante (con ahorro dentro), ojo, briefing, metas, latidos y watch.
-  // Cada carril conserva sus topes propios; este ve el total (src/arbitro-avisos.ts).
-  const arbitroAvisos = new ArbitroAvisos({
-    db: memoryDb,
-    ownerId: () => ownerIdActividad,
-    pace: () => getPace(memoryDb),
-    quiet: ownerQuiet,
-    timeZone: () => localTimeZone(),
-    // Entrevista consentida: mínima/solo-urgente/silencio declarado
-    // estrechan el árbitro; revocar la categoría lo deshace solo.
-    politica: () => politicaProactividadTurno(paths.state),
-    // Feedback útil/no-útil: frena el carril mal valorado, solo con
-    // PA_PROACTIVIDAD_ADAPTATIVA (apagado por defecto).
-    adaptativa: () => adaptativaProactividadTurno(paths.state),
-  });
-  // S5 (encendido; PA_SEMANTIC_RECALL=0 lo apaga): embeddings locales para recall híbrido.
-  // El modelo se descarga en segundo plano al arrancar; hasta entonces el recall es léxico.
-  const semanticRecall = semanticFromEnv(paths.models);
-  semanticRecall?.warm?.();
-  // Telemetría de recall en producción (#2459): un evento por recall en
-  // `<estado>/recall-metrics/`, sin la consulta ni el contenido; el volcado
-  // semanal lo agrega (recallWeeklyIfDue, en el tick de 10 minutos).
-  const recallTelemetry = new RecallTelemetry(join(paths.state, 'recall-metrics'));
-  // Modelo de usuario que se enriquece solo: cuenta repeticiones de nudges.
-  const nudgeTracker = new NudgeTracker(join(paths.state, 'snapshot'));
-  const skills = new SkillStore({ dir: paths.procedimientos });
-  // Usos de cada habilidad aprendida (/funciones uso, archivar las que no se usan).
-  const skillUsage = new SkillUsage(join(paths.state, 'skills', '.uso.json'));
-  // «Esto ya lo he hecho 3 veces, ¿lo guardo como habilidad?» (src/skills/repeats.ts).
-  const skillRepeats = new RepeatTracker(join(paths.state, 'habilidades-repetidas.json'));
-  // Rutas aprendidas (core/rutas.ts): una tarea de navegador que salió bien se repite sola.
-  const learnedRoutes = new RouteStore(join(paths.state, 'rutas-aprendidas.json'));
-  // Skills de ingeniería incluidas (diagnosticar bugs, TDD): solo las que falten.
-  seedBuiltinSkills(skills);
-  seedGeneralSkills(skills);
-  const playbooks = new PlaybookStore({ dir: join(paths.state, 'playbooks') });
-  const adoptedServices = new ServiceStore({ dir: join(paths.state, 'services') });
-  const actions = new ActionLog({ file: join(paths.state, 'actions.jsonl') });
 
   const {
     gateOwnerId,
@@ -3181,7 +3006,7 @@ async function serveCommand(control?: ControlStartup): Promise<number> {
     // Scripts del usuario: rutina.ps1 al terminar una rutina, recordatorio-*.ps1 al sonar.
     onDone: (d) => {
       // Queda en el registro de acciones (Actividad del panel): nombre o texto corto, nunca la salida.
-      const accion = accionDeDisparo(d, ownerIdActividad);
+      const accion = accionDeDisparo(d, getOwnerIdActividad());
       if (accion) actions.record(accion);
       if (d.reminder) fireScripts('recordatorio', d.text);
       else
@@ -3244,7 +3069,7 @@ async function serveCommand(control?: ControlStartup): Promise<number> {
       ? vigilanteOwnerConfigured
       : null,
   );
-  ownerIdActividad = vigilanteOwnerId ?? undefined;
+  setOwnerIdActividad(vigilanteOwnerId ?? undefined);
   // Chat privado del dueño (DM de Telegram verificado). Vigilante y resumen diario se
   // mandan ahí, así que solo leen los seguimientos de ese chat, no los de los grupos.
   const ownerDmFollowupKey = (): string | undefined => {
