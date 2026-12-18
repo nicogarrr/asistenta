@@ -27,7 +27,7 @@ async function cliente(url: string) {
     body: JSON.stringify({ token }),
   });
   expect(auth.ok).toBe(true);
-  const cookie = auth.headers.get('set-cookie')?.split(';')[0];
+  const cookie = auth.headers.get('set-cookie')?.split(';')[0] ?? '';
   expect(cookie).toBeTruthy();
   const peticiones: string[] = [];
   const enviar = runInNewContext(`${VOZ_LLAMADA_JS}\nenviarLlamadaV1;`, {

@@ -441,11 +441,11 @@ describe('panel: eventos automáticos en Actividad (A-18)', () => {
       join(import.meta.dirname, '..', 'src', 'daemon', 'comandos-vigila.ts'),
       'utf8',
     );
-    expect(cli).toContain('accionDeDisparo(d, ownerIdActividad)');
+    expect(cli).toContain('accionDeDisparo(d, getOwnerIdActividad())');
     // Declarada antes del disparo (sin TDZ) y asignada justo tras resolver el dueño.
-    const decl = cli.indexOf('let ownerIdActividad');
-    const uso = cli.indexOf('accionDeDisparo(d, ownerIdActividad)');
-    const asig = cli.indexOf('ownerIdActividad = vigilanteOwnerId ?? undefined;');
+    const decl = cli.indexOf('getOwnerIdActividad,');
+    const uso = cli.indexOf('accionDeDisparo(d, getOwnerIdActividad())');
+    const asig = cli.indexOf('setOwnerIdActividad(vigilanteOwnerId ?? undefined);');
     expect(decl).toBeGreaterThan(0);
     expect(decl).toBeLessThan(uso);
     expect(asig).toBeGreaterThan(uso);

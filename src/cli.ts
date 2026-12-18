@@ -2684,6 +2684,7 @@ async function serveCommand(control?: ControlStartup): Promise<number> {
   const lateGoalDeliveryTimer = lateSlot<ReturnType<typeof setInterval>>();
   const lateCompromisosTimer = lateSlot<ReturnType<typeof setInterval>>();
   const lateStopCalendarTriggers = lateSlot<() => void>();
+  const lateStopGithubLoop = lateSlot<() => void>();
   const lateStopSubsistemas = lateSlot<() => void>();
   const lateStopConversation = lateSlot<() => void>();
   const lateStopWake = lateSlot<() => Promise<void>>();
@@ -2750,6 +2751,7 @@ async function serveCommand(control?: ControlStartup): Promise<number> {
       const compromisosTimer = lateCompromisosTimer.get();
       if (compromisosTimer) clearInterval(compromisosTimer);
       lateStopCalendarTriggers.get()?.();
+      lateStopGithubLoop.get()?.();
       lateStopSubsistemas.get()?.();
       lateRoutineRunner.get()?.stop();
       // Release the microphone before anything else slow: an ffmpeg that is still
@@ -2784,6 +2786,12 @@ async function serveCommand(control?: ControlStartup): Promise<number> {
       goalsDb.close();
       docMemory.close();
       baseExpertos.close();
+      if (!process.stdin.isTTY) {
+        try {
+          process.stdin.pause();
+          (process.stdin as { unref?: () => void }).unref?.();
+        } catch {}
+      }
       log.info('daemon stopped', { threads: threads.size });
     },
   });
@@ -3901,6 +3909,7 @@ async function serveCommand(control?: ControlStartup): Promise<number> {
     extraRepos: () => chatRepos(githubKv),
   });
   let githubLoop: { stop(): void } | null = null;
+  lateStopGithubLoop.set(() => githubLoop?.stop());
   ensureGithubAvisos = () => {
     if (!githubLoop && githubAvisos.repos().length > 0)
       githubLoop = startGithubAvisos(githubAvisos);

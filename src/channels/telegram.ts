@@ -2548,6 +2548,7 @@ export class TelegramChannel implements ChannelAdapter {
         'editMessageText timed out',
       ),
     ).catch((err: unknown) => {
+      if (isDraftEditRefusal(err)) return;
       log.warn('approval expiry stamp failed', { error: describeError(err) });
     });
     // Los dobles de prueba antiguos no implementan este método; en el bot real
@@ -2563,6 +2564,7 @@ export class TelegramChannel implements ChannelAdapter {
         'editMessageReplyMarkup timed out',
       ),
     ).catch((err: unknown) => {
+      if (isDraftEditRefusal(err)) return;
       log.warn('approval expiry keyboard clear failed', { error: describeError(err) });
     });
   }
