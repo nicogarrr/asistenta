@@ -8,9 +8,9 @@
  * panel y las aprobaciones pendientes. Todo método no implementado
  * responde error (fail-closed) y `hello-ok.features` solo anuncia lo que
  * de verdad está cableado en `GatewayDeps`: la UI degrada por
- * capacidades, no finge. Nodos, Canvas y multiagente no se implementan
- * aquí; cuando su core exista, se enchufan con `GatewayExtensionHooks`
- * y solo entonces aparecen sus métodos y eventos.
+ * capacidades, no finge. Nodos, Canvas, multiagente y canales viven en
+ * `src/integracion/` y se enchufan con `GatewayExtensionHooks`; sin hook
+ * inyectado sus métodos no existen ni se anuncian.
  *
  * Autenticación: el token del panel (`auth.token` o `auth.password` en el
  * `connect`, como hace la UI). La identidad de dispositivo que la UI firma
@@ -91,6 +91,8 @@ export interface GatewayHookContext {
   emit(event: string, payload: unknown): void;
   /** Emite un evento declarado en el hook a toda conexión autenticada. */
   broadcast(event: string, payload: unknown): void;
+  /** Avisa cuando esta conexión se cierra (desregistrar nodos, soltar esperas). */
+  onClose(listener: () => void): void;
 }
 
 /**
@@ -110,12 +112,12 @@ export interface GatewayMethodHook {
   ): unknown | Promise<unknown>;
 }
 
-export type GatewayExtensionGroup = 'nodes' | 'canvas' | 'multiagent';
+export type GatewayExtensionGroup = 'nodes' | 'canvas' | 'multiagent' | 'channels';
 
 /**
- * Puntos de integración posteriores (nodos, Canvas/A2UI, multiagente).
- * Esta PR no los cablea: quedan tipados para enchufar el core cuando
- * exista, sin anunciar métodos huérfanos mientras tanto.
+ * Puntos de integración (nodos, Canvas/A2UI, multiagente, canales): el
+ * servicio de `src/integracion/` los inyecta ya cableados al core; sin
+ * inyección no se anuncia ningún método huérfano.
  */
 export type GatewayExtensionHooks = Partial<
   Record<GatewayExtensionGroup, readonly GatewayMethodHook[]>
@@ -149,7 +151,7 @@ function normalizeExtensionHooks(
 ): Map<string, NormalizedGatewayHook> {
   const normalized = new Map<string, NormalizedGatewayHook>();
   if (!hooks) return normalized;
-  for (const group of ['nodes', 'canvas', 'multiagent'] as const) {
+  for (const group of ['nodes', 'canvas', 'multiagent', 'channels'] as const) {
     for (const hook of hooks[group] ?? []) {
       if (!GATEWAY_NAME_RE.test(hook.method)) {
         throw new Error(`gateway: método de hook no válido: ${hook.method}`);
@@ -236,19 +238,30 @@ const MAX_IDEMPOTENCY = 256;
 
 export type GatewayApprovalDecision = 'once' | 'session' | 'always' | 'deny';
 
+export interface GatewayAgentInfo {
+  id: string;
+  name?: string;
+}
+
 export interface GatewayDeps {
   token: string;
   status(): unknown | Promise<unknown>;
   sessions(query?: string): unknown | Promise<unknown>;
+  /**
+   * Agentes reales del proceso (multiagente). Sin inyectar, solo `main`:
+   * `agents.list`, health y el chat por session key salen de aquí, nunca
+   * de una lista inventada en el adaptador.
+   */
+  agents?(): { defaultId: string; agents: GatewayAgentInfo[] };
   chat?(
     text: string,
-    opts?: { onDelta?: (delta: string) => void; signal?: AbortSignal },
+    opts?: { onDelta?: (delta: string) => void; signal?: AbortSignal; sessionKey?: string },
   ): Promise<{ text: string; images?: string[]; files?: { name: string; url: string }[] }>;
   approvals?(): unknown;
   approve?(id: string, decision: GatewayApprovalDecision): Promise<unknown>;
   /** Aviso de aprobación nueva (broker); devuelve la baja. */
   onApprovalRegistered?(listener: (approval: unknown) => void): () => void;
-  /** Hooks de nodos/Canvas/multiagente cuando su core los inyecte. */
+  /** Hooks de nodos/Canvas/multiagente/canales inyectados por el core. */
   extensions?: GatewayExtensionHooks;
 }
 
@@ -538,6 +551,7 @@ interface Connection {
   eventSeq: number;
   tickTimer: ReturnType<typeof setInterval> | null;
   handshakeTimer: ReturnType<typeof setTimeout> | null;
+  closeListeners: Set<() => void>;
 }
 
 export interface AttachedGateway {
@@ -560,7 +574,38 @@ export function attachOpenClawGateway(
   const connections = new Set<Connection>();
   const runs = new Map<string, Run>();
   const idempotency = new Map<string, string>();
-  const transcript: TranscriptMessage[] = [];
+  /** Historial de /app por sesión viva: cada agente, el suyo. */
+  const transcripts = new Map<string, TranscriptMessage[]>();
+  const transcriptDe = (key: string): TranscriptMessage[] => {
+    let t = transcripts.get(key);
+    if (!t) {
+      t = [];
+      transcripts.set(key, t);
+    }
+    return t;
+  };
+
+  /** Agentes reales inyectados; sin inyección, el `main` de siempre. */
+  function agentInfos(): { defaultId: string; agents: GatewayAgentInfo[] } {
+    try {
+      const raw = deps.agents?.();
+      if (raw && raw.agents.length > 0) return raw;
+    } catch (error) {
+      log.warn('gateway: agents falló', { error: String(error) });
+    }
+    return { defaultId: 'main', agents: [{ id: 'main', name: 'Asistenta' }] };
+  }
+
+  /**
+   * Session key de chat viva: la principal o la principal de un agente
+   * conocido (`agent:<id>:main`). Las históricas siguen de solo lectura.
+   */
+  function liveSessionKey(key: string): string | null {
+    if (isMainSessionKey(key)) return MAIN_SESSION_KEY;
+    const m = /^agent:([a-z0-9][a-z0-9._-]{0,63}):main$/.exec(key);
+    if (!m) return null;
+    return agentInfos().agents.some((a) => a.id === m[1]) ? key : null;
+  }
 
   const wss = new WebSocketServer({ noServer: true, maxPayload: MAX_PAYLOAD });
 
@@ -627,27 +672,25 @@ export function attachOpenClawGateway(
       channelOrder: [],
       channelLabels: {},
       heartbeatSeconds: Math.round(tickIntervalMs / 1000),
-      defaultAgentId: 'main',
-      agents: [
-        {
-          agentId: 'main',
-          name: 'Asistenta',
-          isDefault: true,
-          heartbeat: {
-            enabled: false,
-            every: '0',
-            everyMs: null,
-            prompt: '',
-            target: 'none',
-            ackMaxChars: 0,
-          },
-          sessions: {
-            path: '',
-            count: 1,
-            recent: [{ key: MAIN_SESSION_KEY, updatedAt: ts, age: 0 }],
-          },
+      defaultAgentId: agentInfos().defaultId,
+      agents: agentInfos().agents.map((agent) => ({
+        agentId: agent.id,
+        name: agent.name ?? agent.id,
+        isDefault: agent.id === agentInfos().defaultId,
+        heartbeat: {
+          enabled: false,
+          every: '0',
+          everyMs: null,
+          prompt: '',
+          target: 'none',
+          ackMaxChars: 0,
         },
-      ],
+        sessions: {
+          path: '',
+          count: 1,
+          recent: [{ key: `agent:${agent.id}:main`, updatedAt: ts, age: 0 }],
+        },
+      })),
       sessions: {
         path: '',
         count: 1,
@@ -668,7 +711,7 @@ export function attachOpenClawGateway(
     } catch (error) {
       log.warn('gateway: sessions.list falló', { error: String(error) });
     }
-    const sessions = [mainSessionRow(now(), transcript.length > 0), ...rows];
+    const sessions = [mainSessionRow(now(), transcriptDe(MAIN_SESSION_KEY).length > 0), ...rows];
     const limit = num(params.limit);
     const offset = Math.max(0, Math.floor(num(params.offset) ?? 0));
     const page =
@@ -689,7 +732,8 @@ export function attachOpenClawGateway(
 
   function historyPayload(params: Record<string, unknown>): Record<string, unknown> {
     const key = str(params.sessionKey) || str(params.key) || str(params.shortId);
-    if (key && !isMainSessionKey(key)) {
+    const liveKey = key ? liveSessionKey(key) : MAIN_SESSION_KEY;
+    if (key && !liveKey) {
       // Las sesiones históricas de Asistenta no exponen transcript al panel;
       // no se inventan mensajes: historial vacío y veraz.
       return {
@@ -703,6 +747,7 @@ export function attachOpenClawGateway(
     const limitRaw = num(params.limit);
     const limit = Math.min(1000, Math.max(1, Math.floor(limitRaw ?? 200)));
     const offset = Math.max(0, Math.floor(num(params.offset) ?? 0));
+    const transcript = transcriptDe(liveKey as string);
     const total = transcript.length;
     const end = Math.max(0, total - offset);
     const start = Math.max(0, end - limit);
@@ -714,14 +759,15 @@ export function attachOpenClawGateway(
       hasMore: start > 0,
       ...(start > 0 ? { nextOffset: offset + messages.length } : {}),
       completeSnapshot: start === 0,
-      sessionId: 'main',
+      sessionId: liveKey,
       defaults: sessionDefaults(),
       sessionInfo: mainSessionRow(now(), total > 0),
       sessionInfoSnapshotAt: now(),
     };
   }
 
-  function pushTranscript(message: TranscriptMessage): void {
+  function pushTranscript(sessionKey: string, message: TranscriptMessage): void {
+    const transcript = transcriptDe(sessionKey);
     transcript.push(message);
     if (transcript.length > MAX_TRANSCRIPT) {
       transcript.splice(0, transcript.length - MAX_TRANSCRIPT);
@@ -733,7 +779,7 @@ export function attachOpenClawGateway(
     broadcast('chat', {
       runId: run.runId,
       sessionKey: run.sessionKey,
-      agentId: 'main',
+      agentId: /^agent:([^:]+):/.exec(run.sessionKey)?.[1] ?? 'main',
       seq: run.seq,
       ...payload,
     });
@@ -744,9 +790,10 @@ export function attachOpenClawGateway(
     const message = typeof params.message === 'string' ? params.message : '';
     const idempotencyKey = str(params.idempotencyKey);
     if (!sessionKey) throw invalid('chat.send: falta sessionKey');
-    if (!isMainSessionKey(sessionKey)) {
+    const liveKey = liveSessionKey(sessionKey);
+    if (!liveKey) {
       throw invalid(
-        'chat.send: esa sesión es histórica y de solo lectura; el chat vivo es la principal',
+        'chat.send: esa sesión es histórica y de solo lectura; el chat vivo es la principal de un agente conocido',
       );
     }
     if (!message.trim()) throw invalid('chat.send: falta message');
@@ -761,7 +808,7 @@ export function attachOpenClawGateway(
 
     const run: Run = {
       runId: newId(),
-      sessionKey: MAIN_SESSION_KEY,
+      sessionKey: liveKey,
       controller: new AbortController(),
       seq: 0,
       done: false,
@@ -772,7 +819,7 @@ export function attachOpenClawGateway(
       const oldest = idempotency.keys().next().value;
       if (oldest !== undefined) idempotency.delete(oldest);
     }
-    pushTranscript({
+    pushTranscript(liveKey, {
       role: 'user',
       content: [{ type: 'text', text: message }],
       timestamp: now(),
@@ -784,6 +831,7 @@ export function attachOpenClawGateway(
       try {
         const answer = await chat(message, {
           signal: run.controller.signal,
+          sessionKey: liveKey,
           onDelta: (chunk) => {
             if (run.done || !chunk) return;
             let deltaText: string;
@@ -822,7 +870,7 @@ export function attachOpenClawGateway(
           }
         }
         if (extras.length > 0) text = [text, ...extras].filter(Boolean).join('\n\n');
-        pushTranscript({
+        pushTranscript(run.sessionKey, {
           role: 'assistant',
           content: [{ type: 'text', text }],
           timestamp: now(),
@@ -863,7 +911,7 @@ export function attachOpenClawGateway(
     let aborted = 0;
     for (const run of [...runs.values()]) {
       if (runId && run.runId !== runId) continue;
-      if (!runId && key && !isMainSessionKey(key)) continue;
+      if (!runId && key && liveSessionKey(key) !== run.sessionKey) continue;
       if (!run.done) {
         run.controller.abort();
         aborted += 1;
@@ -938,14 +986,20 @@ export function attachOpenClawGateway(
           asistenta,
         };
       }
-      case 'agents.list':
+      case 'agents.list': {
         requireScope(conn, 'operator.read');
+        const infos = agentInfos();
         return {
-          defaultId: 'main',
+          defaultId: infos.defaultId,
           mainKey: 'main',
           scope: 'global',
-          agents: [{ id: 'main', name: 'Asistenta', identity: { name: 'Asistenta' } }],
+          agents: infos.agents.map((a) => ({
+            id: a.id,
+            name: a.name ?? a.id,
+            identity: { name: a.name ?? a.id },
+          })),
         };
+      }
       case 'sessions.list':
         requireScope(conn, 'operator.read');
         return sessionsList(params);
@@ -1017,6 +1071,7 @@ export function attachOpenClawGateway(
           scopes: [...conn.scopes] as GatewayScope[],
           emit: (event, payload) => emitDeclared(event, payload, false),
           broadcast: (event, payload) => emitDeclared(event, payload, true),
+          onClose: (listener) => conn.closeListeners.add(listener),
         });
       }
     }
@@ -1167,6 +1222,7 @@ export function attachOpenClawGateway(
       eventSeq: 0,
       tickTimer: null,
       handshakeTimer: null,
+      closeListeners: new Set(),
     };
     connections.add(conn);
     const nonce = randomBytes(24).toString('base64url');
@@ -1231,10 +1287,21 @@ export function attachOpenClawGateway(
         });
     });
 
+    let cleaned = false;
     const cleanup = (): void => {
+      if (cleaned) return;
+      cleaned = true;
       connections.delete(conn);
       if (conn.tickTimer) clearInterval(conn.tickTimer);
       if (conn.handshakeTimer) clearTimeout(conn.handshakeTimer);
+      for (const listener of [...conn.closeListeners]) {
+        try {
+          listener();
+        } catch {
+          // Un hook que falla al cerrar no puede tumbar el gateway.
+        }
+      }
+      conn.closeListeners.clear();
     };
     socket.on('close', cleanup);
     socket.on('error', cleanup);
