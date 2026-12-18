@@ -347,3 +347,14 @@ export function chatIdOf(key: string): string {
 export function chatNumberOf(key: string): number {
   return Number(parseChatKey(key).chatId);
 }
+
+/**
+ * Lo que gateway y convergencia necesitan del registro de canales, como
+ * contrato estructural: la clase vive en registry.ts (que importa de ambos)
+ * y ellos ya no la importan de vuelta (PR5, rotura de ciclos SCC).
+ */
+export interface ChannelRegistryLike {
+  register(adapter: ChannelAdapter): void;
+  get(name: string, account?: string): ChannelAdapter | undefined;
+  all(): ChannelAdapter[];
+}
