@@ -1,9 +1,10 @@
 /**
  * HTML, manifest y service worker del panel local.
  *
- * La página es estática a propósito: no hay build de frontend ni CDN. El token
- * llega por `?token=` una sola vez, se guarda en localStorage y se envía como
- * Bearer; el HTML nunca lo incrusta. Todo lo que devuelve la API se pinta con
+ * La página es estática a propósito: no hay build de frontend ni CDN. La
+ * sesión es una cookie HttpOnly (sesion.ts): el token maestro se canjea una
+ * vez en /api/sesion y no se guarda en localStorage ni viaja en la URL; el
+ * HTML nunca lo incrusta. Todo lo que devuelve la API se pinta con
  * textContent, nunca con innerHTML.
  */
 
@@ -34,6 +35,7 @@ import {
 } from './client-format.js';
 import { renderMiniAppScript } from './miniapp.js';
 import { renderOnboardingHtml, renderOnboardingScript } from './onboarding.js';
+import { renderSesionScript } from './sesion-cliente.js';
 
 // El avatar (nombre, inicial y colores) es configurable con PA_AVATAR_* (avatar.ts).
 function iconDataUri(cfg: AvatarConfig): string {
@@ -836,6 +838,9 @@ export function renderPage(cfg: AvatarConfig = avatarConfig()): string {
   </nav>
 ${renderOnboardingHtml()}
   <script>
+${renderSesionScript()}
+  </script>
+  <script>
 ${renderAvatarScript(cfg)}
   </script>
   <script>
@@ -852,40 +857,25 @@ ${renderMiniAppScript()}
       'use strict';
       var formato = window.asistentaFormato;
 
-      var CLAVE_TOKEN = 'asistenta.webui.token';
-      var parametros = new URLSearchParams(window.location.search);
-      // El lanzador usa el fragmento: el navegador no lo envía al servidor.
-      // Solo consumimos nuestro prefijo, no anclas ni datos de Telegram.
-      var ancla = window.location.hash || '';
-      var desdeLanzador = ancla.indexOf('#paToken=') === 0;
-      var tokenDeLanzador = desdeLanzador ? new URLSearchParams(ancla.slice(1)).get('paToken') : '';
-      // Sin espacios ni saltos de línea: el enlace copiado a veces los arrastra.
-      var tokenDeUrl = (tokenDeLanzador || parametros.get('token') || '').trim();
-
-      // El token de la URL se guarda una vez y desaparece de la barra de direcciones.
-      if (desdeLanzador || parametros.has('token')) {
-        if (tokenDeUrl) {
-          try {
-            window.localStorage.setItem(CLAVE_TOKEN, tokenDeUrl);
-          } catch (error) {
-            // Un navegador sin almacenamiento sigue pudiendo usar el panel en esta visita.
-          }
-        }
-        parametros.delete('token');
-        var resto = parametros.toString();
-        try {
-          window.history.replaceState(
-            null,
-            '',
-            window.location.pathname + (resto ? '?' + resto : '') + (desdeLanzador ? '' : ancla)
-          );
-        } catch (error) {}
+            // Sesión por cookie HttpOnly (sesion-cliente.ts): el token maestro se
+      // canjeó al cargar si venía en el fragmento, en un ?token= viejo o en
+      // el localStorage de una versión anterior, y ya no vive en la página.
+      // 'desconocida' = no había token que canjear; puede existir cookie de
+      // otra visita y se comprueba llamando (un 401 pide el token).
+      var sesion = window.asistentaSesion;
+      var sesionEstado = 'desconocida';
+      var arranqueHecho = false;
+      var listoEsperado = false;
+      if (sesion) {
+        sesion.listo.then(function (estado) { sesionEstado = estado; });
       }
-
-      // El de la URL vale ya en esta visita aunque el navegador no deje guardarlo
-      // (modo privado estricto, almacenamiento bloqueado).
-      // Solo memoria de esta pestaña. Tras reiniciar el daemon sigue abierta;
-      // tras recargar o cambiar de clave no recupera capacidades antiguas.
+      document.addEventListener('asistenta:sesion', function () {
+        sesionEstado = 'ok';
+        document.getElementById('form-token').hidden = true;
+        mostrarAviso('');
+        // La Mini App entra después de la primera carga: recargar tarjetas.
+        if (arranqueHecho) refrescarTodo();
+      });
       function nuevaVista() {
         try {
           var bytes = window.crypto.getRandomValues(new Uint8Array(16));
@@ -893,12 +883,6 @@ ${renderMiniAppScript()}
         } catch (e) { return ''; }
       }
       var vistaEncargo = nuevaVista();
-      var token = tokenDeUrl;
-      if (!token) {
-        try {
-          token = (window.localStorage.getItem(CLAVE_TOKEN) || '').trim();
-        } catch (error) {}
-      }
       var aviso = document.getElementById('aviso');
 
       function mostrarAviso(texto) {
@@ -1032,7 +1016,13 @@ ${renderMiniAppScript()}
       }
 
       async function llamar(ruta, opciones) {
-        if (!token) throw errorSinToken();
+        // Solo la primera vez: después mandan el canje manual y la Mini App,
+        // y listo seguiría diciendo el estado del arranque.
+        if (sesion && !listoEsperado) {
+          listoEsperado = true;
+          sesionEstado = await sesion.listo;
+        }
+        if (sesionEstado === 'sin') throw errorSinToken();
         // Sin respuesta en 30 s (un proceso viejo que dejó el panel abierto sin Asistenta
         // detrás, 2 nov) o sin conexión: se dice claro, no «Cargando…» para siempre.
         function errorNoEnMarcha() {
@@ -1042,7 +1032,7 @@ ${renderMiniAppScript()}
           sinRed.sinConexion = true;
           return sinRed;
         }
-        var cabeceras = { Authorization: 'Bearer ' + token };
+        var cabeceras = sesion ? sesion.cabeceras() : { 'X-Asistenta-Panel': '1' };
         if (typeof vistaEncargo === 'string' && vistaEncargo && (ruta === '/api/chat' || ruta === '/api/tareas' || ruta === '/api/encargos/recibo'))
           cabeceras['X-Asistenta-Vista'] = vistaEncargo;
         if (opciones.cuerpo !== undefined) cabeceras['Content-Type'] = 'application/json';
@@ -1073,7 +1063,7 @@ ${renderMiniAppScript()}
             headers: cabeceras,
             body: opciones.cuerpo === undefined ? undefined : JSON.stringify(opciones.cuerpo),
             cache: 'no-store',
-            credentials: 'omit',
+            credentials: 'same-origin',
             signal: corte ? corte.signal : undefined
           });
         } catch (error) {
@@ -1094,7 +1084,8 @@ ${renderMiniAppScript()}
         if (reloj) clearTimeout(reloj);
         if (corte && corte.signal.aborted) throw opciones.tope ? errorTope() : errorNoEnMarcha();
         if (respuesta.status === 401) {
-          pedirToken('Token rechazado: pega el token correcto (PA_WEB_TOKEN).');
+          sesionEstado = 'sin';
+          pedirToken('Sesión caducada o token rechazado: pega el token correcto (PA_WEB_TOKEN).');
           var rechazo = new Error(formato.mensajeDeError(401, datos));
           rechazo.sinToken = true;
           throw rechazo;
@@ -1105,6 +1096,7 @@ ${renderMiniAppScript()}
           throw fallo;
         }
         if (!esJson) throw new Error('El panel ha contestado algo que no entiendo. Recarga la página.');
+        sesionEstado = 'ok';
         return datos;
       }
 
@@ -3118,10 +3110,10 @@ ${renderMiniAppScript()}
 
       // Bajar un archivo creado: la API pide la clave en la cabecera, así que va por fetch + blob.
       async function descargarCreado(f, boton) {
-        if (!token) { pedirToken('Pon la clave del panel para bajar el archivo.'); return; }
+        if (sesionEstado === 'sin') { pedirToken('Pon la clave del panel para bajar el archivo.'); return; }
         boton.disabled = true;
         try {
-          var r = await fetch('/api/creados/' + encodeURIComponent(f.id), { headers: { Authorization: 'Bearer ' + token } });
+          var r = await fetch('/api/creados/' + encodeURIComponent(f.id), { headers: sesion ? sesion.cabeceras() : {}, credentials: 'same-origin' });
           if (!r.ok) throw new Error(r.status === 404 ? 'Ese archivo ya no está (se guardan los 40 últimos).' : 'No se pudo bajar (' + r.status + ').');
           var url = URL.createObjectURL(await r.blob());
           var a = document.createElement('a');
@@ -3558,7 +3550,7 @@ ${renderMiniAppScript()}
           .then(function (resultados) {
             var fallos = resultados.filter(function (ok) { return !ok; }).length;
             var hora = new Date().toLocaleTimeString('es-ES');
-            if (!token) marca.textContent = 'Falta el token';
+            if (sesionEstado === 'sin') marca.textContent = 'Falta el token';
             else if (fallos === 0) marca.textContent = 'Actualizado · ' + hora;
             else marca.textContent = fallos + (fallos === 1 ? ' sección sin cargar · ' : ' secciones sin cargar · ') + hora;
           })
@@ -3575,21 +3567,26 @@ ${renderMiniAppScript()}
         evento.preventDefault();
         var campo = document.getElementById('campo-token');
         var valor = campo.value.trim();
-        if (!valor) return;
+        if (!valor || !sesion) return;
         vistaEncargo = nuevaVista();
-        token = valor;
-        var seguimiento = document.getElementById('panel-seguimiento');
-        seguimiento.replaceChildren();
-        finCarga(seguimiento, false);
-        try {
-          window.localStorage.setItem(CLAVE_TOKEN, valor);
-        } catch (error) {}
         campo.value = '';
-        evento.currentTarget.hidden = true;
-        mostrarAviso('');
-        // El formulario se oculta con el foco dentro: pasa al contenido principal.
-        document.getElementById('contenido').focus();
-        refrescarTodo();
+        // Canje por cookie: el token no se guarda en el navegador.
+        sesion.canjear(valor).then(function (r) {
+          if (!r.ok) {
+            sesionEstado = 'sin';
+            pedirToken(r.error || 'Token rechazado: pega el token correcto (PA_WEB_TOKEN).');
+            return;
+          }
+          sesionEstado = 'ok';
+          var seguimiento = document.getElementById('panel-seguimiento');
+          seguimiento.replaceChildren();
+          finCarga(seguimiento, false);
+          document.getElementById('form-token').hidden = true;
+          mostrarAviso('');
+          // El formulario se oculta con el foco dentro: pasa al contenido principal.
+          document.getElementById('contenido').focus();
+          refrescarTodo();
+        });
       });
 
       var temporizadorSesiones = 0;
@@ -3665,8 +3662,12 @@ ${renderMiniAppScript()}
         });
       }
 
-      if (!token) {
-        pedirToken('Falta el token de acceso: pégalo aquí o abre /?token=TU_TOKEN una vez.');
+      if (sesion) {
+        sesion.listo.then(function (estado) {
+          if (estado === 'sin') {
+            pedirToken('Token rechazado: pégalo aquí o abre el panel con «pa panel».');
+          }
+        });
       }
 
       if ('serviceWorker' in navigator) {
@@ -3677,7 +3678,7 @@ ${renderMiniAppScript()}
 
       // Las aprobaciones caducan en minutos: se consultan solas mientras el panel está a la vista.
       window.setInterval(function () {
-        if (document.visibilityState === 'visible' && token) cargarAprobacionesEnSilencio();
+        if (document.visibilityState === 'visible' && sesionEstado !== 'sin') cargarAprobacionesEnSilencio();
       }, 15000);
 
       // Al volver a la pestaña tras tenerla oculta, las aprobaciones se recargan ya (sin esperar hasta 15 s)
@@ -3690,7 +3691,7 @@ ${renderMiniAppScript()}
         }
         var volvio = ocultaDesde > 0;
         ocultaDesde = 0;
-        if (volvio && token) {
+        if (volvio && sesionEstado !== 'sin') {
           cargarAprobacionesEnSilencio();
           cargarRutinas(true);
         }
@@ -3698,6 +3699,7 @@ ${renderMiniAppScript()}
       document.addEventListener('visibilitychange', alCambiarVisibilidad);
 
       refrescarTodo();
+      arranqueHecho = true;
     })();
   </script>
 </body>
