@@ -14,9 +14,11 @@ function clic(variable: string): string {
 }
 
 describe('icono de la bandeja', () => {
-  it('menú en castellano llano con las seis opciones', () => {
+  it('menú en castellano llano con las ocho opciones', () => {
     for (const o of [
       'Abrir panel',
+      'Llamar a Asistenta',
+      'Abrir Orbit',
       'Pausar / Reanudar',
       'Reiniciar',
       'Ver estado',
@@ -64,6 +66,31 @@ describe('icono de la bandeja', () => {
     expect(clic('abrir')).toContain('Show-Aviso $r.Text');
     expect(tray).not.toMatch(/PA_WEB_TOKEN\s*=|token=|vault/i);
     expect(tray.match(/https?:\/\/[^\s"']+/g)).toBeNull();
+  });
+
+  it('llamar: abre la voz del panel local con pa panel voz, sin leer el token', () => {
+    expect(tray).toMatch(/Llamar\s+= @\('panel', 'voz'\)/);
+    expect(clic('llamar')).toContain('Invoke-Pa $Ordenes.Llamar');
+    // Parada: aviso claro en vez de abrir una página muerta.
+    expect(clic('llamar')).toContain('Update-Estado');
+    expect(clic('llamar')).toContain('Asistenta está parada');
+    // Panel apagado o sin configurar: se enseña el motivo que da pa panel.
+    expect(clic('llamar')).toContain('Show-Aviso $texto');
+    expect(clic('llamar')).toContain('el panel local no está configurado');
+  });
+
+  it('orbit: lo lanza oculto con --abrir y es Orbit quien abre su página', () => {
+    expect(tray).toMatch(/Orbit\s+= @\('orbit', '--abrir'\)/);
+    const bloque = clic('orbitItem');
+    // Sin shell ni consola: node y sus argumentos, como Encender.
+    expect(bloque).toContain('Start-Process -FilePath $node');
+    expect(bloque).toContain('-WindowStyle Hidden -PassThru');
+    expect(bloque).toContain('$Ordenes.Orbit');
+    expect(bloque).not.toMatch(/cmd(\.exe)? \/[ck]|powershell|Invoke-Expression/i);
+    // Segundo clic con Orbit vivo: aviso, no otro servidor peleando por el puerto.
+    expect(bloque).toContain('Orbit ya está abierto');
+    // Salir cierra solo el Orbit que lanzó la bandeja.
+    expect(clic('salir')).toContain('$script:orbit.Kill()');
   });
 
   it('las órdenes van sin ventana de consola', () => {
