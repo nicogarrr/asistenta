@@ -2,15 +2,8 @@
 // captures process.env at evaluation time (paths.ts, log.ts). See envfile.ts.
 
 import { createCalendarTriggerTick, startCalendarTriggers } from './calendar-trigger.js';
-import {
-  BOOKS_USAGE,
-  OPENGYM_PAIR_USAGE,
-  OPENGYM_USAGE,
-  STOP_USAGE,
-  WATCHDOG_USAGE,
-} from './cli-uso.js';
+import { BOOKS_USAGE, STOP_USAGE, WATCHDOG_USAGE } from './cli-uso.js';
 import { alCaerConexion, entregarAvisosPendientes } from './conexion-caida.js';
-import { comandoConexiones } from './conexiones/comando.js';
 import { RegistroConexiones, vaultTokenStore } from './conexiones/ficha.js';
 import { crearBotonConexiones } from './conexiones/panel.js';
 import { persistenciaEnFichero, persistenciaUsosEnFichero } from './conexiones/persistencia.js';
@@ -62,20 +55,12 @@ import { arrancaSenuelo, SENUELO_AVISO_FILE } from './senuelo-arranque.js';
 import { foldAccents, sliceSafe } from './text.js';
 import { startWebhookServer, webhookConfig } from './webhook.js';
 import './envfile.js';
-import { execFile, spawn } from 'node:child_process';
+import { execFile } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import {
-  copyFileSync,
-  existsSync,
-  mkdtempSync,
-  realpathSync,
-  rmSync,
-  writeFileSync,
-} from 'node:fs';
+import { copyFileSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
-import { createInterface } from 'node:readline';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import type { AgentTool } from '@earendil-works/pi-agent-core';
 import { loadCalendar } from './agenda/ics.js';
@@ -112,12 +97,8 @@ import {
 } from './boot-notice.js';
 import { BoundedMap } from './bounded-map.js';
 import { composeDailyBriefing, stopBriefingVoice, weatherConfigFromEnv } from './briefing-daily.js';
-import { briefingDoctorLine } from './briefing-env.js';
 import { BrowserService, ownerBrowserProfileKey } from './browser/service.js';
 import { btwFromText } from './btw.js';
-import { emailAuditRecord } from './channels/email.js';
-import { setupEmailChannel } from './channels/email-setup.js';
-import { registrarCanalesExternos } from './channels/externos.js';
 import {
   cleanForTelegram,
   isStatusTitle,
@@ -125,10 +106,7 @@ import {
   shorten,
   stripVoicePrefix,
 } from './channels/formatters.js';
-import { MessageJournal } from './channels/message-journal.js';
 import { permisosListaReply } from './channels/permisos-lista.js';
-import { ChannelRegistry } from './channels/registry.js';
-import { setupSignalChannel } from './channels/signal.js';
 import { quickReplyButtons } from './channels/telegram-respuestas.js';
 import {
   cacheFullReply,
@@ -139,7 +117,6 @@ import {
 } from './channels/telegram-shared.js';
 import type { ChannelAudio, Inbound, Outbound } from './channels/types.js';
 import { chatIdOf, chatKey, parseChatKey } from './channels/types.js';
-import { setupWhatsAppChannel } from './channels/whatsapp.js';
 import { ChatTitulos } from './chat-titulos.js';
 import { aplicarClaveGo } from './clave-panel.js';
 import {
@@ -148,7 +125,7 @@ import {
   fireCommandRoutine,
 } from './command-routine.js';
 import { CompraStore, compraIntent, compraPress, runCompraIntent } from './compra.js';
-import { type Config, loadConfig, resetConfigForTests } from './config.js';
+import { loadConfig, resetConfigForTests } from './config.js';
 import { type ControlStartup, controlledDaemon } from './controlled-daemon.js';
 import type { AgentRunResult } from './core/agent.js';
 import { PersonalAgent } from './core/agent.js';
@@ -157,25 +134,12 @@ import {
   attentionRoute,
   createAttentionJudge,
 } from './core/attention-model.js';
-import {
-  type BudgetBrakeRun,
-  BudgetBrakeStore,
-  budgetBrakeDecision,
-  budgetStatusLine,
-  cheapModelFor,
-  parseBudgetOwnerIntent,
-} from './core/budget-brake.js';
+import { budgetStatusLine, cheapModelFor, parseBudgetOwnerIntent } from './core/budget-brake.js';
 import { sharedCircuitBreaker } from './core/circuit-breaker.js';
 import { MODEL_ERROR_ACTION_LABEL, type ModelErrorAction } from './core/friendly-error.js';
 import { fetchGoQuota } from './core/go-quota.js';
 import { countUnverifiedInSummaries, dedupeNewFacts, splitCaducidad } from './core/history.js';
-import {
-  checkProviderKey,
-  createProviderHandle,
-  goHeaders,
-  isOpenCodeEndpoint,
-} from './core/provider.js';
-import { baseTools } from './core/tool-registry.js';
+import { createProviderHandle, goHeaders, isOpenCodeEndpoint } from './core/provider.js';
 import { recentTurns, usageReport, usageToday } from './core/usage.js';
 import {
   formatGoQuota,
@@ -251,17 +215,10 @@ import { voiceSideInbound, voiceUtteranceTurn } from './daemon/voice-turn.js';
 import { applyConfiguredTimeZone, localDay, localTimeZone, wallHourMinute } from './datecontext.js';
 import { Store } from './db.js';
 import { formatWakes, recordWake, wakesReport } from './despertares.js';
-import { envHashDoctorLine } from './doctor-env-hash.js';
-import { envUnknownKeysDoctorLine } from './doctor-env-keys.js';
-import { envLinesDoctorLine } from './doctor-env-lines.js';
-import { installDoctorLines } from './doctor-install.js';
-import { doctorLinesEs } from './doctor-labels.js';
-import { doctorFetch, telegramDoctorLines } from './doctor-telegram.js';
 import { announceDropped, DROPPED_NOTICE_EVERY_MS } from './dropped-notice.js';
-import { envNumbersDoctorLine, envSwitchesDoctorLine, envSwitchOn } from './env-flags.js';
+import { envSwitchOn } from './env-flags.js';
 import { ASK_QUEUED, ASK_QUEUED_BUSY, handleFeatureAsk } from './evolve/ask.js';
-import { addHypothesis, runEvolution } from './evolve/run.js';
-import { BaseExpertos } from './expertos/base.js';
+import { addHypothesis } from './evolve/run.js';
 import { panelApuntes } from './expertos/panel.js';
 import { textoComandoExperto } from './expertos/turno.js';
 import { createFactorySync } from './factory/loader.js';
@@ -295,14 +252,12 @@ import {
   llegadaFiredText,
   llegadaIntent,
 } from './llegada.js';
-import { endpointKind, llmHealthCommand, providerKeyFor, providerKeySource } from './llm-health.js';
+import { endpointKind, llmHealthCommand, providerKeyFor } from './llm-health.js';
 import { log, logFile } from './log.js';
 import { configurarAdjuntos, raicesPorDefecto } from './mail/adjuntos.js';
-import { loadAccount as loadMailAccount, searchMail, sendMail } from './mail/client.js';
-import { pollGmailCommandMail } from './mail/command-inbox.js';
+import { loadAccount as loadMailAccount, searchMail } from './mail/client.js';
 import { activeDeliveries } from './mail/deliveries.js';
 import { type IdleCursor, loadReadMailAccount, MailIdleTransport } from './mail/idle.js';
-import { loadSendMailAccount } from './mail/reply.js';
 import { mailStatus } from './mail/status.js';
 import { mailAttentionText } from './mail/triage.js';
 import { createMailTriggerFeed, kvSeenIds } from './mail/trigger.js';
@@ -310,21 +265,15 @@ import type { MailMessage } from './mail/types.js';
 import { necesitaIdle, trasAvisos, vigilarLigero } from './mail/vigilar-ligero.js';
 import { parseMcpServers } from './mcp/client.js';
 import { withEmpleo } from './mcp/empleo.js';
-import { mcpHttpDoctorLines, mcpHttpEnabled, parseMcpHttpServers } from './mcp/http-client.js';
+import { mcpHttpEnabled, parseMcpHttpServers } from './mcp/http-client.js';
 import { withRea } from './mcp/rea.js';
-import {
-  closeAllMcpClients,
-  createMcpTools,
-  mcpCommandText,
-  mcpResourcesDoctorLines,
-} from './mcp/tools.js';
+import { closeAllMcpClients, createMcpTools, mcpCommandText } from './mcp/tools.js';
 import { findCurlImpersonate } from './media/download.js';
 import { AudioRecall } from './media/recall.js';
 import { asegurarCarpetaMemoria, diaLocal, escribirIndiceMemoria } from './memory/carpeta.js';
 import { DecisionLedger } from './memory/decisions.js';
 import { DocMemory } from './memory/docs.js';
 import { EntityGraphStore } from './memory/entity-graph.js';
-import { ocrImageBytes } from './memory/images.js';
 import { formatInstinctsNote, InstinctStore } from './memory/instincts.js';
 import { instinctsCommand, instinctsSummaryLine } from './memory/instincts-command.js';
 import {
@@ -390,19 +339,15 @@ import { inQuietHours, type QuietHours } from './ojo.js';
 import { createDownloadsController, getDownloadsEnabled } from './ojo-downloads.js';
 import { AttentionQueue } from './ojo-events.js';
 import { type ScanOutcome, scanScreenOnce } from './ojo-screen.js';
-import { openGymCliError, openGymPaired } from './opengym/cli-text.js';
-import { OpenGymError } from './opengym/client.js';
-import { makeOpenGymClient, NOT_CONFIGURED, pairOpenGym } from './opengym/setup.js';
 import { makeStrangerHint } from './owner-id-hint.js';
 import { unknownCommandText } from './palabras-vigilancia.js';
 import {
   type PanelListenProblem,
   panelBootFacts,
-  panelDoctorLines,
   panelListenProblem,
   panelStartPlan,
 } from './panel-doctor.js';
-import { ensurePanelToken, readPanelToken } from './panel-token.js';
+import { ensurePanelToken } from './panel-token.js';
 import { ensureDirs, paths, REPO_DIR } from './paths.js';
 import { launchPausaHelper, pausaPcButtons } from './pausa-cli.js';
 import {
@@ -414,7 +359,7 @@ import {
   writePausa,
 } from './pausa-pc.js';
 import { pdfToTextIntent } from './pdfmd/chat-intent.js';
-import { Gate, runPermisosCommand } from './permissions.js';
+import { type Gate, runPermisosCommand } from './permissions.js';
 import {
   adaptativaProactividadTurno,
   aprendizajeTurnoPermitido,
@@ -434,7 +379,7 @@ import {
   computerSwitchCommand,
   saveComputerSwitch,
 } from './screen/computer-switch.js';
-import { listCaptureDevices, toPlayableAudio } from './screen/media.js';
+import { toPlayableAudio } from './screen/media.js';
 import {
   construirDashboardMultimodal,
   latenciasMultimodalCompartidas,
@@ -466,7 +411,7 @@ import { steerChat } from './steer.js';
 import { TaskBoard } from './tasks/board.js';
 import { WebDemoRecorder } from './teach-demo-web.js';
 import { startTelegramEstado } from './telegram-estado.js';
-import { timeZoneDoctorLine, withTimeZoneProblem } from './timezone-doctor.js';
+import { withTimeZoneProblem } from './timezone-doctor.js';
 import { refrescarPaginaGastos } from './tools/gastos.js';
 import { createGoalTool } from './tools/goal.js';
 import {
@@ -479,7 +424,7 @@ import {
 // prepara-viaje (docs/prepara-viaje.md), de solo lectura y sin compra, porque el
 // navegador genérico fallaba en silencio con el autocompletado de renfe.com.
 // `searchRenfe` se llama desde src/tools/prepara-viaje.ts; `createRenfeTool` no se cablea.
-import { sandboxDoctorLines, sandboxMode } from './tools/shell-sandbox.js';
+import { sandboxMode } from './tools/shell-sandbox.js';
 import { TraficoVistosStore } from './tools/trafico.js';
 import { createTvTool, tvLastOrderAt } from './tools/tv.js';
 import { geocodePlace } from './tools/weather.js';
@@ -500,16 +445,7 @@ import {
 } from './tv/tv-chat-command.js';
 import { setUndoDir, undoCommand, withCheckpoint } from './undo.js';
 import { SkillUsage, toolUseCounts, USO_VENTANA_MS, usoPanel } from './uso-funciones.js';
-import { Mutex } from './utils.js';
-import {
-  initVault,
-  unlock,
-  vaultDelete,
-  vaultExists,
-  vaultGet,
-  vaultList,
-  vaultSet,
-} from './vault.js';
+import { unlock, vaultDelete, vaultExists, vaultGet, vaultSet } from './vault.js';
 import {
   getOjoEnabled,
   isOwnerDm,
@@ -522,22 +458,14 @@ import { BargeStats, bargeFalseRate } from './voice/barge-stats.js';
 import { createBargeVadScorer } from './voice/barge-vad.js';
 import { type BargeInLevel, ConversationSession } from './voice/conversation.js';
 import { splitPhrases } from './voice/phrases.js';
-import { createDefaultTts } from './voice/piper.js';
 import { plainVoiceError } from './voice/plain-error.js';
 import { precargarOnnxRuntime } from './voice/sherpa.js';
 import { createPersistentMciSpeaker, type Playback } from './voice/speaker.js';
 import { SpeakerVerifier, speakerGateConfigFromEnv } from './voice/speaker-verify.js';
 import { stopSpokenReply } from './voice/stop-speech.js';
-import {
-  precalentarWhisper,
-  SMALL_STT_MODEL,
-  sttModelFromEnv,
-  transcribeVoiceNote,
-  whisperCached,
-} from './voice/stt.js';
+import { transcribeVoiceNote } from './voice/stt.js';
 import { REPLY_TTS_BUDGET_MS, speakWithin } from './voice/tts.js';
 import { speakerProfilesFile } from './voice/voice-cli.js';
-import { createTtsConVozLocal } from './voice/voz-local.js';
 import {
   defaultTranscriber,
   prepareConversationTranscriber,
@@ -642,6 +570,7 @@ Uso:
   pa doctor               revisar la configuración del PC
   pa onboard [--check]    asistente de configuración paso a paso (sin pedir secretos)
   pa security audit       auditoría de seguridad de la configuración (sin imprimir secretos)
+  pa usuarios             personas y roles con acceso (dueño, familia, solo lectura)
   pa panel                abrir el panel web en el navegador (ya con su token)
   pa backup [lista]       copias de seguridad; pa backup verificar [fecha|ultima]; pa backup restaurar <AAAA-MM-DD|ultima> con el daemon parado
   pa auditoria [--tool <n>] [--verdict allow|deny] [--since 24h|7d] [--last N] [--json]  registro de llamadas (solo lectura)
@@ -667,15 +596,7 @@ const PLAYBACK_SUPPRESS_MS = 5 * 60_000;
 const WAKE_TAIL_MS = 2_000;
 
 import { booksSetupCommand } from './books/setup-cli.js';
-import {
-  cliFatalMessage,
-  unknownCommandMessage,
-  vaultEmptyValueText,
-  vaultListText,
-  vaultMissingText,
-  vaultSplitValueText,
-  vaultUsageText,
-} from './cli-messages.js';
+import { cliFatalMessage, unknownCommandMessage } from './cli-messages.js';
 import {
   BackgroundDelegates,
   type BackgroundJob,
@@ -685,15 +606,8 @@ import {
 import { BACKGROUND_JOB_MAX_AGE_MS, BackgroundJobJournal } from './core/background-journal.js';
 import { buildContextNote } from './daemon/context-note.js';
 import { commandRoutineTag, inChatScope } from './daemon/cron-command.js';
-import {
-  approvalsDbPath,
-  createDaemonGate,
-  protectedPaths,
-  secretFilePaths,
-  secretStatePaths,
-} from './daemon/gate.js';
+import { approvalsDbPath, createDaemonGate } from './daemon/gate.js';
 import { inspectionThreadKey } from './daemon/inspection-thread.js';
-import { arrancarNodosDaemon } from './daemon/nodos-wiring.js';
 import { formatSessionHits } from './daemon/session-hits.js';
 import { trimForSpeech } from './daemon/speech-text.js';
 import { tvButtonAction } from './daemon/tv-button.js';
@@ -721,14 +635,23 @@ export { trimForSpeech } from './daemon/speech-text.js';
 export { summarizeTranscript } from './daemon/transcript-summary.js';
 export { type TvButtonAction, tvButtonAction } from './daemon/tv-button.js';
 
-// Fase 1 del troceo de cli.ts: la cola pura y los helpers previos a
-// serveCommand viven en daemon/; aquí se importan para uso interno y se
-// reexportan para no cambiar ningún import existente (tests incluidos).
 import { createBandejaDaemon } from './daemon/bandeja-daemon.js';
 import { askDomain } from './daemon/browser-approval.js';
-
+import { registrarCanalesServe } from './daemon/canales-serve.js';
 import { createComandosCorreoOjo } from './daemon/comandos-correo-ojo.js';
 import { createComandosDirecto } from './daemon/comandos-directo.js';
+import {
+  chatCommand,
+  conexionesCli,
+  doctorCommand,
+  evolveCommand,
+  openGymCommand,
+  pressUpdateButton,
+  runCommand,
+  serveSiPausa,
+  snapshotDepsIntegracion,
+  vaultCommand,
+} from './daemon/comandos-locales.js';
 import { createComandosPantallaTemas } from './daemon/comandos-pantalla-temas.js';
 import { createComandosPersonales } from './daemon/comandos-personales.js';
 import { createComandosRutinas } from './daemon/comandos-rutinas.js';
@@ -740,6 +663,10 @@ import { failedReply } from './daemon/owner-notices.js';
 import { createRunTurn } from './daemon/run-turn.js';
 import { lateSlot } from './daemon/shutdown-late.js';
 import { createSubsistemasFondo } from './daemon/subsistemas-fondo.js';
+// Fase 1 del troceo de cli.ts: la cola pura y los helpers previos a
+// serveCommand viven en daemon/; aquí se importan para uso interno y se
+// reexportan para no cambiar ningún import existente (tests incluidos).
+import { crearExpertosServe, crearSuperficieServe } from './daemon/superficie-serve.js';
 import { createThreadTools, type Thread } from './daemon/thread-tools.js';
 import { runMemoryCommand, safeRemember, VIGILANTE_AGENDA_DAYS } from './daemon/turn-helpers.js';
 import { reminderButtons } from './daemon/watch-buttons.js';
@@ -1023,644 +950,6 @@ export async function main(argv: string[]): Promise<number> {
  * loop needs the repo (it works in git worktrees), which a packaged container does not have.
  * Nothing it finds is merged: a promoted attempt is a branch and a patch for a normal PR.
  */
-async function evolveCommand(args: string[]): Promise<number> {
-  ensureDirs();
-  const i = args.indexOf('--idea');
-  const idea = i >= 0 ? args.slice(i + 1).join(' ') : '';
-  try {
-    if (idea.trim()) addHypothesis(paths.state, idea);
-    const out = await runEvolution({
-      stateDir: paths.state,
-      log: (m) => process.stderr.write(`${m}\n`),
-    });
-    process.stdout.write(`${out.text}\n`);
-    return out.report || !process.env.PA_EVOLVE_PROPOSER ? 0 : 1;
-  } catch (err) {
-    process.stderr.write(`evolve: ${(err as Error).message}\n`);
-    return 1;
-  }
-}
-
-async function openGymCommand(args: string[]): Promise<number> {
-  ensureDirs();
-  const [sub, a, b] = args;
-  try {
-    if (sub === 'pair') {
-      const code = b ?? a;
-      if (!code) {
-        process.stderr.write(`${OPENGYM_PAIR_USAGE}\n`);
-        return 2;
-      }
-      const host = await pairOpenGym(b ? a : undefined, code);
-      process.stdout.write(`${openGymPaired(host)}\n`);
-      return 0;
-    }
-    if (sub === 'status') {
-      const client = await makeOpenGymClient();
-      if (!client) {
-        process.stdout.write(`${NOT_CONFIGURED}\n`);
-        return 1;
-      }
-      const { state, rev } = await client.getState();
-      process.stdout.write(
-        state
-          ? `conectado a openGym (revisión ${rev})\n`
-          : 'conectado, pero sin datos sincronizados\n',
-      );
-      return 0;
-    }
-  } catch (err) {
-    process.stderr.write(`${openGymCliError(err)}\n`);
-    return 1;
-  }
-  process.stderr.write(`${OPENGYM_USAGE}\n`);
-  return 2;
-}
-
-/** pa conexiones [conectar github dueño/repo…]: conectar cuentas sin pegar secretos en el chat. */
-async function conexionesCli(args: string[]): Promise<number> {
-  ensureDirs();
-  const { readSecretStdin } = await import('./vault-stdin.js');
-  const { createInterface } = await import('node:readline/promises');
-  const registro = new RegistroConexiones({
-    tokens: vaultTokenStore({ vaultGet, vaultSet, vaultDelete }),
-    persistencia: persistenciaEnFichero(join(paths.state, 'conexiones.json')),
-    persistenciaUsos: persistenciaUsosEnFichero(join(paths.state, 'conexiones-usos.json')),
-  });
-  return comandoConexiones(args, {
-    registro,
-    leerToken: () => readSecretStdin(process.stdin),
-    preguntar: process.stdin.isTTY
-      ? async (texto) => {
-          const rl = createInterface({ input: process.stdin, output: process.stderr });
-          try {
-            return /^(s|sí|si|y|yes)$/i.test((await rl.question(`${texto} [s/N] `)).trim());
-          } finally {
-            rl.close();
-          }
-        }
-      : null,
-    out: (t) => void process.stdout.write(t),
-    err: (t) => void process.stderr.write(t),
-  });
-}
-
-async function vaultCommand(args: string[]): Promise<number> {
-  if (args[0] === 'set-stdin') {
-    const { setVaultFromStdin } = await import('./vault-stdin.js');
-    await setVaultFromStdin(args.slice(1), process.stdin, async (key, value) => {
-      ensureDirs();
-      await vaultSet(key, value);
-    });
-    process.stdout.write('Secreto guardado. No se muestra su valor.\n');
-    return 0;
-  }
-  ensureDirs();
-  const [sub, key, value] = args;
-
-  if (sub === 'init') {
-    await initVault();
-    process.stdout.write(`Caja fuerte creada en ${paths.vault}\n`);
-    return 0;
-  }
-  if (sub === 'set') {
-    if (!key || value === undefined) {
-      process.stderr.write(
-        'Uso: pa vault set <nombre> <valor>  (mejor: pa vault set-stdin <nombre>, así el valor no queda en el historial)\n',
-      );
-      return 2;
-    }
-    if (args.length > 3) {
-      // Sin comillas, «pa vault set <nombre> abcd efgh ijkl mnop» llegaba en
-      // trozos y se guardaba solo «abcd», sin avisar. Mejor no guardar nada.
-      process.stderr.write(vaultSplitValueText(args.length - 2));
-      return 2;
-    }
-    if (!value.trim()) {
-      // «pa vault set <nombre> %VAR%» con la variable vacía guardaba una clave vacía.
-      process.stderr.write(vaultEmptyValueText());
-      return 2;
-    }
-    await vaultSet(key, value);
-    process.stdout.write(`Guardado: ${key}\n`);
-    return 0;
-  }
-  if (sub === 'get') {
-    if (!key) {
-      process.stderr.write('Uso: pa vault get <nombre>\n');
-      return 2;
-    }
-    const v = await vaultGet(key);
-    if (v === undefined) {
-      process.stderr.write(vaultMissingText(key));
-      return 1;
-    }
-    process.stdout.write(`${v}\n`);
-    return 0;
-  }
-  if (sub === 'list') {
-    process.stdout.write(vaultListText(await vaultList()));
-    return 0;
-  }
-  if (sub === 'rm') {
-    if (!key) {
-      process.stderr.write('Uso: pa vault rm <nombre>\n');
-      return 2;
-    }
-    const removed = await vaultDelete(key);
-    process.stdout.write(removed ? `Borrado: ${key}\n` : vaultMissingText(key));
-    return removed ? 0 : 1;
-  }
-  process.stderr.write(vaultUsageText(sub));
-  return 2;
-}
-
-/**
- * Foto real para onboarding/doctor/auditoría: de la caja fuerte solo
- * nombres y conteos, del token del panel solo su veredicto. Ningún
- * secreto entra en el snapshot ni sale en los textos.
- */
-function snapshotDepsIntegracion() {
-  return {
-    vaultKeys: () => vaultList(),
-    allowlistCount: async () =>
-      ((await vaultGet('telegram:allowedUserIds')) ?? '')
-        .split(',')
-        .map((x) => Number(x.trim()))
-        .filter((n) => Number.isInteger(n) && n > 0).length,
-    duenoIdentificado: async () =>
-      Boolean((await vaultGet('vigilante:ownerUserId'))?.trim()) ||
-      Boolean((await vaultGet('telegram:allowedUserIds'))?.trim()),
-    panelToken: () => readPanelToken(paths.state),
-    daemonCorriendo: () => {
-      try {
-        return existsSync(paths.pidFile);
-      } catch {
-        return false;
-      }
-    },
-  };
-}
-
-async function doctorCommand(): Promise<number> {
-  ensureDirs();
-  const lines: string[] = [];
-  lines.push(...installDoctorLines());
-  lines.push(`state dir       ${paths.state}`);
-  lines.push(
-    `vault           ${vaultExists() ? 'creado' : 'FALTA (doble clic en instalar.bat, o pa vault init)'}`,
-  );
-
-  const keySrc = await providerKeySource(loadConfig().baseUrl);
-  lines.push(
-    `provider key    ${keySrc.source === 'unset' ? `sin poner (${keySrc.hint})` : keySrc.source === 'vault' ? 'guardada en tus claves' : 'puesta en el .env'}`,
-  );
-  if (vaultExists()) lines.push(...(await telegramDoctorLines(vaultGet, doctorFetch())));
-  lines.push(timeZoneDoctorLine());
-  {
-    const { asistentaInstances, instanceChecksEnabled, instancesDoctorLine, listProcesses } =
-      await import('./instancias.js');
-    if (instanceChecksEnabled()) {
-      const extra = instancesDoctorLine(asistentaInstances(await listProcesses()).daemons.length);
-      if (extra) lines.push(extra);
-    }
-  }
-  if (desktopEnabled()) {
-    lines.push(
-      `shell           ${hasPwsh() ? 'PowerShell 7' : 'PowerShell 5.1 (funciona; con PowerShell 7 va mejor)'}`,
-    );
-
-    const screen = new WindowsScreen();
-    try {
-      const size = await screen.screenSize();
-      lines.push(`screen          ${size.width}x${size.height}`);
-      const shot = await screen.screenshot();
-      lines.push(`screenshot      funciona (${shot.width}x${shot.height})`);
-    } catch (err) {
-      lines.push(
-        `screenshot      FALLA: no pude capturar la pantalla${(err as NodeJS.ErrnoException | undefined)?.code ? ` (${(err as NodeJS.ErrnoException).code})` : ''}`,
-      );
-    } finally {
-      await screen.dispose();
-    }
-
-    // Screen recording is what makes /watch work, and its absence is invisible until
-    // someone asks for a video of their screen.
-    lines.push(
-      `screen video    ${ffmpegAvailable() ? 'funciona' : 'FALTA ffmpeg-static (/watch no funcionará)'}`,
-    );
-
-    // Voice is opt-in at the point of use, so the only useful question is whether the
-    // model is already cached. A cold cache means the first voice note pays a download.
-    const sttModel = sttModelFromEnv();
-    const sttName = sttModel === SMALL_STT_MODEL ? 'whisper-small' : 'whisper-large-v3-turbo';
-    lines.push(
-      `voice stt       ${sttName}: ${whisperCached(sttModel) ? 'modelo descargado' : 'modelo aún sin descargar (lo baja la primera nota de voz, necesita internet)'}`,
-    );
-    lines.push('voice tts       la voz de Windows (sin internet, gratis)');
-
-    // Camera and microphone, because "no encuentro ninguna cámara" at the moment the
-    // user asks to be filmed is a much worse answer than this line.
-    const devices = await listCaptureDevices().catch(() => ({ video: null, audio: null }));
-    lines.push(`camera          ${devices.video ?? 'NO ENCONTRADA (/camera no funcionará)'}`);
-    lines.push(
-      `microphone      ${devices.audio ?? 'NO ENCONTRADO (/mic y la palabra de activación no funcionarán)'}`,
-    );
-    lines.push(
-      `wake word       «${(await vaultGet('agent:wakeWord'))?.trim() || 'asistenta'}» (${
-        (await vaultGet('agent:wake')) === 'off' ? 'apagada' : 'encendida'
-      })`,
-    );
-  } else {
-    lines.push(
-      'desktop         off (modo servidor, PA_DESKTOP=off): no miro pantalla, cámara ni micrófono',
-    );
-  }
-
-  lines.push(...(await sandboxDoctorLines()));
-  lines.push(...panelDoctorLines());
-  lines.push(...(await mcpHttpDoctorLines()));
-  lines.push(...mcpResourcesDoctorLines());
-
-  const chromiumDir = join(process.env.LOCALAPPDATA ?? '', 'ms-playwright');
-  lines.push(
-    `browser         ${existsSync(chromiumDir) ? 'chromium instalado' : 'FALTA (ejecuta: npx playwright install chromium)'}`,
-  );
-  lines.push(`cron            ${loadConfig().cron.length} tarea(s) programada(s) en PA_CRON`);
-  if (process.platform === 'win32') {
-    // Docker/OpenCode local encendido yendo por la nube: RAM gastada para nada (docker-local.ts).
-    const { localLlmContainerRunning, unusedLocalLlmDoctorLine } = await import(
-      './docker-local.js'
-    );
-    const docker = unusedLocalLlmDoctorLine(
-      loadConfig().providerPreset ?? 'opencode',
-      await localLlmContainerRunning(),
-    );
-    if (docker) lines.push(docker);
-  }
-  lines.push(
-    `verify actions  ${loadConfig().verifyActions ? 'activado (2 capturas extra por cada acción de teclado o ratón)' : 'desactivado'}`,
-  );
-  // La hora real del resumen: si el dueño dijo «no me escribas antes de las 10», sale a las 10.
-  lines.push(
-    briefingDoctorLine(
-      process.env,
-      new MemorySnapshot({ dir: paths.perfil }).load().split(ENTRY_SEPARATOR),
-    ),
-  );
-  const switchesLine = envSwitchesDoctorLine();
-  if (switchesLine) lines.push(switchesLine);
-  const numbersLine = envNumbersDoctorLine();
-  if (numbersLine) lines.push(numbersLine);
-  const hashLine = envHashDoctorLine();
-  if (hashLine) lines.push(hashLine);
-  const unknownKeysLine = envUnknownKeysDoctorLine();
-  if (unknownKeysLine) lines.push(unknownKeysLine);
-  const envLinesLine = envLinesDoctorLine();
-  if (envLinesLine) lines.push(envLinesLine);
-  lines.push(
-    (await import('./dictado/doctor.js')).dictadoDoctorLine(
-      process.env,
-      process.platform,
-      desktopEnabled(),
-    ),
-  );
-
-  if (desktopEnabled()) {
-    const windows = await listWindows().catch(() => []);
-    lines.push(
-      `open windows    ${windows.length ? windows.map((w) => w.title).join(' | ') : 'ninguna detectada'}`,
-    );
-  }
-
-  process.stdout.write(`${doctorLinesEs(lines).join('\n')}\n`);
-  // Doctor + auditoría de seguridad sobre la foto real (onboarding).
-  const { doctorSeccionIntegracion } = await import('./integracion/index.js');
-  process.stdout.write(await doctorSeccionIntegracion(snapshotDepsIntegracion()));
-  return 0;
-}
-
-function hasPwsh(): boolean {
-  return (
-    existsSync(`${process.env.USERPROFILE}\\.local\\pwsh\\pwsh.exe`) ||
-    existsSync('C:\\Program Files\\PowerShell\\7\\pwsh.exe')
-  );
-}
-
-/**
- * Freno de presupuesto diario (F2) para `pa` local (REPL y `pa run`): la misma
- * decisión que el daemon, leyendo el mismo `<estado>/budget-brake.json`. Sin
- * esto, un `pa run` gastaría con el modelo principal aunque el freno estuviera activo.
- */
-function localBudgetBrake(config: Config): () => BudgetBrakeRun | null {
-  const store = new BudgetBrakeStore(join(paths.state, 'budget-brake.json'));
-  return () => {
-    const decision = budgetBrakeDecision({
-      mode: config.budgetMode,
-      budgetEur: config.dailyBudgetEur,
-      todayCostEur: usageToday().costEur,
-      overrideDay: store.overrideDay(),
-      today: localDay(),
-    });
-    if (!decision.active) return null;
-    const cheap = cheapModelFor(config, config.model);
-    return cheap ? { model: cheap, reason: decision.reason } : null;
-  };
-}
-
-/**
- * The vertical slice: one agent, console input, gate armed, tools registered.
- * Everything else (channels, scheduler) plugs in behind this same shape.
- */
-async function chatCommand(control?: ControlStartup): Promise<number> {
-  // Windows: onnxruntime-node primero, antes que sherpa o whisper (ver sherpa.ts).
-  precargarOnnxRuntime();
-  ensureDirs();
-  const config = loadConfig();
-
-  if (!vaultExists()) {
-    process.stderr.write(`${missingPieceMessage('vault')}\n`);
-    return 1;
-  }
-  await unlock();
-
-  // Refuse to run twice: a second instance sharing channel credentials gets logged out.
-  assertNotRunning(paths.state, 'agent');
-
-  // Sin clave del modelo, fallar YA: antes de beginResources no hay nada abierto y
-  // la consola queda libre al momento (antes, 15 s de retención fail-closed).
-  await checkProviderKey(config);
-  control?.beginResources();
-  const store = new Store();
-  store.sweepExpired();
-
-  const gate = new Gate({
-    allow: ['read', 'list', 'fetch', 'done', 'delegate'],
-    // Reading the screen and reading a public web page are not changes to the world, so
-    // approval. Acting on it does.
-    allowActions: ['computer:screenshot', 'computer:move'],
-    protectedPaths: protectedPaths(),
-    secretPaths: secretStatePaths(),
-    secretFiles: secretFilePaths(),
-    maxAmountCents: 30_000,
-    // Reads the same standing grants the daemon writes, and nothing more: the console
-    // has no scope buttons, so it never records one. They apply here because "always"
-    // is a statement about the tool, not about the process that happened to ask.
-    dbPath: approvalsDbPath(),
-    // Console mode has a human at the keyboard, so asking is always possible.
-    approver: async (call, reason) => {
-      const answer = await askYesNo(`allow ${call.tool}? (${reason})`);
-      return answer;
-    },
-  });
-
-  const screen = new WindowsScreen();
-  // The session every approval is scoped to. The computer tool's batch gate must
-  // use the SAME session the agent below is created with, or a batch's sub-actions
-  // would miss the approvals and grant windows the outer call already earned. With
-  // no gate at all the batch fails closed and runs nothing, which is exactly the
-  // bug this wiring prevents.
-  const sessionId = 'local';
-  let factorySyncLocal: () => Promise<void> = async () => {};
-  const tools = baseTools({
-    config,
-    screen,
-    computerGate: (call) => gate.check(sessionId, { ...call, actor: 'asistenta' }),
-    delegate: delegateTool(config),
-    onFactoryChange: () => void factorySyncLocal(),
-  });
-
-  // Mismo harness que el daemon: antes `pa chat`/`pa run` mandaban todos los
-  // esquemas eager en cada turno, también con modelo fuerte.
-  const harness = resolveHarness(process.env, config);
-  const toolOptions = harnessToolOptions(harness, process.env);
-  log.info('harness', {
-    mode: harness.mode,
-    requested: harness.requested,
-    reason: harness.reason,
-    deferTools: toolOptions.deferTools,
-    autoLoadTools: toolOptions.autoLoadTools,
-  });
-  const agent = await PersonalAgent.create(config, tools, gate, 'local', {
-    sessionId,
-    ...toolOptions,
-    // Freno de presupuesto diario (F2): como en el daemon.
-    budgetBrake: localBudgetBrake(config),
-  });
-  factorySyncLocal = createFactorySync(
-    (t) => agent.registerFactoryTool(t),
-    (n) => agent.unregisterFactoryTool(n),
-  );
-  await factorySyncLocal();
-
-  const rl = createInterface({ input: process.stdin, output: process.stdout, prompt: '> ' });
-  let activeTurn: Promise<unknown> | undefined;
-  const lifecycle = installLifecycle({
-    name: 'agent',
-    onShutdown: async () => {
-      agent.abort('external');
-      rl.close();
-      await activeTurn?.catch(() => {});
-      await screen.dispose();
-      store.close();
-      log.info('shutdown complete');
-    },
-  });
-
-  control?.attach(lifecycle);
-  control?.ready();
-  rl.prompt();
-
-  for await (const line of rl) {
-    const text = line.trim();
-    if (text === '/quit' || text === '/exit') break;
-    if (!text) {
-      rl.prompt();
-      continue;
-    }
-    try {
-      const pending = agent.run(text);
-      activeTurn = pending;
-      const result = await pending;
-      activeTurn = undefined;
-      log.info('turn done', {
-        tools: result.toolCalls,
-        blocked: result.blocked,
-        stopReason: result.stopReason,
-        error: result.error,
-      });
-    } catch (err) {
-      log.error('turn threw', { err });
-    }
-    rl.prompt();
-  }
-
-  rl.close();
-  lifecycle.stop('stdin-closed');
-  await lifecycle.done;
-  return 0;
-}
-
-async function askYesNo(question: string): Promise<boolean> {
-  const { createInterface } = await import('node:readline');
-  process.stdout.write(`${question} [y/N] `);
-  const rl = createInterface({ input: process.stdin, output: process.stdout });
-  const answer = await new Promise<string>((r) => rl.question('', r));
-  rl.close();
-  return /^y(es)?$/i.test(answer.trim());
-}
-
-async function runCommand(prompt: string): Promise<number> {
-  if (!prompt.trim()) {
-    process.stderr.write('usage: pa run "<prompt>"\n');
-    return 2;
-  }
-  ensureDirs();
-  const config = loadConfig();
-  if (!vaultExists()) {
-    process.stderr.write(`${missingPieceMessage('vault')}\n`);
-    return 1;
-  }
-  await unlock();
-
-  const store = new Store();
-  const gate = new Gate({
-    allow: ['read', 'list', 'fetch', 'done', 'delegate'],
-    // Reading the screen and reading a public web page are not changes to the world, so
-    // approval. Acting on it does.
-    allowActions: ['computer:screenshot', 'computer:move'],
-    protectedPaths: protectedPaths(),
-    secretPaths: secretStatePaths(),
-    secretFiles: secretFilePaths(),
-    maxAmountCents: 30_000,
-    // Unattended one-shot run: there is no human at the keyboard, so anything that
-    // would need approval is refused rather than guessed at. Screenshot and read
-    // stay available, which is enough for reconnaissance without letting the agent
-    // change anything.
-    //
-    // No dbPath on purpose. `pa run` is documented as unattended and read-only: it has
-    // no approver, so a standing `always` for `shell` granted over Telegram would turn
-    // a deliberate refusal here into silent command execution. The standing grants
-    // belong to the modes where a human is present to make them.
-    approver: undefined,
-  });
-  const screen = new WindowsScreen();
-  // Same wiring as chatCommand: the batch gate has to share the agent's session so
-  // sub-actions see the same decisions, and an unwired gate blocks every batch.
-  const sessionId = 'run';
-  let factorySyncRun: () => Promise<void> = async () => {};
-  const tools = baseTools({
-    config,
-    screen,
-    computerGate: (call) => gate.check(sessionId, { ...call, actor: 'asistenta' }),
-    delegate: delegateTool(config),
-    onFactoryChange: () => void factorySyncRun(),
-  });
-
-  // Mismo harness que el daemon: antes `pa chat`/`pa run` mandaban todos los
-  // esquemas eager en cada turno, también con modelo fuerte.
-  const harness = resolveHarness(process.env, config);
-  const toolOptions = harnessToolOptions(harness, process.env);
-  log.info('harness', {
-    mode: harness.mode,
-    requested: harness.requested,
-    reason: harness.reason,
-    deferTools: toolOptions.deferTools,
-    autoLoadTools: toolOptions.autoLoadTools,
-  });
-  const agent = await PersonalAgent.create(config, tools, gate, 'local', {
-    sessionId,
-    ...toolOptions,
-    // Freno de presupuesto diario (F2): como en el daemon.
-    budgetBrake: localBudgetBrake(config),
-  });
-  factorySyncRun = createFactorySync(
-    (t) => agent.registerFactoryTool(t),
-    (n) => agent.unregisterFactoryTool(n),
-  );
-  await factorySyncRun();
-  const result = await agent.run(prompt);
-
-  // The final answer goes to stdout as plain text so `pa run` is usable in a
-  // pipeline; the JSON log lines above it are the machine-readable channel.
-  if (result.text.trim()) process.stdout.write(`${result.text.trim()}\n`);
-  if (result.error) {
-    process.stderr.write(`run failed: ${result.error}\n`);
-  }
-
-  await screen.dispose();
-  store.close();
-  return result.error ? 1 : 0;
-}
-
-/**
- * The daemon.
- *
- * One agent per authorised chat, kept in a map keyed by chat. That matters for two
- * reasons: each chat has its own conversation history, and the gate's "approved
- * once" memo is scoped per session, so approving a click in one chat never carries
- * over to another.
- *
- * Serialised per chat. Two turns running concurrently in the same conversation
- * would interleave tool calls against the same desktop cursor, which is exactly how
- * an agent ends up clicking something it did not mean to.
- */
-
-/**
- * The daemon.
- *
- * Conversations are threads, not chats. The user can drop several independent
- * requests and each is answered in its own context, quoting the message it answers,
- * which is the whole point: a chat-scoped agent can only ever hold one conversation,
- * so a second request either contaminates the first or waits behind it.
- *
- * Two ordering rules, and the difference matters:
- *
- * - Turns inside one thread are serialised, so a conversation never talks over
- *   itself.
- * - Turns in *different* threads run concurrently, but every tool that touches the
- *   machine (mouse, keyboard, shell, browser, writes) runs under one mutex. There is
- *   exactly one cursor and one screen, so two conversations may think at the same
- *   time but may never act at the same time.
- */
-
-// «🔄 Buscar actualización ahora», /actualizar y la herramienta «actualizarme»: uno por
-// daemon (recuerda la búsqueda en marcha, así dos toques no lanzan dos actualizadores).
-let updateButtonPress:
-  | ReturnType<typeof import('./autoupdate-boton.js').createUpdateButton>
-  | undefined;
-
-async function pressUpdateButton(
-  data: string,
-  isOwner: boolean,
-): Promise<import('./autoupdate-boton.js').UpdateButtonReply> {
-  const { createUpdateButton } = await import('./autoupdate-boton.js');
-  const { autostartRepo } = await import('./autostart.js');
-  updateButtonPress ??= createUpdateButton({
-    stateDir: paths.state,
-    platform: process.platform,
-    env: process.env,
-    now: Date.now,
-    // Aparte y desligado: espera a que acabe el turno, para este daemon, instala y lo
-    // vuelve a arrancar (y vuelve atrás si algo falla).
-    launch: (onExit, expectedCommit) => {
-      const child = spawn(
-        process.execPath,
-        [
-          join(autostartRepo(), 'dist', 'cli.js'),
-          'autoupdate',
-          'boton',
-          ...(expectedCommit ? [expectedCommit] : []),
-        ],
-        { detached: true, stdio: 'ignore', windowsHide: true },
-      );
-      child.once('exit', onExit);
-      child.once('error', onExit);
-      child.unref();
-    },
-  });
-  return updateButtonPress({ data, isOwner });
-}
 
 /**
  * The daemon.
@@ -1711,26 +1000,8 @@ async function serveCommand(control?: ControlStartup): Promise<number> {
     return 1;
   }
 
-  // PC en pausa (⏸️ de Telegram, pausa-pc.ts): solo Telegram para el dueño, hasta «Levantar».
-  // Va antes del modelo: en pausa no se carga nada más, ni siquiera el proveedor.
-  {
-    const { readPausa } = await import('./pausa-pc.js');
-    if (readPausa(paths.state) && process.env.PA_QA_CHANNEL !== '1') {
-      const { servePausa } = await import('./pausa-cli.js');
-      const ownerSet = Number((await vaultGet('vigilante:ownerUserId').catch(() => ''))?.trim());
-      return servePausa({
-        stateDir: paths.state,
-        token,
-        allowed,
-        ownerId: resolveOwnerUserId(
-          allowed,
-          Number.isSafeInteger(ownerSet) && ownerSet > 0 ? ownerSet : null,
-        ),
-        control,
-        timeZone: localTimeZone(),
-      });
-    }
-  }
+  const pausa = await serveSiPausa({ token, allowed, control });
+  if (pausa !== null) return pausa;
 
   // Resolve credentials before announcing readiness or creating a thread.
   // Provider construction does not issue a billable model request.
@@ -1968,196 +1239,24 @@ async function serveCommand(control?: ControlStartup): Promise<number> {
   const adoptedServices = new ServiceStore({ dir: join(paths.state, 'services') });
   const actions = new ActionLog({ file: join(paths.state, 'actions.jsonl') });
 
-  // El dueño, como en el vigilante: allowlist de un solo usuario o `vigilante:ownerUserId`.
-  const gateOwnerConfigured = Number((await vaultGet('vigilante:ownerUserId'))?.trim());
-  const gateOwnerId = resolveOwnerUserId(
-    allowed,
-    Number.isSafeInteger(gateOwnerConfigured) && gateOwnerConfigured > 0
-      ? gateOwnerConfigured
-      : null,
-  );
+  const {
+    gateOwnerId,
+    telegram,
+    TelegramChannel,
+    sendDefinitelyFailed,
+    gymDeps,
+    registry,
+    whatsAppSetup,
+    nodosDaemon,
+  } = await registrarCanalesServe({ allowed, token, actions });
 
-  // Canal de QA solo en la sandbox (PA_QA_CHANNEL=1): mismo pipeline, entrada y salida por ficheros.
-  // grammY (~35 módulos) solo se carga aquí, al arrancar el canal: `pa ayuda` y las
-  // demás órdenes que no abren Telegram no lo pagan (ver channels/telegram-shared.ts).
-  const { TelegramChannel, sendDefinitelyFailed } = await import('./channels/telegram.js');
-  const telegram =
-    process.env.PA_QA_CHANNEL === '1'
-      ? new (await import('./channels/qa.js')).QaChannel({
-          token,
-          allowedUserIds: allowed,
-          dir: join(paths.state, 'qa'),
-        })
-      : new TelegramChannel({
-          token,
-          allowedUserIds: allowed,
-          ...(gateOwnerId !== null ? { ownerUserId: gateOwnerId } : {}),
-          // Reacciones (👎/🤔) a respuestas de antes de un reinicio: telegram-enviados.ts.
-          sentTextsFile: join(paths.state, 'telegram-respuestas-recientes.json'),
-        });
+  const { screen, tts, calentarVoz, machine, brakeStore, budgetBrakeActive, budgetBrakeRun } =
+    crearSuperficieServe({ config });
 
-  /** Estado de openGym (solo lectura). Lanza OpenGymError con el motivo si no se puede. */
-  const gymDeps = {
-    load: async () => {
-      const client = await makeOpenGymClient();
-      if (!client) throw new OpenGymError('config', NOT_CONFIGURED);
-      return (await client.getState()).state;
-    },
-  };
-  // Journal multicanal: dedup de entrantes que reentregan (correo/WhatsApp/
-  // Signal) y registro de mensajes sin guardar el texto. Ver docs/mensajeria.md.
-  const registry = new ChannelRegistry({
-    journal: new MessageJournal(join(paths.state, 'mensajes-journal.jsonl')),
+  const { fullControl, ocrAvailability, baseExpertos, voiceDefault } = await crearExpertosServe({
+    desktop,
+    semanticRecall,
   });
-  registry.register(telegram);
-  // F10: correo como canal (apagado salvo PA_CORREO_CANAL=1; solo remitentes de la lista con dkim=pass).
-  const emailSetup = await setupEmailChannel({
-    stateDir: paths.state,
-    loadRead: () => loadReadMailAccount(),
-    loadSend: () => loadSendMailAccount(),
-    send: (account, req) => sendMail(account, req),
-    poll: (account, cursorFile) => pollGmailCommandMail(account, cursorFile),
-    audit: (e) => {
-      if (e.accepted) {
-        log.info('correo canal: aceptado', e);
-        return;
-      }
-      log.warn('correo canal: ignorado', e);
-      actions.record(emailAuditRecord(e));
-    },
-  });
-  if (emailSetup.channel) registry.register(emailSetup.channel);
-  else if (process.env.PA_CORREO_CANAL === '1')
-    log.warn('correo canal sin arrancar', { reason: emailSetup.reason });
-  // WhatsApp/Signal: adaptadores completos tras flag apagado; sin flag no se
-  // registra nada ni se toca ninguna cuenta (docs/mensajeria.md).
-  const whatsAppSetup = setupWhatsAppChannel();
-  if (whatsAppSetup.channel) registry.register(whatsAppSetup.channel);
-  else if (process.env.PA_WHATSAPP_CANAL === '1')
-    log.warn('whatsapp canal sin arrancar', { reason: whatsAppSetup.reason });
-  const signalSetup = setupSignalChannel();
-  if (signalSetup.channel) registry.register(signalSetup.channel);
-  else if (process.env.PA_SIGNAL_CANAL === '1')
-    log.warn('signal canal sin arrancar', { reason: signalSetup.reason });
-  // Slack/Discord/Matrix/WebChat: API oficial o protocolo estándar, cada
-  // uno tras su flag apagado y por la puerta del manifiesto. Con flag y
-  // sin cuenta del dueño, el motivo queda en el log (docs/mensajeria.md).
-  for (const estado of await registrarCanalesExternos(registry)) {
-    if (estado.registrado) log.info('canal externo registrado', { canal: estado.canal });
-    else if (estado.reason)
-      log.warn('canal externo sin arrancar', { canal: estado.canal, reason: estado.reason });
-  }
-  // Nodos emparejados por WebSocket loopback/Tailscale (PA_NODOS_WS=1):
-  // identidad unificada con el registro de dispositivos y Gate al dueño
-  // en cada comando sensible, sin alcance reutilizable.
-  const nodosDaemon = await arrancarNodosDaemon({
-    stateDir: paths.state,
-    preguntar:
-      gateOwnerId !== null
-        ? async (pregunta) => {
-            const choice = await telegram.offerApproval(
-              randomUUID(),
-              String(gateOwnerId),
-              pregunta,
-              { askScope: false, thumbOk: false },
-            );
-            return choice.approved;
-          }
-        : undefined,
-  });
-  if (!nodosDaemon.nodos && process.env.PA_NODOS_WS === '1')
-    log.warn('nodos sin arrancar', { reason: nodosDaemon.reason });
-
-  const screen = new WindowsScreen();
-  // Voz local (sherpa-onnx) primero; mientras se descarga o si falla, la de siempre.
-  const tts = createTtsConVozLocal(process.env, {
-    respaldo: createDefaultTts(process.env, {
-      onFallback: (err) => log.warn('tts fallback', { err }),
-    }),
-    onFallback: (err) => log.warn('voz local: fallback', { err }),
-  });
-  // Al arrancar (también tras autoactualizar) baja la voz si falta o cambió; no bloquea.
-  void tts.precargar();
-  /** Última vez que se precargó whisper y la voz (al arrancar o al abrir /voz). */
-  let vozCalentadaEn = 0;
-  /**
-   * Whisper y la voz cargados ya (como mucho una vez cada 5 min), para que la primera
-   * nota no espere a cargarlos. La voz nueva se descarga si falta; mientras, habla la de
-   * siempre (createTtsConVozLocal).
-   */
-  const calentarVoz = (por: string): void => {
-    // Whisper siempre (si ya está cargado no cuesta nada y aplaza soltarlo: con /voz
-    // abierta el grande no se descarga de memoria; recargarlo tardaba hasta 2 min).
-    void precalentarWhisper().then(
-      (modelo) => log.debug('voz: whisper listo', { modelo, por }),
-      (err: unknown) => log.warn('voz: no pude precargar whisper', { err: String(err), por }),
-    );
-    const ahora = Date.now();
-    if (ahora - vozCalentadaEn < 5 * 60_000) return;
-    vozCalentadaEn = ahora;
-    // Con la voz local ya bajada, una frase de prueba deja el motor cargado (en frío,
-    // la primera frase tardaba ~8 s con 4 núcleos).
-    void tts.precargar().then((lista) =>
-      lista
-        ? tts.speak('Vale.').then(
-            () => undefined,
-            () => undefined,
-          )
-        : undefined,
-    );
-  };
-  // Al arrancar (Nico, 7 nov: «tarda muchísimo en contestarme al hablar»), no en la
-  // primera nota. Tras 20 s para no frenar el arranque; PA_VOZ_PRECALENTAR=0 lo apaga.
-  if ((process.env.PA_VOZ_PRECALENTAR ?? '').trim() !== '0') {
-    setTimeout(() => calentarVoz('arranque'), 20_000).unref?.();
-  }
-
-  /**
-   * One mutex for everything that moves the machine. Reasoning runs outside it;
-   * acting does not. A 90-second browser task therefore no longer blocks the user
-   * from asking a second question that only needs a sentence.
-   */
-  const machine = new Mutex();
-  /**
-   * Freno de presupuesto diario (F2): override del dueño («seguir igual hoy»)
-   * y trabajo de fondo aplazado, en `<estado>/budget-brake.json`. Solo el
-   * daemon lo escribe; `pa run` y la REPL leen el mismo fichero.
-   */
-  const brakeStore = new BudgetBrakeStore(join(paths.state, 'budget-brake.json'));
-  /** ¿Está el freno activo ahora? Se lee en cada consulta: el gasto de hoy crece. */
-  const budgetBrakeActive = (): boolean =>
-    budgetBrakeDecision({
-      mode: config.budgetMode,
-      budgetEur: config.dailyBudgetEur,
-      todayCostEur: usageToday().costEur,
-      overrideDay: brakeStore.overrideDay(),
-      today: localDay(),
-    }).active;
-  /** Lo que el agente necesita para degradar un turno, o null si no toca. */
-  const budgetBrakeRun = (): BudgetBrakeRun | null => {
-    if (!budgetBrakeActive()) return null;
-    const cheap = cheapModelFor(config, config.model);
-    return cheap ? { model: cheap, reason: 'presupuesto diario superado' } : null;
-  };
-
-  const fullControl = (await vaultGet('agent:fullControl')) === 'true';
-  const ocrAvailability = desktop ? await ocrAvailable().catch(() => false) : false;
-  // Apuntes por tema («modo experto»): una carpeta por tema con sus PDF, Word, textos y
-  // fotos; se busca en ellos antes de contestar y se cita archivo y página.
-  const baseExpertos = new BaseExpertos({
-    root: process.env.PA_EXPERTOS_DIR?.trim() || join(paths.state, 'expertos'),
-    dbPath: join(paths.docs, 'expertos.sqlite'),
-    embedder: semanticRecall,
-    ocr: async (bytes, ext) => {
-      const out = await ocrImageBytes(bytes, `image/${ext === 'jpg' ? 'jpeg' : ext}`, {
-        ocrAvailable: async () => ocrAvailability,
-        ocrImage,
-      });
-      return out.status === 'ok' ? out.text : null;
-    },
-  });
-  // Voz solo si Nico la pide (o activa /voz on): por defecto, texto.
-  const voiceDefault = (await vaultGet('agent:voice')) === 'on';
   /** Mensajes en los que Nico pidió la respuesta en voz o dijo que conduce. */
   const voiceAsked = new Set<string>();
   /** Turnos que fallaron sin reintento automático: su respuesta lleva «🔄 Reintentar». */

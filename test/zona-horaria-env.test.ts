@@ -50,7 +50,10 @@ describe('PA_TIMEZONE mal puesta', () => {
   });
 
   it('cli.ts lo conecta al doctor y al aviso de arranque', () => {
-    const src = readFileSync(join(__dirname, '..', 'src', 'cli.ts'), 'utf8');
+    // Troceo PR5: doctor en comandos-locales; aviso de arranque en cli.ts.
+    const src =
+      readFileSync(join(__dirname, '..', 'src', 'cli.ts'), 'utf8') +
+      readFileSync(join(__dirname, '..', 'src', 'daemon', 'comandos-locales.ts'), 'utf8');
     expect(src).toContain('lines.push(timeZoneDoctorLine());');
     expect(src).toContain('problems: withTimeZoneProblem(panel.problems),');
   });

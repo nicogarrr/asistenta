@@ -51,7 +51,7 @@ describe('pa doctor: un «#» sin comillas corta el valor del .env', () => {
   });
 
   it('pa doctor la muestra', () => {
-    const cli = readFileSync(new URL('../src/cli.ts', import.meta.url), 'utf8');
+    const cli = readFileSync(new URL('../src/daemon/comandos-locales.ts', import.meta.url), 'utf8'); // troceo PR5: doctorCommand vive ahí;
     expect(cli).toMatch(/envHashDoctorLine\(\)/);
   });
 });

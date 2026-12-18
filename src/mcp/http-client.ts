@@ -34,6 +34,9 @@ import {
   parseToolList,
 } from './client.js';
 import { NEEDS_CONNECT, refreshMcpToken } from './oauth.js';
+import { checkMcpUrl } from './url.js';
+
+export { checkMcpUrl } from './url.js';
 
 /** Configuracion de un servidor MCP remoto (entrada de PA_MCP_SERVERS con `url`). */
 export interface McpHttpServerConfig {
@@ -92,22 +95,6 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 /** true si PA_MCP_HTTP activa el transporte HTTP (apagado por defecto). */
 export function mcpHttpEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
   return (env.PA_MCP_HTTP ?? '').trim() === '1';
-}
-
-/** `https:` siempre; `http:` solo hacia el propio equipo. Devuelve null si no vale. */
-export function checkMcpUrl(raw: string): URL | null {
-  let url: URL;
-  try {
-    url = new URL(raw);
-  } catch {
-    return null;
-  }
-  if (url.username || url.password) return null;
-  if (url.protocol === 'https:') return url;
-  if (url.protocol !== 'http:') return null;
-  const host = url.hostname.toLowerCase().replace(/\.$/, '');
-  if (host === 'localhost' || host === '[::1]' || /^127\.\d+\.\d+\.\d+$/.test(host)) return url;
-  return null;
 }
 
 /** Entrada HTTP de PA_MCP_SERVERS que no se usa, con el motivo (para `pa doctor`). */

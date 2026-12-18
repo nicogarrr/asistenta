@@ -22,8 +22,7 @@
  */
 import { accessSync, constants } from 'node:fs';
 import { delimiter, join } from 'node:path';
-import type { ChannelRegistry } from '../channels/registry.js';
-import type { ChannelAdapter } from '../channels/types.js';
+import type { ChannelAdapter, ChannelRegistryLike } from '../channels/types.js';
 import type { AgentBinding, AgentRegistry, BindingQuery } from '../multiagente/bindings.js';
 import type { SkillDraft } from '../skills/types.js';
 import type { CapacidadPlugin, TipoPeer } from './manifiesto.js';
@@ -274,7 +273,7 @@ export function admitirSkillMdParaStore(
  * por su cuenta saltándose licencia/hash/capacidades.
  */
 export async function registrarAdaptadorConManifiesto(
-  canales: ChannelRegistry,
+  canales: ChannelRegistryLike,
   plugins: RegistroPlugins,
   adaptador: ChannelAdapter,
   manifiestoCrudo: unknown,

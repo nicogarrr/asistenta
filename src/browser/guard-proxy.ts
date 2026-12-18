@@ -17,9 +17,9 @@
 import type { ClientRequest, IncomingMessage, Server } from 'node:http';
 import { type AddressInfo, connect, type Socket } from 'node:net';
 import { defaultHostResolver } from '../host-resolver.js';
+import { isPublicIp } from '../ip-publica.js';
 import { log } from '../log.js';
 import { createServer, request as httpRequest } from '../node-http.js';
-import { isPublicIp } from '../tools/fetch.js';
 
 export type ProxyResolver = (host: string) => Promise<string[]>;
 

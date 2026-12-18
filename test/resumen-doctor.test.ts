@@ -57,7 +57,7 @@ describe('pa doctor: resumen de la mañana', () => {
   });
 
   it('cli.ts lo añade a pa doctor', () => {
-    const src = readFileSync(join(__dirname, '..', 'src', 'cli.ts'), 'utf8');
+    const src = readFileSync(join(__dirname, '..', 'src', 'daemon', 'comandos-locales.ts'), 'utf8'); // troceo PR5: doctorCommand vive ahí
     expect(src).toMatch(
       /lines\.push\(\s*briefingDoctorLine\(\s*process\.env,\s*new MemorySnapshot\(/,
     );

@@ -6,8 +6,12 @@ import { promisify } from 'node:util';
 import { childEnv } from '../child-env.js';
 import { log } from '../log.js';
 import { sliceSafe } from '../text.js';
-import type { ScreenBackend } from '../tools/computer.js';
-import { TypePartialCancel, UiaOutcomeUnknown, VerifiedTypeTargetLost } from '../tools/computer.js';
+import {
+  type ScreenBackend,
+  TypePartialCancel,
+  UiaOutcomeUnknown,
+  VerifiedTypeTargetLost,
+} from './backend.js';
 import { focoScript, parseFoco, type VentanaFoco } from './foco.js';
 import {
   escapeForSendKeys,

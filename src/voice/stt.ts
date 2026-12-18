@@ -22,21 +22,9 @@ import {
   openRouterSttModelo,
 } from './openrouter-stt.js';
 import { createSonioxStt, sonioxHabilitado } from './soniox.js';
+import type { Stt, SttResult } from './stt-tipos.js';
 
-export interface SttResult {
-  text: string;
-  language?: string;
-  durationSeconds: number;
-  /** Set when the audio was longer than the decode cap and only its head was read. */
-  truncated?: boolean;
-  /** Aviso para el dueño (una vez): se está bajando el modelo grande. */
-  notice?: string;
-}
-
-export interface Stt {
-  name: string;
-  transcribe(input: Buffer, opts?: { mimeType?: string }): Promise<SttResult>;
-}
+export type { Stt, SttResult } from './stt-tipos.js';
 
 export interface UtteranceGapOptions {
   /** Silencio que separa dos frases. Por defecto 300 ms. */

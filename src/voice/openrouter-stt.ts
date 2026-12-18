@@ -22,7 +22,7 @@
  */
 
 import { log } from '../log.js';
-import type { Stt, SttResult } from './stt.js';
+import type { Stt, SttResult } from './stt-tipos.js';
 
 export const OPENROUTER_STT_URL = 'https://openrouter.ai/api/v1/audio/transcriptions';
 

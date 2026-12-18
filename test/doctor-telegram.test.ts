@@ -57,7 +57,7 @@ describe('pa doctor: Telegram', () => {
   });
 
   it('pa doctor las incluye', () => {
-    const src = readFileSync(join(__dirname, '..', 'src', 'cli.ts'), 'utf8');
+    const src = readFileSync(join(__dirname, '..', 'src', 'daemon', 'comandos-locales.ts'), 'utf8'); // troceo PR5: doctorCommand vive ahí
     expect(src).toContain(
       'if (vaultExists()) lines.push(...(await telegramDoctorLines(vaultGet, doctorFetch())));',
     );

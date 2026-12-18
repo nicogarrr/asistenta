@@ -25,8 +25,7 @@ import { canalPuedeAprobar } from '../canales/politica.js';
 import { DraftStream } from '../daemon/telegram-stream.js';
 import { approvalCapableChannels, capabilitiesFor } from './capabilities.js';
 import type { MessageJournal } from './message-journal.js';
-import type { ChannelRegistry } from './registry.js';
-import type { ApprovalRequest, Inbound, Outbound } from './types.js';
+import type { ApprovalRequest, ChannelRegistryLike, Inbound, Outbound } from './types.js';
 
 /** Adaptador con borrador editable (firma real de Telegram). El resto no lo implementa. */
 interface DraftCapable {
@@ -55,13 +54,13 @@ export function chunkForChannel(text: string, max: number): string[] {
 }
 
 export interface GatewayDeps {
-  registry: ChannelRegistry;
+  registry: ChannelRegistryLike;
   journal?: MessageJournal;
   env?: NodeJS.ProcessEnv;
 }
 
 export class MessageGateway {
-  readonly #registry: ChannelRegistry;
+  readonly #registry: ChannelRegistryLike;
   readonly #journal?: MessageJournal;
   readonly #env: NodeJS.ProcessEnv;
 
