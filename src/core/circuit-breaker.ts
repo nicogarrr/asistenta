@@ -6,11 +6,17 @@
  * respaldo disponible durante la ventana de enfriamiento. Si todos los
  * candidatos están abiertos, nunca bloquea a ciegas: elige el que menos
  * tiempo restante tenga.
+ *
+ * Un 402 (sin saldo) es su propia clase `billing`: abre al PRIMER fallo con
+ * el enfriamiento largo, porque reintentar el mismo destino no crea saldo y
+ * el turno siguiente debe ir directo al respaldo configurado en vez de
+ * volver a morir contra el principal. La cuota 429 conserva su umbral de 2:
+ * puede ser un límite pasajero y rotar clave o esperar sí ayuda ahí.
  */
 
-import { isContextOverflow } from './retry.js';
+import { isBillingError, isContextOverflow } from './retry.js';
 
-export type CircuitFailureKind = 'rate_limit' | 'outage' | 'quota' | 'auth';
+export type CircuitFailureKind = 'rate_limit' | 'outage' | 'quota' | 'auth' | 'billing';
 
 export interface CircuitState {
   failures: number;
@@ -21,11 +27,11 @@ export interface CircuitState {
 export interface CircuitBreakerOptions {
   /** Enfriamiento por defecto para `rate_limit` y `outage` (ms). Por defecto 60_000. */
   cooldownMs?: number;
-  /** Enfriamiento por defecto para `quota` y `auth` (ms). Por defecto 180_000. */
+  /** Enfriamiento por defecto para `quota`, `auth` y `billing` (ms). Por defecto 180_000. */
   longCooldownMs?: number;
   /** Fallos consecutivos para abrir en `rate_limit` / `outage`. Por defecto 2. */
   failureThreshold?: number;
-  /** Fallos consecutivos para abrir en `quota` / `auth`. Por defecto 1. */
+  /** Fallos consecutivos para abrir en `auth` / `billing`. Por defecto 1. */
   longFailureThreshold?: number;
   /** Sobreescritura opcional por clase de fallo. */
   cooldownByKind?: Partial<Record<CircuitFailureKind, number>>;
@@ -40,11 +46,12 @@ const DEFAULT_LONG_COOLDOWN_MS = 180_000;
 const DEFAULT_SHORT_THRESHOLD = 2;
 const DEFAULT_QUOTA_THRESHOLD = 2;
 const DEFAULT_AUTH_THRESHOLD = 1;
+const DEFAULT_BILLING_THRESHOLD = 1;
 
 const AUTH_ERROR_RE =
   /invalid[ _]api[ _]key|incorrect api key|unauthori[sz]ed|\b401\b|\b403\b|forbidden|authentication/i;
 const QUOTA_ERROR_RE =
-  /insufficient_quota|billing_hard_limit|credit balance is too low|insufficient funds|\b402\b|quota|freed?tiererror|model access is disabled/i;
+  /insufficient_quota|quota|freed?tiererror|model access is disabled/i;
 const RATE_LIMIT_ERROR_RE = /\b429\b|rate[ _-]?limit|too many requests/i;
 const OUTAGE_ERROR_RE =
   /(?:status|error|http|code|api)[\s:=]*5\d\d\b|\b5(?:00|02|03|04|20|22|24|25|29)\b|overloaded|unavailable|bad gateway|upstream request failed|endpoint is unavailable|idle_stall|timeout|timed? ?out|socket hang up|ECONNRESET|ECONNREFUSED|ETIMEDOUT|ENOTFOUND|EAI_AGAIN|ENETUNREACH|EHOSTUNREACH|ENETDOWN|UND_ERR|fetch failed|other side closed|network ?error/i;
@@ -69,6 +76,7 @@ export function classifyCircuitError(msg: string | null | undefined): CircuitFai
   const text = (msg ?? '').trim();
   if (!text || /^Te detuve\b/.test(text)) return null;
   if (isContextOverflow(text) || /max_tokens_exceeded/i.test(text)) return null;
+  if (isBillingError(text)) return 'billing';
   if (AUTH_ERROR_RE.test(text)) return 'auth';
   if (QUOTA_ERROR_RE.test(text)) return 'quota';
   if (RATE_LIMIT_ERROR_RE.test(text)) return 'rate_limit';
@@ -94,12 +102,15 @@ export class ModelCircuitBreaker {
       outage: opts.cooldownByKind?.outage ?? shortCd,
       quota: opts.cooldownByKind?.quota ?? longCd,
       auth: opts.cooldownByKind?.auth ?? longCd,
+      billing: opts.cooldownByKind?.billing ?? longCd,
     };
     this.#thresholds = {
       rate_limit: opts.thresholdByKind?.rate_limit ?? shortTh,
       outage: opts.thresholdByKind?.outage ?? shortTh,
       quota: opts.thresholdByKind?.quota ?? quotaTh,
       auth: opts.thresholdByKind?.auth ?? authTh,
+      billing:
+        opts.thresholdByKind?.billing ?? opts.longFailureThreshold ?? DEFAULT_BILLING_THRESHOLD,
     };
     this.#now = opts.now ?? Date.now;
   }
@@ -165,6 +176,20 @@ export class ModelCircuitBreaker {
       }
     }
     return bestKey;
+  }
+
+  /**
+   * Primera clave disponible o `undefined` si todas están en enfriamiento.
+   * Para el failover DENTRO de un turno: cambiar a un respaldo cuyo circuito
+   * sigue abierto es golpear un destino que ya sabemos caído/sin saldo; si no
+   * queda ninguno disponible, el turno termina en vez de reintentar a ciegas.
+   * (`pickAvailable` conserva su semántica de sondeo al empezar el turno.)
+   */
+  pickAvailableStrict(keys: readonly string[], now = this.#now()): string | undefined {
+    for (const key of keys) {
+      if (this.remainingMs(key, now) === 0) return key;
+    }
+    return undefined;
   }
 
   /** Reinicia todos los circuitos (pensado para tests). */
