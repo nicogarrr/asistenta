@@ -110,7 +110,10 @@ describe('diferir herramientas en modo completo (frente tokens)', () => {
   });
 
   it('daemon y pa chat/run usan la misma decisión (sin eager escondido en local)', () => {
-    const cli = readFileSync(new URL('../src/cli.ts', import.meta.url), 'utf8');
+    // Troceo PR5: daemon en cli.ts; chat/run en comandos-locales.
+    const cli =
+      readFileSync(new URL('../src/cli.ts', import.meta.url), 'utf8') +
+      readFileSync(new URL('../src/daemon/comandos-locales.ts', import.meta.url), 'utf8');
     // Tres sitios de creación de agente con harness: chat, run y daemon.
     expect(cli.match(/harnessToolOptions\(harness, process\.env\)/g)).toHaveLength(3);
     expect(cli).not.toContain("deferTools: harness.mode === 'lean'");
