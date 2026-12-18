@@ -490,22 +490,29 @@ export class DocMemory {
     const terms = trimmed.split(/\s+/).filter((w) => w.replace(/[^\p{L}\p{N}_]/gu, '').length > 0);
     if (!terms.length) return [];
     const match = terms.map((t) => `"${t.replace(/"/g, '""')}"`).join(' AND ');
-    const rows = this.#db
-      .prepare(
-        `SELECT doc_id, title, at, snippet(doc_chunks, 0, '«', '»', '…', 24) AS snip,
-                bm25(doc_chunks) AS score
-         FROM doc_chunks
-         WHERE doc_chunks MATCH ? AND chat_key = ?
-         ORDER BY score
-         LIMIT ?`,
-      )
-      .all(match, scope, limit) as Array<{
+    type SearchRow = {
       doc_id: string;
       title: string;
       at: number;
       snip: string;
       score: number;
-    }>;
+    };
+    let rows: SearchRow[];
+    try {
+      rows = this.#db
+        .prepare(
+          `SELECT doc_id, title, at, snippet(doc_chunks, 0, '«', '»', '…', 24) AS snip,
+                  bm25(doc_chunks) AS score
+           FROM doc_chunks
+           WHERE doc_chunks MATCH ? AND chat_key = ?
+           ORDER BY score
+           LIMIT ?`,
+        )
+        .all(match, scope, limit) as SearchRow[];
+    } catch (err) {
+      log.warn('doc_memory: fts search failed', { err: String(err) });
+      return [];
+    }
     const meta = this.#db.prepare('SELECT mime_type, truncated FROM docs WHERE doc_id = ?');
     return rows.map((r) => {
       const m = meta.get(r.doc_id) as { mime_type: string; truncated: number } | undefined;
@@ -557,18 +564,25 @@ export class DocMemory {
     const terms = trimmed.split(/\s+/).filter((w) => w.replace(/[^\p{L}\p{N}_]/gu, '').length > 0);
     if (!terms.length) return [];
     const match = terms.map((t) => `"${t.replace(/"/g, '""')}"`).join(' OR ');
-    const rows = this.#db
-      .prepare(
-        `SELECT text, doc_id, title, at FROM doc_chunks
-         WHERE doc_chunks MATCH ? AND chat_key IN (${unique.map(() => '?').join(', ')})
-         ORDER BY bm25(doc_chunks) LIMIT ?`,
-      )
-      .all(match, ...unique, limit) as Array<{
+    type ChunkRow = {
       text: string;
       doc_id: string;
       title: string;
       at: number;
-    }>;
+    };
+    let rows: ChunkRow[];
+    try {
+      rows = this.#db
+        .prepare(
+          `SELECT text, doc_id, title, at FROM doc_chunks
+           WHERE doc_chunks MATCH ? AND chat_key IN (${unique.map(() => '?').join(', ')})
+           ORDER BY bm25(doc_chunks) LIMIT ?`,
+        )
+        .all(match, ...unique, limit) as ChunkRow[];
+    } catch (err) {
+      log.warn('doc_memory: fts search failed', { err: String(err) });
+      return [];
+    }
     return rows.map((r) => ({ ...this.#chunkMeta(r), text: r.text }));
   }
 
