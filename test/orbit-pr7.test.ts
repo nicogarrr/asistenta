@@ -106,7 +106,10 @@ describe('PR7 Orbit: conectores reales solo lectura', () => {
       ],
     });
     const correo = await runOrbit('correo sin leer', toolsCorreo);
-    expect(correo.paneles[0]?.lineas.join(' ')).toContain('(sin leer) ana@example.com');
+    expect(correo.paneles[0]?.correo?.[0]).toMatchObject({ remitente: 'ana', leido: false });
+    expect(correo.paneles[0]?.lineas.join(' ')).not.toContain('ana@example.com');
+    expect(correo.paneles[0]?.url).toBe('https://mail.google.com/mail/');
+    expect(correo.paneles[0]?.canvas?.components[0]).toMatchObject({ kind: 'table' });
     expect(JSON.stringify(correo.paneles[0]?.canvas)).not.toContain('<b>');
 
     const cal = registroCon('calendario', 'nico@example.com');

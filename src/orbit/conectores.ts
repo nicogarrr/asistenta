@@ -84,6 +84,50 @@ function resolverVinculada(deps: OrbitConectoresDeps) {
   };
 }
 
+const FORMATO_CORREO = new Intl.DateTimeFormat('es-ES', { day: 'numeric', month: 'short' });
+const ENLACE_GMAIL = 'https://mail.google.com/mail/';
+
+function panelCorreo(
+  correos: { de: string; asunto: string; fecha: string | null; leido: boolean }[],
+  sinLeer: boolean,
+): OrbitPanel {
+  if (correos.length === 0)
+    return panel(
+      'correo',
+      'Correo',
+      [sinLeer ? 'No tienes correos sin leer.' : 'Tu bandeja está vacía.'],
+      ENLACE_GMAIL,
+    );
+  const filas = correos.slice(0, MAX_LINEAS - 1).map((c) => {
+    // Muestra un nombre, no una dirección completa en una interfaz que puede estar a la vista.
+    const remitente = lineaLimpia(c.de)
+      .replace(/<[^<>]*>/g, ' ')
+      .replace(/([a-z0-9._%+-]+)@[a-z0-9.-]+/gi, '$1')
+      .replace(/^[\s"]+|[\s"]+$/g, '')
+      .slice(0, 100);
+    const fecha = c.fecha ? Date.parse(c.fecha) : Number.NaN;
+    return {
+      remitente: remitente || 'Remitente',
+      asunto: lineaLimpia(c.asunto).slice(0, 300) || 'Sin asunto',
+      fecha: Number.isFinite(fecha) ? FORMATO_CORREO.format(fecha) : null,
+      leido: c.leido,
+    };
+  });
+  const singular = filas.length === 1;
+  return {
+    ...panel(
+      'correo',
+      'Correo',
+      [
+        `${filas.length} ${singular ? 'correo' : 'correos'} ${sinLeer ? 'sin leer' : singular ? 'reciente' : 'recientes'}`,
+        ...filas.map((f) => `${f.asunto} · ${f.remitente}`),
+      ],
+      ENLACE_GMAIL,
+    ),
+    correo: filas,
+  };
+}
+
 function toolCorreo(deps: OrbitConectoresDeps): OrbitTool {
   return {
     intent: 'correo',
@@ -101,31 +145,15 @@ function toolCorreo(deps: OrbitConectoresDeps): OrbitTool {
             sinLeer ? { sinLeer: true } : {},
             { buscar: deps.buscarCorreo },
           );
-          if (correos.length === 0)
-            return panel('correo', 'Correo', [
-              sinLeer ? 'No tienes correos sin leer.' : 'Tu bandeja está vacía.',
-            ]);
-          return panel('correo', 'Correo', [
-            `${correos.length} correo${correos.length === 1 ? '' : 's'}${sinLeer ? ' sin leer' : ` reciente${correos.length === 1 ? '' : 's'}`}:`,
-            ...correos
-              .slice(0, MAX_LINEAS - 1)
-              .map((c) => `${c.leido ? '' : '(sin leer) '}${c.de}: ${c.asunto}`),
-          ]);
+          return panelCorreo(correos, sinLeer);
         }
         if (deps.googleVault && (deps.env ?? process.env).PA_CONECTORES_OAUTH === '1') {
           const correos = await buscarGmailOAuth(
             { vault: deps.googleVault, fetch: deps.fetchFn, now: deps.now, env: deps.env },
             { sinLeer, limite: MAX_LINEAS - 1 },
           );
-          if (correos.length === 0)
-            return panel('correo', 'Correo', [
-              sinLeer ? 'No tienes correos sin leer.' : 'Tu bandeja está vacía.',
-            ]);
-          return panel('correo', 'Correo', [
-            `${correos.length} correo${correos.length === 1 ? '' : 's'}${sinLeer ? ' sin leer' : ''}:`,
-            // Sin extracto: Orbit muestra cabeceras, no contenido.
-            ...correos.map((c) => `${c.leido ? '' : '(sin leer) '}${c.de}: ${c.asunto}`),
-          ]);
+          // Sin extracto: Orbit muestra cabeceras, no contenido.
+          return panelCorreo(correos, sinLeer);
         }
       } catch (e) {
         return panel('correo', 'Correo', [motivo(e)]);
