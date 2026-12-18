@@ -123,7 +123,8 @@ describe('tool-registry', () => {
   });
 
   it('cli.ts usa el registro: sin listas copiadas ni Set de exclusivas propio', () => {
-    const cli = readFileSync(new URL('../src/cli.ts', import.meta.url), 'utf8');
+    // Troceo PR5: chat/run (baseTools) viven en comandos-locales.
+    const cli = readFileSync(new URL('../src/daemon/comandos-locales.ts', import.meta.url), 'utf8');
     const threadToolsSrc = readFileSync(
       new URL('../src/daemon/thread-tools.ts', import.meta.url),
       'utf8',
