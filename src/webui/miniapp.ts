@@ -92,11 +92,26 @@ export const MINIAPP_TEXTOS = {
     'Telegram no ha confirmado que seas tú. Ábrelo desde tu chat con el bot (/panel) o pega abajo el token del panel.',
 } as const;
 
+/** Ruta de llamada dentro de la Mini App, conservando la firma de Telegram. */
+export function rutaLlamarMiniApp(hash: string): string | null {
+  const datos = new URLSearchParams((hash || '').replace(/^#/, '')).get('tgWebAppData');
+  if (!datos) return null;
+  // La firma viaja en el fragmento (#), que no sale hacia el servidor ni queda
+  // en logs: /voz la canjea en /api/miniapp igual que el panel. Así el enlace
+  // «Llamar» no necesita llevar el token del panel en la URL.
+  return `/voz?llamar=1#tgWebAppData=${encodeURIComponent(datos)}`;
+}
+
 /**
  * Entrada desde Telegram en el panel: manda `initData` a /api/miniapp y, con el token que
  * devuelve, recarga el panel ya dentro. Si falla, lo dice en castellano en #aviso (con el
  * motivo que da el PC) en vez de dejar la pantalla vacía. Va siempre que haya `initData`,
  * aunque haya un token guardado: uno viejo (PA_WEB_TOKEN cambiado) se renueva solo.
+ *
+ * Riesgo conocido (patrón actual, no se empeora aquí): tras canjear initData se
+ * recarga con `?token=` en la URL, que puede quedar en el historial del WebView.
+ * El enlace «Llamar» a /voz no lo necesita: lleva la firma en el fragmento y
+ * /voz la canjea igual, sin token en la URL.
  */
 export function renderMiniAppScript(): string {
   const t = JSON.stringify(MINIAPP_TEXTOS);
@@ -107,6 +122,20 @@ export function renderMiniAppScript(): string {
   var CLAVE = 'asistenta.webui.token';
   var datos = new URLSearchParams((window.location.hash || '').slice(1)).get('tgWebAppData');
   if (!datos) return;
+  // Puerta de llamada: los enlaces a /voz del panel conservan la firma de
+  // Telegram en el fragmento; sin esto, /voz dependía de que el token guardado
+  // siguiera vivo en el almacenamiento del WebView.
+  try {
+    var enlaces = document.querySelectorAll
+      ? document.querySelectorAll('a[href="/voz"], a[href^="/voz?"]')
+      : [];
+    for (var i = 0; i < enlaces.length; i += 1) {
+      enlaces[i].setAttribute(
+        'href',
+        '/voz?llamar=1#tgWebAppData=' + encodeURIComponent(datos)
+      );
+    }
+  } catch (error) {}
   function aviso(texto) {
     var a = document.getElementById('aviso');
     if (!a) return;
