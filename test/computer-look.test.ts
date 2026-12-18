@@ -165,3 +165,41 @@ describe('computer · look: la pantalla de después en la misma llamada', () => 
     expect(JSON.stringify(tool.parameters)).toMatch(/"look"/);
   });
 });
+
+describe('computer · cancelar la observación posterior', () => {
+  it.each([false, true])('no publica una captura tardía (verify=%s)', async (verifyActions) => {
+    const { backend, calls } = fake();
+    const abort = new AbortController();
+    const screenshot = backend.screenshot;
+    let reads = 0;
+    backend.screenshot = async () => {
+      const current = ++reads;
+      const shot = await screenshot();
+      if (current === (verifyActions ? 2 : 1)) abort.abort();
+      return shot;
+    };
+    const tool = createComputerTool(makeConfig({ verifyActions }), backend, allowAll);
+    const r = await tool.execute('c', { action: 'click', x: 10, y: 10, look: true }, abort.signal);
+    expect(images(r)).toBe(0);
+    expect(calls.filter((c) => c.startsWith('click:'))).toHaveLength(1);
+    expect(compareFrames).not.toHaveBeenCalled();
+  });
+});
+
+it('si el turno se para al leer el mapa, no empieza la captura posterior', async () => {
+  const { backend, calls } = fake();
+  const abort = new AbortController();
+  backend.uiMap = async () => {
+    abort.abort();
+    throw new Error('lectura interrumpida');
+  };
+  const tool = createComputerTool(makeConfig(), backend, allowAll);
+  const r = await tool.execute(
+    'c',
+    { action: 'click', x: 10, y: 10, look: true, map: true },
+    abort.signal,
+  );
+  expect(images(r)).toBe(0);
+  expect(calls.filter((c) => c.startsWith('click:'))).toHaveLength(1);
+  expect(calls).not.toContain('screenshot');
+});

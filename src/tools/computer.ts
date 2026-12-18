@@ -929,7 +929,9 @@ export function createComputerTool(
    */
   const captureWithMap = async (
     drawMarks: boolean,
+    signal?: AbortSignal,
   ): Promise<{ shot: ScreenShot; mapText: string; mapDetails: Record<string, unknown> }> => {
+    signal?.throwIfAborted();
     if (!backend.uiMap) {
       return {
         shot: await backend.screenshot(),
@@ -945,13 +947,21 @@ export function createComputerTool(
     } catch (err) {
       failure = errorText(err);
     }
-    lastMap = map;
-    shareMap(map);
+    signal?.throwIfAborted();
+    if (!signal) {
+      lastMap = map;
+      shareMap(map);
+    }
     const marks =
       map && drawMarks && config.computerMarks !== false && map.elements.length > 0
         ? marksOf(map)
         : [];
     const shot = marks.length ? await backend.screenshot({ marks }) : await backend.screenshot();
+    signal?.throwIfAborted();
+    if (signal) {
+      lastMap = map;
+      shareMap(map);
+    }
     if (!map) {
       return {
         shot,
@@ -988,32 +998,46 @@ export function createComputerTool(
    * model's size); otherwise one capture after the settle delay. It also becomes
    * the coordinate space for the next click, like any screenshot.
    */
-  const lookAfter = async (withMap = false): Promise<ContentBlock[]> => {
+  const lookAfter = async (withMap = false, signal?: AbortSignal): Promise<ContentBlock[]> => {
+    const stopped: ContentBlock[] = [
+      { type: 'text', text: 'Lectura posterior cancelada. No repitas lo ya ejecutado.' },
+    ];
+    if (signal?.aborted) return stopped;
     let shot: ScreenShot | null = lastAfter;
     let mapText = '';
     if (withMap) {
       // `look` + `map`: la pantalla de después CON su mapa nuevo, para seguir por número
       // (un menú que se acaba de abrir) sin otra vuelta al modelo solo para mirar.
       if (!shot) await sleep(config.verifySettleMs);
+      if (signal?.aborted) return stopped;
       try {
-        const mapped = await captureWithMap(true);
+        const mapped = await captureWithMap(true, signal);
         shot = mapped.shot;
         mapText = mapped.mapText;
         baseline.clear();
       } catch (err) {
+        if (signal?.aborted) return stopped;
         return [
           { type: 'text', text: `No he podido capturar la pantalla después (${errorText(err)}).` },
         ];
       }
     } else if (!shot) {
       await sleep(config.verifySettleMs);
+      if (signal?.aborted) return stopped;
       try {
         shot = await backend.screenshot();
       } catch (err) {
+        if (signal?.aborted) return stopped;
         return [
           { type: 'text', text: `No he podido capturar la pantalla después (${errorText(err)}).` },
         ];
       }
+    }
+    if (signal?.aborted) {
+      baseline.clear();
+      lastMap = null;
+      shareMap(null);
+      return stopped;
     }
     recordView(shot);
     return [
@@ -1131,9 +1155,16 @@ export function createComputerTool(
         log.warn('verification post-action capture failed', { err });
         return notCompared(`la captura posterior ha fallado (${errorText(err)})`);
       }
+      if (!signal?.aborted) {
+        diff = await compareFrames(before, shot.image, at ? { at, radius: 48 } : {});
+      }
+      if (signal?.aborted) {
+        baseline.clear();
+        lastAfter = null;
+        return notCompared('parada solicitada después de la acción');
+      }
       lastAfter = shot;
       baseline.remember(shot);
-      diff = await compareFrames(before, shot.image, at ? { at, radius: 48 } : {});
       // A change (or an unanswerable comparison) is the answer. Only an inert
       // frame keeps polling, and never past the configured ceiling.
       if (diff.changed || diff.failed) break;
@@ -2101,6 +2132,7 @@ export function createComputerTool(
         if (signal?.aborted) {
           baseline.clear();
           verdict = null;
+          lastAfter = null;
           uncompared = 'parada solicitada después de las acciones';
           break;
         }
@@ -2116,8 +2148,6 @@ export function createComputerTool(
           uncompared = `la captura posterior ha fallado (${errorText(err)})`;
           break;
         }
-        lastAfter = after;
-        baseline.remember(after);
         // Each pair shares the two frames and differs in the window it checks: a
         // click's window is the 96x96 box around its point (radius 48, matching a
         // standalone click), an untargeted action counts anywhere.
@@ -2126,7 +2156,16 @@ export function createComputerTool(
           after,
           roi: target.at ? expand({ ...target.at, width: 0, height: 0 }, 48) : undefined,
         }));
-        verdict = await verifyBatch(pairs);
+        verdict = signal?.aborted ? null : await verifyBatch(pairs);
+        if (!verdict || signal?.aborted) {
+          baseline.clear();
+          verdict = null;
+          lastAfter = null;
+          uncompared = 'parada solicitada después de las acciones';
+          break;
+        }
+        lastAfter = after;
+        baseline.remember(after);
         const firma = `${verdict.done}:${verdict.changed}`;
         if (verdict.done && firma === firmaPrevia) break; // cambios asentados
         firmaPrevia = firma;
@@ -2210,7 +2249,7 @@ export function createComputerTool(
           if (signupBlock) throw new Error(signupBlock);
           const wantsLook = record.look === true && args.action !== 'screenshot';
           const despues = () =>
-            record.mapOnly === true ? controlsAfter(signal) : lookAfter(record.map === true);
+            record.mapOnly === true ? controlsAfter(signal) : lookAfter(record.map === true, signal);
           if (args.action === 'batch') {
             const out = await runBatch(record, signal);
             if (!wantsLook || signal?.aborted) return out;
