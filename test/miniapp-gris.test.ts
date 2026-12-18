@@ -16,6 +16,7 @@ async function abrir(resp: Resp, guardado = '') {
   const aviso = { textContent: '', hidden: true };
   const replaced: string[] = [];
   const store = new Map<string, string>(guardado ? [['asistenta.webui.token', guardado]] : []);
+  const marcas: string[] = [];
   const window: Record<string, unknown> = {
     location: {
       hash: '#tgWebAppData=query_id%3D1%26hash%3Dabc&tgWebAppVersion=8.0',
@@ -26,7 +27,9 @@ async function abrir(resp: Resp, guardado = '') {
     localStorage: {
       getItem: (k: string) => store.get(k) ?? null,
       setItem: (k: string, v: string) => store.set(k, v),
+      removeItem: (k: string) => store.delete(k),
     },
+    asistentaSesion: { marcar: () => marcas.push('sesion') },
   };
   window.parent = window;
   const ctx = {
@@ -42,20 +45,24 @@ async function abrir(resp: Resp, guardado = '') {
   };
   runInNewContext(renderMiniAppScript(), ctx);
   await new Promise((r) => setTimeout(r, 10));
-  return { eventos, aviso, replaced, store };
+  return { eventos, aviso, replaced, store, marcas };
 }
 
 describe('Mini App de Telegram: nunca gris', () => {
-  it('avisa a Telegram de que está lista y entra con el token que da el PC', async () => {
-    const r = await abrir({ ok: true, status: 200, body: { token: 'tok-1' } });
+  it('avisa a Telegram de que está lista y entra por cookie de sesión', async () => {
+    const r = await abrir({ ok: true, status: 200, body: { ok: true } });
     expect(r.eventos).toEqual(['web_app_ready', 'web_app_expand']);
-    expect(r.replaced).toEqual(['/?token=tok-1']);
-    expect(r.store.get('asistenta.webui.token')).toBe('tok-1');
+    // Sin recarga con el token en la URL y sin guardarlo: cookie HttpOnly.
+    expect(r.replaced).toEqual([]);
+    expect(r.store.has('asistenta.webui.token')).toBe(false);
+    expect(r.marcas).toEqual(['sesion']);
+    expect(r.aviso.hidden).toBe(true);
   });
 
-  it('un token viejo guardado se renueva con initData', async () => {
-    const r = await abrir({ ok: true, status: 200, body: { token: 'nuevo' } }, 'viejo');
-    expect(r.replaced).toEqual(['/?token=nuevo']);
+  it('un token viejo guardado se borra al entrar con initData', async () => {
+    const r = await abrir({ ok: true, status: 200, body: { ok: true } }, 'viejo');
+    expect(r.replaced).toEqual([]);
+    expect(r.store.has('asistenta.webui.token')).toBe(false);
   });
 
   it('si Telegram no confirma que eres tú, lo dice en castellano', async () => {
