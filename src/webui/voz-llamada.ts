@@ -77,12 +77,15 @@ export const VOZ_LLAMADA_JS = `async function enviarLlamadaV1(audio, mime, heade
             cerrar();
           } else if (m.tipo === 'estado') evento(m);
           else if (m.tipo === 'final') evento({ tipo: 'oido', oido: m.texto });
-          else if (m.tipo === 'respuesta-texto' && typeof m.delta === 'string') texto += m.delta;
-          else if (m.tipo === 'audio-tts' && typeof m.datosBase64 === 'string' && bytes < 4000000) {
+          else if (m.tipo === 'respuesta-texto' && typeof m.delta === 'string') {
+            texto += m.delta;
+            if (m.delta) evento({ tipo: 'actividad' });
+          } else if (m.tipo === 'audio-tts' && typeof m.datosBase64 === 'string' && bytes < 4000000) {
             codec = m.codec;
             var trozo = atob(m.datosBase64);
             bytes += trozo.length;
             trozos.push(trozo);
+            if (trozo.length) evento({ tipo: 'actividad' });
           } else if (m.tipo === 'fin-respuesta') {
             var tipos = { wav: 'audio/wav', mp3: 'audio/mpeg', aac: 'audio/aac', opus: 'audio/ogg' };
             evento({ tipo: 'frase', texto: texto, audio: bytes < 4000000 && trozos.length && tipos[codec]
