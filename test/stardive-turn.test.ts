@@ -23,10 +23,12 @@ const estado = { plataforma: 'iphone', action: 'estado' } as const;
 
 describe('Stardive en un turno de Telegram', () => {
   it('un hilo sin remitente real no obtiene herramienta; el mismo hilo en su primer DM sí', async () => {
-    const fetch = vi.fn(async () => ({
+    const fetch = vi.fn(async (endpoint: string) => ({
       ok: true,
       status: 200,
-      text: async () => '{"ok":true,"texto":"iPhone conectado"}',
+      text: async () => endpoint.endsWith('/health')
+        ? '{"ok":true,"backends":["iphone"]}'
+        : '{"ok":true,"texto":"iPhone conectado"}',
     }));
     let activo = true;
     const crear = (inbound: Inbound) =>
@@ -49,7 +51,7 @@ describe('Stardive en un turno de Telegram', () => {
     const tool = crear(owner);
     expect(tool?.name).toBe('movil_control');
     expect((await tool?.execute('a', estado))?.content[0]).toMatchObject({
-      text: 'iPhone conectado',
+      text: expect.stringMatching(/^iPhone conectado[\s\S]*Puente Stardive OK.*iphone/i),
     });
     expect(
       (await tool?.execute('otro', { ...estado, plataforma: 'android' }))?.content[0],
@@ -58,7 +60,7 @@ describe('Stardive en un turno de Telegram', () => {
     expect((await tool?.execute('b', estado))?.content[0]).toMatchObject({
       text: 'El turno de Stardive ya no está autorizado.',
     });
-    expect(fetch).toHaveBeenCalledOnce();
+    expect(fetch.mock.calls.map(([url]) => new URL(url).pathname)).toEqual(['/rpc', '/health']);
   });
 
   it.each([
