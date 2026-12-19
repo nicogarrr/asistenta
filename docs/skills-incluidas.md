@@ -15,3 +15,19 @@ Cómo funcionan:
   En una charla normal no gastan tokens. `skills list` y `skills search` las
   encuentran siempre.
 - Para no sembrarlas: `PA_BUILTIN_SKILLS=0` en el `.env`.
+
+## Borradores a partir de conversaciones
+
+El perfil `memoria/PERFIL.md` y las notas por tema ya recogen los hechos y
+correcciones permitidos. No se crea otra copia del historial para aprender skills.
+
+Si la misma secuencia de al menos tres pasos de lectura comprobables sale bien
+en tres mensajes distintos del dueño en su Telegram privado, se crea
+`<estado>/.borradores-habilidades/repetida-…/SKILL.md`. Un reintento del mismo
+mensaje no cuenta de nuevo, ni después de reiniciar. Por ahora el panel y otros
+canales no cuentan para estos borradores. Se respeta la pausa de aprendizaje.
+
+El borrador solo contiene pasos genéricos de lectura; no incluye mensajes,
+respuestas, consultas, enlaces, argumentos ni resultados de herramientas.
+Queda fuera de la memoria y del índice de la bóveda: no se carga en el agente ni se puede
+activar con `skills accept`. Se puede leer o eliminar como archivo local.

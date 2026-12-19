@@ -100,7 +100,7 @@ import type { ProjectContextStore } from '../project-context.js';
 import type { Encargos } from '../recuperacion/encargos.js';
 import type { LastTurns } from '../retry-turn.js';
 import { ocrAvailable, ocrImage } from '../screen/ocr.js';
-import type { RepeatTracker } from '../skills/repeats.js';
+import { conversationRepeatId, type RepeatTracker } from '../skills/repeats.js';
 import type { SkillStore } from '../skills/store.js';
 import { conVistaPrincipal, parDeTareas } from '../tasks/vista-principal.js';
 import { sliceSafe } from '../text.js';
@@ -1296,12 +1296,6 @@ export function createRunTurn(deps: RunTurnDeps) {
       const { learned, refined } = learnFromRun(skills, result, learnDay);
       if (learned.length) log.info('lessons saved', { thread: thread.name, ids: learned });
       if (refined.length) log.info('skills refined in use', { thread: thread.name, ids: refined });
-      // Receta repetida: solo al dueño, una línea al final; dice sí con skills accept.
-      if (result.error === null && isOwnerDm(inboundFor(thread), vigilanteOwnerId)) {
-        const offer = skillRepeats.observe(result.steps, skills.list());
-        if (offer) result = { ...result, text: `${result.text}\n\n${offer.line}`.trim() };
-      }
-
       // Velocidad para /estado: desde que llegó el mensaje hasta la respuesta.
       const doneAt = Date.now();
       const receivedMs = Date.parse(inbound.receivedAt);
@@ -1449,6 +1443,23 @@ export function createRunTurn(deps: RunTurnDeps) {
       }
       // The answer itself joins the session record: it is what /buscar reads back
       // when the user asks "what did you tell me about that?".
+      // La automatización observa turnos terminados, no citas, tareas de fondo ni reintentos fallidos.
+      const completedResult = result;
+      if (text2 && !doneNote && !out?.signal?.aborted && thread.generation === generation) {
+        safeRemember(() => {
+          const id = conversationRepeatId({
+            stateDir: paths.state,
+            inbound,
+            ownerId: vigilanteOwnerId,
+            external: Boolean(opts.external || opts.backgroundReceipt),
+            tainted: thread.gate.taintOf(thread.key) !== null,
+            panel: Boolean(opts.panel || out),
+          });
+          if (!id) return;
+          const draft = skillRepeats.observeConversation(id, completedResult, skills.list());
+          if (draft) log.info('repeated skill draft saved', { id: draft });
+        });
+      }
       const finalText = result.text;
       safeRemember(() => sessions.addTurn(sessionId, 'assistant', finalText));
       // Y una línea en el diario del día (memoria/episodios/AAAA-MM-DD.md), al momento.
