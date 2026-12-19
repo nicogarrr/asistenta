@@ -6,6 +6,7 @@ import { doctorLineEs } from '../src/doctor-labels.js';
 // «bytes», «libx264», «pwsh», «(on)» ni «vault» como respuesta.
 // Troceo PR5: doctorCommand (y sus textos) vive en comandos-locales.
 const cli = readFileSync('src/daemon/comandos-locales.ts', 'utf8');
+const vozLocal = readFileSync('src/voice/voz-local.ts', 'utf8');
 
 describe('pa doctor sin jerga en los valores', () => {
   it('captura y vídeo de pantalla dicen «funciona», sin bytes ni códecs', () => {
@@ -16,7 +17,10 @@ describe('pa doctor sin jerga en los valores', () => {
   });
 
   it('voz y palabra clave en castellano', () => {
-    expect(cli).toContain("'voice tts       la voz de Windows (sin internet, gratis)'");
+    // La línea TTS ya no es fija: dice la voz local real (o el respaldo).
+    expect(cli).toContain('voice tts       ');
+    expect(cli).toContain('voiceTtsDoctorValue()');
+    expect(vozLocal).toContain("'la voz de Windows (sin internet, gratis)'");
     expect(cli).not.toContain('windows SAPI');
     expect(cli).toContain("=== 'off' ? 'apagada' : 'encendida'");
   });
