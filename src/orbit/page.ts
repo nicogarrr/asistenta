@@ -1803,7 +1803,7 @@ export function orbitPage(
       rec.onerror = function(e){
         if (escucha !== rec) return;
         terminarEscucha(false);
-        if (e.error === 'not-allowed') {
+        if (e.error === 'not-allowed' || e.error === 'service-not-allowed') {
           desactivarManosLibres();
           estado.textContent = 'Micrófono no disponible. Escribe la orden o revisa los permisos.';
           return;
@@ -1826,6 +1826,7 @@ export function orbitPage(
       rec.start();
     } catch(e) {
       terminarEscucha(true);
+      if (continuo) desactivarManosLibres();
       estado.textContent = 'No se pudo iniciar el dictado. Escribe la orden.';
     }
   }
