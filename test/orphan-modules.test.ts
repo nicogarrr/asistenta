@@ -20,8 +20,6 @@ const KNOWN_UNWIRED: Record<string, string> = {
   'src/evals/memoria-bucle.ts':
     'solo evals: puerta aprender→aplicar (test/memoria-bucle-evals.test.ts)',
   'src/tv/diagnostics.ts': 'rescate telnet de la tele (#145), solo manual; no se toca la TV',
-  'src/web/public-search.ts':
-    'transporte de búsqueda pública autorizado, aún sin camino de investigación que lo invoque desde el daemon',
 };
 
 function walk(dir: string): string[] {
