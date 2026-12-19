@@ -44,7 +44,7 @@ import { LastTurns } from '../retry-turn.js';
 import { ServiceStore } from '../services/store.js';
 import { seedBuiltinSkills } from '../skills/builtin.js';
 import { seedGeneralSkills } from '../skills/general.js';
-import { RepeatTracker } from '../skills/repeats.js';
+import { REPEAT_DRAFTS_DIR, RepeatTracker } from '../skills/repeats.js';
 import { SkillStore } from '../skills/store.js';
 import { openSqlite } from '../sqlite.js';
 import { setUndoDir } from '../undo.js';
@@ -241,8 +241,11 @@ export function crearStoresServe(deps: { allowed: number[]; config: Config }) {
   const skills = new SkillStore({ dir: paths.procedimientos });
   // Usos de cada habilidad aprendida (/funciones uso, archivar las que no se usan).
   const skillUsage = new SkillUsage(join(paths.state, 'skills', '.uso.json'));
-  // «Esto ya lo he hecho 3 veces, ¿lo guardo como habilidad?» (src/skills/repeats.ts).
-  const skillRepeats = new RepeatTracker(join(paths.state, 'habilidades-repetidas.json'));
+  // Los borradores automáticos nunca viven dentro de paths.procedimientos.
+  const skillRepeats = new RepeatTracker(
+    join(paths.state, 'habilidades-repetidas.json'),
+    join(paths.state, REPEAT_DRAFTS_DIR),
+  );
   // Rutas aprendidas (core/rutas.ts): una tarea de navegador que salió bien se repite sola.
   const learnedRoutes = new RouteStore(join(paths.state, 'rutas-aprendidas.json'));
   // Skills de ingeniería incluidas (diagnosticar bugs, TDD): solo las que falten.
