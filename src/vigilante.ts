@@ -520,6 +520,16 @@ export function runVigilanteOnce(deps: VigilanteDeps, timeZone: string): Promise
   return next;
 }
 
+function claveDigestVigilante(clavesAgenda: string[], clavesEventos: string[]): string {
+  // Lotes distintos no deben compartir «vigilante:» durante siete días.
+  // Separa categorías e instancias, sin tocar las claves de los lotes antiguos
+  // con solo agenda/cargos/ahorro. El árbitro persiste solo el hash de la clave.
+  clavesAgenda.sort();
+  return clavesEventos.length > 0
+    ? `vigilante:eventos:${JSON.stringify([clavesAgenda, clavesEventos.sort()])}`
+    : `vigilante:${clavesAgenda.join('|')}`;
+}
+
 async function sweepOnce(deps: VigilanteDeps, timeZone: string): Promise<VigilanteResult> {
   const zero: VigilanteResult = { seen: 0, fresh: 0, notified: 0 };
   try {
@@ -756,15 +766,20 @@ async function sweepOnce(deps: VigilanteDeps, timeZone: string): Promise<Vigilan
         : toSend.length > 0
           ? 'normal'
           : 'baja';
-    const claveArbitro = `vigilante:${[
-      ...toSend.map(([key]) => key),
-      ...remindersToSend.map((r) => `r:${r.key}:${r.stage}`),
-      ...conflicts.map((c) => c.key),
-      ...chargeAlerts.map((c) => `cargo:${c.msgId}`),
-      ...propuestasEnviar.map((s) => `ahorro:${s.merchant}`),
-    ]
-      .sort()
-      .join('|')}`;
+    const claveArbitro = claveDigestVigilante(
+      [
+        ...toSend.map(([key]) => key),
+        ...remindersToSend.map((r) => `r:${r.key}:${r.stage}`),
+        ...conflicts.map((c) => c.key),
+        ...chargeAlerts.map((c) => `cargo:${c.msgId}`),
+        ...propuestasEnviar.map((s) => `ahorro:${s.merchant}`),
+      ],
+      [
+        ...deliveryAlerts.map((d) => JSON.stringify(['reparto', d.key, d.status, d.statusAt])),
+        ...downloads.map((d) => JSON.stringify(['descarga', d.key, d.at])),
+        ...screenItems.map((i) => JSON.stringify(['pantalla', i.key, i.at])),
+      ],
+    );
     const decision = deps.arbitro?.({ prioridad, clave: claveArbitro });
     if (decision && !decision.permitido) {
       log.info('vigilante: aviso aplazado por el árbitro global', {
