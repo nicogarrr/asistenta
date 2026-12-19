@@ -10,6 +10,11 @@ import {
   createTinyfishBackend,
 } from '../web/backends.js';
 import {
+  createPublicReferenceSearch,
+  type PublicSearchQuery,
+  type PublicSearchReferences,
+} from '../web/public-search.js';
+import {
   aggregateMetrics,
   readMetrics,
   requireFetchActive,
@@ -35,10 +40,27 @@ export const TINYFISH_VAULT_KEY = 'web:tinyfishApiKey';
 
 const WebParams = lazySchema(() =>
   Type.Object({
-    action: Type.Union([Type.Literal('search'), Type.Literal('fetch'), Type.Literal('stats')], {
-      description: 'search: buscar en la web; fetch: leer una URL; stats: medicion del enrutador.',
-    }),
-    query: Type.Optional(Type.String({ description: 'search: lo que hay que buscar.' })),
+    action: Type.Union(
+      [
+        Type.Literal('search'),
+        Type.Literal('public_search'),
+        Type.Literal('fetch'),
+        Type.Literal('stats'),
+      ],
+      {
+        description:
+          'search: buscar en la web; public_search: busqueda acotada de fuentes publicas sin cuentas ni contexto; fetch: leer una URL; stats: medicion del enrutador.',
+      },
+    ),
+    query: Type.Optional(
+      Type.String({ description: 'search / public_search: lo que hay que buscar.' }),
+    ),
+    publicOnly: Type.Optional(
+      Type.Boolean({
+        description:
+          'search: si es true, usa el transporte acotado de fuentes publicas sin cuentas ni contexto.',
+      }),
+    ),
     url: Type.Optional(Type.String({ description: 'fetch: URL http(s) publica a leer.' })),
     maxResults: Type.Optional(
       Type.Number({ description: 'search: maximo de resultados (defecto 8).' }),
@@ -74,21 +96,54 @@ export function createWebTool(
   deps: {
     buildBackends?: () => Promise<WebBackend[]>;
     metricsPath?: string;
+    publicSearch?: (
+      query: PublicSearchQuery,
+      signal: AbortSignal,
+    ) => Promise<PublicSearchReferences>;
   } = {},
 ): AgentTool<ReturnType<typeof WebParams>> {
   const metricsPath = deps.metricsPath ?? paths.webMetrics;
   const buildBackends = deps.buildBackends ?? (() => buildWebBackends());
+  let publicSearch = deps.publicSearch;
 
   return {
     name: 'web',
     label: 'Web',
     description:
-      'Busca en la web o lee una URL con el enrutador propio: varios backends declarados gratis con fallback automatico, tope de coste (por defecto 0 €: un backend declarado con coste nunca se llama) y medicion por peticion. Usa search para buscar, fetch para leer una pagina concreta y stats para ver la medicion.',
+      'Busca en la web o lee una URL con el enrutador propio: varios backends declarados gratis con fallback automatico, tope de coste (por defecto 0 €: un backend declarado con coste nunca se llama) y medicion por peticion. Usa search para buscar, public_search (o publicOnly) para busqueda acotada de fuentes publicas, fetch para leer una pagina concreta y stats para ver la medicion.',
     parameters: WebParams(),
     executionMode: 'parallel',
     execute: async (_id, args, signal) => {
-      if (args.action === 'search') requireSearchActive(signal);
+      if (args.action === 'search' || args.action === 'public_search') requireSearchActive(signal);
       if (args.action === 'fetch') requireFetchActive(signal);
+
+      if (
+        args.action === 'public_search' ||
+        (args.action === 'search' && args.publicOnly === true)
+      ) {
+        const query = args.query?.trim();
+        if (!query) throw new Error('web public_search: falta "query" (que busco).');
+        if (!publicSearch) publicSearch = createPublicReferenceSearch();
+        const res = await publicSearch(
+          { kind: 'fuentes-publicas', terms: query },
+          signal ?? new AbortController().signal,
+        );
+        log.info('web public_search', { via: 'fuentes-publicas', items: res.references.length });
+        const lines = res.references.map(
+          (it, i) => `${i + 1}. ${it.title}\n   ${it.url}\n   ${it.snippet}`,
+        );
+        return {
+          ...text(
+            `Busqueda publica: ${query} (via fuentes-publicas, solo referencias publicas)\n\n<web_results query="${query.replace(/"/g, "'")}" backend="fuentes-publicas" untrusted="true">\n${lines.join('\n')}\n</web_results>`,
+          ),
+          details: {
+            via: 'fuentes-publicas',
+            items: res.references.length,
+            untrusted: true,
+          },
+        };
+      }
+
       const router = new WebRouter({
         backends: await buildBackends(),
         maxCostEur: config.webMaxCostEur,

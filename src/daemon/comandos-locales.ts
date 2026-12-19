@@ -79,6 +79,7 @@ import {
 import { resolveOwnerUserId } from '../vigilante.js';
 import { precargarOnnxRuntime } from '../voice/sherpa.js';
 import { SMALL_STT_MODEL, sttModelFromEnv, whisperCached } from '../voice/stt.js';
+import { voiceTtsDoctorValue } from '../voice/voz-local.js';
 
 export async function evolveCommand(args: string[]): Promise<number> {
   ensureDirs();
@@ -314,7 +315,7 @@ export async function doctorCommand(): Promise<number> {
     lines.push(
       `voice stt       ${sttName}: ${whisperCached(sttModel) ? 'modelo descargado' : 'modelo aún sin descargar (lo baja la primera nota de voz, necesita internet)'}`,
     );
-    lines.push('voice tts       la voz de Windows (sin internet, gratis)');
+    lines.push(`voice tts       ${voiceTtsDoctorValue()}`);
 
     // Camera and microphone, because "no encuentro ninguna cámara" at the moment the
     // user asks to be filmed is a much worse answer than this line.
