@@ -20,7 +20,7 @@ async function panel(extra: Partial<WebUiDeps>) {
   });
 }
 
-async function cliente(url: string) {
+async function cliente(url: string, Socket = WebSocket) {
   const auth = await fetch(`${url}/api/sesion`, {
     method: 'POST',
     headers: { ...headers, 'Content-Type': 'application/json' },
@@ -33,7 +33,7 @@ async function cliente(url: string) {
   const enviar = runInNewContext(`${VOZ_LLAMADA_JS}\nenviarLlamadaV1;`, {
     location: { href: `${url}/voz?llamar=1` },
     URL,
-    WebSocket,
+    WebSocket: Socket,
     atob,
     btoa,
     fetch: (path: string, init: RequestInit) => {
@@ -83,6 +83,39 @@ describe('Telegram → /voz → sesión del panel → WebSocket v1', () => {
       expect(eventos).toHaveBeenCalledWith({ tipo: 'oido', oido: 'Hola' });
       expect(eventos).toHaveBeenCalledWith({ tipo: 'fin', text: 'Hola, Nicolás.' });
     } finally {
+      await web.close();
+    }
+  });
+
+  it('un fin repetido no cancela la frase que ya se está transcribiendo', async () => {
+    class SocketDuplicado extends WebSocket {
+      override send(data: string) {
+        super.send(data);
+        if (JSON.parse(data).tipo === 'fin-de-habla') super.send(data);
+      }
+    }
+    const grabacion = Promise.withResolvers<string>();
+    const empezo = Promise.withResolvers<void>();
+    const chat = vi.fn(async () => ({ text: 'Una respuesta.' }));
+    const transcribe = vi.fn(() => {
+      empezo.resolve();
+      return grabacion.promise;
+    });
+    const web = await panel({ vozLive: true, chat, transcribe });
+    try {
+      const { enviar } = await cliente(web.url, SocketDuplicado);
+      const eventos = vi.fn();
+      const llamada = enviar(audio, audio.type, headers, new AbortController().signal, eventos);
+      // Adjuntar el manejador antes de resolver el STT: en la base rechaza.
+      const fin = expect(llamada).resolves.toBeUndefined();
+      await empezo.promise;
+      grabacion.resolve('Una frase');
+      await fin;
+      expect(transcribe).toHaveBeenCalledOnce();
+      expect(chat).toHaveBeenCalledOnce();
+      expect(eventos).toHaveBeenCalledWith({ tipo: 'fin', text: 'Una respuesta.' });
+    } finally {
+      grabacion.resolve('');
       await web.close();
     }
   });
