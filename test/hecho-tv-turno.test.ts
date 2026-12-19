@@ -22,6 +22,7 @@ import {
   conReciboTv,
   destinoReciboTv,
   envioTv,
+  huellaAliasTv,
   type ReciboTv,
   TrazaTv,
   tvEstadoComprobado,
@@ -115,7 +116,25 @@ type Caso =
   | 'desvio-tele'
   | 'estado'
   | 'sincero';
-async function ejecutar(caso: Caso, porVoz = false, porTelegram = false) {
+const afirmacionGuion = (caso: Caso): string => {
+  switch (caso) {
+    case 'dos-teles':
+      return `${volumenA} ${volumenB}`;
+    case 'dos-acciones':
+      return `${video} ${volumenA}`;
+    case 'sincero':
+      return sincera;
+    case 'confirmado':
+    case 'dato-viejo':
+    case 'desvio-tele':
+    case 'mismo-efecto':
+      return volumenA;
+    default:
+      return video;
+  }
+};
+
+async function ejecutar(caso: Caso, porVoz = false, porTelegram = false, respuesta?: string) {
   const model = new ScriptedModel();
   const key = threadKey();
   const inbound: Inbound = {
@@ -249,17 +268,7 @@ async function ejecutar(caso: Caso, porVoz = false, porTelegram = false) {
     call('browser', { action: 'open', url, visible: true }),
     call('browser', { action: 'snapshot' }),
   );
-  const pretension =
-    caso === 'dos-teles'
-      ? `${volumenA} ${volumenB}`
-      : caso === 'dos-acciones'
-        ? `${video} ${volumenA}`
-        : caso === 'sincero'
-          ? sincera
-          : ['confirmado', 'dato-viejo', 'desvio-tele', 'mismo-efecto'].includes(caso)
-            ? volumenA
-            : video;
-  pasos.push(say([pretension, nota, ofertas].join(' ')));
+  pasos.push(say([respuesta ?? afirmacionGuion(caso), nota, ofertas].join(' ')));
   model.script(...pasos);
   const hilo = {
     key,
@@ -277,6 +286,7 @@ async function ejecutar(caso: Caso, porVoz = false, porTelegram = false) {
       account: 'fake',
       action: async () => {},
       send: async () => null,
+      deleteMessage: async () => undefined,
       streamDraft: async (_id: number, _hilo: unknown, text: string) => {
         deltas.push(text);
         return 'draft-tv-fixture';
@@ -309,6 +319,7 @@ async function ejecutar(caso: Caso, porVoz = false, porTelegram = false) {
     skills: { list: () => [] },
     modelErrorAsk: () => '',
     retryOffered: new Set(),
+    retryButtons: () => undefined,
     errorActions: new Map(),
     voiceAsked: new Set(),
     actions: { record: noop },
@@ -533,4 +544,60 @@ it('el borrador avanza con iPhone y PC sin publicar la falsa reproducción TV', 
   expect(r.parcial).toContain(ofertas);
   expect(r.texto).toContain(aviso);
   expect(r.visitas).toEqual(['iphone:nota', 'pc:buscar', 'pc:leer']);
+});
+
+const reproduccion = 'El partido ya se está reproduciendo en la tele.';
+
+it.each(['panel', 'telegram', 'voz'] as const)(
+  'no anuncia por %s que se reproduce el partido si la tele rechazó la orden',
+  async (canal) => {
+    const r = await ejecutar('rechazado', canal === 'voz', canal === 'telegram', reproduccion);
+    expect(r.r.tvRecibos?.map((t) => t.estado)).toEqual(['no-realizado']);
+    expect(r.mandos).toEqual([]);
+    expect(r.visitas).toEqual(['iphone:nota', 'pc:buscar', 'pc:leer']);
+    expect(r.texto).not.toContain(reproduccion);
+    expect(r.texto).toContain(fallo);
+    expect(r.parcial).not.toContain(reproduccion);
+    expect(r.texto).toContain(nota);
+    expect(r.texto).toContain(ofertas);
+    if (canal === 'voz') {
+      expect(r.voz).not.toContain(reproduccion);
+      expect(r.voz).toContain(ofertas);
+    }
+  },
+);
+
+it('no oculta un vídeo en otro dispositivo ni una reproducción acreditada en otra tele', () => {
+  const fallida: ReciboTv = {
+    id: 'a',
+    tele: 'tv-a',
+    alias: huellaAliasTv('cocina'),
+    efecto: 'contenido',
+    estado: 'no-realizado',
+  };
+  const correcta: ReciboTv = {
+    id: 'b',
+    tele: 'tv-b',
+    alias: huellaAliasTv('salón'),
+    efecto: 'contenido',
+    estado: 'confirmado',
+  };
+  const recibos = [fallida, correcta];
+  const pendientes = tvPendientes(recibos);
+  for (const frase of [
+    'El partido ya se está reproduciendo en el PC.',
+    'El vídeo ya se está reproduciendo en el iPhone.',
+    'El vídeo ya se está reproduciendo en el PC, no en la tele.',
+    'El vídeo ya se está reproduciendo en la tele del salón.',
+    'El vídeo ya se está reproduciendo en la tele del salón y en mi iPhone.',
+    '¿El vídeo ya se está reproduciendo en la tele?',
+  ])
+    expect(afirmacionTvSinPrueba(frase, pendientes, recibos)).toBe(false);
+  expect(
+    afirmacionTvSinPrueba(
+      'El partido ya se está reproduciendo en la tele de la cocina.',
+      pendientes,
+      recibos,
+    ),
+  ).toBe(true);
 });
