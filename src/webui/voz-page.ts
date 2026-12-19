@@ -1124,12 +1124,15 @@ ${VOZ_ENCARGO_JS}
     var corte = typeof AbortController === 'function' ? new AbortController() : null;
     peticionActiva = corte;
     var reloj = null, acabado = false, porTiempo = false, entendido = false;
+    // La actividad real renueva el plazo de inactividad, no el límite total de la llamada.
+    var limiteLlamada = usarLlamada ? performance.now() + 2 * TOPE_VOZ_MS : Infinity;
     var SIN_CONFIRMAR = 'No he podido confirmar el resultado. Comprueba qué pasó antes de repetir la orden.';
     // El tope cuenta desde la última noticia del PC: mientras va diciendo frases, no corta.
     function vigilar() {
       if (!corte) return;
       if (reloj) clearTimeout(reloj);
-      reloj = setTimeout(function () { porTiempo = true; corte.abort(); }, TOPE_VOZ_MS);
+      var espera = Math.min(TOPE_VOZ_MS, limiteLlamada - performance.now());
+      reloj = setTimeout(function () { porTiempo = true; corte.abort(); }, Math.max(0, espera));
     }
     vigilar();
     function cortarIntento() {
