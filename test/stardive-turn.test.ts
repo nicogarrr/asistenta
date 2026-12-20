@@ -72,6 +72,11 @@ describe('Stardive en un turno de Telegram', () => {
   });
 
   it.each([
+    'usa la automatización que tenemos de Stardive en mi iPhone',
+    'Puedes abrir Instagram en mi iPhone con la automatización de Stardive?',
+    'mira la pantalla de mi iphone',
+    'Quiero que entres en x en mi Iphone y scrolles solo eso',
+    'Entra en mi iPhone y empieza a scrollar en X.',
     'abre Twitter en el iPhone con Stardive',
     'usa Stardive para leer la pantalla del iPhone',
   ])('botón de giro explícito: %s', (text) => {
@@ -87,6 +92,16 @@ describe('Stardive en un turno de Telegram', () => {
     expect(
       tipoTurnoStardive({ ...owner, text: 'usa Stardive', forwardedFrom: 'externo' }, 7),
     ).toBeNull();
+  });
+
+  it('solo el panel autenticado del propietario puede usar su hilo sintético', () => {
+    const inbound = { ...owner, account: 'dm', userId: '', messageId: 'main#panel',
+      text: 'Entra en mi iPhone y empieza a scrollar en X.' };
+    expect(tipoTurnoStardive(inbound, 7, true)).toBe('control');
+    expect(tipoTurnoStardive(inbound, 7)).toBeNull();
+    expect(tipoTurnoStardive(inbound, 8, true)).toBeNull();
+    expect(tipoTurnoStardive({ ...inbound, authorised: false }, 7, true)).toBeNull();
+    expect(tipoTurnoStardive({ ...inbound, agenteId: 'otro' }, 7, true)).toBeNull();
   });
 
   it('el estado no conecta cuando está desactivado o no cambia de dispositivo si falla', async () => {

@@ -168,7 +168,7 @@ describe('runBattery (cada repetición en su proceso hijo)', () => {
         const { spawn } = await import('node:child_process');
         const g = spawn(process.execPath, ['-e',
           "setTimeout(()=>{require('fs').writeFileSync(process.env.E2E_MARK_DIR+'/fuga-fin','');},5000);setInterval(()=>{},1000);"],
-          { stdio: 'ignore', env: process.env });
+          { detached: process.platform === 'win32', stdio: 'ignore', env: process.env });
         g.unref();
       },
     }];

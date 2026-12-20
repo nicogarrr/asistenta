@@ -34,6 +34,12 @@ if (!c) {
   console.error(`caso no encontrado en la batería: ${args.case}`);
   process.exit(2);
 }
+if (process.platform === 'win32' && process.send) {
+  process.on('message', (message) => {
+    if (message === 'terminate') process.emit('SIGTERM', 'SIGTERM');
+  });
+  process.channel?.unref();
+}
 const started = performance.now();
 // Handshake con el padre: el timeout del caso cuenta desde que run() va a
 // empezar, no desde el spawn (arrancar Node e importar la batería puede

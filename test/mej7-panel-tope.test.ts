@@ -89,3 +89,25 @@ describe('/voz: tope de 60 s y botón «Reintentar»', () => {
     expect(mandar).toContain('mandar(audio, mime)');
   });
 });
+
+it('todas las tarjetas esperan el canje de la cookie antes de llamar a la API', async () => {
+  const cuerpo = trozo(renderPage(), 'async function llamar(', 'function pedir(ruta)');
+  const inicio = Promise.withResolvers<string>();
+  const llamadas: string[] = [];
+  const llamar = new Function(
+    'sesion',
+    'fetch',
+    "var listoEsperado = false, sesionEstado = 'desconocida';" + cuerpo + 'return llamar;',
+  )(
+    { listo: inicio.promise, cabeceras: () => ({}) },
+    async (ruta: string) => {
+      llamadas.push(ruta);
+      return { status: 200, ok: true, json: async () => ({}) };
+    },
+  );
+  const pendientes = ['/api/goals', '/api/actividad'].map((ruta) => llamar(ruta, { metodo: 'GET' }));
+  expect(llamadas).toEqual([]);
+  inicio.resolve('ok');
+  await Promise.all(pendientes);
+  expect(llamadas).toEqual(['/api/goals', '/api/actividad']);
+});

@@ -5,9 +5,19 @@ import type { RecibosFinalesMovil } from '../movil/recibos.js';
 import { createMovilControlTool } from '../tools/movil-control.js';
 import { isOwnerDm } from '../vigilante.js';
 
+// El panel autenticado usa un hilo sintético sin remitente de Telegram.
+// La marca procede del servidor y nunca del texto de la petición.
+function esDueno(inbound: Inbound, ownerId: number | null, panel: boolean) {
+  if (!panel) return isOwnerDm(inbound, ownerId);
+  return ownerId !== null && inbound.channel === 'telegram' && inbound.account === 'dm' &&
+    inbound.chatId === String(ownerId) && inbound.messageId.endsWith('#panel') &&
+    (!inbound.userId || inbound.userId === String(ownerId));
+}
+
 export function stardiveParaTurno(opts: {
   chatKey: string;
   cuenta: string;
+  panel?: boolean;
   ownerId: number | null;
   inbound: Inbound;
   sigueActivo: () => boolean;
@@ -23,10 +33,10 @@ export function stardiveParaTurno(opts: {
     !opts.inbound.isGroup &&
     !opts.inbound.agenteId &&
     chat.channel === 'telegram' &&
-    chat.account === opts.cuenta &&
-    opts.inbound.account === opts.cuenta &&
+    chat.account === (opts.panel ? 'dm' : opts.cuenta) &&
+    opts.inbound.account === chat.account &&
     chat.chatId === opts.inbound.chatId &&
-    isOwnerDm(opts.inbound, opts.ownerId) &&
+    esDueno(opts.inbound, opts.ownerId, opts.panel === true) &&
     opts.sigueActivo();
   if (!puenteActivo(env) || !autorizada()) return undefined;
   const tool = createMovilControlTool(opts.puente ?? (() => PuenteMovil.desdeEnv(env)), {
@@ -56,11 +66,12 @@ export function stardiveParaTurno(opts: {
   };
 }
 
-export function tipoTurnoStardive(inbound: Inbound, ownerId: number | null) {
+export function tipoTurnoStardive(inbound: Inbound, ownerId: number | null, panel = false) {
   if (
     !inbound.authorised ||
     inbound.isGroup ||
-    !isOwnerDm(inbound, ownerId) ||
+    !esDueno(inbound, ownerId, panel) ||
+    inbound.agenteId ||
     inbound.forwardedFrom ||
     inbound.replyToMessageId ||
     inbound.replyQuote ||
@@ -93,7 +104,11 @@ export function tipoTurnoStardive(inbound: Inbound, ownerId: number | null) {
     !/\b(?:en|desde|con)\s+(?:mi|el|la)\s+(?:pc|ordenador|escritorio|tele|android)\b/iu.test(
       text,
     ) &&
-    (/^(?:usa|utiliza)\s+(?:solo\s+)?(?:stardive|ictrl|movil_control)\b/iu.test(text) ||
+    (/\biphone\b.*\b(?:scroll(?:ear|ar|es|ees|ea|ando|ing)?|desliza|deslices)\b/iu.test(text) ||
+      /\b(?:stardive|ictrl|movil_control)\b/iu.test(text) && /\biphone\b/iu.test(text) ||
+      /\b(?:abre|abras|entra|entres|accede|accedas|pulsa|toca|desliza|busca|mira|lee|comprueba|automatiza|controla|ejecuta|usa|utiliza)\b.*\biphone\b/iu.test(text) ||
+      /\b(?:usa|utiliza|ejecuta|activa|lanza)\b.*\b(?:automatizaci[oó]n|puente)\b.*\b(?:stardive|ictrl)\b/iu.test(text) ||
+      /^(?:usa|utiliza)\s+(?:solo\s+)?(?:stardive|ictrl|movil_control)\b/iu.test(text) ||
       /\b(?:con|por|mediante|usando)\s+(?:stardive|ictrl|movil_control)\b/iu.test(text))
   )
     return 'control';
