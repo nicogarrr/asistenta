@@ -161,6 +161,9 @@ export function voiceTtsDoctorValue(
   raiz: string = paths.models,
   plataforma: NodeJS.Platform = process.platform,
 ): string {
+  if (env.PA_TTS?.trim().toLowerCase() === 'piper' && env.PA_PIPER_MODEL?.trim()) {
+    return 'Piper (configurado; síntesis no comprobada)';
+  }
   const voz = vozLocalDesdeEnv(env, plataforma);
   const respaldo = plataforma === 'win32' ? 'la voz de Windows' : 'sistema';
   if (!voz) {
