@@ -64,10 +64,10 @@ vi.mock('../src/daemon/telegram-stream.js', async (original) => {
     },
   };
 });
-vi.mock('../src/log.js', () => ({
+vi.mock('../src/log.js', async (original) => ({
+  ...(await original<typeof import('../src/log.js')>()),
   log: { info: () => {}, debug: () => {}, warn: () => {}, error: () => {} },
   logHost: () => '',
-  redact: () => ({}),
 }));
 
 const root = mkdtempSync(join(tmpdir(), 'pa-multi-'));
@@ -157,7 +157,15 @@ async function turno(
   const model = new ScriptedModel();
   let borrador = '';
   let tocado = false;
-  const bridge = new PuenteMovil('https://stardive.invalid', 'fake', async (_, init) => {
+  const bridge = new PuenteMovil('https://stardive.invalid', 'fake', async (endpoint, init) => {
+    if (String(endpoint).endsWith('/health')) {
+      expect(init?.method).toBe('GET');
+      return {
+        ok: true,
+        status: 200,
+        text: async () => '{"ok":true,"backends":["iphone"]}',
+      };
+    }
     const req: PeticionMovil = JSON.parse(init?.body ?? '{}');
     acciones.push(`${req.plataforma}:${req.accion}`);
     if (req.accion === 'escribir') borrador = req.texto ?? '';
@@ -257,6 +265,7 @@ async function turno(
       account: 'fake',
       action: async () => {},
       send: async () => null,
+      deleteMessage: async () => undefined,
       streamDraft: async (_id: number, _hilo: unknown, text: string) => {
         deltas.push(text);
         return 'draft-1';
@@ -292,6 +301,7 @@ async function turno(
     skills: { list: () => [] },
     modelErrorAsk: () => '',
     retryOffered: new Set(),
+    retryButtons: () => undefined,
     errorActions: new Map(),
     voiceAsked: new Set(),
     actions: { record: noop },
@@ -722,7 +732,7 @@ it('un agente ya creado no expone PC, navegador o shell en el turno explícito d
     deferTools: true,
     autoLoadTools: false,
   });
-  const rpc = vi.fn(async () => ({
+  const rpc = vi.fn(async (_url: string, _init?: { method?: string; body?: string }) => ({
     ok: true,
     status: 200,
     text: async () => '{"ok":true,"texto":"iPhone conectado"}',
@@ -764,5 +774,10 @@ it('un agente ya creado no expone PC, navegador o shell en el turno explícito d
     'movil_control',
   );
   expect(fakePc).not.toHaveBeenCalled();
-  expect(rpc).toHaveBeenCalledOnce();
+  expect(rpc.mock.calls.map(([endpoint, init]) => [new URL(endpoint).pathname, init?.method]))
+    .toEqual([['/rpc', 'POST'], ['/health', 'GET']]);
+  expect(JSON.parse(rpc.mock.calls[0]?.[1]?.body ?? '{}')).toEqual({
+    plataforma: 'iphone',
+    accion: 'estado',
+  });
 });

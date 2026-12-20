@@ -15,7 +15,7 @@
  * Solo lee: no publica, no descarga nada al chat y no toca cuentas.
  */
 import { execFile } from 'node:child_process';
-import { mkdtemp, readdir, readFile, rm } from 'node:fs/promises';
+import { mkdtemp, readdir, readFile, rm, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import ffmpegStatic from 'ffmpeg-static';
@@ -168,6 +168,8 @@ export interface VideoTextDeps {
    * RSS del programa): sin subtítulos, se baja y se transcribe igual. Solo la bandeja.
    */
   directAudio?: boolean;
+  /** Estudiar tutoriales públicos: solo subtítulos, sin cookies, plugins ni audio. */
+  publicCaptionsOnly?: boolean;
   /**
    * Corta la transcripción (la bandeja tiene un tope de tiempo por cosa). Con algo ya
    * transcrito se devuelve eso, marcado «solo los primeros N min»; antes el whisper seguía
@@ -270,16 +272,26 @@ export async function getVideoText(rawUrl: string, deps: VideoTextDeps = {}): Pr
       ? { url: rawUrl.trim(), site: 'audio' }
       : null);
   if (!target) return { ok: false, reason: 'no es un vídeo de YouTube ni de X' };
+  if (deps.publicCaptionsOnly && target.site !== 'youtube')
+    return { ok: false, reason: 'solo se estudian subtítulos públicos de YouTube' };
   const env = deps.env ?? process.env;
   const runner = deps.runImpl ?? run;
   const ytdlp = deps.ytdlp ?? (env.ASISTENTA_YTDLP || 'yt-dlp');
-  const cookies = (COOKIE_BROWSERS as readonly string[]).includes(deps.cookiesFromBrowser ?? '')
-    ? (deps.cookiesFromBrowser as string)
-    : '';
+  const cookies =
+    !deps.publicCaptionsOnly &&
+    (COOKIE_BROWSERS as readonly string[]).includes(deps.cookiesFromBrowser ?? '')
+      ? (deps.cookiesFromBrowser as string)
+      : '';
   const dir = await mkdtemp(join(tmpdir(), 'asistenta-resumen-'));
   try {
+    const proxy = await ytdlpProxyArgs();
+    if (deps.publicCaptionsOnly && !proxy.length)
+      return { ok: false, reason: 'el proxy de descargas públicas está desactivado' };
     const common = [
-      ...(await ytdlpProxyArgs()),
+      ...(deps.publicCaptionsOnly
+        ? ['--ignore-config', '--no-plugin-dirs', '--no-remote-components']
+        : []),
+      ...proxy,
       '--no-playlist',
       '--no-warnings',
       '--no-progress',
@@ -329,11 +341,16 @@ export async function getVideoText(rawUrl: string, deps: VideoTextDeps = {}): Pr
     if (target.site === 'youtube') {
       const picked = pickSubtitle(await readdir(dir));
       if (picked) {
-        const text = vttToTimedText(await readFile(join(dir, picked.file), 'utf8'));
+        const file = join(dir, picked.file);
+        if (deps.publicCaptionsOnly && (await stat(file)).size > 1024 * 1024)
+          return { ok: false, reason: 'los subtítulos exceden el límite de estudio' };
+        const text = vttToTimedText(await readFile(file, 'utf8'));
         if (text) return { ok: true, meta, text, source: 'subtitulos', lang: picked.lang };
       }
     }
 
+    if (deps.publicCaptionsOnly)
+      return { ok: false, reason: 'no hay subtítulos públicos en español o inglés' };
     // 2) Solo el audio (nada de vídeo) y whisper local por trozos.
     const ffmpeg = deps.ffmpeg === undefined ? FFMPEG : deps.ffmpeg;
     if (!ffmpeg) return { ok: false, reason: 'falta ffmpeg para transcribir el audio' };

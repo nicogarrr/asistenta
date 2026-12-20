@@ -42,10 +42,37 @@ export function consoleThreshold(raw: string | undefined, fileThreshold: number)
 }
 
 const consoleLevel = consoleThreshold(process.env.PA_LOG_CONSOLE, threshold);
-if (parsedLevel.invalid !== undefined) {
-  process.stderr.write(
-    `PA_LOG_LEVEL=${JSON.stringify(parsedLevel.invalid)} no es válido (debug | info | warn | error); uso info.\n`,
-  );
+
+/**
+ * stderr también puede romperse (tubería cerrada al redirigir la salida, p. ej.
+ * `pa doctor 2>&1 | head`): sin oyente, un EPIPE asíncrono en stderr tumbaba el
+ * proceso igual que antes en stdout. Se marca roto y se deja de escribir ahí;
+ * un error distinto de EPIPE/ERR_STREAM_DESTROYED no se oculta si nadie más
+ * escucha.
+ */
+let stderrBroken = false;
+if (typeof process.stderr?.on === 'function') {
+  process.stderr.on('error', (err: NodeJS.ErrnoException) => {
+    if (err?.code === 'EPIPE' || err?.code === 'ERR_STREAM_DESTROYED') {
+      stderrBroken = true;
+      return;
+    }
+    if (process.stderr.listenerCount('error') <= 1) throw err;
+  });
+}
+
+if (parsedLevel.invalid !== undefined && !stderrBroken) {
+  try {
+    process.stderr.write(
+      `PA_LOG_LEVEL=${JSON.stringify(parsedLevel.invalid)} no es válido (debug | info | warn | error); uso info.\n`,
+    );
+  } catch (err) {
+    const code = (err as NodeJS.ErrnoException)?.code;
+    if (code === 'EPIPE' || code === 'ERR_STREAM_DESTROYED') {
+      stderrBroken = true;
+    }
+    // El aviso de arranque nunca debe tumbar el proceso.
+  }
 }
 
 /**
@@ -211,6 +238,12 @@ if (typeof process.stdout?.on === 'function') {
       stdoutBroken = true;
     }
   });
+}
+
+/** Para pruebas: vuelve a permitir escribir en stdout/stderr tras un EPIPE. */
+export function resetLogConsoleForTest(): void {
+  stdoutBroken = false;
+  stderrBroken = false;
 }
 
 function write(

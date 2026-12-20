@@ -1017,7 +1017,7 @@ ${VOZ_ENCARGO_JS}
   function empezar(automatica) {
     if (sinSesion() || apertura || captura || document.visibilityState === 'hidden') return;
     if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia || !window.MediaRecorder) { decir('Este navegador no deja grabar. Prueba en Chrome o Safari.'); return; }
-    var solicitud = { automatica: !!automatica || manos.checked, contexto: null }; apertura = solicitud;
+    var solicitud = { automatica: !!automatica || manos.checked, contexto: null, envioSolicitado: false }; apertura = solicitud;
     fijarFase('pensando'); boton.textContent = '✕ Cancelar'; decir('Abriendo el micrófono…');
     navigator.mediaDevices.getUserMedia({
       audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true }
@@ -1030,7 +1030,11 @@ ${VOZ_ENCARGO_JS}
         var actual = new MediaRecorder(s);
         grabador = actual;
         actual.ondataavailable = function (e) { if (grabador === actual && e.data && e.data.size) trozos.push(e.data); };
-        actual.onstop = function () { if (grabador === actual) enviar(); };
+        actual.onstop = function () {
+          if (grabador !== actual) return;
+          if (solicitud.envioSolicitado) enviar();
+          else cancelarCaptura('El micrófono se desconectó. No he enviado la grabación.');
+        };
         actual.onerror = function () { if (grabador === actual) falloGrabador(); };
         actual.start();
       } catch (e) { falloGrabador(); return; }
@@ -1054,7 +1058,16 @@ ${VOZ_ENCARGO_JS}
   function parar(sinVoz, aMano) {
     if (sinVoz) { cancelarCaptura('No he detectado voz. Pulsa para hablar.'); return; }
     if (aMano && captura) captura.automatica = false; // El toque «Enviar» es explícito.
-    try { if (grabador && grabador.state !== 'inactive') grabador.stop(); }
+    try {
+      if (grabador && grabador.state !== 'inactive') {
+        if (flujo && flujo.getTracks().every(function (t) { return t.readyState === 'ended'; })) {
+          cancelarCaptura('El micrófono se desconectó. No he enviado la grabación.');
+          return;
+        }
+        if (captura) captura.envioSolicitado = true;
+        grabador.stop();
+      }
+    }
     catch (e) { falloGrabador(); return; }
     liberarEntrada();
     fijarFase('reposo');
@@ -1131,7 +1144,7 @@ ${VOZ_ENCARGO_JS}
     function vigilar() {
       if (!corte) return;
       if (reloj) clearTimeout(reloj);
-      var espera = Math.min(TOPE_VOZ_MS, limiteLlamada - performance.now());
+      var espera = usarLlamada ? Math.min(TOPE_VOZ_MS, limiteLlamada - performance.now()) : TOPE_VOZ_MS;
       reloj = setTimeout(function () { porTiempo = true; corte.abort(); }, Math.max(0, espera));
     }
     vigilar();

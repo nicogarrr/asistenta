@@ -1443,7 +1443,7 @@ export function orbitPage(
     fijarFase('reposo');
     if (mensaje) estado.textContent = mensaje;
   }
-  function hablarVozLive(){
+  function hablarVozLive(deManosLibres){
     if (typeof WebSocket === 'undefined') { decir('WebSocket no disponible.'); return; }
     if (llamada) {
       // Segundo toque: fin de habla; la respuesta llega por el mismo socket.
@@ -1467,7 +1467,7 @@ export function orbitPage(
     var id = 'orbit-' + Date.now();
     var proto = location.protocol === 'https:' ? 'wss://' : 'ws://';
     var ws = new WebSocket(proto + location.host + '/api/voz/live?t=' + encodeURIComponent(tk), 'asistenta.voz-live.v1');
-    var sesion = { ws: ws, id: id, seq: 0, grabando: false, respuesta: '', audio: [], codec: 'wav', panelLive: null };
+    var sesion = { manosLibres: !!deManosLibres, ws: ws, id: id, seq: 0, grabando: false, respuesta: '', audio: [], codec: 'wav', panelLive: null };
     llamada = sesion;
     hablar.textContent = 'Conectando…';
     hablar.setAttribute('aria-pressed','true');
@@ -1520,7 +1520,7 @@ export function orbitPage(
           fuente.connect(procesador);
           procesador.connect(ctx.destination);
         } catch(e) {
-          terminarLlamada('Sin acceso al micrófono. Escribe la orden.');
+          if (llamada === sesion) terminarLlamada('Sin acceso al micrófono. Escribe la orden.');
         }
       } else if (m.tipo === 'final') {
         entrada.value = m.texto;
@@ -1590,8 +1590,8 @@ export function orbitPage(
       if (!pendiente) fijarFase('reposo');
     }
   }
-  async function enviarAudioVoz(blob, mime){
-    var actual = { control: new AbortController() };
+  async function enviarAudioVoz(blob, mime, deManosLibres){
+    var actual = { manosLibres: deManosLibres, control: new AbortController() };
     pendienteVoz = actual;
     hablar.textContent = 'Pensando…';
     hablar.setAttribute('aria-pressed', 'true');
@@ -1662,10 +1662,10 @@ export function orbitPage(
       }
     }
   }
-  async function hablarMediaRecorder(){
+  async function hablarMediaRecorder(deManosLibres){
     if (grabacion) {
       var g = grabacion;
-      grabacion = null;
+      if (!g.recorder) { terminarGrabacion(true); return; }
       if (g.raf != null && typeof cancelAnimationFrame === 'function') cancelAnimationFrame(g.raf);
       if (g.ctx) { try { g.ctx.close(); } catch(e) {} }
       fijarRms(0);
@@ -1683,7 +1683,7 @@ export function orbitPage(
     }
     terminarOrden(true);
     silenciar();
-    var sesionG = { cancelada: false, chunks: [], stream: null, recorder: null, ctx: null, raf: null };
+    var sesionG = { manosLibres: !!deManosLibres, cancelada: false, chunks: [], stream: null, recorder: null, ctx: null, raf: null };
     grabacion = sesionG;
     hablar.textContent = 'Conectando…';
     hablar.setAttribute('aria-pressed', 'true');
@@ -1725,7 +1725,8 @@ export function orbitPage(
       rec.ondataavailable = function(ev){ if (ev.data && ev.data.size > 0) sesionG.chunks.push(ev.data); };
       rec.onstop = function(){
         stream.getTracks().forEach(function(t){ t.stop(); });
-        if (sesionG.cancelada) return;
+        if (sesionG.cancelada || grabacion !== sesionG) return;
+        grabacion = null;
         var tipoFinal = rec.mimeType || mimeElegido || 'audio/webm';
         var blob = new Blob(sesionG.chunks, { type: tipoFinal });
         if (!blob.size) {
@@ -1735,14 +1736,15 @@ export function orbitPage(
           estado.textContent = 'No se detectó audio.';
           return;
         }
-        enviarAudioVoz(blob, tipoFinal);
+        enviarAudioVoz(blob, tipoFinal, sesionG.manosLibres);
       };
       rec.start(250);
       hablar.textContent = 'Parar';
       estado.textContent = 'Escuchando… pulsa Parar al terminar.';
       fijarFase('escuchando');
     } catch(e) {
-      if (grabacion === sesionG) grabacion = null;
+      if (grabacion !== sesionG) return;
+      terminarGrabacion(true);
       hablar.textContent = 'Hablar';
       hablar.setAttribute('aria-pressed', 'false');
       fijarFase('reposo');
@@ -1801,7 +1803,7 @@ export function orbitPage(
       rec.onerror = function(e){
         if (escucha !== rec) return;
         terminarEscucha(false);
-        if (e.error === 'not-allowed') {
+        if (e.error === 'not-allowed' || e.error === 'service-not-allowed') {
           desactivarManosLibres();
           estado.textContent = 'Micrófono no disponible. Escribe la orden o revisa los permisos.';
           return;
@@ -1824,6 +1826,7 @@ export function orbitPage(
       rec.start();
     } catch(e) {
       terminarEscucha(true);
+      if (continuo) desactivarManosLibres();
       estado.textContent = 'No se pudo iniciar el dictado. Escribe la orden.';
     }
   }
@@ -1833,7 +1836,7 @@ export function orbitPage(
     rearmTimer = setTimeout(function(){
       rearmTimer = null;
       if (!manosLibres || document.hidden || sesionRevocada || llamada || escucha || grabacion) return;
-      if (VOZ_LIVE) { hablarVozLive(); return; }
+      if (VOZ_LIVE) { hablarVozLive(true); return; }
       if (Rec) { iniciarDictado(true); }
     }, 450);
   }
@@ -1845,13 +1848,18 @@ export function orbitPage(
       manosLibresBtn.textContent = manosLibres ? 'Manos libres ON' : 'Manos libres';
       if (coreBtn && coreBtn.classList) coreBtn.classList.toggle('manos-libres', manosLibres);
       if (manosLibres) {
-        if (VOZ_LIVE) { if (!llamada) hablarVozLive(); }
+        if (VOZ_LIVE) { if (!llamada) hablarVozLive(true); }
         else if (Rec) { if (!escucha) iniciarDictado(true); }
-        else if (ASISTENTE && EN_NAVEGADOR && typeof MediaRecorder === 'function') { if (!grabacion) hablarMediaRecorder(); }
+        else if (ASISTENTE && EN_NAVEGADOR && typeof MediaRecorder === 'function') { if (!grabacion && !pendienteVoz) hablarMediaRecorder(true); }
         else { desactivarManosLibres(); decir('Este navegador no admite escucha continua; usa Hablar o escribe la orden.'); }
       } else {
         if (rearmTimer) { clearTimeout(rearmTimer); rearmTimer = null; }
-        if (escucha) terminarEscucha(true);
+        if (escucha && escucha.continuous) terminarEscucha(true);
+        if (llamada && llamada.manosLibres) terminarLlamada();
+        if ((grabacion && grabacion.manosLibres) || (pendienteVoz && pendienteVoz.manosLibres)) {
+          terminarGrabacion(true);
+          paneles.setAttribute('aria-busy', 'false');
+        }
         estado.textContent = 'Modo manos libres desactivado.';
       }
     };

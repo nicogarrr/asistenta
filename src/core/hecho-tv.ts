@@ -21,6 +21,11 @@ const NEGADA =
 const INICIO =
   /^(?:[✅✔]\s*)?(?:(?:listo|hecho)[,.:]?\s+)?(?:ya\s+)?(?:(?:te\s+)?he\s+(?:puesto|reproducido|abierto|lanzado|encendido|apagado|bajado)|(?:la\s+tele(?:visi[oó]n)?|el\s+televisor|la\s+tv)\b.+\b(?:est[aá]|ya|reproduce)|(?:se\s+)?est[aá]\s+(?:puesto|reproduciendo|encendida|apagada)|el\s+volumen\b.+\b(?:est[aá]|ha quedado))(?=\s|[.:,;!?]|$)/iu;
 
+// La afirmación puede empezar por el contenido, no por la tele. Solo una
+// frase declarativa con un destino explícito y sin una segunda cláusula.
+const REPRODUCCION_EXPLICITA =
+  /^(?:[✅✔]\s*)?(?:el\s+(?:partido|v[ií]deo|cap[ií]tulo)|la\s+(?:pel[ií]cula|repetici[oó]n))\s+(?:ya\s+)?(?:se\s+)?est[aá]\s+reproduciendo\s+en\s+(?:la\s+tele(?:visi[oó]n)?|el\s+televisor|la\s+tv)(?:\s+(?:del|de(?: la| los| las)?|en(?: el| la)?)\s+(?![^,.;!?]*\b(?:y|o|pero)\b)[\p{L}\d -]{1,60})?[.!;]?$/iu;
+
 function efectoAfirmado(text: string): EfectoTv | undefined {
   if (/\b(?:encendid[oa]|encendida)\b/i.test(text)) return 'encender';
   if (/\b(?:apagad[oa]|apagada)\b/i.test(text)) return 'apagar';
@@ -49,8 +54,9 @@ export function afirmacionTvSinPrueba(
   )
     return false;
   if (CIERRE_TV.test(frase)) return true;
-  if (!ES_TV.test(frase) || !INICIO.test(frase)) return false;
-  const efecto = efectoAfirmado(frase);
+  const reproduccionExplicita = REPRODUCCION_EXPLICITA.test(frase);
+  if (!reproduccionExplicita && (!ES_TV.test(frase) || !INICIO.test(frase))) return false;
+  const efecto = reproduccionExplicita ? 'contenido' : efectoAfirmado(frase);
   const relacionados = pendientes.filter(
     (p) => p.efecto === efecto || (p.efecto === 'contenido' && efecto === 'app'),
   );

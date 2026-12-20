@@ -162,6 +162,7 @@ function atender(ws: WebSocket, deps: VozLiveDeps, ahora: () => number): void {
   let turno: AbortController | null = null;
   let turnoId = '';
   let captura = 0;
+  let corteAudioEnCurso: { turno: AbortController; ultimaSeq: number } | null = null;
   let seqRespuesta = 0;
   let audio: Buffer[] = [];
   let codecAudio = 'pcm16';
@@ -462,23 +463,35 @@ function atender(ws: WebSocket, deps: VozLiveDeps, ahora: () => number): void {
           return;
         }
         case 'fin-de-habla': {
+          const trozos = audio;
+          if (trozos.length === 0) {
+            // Si el cliente repite el cierre de la captura que ya está en
+            // curso, no invalida su STT ni manda un error al cierre original.
+            if (
+              corteAudioEnCurso &&
+              corteAudioEnCurso.turno === turno &&
+              corteAudioEnCurso.ultimaSeq === mensaje.ultimaSeq &&
+              turno &&
+              !turno.signal.aborted
+            ) {
+              return;
+            }
+            error('mensaje-invalido', 'No llegó audio en este turno.');
+            return;
+          }
+          audio = [];
+          if (!deps.transcribe) {
+            error('interno', 'La transcripción local no está disponible en este PC.');
+            return;
+          }
           const intento = ++captura;
           const vigente = () =>
             intento === captura &&
             ws.readyState === WebSocket.OPEN &&
             sesion?.llamadaId === mensaje.llamadaId;
-          const trozos = audio;
-          audio = [];
-          if (trozos.length === 0) {
-            error('mensaje-invalido', 'No llegó audio en este turno.');
-            return;
-          }
-          if (!deps.transcribe) {
-            error('interno', 'La transcripción local no está disponible en este PC.');
-            return;
-          }
           const transcribe = deps.transcribe;
           await conTurno(async (corte) => {
+            corteAudioEnCurso = { turno: corte, ultimaSeq: mensaje.ultimaSeq };
             estado('pensando');
             const crudo = Buffer.concat(trozos);
             const fichero = codecAudio === 'pcm16' ? wavPcm16(crudo, sampleRateAudio) : crudo;
