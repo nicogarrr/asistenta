@@ -88,6 +88,34 @@ function pagina(
 }
 
 describe('Interrumpir en el cliente de /voz', () => {
+  it.each(['manos', 'leer'])('Escape con foco en %s detiene el turno activo', async (id) => {
+    const tarde = Promise.withResolvers<Response>();
+    const fetchFalso = vi.fn<typeof fetch>(() => tarde.promise);
+    const { click, document } = pagina(fetchFalso);
+    const control = document.getElementById(id);
+    expect(control).not.toBeNull();
+    function pulsarEscape({ composing = false, consumed = false } = {}) {
+      const ev = new document.defaultView.Event('keydown', { bubbles: true, cancelable: true });
+      Object.defineProperties(ev, { key: { value: 'Escape' }, isComposing: { value: composing } });
+      if (consumed) ev.preventDefault();
+      control?.dispatchEvent(ev);
+      return ev.defaultPrevented;
+    }
+    expect(pulsarEscape()).toBe(false); // Sin turno activo conserva el comportamiento nativo.
+    await click();
+    await click();
+    expect(fetchFalso).toHaveBeenCalledTimes(1);
+    expect(pulsarEscape({ composing: true })).toBe(false);
+    expect(pulsarEscape({ consumed: true })).toBe(true);
+    expect(fetchFalso.mock.calls[0]?.[1]?.signal?.aborted).toBe(false);
+    expect(pulsarEscape()).toBe(true);
+    tarde.resolve(Response.json({ text: 'Respuesta vieja' }));
+    await tick();
+    expect(fetchFalso.mock.calls[0]?.[1]?.signal?.aborted).toBe(true);
+    expect(document.getElementById('chat')?.textContent).not.toContain('Respuesta vieja');
+    expect(fetchFalso).toHaveBeenCalledTimes(1);
+  });
+
   it.each(['ndjson', 'json', 'resto'])(
     '%s: /stop desde Telegram no vuelve a abrir el micro ni reintenta',
     async (formato) => {

@@ -1319,14 +1319,17 @@ ${VOZ_ENCARGO_JS}
   }
   document.addEventListener('keydown', function (ev) {
     if (ev.ctrlKey || ev.altKey || ev.metaKey) return;
-    if (esEntradaTexto(ev.target) || esEntradaTexto(document.activeElement)) return;
     if ((ev.code === 'Space' || ev.key === ' ') && !ev.repeat) {
+      if (esEntradaTexto(ev.target) || esEntradaTexto(document.activeElement)) return;
       if (ev.target && ev.target.closest && ev.target.closest('button')) return;
       ev.preventDefault();
       if (!boton.disabled) boton.click();
       return;
     }
-    if (ev.key === 'Escape') {
+    // Escape también para desde una casilla, sin tomar el control del dictado.
+    if (ev.key === 'Escape' && !ev.defaultPrevented && !ev.isComposing) {
+      var capturaTexto = function (el) { return esEntradaTexto(el) && el.type !== 'checkbox'; };
+      if (capturaTexto(ev.target) || capturaTexto(document.activeElement)) return;
       if (apertura) {
         ev.preventDefault();
         cancelarApertura();
