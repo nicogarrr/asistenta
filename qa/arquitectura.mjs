@@ -81,18 +81,23 @@ process.chdir(join(dirname(fileURLToPath(import.meta.url)), '..'));
 // daemon/comandos-pantalla-temas.ts con dependencias inyectadas
 // (startLiveView/stopLiveView/enqueue tardías, por getter).
 // Presupuesto = cifra medida tras la extracción: 7.528 / 5.860 / 353.
-// Bajada (troceo fase 10, 2026-12-18): voz/wake, botón TV, alertas y
-// /permisos salieron de cli.ts a daemon/voz-wake.ts con dependencias
-// inyectadas (rebasado sobre origin/main e5458a9e: 6.866 / 5.217 / 344 /
-// 10 ciclos). Re-medido tras rebasar sobre origin/main c4edfce8 (#2909
-// muse/openclaw-integracion-core: 7.033 / 5.341 / 347 / 10 ciclos).
-// Presupuesto con margen de +60 líneas y +6 fan-out sobre lo medido.
+// Bajada (PR5, 2026-12-18): comandos locales (evolve/openGym/conexiones/
+// vault/doctor/chat/run/pausa) a daemon/comandos-locales.ts, registro de
+// canales a daemon/canales-serve.ts y pantalla/voz/presupuesto/expertos a
+// daemon/superficie-serve.ts. Main venía en 7.780/6.048/362 (por encima
+// del presupuesto por el cableado OpenClaw); presupuesto = cifra medida
+// tras la extracción: 6.879/5.858/333.
+// Bajada (PR5 continuación, 2026-12-18): bootstrap de almacenes de
+// serveCommand a daemon/serve-stores.ts y último ciclo SCC roto
+// (daemon-control <-> windows-daemon-control) con el contrato en
+// daemon-control-shared.ts. Presupuesto = cifra medida: 6.704/5.717/311,
+// ciclos 0.
 const BUDGET = {
-  cliLines: 7_093,
-  serveLines: 5_401,
-  cliFanout: 353,
-  sccCount: 10,
-  sccMaxSize: 4,
+  cliLines: 6_704,
+  serveLines: 5_717,
+  cliFanout: 311,
+  sccCount: 0,
+  sccMaxSize: 0,
 };
 
 const walk = (d) =>

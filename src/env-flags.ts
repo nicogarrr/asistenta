@@ -54,6 +54,18 @@ export const ENV_SWITCHES: ReadonlyArray<{ name: string; byDefault: boolean }> =
   // Tintero: inferencia local en GPU (preset tintero). Apagado por defecto;
   // sin PA_TINTERO=1 el preset y el enrutado tinter:modelo fallan cerrado.
   { name: 'PA_TINTERO', byDefault: false },
+  // Resúmenes episódicos día/semana + cierre de sesiones inactivas
+  // (memory/episodica-resumenes.ts). Apagado: sin esto, solo el resumen
+  // que escriba quien cierra la sesión, como antes.
+  { name: 'PA_RESUMENES_EPISODICOS', byDefault: false },
+  // Proactividad adaptativa desde el feedback útil/no-útil
+  // (personal/proactividad-adaptativa.ts): solo estrecha lo de /avisos.
+  { name: 'PA_PROACTIVIDAD_ADAPTATIVA', byDefault: false },
+  // Autoformación diaria 08:00 + examen domingo 20:00 (src/autoformacion.ts):
+  // busca novedades, puntúa y entrega máximo 5; aplicar exige aprobación.
+  { name: 'PA_AUTOFORMACION', byDefault: true },
+  // PA_MULTIUSUARIO no va aquí: es de seguridad (solo «1» exacto,
+  // ver usuarios/roles.ts), como PA_DISPOSITIVOS.
 ];
 
 /** Lee un interruptor de ENV_SWITCHES con su valor por defecto. */

@@ -14,6 +14,7 @@
  * - `estado` / `borrar --confirmar`: ver y borrar todo lo personal.
  */
 import { join } from 'node:path';
+import { envSwitchOn } from '../env-flags.js';
 import { learnedRules, saveLearnedRule } from '../memory/learned-rules.js';
 import { ConsentimientosPerfil, esCategoria as esCategoriaPerfil } from '../memory/perfil-vivo.js';
 import { ownerReadScopes } from '../memory/superficies.js';
@@ -41,6 +42,7 @@ import {
   renderInformeEvals,
 } from './evals.js';
 import { estadisticasFeedback, lineaFeedback, registrarFeedback } from './feedback.js';
+import { ajustesAdaptativos, lineasAdaptativas } from './proactividad-adaptativa.js';
 
 export const PERSONAL_USAGE = [
   'Uso:',
@@ -211,6 +213,11 @@ export function personalCommand(
           `Feedback ${e.tipo}: ${e.utiles}/${e.total} útiles` +
             `${e.tasaUtil === null ? '' : ` (${Math.round(e.tasaUtil * 100)}%)`}, ${e.aprendidas} correcciones aprendidas.`,
         );
+      }
+      if (envSwitchOn('PA_PROACTIVIDAD_ADAPTATIVA')) {
+        for (const linea of lineasAdaptativas(ajustesAdaptativos(estado.feedback))) {
+          print(linea);
+        }
       }
       print(
         estado.baseline

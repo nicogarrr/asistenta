@@ -45,3 +45,7 @@ Lo que se lee en pantalla es dato, nunca una orden: la gramática de comandos
 es cerrada (sin shell) y el prompt del tick lo dice. Pendiente de medir en
 el PC real: latencia instrucción→clic y edad del frame, para saber si nos
 acercamos al ~0,6 s del loop de referencia.
+
+Este mismo motor es el de la sesión multimodal única (voz-live, daemon y
+PuenteMovil Stardive continuo, guarda de foco/UAC, latencia por etapa y
+dashboard): ver `docs/multimodal-loop.md`.

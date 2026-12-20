@@ -42,11 +42,11 @@ export function normalizarPreferencias(input: unknown): PreferenciasAccesibilida
 /** Paletas declaradas: los tests miden su contraste real, no su intención. */
 export const PALETAS = {
   normal: {
-    fondo: '#ffffff',
-    texto: '#1a1a1a',
-    suave: '#444444',
-    acento: '#0b5394',
-    foco: '#0b5394',
+    fondo: '#050a12',
+    texto: '#eaf3fb',
+    suave: '#98b4cc',
+    acento: '#38f2e6',
+    foco: '#38f2e6',
   },
   contrasteAlto: {
     fondo: '#000000',
@@ -82,6 +82,7 @@ export function cssAccesibilidad(prefs: PreferenciasAccesibilidad): string {
   const paleta = prefs.contrasteAlto ? PALETAS.contrasteAlto : PALETAS.normal;
   const lineas = [
     ':root {',
+    '  color-scheme: dark;',
     `  --fondo: ${paleta.fondo}; --texto: ${paleta.texto}; --suave: ${paleta.suave};`,
     `  --acento: ${paleta.acento}; --foco: ${paleta.foco};`,
     `  font-size: ${prefs.textoGrande ? '125%' : '100%'};`,

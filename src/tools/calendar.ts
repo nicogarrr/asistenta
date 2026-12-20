@@ -5,10 +5,13 @@ import {
   loadCalendarSources,
   mergeCalendarEvents,
 } from '../agenda/sources.js';
+import type { CalendarEvent } from '../agenda/tipos.js';
 import { lazySchema, Type } from '../core/lazy-schema.js';
 import { localTimeZone, wallClock } from '../datecontext.js';
 import { log } from '../log.js';
 import { sliceSafe } from '../text.js';
+
+export type { CalendarEvent } from '../agenda/tipos.js';
 
 /**
  * Calendar agenda from the secret iCal address.
@@ -50,17 +53,6 @@ export const CALENDAR_TOOL_NAME = 'calendar';
  * within `maxChars`; the longest possible notice is well under this.
  */
 const NOTICE_RESERVE = 64;
-
-export interface CalendarEvent {
-  id: string;
-  summary: string;
-  start: Date;
-  end: Date;
-  allDay: boolean;
-  location?: string;
-  description?: string;
-  busy?: boolean;
-}
 
 /**
  * node-ical hands back `string | {val, params}` for any property that carried

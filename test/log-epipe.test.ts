@@ -13,7 +13,7 @@ const { localDay } = await import('../src/datecontext.js');
 
 const todayFile = (): string => join(stateDir, 'log', `${localDay()}.jsonl`);
 
-function pipeError(code: 'EPIPE' | 'ERR_STREAM_DESTROYED' | 'EACCES'): NodeJS.ErrnoException {
+function pipeError(code: 'EPIPE' | 'ERR_STREAM_DESTROYED'): NodeJS.ErrnoException {
   const err = new Error(`${code}: broken pipe`) as NodeJS.ErrnoException;
   err.code = code;
   return err;
@@ -80,6 +80,7 @@ describe('blindaje contra EPIPE en consola', () => {
       await expect(import('../src/log.js')).resolves.toBeDefined();
       expect(errSpy).toHaveBeenCalledTimes(1);
       expect(() => process.stderr.emit('error', pipeError('ERR_STREAM_DESTROYED'))).not.toThrow();
+      expect(() => process.stderr.emit('error', pipeError('EPIPE'))).not.toThrow();
     } finally {
       if (prevLevel === undefined) delete process.env.PA_LOG_LEVEL;
       else process.env.PA_LOG_LEVEL = prevLevel;
@@ -87,10 +88,20 @@ describe('blindaje contra EPIPE en consola', () => {
     }
   });
 
-  it('no oculta errores distintos de EPIPE/ERR_STREAM_DESTROYED', () => {
-    vi.spyOn(process.stdout, 'write').mockImplementation(() => {
-      throw pipeError('EACCES');
-    });
-    expect(() => log.info('fallo distinto')).toThrow(/EACCES/);
+  it('resetLogConsoleForTest vuelve a permitir escribir en consola tras un EPIPE', () => {
+    const out = vi
+      .spyOn(process.stdout, 'write')
+      .mockImplementationOnce(() => {
+        throw pipeError('EPIPE');
+      })
+      .mockImplementation(() => true);
+
+    log.info('antes del reset epipe');
+    log.info('con stdout roto epipe');
+    expect(out).toHaveBeenCalledTimes(1);
+
+    resetLogConsoleForTest();
+    log.info('despues del reset epipe');
+    expect(out).toHaveBeenCalledTimes(2);
   });
 });

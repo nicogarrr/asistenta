@@ -1,9 +1,10 @@
 /**
  * HTML, manifest y service worker del panel local.
  *
- * La página es estática a propósito: no hay build de frontend ni CDN. El token
- * llega por `?token=` una sola vez, se guarda en localStorage y se envía como
- * Bearer; el HTML nunca lo incrusta. Todo lo que devuelve la API se pinta con
+ * La página es estática a propósito: no hay build de frontend ni CDN. La
+ * sesión es una cookie HttpOnly (sesion.ts): el token maestro se canjea una
+ * vez en /api/sesion y no se guarda en localStorage ni viaja en la URL; el
+ * HTML nunca lo incrusta. Todo lo que devuelve la API se pinta con
  * textContent, nunca con innerHTML.
  */
 
@@ -34,7 +35,7 @@ import {
 } from './client-format.js';
 import { renderMiniAppScript } from './miniapp.js';
 import { renderOnboardingHtml, renderOnboardingScript } from './onboarding.js';
-import { renderSubagentesCardHtml, renderSubagentesScript } from './subagentes.js';
+import { renderSesionScript } from './sesion-cliente.js';
 
 // El avatar (nombre, inicial y colores) es configurable con PA_AVATAR_* (avatar.ts).
 function iconDataUri(cfg: AvatarConfig): string {
@@ -111,23 +112,40 @@ export function renderPage(cfg: AvatarConfig = avatarConfig()): string {
   <style>
     :root {
       color-scheme: dark;
-      --fondo: #0b0f14;
-      --panel: #111821;
-      --panel-2: #0e141c;
-      --borde: #1f2a37;
-      --texto: #e6edf3;
-      --suave: #93a1b3;
-      --acento: #7dd3fc;
-      --ok: #4ade80;
-      --mal: #f87171;
+      --fondo: #050a12;
+      --panel: #0b1522;
+      --panel-2: #08101a;
+      --borde: #1b3147;
+      --texto: #e9f3fb;
+      --suave: #92adc4;
+      --acento: #38f2e6;
+      --acento-2: #38bdf8;
+      --ok: #34d399;
+      --mal: #fb7185;
       --aviso: #fecaca;
     }
     * { box-sizing: border-box; }
     html, body { margin: 0; min-height: 100%; }
+    html {
+      scrollbar-color: #223c56 var(--fondo);
+      scrollbar-width: thin;
+    }
+    ::-webkit-scrollbar { width: 8px; height: 8px; }
+    ::-webkit-scrollbar-track { background: var(--fondo); }
+    ::-webkit-scrollbar-thumb {
+      background: #223c56;
+      border-radius: 999px;
+      border: 2px solid var(--fondo);
+    }
+    ::-webkit-scrollbar-thumb:hover { background: #31567a; }
     body {
-      background:
-        radial-gradient(1100px 520px at 12% -12%, #102433 0%, transparent 60%),
-        var(--fondo);
+      background-color: var(--fondo);
+      background-image:
+        radial-gradient(960px 480px at 8% -10%, rgba(56, 242, 230, 0.14) 0%, transparent 62%),
+        radial-gradient(840px 440px at 92% -6%, rgba(56, 189, 248, 0.12) 0%, transparent 60%),
+        linear-gradient(rgba(56, 242, 230, 0.035) 1px, transparent 1px),
+        linear-gradient(90deg, rgba(56, 242, 230, 0.035) 1px, transparent 1px);
+      background-size: auto, auto, 44px 44px, 44px 44px;
       background-attachment: fixed;
       color: var(--texto);
       font: 15px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
@@ -156,18 +174,42 @@ export function renderPage(cfg: AvatarConfig = avatarConfig()): string {
       flex-wrap: wrap;
       gap: 14px;
       max-width: 1240px;
-      margin: 0 auto 18px;
+      margin: 0 auto 16px;
+      padding: 12px 16px;
+      border-radius: 18px;
+      border: 1px solid rgba(56, 242, 230, 0.24);
+      background: rgba(11, 21, 34, 0.72);
+      backdrop-filter: blur(16px);
+      -webkit-backdrop-filter: blur(16px);
+      box-shadow: 0 12px 36px rgba(0, 0, 0, 0.45), inset 0 1px 0 rgba(56, 242, 230, 0.14);
     }
     .marca {
       display: flex; align-items: center; gap: 12px; min-height: 48px;
       color: var(--texto); text-decoration: none; border-radius: 12px;
+    }
+    .marca-titulo-fila {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+    @keyframes pulso-stark {
+      0%, 100% { box-shadow: 0 0 0 0 rgba(56, 242, 230, 0.65), 0 0 10px rgba(56, 242, 230, 0.7); }
+      50% { box-shadow: 0 0 0 6px rgba(56, 242, 230, 0), 0 0 14px rgba(56, 242, 230, 0.9); }
+    }
+    .pulso-sistema {
+      width: 9px;
+      height: 9px;
+      border-radius: 50%;
+      background: var(--acento);
+      flex: none;
+      animation: pulso-stark 2.2s ease-in-out infinite;
     }
     .marca .subtitulo span { color: var(--acento); text-decoration: underline; }
     .marca-icono {
       width: 42px;
       height: 42px;
       border-radius: 13px;
-      border: 1px solid #264357;
+      border: 1px solid rgba(56, 242, 230, 0.32);
       box-shadow: 0 8px 24px #0006;
     }
     /* Un solo dock: cuatro destinos táctiles y Estado en la cabecera. */
@@ -203,55 +245,89 @@ export function renderPage(cfg: AvatarConfig = avatarConfig()): string {
     h1 { margin: 0; font-size: 20px; letter-spacing: -0.02em; }
     .subtitulo { margin: 1px 0 0; color: var(--suave); font-size: 13px; }
     .acciones { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
-    .enlaces-cabecera { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
-    .enlace-cabecera {
-      display: inline-flex;
-      align-items: center;
-      min-height: 36px;
-      padding: 6px 11px;
-      border-radius: 10px;
-      border: 1px solid #2a3a4d;
-      background: #1b2735;
-      color: var(--texto);
-      text-decoration: none;
-      font-size: 13px;
-      font-weight: 600;
-      transition: border-color 120ms ease, background 120ms ease;
-    }
-    .enlace-cabecera:hover { border-color: var(--acento); background: #213143; }
     .actualizado {
       color: var(--suave);
       font-size: 13px;
       font-variant-numeric: tabular-nums;
     }
+    .chip-telemetria {
+      border-color: rgba(56, 242, 230, 0.34);
+      background: rgba(8, 24, 38, 0.85);
+      color: var(--acento);
+      font-variant-numeric: tabular-nums;
+    }
+    .btn-enlace {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      font: inherit;
+      font-size: 14px;
+      color: var(--texto);
+      text-decoration: none;
+      background: rgba(15, 29, 46, 0.78);
+      border: 1px solid rgba(56, 242, 230, 0.24);
+      border-radius: 10px;
+      padding: 8px 13px;
+      transition: border-color 140ms ease, background 140ms ease, box-shadow 140ms ease;
+    }
+    .btn-enlace:hover {
+      border-color: var(--acento);
+      background: rgba(21, 41, 64, 0.92);
+      box-shadow: 0 0 16px rgba(56, 242, 230, 0.16);
+    }
     button {
       font: inherit;
       color: var(--texto);
-      background: #1b2735;
-      border: 1px solid #2a3a4d;
+      background: rgba(15, 29, 46, 0.78);
+      border: 1px solid rgba(56, 242, 230, 0.24);
       border-radius: 10px;
       padding: 8px 13px;
       cursor: pointer;
-      transition: border-color 120ms ease, background 120ms ease;
+      transition: border-color 140ms ease, background 140ms ease, box-shadow 140ms ease;
     }
-    button:hover { border-color: var(--acento); background: #213143; }
+    button:hover {
+      border-color: var(--acento);
+      background: rgba(21, 41, 64, 0.92);
+      box-shadow: 0 0 16px rgba(56, 242, 230, 0.15);
+    }
     /* Anillo claro con halo oscuro: se ve igual sobre botones oscuros, verdes, rojos o ámbar. */
     button:focus-visible,
     a:focus-visible,
-    summary:focus-visible {
-      outline: 2px solid var(--acento);
-      outline-offset: 2px;
-      box-shadow: 0 0 0 4px var(--fondo);
-    }
+    summary:focus-visible { outline: 2px solid var(--acento); outline-offset: 2px; box-shadow: 0 0 0 4px var(--fondo); }
     main:focus { outline: none; }
     button:disabled { opacity: 0.55; cursor: progress; }
     button.mini {
-      padding: 4px 8px;
+      padding: 4px 10px;
       font-size: 13px;
-      background: transparent;
+      background: rgba(11, 21, 34, 0.55);
+      border-color: rgba(56, 242, 230, 0.2);
       color: var(--suave);
     }
     button.mini:hover { color: var(--texto); }
+    .barra-vistas {
+      max-width: 1240px;
+      margin: 0 auto 14px;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+    .vista-btn {
+      border-radius: 999px;
+      padding: 7px 14px;
+      font-size: 13px;
+      min-height: 36px;
+      background: rgba(11, 21, 34, 0.72);
+      border: 1px solid var(--borde);
+      color: var(--suave);
+    }
+    .vista-btn[aria-pressed='true'] {
+      color: #04131c;
+      font-weight: 600;
+      background: linear-gradient(135deg, var(--acento), var(--acento-2));
+      border-color: var(--acento);
+      box-shadow: 0 0 18px rgba(56, 242, 230, 0.28);
+    }
     table.tabla-pagina { border-collapse: collapse; width: 100%; font-size: 0.9em; }
     table.tabla-pagina th, table.tabla-pagina td { border: 1px solid var(--borde); padding: 2px 6px; text-align: left; }
     .modelo-selector { margin-top: 0.9rem; border-top: 1px solid var(--borde, #2a3340); padding-top: 0.7rem; }
@@ -309,10 +385,14 @@ export function renderPage(cfg: AvatarConfig = avatarConfig()): string {
       flex-direction: column;
       min-width: 0;
       border: 1px solid var(--borde);
+      border-top-color: rgba(56, 242, 230, 0.34);
       border-radius: 16px;
-      background: linear-gradient(180deg, #121a24 0%, var(--panel) 100%);
-      box-shadow: 0 14px 40px #0004;
+      background: linear-gradient(180deg, rgba(14, 27, 43, 0.86) 0%, rgba(11, 21, 34, 0.94) 100%);
+      backdrop-filter: blur(12px);
+      -webkit-backdrop-filter: blur(12px);
+      box-shadow: 0 16px 42px rgba(0, 0, 0, 0.45), inset 0 1px 0 rgba(56, 242, 230, 0.12);
       overflow: hidden;
+      transition: border-color 160ms ease, box-shadow 160ms ease;
     }
     .tarjeta-cabecera {
       display: flex;
@@ -321,8 +401,8 @@ export function renderPage(cfg: AvatarConfig = avatarConfig()): string {
       flex-wrap: wrap;
       gap: 10px;
       padding: 13px 15px;
-      border-bottom: 1px solid var(--borde);
-      background: #0f1620;
+      border-bottom: 1px solid rgba(56, 242, 230, 0.14);
+      background: linear-gradient(90deg, rgba(56, 242, 230, 0.06), rgba(8, 16, 26, 0.85));
     }
     .tarjeta-cabecera h2 {
       margin: 0;
@@ -341,7 +421,7 @@ export function renderPage(cfg: AvatarConfig = avatarConfig()): string {
       padding: 15px;
       max-height: 48vh;
       overflow: auto;
-      scrollbar-color: #2a3a4d transparent;
+      scrollbar-color: #223c56 transparent;
     }
     .buscador {
       display: flex;
@@ -356,16 +436,16 @@ export function renderPage(cfg: AvatarConfig = avatarConfig()): string {
     .buscador select {
       width: min(210px, 52vw);
       padding: 7px 9px;
-      border: 1px solid #2a3a4d;
+      border: 1px solid var(--borde);
       border-radius: 9px;
-      background: #0b121a;
+      background: var(--panel-2);
       color: var(--texto);
       font: inherit;
       font-size: 13px;
       letter-spacing: normal;
       text-transform: none;
     }
-    .buscador input::placeholder { color: #8191a5; }
+    .buscador input::placeholder { color: #89a3ba; }
     .buscador input:focus-visible,
     .buscador select:focus-visible { outline: 2px solid var(--acento); outline-offset: 1px; }
     .copiable { user-select: all; cursor: pointer; }
@@ -374,17 +454,25 @@ export function renderPage(cfg: AvatarConfig = avatarConfig()): string {
       min-height: 82px;
       resize: vertical;
       padding: 7px 9px;
-      border: 1px solid #2a3a4d;
+      border: 1px solid var(--borde);
       border-radius: 9px;
-      background: #0b121a;
+      background: var(--panel-2);
       color: var(--texto);
       font: inherit;
       font-size: 13px;
       letter-spacing: normal;
       text-transform: none;
     }
-    .buscador textarea::placeholder { color: #8191a5; }
+    .buscador textarea::placeholder { color: #89a3ba; }
     .buscador textarea:focus-visible { outline: 2px solid var(--acento); outline-offset: 1px; }
+    .chat-atajos {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      margin-bottom: 10px;
+    }
+    .atajo-chat { border-radius: 999px; font-size: 13px; }
+    .btn-copiar { margin-left: 6px; }
     .chat-form { display: flex; flex-direction: column; gap: 9px; }
     .chat-acciones { display: flex; justify-content: flex-end; }
     .chat-respuesta { margin-top: 12px; }
@@ -411,7 +499,34 @@ export function renderPage(cfg: AvatarConfig = avatarConfig()): string {
     .funcion-titulo { color: var(--texto); font-size: 15px; }
     .funcion-titulo h3 { display: inline; font-size: inherit; margin: 0; }
     .capturas { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
-    .captura { max-width: 100%; height: auto; border-radius: 8px; border: 1px solid var(--borde); }
+    .captura { max-width: 100%; height: auto; border-radius: 8px; border: 1px solid var(--borde); cursor: zoom-in; }
+    .visor-captura {
+      position: fixed;
+      inset: 0;
+      z-index: 60;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 20px;
+      background: rgba(3, 7, 14, 0.88);
+      backdrop-filter: blur(8px);
+      -webkit-backdrop-filter: blur(8px);
+    }
+    .visor-captura img {
+      max-width: min(94vw, 1200px);
+      max-height: 88vh;
+      border-radius: 12px;
+      border: 1px solid rgba(56, 242, 230, 0.35);
+      box-shadow: 0 24px 64px rgba(0, 0, 0, 0.75);
+    }
+    .visor-captura-cerrar {
+      position: fixed;
+      top: 16px;
+      right: 16px;
+      min-height: 44px;
+      background: rgba(11, 21, 34, 0.92);
+      border-color: rgba(56, 242, 230, 0.4);
+    }
     .nulo { color: var(--suave); font-style: italic; }
     .muted { color: var(--suave); }
     [aria-busy='true'] { opacity: 0.6; transition: opacity 0.2s; }
@@ -473,18 +588,28 @@ export function renderPage(cfg: AvatarConfig = avatarConfig()): string {
     .sesion .extracto { margin: 6px 0 0; font-size: 13px; line-height: 1.4; word-break: break-word; }
     .aprobacion .botones button { white-space: normal; overflow-wrap: anywhere; }
     .tarjeta-cuerpo.sin-tope { max-height: none; }
-    .tarjeta.pendiente { border-color: #6b4f1d; box-shadow: 0 0 0 1px #6b4f1d55, 0 14px 40px #0004; }
+    @keyframes pulso-pendiente {
+      0%, 100% { box-shadow: 0 0 0 1px rgba(251, 191, 36, 0.45), 0 0 24px rgba(251, 191, 36, 0.18), 0 16px 42px rgba(0, 0, 0, 0.45); }
+      50% { box-shadow: 0 0 0 2px rgba(251, 191, 36, 0.72), 0 0 34px rgba(251, 191, 36, 0.32), 0 16px 42px rgba(0, 0, 0, 0.45); }
+    }
+    .tarjeta.pendiente {
+      border-color: #d97706;
+      box-shadow: 0 0 0 1px rgba(251, 191, 36, 0.45), 0 0 24px rgba(251, 191, 36, 0.2), 0 16px 42px rgba(0, 0, 0, 0.45);
+      animation: pulso-pendiente 2.4s ease-in-out infinite;
+    }
     .contador {
       display: inline-block;
       min-width: 20px;
       margin-left: 6px;
-      padding: 1px 7px;
+      padding: 1px 8px;
       border-radius: 999px;
       background: #fcd34d;
       color: #1a1405;
       font-size: 13px;
+      font-weight: 700;
       letter-spacing: normal;
       text-align: center;
+      box-shadow: 0 0 14px rgba(252, 211, 77, 0.55);
     }
     details { margin-top: 8px; }
     summary { cursor: pointer; color: var(--suave); font-size: 13px; }
@@ -574,7 +699,7 @@ export function renderPage(cfg: AvatarConfig = avatarConfig()): string {
     .guia-hueco { flex: 1; }
     .guia-primario { background: #14532d; border-color: #166534; font-weight: 600; }
     @media (prefers-reduced-motion: reduce) {
-      * { transition: none !important; }
+      * { transition: none !important; animation: none !important; }
     }
   </style>
 </head>
@@ -584,17 +709,18 @@ export function renderPage(cfg: AvatarConfig = avatarConfig()): string {
     <a class="marca" href="#tarjeta-estado">
       <img class="marca-icono" src="/icon-192.png" alt="" width="42" height="42" />
       <div>
-        <h1>${nombre}</h1>
+        <div class="marca-titulo-fila">
+          <span id="panel-pulso" class="pulso-sistema" aria-hidden="true"></span>
+          <h1>${nombre}</h1>
+        </div>
         <p class="subtitulo">Panel local · <span>Ver estado</span></p>
       </div>
     </a>
     <div class="acciones">
-      <nav class="enlaces-cabecera" aria-label="Vistas rápidas">
-        <a class="enlace-cabecera" href="/voz?llamar=1">Llamar</a>
-        <a class="enlace-cabecera" href="/orbit">Orbit</a>
-        <a class="enlace-cabecera" href="/app">App</a>
-      </nav>
+      <span id="panel-modelo-chip" class="chip chip-telemetria" hidden></span>
       <span id="actualizado" class="actualizado" role="status" aria-live="polite">Sin actualizar</span>
+      <a class="btn-enlace" href="/voz">🎙️ Voz</a>
+      <a class="btn-enlace" href="/privacidad">🛡️ Privacidad</a>
       <button id="instalar" type="button" data-instalar hidden>📲 Instalar app</button>
       <button type="button" data-abrir-guia>Guía</button>
       <button id="refrescar" type="button">Actualizar todo</button>
@@ -615,8 +741,15 @@ export function renderPage(cfg: AvatarConfig = avatarConfig()): string {
     <noscript>
       <p class="aviso">Este panel necesita JavaScript para consultar el estado local.</p>
     </noscript>
+    <nav id="barra-vistas" class="barra-vistas" aria-label="Filtrar secciones">
+      <button type="button" class="vista-btn" data-vista-grupo="todo" aria-pressed="true">Todo</button>
+      <button type="button" class="vista-btn" data-vista-grupo="principal" aria-pressed="false">Principal</button>
+      <button type="button" class="vista-btn" data-vista-grupo="plan" aria-pressed="false">Plan</button>
+      <button type="button" class="vista-btn" data-vista-grupo="memoria" aria-pressed="false">Memoria</button>
+      <button type="button" class="vista-btn" data-vista-grupo="sistema" aria-pressed="false">Sistema</button>
+    </nav>
     <div class="rejilla">
-      <article id="tarjeta-aprobaciones" class="tarjeta" aria-labelledby="titulo-aprobaciones">
+      <article id="tarjeta-aprobaciones" class="tarjeta" data-grupo="principal plan memoria sistema" aria-labelledby="titulo-aprobaciones">
         <header class="tarjeta-cabecera">
           <h2 id="titulo-aprobaciones">Aprobaciones <span id="contador-aprobaciones" class="contador" hidden></span></h2>
           <button id="activar-avisos" class="mini" type="button" hidden>🔔 Activar avisos</button>
@@ -629,11 +762,17 @@ export function renderPage(cfg: AvatarConfig = avatarConfig()): string {
         </div>
       </article>
 
-      <article id="tarjeta-chat" class="tarjeta" aria-labelledby="titulo-chat">
+      <article id="tarjeta-chat" class="tarjeta" data-grupo="principal" aria-labelledby="titulo-chat">
         <header class="tarjeta-cabecera">
           <h2 id="titulo-chat">Chat</h2>
         </header>
         <div class="tarjeta-cuerpo">
+          <div class="chat-atajos" role="group" aria-label="Atajos de mensaje">
+            <button type="button" class="mini atajo-chat" data-atajo-chat="Hazme un resumen rápido de cómo está todo hoy.">Resumen del día</button>
+            <button type="button" class="mini atajo-chat" data-atajo-chat="¿Qué tareas tengo pendientes para hoy?">Tareas de hoy</button>
+            <button type="button" class="mini atajo-chat" data-atajo-chat="¿Tengo algún correo urgente o importante sin leer?">Correos urgentes</button>
+            <button type="button" class="mini atajo-chat" data-atajo-chat="¿Cuál es el estado del iPhone y del último encargo?">Estado del iPhone</button>
+          </div>
           <form id="form-chat" class="chat-form">
             <label class="buscador" for="texto-chat">
               Mensaje
@@ -655,7 +794,17 @@ export function renderPage(cfg: AvatarConfig = avatarConfig()): string {
         </div>
       </article>
 
-      <article id="tarjeta-seguimiento" class="tarjeta" aria-labelledby="titulo-seguimiento">
+      <article id="tarjeta-canvas" class="tarjeta" data-grupo="principal" aria-labelledby="titulo-canvas">
+        <header class="tarjeta-cabecera">
+          <h2 id="titulo-canvas">Canvas</h2>
+          <button class="mini" type="button" data-refrescar="canvas" aria-label="Refrescar Canvas">Refrescar</button>
+        </header>
+        <div id="panel-canvas" class="tarjeta-cuerpo">
+          <p class="muted">Cargando…</p>
+        </div>
+      </article>
+
+      <article id="tarjeta-seguimiento" class="tarjeta" data-grupo="principal plan" aria-labelledby="titulo-seguimiento">
         <header class="tarjeta-cabecera">
           <h2 id="titulo-seguimiento">Seguimiento</h2>
           <button class="mini" type="button" data-refrescar="seguimiento" aria-label="Refrescar Seguimiento">Refrescar</button>
@@ -665,7 +814,7 @@ export function renderPage(cfg: AvatarConfig = avatarConfig()): string {
         </div>
       </article>
 
-      <article id="tarjeta-objetivos" class="tarjeta" aria-labelledby="titulo-objetivos">
+      <article id="tarjeta-objetivos" class="tarjeta" data-grupo="plan" aria-labelledby="titulo-objetivos">
         <header class="tarjeta-cabecera">
           <h2 id="titulo-objetivos">Objetivos</h2>
           <button class="mini" type="button" data-refrescar="objetivos" aria-label="Refrescar Objetivos">Refrescar</button>
@@ -675,7 +824,7 @@ export function renderPage(cfg: AvatarConfig = avatarConfig()): string {
         </div>
       </article>
 
-      <article class="tarjeta" aria-labelledby="titulo-rutinas">
+      <article class="tarjeta" data-grupo="plan" aria-labelledby="titulo-rutinas">
         <header class="tarjeta-cabecera">
           <h2 id="titulo-rutinas">Rutinas</h2>
           <button class="mini" type="button" data-refrescar="rutinas" aria-label="Refrescar Rutinas">Refrescar</button>
@@ -685,7 +834,7 @@ export function renderPage(cfg: AvatarConfig = avatarConfig()): string {
         </div>
       </article>
 
-      <article class="tarjeta" aria-labelledby="titulo-programado">
+      <article class="tarjeta" data-grupo="plan" aria-labelledby="titulo-programado">
         <header class="tarjeta-cabecera">
           <h2 id="titulo-programado">Programado</h2>
           <button class="mini" type="button" data-refrescar="programado" aria-label="Refrescar Programado">Refrescar</button>
@@ -695,7 +844,7 @@ export function renderPage(cfg: AvatarConfig = avatarConfig()): string {
         </div>
       </article>
 
-      <article class="tarjeta" aria-labelledby="titulo-tareas">
+      <article class="tarjeta" data-grupo="principal plan" aria-labelledby="titulo-tareas">
         <header class="tarjeta-cabecera">
           <h2 id="titulo-tareas">Tareas de la semana</h2>
           <button class="mini" type="button" data-refrescar="tareas" aria-label="Refrescar Tareas de la semana">Refrescar</button>
@@ -705,7 +854,7 @@ export function renderPage(cfg: AvatarConfig = avatarConfig()): string {
         </div>
       </article>
 
-      <article class="tarjeta" aria-labelledby="titulo-repartos">
+      <article class="tarjeta" data-grupo="plan" aria-labelledby="titulo-repartos">
         <header class="tarjeta-cabecera">
           <h2 id="titulo-repartos">Paquetes</h2>
           <button class="mini" type="button" data-refrescar="repartos" aria-label="Refrescar Paquetes">Refrescar</button>
@@ -715,7 +864,7 @@ export function renderPage(cfg: AvatarConfig = avatarConfig()): string {
         </div>
       </article>
 
-      <article class="tarjeta" aria-labelledby="titulo-paginas">
+      <article class="tarjeta" data-grupo="memoria" aria-labelledby="titulo-paginas">
         <header class="tarjeta-cabecera">
           <h2 id="titulo-paginas">Páginas</h2>
           <button class="mini" type="button" data-refrescar="paginas" aria-label="Refrescar Páginas">Refrescar</button>
@@ -726,7 +875,7 @@ export function renderPage(cfg: AvatarConfig = avatarConfig()): string {
         <div id="panel-pagina-vista" class="tarjeta-cuerpo" hidden></div>
       </article>
 
-      <article class="tarjeta" aria-labelledby="titulo-apuntes">
+      <article class="tarjeta" data-grupo="memoria" aria-labelledby="titulo-apuntes">
         <header class="tarjeta-cabecera">
           <h2 id="titulo-apuntes">Apuntes</h2>
           <button class="mini" type="button" data-refrescar="apuntes" aria-label="Refrescar Apuntes">Refrescar</button>
@@ -736,7 +885,7 @@ export function renderPage(cfg: AvatarConfig = avatarConfig()): string {
         </div>
       </article>
 
-      <article class="tarjeta" aria-labelledby="titulo-funciones">
+      <article class="tarjeta" data-grupo="sistema" aria-labelledby="titulo-funciones">
         <header class="tarjeta-cabecera">
           <h2 id="titulo-funciones">Funciones</h2>
           <button class="mini" type="button" data-refrescar="funciones" aria-label="Refrescar Funciones">Refrescar</button>
@@ -746,7 +895,7 @@ export function renderPage(cfg: AvatarConfig = avatarConfig()): string {
         </div>
       </article>
 
-      <article id="tarjeta-estado" class="tarjeta" aria-labelledby="titulo-estado">
+      <article id="tarjeta-estado" class="tarjeta" data-grupo="principal sistema" aria-labelledby="titulo-estado">
         <header class="tarjeta-cabecera">
           <h2 id="titulo-estado">Estado</h2>
           <button class="mini" type="button" data-refrescar="estado" aria-label="Refrescar Estado">Refrescar</button>
@@ -756,9 +905,17 @@ export function renderPage(cfg: AvatarConfig = avatarConfig()): string {
         </div>
       </article>
 
-${renderSubagentesCardHtml()}
+      <section id="sec-stardive" class="tarjeta" data-vista="sistema" data-grupo="sistema" aria-labelledby="titulo-stardive">
+        <header class="tarjeta-cabecera">
+          <h2 id="titulo-stardive">Stardive y Orbit</h2>
+          <button id="refrescar-stardive" class="mini" type="button" data-refrescar="stardive" aria-label="Refrescar Stardive y Orbit">Refrescar</button>
+        </header>
+        <div id="panel-stardive" class="tarjeta-cuerpo">
+          <p class="muted">Cargando…</p>
+        </div>
+      </section>
 
-      <article class="tarjeta" aria-labelledby="titulo-contexto">
+      <article class="tarjeta" data-grupo="memoria sistema" aria-labelledby="titulo-contexto">
         <header class="tarjeta-cabecera">
           <h2 id="titulo-contexto">Contexto</h2>
           <button class="mini" type="button" data-refrescar="contexto" aria-label="Refrescar Contexto">Refrescar</button>
@@ -768,7 +925,7 @@ ${renderSubagentesCardHtml()}
         </div>
       </article>
 
-      <article class="tarjeta" aria-labelledby="titulo-sesiones">
+      <article class="tarjeta" data-grupo="memoria" aria-labelledby="titulo-sesiones">
         <header class="tarjeta-cabecera">
           <h2 id="titulo-sesiones">Conversaciones</h2>
           <div class="controles">
@@ -784,7 +941,7 @@ ${renderSubagentesCardHtml()}
         </div>
       </article>
 
-      <article class="tarjeta" aria-labelledby="titulo-memoria">
+      <article class="tarjeta" data-grupo="memoria" aria-labelledby="titulo-memoria">
         <header class="tarjeta-cabecera">
           <h2 id="titulo-memoria">Memoria</h2>
           <div class="controles">
@@ -800,7 +957,7 @@ ${renderSubagentesCardHtml()}
         </div>
       </article>
 
-      <article class="tarjeta ancha" aria-labelledby="titulo-mapa">
+      <article class="tarjeta ancha" data-grupo="memoria" aria-labelledby="titulo-mapa">
         <header class="tarjeta-cabecera">
           <h2 id="titulo-mapa">Mapa de memoria</h2>
           <div class="controles">
@@ -816,7 +973,7 @@ ${renderSubagentesCardHtml()}
         </div>
       </article>
 
-      <article class="tarjeta" aria-labelledby="titulo-actividad">
+      <article class="tarjeta" data-grupo="sistema" aria-labelledby="titulo-actividad">
         <header class="tarjeta-cabecera">
           <h2 id="titulo-actividad">Actividad</h2>
           <label class="buscador" for="filtro-actividad">
@@ -830,7 +987,7 @@ ${renderSubagentesCardHtml()}
         </div>
       </article>
 
-      <article class="tarjeta" aria-labelledby="titulo-auditoria">
+      <article class="tarjeta" data-grupo="sistema" aria-labelledby="titulo-auditoria">
         <header class="tarjeta-cabecera">
           <h2 id="titulo-auditoria">Auditoría</h2>
           <button class="mini" type="button" data-refrescar="auditoria" aria-label="Refrescar Auditoría">Refrescar</button>
@@ -848,7 +1005,14 @@ ${renderSubagentesCardHtml()}
     <a href="#tarjeta-objetivos"><span aria-hidden="true">🎯</span>Objetivos</a>
     <a href="#tarjeta-aprobaciones"><span aria-hidden="true">✅</span>Aprobar</a>
   </nav>
+  <div id="visor-captura" class="visor-captura" role="dialog" aria-modal="true" aria-label="Vista ampliada de captura" hidden>
+    <button id="visor-captura-cerrar" class="visor-captura-cerrar" type="button" aria-label="Cerrar imagen">Cerrar ✕</button>
+    <img id="visor-captura-img" alt="" />
+  </div>
 ${renderOnboardingHtml()}
+  <script>
+${renderSesionScript()}
+  </script>
   <script>
 ${renderAvatarScript(cfg)}
   </script>
@@ -862,47 +1026,29 @@ ${renderFormatScript()}
 ${renderMiniAppScript()}
   </script>
   <script>
-${renderSubagentesScript()}
-  </script>
-  <script>
     (function () {
       'use strict';
       var formato = window.asistentaFormato;
 
-      var CLAVE_TOKEN = 'asistenta.webui.token';
-      var parametros = new URLSearchParams(window.location.search);
-      // El lanzador usa el fragmento: el navegador no lo envía al servidor.
-      // Solo consumimos nuestro prefijo, no anclas ni datos de Telegram.
-      var ancla = window.location.hash || '';
-      var desdeLanzador = ancla.indexOf('#paToken=') === 0;
-      var tokenDeLanzador = desdeLanzador ? new URLSearchParams(ancla.slice(1)).get('paToken') : '';
-      // Sin espacios ni saltos de línea: el enlace copiado a veces los arrastra.
-      var tokenDeUrl = (tokenDeLanzador || parametros.get('token') || '').trim();
-
-      // El token de la URL se guarda una vez y desaparece de la barra de direcciones.
-      if (desdeLanzador || parametros.has('token')) {
-        if (tokenDeUrl) {
-          try {
-            window.localStorage.setItem(CLAVE_TOKEN, tokenDeUrl);
-          } catch (error) {
-            // Un navegador sin almacenamiento sigue pudiendo usar el panel en esta visita.
-          }
-        }
-        parametros.delete('token');
-        var resto = parametros.toString();
-        try {
-          window.history.replaceState(
-            null,
-            '',
-            window.location.pathname + (resto ? '?' + resto : '') + (desdeLanzador ? '' : ancla)
-          );
-        } catch (error) {}
+            // Sesión por cookie HttpOnly (sesion-cliente.ts): el token maestro se
+      // canjeó al cargar si venía en el fragmento, en un ?token= viejo o en
+      // el localStorage de una versión anterior, y ya no vive en la página.
+      // 'desconocida' = no había token que canjear; puede existir cookie de
+      // otra visita y se comprueba llamando (un 401 pide el token).
+      var sesion = window.asistentaSesion;
+      var sesionEstado = 'desconocida';
+      var arranqueHecho = false;
+      var listoEsperado = false;
+      if (sesion) {
+        sesion.listo.then(function (estado) { sesionEstado = estado; });
       }
-
-      // El de la URL vale ya en esta visita aunque el navegador no deje guardarlo
-      // (modo privado estricto, almacenamiento bloqueado).
-      // Solo memoria de esta pestaña. Tras reiniciar el daemon sigue abierta;
-      // tras recargar o cambiar de clave no recupera capacidades antiguas.
+      document.addEventListener('asistenta:sesion', function () {
+        sesionEstado = 'ok';
+        document.getElementById('form-token').hidden = true;
+        mostrarAviso('');
+        // La Mini App entra después de la primera carga: recargar tarjetas.
+        if (arranqueHecho) refrescarTodo();
+      });
       function nuevaVista() {
         try {
           var bytes = window.crypto.getRandomValues(new Uint8Array(16));
@@ -910,12 +1056,6 @@ ${renderSubagentesScript()}
         } catch (e) { return ''; }
       }
       var vistaEncargo = nuevaVista();
-      var token = tokenDeUrl;
-      if (!token) {
-        try {
-          token = (window.localStorage.getItem(CLAVE_TOKEN) || '').trim();
-        } catch (error) {}
-      }
       var aviso = document.getElementById('aviso');
 
       function mostrarAviso(texto) {
@@ -1049,7 +1189,13 @@ ${renderSubagentesScript()}
       }
 
       async function llamar(ruta, opciones) {
-        if (!token) throw errorSinToken();
+        // Solo la primera vez: después mandan el canje manual y la Mini App,
+        // y listo seguiría diciendo el estado del arranque.
+        if (sesion && !listoEsperado) {
+          listoEsperado = true;
+          sesionEstado = await sesion.listo;
+        }
+        if (sesionEstado === 'sin') throw errorSinToken();
         // Sin respuesta en 30 s (un proceso viejo que dejó el panel abierto sin Asistenta
         // detrás, 2 nov) o sin conexión: se dice claro, no «Cargando…» para siempre.
         function errorNoEnMarcha() {
@@ -1059,8 +1205,8 @@ ${renderSubagentesScript()}
           sinRed.sinConexion = true;
           return sinRed;
         }
-        var cabeceras = { Authorization: 'Bearer ' + token };
-        if (typeof vistaEncargo === 'string' && vistaEncargo && (ruta === '/api/chat' || ruta === '/api/tareas' || ruta === '/api/encargos/recibo'))
+        var cabeceras = sesion ? sesion.cabeceras() : { 'X-Asistenta-Panel': '1' };
+        if (typeof vistaEncargo === 'string' && vistaEncargo && (ruta === '/api/chat' || ruta === '/api/chat/stream' || ruta === '/api/tareas' || ruta === '/api/encargos/recibo'))
           cabeceras['X-Asistenta-Vista'] = vistaEncargo;
         if (opciones.cuerpo !== undefined) cabeceras['Content-Type'] = 'application/json';
         // Las lecturas tienen tope de 30 s; una orden (POST) solo si trae el suyo (el chat,
@@ -1090,7 +1236,7 @@ ${renderSubagentesScript()}
             headers: cabeceras,
             body: opciones.cuerpo === undefined ? undefined : JSON.stringify(opciones.cuerpo),
             cache: 'no-store',
-            credentials: 'omit',
+            credentials: 'same-origin',
             signal: corte ? corte.signal : undefined
           });
         } catch (error) {
@@ -1111,7 +1257,8 @@ ${renderSubagentesScript()}
         if (reloj) clearTimeout(reloj);
         if (corte && corte.signal.aborted) throw opciones.tope ? errorTope() : errorNoEnMarcha();
         if (respuesta.status === 401) {
-          pedirToken('Token rechazado: pega el token correcto (PA_WEB_TOKEN).');
+          sesionEstado = 'sin';
+          pedirToken('Sesión caducada o token rechazado: pega el token correcto (PA_WEB_TOKEN).');
           var rechazo = new Error(formato.mensajeDeError(401, datos));
           rechazo.sinToken = true;
           throw rechazo;
@@ -1122,6 +1269,7 @@ ${renderSubagentesScript()}
           throw fallo;
         }
         if (!esJson) throw new Error('El panel ha contestado algo que no entiendo. Recarga la página.');
+        sesionEstado = 'ok';
         return datos;
       }
 
@@ -1129,8 +1277,155 @@ ${renderSubagentesScript()}
         return llamar(ruta, { metodo: 'GET' });
       }
 
-      function enviar(ruta, cuerpo, tope) {
+      function enviar(ruta, cuerpo, tope, streamOpts) {
+        if (streamOpts && typeof enviarStream === 'function') {
+          return enviarStream(ruta, cuerpo, tope, streamOpts);
+        }
         return llamar(ruta, { metodo: 'POST', cuerpo: cuerpo, tope: tope });
+      }
+
+      async function enviarStream(ruta, cuerpo, tope, streamOpts) {
+        if (sesion && !listoEsperado) {
+          listoEsperado = true;
+          sesionEstado = await sesion.listo;
+        }
+        if (sesionEstado === 'sin') throw errorSinToken();
+        var cabeceras = sesion ? sesion.cabeceras() : { 'X-Asistenta-Panel': '1' };
+        if (typeof vistaEncargo === 'string' && vistaEncargo && (ruta === '/api/chat' || ruta === '/api/chat/stream')) {
+          cabeceras['X-Asistenta-Vista'] = vistaEncargo;
+        }
+        cabeceras['Content-Type'] = 'application/json';
+        var corte = (streamOpts && streamOpts.corte) || (typeof AbortController === 'function' ? new AbortController() : null);
+        var topeMs = tope || 90000;
+        var relojStream = corte
+          ? window.setTimeout(function () {
+              corte.abort();
+            }, topeMs)
+          : null;
+        var pedidoEn = Date.now();
+        var respuesta;
+        try {
+          respuesta = await fetch(ruta, {
+            method: 'POST',
+            redirect: cabeceras['X-Asistenta-Vista'] ? 'error' : 'follow',
+            headers: cabeceras,
+            body: JSON.stringify(cuerpo),
+            cache: 'no-store',
+            credentials: 'same-origin',
+            signal: corte ? corte.signal : undefined
+          });
+        } catch (errStream) {
+          if (relojStream) window.clearTimeout(relojStream);
+          if (streamOpts && streamOpts.esCancelado && streamOpts.esCancelado()) {
+            var canceladoErr = new Error('Cancelado');
+            canceladoErr.cancelado = true;
+            throw canceladoErr;
+          }
+          if (corte && corte.signal.aborted) {
+            var lento = new Error(
+              'Asistenta lleva más de ' +
+                Math.round(topeMs / 1000) +
+                ' s sin contestar. Comprueba el resultado antes de volver a intentarlo.'
+            );
+            lento.tiempoAgotado = true;
+            throw lento;
+          }
+          var sinRed = new Error(
+            'Asistenta no está en marcha: reiníciala (bandeja → Reiniciar o pa iniciar).'
+          );
+          sinRed.sinConexion = true;
+          throw sinRed;
+        }
+        if (respuesta && respuesta.headers && typeof respuesta.headers.get === 'function') {
+          desfasePC = formato.desfaseReloj(respuesta.headers.get('Date'), pedidoEn, Date.now(), desfasePC);
+        }
+        if (respuesta.status === 401) {
+          if (relojStream) window.clearTimeout(relojStream);
+          sesionEstado = 'sin';
+          pedirToken('Sesión caducada o token rechazado: pega el token correcto (PA_WEB_TOKEN).');
+          var rechazo = new Error(formato.mensajeDeError(401, null));
+          rechazo.sinToken = true;
+          throw rechazo;
+        }
+        if (
+          respuesta.status === 404 ||
+          !respuesta.body ||
+          typeof respuesta.body.getReader !== 'function'
+        ) {
+          if (relojStream) window.clearTimeout(relojStream);
+          if (streamOpts && streamOpts.antesDeFallback) streamOpts.antesDeFallback();
+          return enviar('/api/chat', cuerpo, topeMs);
+        }
+        if (!respuesta.ok) {
+          if (relojStream) window.clearTimeout(relojStream);
+          var errBody = null;
+          try {
+            errBody = await respuesta.json();
+          } catch (e) {}
+          var fallo = new Error(formato.mensajeDeError(respuesta.status, errBody));
+          fallo.estado = respuesta.status;
+          throw fallo;
+        }
+        var reader = respuesta.body.getReader();
+        var decoder = new TextDecoder();
+        var buffer = '';
+        var acumulado = '';
+        var datosFinal = null;
+        var procesarLinea = function (linea) {
+          var trimmed = linea.trim();
+          if (!trimmed) return;
+          var evt = JSON.parse(trimmed);
+          if (!evt || typeof evt !== 'object') return;
+          if (evt.type === 'delta' && typeof evt.delta === 'string') {
+            acumulado += evt.delta;
+            if (streamOpts && streamOpts.onDelta) streamOpts.onDelta(evt.delta, acumulado);
+          } else if (evt.type === 'done') {
+            datosFinal = evt;
+          } else if (evt.type === 'error') {
+            throw new Error(
+              typeof evt.error === 'string' && evt.error
+                ? evt.error
+                : 'No se pudo completar la respuesta.'
+            );
+          }
+        };
+        try {
+          while (true) {
+            var parte = await reader.read();
+            if (parte.done) break;
+            if (relojStream && corte) {
+              window.clearTimeout(relojStream);
+              relojStream = window.setTimeout(function () {
+                corte.abort();
+              }, topeMs);
+            }
+            buffer += decoder.decode(parte.value, { stream: true });
+            var idx;
+            while ((idx = buffer.indexOf('\\n')) !== -1) {
+              var linea = buffer.slice(0, idx);
+              buffer = buffer.slice(idx + 1);
+              procesarLinea(linea);
+            }
+          }
+          buffer += decoder.decode();
+          if (buffer.trim()) procesarLinea(buffer);
+        } catch (errLectura) {
+          if (relojStream) window.clearTimeout(relojStream);
+          if (streamOpts && streamOpts.esCancelado && streamOpts.esCancelado()) {
+            var canceladoLectura = new Error('Cancelado');
+            canceladoLectura.cancelado = true;
+            canceladoLectura.parcial = acumulado;
+            throw canceladoLectura;
+          }
+          throw errLectura;
+        }
+        if (relojStream) window.clearTimeout(relojStream);
+        sesionEstado = 'ok';
+        if (datosFinal) return datosFinal;
+        if (acumulado) return { text: acumulado };
+        var sinCierre = new Error('No se recibió el cierre de la respuesta.');
+        sinCierre.sinConexion = true;
+        throw sinCierre;
       }
 
       function listaDeSesiones(datos) {
@@ -1515,6 +1810,7 @@ ${renderSubagentesScript()}
         window.setTimeout(function () { region.textContent = texto; }, 50);
       }
 
+      var vistaActual = 'todo';
       function marcarPendientes(n) {
         anunciar(formato.anuncioPendientes(pendientesPrevios, n));
         pendientesPrevios = n;
@@ -1524,6 +1820,7 @@ ${renderSubagentesScript()}
         contador.hidden = !(n > 0);
         contador.setAttribute('aria-label', n === 1 ? '1 pendiente' : n + ' pendientes');
         tarjeta.classList.toggle('pendiente', n > 0);
+        if (typeof aplicarVista === 'function') aplicarVista(vistaActual, true);
         if (!(n > 0)) hayRecordatorio = false;
         document.title = formato.tituloPestana(n);
         if (hayRecordatorio) document.title = '⏳ ' + document.title;
@@ -1723,8 +2020,43 @@ ${renderSubagentesScript()}
         var reloj = window.setInterval(function () {
           segundos.textContent = formato.textoEspera(Date.now() - inicio).replace('Pensando…', '');
         }, 1000);
+        var btnCancelar = null;
+        var canceladoPorUsuario = false;
         try {
-          var datos = await enviar('/api/chat', { text: texto }, 90000 /* tope: error claro y «Reintentar» */);
+          var datos;
+          if (typeof ReadableStream !== 'undefined' && typeof enviarStream === 'function') {
+            var corte = typeof AbortController === 'function' ? new AbortController() : null;
+            if (corte) {
+              btnCancelar = nodo('button', 'mini', 'Cancelar');
+              btnCancelar.type = 'button';
+              btnCancelar.addEventListener('click', function () {
+                canceladoPorUsuario = true;
+                corte.abort();
+              });
+              espera.appendChild(btnCancelar);
+            }
+            var primerDelta = false;
+            datos = await enviar('/api/chat/stream', { text: texto }, 90000, {
+              corte: corte,
+              esCancelado: function () { return canceladoPorUsuario; },
+              antesDeFallback: function () {
+                if (btnCancelar && btnCancelar.parentNode) btnCancelar.parentNode.removeChild(btnCancelar);
+                btnCancelar = null;
+              },
+              onDelta: function (_delta, acumulado) {
+                if (!primerDelta) {
+                  primerDelta = true;
+                  window.clearInterval(reloj);
+                  espera.className = 'turno asistente';
+                  cuerpo.textContent = '';
+                }
+                cuerpo.textContent = acumulado;
+                espera.scrollIntoView({ block: 'nearest' });
+              }
+            });
+          } else {
+            datos = await enviar('/api/chat', { text: texto }, 90000 /* tope: error claro y «Reintentar» */);
+          }
           var respuesta =
             datos && typeof datos === 'object' && typeof datos.text === 'string'
               ? datos.text
@@ -1732,11 +2064,18 @@ ${renderSubagentesScript()}
           espera.className = 'turno asistente';
           cuerpo.textContent = respuesta.trim() ? respuesta : '(Sin respuesta de texto.)';
           if (typeof pintarArchivos === 'function') pintarArchivos(espera, datos);
+          if (typeof agregarBotonCopiar === 'function') agregarBotonCopiar(espera, respuesta);
           avisoConexion(false);
           if (datos && datos.outage && typeof programarReintento === 'function') {
             programarReintento(espera, 0, datos.recibo);
           }
         } catch (error) {
+          if (error && error.cancelado) {
+            espera.className = 'turno asistente';
+            var parcial = typeof error.parcial === 'string' ? error.parcial.trim() : '';
+            cuerpo.textContent = parcial || '(Respuesta cancelada.)';
+            return;
+          }
           if (error && error.sinConexion) {
             avisoConexion(true, true);
           }
@@ -1762,6 +2101,7 @@ ${renderSubagentesScript()}
           if (!campo.value) campo.value = texto;
           if (!volverAlCampo) devolverFoco(reintentar);
         } finally {
+          if (btnCancelar && btnCancelar.parentNode) btnCancelar.parentNode.removeChild(btnCancelar);
           chatOcupado = false;
           window.clearInterval(reloj);
           boton.disabled = false;
@@ -1839,6 +2179,7 @@ ${renderSubagentesScript()}
           espera.className = 'turno asistente';
           cuerpo.textContent = respuesta.trim() ? respuesta : '(Sin respuesta de texto.)';
           if (typeof pintarArchivos === 'function') pintarArchivos(espera, datos);
+          if (typeof agregarBotonCopiar === 'function') agregarBotonCopiar(espera, respuesta);
           avisoConexion(false);
           chatOcupado = false;
           if (datos && datos.outage && reciboValido(datos.recibo)) {
@@ -2095,7 +2436,7 @@ ${renderSubagentesScript()}
                 var bot = objetivo.telegramAnswer.bot;
                 if (typeof bot === 'string' && /^[A-Za-z][A-Za-z0-9_]{4,31}$/.test(bot)) {
                   var abrirTelegram = nodo('a', null, 'Abrir Telegram');
-                  abrirTelegram.href = 'https://t.me/' + bot;
+                  abrirTelegram.href = ['https:', '', 't.me', bot].join('/');
                   abrirTelegram.setAttribute('target', '_blank');
                   abrirTelegram.setAttribute('rel', 'noopener noreferrer');
                   abrirTelegram.setAttribute('aria-label', 'Abrir Telegram para responder a «' + titulo + '»');
@@ -2210,6 +2551,17 @@ ${renderSubagentesScript()}
         pintarCarga(contenedor);
         try {
           var datos = await pedir('/api/status');
+          var modeloChip = document.getElementById('panel-modelo-chip');
+          if (modeloChip) {
+            var nombreModelo = datos && typeof datos.model === 'string' ? datos.model.trim() : '';
+            if (nombreModelo) {
+              modeloChip.textContent = '⚡ ' + nombreModelo;
+              modeloChip.hidden = false;
+            } else {
+              modeloChip.textContent = '';
+              modeloChip.hidden = true;
+            }
+          }
           var opciones = datos && Array.isArray(datos.modelosDisponibles) ? datos.modelosDisponibles : null;
           if (datos && typeof datos === 'object') delete datos.modelosDisponibles;
           contenedor.replaceChildren(renderValor(datos, 0));
@@ -2217,6 +2569,55 @@ ${renderSubagentesScript()}
           finCarga(contenedor, true);
         } catch (error) {
           pintarError(contenedor, error, cargarEstado); return false;
+        }
+        return true;
+      }
+
+      function pintarStardive(contenedor, datos) {
+        contenedor.replaceChildren();
+        var sd = datos && datos.stardive && typeof datos.stardive === 'object' ? datos.stardive : {};
+        var orb = datos && datos.orbit && typeof datos.orbit === 'object' ? datos.orbit : {};
+        var lista = nodo('dl', 'datos');
+
+        lista.appendChild(nodo('dt', null, 'Stardive'));
+        var ddSd = nodo('dd');
+        var estadoSd = sd.conectado ? 'Conectado' : (sd.activo ? 'Sin respuesta' : 'Apagado');
+        ddSd.appendChild(insignia(sd.conectado ? 'ok' : 'mal', estadoSd));
+        if (sd.salud && Array.isArray(sd.salud.backends) && sd.salud.backends.length) {
+          ddSd.appendChild(nodo('p', 'muted', 'Dispositivos: ' + sd.salud.backends.map(function (b) {
+            return b === 'iphone' ? 'iPhone' : (b === 'android' ? 'Android' : String(b));
+          }).join(', ')));
+        } else if (sd.dispositivos && typeof sd.dispositivos === 'object') {
+          var activos = Object.keys(sd.dispositivos).filter(function (k) { return sd.dispositivos[k]; });
+          if (activos.length) ddSd.appendChild(nodo('p', 'muted', 'Dispositivos: ' + activos.join(', ')));
+        } else if (!sd.activo) {
+          ddSd.appendChild(nodo('p', 'muted', 'Apagado (activa PA_MOVIL_PUENTE=1 y PA_MOVIL_PUENTE_TOKEN).'));
+        } else if (sd.error) {
+          ddSd.appendChild(nodo('p', 'muted', String(sd.error)));
+        }
+        lista.appendChild(ddSd);
+
+        lista.appendChild(nodo('dt', null, 'Orbit'));
+        var ddOrb = nodo('dd');
+        var puertoOrb = Number(orb.puerto) || 8791;
+        ddOrb.appendChild(insignia(orb.activo ? 'ok' : 'mal', orb.activo ? 'Activo' : 'En espera'));
+        ddOrb.appendChild(nodo('p', 'muted', '127.0.0.1:' + puertoOrb + ' · pa orbit --abrir'));
+        lista.appendChild(ddOrb);
+
+        contenedor.appendChild(lista);
+      }
+
+      async function cargarStardive() {
+        var contenedor = document.getElementById('panel-stardive');
+        if (!contenedor) return true;
+        pintarCarga(contenedor);
+        try {
+          var datos = await pedir('/api/stardive');
+          pintarStardive(contenedor, datos);
+          finCarga(contenedor, true);
+        } catch (error) {
+          pintarError(contenedor, error, cargarStardive);
+          return false;
         }
         return true;
       }
@@ -3135,10 +3536,10 @@ ${renderSubagentesScript()}
 
       // Bajar un archivo creado: la API pide la clave en la cabecera, así que va por fetch + blob.
       async function descargarCreado(f, boton) {
-        if (!token) { pedirToken('Pon la clave del panel para bajar el archivo.'); return; }
+        if (sesionEstado === 'sin') { pedirToken('Pon la clave del panel para bajar el archivo.'); return; }
         boton.disabled = true;
         try {
-          var r = await fetch('/api/creados/' + encodeURIComponent(f.id), { headers: { Authorization: 'Bearer ' + token } });
+          var r = await fetch('/api/creados/' + encodeURIComponent(f.id), { headers: sesion ? sesion.cabeceras() : {}, credentials: 'same-origin' });
           if (!r.ok) throw new Error(r.status === 404 ? 'Ese archivo ya no está (se guardan los 40 últimos).' : 'No se pudo bajar (' + r.status + ').');
           var url = URL.createObjectURL(await r.blob());
           var a = document.createElement('a');
@@ -3449,6 +3850,81 @@ ${renderSubagentesScript()}
         return true;
       }
 
+
+      // Canvas A2UI: paneles declarativos del agente (misma declaración que
+      // pinta Orbit y /app). Texto plano siempre; los botones solo invocan
+      // acciones declaradas, con eventId único por pulsación.
+      async function cargarCanvas() {
+        var contenedor = document.getElementById('panel-canvas');
+        try {
+          var datos = await pedir('/api/canvas');
+          var estadoCanvas = datos && datos.state;
+          contenedor.replaceChildren();
+          if (!estadoCanvas || estadoCanvas.dismissed || !Array.isArray(estadoCanvas.panels) || estadoCanvas.panels.length === 0) {
+            contenedor.appendChild(nodo('p', 'muted', 'Sin paneles Canvas ahora mismo. Cuando Asistenta presente uno, aparecerá aquí y en Orbit.'));
+            finCarga(contenedor, true);
+            return true;
+          }
+          estadoCanvas.panels.forEach(function (panel) {
+            var bloque = nodo('section', 'sesion');
+            bloque.appendChild(nodo('h3', null, panel.title));
+            (panel.components || []).forEach(function (c) {
+              if (c.kind === 'heading') bloque.appendChild(nodo('h4', null, c.text));
+              else if (c.kind === 'text' || c.kind === 'badge') bloque.appendChild(nodo('p', 'texto', c.text));
+              else if (c.kind === 'metric') bloque.appendChild(nodo('p', 'texto', c.label + ': ' + c.value + (c.detail ? ' (' + c.detail + ')' : '')));
+              else if (c.kind === 'list') {
+                var lista = nodo(c.ordered ? 'ol' : 'ul', 'tareas');
+                c.items.forEach(function (item) { lista.appendChild(nodo('li', 'texto', item)); });
+                bloque.appendChild(lista);
+              } else if (c.kind === 'table') {
+                var tabla = document.createElement('table');
+                var cab = document.createElement('tr');
+                c.columns.forEach(function (col) { var th = document.createElement('th'); th.textContent = col; cab.appendChild(th); });
+                tabla.appendChild(cab);
+                c.rows.forEach(function (fila) {
+                  var tr = document.createElement('tr');
+                  fila.forEach(function (celda) { var td = document.createElement('td'); td.textContent = celda; tr.appendChild(td); });
+                  tabla.appendChild(tr);
+                });
+                bloque.appendChild(tabla);
+              } else if (c.kind === 'progress') {
+                var filaP = nodo('p', 'texto', c.label + ' ');
+                var barra = document.createElement('progress');
+                barra.max = 100; barra.value = Math.max(0, Math.min(100, c.value));
+                filaP.appendChild(barra);
+                bloque.appendChild(filaP);
+              } else if (c.kind === 'divider') bloque.appendChild(document.createElement('hr'));
+              else if (c.kind === 'button') {
+                var accion = (panel.actions || []).find(function (a) { return a.id === c.actionId; });
+                var boton = nodo('button', 'mini', c.label || (accion && accion.label) || 'Acción');
+                boton.type = 'button';
+                boton.addEventListener('click', async function () {
+                  if (boton.disabled) return;
+                  boton.disabled = true;
+                  try {
+                    var r = await enviar('/api/canvas/action', {
+                      sessionKey: estadoCanvas.sessionKey || 'agent:main:main',
+                      canvasId: estadoCanvas.canvasId,
+                      panelId: panel.id,
+                      actionId: c.actionId,
+                      eventId: 'panel-' + Date.now() + '-' + Math.random().toString(36).slice(2, 10)
+                    }, 90000);
+                    if (r && typeof r.reply === 'string' && r.reply) mostrarAviso(r.reply);
+                    cargarCanvas();
+                  } catch (error) {
+                    mostrarAviso('No he podido ejecutar esa acción de Canvas.');
+                  } finally { boton.disabled = false; }
+                });
+                bloque.appendChild(boton);
+              }
+            });
+            contenedor.appendChild(bloque);
+          });
+          finCarga(contenedor, true);
+        } catch (error) { pintarError(contenedor, error, cargarCanvas); return false; }
+        return true;
+      }
+
       var refrescos = {
         seguimiento: cargarSeguimiento,
         objetivos: cargarObjetivos,
@@ -3460,13 +3936,15 @@ ${renderSubagentesScript()}
         apuntes: cargarApuntes,
         funciones: cargarFunciones,
         estado: cargarEstado,
+        stardive: cargarStardive,
         contexto: cargarContexto,
         sesiones: cargarSesiones,
         memoria: cargarMemoria,
         mapa: cargarMapa,
         actividad: cargarActividad,
         auditoria: cargarAuditoria,
-        aprobaciones: cargarAprobaciones
+        aprobaciones: cargarAprobaciones,
+        canvas: cargarCanvas
       };
 
       function refrescarTodo() {
@@ -3475,33 +3953,45 @@ ${renderSubagentesScript()}
         boton.disabled = true;
         marca.textContent = 'Actualizando…';
         document.body.setAttribute('aria-busy', 'true');
-        Promise.all([
-          cargarSeguimiento(),
-          cargarObjetivos(),
-          cargarRutinas(),
-          cargarFunciones(),
-          cargarProgramado(),
-          cargarTareas(),
-          cargarEstado(),
-          cargarContexto(),
-          cargarSesiones(),
-          cargarMemoria(),
-          cargarMapa(),
-          cargarAmbitos(),
-          cargarActividad(),
-          cargarAuditoria(),
-          cargarAprobaciones(),
-          cargarRepartos(),
-          cargarPaginas(),
-          cargarApuntes()
-        ])
-          .then(function (resultados) {
-            var fallos = resultados.filter(function (ok) { return !ok; }).length;
-            var hora = new Date().toLocaleTimeString('es-ES');
-            if (!token) marca.textContent = 'Falta el token';
-            else if (fallos === 0) marca.textContent = 'Actualizado · ' + hora;
-            else marca.textContent = fallos + (fallos === 1 ? ' sección sin cargar · ' : ' secciones sin cargar · ') + hora;
-          })
+        function finalizarRefresco(resultados) {
+          var fallos = resultados.filter(function (ok) { return !ok; }).length;
+          var hora = new Date().toLocaleTimeString('es-ES');
+          if (sesionEstado === 'sin') marca.textContent = 'Falta el token';
+          else if (fallos === 0) marca.textContent = 'Actualizado · ' + hora;
+          else marca.textContent = fallos + (fallos === 1 ? ' sección sin cargar · ' : ' secciones sin cargar · ') + hora;
+        }
+        function cargarResto(estadoOk) {
+          return Promise.all([
+            cargarSeguimiento(),
+            cargarObjetivos(),
+            cargarRutinas(),
+            cargarFunciones(),
+            cargarProgramado(),
+            cargarTareas(),
+            estadoOk !== undefined ? Promise.resolve(estadoOk) : cargarEstado(),
+            cargarStardive(),
+            cargarContexto(),
+            cargarSesiones(),
+            cargarMemoria(),
+            cargarMapa(),
+            cargarAmbitos(),
+            cargarActividad(),
+            cargarAuditoria(),
+            cargarAprobaciones(),
+            cargarRepartos(),
+            cargarPaginas(),
+            cargarApuntes(),
+            cargarCanvas()
+          ]);
+        }
+        var tarea = sesionEstado !== 'ok'
+          ? cargarEstado().then(function (ok) {
+              if (sesionEstado === 'sin') return [ok];
+              return cargarResto(ok);
+            })
+          : cargarResto();
+        tarea
+          .then(finalizarRefresco)
           .catch(function (error) {
             marca.textContent = 'No he podido actualizar';
           })
@@ -3515,21 +4005,26 @@ ${renderSubagentesScript()}
         evento.preventDefault();
         var campo = document.getElementById('campo-token');
         var valor = campo.value.trim();
-        if (!valor) return;
+        if (!valor || !sesion) return;
         vistaEncargo = nuevaVista();
-        token = valor;
-        var seguimiento = document.getElementById('panel-seguimiento');
-        seguimiento.replaceChildren();
-        finCarga(seguimiento, false);
-        try {
-          window.localStorage.setItem(CLAVE_TOKEN, valor);
-        } catch (error) {}
         campo.value = '';
-        evento.currentTarget.hidden = true;
-        mostrarAviso('');
-        // El formulario se oculta con el foco dentro: pasa al contenido principal.
-        document.getElementById('contenido').focus();
-        refrescarTodo();
+        // Canje por cookie: el token no se guarda en el navegador.
+        sesion.canjear(valor).then(function (r) {
+          if (!r.ok) {
+            sesionEstado = 'sin';
+            pedirToken(r.error || 'Token rechazado: pega el token correcto (PA_WEB_TOKEN).');
+            return;
+          }
+          sesionEstado = 'ok';
+          var seguimiento = document.getElementById('panel-seguimiento');
+          seguimiento.replaceChildren();
+          finCarga(seguimiento, false);
+          document.getElementById('form-token').hidden = true;
+          mostrarAviso('');
+          // El formulario se oculta con el foco dentro: pasa al contenido principal.
+          document.getElementById('contenido').focus();
+          refrescarTodo();
+        });
       });
 
       var temporizadorSesiones = 0;
@@ -3583,6 +4078,134 @@ ${renderSubagentesScript()}
         return true;
       }
 
+      function agregarBotonCopiar(turno, texto) {
+        if (!turno || typeof texto !== 'string' || !texto.trim()) return;
+        var boton = nodo('button', 'mini btn-copiar', 'Copiar');
+        boton.type = 'button';
+        boton.addEventListener('click', function () {
+          if (!navigator.clipboard || typeof navigator.clipboard.writeText !== 'function') return;
+          navigator.clipboard.writeText(texto).then(
+            function () {
+              boton.textContent = 'Copiado';
+              window.setTimeout(function () { boton.textContent = 'Copiar'; }, 1800);
+            },
+            function () {}
+          );
+        });
+        turno.appendChild(boton);
+      }
+
+      var CLAVE_VISTA = 'asistenta.webui.vista';
+      var VISTAS_VALIDAS = ['todo', 'principal', 'plan', 'memoria', 'sistema'];
+      function aplicarVista(grupo, sinGuardar) {
+        var elegido = VISTAS_VALIDAS.indexOf(grupo) !== -1 ? grupo : 'todo';
+        vistaActual = elegido;
+        if (!sinGuardar) {
+          try { window.localStorage.setItem(CLAVE_VISTA, elegido); } catch (error) {}
+        }
+        var barra = document.getElementById('barra-vistas');
+        if (barra) {
+          var botonesVista = barra.querySelectorAll('[data-vista-grupo]');
+          for (var i = 0; i < botonesVista.length; i += 1) {
+            var b = botonesVista[i];
+            b.setAttribute('aria-pressed', b.getAttribute('data-vista-grupo') === elegido ? 'true' : 'false');
+          }
+        }
+        var tarjetas = document.querySelectorAll('.rejilla > [data-grupo]');
+        for (var j = 0; j < tarjetas.length; j += 1) {
+          var tarjeta = tarjetas[j];
+          var grupos = (tarjeta.getAttribute('data-grupo') || '').split(/\\s+/);
+          var esPendiente = tarjeta.id === 'tarjeta-aprobaciones' && tarjeta.classList.contains('pendiente');
+          tarjeta.hidden = !(elegido === 'todo' || esPendiente || grupos.indexOf(elegido) !== -1);
+        }
+      }
+
+      (function () {
+        var guardada = 'todo';
+        try { guardada = window.localStorage.getItem(CLAVE_VISTA) || 'todo'; } catch (error) {}
+        aplicarVista(guardada, true);
+        var barra = document.getElementById('barra-vistas');
+        if (barra) {
+          barra.addEventListener('click', function (evento) {
+            var boton = evento.target && evento.target.closest ? evento.target.closest('[data-vista-grupo]') : null;
+            if (!boton) return;
+            aplicarVista(boton.getAttribute('data-vista-grupo'));
+          });
+        }
+        function revelarAncla(hash) {
+          if (!hash || hash.length < 2) return;
+          var objetivo = document.getElementById(hash.slice(1));
+          if (!objetivo) return;
+          var tarjeta = objetivo.closest ? objetivo.closest('article[data-grupo], section[data-grupo]') : null;
+          if (tarjeta && tarjeta.hidden) aplicarVista('todo');
+        }
+        window.addEventListener('hashchange', function () { revelarAncla(window.location.hash); });
+        document.addEventListener('click', function (evento) {
+          var enlace = evento.target && evento.target.closest ? evento.target.closest('a[href^="#"]') : null;
+          if (enlace) revelarAncla(enlace.getAttribute('href'));
+        });
+      })();
+
+      var atajosChat = document.querySelectorAll('[data-atajo-chat]');
+      for (var k = 0; k < atajosChat.length; k += 1) {
+        atajosChat[k].addEventListener('click', function (evento) {
+          var boton = evento.currentTarget;
+          var textoAtajo = boton ? boton.getAttribute('data-atajo-chat') : '';
+          var campoChat = document.getElementById('texto-chat');
+          if (!campoChat || !textoAtajo) return;
+          campoChat.value = textoAtajo;
+          campoChat.focus();
+        });
+      }
+
+      document.addEventListener('keydown', function (evento) {
+        var esAtajoK = (evento.ctrlKey || evento.metaKey) && !evento.altKey && String(evento.key).toLowerCase() === 'k';
+        var esAtajoC = evento.altKey && !evento.ctrlKey && !evento.metaKey && String(evento.key).toLowerCase() === 'c';
+        if (!esAtajoK && !esAtajoC) return;
+        var campoChat = document.getElementById('texto-chat');
+        if (!campoChat) return;
+        evento.preventDefault();
+        var tarjetaChat = document.getElementById('tarjeta-chat');
+        if (tarjetaChat && tarjetaChat.hidden) aplicarVista('todo');
+        if (typeof campoChat.scrollIntoView === 'function') campoChat.scrollIntoView({ block: 'center' });
+        campoChat.focus();
+      });
+
+      (function () {
+        var visor = document.getElementById('visor-captura');
+        var visorImg = document.getElementById('visor-captura-img');
+        var visorCerrar = document.getElementById('visor-captura-cerrar');
+        var panelChat = document.getElementById('panel-chat');
+        if (!visor || !visorImg || !visorCerrar || !panelChat) return;
+        var ultimoFoco = null;
+        function cerrarVisor() {
+          if (visor.hidden) return;
+          visor.hidden = true;
+          visorImg.removeAttribute('src');
+          visorImg.alt = '';
+          if (ultimoFoco && typeof ultimoFoco.focus === 'function') ultimoFoco.focus();
+          ultimoFoco = null;
+        }
+        panelChat.addEventListener('click', function (evento) {
+          var img = evento.target && evento.target.classList && evento.target.classList.contains('captura') ? evento.target : null;
+          if (!img || typeof img.src !== 'string' || !/^data:image\\/(png|jpeg);base64,/.test(img.src)) return;
+          ultimoFoco = document.activeElement;
+          visorImg.src = img.src;
+          visorImg.alt = img.alt || 'Captura ampliada';
+          visor.hidden = false;
+          visorCerrar.focus();
+        });
+        visor.addEventListener('click', function (evento) {
+          if (evento.target === visor || evento.target === visorCerrar) cerrarVisor();
+        });
+        document.addEventListener('keydown', function (evento) {
+          if (evento.key === 'Escape' && !visor.hidden) {
+            evento.preventDefault();
+            cerrarVisor();
+          }
+        });
+      })();
+
       var formularioChat = document.getElementById('form-chat');
       formularioChat.addEventListener('submit', enviarChat);
       // Si el navegador conserva la página al navegar atrás, no reactivar un temporizador viejo.
@@ -3605,8 +4228,12 @@ ${renderSubagentesScript()}
         });
       }
 
-      if (!token) {
-        pedirToken('Falta el token de acceso: pégalo aquí o abre /?token=TU_TOKEN una vez.');
+      if (sesion) {
+        sesion.listo.then(function (estado) {
+          if (estado === 'sin') {
+            pedirToken('Token rechazado: pégalo aquí o abre el panel con «pa panel».');
+          }
+        });
       }
 
       if ('serviceWorker' in navigator) {
@@ -3617,7 +4244,7 @@ ${renderSubagentesScript()}
 
       // Las aprobaciones caducan en minutos: se consultan solas mientras el panel está a la vista.
       window.setInterval(function () {
-        if (document.visibilityState === 'visible' && token) cargarAprobacionesEnSilencio();
+        if (document.visibilityState === 'visible' && sesionEstado !== 'sin') cargarAprobacionesEnSilencio();
       }, 15000);
 
       // Al volver a la pestaña tras tenerla oculta, las aprobaciones se recargan ya (sin esperar hasta 15 s)
@@ -3630,7 +4257,7 @@ ${renderSubagentesScript()}
         }
         var volvio = ocultaDesde > 0;
         ocultaDesde = 0;
-        if (volvio && token) {
+        if (volvio && sesionEstado !== 'sin') {
           cargarAprobacionesEnSilencio();
           cargarRutinas(true);
         }
@@ -3638,6 +4265,7 @@ ${renderSubagentesScript()}
       document.addEventListener('visibilitychange', alCambiarVisibilidad);
 
       refrescarTodo();
+      arranqueHecho = true;
     })();
   </script>
 </body>

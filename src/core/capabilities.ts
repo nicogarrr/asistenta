@@ -413,16 +413,6 @@ export const CAPABILITIES: readonly Capability[] = [
     note: 'hardware de la LAN (TV LG por SSAP): solo lo alcanza el PC de escritorio.',
   },
   {
-    name: 'iphone',
-    desktopOnly: true,
-    deferred: {
-      group: 'dispositivos',
-      pattern: /\biphone\b|m[óo]vil|tel[ée]fono|\bios\b/i,
-      purpose: 'controlar el iPhone por puente/BLE',
-    },
-    note: 'puente ESP32 del iPhone en la LAN, o el Bluetooth del propio PC con Windows (PA_IPHONE_BLE=1): solo lo alcanza el PC de escritorio. texto/screenshot leen; los pasos sueltos (solos si hay puente configurado, o siempre con PA_IPHONE_BLE=1; PA_IPHONE_GESTOS=0 los apaga) piden permiso.',
-  },
-  {
     name: 'iphone_pantalla',
     deferred: {
       group: 'dispositivos',
@@ -435,7 +425,7 @@ export const CAPABILITIES: readonly Capability[] = [
     name: 'movil_control',
     deferred: {
       group: 'dispositivos',
-      pattern: /\b(?:iphone|android|m[óo]vil|tel[ée]fono|stardive|ictrl|adb)\b/i,
+      pattern: /\b(?:movil_control|iphone|android|m[óo]vil|tel[ée]fono|stardive|ictrl|adb)\b/i,
       purpose: 'ver/tocar iPhone (iCTRL) o Android (ADB) por el puente de Windows',
     },
     note: 'puente Stardive-Windows (PA_MOVIL_PUENTE=1 + token, experimental): mirar es lectura; tocar y escribir piden aprobación cada vez, sin «Siempre».',
@@ -754,7 +744,7 @@ export const CAPABILITIES: readonly Capability[] = [
     deferred: {
       group: 'organizacion',
       pattern:
-        /\bskills?\b|habilidad(?:es)?|procedimiento|receta|guarda(?:r)? (?:esto )?como (?:skill|habilidad)|aprende/i,
+        /\bskills?\b|habilidad(?:es)?|procedimiento|receta|guarda(?:r)? (?:esto )?como (?:skill|habilidad)|aprende|\b(?:montaje|edici[oó]n) (?:de |del )?v[ií]deo\b|\bedita(?:r)? (?:un |el )?v[ií]deo\b|\bdemo(?:straci[oó]n)? de producto\b/i,
       purpose: 'leer, buscar y guardar skills procedimentales',
     },
     note: 'lee y guarda skills procedimentales del modelo.',

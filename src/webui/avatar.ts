@@ -407,13 +407,17 @@ export function renderAvatarScript(servidor?: string | AvatarConfig): string {
     actual = normalizar(mezcla);
     try { localStorage.setItem(D.clave, JSON.stringify(actual)); } catch (e) {}
     // Persistir en el servidor para que manifest/PNG/título sigan al cliente.
-    // Best-effort: sin token o sin red, localStorage sigue mandando en este navegador.
+    // Best-effort con la cookie de sesión: sin sesión o sin red, localStorage
+    // sigue mandando en este navegador.
     try {
-      var tk = localStorage.getItem('asistenta.webui.token') || '';
-      if (tk && window.fetch) {
+      if (window.fetch) {
+        var sesion = window.asistentaSesion;
         window.fetch('/api/avatar', {
           method: 'POST',
-          headers: { Authorization: 'Bearer ' + tk, 'Content-Type': 'application/json' },
+          headers: sesion
+            ? sesion.cabeceras({ 'Content-Type': 'application/json' })
+            : { 'Content-Type': 'application/json', 'X-Asistenta-Panel': '1' },
+          credentials: 'same-origin',
           body: JSON.stringify(actual)
         }).catch(function () {});
       }

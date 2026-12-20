@@ -52,9 +52,7 @@ describe('/stop corta la respuesta hablada de la conversación por voz', () => {
   });
 
   it('cmdStop del daemon lo usa con el chat de la conversación abierta', () => {
-    const src =
-      readFileSync(new URL('../src/cli.ts', import.meta.url), 'utf8') +
-      readFileSync(new URL('../src/daemon/voz-wake.ts', import.meta.url), 'utf8');
+    const src = readFileSync(new URL('../src/cli.ts', import.meta.url), 'utf8');
     const start = src.indexOf('const cmdStop = async');
     expect(start).toBeGreaterThan(0);
     const body = src.slice(start, src.indexOf('\n  };', start));

@@ -114,6 +114,31 @@ export function runMemoryCommand(memory: MemoryStore, scope: string): string {
   const scopes = memory.scopes();
   return `No recuerdo nada todavía. Lo aprenderé sobre la marcha. (${scopes.length} ${scopes.length === 1 ? 'conversación' : 'conversaciones'} con memoria)`;
 }
+const PROTOCOL_XML_TAGS =
+  /<\/?(?:tool_call|tool_result|mcp_output|invoke|function_calls)(?=[\s/>])[^>]*>/gi;
+const PRIVATE_XML_TAGS = /<(\/?)(think|thinking|thought|reasoning)(?=[\s/>]|$)[^>]*(?:>|$)/gi;
+
+function withoutPrivateProgress(summary: string): string {
+  const visible: string[] = [];
+  const privateTags: string[] = [];
+  let from = 0;
+  for (const match of summary.matchAll(PRIVATE_XML_TAGS)) {
+    const tag = match[2]?.toLowerCase();
+    if (!tag) continue;
+    if (privateTags.length === 0) visible.push(summary.slice(from, match.index), ' ');
+    if (match[1]) {
+      if (privateTags.at(-1) === tag) privateTags.pop();
+    } else if (!match[0].endsWith('/>')) {
+      privateTags.push(tag);
+    }
+    from = match.index + match[0].length;
+  }
+  if (privateTags.length === 0) visible.push(summary.slice(from));
+  return visible.join('');
+}
+// biome-ignore lint/suspicious/noControlCharactersInRegex: se eliminan caracteres de control del resumen
+const CONTROL_CHARS = /[\u0000-\u001f\u007f]/g;
+
 /**
  * A short, human-readable description of one tool call, for the action log.
  *
@@ -128,8 +153,18 @@ export function runMemoryCommand(memory: MemoryStore, scope: string): string {
  * summary the agent reported is used as the detail when there is one.
  */
 export function summarizeToolUse(summary: string): string {
-  const detail = sliceSafe(summary.replace(/\s+/g, ' '), 120).trim();
+  const cleaned = withoutPrivateProgress(summary)
+    .replace(/#< CLIXML[\s\S]*/i, '')
+    .replace(PROTOCOL_XML_TAGS, ' ')
+    .replace(CONTROL_CHARS, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
   // `redact` blanks any value that looks like a secret whatever the key is called,
-  // so passing the summary under a neutral key still gets it scrubbed.
-  return redact({ detail }).detail as string;
+  // so passing the summary under a neutral key still gets it scrubbed. Se aplica antes
+  // del recorte para no partir una URL o credencial por la mitad y se repite después por
+  // si el corte dejara algún resto coincidente.
+  const scrubbed = redact({ detail: cleaned }).detail as string;
+  const capped = sliceSafe(scrubbed, 120).trim();
+  const safe = (redact({ detail: capped }).detail as string).trim();
+  return safe || 'trabajando en ello';
 }

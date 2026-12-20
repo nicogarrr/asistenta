@@ -102,7 +102,8 @@ describe('pollCommandMail', () => {
 
 describe('cableado en el daemon', () => {
   it('un turno de correo se marca como contenido externo justo después de limpiar la marca', () => {
-    const cli = readFileSync(new URL('../src/cli.ts', import.meta.url), 'utf8');
+    // Troceo PR5: el registro de canales del daemon vive en canales-serve.
+    const cli = readFileSync(new URL('../src/daemon/canales-serve.ts', import.meta.url), 'utf8');
     // Fase 3 del troceo: el turno vive en daemon/run-turn.ts.
     const turn = readFileSync(new URL('../src/daemon/run-turn.ts', import.meta.url), 'utf8');
     const clear = turn.indexOf('thread.gate.clearTaint(thread.key);');

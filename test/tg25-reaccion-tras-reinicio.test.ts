@@ -139,7 +139,8 @@ describe('el fichero de respuestas recientes', () => {
   });
 
   it('el asistente lo guarda en su carpeta de estado', () => {
-    const cli = readFileSync('src/cli.ts', 'utf8');
+    // Troceo PR5: el canal Telegram del daemon se monta en canales-serve.
+    const cli = readFileSync('src/daemon/canales-serve.ts', 'utf8');
     expect(cli).toContain("sentTextsFile: join(paths.state, 'telegram-respuestas-recientes.json')");
   });
 });

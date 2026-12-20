@@ -152,19 +152,17 @@ export function panelPort(env: NodeJS.ProcessEnv = process.env): number {
   return Number.isInteger(n) && n > 0 && n < 65536 ? n : 8787;
 }
 
-export type TailscaleKind = 'estado' | 'panel' | 'voz' | 'llamar';
-
 export interface TailscaleReply {
   text: string;
   buttons?: Array<{ label: string; action: string }>;
 }
 
 /**
- * `/tailscale` (estado y qué falta), `/panel`, `/voz` y `/llamar` (botón de la Mini App).
- * Sin Tailscale listo, explica el paso que falta en vez de un botón roto.
+ * `/tailscale` (estado y qué falta) y `/panel` (botón de la Mini App con el panel).
+ * Sin Tailscale listo, `/panel` explica el paso que falta en vez de un botón roto.
  */
 export async function tailscaleCommand(
-  kind: TailscaleKind,
+  kind: 'estado' | 'panel' | 'voz' | 'llamar',
   deps: { env: NodeJS.ProcessEnv; run: TailscaleRun },
 ): Promise<TailscaleReply> {
   const port = panelPort(deps.env);
@@ -191,18 +189,21 @@ export async function tailscaleCommand(
     url = tailnetPanelUrl(info, deps.env);
     if (!url) {
       return {
-        text:
-          kind === 'llamar'
-            ? `Aún no puedo abrir la llamada en vivo en Telegram. ${report}`
-            : `Aún no puedo abrirte el panel en Telegram. ${report}`,
+        text: `Aún no puedo abrirte el panel en Telegram. ${report}`,
       };
     }
   }
   if (kind === 'llamar') {
-    const base = url.replace(/\/+$/, '');
+    const activa = deps.env.PA_VOZ_LIVE === '1';
     return {
-      text: '📞 Abre la llamada en vivo con Asistenta desde el móvil: hablas y te responde en tiempo real. Necesita Tailscale encendido en el móvil.',
-      buttons: [{ label: '📞 Llamar en vivo', action: `webapp:${base}/voz?llamar=1` }],
+      text: activa
+        ? 'Abre la llamada y toca Hablar. Con Manos libres, el silencio envía el turno. Mantén la app abierta y Tailscale conectado.'
+        : 'La llamada en vivo está desactivada en el PC. Puedes hablar por turnos con /voz.',
+      buttons: [
+        activa
+          ? { label: 'Abrir llamada', action: `webapp:${url}voz?llamar=1` }
+          : { label: 'Abrir voz por turnos', action: `webapp:${url}voz` },
+      ],
     };
   }
   if (kind === 'voz') {

@@ -1,6 +1,7 @@
 import { spawnSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { describe, expect, it, vi } from 'vitest';
 import {
   codigoSalida,
@@ -229,17 +230,14 @@ describe('túnel de viento: manifiesto y estados', () => {
       expect(env.HTTP_PROXY).toBeUndefined();
       expect(env.SSH_AUTH_SOCK).toBeUndefined();
       if (c === process.execPath) {
-        const home = env.HOME;
-        expect(home).toBeTypeOf('string');
-        if (!home) throw new Error('HOME esperado en entorno aislado');
-        expect(existsSync(home)).toBe(true);
+        expect(existsSync(env.HOME ?? '')).toBe(true);
         expect(args.slice(0, 4)).toEqual([
           '--import',
           './scripts/tunel-viento-stdout.mjs',
           '--import',
           'tsx',
         ]);
-        vistos.push(home);
+        vistos.push(env.HOME ?? '');
       }
       return undefined;
     });
@@ -249,7 +247,7 @@ describe('túnel de viento: manifiesto y estados', () => {
   });
 
   it('el preload formatea objetos y JSON existentes, sin evaluar cadenas', () => {
-    const preload = new URL('../scripts/tunel-viento-stdout.mjs', import.meta.url).href;
+    const preload = fileURLToPath(new URL('../scripts/tunel-viento-stdout.mjs', import.meta.url));
     const r = spawnSync(
       process.execPath,
       [

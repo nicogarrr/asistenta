@@ -169,78 +169,14 @@ export const SPECIALISTS: Readonly<Record<string, SpecialistSpec>> = Object.free
     effectful: true,
     examples: ['apaga las luces del salón', '¿está encendido el enchufe del calefactor?'],
   }),
-  finanzas: spec({
-    name: 'finanzas',
-    title: 'Finanzas',
-    prompt:
-      'Eres el especialista de finanzas de Asistenta. Consultas los gastos registrados, suscripciones y posibles reembolsos, conviertes divisas y lees facturas o PDFs guardados para responder con cifras claras. Solo lees: nunca creas páginas, marcas suscripciones ni haces pagos.',
-    tools: ['gastos', 'ahorro', 'divisas', 'documents', 'resumen_pdf'],
-    actions: { ahorro: ['listar'], documents: ['search', 'list'] },
-    effectful: false,
-    examples: ['¿cuánto gasté este mes?', 'revisa suscripciones y cobros repetidos'],
-  }),
-  documentos: spec({
-    name: 'documentos',
-    title: 'Documentos',
-    prompt:
-      'Eres el especialista de documentos y apuntes de Asistenta. Buscas en los documentos guardados, los apuntes por tema y lees PDFs, imágenes con OCR o archivos locales para resumir y citar exactamente archivo y página. Solo lees: no borras ni modificas nada.',
-    tools: ['documents', 'expertos', 'resumen_pdf', 'ocr_local', 'read', 'list'],
-    actions: { documents: ['search', 'list'], expertos: ['temas', 'buscar'] },
-    effectful: false,
-    examples: ['resume este PDF y busca contratos', 'qué dicen mis apuntes sobre un tema'],
-  }),
-  viajes: spec({
-    name: 'viajes',
-    title: 'Viajes',
-    prompt:
-      'Eres el especialista de viajes de Asistenta. Consultas horarios y estado de trenes Renfe, incidencias de tráfico DGT, previsión del tiempo, festivos y calendario de solo lectura para preparar desplazamientos. Solo lees: no activas avisos ni reservas billetes.',
-    tools: ['prepara_viaje', 'renfe_cli', 'trafico', 'tiempo', 'festivos', 'calendar'],
-    actions: {
-      renfe_cli: ['estaciones', 'buscar', 'estado', 'retrasos'],
-      calendar: ['agenda'],
-    },
-    effectful: false,
-    examples: ['prepara un viaje en tren mañana', 'estado de la A-8 y tiempo en destino'],
-  }),
-  movil: spec({
-    name: 'movil',
-    title: 'Móvil',
-    prompt:
-      'Eres el especialista del móvil de Asistenta. Lees la pantalla del iPhone o Android y ejecutas toques, escritura o atajos paso a paso. Mira la pantalla antes y después de actuar. Cada acción con efecto se la preguntas a Nico; si dice que no, para. Nunca escribas claves ni códigos.',
-    tools: ['movil_control', 'iphone_orden'],
-    effectful: true,
-    changes: 'toca la pantalla o envía órdenes al móvil',
-    examples: ['mira qué hay en el iPhone', 'abre una app o manda una orden al móvil'],
-  }),
-  dev: spec({
-    name: 'dev',
-    title: 'Dev / GitHub',
-    prompt:
-      'Eres el especialista de desarrollo y GitHub de Asistenta. Lees código fuente del repositorio, listados de archivos, avisos de GitHub y documentación web para analizar fallos, revisar cambios o responder dudas técnicas. Solo lees: no editas archivos ni lanzas comandos.',
-    tools: ['read', 'list', 'github_avisos', 'web', 'fetch'],
-    actions: { github_avisos: ['lista'] },
-    effectful: false,
-    examples: ['revisa este módulo del repo', 'mira los avisos y PRs de GitHub'],
-  }),
 });
 
 /**
  * Herramientas sin acciones que, ademas de SUBAGENT_SAFE_TOOLS, son de solo
- * lectura comprobada y puede tener un especialista sin efectos: cada una de
- * estas herramientas solo consulta o lee (las variantes con escritura local de
- * `gastos` y `trafico` se bloquean explícitamente en `specialistAllowsCall`).
+ * lectura comprobada y puede tener un especialista sin efectos: `calendar` no
+ * puede cambiar nada (su unica accion es «agenda») y `festivos` solo consulta.
  */
-export const SPECIALIST_READ_TOOLS: readonly string[] = Object.freeze([
-  'calendar',
-  'festivos',
-  'gastos',
-  'divisas',
-  'resumen_pdf',
-  'ocr_local',
-  'prepara_viaje',
-  'trafico',
-  'tiempo',
-]);
+export const SPECIALIST_READ_TOOLS: readonly string[] = Object.freeze(['calendar', 'festivos']);
 
 /** Alias que el modelo o el usuario usan para el mismo especialista. */
 const ALIASES: Readonly<Record<string, string>> = Object.freeze({
@@ -262,6 +198,7 @@ const ALIASES: Readonly<Record<string, string>> = Object.freeze({
   calendariodegoogle: 'calendario',
   gcal: 'calendario',
   nota: 'notas',
+  apuntes: 'notas',
   memoria: 'notas',
   recordatorio: 'notas',
   recordatorios: 'notas',
@@ -277,23 +214,6 @@ const ALIASES: Readonly<Record<string, string>> = Object.freeze({
   homeassistant: 'hogar',
   domotica: 'hogar',
   luces: 'hogar',
-  gastos: 'finanzas',
-  facturas: 'finanzas',
-  dinero: 'finanzas',
-  docs: 'documentos',
-  pdf: 'documentos',
-  apuntes: 'documentos',
-  viaje: 'viajes',
-  tren: 'viajes',
-  trenes: 'viajes',
-  renfe: 'viajes',
-  iphone: 'movil',
-  android: 'movil',
-  telefono: 'movil',
-  stardive: 'movil',
-  github: 'dev',
-  codigo: 'dev',
-  repo: 'dev',
 });
 
 /**
@@ -351,14 +271,10 @@ export function specialistAllowsCall(
   args: unknown,
 ): boolean {
   if (!specialist.tools.includes(tool)) return false;
-  const obj = args && typeof args === 'object' ? (args as Record<string, unknown>) : undefined;
-  if (!specialist.effectful) {
-    if (tool === 'gastos' && obj?.pagina === true) return false;
-    if (tool === 'trafico' && obj?.aviso) return false;
-  }
   const allowed = specialist.actions?.[tool];
   if (allowed === undefined) return true;
-  const action = obj ? (obj.action ?? obj.accion) : undefined;
+  const action =
+    args && typeof args === 'object' ? (args as Record<string, unknown>).action : undefined;
   return typeof action === 'string' && allowed.includes(action);
 }
 

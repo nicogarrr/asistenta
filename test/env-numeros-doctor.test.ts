@@ -40,6 +40,9 @@ describe('pa doctor: ajustes numéricos que no son un número', () => {
   });
 
   it('pa doctor enseña esa línea', () => {
-    expect(readFileSync('src/cli.ts', 'utf8')).toContain('envNumbersDoctorLine()');
+    // Troceo PR5: doctorCommand vive en comandos-locales.
+    expect(readFileSync('src/daemon/comandos-locales.ts', 'utf8')).toContain(
+      'envNumbersDoctorLine()',
+    );
   });
 });

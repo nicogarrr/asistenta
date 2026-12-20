@@ -30,6 +30,8 @@ function abrir(
   const intervalos = new Map<number, { cb: () => void; cada: number; siguiente: number }>();
   let ahora = 0;
   let nivel = 128;
+  let grabadorActual: MediaRecorder | undefined;
+  let pista: { readyState: 'live' | 'ended'; stop(): void };
   let visible = true;
   Object.defineProperty(document, 'visibilityState', {
     get: () => (visible ? 'visible' : 'hidden'),
@@ -39,7 +41,15 @@ function abrir(
     if (medios.mock.calls.length > 1) await opts.esperaBarge;
     const n = ++id;
     micros.add(n);
-    return { getTracks: () => [{ stop: () => micros.delete(n) }] };
+    const estaPista = {
+      readyState: 'live' as 'live' | 'ended',
+      stop() {
+        this.readyState = 'ended';
+        micros.delete(n);
+      },
+    };
+    pista = estaPista;
+    return { getTracks: () => [estaPista] };
   });
   const peticiones = vi.fn(
     async (_url: string) =>
@@ -82,6 +92,7 @@ function abrir(
     start() {
       if (opts.fallo === 'grabar') throw new Error('fallo de inicio');
       this.state = 'recording';
+      grabadorActual = this;
       if (opts.fallo === 'corte')
         queueMicrotask(() => {
           this.onerror?.();
@@ -179,6 +190,10 @@ function abrir(
   };
   return {
     click,
+    perderMicro: (emitirStop = true) => {
+      pista.stop();
+      if (emitirStop) grabadorActual?.stop();
+    },
     medios,
     peticiones,
     recursos,
@@ -393,4 +408,20 @@ describe('Controles en /voz', () => {
     expect(p.recursos()).toEqual([0, 0, 0]);
     expect(p.peticiones).toHaveBeenCalledTimes(1);
   });
+});
+
+describe('Fin inesperado del micrófono en /voz', () => {
+  it.each(['natural', 'en cola', 'pista acabada'] as const)(
+    'descarta audio parcial al perder la pista (%s)',
+    async (modo) => {
+      const p = abrir({ manos: true });
+      await p.click();
+      p.pasar(300, 153);
+      p.perderMicro(modo !== 'pista acabada');
+      if (modo !== 'natural') p.pasar(1400);
+      await tick();
+      expect(p.peticiones.mock.calls.filter(([url]) => url === '/api/voz')).toHaveLength(0);
+      expect(p.recursos()).toEqual([0, 0, 0]);
+    },
+  );
 });

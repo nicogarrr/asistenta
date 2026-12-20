@@ -3,7 +3,7 @@
  * papelera. Nunca borra para siempre (no hay EXPUNGE ni messageDelete aquí): todo lo movido
  * se puede recuperar desde Gmail. Solo lo llama la limpieza, con el lote exacto aprobado.
  */
-import type { ImapLike } from './scan.js';
+import type { ImapLike } from './types.js';
 
 export type MoveTarget = 'limpieza' | 'archivar' | 'papelera';
 

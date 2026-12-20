@@ -21,101 +21,26 @@
     "indentWidth": 2,
     "lineWidth": 100
   },
-  "assist": {
-    "actions": {
-      "source": {
-        "organizeImports": "on"
-      }
-    }
-  },
   "linter": {
     "enabled": true,
     "rules": {
-      "preset": "recommended",
+      "recommended": true,
       "suspicious": {
         "noExplicitAny": "error",
-        "noConsole": "off",
-        "noAssignInExpressions": "off",
-        "noIdenticalTestTitle": "off"
+        "noConsole": "off"
       },
       "style": {
         "noNonNullAssertion": "error",
         "useNodejsImportProtocol": "error"
       },
-      "correctness": {
-        "noUnsafeOptionalChaining": "off"
-      },
-      "performance": {
-        "useDomNodeTextContent": "off"
-      },
       "complexity": {
         "noExcessiveCognitiveComplexity": {
-          "level": "off",
+          "level": "warn",
           "options": { "maxAllowedComplexity": 20 }
-        },
-        "useOptionalChain": "off",
-        "useMathMinMax": "off"
-      }
-    }
-  },
-  "overrides": [
-    {
-      "includes": [
-        "src/arbitro-avisos.ts",
-        "src/bandeja/resumen.ts",
-        "src/books/convert.ts",
-        "src/boot-notice.ts",
-        "src/browser/files.ts",
-        "src/cierre-mensual.ts",
-        "src/cli.ts",
-        "src/conexiones/conectar.ts",
-        "src/conexiones/oauth-marco.ts",
-        "src/core/attention-model.ts",
-        "src/core/browser-task.ts",
-        "src/core/orchestrator.ts",
-        "src/core/providers-catalog.ts",
-        "src/daemon/tareas-agente.ts",
-        "src/evals/harness.ts",
-        "src/evals/memoria-bucle.ts",
-        "src/goals/metas.ts",
-        "src/goals/runner.ts",
-        "src/mail/invitacion-google.ts",
-        "src/media/resumen-pdf.ts",
-        "src/media/transcript.ts",
-        "src/model-choice.ts",
-        "src/modelos-panel.ts",
-        "src/movil/puente.ts",
-        "src/movil/recibos.ts",
-        "src/movil/run-guard.ts",
-        "src/panel-doctor.ts",
-        "src/pausa-pc.ts",
-        "src/personal/estado.ts",
-        "src/preguntar-antes.ts",
-        "src/screen/ui-map.ts",
-        "src/tools/computer.ts",
-        "src/tools/renfe.ts",
-        "src/tools/web.ts",
-        "src/tv/status.ts",
-        "src/voice/conversation.ts",
-        "src/watch/price-extract.ts",
-        "test/bugs35-aprobacion-recordatorio-retira.test.ts",
-        "test/gaps12-aprobacion-recordatorio.test.ts"
-      ],
-      "formatter": {
-        "enabled": false
-      }
-    },
-    {
-      "includes": ["src/notice-pace.ts"],
-      "assist": {
-        "actions": {
-          "source": {
-            "organizeImports": "off"
-          }
         }
       }
     }
-  ],
+  },
   "javascript": {
     "formatter": {
       "quoteStyle": "single",

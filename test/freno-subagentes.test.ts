@@ -57,7 +57,6 @@ beforeEach(async () => {
   vi.stubEnv('PA_PRICE_OUTPUT_PER_MTOK', '0');
   vi.stubEnv('PA_MULTI', '0');
   vi.stubEnv('PA_EQUIPO', '0');
-  vi.stubEnv('PA_SUBAGENT_FAST_MODEL', 'off');
   vi.stubGlobal(
     'fetch',
     vi.fn(() => {
@@ -153,7 +152,7 @@ describe('freno diario en delegaciones de lectura', () => {
       expect.objectContaining({ orchestration: expect.objectContaining({ done: 8 }) }),
     ]);
     expect(route).toEqual(Array(16).fill(cheap));
-    expect(delegate.delegatePool()?.limits.maxConcurrent).toBe(4);
+    expect(delegate.delegatePool()?.limits.maxConcurrent).toBe(2);
     expect(fixtures.info).toHaveBeenCalledWith(
       'model route',
       expect.objectContaining({ model: cheap, brake: true, reason: 'presupuesto diario superado' }),

@@ -10,9 +10,7 @@ import {
 } from '../src/wake-texts.js';
 
 // Nico (1 nov): que Asistenta hable como un amigo, sin mandarle a comandos.
-const cli =
-  readFileSync(new URL('../src/cli.ts', import.meta.url), 'utf8') +
-  readFileSync(new URL('../src/daemon/voz-wake.ts', import.meta.url), 'utf8');
+const cli = readFileSync(new URL('../src/cli.ts', import.meta.url), 'utf8');
 const web = readFileSync(new URL('../src/teach-demo-web.ts', import.meta.url), 'utf8');
 const pantallaTemas = readFileSync(
   new URL('../src/daemon/comandos-pantalla-temas.ts', import.meta.url),

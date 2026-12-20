@@ -198,6 +198,10 @@ it('releases kernel lock after a crash before or after READY', async () => {
     const child = spawn(
       process.execPath,
       [
+        // tsx: daemon-control importa el contrato compartido con extensión
+        // .js (NodeNext); Node a secas no resuelve .js -> .ts en el fixture.
+        '--import',
+        'tsx',
         '--input-type=module',
         '-e',
         `import {openDaemonControl} from ${JSON.stringify(source)};const c=await openDaemonControl(${JSON.stringify(dir)},()=>{});${publish ? 'c.ready();' : ''}console.log('ready');setInterval(()=>{},1000);`,

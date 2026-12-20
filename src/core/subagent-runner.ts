@@ -185,12 +185,6 @@ export interface ChildSpec {
    * /stop en otro chat no las libera.
    */
   owner?: string;
-  /** Modelo pedido explícitamente, si llega en el request o context. */
-  model?: string;
-  /** true si corre en segundo plano fuera del turno que delegó. */
-  background?: boolean;
-  /** Informa al registro del pool el modelo real con el que arranca el hijo. */
-  setModel?: (model: string) => void;
   /** Si se identificó una lectura simple: contenido para las guardas del freno, no instrucciones. */
   budgetWorkText?: string;
 }
@@ -245,16 +239,6 @@ function contextOwner(context: unknown): string | undefined {
   return c && typeof c.owner === 'string' && c.owner !== '' ? c.owner : undefined;
 }
 
-function contextModel(context: unknown): string | undefined {
-  const c = context as { model?: unknown } | null | undefined;
-  return c && typeof c.model === 'string' && c.model.trim() !== '' ? c.model.trim() : undefined;
-}
-
-function contextBackground(context: unknown): boolean | undefined {
-  const c = context as { background?: unknown } | null | undefined;
-  return c && typeof c.background === 'boolean' ? c.background : undefined;
-}
-
 function readBudget(budget: unknown): SubagentBudget | undefined {
   const b = budget as Partial<SubagentBudget> | null | undefined;
   if (!b || typeof b.maxToolCalls !== 'number' || !b.signal) return undefined;
@@ -264,7 +248,6 @@ function readBudget(budget: unknown): SubagentBudget | undefined {
     tools: b.tools ?? [],
     signal: b.signal,
     registerSteer: typeof b.registerSteer === 'function' ? b.registerSteer : () => {},
-    ...(typeof b.setModel === 'function' ? { setModel: b.setModel } : {}),
   };
 }
 
@@ -348,8 +331,6 @@ export function createSubagentDeps(options: SubagentRunnerOptions): SubagentDeps
       if (budget.signal.aborted) return { text: '', error: 'Subagente abortado antes de empezar.' };
       const parentTools = contextTools(request.context) ?? options.parentTools;
       const owner = contextOwner(request.context);
-      const model = request.model?.trim() || contextModel(request.context);
-      const background = request.background ?? contextBackground(request.context);
       let child: ChildHandle;
       let prompt: string;
       if (specialist) {
@@ -376,9 +357,6 @@ export function createSubagentDeps(options: SubagentRunnerOptions): SubagentDeps
           specialist,
           ...(specialist.effectful && approve ? { approve } : {}),
           ...(owner ? { owner } : {}),
-          ...(model ? { model } : {}),
-          ...(background !== undefined ? { background } : {}),
-          ...(budget.setModel ? { setModel: budget.setModel } : {}),
         });
       } else {
         const genericRole = role as SubagentRole;
@@ -400,9 +378,6 @@ export function createSubagentDeps(options: SubagentRunnerOptions): SubagentDeps
           maxToolCalls: budget.maxToolCalls,
           signal: budget.signal,
           ...(owner ? { owner } : {}),
-          ...(model ? { model } : {}),
-          ...(background !== undefined ? { background } : {}),
-          ...(budget.setModel ? { setModel: budget.setModel } : {}),
           ...(budgetWorkText ? { budgetWorkText } : {}),
         });
       }

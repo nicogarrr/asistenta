@@ -241,7 +241,7 @@ describe('consumo de subagentes de solo lectura', () => {
     const r = await tool.execute('plan', { task: 'Resumir', plan: subtasks });
     await tool.execute('list', { accion: 'listar' });
     expect(r.details).toMatchObject({ orchestration: { status: 'done', done: 8 } });
-    expect(pool.limits.maxConcurrent).toBe(4);
+    expect(pool.limits.maxConcurrent).toBe(2);
     expect(run).toHaveBeenCalledTimes(8);
     expect(usageToday()).toMatchObject({ calls: 8, totalTokens: 20_880 });
   });

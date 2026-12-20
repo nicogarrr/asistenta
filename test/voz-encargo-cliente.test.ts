@@ -40,6 +40,14 @@ function porVoz(
     window: {
       addEventListener: eventos.addEventListener.bind(eventos),
       speechSynthesis: { speak: tts },
+      // Sesión por cookie (PR6): sin token de arranque, estado 'sin'.
+      asistentaSesion: {
+        listo: Promise.resolve(opcion.token === '' ? 'sin' : 'ok'),
+        cabeceras: (extra?: Record<string, string>) => ({
+          'X-Asistenta-Panel': '1',
+          ...(extra ?? {}),
+        }),
+      },
     },
     fetch: get,
     URLSearchParams,
@@ -90,7 +98,7 @@ function porVoz(
     },
     cerrar: () => eventos.dispatchEvent(new Event('pagehide')),
     cambiarSesion: () =>
-      eventos.dispatchEvent(Object.assign(new Event('storage'), { key: 'asistenta.webui.token' })),
+      eventos.dispatchEvent(Object.assign(new Event('storage'), { key: 'asistenta.webui.sesion' })),
     tiempoAgotado: () => {
       for (const vencer of temporizador.values()) vencer();
     },
@@ -110,7 +118,8 @@ describe('Último encargo en /voz, sin enviar una orden', () => {
         ruta,
         {
           method: 'GET',
-          headers: { Authorization: `Bearer ${token}` },
+          headers: { 'X-Asistenta-Panel': '1' },
+          credentials: 'same-origin',
           cache: 'no-store',
           redirect: 'error',
           signal: expect.any(AbortSignal),
@@ -236,15 +245,25 @@ it('HTML servido y GET reales conservan el intento del PC; otra sesión o titula
     sessions: () => [],
     auditVerify: () => ({}),
     ...backend,
-    seguimiento: (vista) => backend.seguimiento(vista),
     registrarTurno: registrar,
     chat: agente,
   });
   try {
     const html = await (await fetch(`${web.url}/voz`)).text();
+    // Canje real token -> cookie; la lectura viaja con la cookie, sin Bearer.
+    const canje = await fetch(`${web.url}/api/sesion`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Asistenta-Panel': '1' },
+      body: JSON.stringify({ token }),
+    });
+    expect(canje.status).toBe(200);
+    let cookie = (canje.headers.get('set-cookie') ?? '').split(';')[0] ?? '';
     const coger: typeof fetch = async (recurso, init) => {
       expect(recurso).toBe(ruta);
-      const r = await fetch(new URL(String(recurso), web.url), init);
+      const r = await fetch(new URL(String(recurso), web.url), {
+        ...init,
+        headers: { ...(init?.headers as Record<string, string>), Cookie: cookie },
+      });
       expect(r.headers.get('cache-control')).toBe('no-store');
       return r;
     };
@@ -254,12 +273,14 @@ it('HTML servido y GET reales conservan el intento del PC; otra sesión o titula
     await vi.waitFor(() => expect(voz.estado.textContent).toBe(mismoEstado));
     expect(cargarSeguimiento).toHaveBeenCalledExactlyOnceWith('ultimo-encargo');
 
+    cookie = 'pa_sesion=revocada';
     const otro = porVoz(coger, { html, token: 'token-anterior-revocado' });
     await otro.pulsar();
     await vi.waitFor(() => expect(otro.estado.textContent).toContain('Vuelve a abrir Voz'));
     expect(cargarSeguimiento).toHaveBeenCalledTimes(1);
 
     owner = titular + 1;
+    cookie = (canje.headers.get('set-cookie') ?? '').split(';')[0] ?? '';
     await voz.pulsar();
     await vi.waitFor(() =>
       expect(voz.estado.textContent).toBe('No se pudo consultar el último encargo.'),

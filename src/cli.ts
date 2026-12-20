@@ -2,22 +2,14 @@
 // captures process.env at evaluation time (paths.ts, log.ts). See envfile.ts.
 
 import { createCalendarTriggerTick, startCalendarTriggers } from './calendar-trigger.js';
-import {
-  BOOKS_USAGE,
-  OPENGYM_PAIR_USAGE,
-  OPENGYM_USAGE,
-  STOP_USAGE,
-  WATCHDOG_USAGE,
-} from './cli-uso.js';
-import { entregarAvisosPendientes } from './conexion-caida.js';
-import { comandoConexiones } from './conexiones/comando.js';
+import { BOOKS_USAGE, STOP_USAGE, WATCHDOG_USAGE } from './cli-uso.js';
+import { alCaerConexion, entregarAvisosPendientes } from './conexion-caida.js';
 import { RegistroConexiones, vaultTokenStore } from './conexiones/ficha.js';
 import { crearBotonConexiones } from './conexiones/panel.js';
 import { persistenciaEnFichero, persistenciaUsosEnFichero } from './conexiones/persistencia.js';
 import { manejarTokenPegado } from './conexiones/token-pegado.js';
 import { harnessToolOptions, resolveHarness } from './core/harness.js';
-import { RouteStore } from './core/rutas.js';
-import { CREADOS_MAX_FIJADOS, CreadosStore } from './creados.js';
+import { CREADOS_MAX_FIJADOS } from './creados.js';
 import { PreguntasPendientes, SI_RESPUESTA } from './daemon/pregunta-pendiente.js';
 import {
   ERASE_BUSY_ASK,
@@ -29,7 +21,6 @@ import {
 import {
   chatRepos,
   GithubAvisos,
-  githubAvisosConfig,
   githubAvisosEveryMs,
   githubTokenSource,
   githubTriggerNote,
@@ -37,11 +28,10 @@ import {
 } from './github-avisos.js';
 import { corregirRecuerdoPanel, olvidarRecuerdoPanel } from './memoria-panel.js';
 import { ModelChoiceStore } from './model-choice.js';
-import { PaginasVivas, panelPagina, panelPaginas } from './paginas-vivas.js';
+import { panelPagina, panelPaginas } from './paginas-vivas.js';
 import { crearRunPersonalChat, respuestaPersonalArgs } from './personal/chat.js';
 import {
   cleanProjectPath,
-  ProjectContextStore,
   projectAnswer,
   projectLinkedReply,
   projectStateReply,
@@ -50,7 +40,6 @@ import {
   compactarRetryTarget,
   compactForRetry,
   formatTokens,
-  LastTurns,
   RETRY_BUTTON_LABEL,
   RETRY_STALE_TEXT,
   retryMatches,
@@ -62,20 +51,12 @@ import { arrancaSenuelo, SENUELO_AVISO_FILE } from './senuelo-arranque.js';
 import { foldAccents, sliceSafe } from './text.js';
 import { startWebhookServer, webhookConfig } from './webhook.js';
 import './envfile.js';
-import { execFile, spawn } from 'node:child_process';
+import { execFile } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import {
-  copyFileSync,
-  existsSync,
-  mkdtempSync,
-  realpathSync,
-  rmSync,
-  writeFileSync,
-} from 'node:fs';
+import { copyFileSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
-import { createInterface } from 'node:readline';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import type { AgentTool } from '@earendil-works/pi-agent-core';
 import { loadCalendar } from './agenda/ics.js';
@@ -84,9 +65,9 @@ import { readLocalCalendar } from './agenda/sources.js';
 import { buildAgenda, calendarDaysFor } from './agenda/unified.js';
 import { AhorroEscaneo } from './ahorro/escaneo.js';
 import { imapMailSource } from './ahorro/fuente-correo.js';
-import { FollowupTracker, ownerDmFollowups, ownerDmKeyFor } from './alerts/followups.js';
+import { ownerDmFollowups, ownerDmKeyFor } from './alerts/followups.js';
+import { type AlertInbox, startAlertInbox } from './alerts/inbox.js';
 import { approvals } from './approvals/broker.js';
-import { ArbitroAvisos } from './arbitro-avisos.js';
 import { AltavozStore, altavozWords, createAltavozPlayer, stopReplyText } from './audio/altavoz.js';
 import {
   altavozConfirmText,
@@ -101,7 +82,7 @@ import {
   tvStopperFromVault,
 } from './audio/tv-cast.js';
 import { verifyCallAudit } from './audit/calls.js';
-import { ActionLog } from './audit/log.js';
+import { seedAutoformacion } from './autoformacion.js';
 import { answerPendingNovedades } from './autoupdate-novedades.js';
 import {
   BOOT_NOTICE_FILE,
@@ -111,12 +92,8 @@ import {
 } from './boot-notice.js';
 import { BoundedMap } from './bounded-map.js';
 import { composeDailyBriefing, stopBriefingVoice, weatherConfigFromEnv } from './briefing-daily.js';
-import { briefingDoctorLine } from './briefing-env.js';
 import { BrowserService, ownerBrowserProfileKey } from './browser/service.js';
 import { btwFromText } from './btw.js';
-import { emailAuditRecord } from './channels/email.js';
-import { setupEmailChannel } from './channels/email-setup.js';
-import { registrarCanalesExternos } from './channels/externos.js';
 import {
   cleanForTelegram,
   isStatusTitle,
@@ -124,9 +101,7 @@ import {
   shorten,
   stripVoicePrefix,
 } from './channels/formatters.js';
-import { MessageJournal } from './channels/message-journal.js';
-import { ChannelRegistry } from './channels/registry.js';
-import { setupSignalChannel } from './channels/signal.js';
+import { permisosListaReply } from './channels/permisos-lista.js';
 import { quickReplyButtons } from './channels/telegram-respuestas.js';
 import {
   cacheFullReply,
@@ -137,7 +112,6 @@ import {
 } from './channels/telegram-shared.js';
 import type { ChannelAudio, Inbound, Outbound } from './channels/types.js';
 import { chatIdOf, chatKey, parseChatKey } from './channels/types.js';
-import { setupWhatsAppChannel } from './channels/whatsapp.js';
 import { ChatTitulos } from './chat-titulos.js';
 import { aplicarClaveGo } from './clave-panel.js';
 import {
@@ -146,7 +120,7 @@ import {
   fireCommandRoutine,
 } from './command-routine.js';
 import { CompraStore, compraIntent, compraPress, runCompraIntent } from './compra.js';
-import { type Config, loadConfig, resetConfigForTests } from './config.js';
+import { loadConfig, resetConfigForTests } from './config.js';
 import { type ControlStartup, controlledDaemon } from './controlled-daemon.js';
 import type { AgentRunResult } from './core/agent.js';
 import { PersonalAgent } from './core/agent.js';
@@ -155,24 +129,12 @@ import {
   attentionRoute,
   createAttentionJudge,
 } from './core/attention-model.js';
-import {
-  type BudgetBrakeRun,
-  BudgetBrakeStore,
-  budgetBrakeDecision,
-  budgetStatusLine,
-  cheapModelFor,
-  parseBudgetOwnerIntent,
-} from './core/budget-brake.js';
+import { budgetStatusLine, cheapModelFor, parseBudgetOwnerIntent } from './core/budget-brake.js';
+import { sharedCircuitBreaker } from './core/circuit-breaker.js';
 import { MODEL_ERROR_ACTION_LABEL, type ModelErrorAction } from './core/friendly-error.js';
 import { fetchGoQuota } from './core/go-quota.js';
 import { countUnverifiedInSummaries, dedupeNewFacts, splitCaducidad } from './core/history.js';
-import {
-  checkProviderKey,
-  createProviderHandle,
-  goHeaders,
-  isOpenCodeEndpoint,
-} from './core/provider.js';
-import { baseTools } from './core/tool-registry.js';
+import { createProviderHandle, goHeaders, isOpenCodeEndpoint } from './core/provider.js';
 import { recentTurns, usageReport, usageToday } from './core/usage.js';
 import {
   formatGoQuota,
@@ -180,7 +142,7 @@ import {
   formatUsageReport,
   parseUsageDays,
 } from './core/usage-format.js';
-import { AUTO_RETRY_DELAYS_MS, AutoRetries } from './daemon/auto-retry.js';
+import { AUTO_RETRY_DELAYS_MS } from './daemon/auto-retry.js';
 import {
   BUSY_STOP_GONE,
   BUSY_STOP_LABEL,
@@ -195,11 +157,7 @@ import { CloseLoop, closedLine } from './daemon/close-loop.js';
 import { buildCommandTable, dispatchCommand } from './daemon/commands.js';
 import { createGoalNotifySend } from './daemon/goal-notify.js';
 import { createGoalTickExecute } from './daemon/goal-tick.js';
-import {
-  arranqueRecuperacion,
-  diarioDelEstado,
-  huerfanosCommand,
-} from './daemon/huerfanos-wiring.js';
+import { diarioDelEstado, huerfanosCommand } from './daemon/huerfanos-wiring.js';
 import {
   beginInbound,
   cachedFullReply,
@@ -214,7 +172,7 @@ import {
   sinMencionDelBot,
   threadForSentIds,
 } from './daemon/inbound.js';
-import { LatencyStats, latencyLine } from './daemon/latency.js';
+import { latencyLine } from './daemon/latency.js';
 import {
   Latidos,
   latidoLine,
@@ -244,20 +202,14 @@ import { ThreadOutputs } from './daemon/thread-context.js';
 import { evictIdleThreads as evictThreads } from './daemon/thread-evict.js';
 import { parseVerdict, TurnWatchdog, turnWatchdogScan } from './daemon/turn-watchdog.js';
 import { UpdateJournal } from './daemon/update-journal.js';
+import { voiceSideInbound, voiceUtteranceTurn } from './daemon/voice-turn.js';
 import { applyConfiguredTimeZone, localDay, localTimeZone, wallHourMinute } from './datecontext.js';
 import { Store } from './db.js';
 import { formatWakes, recordWake, wakesReport } from './despertares.js';
-import { envHashDoctorLine } from './doctor-env-hash.js';
-import { envUnknownKeysDoctorLine } from './doctor-env-keys.js';
-import { envLinesDoctorLine } from './doctor-env-lines.js';
-import { installDoctorLines } from './doctor-install.js';
-import { doctorLinesEs } from './doctor-labels.js';
-import { doctorFetch, telegramDoctorLines } from './doctor-telegram.js';
 import { announceDropped, DROPPED_NOTICE_EVERY_MS } from './dropped-notice.js';
-import { envNumbersDoctorLine, envSwitchesDoctorLine, envSwitchOn } from './env-flags.js';
+import { envSwitchOn } from './env-flags.js';
 import { ASK_QUEUED, ASK_QUEUED_BUSY, handleFeatureAsk } from './evolve/ask.js';
-import { addHypothesis, runEvolution } from './evolve/run.js';
-import { BaseExpertos } from './expertos/base.js';
+import { addHypothesis } from './evolve/run.js';
 import { panelApuntes } from './expertos/panel.js';
 import { textoComandoExperto } from './expertos/turno.js';
 import { createFactorySync } from './factory/loader.js';
@@ -268,7 +220,7 @@ import {
   funcionesButtonText,
   TOOL_ABILITIES,
 } from './funciones.js';
-import { PlaybookStore } from './gestor/playbooks.js';
+import { recordIncomingAlert } from './gerarai/ingest.js';
 import { effectOverrideReason, GestorStore } from './gestor/store.js';
 import { GoalNotifier, goalNotifyTarget, NOTIFY_FLUSH_INTERVAL_MS } from './goals/notify.js';
 import { GoalRunner } from './goals/runner.js';
@@ -290,14 +242,11 @@ import {
   llegadaFiredText,
   llegadaIntent,
 } from './llegada.js';
-import { endpointKind, llmHealthCommand, providerKeyFor, providerKeySource } from './llm-health.js';
+import { endpointKind, llmHealthCommand, providerKeyFor } from './llm-health.js';
 import { log, logFile } from './log.js';
-import { configurarAdjuntos, raicesPorDefecto } from './mail/adjuntos.js';
-import { loadAccount as loadMailAccount, searchMail, sendMail } from './mail/client.js';
-import { pollGmailCommandMail } from './mail/command-inbox.js';
+import { loadAccount as loadMailAccount, searchMail } from './mail/client.js';
 import { activeDeliveries } from './mail/deliveries.js';
 import { type IdleCursor, loadReadMailAccount, MailIdleTransport } from './mail/idle.js';
-import { loadSendMailAccount } from './mail/reply.js';
 import { mailStatus } from './mail/status.js';
 import { mailAttentionText } from './mail/triage.js';
 import { createMailTriggerFeed, kvSeenIds } from './mail/trigger.js';
@@ -305,22 +254,13 @@ import type { MailMessage } from './mail/types.js';
 import { necesitaIdle, trasAvisos, vigilarLigero } from './mail/vigilar-ligero.js';
 import { parseMcpServers } from './mcp/client.js';
 import { withEmpleo } from './mcp/empleo.js';
-import { mcpHttpDoctorLines, mcpHttpEnabled, parseMcpHttpServers } from './mcp/http-client.js';
+import { mcpHttpEnabled, parseMcpHttpServers } from './mcp/http-client.js';
 import { withRea } from './mcp/rea.js';
-import {
-  closeAllMcpClients,
-  createMcpTools,
-  mcpCommandText,
-  mcpResourcesDoctorLines,
-} from './mcp/tools.js';
+import { closeAllMcpClients, createMcpTools, mcpCommandText } from './mcp/tools.js';
 import { findCurlImpersonate } from './media/download.js';
 import { AudioRecall } from './media/recall.js';
-import { asegurarCarpetaMemoria, diaLocal, escribirIndiceMemoria } from './memory/carpeta.js';
-import { DecisionLedger } from './memory/decisions.js';
-import { DocMemory } from './memory/docs.js';
-import { EntityGraphStore } from './memory/entity-graph.js';
-import { ocrImageBytes } from './memory/images.js';
-import { formatInstinctsNote, InstinctStore } from './memory/instincts.js';
+import { diaLocal } from './memory/carpeta.js';
+import { formatInstinctsNote } from './memory/instincts.js';
 import { instinctsCommand, instinctsSummaryLine } from './memory/instincts-command.js';
 import {
   forgetLearnedRule,
@@ -341,27 +281,21 @@ import {
   supersededBy,
 } from './memory/owner-facts.js';
 import { answerOwnerQuestion } from './memory/owner-questions.js';
-import { ownerQuietHours } from './memory/owner-quiet.js';
 import { ESPEJO_PERFIL, OwnerProfile } from './memory/profile.js';
-import { RecallTelemetry } from './memory/recall-telemetry.js';
 import { aboutTopicAnywhere } from './memory/recuerdas.js';
-import { semanticFromEnv } from './memory/semantic.js';
-import { SessionStore } from './memory/sessions.js';
-import { ENTRY_SEPARATOR, MemorySnapshot } from './memory/snapshot.js';
+import { ENTRY_SEPARATOR } from './memory/snapshot.js';
 import {
   esDmDuenoMensajeria,
   esHiloDuenoMensajeria,
   ownerInstinctScopes,
   ownerReadScopes,
 } from './memory/superficies.js';
-import { NudgeTracker } from './memory/usermodel.js';
-import { WorkstreamStore } from './memory/workstreams.js';
 import {
-  abrirMemoriaPrincipal,
   looksLikeCredential,
   memoryScopesFor,
   panelMemoryEntries,
   panelMemoryReadScopes,
+  panelMemoryScopeDefault,
 } from './memory.js';
 import { browserTransport, buscarProductos } from './mercadona/api.js';
 import {
@@ -375,28 +309,23 @@ import {
   textoAjustes,
 } from './mercadona/pedido.js';
 import { aplicarModeloPanel, MODELOS_PANEL } from './modelos-panel.js';
-import { currentLimits, getPace } from './notice-pace.js';
-import { type Resumidor, TemasStore, tarjetasDeTemas, temasDelPerfil } from './noticias-temas.js';
+import { currentLimits } from './notice-pace.js';
 import { OcrFolderWatcher, watchModeFromEnv } from './ocrdoc/watcher.js';
 import { windowsDeps } from './ocrdoc/windows.js';
 import { describeBusy, openBusyItems, releaseBusyOpenedBefore, trackBusyIn } from './ocupada.js';
-import { inQuietHours, type QuietHours } from './ojo.js';
+import { inQuietHours } from './ojo.js';
 import { createDownloadsController, getDownloadsEnabled } from './ojo-downloads.js';
 import { AttentionQueue } from './ojo-events.js';
 import { type ScanOutcome, scanScreenOnce } from './ojo-screen.js';
-import { openGymCliError, openGymPaired } from './opengym/cli-text.js';
-import { OpenGymError } from './opengym/client.js';
-import { makeOpenGymClient, NOT_CONFIGURED, pairOpenGym } from './opengym/setup.js';
 import { makeStrangerHint } from './owner-id-hint.js';
 import { unknownCommandText } from './palabras-vigilancia.js';
 import {
   type PanelListenProblem,
   panelBootFacts,
-  panelDoctorLines,
   panelListenProblem,
   panelStartPlan,
 } from './panel-doctor.js';
-import { ensurePanelToken, readPanelToken } from './panel-token.js';
+import { ensurePanelToken } from './panel-token.js';
 import { ensureDirs, paths, REPO_DIR } from './paths.js';
 import { launchPausaHelper, pausaPcButtons } from './pausa-cli.js';
 import {
@@ -408,13 +337,12 @@ import {
   writePausa,
 } from './pausa-pc.js';
 import { pdfToTextIntent } from './pdfmd/chat-intent.js';
-import { Gate } from './permissions.js';
-import { aprendizajeTurnoPermitido, politicaProactividadTurno } from './personal/contexto.js';
+import { type Gate, runPermisosCommand } from './permissions.js';
+import { aprendizajeTurnoPermitido } from './personal/contexto.js';
 import { DESKTOP_OFF_MESSAGE, desktopEnabled } from './platform.js';
 import { tvToolDeps } from './plugins/tv.js';
-import { AskFirstStore, askFirstFromText } from './preguntar-antes.js';
+import { AskFirstStore, askFirstFromText, runAskFirstCommand } from './preguntar-antes.js';
 import { migrateLocalPresetPin } from './preset-migration.js';
-import { ProactividadStore } from './proactividad.js';
 import { RoutineDeliveryStore } from './routine-delivery.js';
 import { routineHistoryAt } from './routine-history.js';
 import { RoutineRunner } from './routines.js';
@@ -424,22 +352,21 @@ import {
   computerSwitchCommand,
   saveComputerSwitch,
 } from './screen/computer-switch.js';
-import { listCaptureDevices, toPlayableAudio } from './screen/media.js';
+import { toPlayableAudio } from './screen/media.js';
+import {
+  construirDashboardMultimodal,
+  latenciasMultimodalCompartidas,
+} from './screen/multimodal.js';
 import { ocrAvailable, ocrImage } from './screen/ocr.js';
 import { ffmpegAvailable } from './screen/recorder.js';
 import { hasInteractiveDesktop, WindowsScreen } from './screen/windows.js';
 import { type ScriptEvent, scriptsCommand, UserScripts } from './scripts-eventos.js';
 import { esHiloDelDueno, seguimientoNoteSeguro } from './seguimiento/nota.js';
-import { formatServicesList, ServiceStore } from './services/store.js';
+import { formatServicesList } from './services/store.js';
 import { drainThreadTails } from './shutdown-drain.js';
 
 import { guardarSitioIntent } from './sitios.js';
-import { seedBuiltinSkills } from './skills/builtin.js';
-import { seedGeneralSkills } from './skills/general.js';
-import { RepeatTracker } from './skills/repeats.js';
-import { SkillStore } from './skills/store.js';
 import { repitchText, wantsRepitch } from './skills/wait-what.js';
-import { openSqlite } from './sqlite.js';
 import {
   checkTelegramToken,
   faltaClaveModelo,
@@ -448,10 +375,11 @@ import {
   withInboundFailureReply,
 } from './startup.js';
 import { conversationStatus, formatStatus, gruposEstado, summarizeLog } from './status.js';
+import { steerChat } from './steer.js';
 import { TaskBoard } from './tasks/board.js';
 import { WebDemoRecorder } from './teach-demo-web.js';
 import { startTelegramEstado } from './telegram-estado.js';
-import { timeZoneDoctorLine, withTimeZoneProblem } from './timezone-doctor.js';
+import { withTimeZoneProblem } from './timezone-doctor.js';
 import { refrescarPaginaGastos } from './tools/gastos.js';
 import { createGoalTool } from './tools/goal.js';
 import {
@@ -464,12 +392,13 @@ import {
 // prepara-viaje (docs/prepara-viaje.md), de solo lectura y sin compra, porque el
 // navegador genérico fallaba en silencio con el autocompletado de renfe.com.
 // `searchRenfe` se llama desde src/tools/prepara-viaje.ts; `createRenfeTool` no se cablea.
-import { sandboxDoctorLines } from './tools/shell-sandbox.js';
+import { sandboxMode } from './tools/shell-sandbox.js';
 import { TraficoVistosStore } from './tools/trafico.js';
 import { createTvTool, tvLastOrderAt } from './tools/tv.js';
 import { geocodePlace } from './tools/weather.js';
 import { listWindows } from './tools/windows.js';
 import { formatTriggerList, parseEventoMatch, TriggerEngine } from './triggers.js';
+import { startTvButtonListener, type TvButtonListener } from './tv/button-listener.js';
 import { tvFastPathIntent } from './tv/fast-path.js';
 import { tvRequest } from './tv/lgtv.js';
 import { describeTvIntent, tvIntentNotice } from './tv/natural.js';
@@ -482,18 +411,9 @@ import {
   tvButtons,
   tvChatCommand,
 } from './tv/tv-chat-command.js';
-import { setUndoDir, undoCommand, withCheckpoint } from './undo.js';
-import { SkillUsage, toolUseCounts, USO_VENTANA_MS, usoPanel } from './uso-funciones.js';
-import { Mutex } from './utils.js';
-import {
-  initVault,
-  unlock,
-  vaultDelete,
-  vaultExists,
-  vaultGet,
-  vaultList,
-  vaultSet,
-} from './vault.js';
+import { undoCommand, withCheckpoint } from './undo.js';
+import { toolUseCounts, USO_VENTANA_MS, usoPanel } from './uso-funciones.js';
+import { unlock, vaultDelete, vaultExists, vaultGet, vaultSet } from './vault.js';
 import {
   getOjoEnabled,
   isOwnerDm,
@@ -501,20 +421,26 @@ import {
   resolveOwnerUserId,
   startVigilanteLoop,
 } from './vigilante.js';
-import { BargeStats } from './voice/barge-stats.js';
-import { createDefaultTts } from './voice/piper.js';
+import { createAloudSpeaker } from './voice/aloud.js';
+import { bargeFalseRate } from './voice/barge-stats.js';
+import { type BargeInLevel, ConversationSession } from './voice/conversation.js';
+import { splitPhrases } from './voice/phrases.js';
 import { precargarOnnxRuntime } from './voice/sherpa.js';
-import { createPersistentMciSpeaker } from './voice/speaker.js';
+import { createPersistentMciSpeaker, type Playback } from './voice/speaker.js';
+import { SpeakerVerifier, speakerGateConfigFromEnv } from './voice/speaker-verify.js';
 import { stopSpokenReply } from './voice/stop-speech.js';
-import {
-  precalentarWhisper,
-  SMALL_STT_MODEL,
-  sttModelFromEnv,
-  transcribeVoiceNote,
-  whisperCached,
-} from './voice/stt.js';
+import { transcribeVoiceNote } from './voice/stt.js';
 import { REPLY_TTS_BUDGET_MS, speakWithin } from './voice/tts.js';
-import { createTtsConVozLocal, voiceTtsDoctorValue } from './voice/voz-local.js';
+import { speakerProfilesFile } from './voice/voice-cli.js';
+import { defaultTranscriber, prepareConversationTranscriber, stripWakeWord } from './voice/wake.js';
+import {
+  CONVERSACION_OFF_HINT,
+  conversacionOffAnswer,
+  corteAnswer,
+  corteAsk,
+  MIC_CLOSED_ASK,
+  MIC_OFF_TEXT,
+} from './wake-texts.js';
 
 /**
  * Never-writable paths, in every mode: the user's secrets, the OS, and the
@@ -526,7 +452,6 @@ import { createTtsConVozLocal, voiceTtsDoctorValue } from './voice/voz-local.js'
  * protection, not a full cage.
  */
 
-import { PageWatchStore } from './watch/pages.js';
 import { panelActividadAsync } from './webui/actividad.js';
 import { textoPlano } from './webui/atajo.js';
 import { panelContextoDeHilos } from './webui/contexto.js';
@@ -538,7 +463,6 @@ import { panelRepartos } from './webui/repartos.js';
 import { panelAllowedHosts, startWebUi } from './webui/server.js';
 import { crearLecturaTareas } from './webui/tareas.js';
 import { vozPanelPrompt } from './webui/voz-turno.js';
-import { WeeklyState } from './weekly.js';
 
 const USAGE = `Asistenta (pa): tu asistente personal en tu propio PC
 En Windows, "pa" es "node dist\\cli.js" dentro de la carpeta de Asistenta.
@@ -603,6 +527,7 @@ Uso:
   pa doctor               revisar la configuración del PC
   pa onboard [--check]    asistente de configuración paso a paso (sin pedir secretos)
   pa security audit       auditoría de seguridad de la configuración (sin imprimir secretos)
+  pa usuarios             personas y roles con acceso (dueño, familia, solo lectura)
   pa panel                abrir el panel web en el navegador (ya con su token)
   pa backup [lista]       copias de seguridad; pa backup verificar [fecha|ultima]; pa backup restaurar <AAAA-MM-DD|ultima> con el daemon parado
   pa auditoria [--tool <n>] [--verdict allow|deny] [--since 24h|7d] [--last N] [--json]  registro de llamadas (solo lectura)
@@ -628,15 +553,7 @@ const PLAYBACK_SUPPRESS_MS = 5 * 60_000;
 const WAKE_TAIL_MS = 2_000;
 
 import { booksSetupCommand } from './books/setup-cli.js';
-import {
-  cliFatalMessage,
-  unknownCommandMessage,
-  vaultEmptyValueText,
-  vaultListText,
-  vaultMissingText,
-  vaultSplitValueText,
-  vaultUsageText,
-} from './cli-messages.js';
+import { cliFatalMessage, unknownCommandMessage } from './cli-messages.js';
 import {
   BackgroundDelegates,
   type BackgroundJob,
@@ -646,17 +563,11 @@ import {
 import { BACKGROUND_JOB_MAX_AGE_MS, BackgroundJobJournal } from './core/background-journal.js';
 import { buildContextNote } from './daemon/context-note.js';
 import { commandRoutineTag, inChatScope } from './daemon/cron-command.js';
-import {
-  approvalsDbPath,
-  createDaemonGate,
-  protectedPaths,
-  secretFilePaths,
-  secretStatePaths,
-} from './daemon/gate.js';
+import { createDaemonGate } from './daemon/gate.js';
 import { inspectionThreadKey } from './daemon/inspection-thread.js';
-import { arrancarNodosDaemon } from './daemon/nodos-wiring.js';
 import { formatSessionHits } from './daemon/session-hits.js';
 import { trimForSpeech } from './daemon/speech-text.js';
+import { tvButtonAction } from './daemon/tv-button.js';
 
 import { missingPieceMessage } from './setup-missing.js';
 import { emptyResultNotice } from './tools/delegate.js';
@@ -681,34 +592,42 @@ export { trimForSpeech } from './daemon/speech-text.js';
 export { summarizeTranscript } from './daemon/transcript-summary.js';
 export { type TvButtonAction, tvButtonAction } from './daemon/tv-button.js';
 
-// Fase 1 del troceo de cli.ts: la cola pura y los helpers previos a
-// serveCommand viven en daemon/; aquí se importan para uso interno y se
-// reexportan para no cambiar ningún import existente (tests incluidos).
 import { createBandejaDaemon } from './daemon/bandeja-daemon.js';
 import { askDomain } from './daemon/browser-approval.js';
-
+import { registrarCanalesServe } from './daemon/canales-serve.js';
 import { createComandosCorreoOjo } from './daemon/comandos-correo-ojo.js';
 import { createComandosDirecto } from './daemon/comandos-directo.js';
+import {
+  chatCommand,
+  conexionesCli,
+  doctorCommand,
+  evolveCommand,
+  openGymCommand,
+  pressUpdateButton,
+  runCommand,
+  serveSiPausa,
+  snapshotDepsIntegracion,
+  vaultCommand,
+} from './daemon/comandos-locales.js';
 import { createComandosPantallaTemas } from './daemon/comandos-pantalla-temas.js';
 import { createComandosPersonales } from './daemon/comandos-personales.js';
 import { createComandosRutinas } from './daemon/comandos-rutinas.js';
 import { createComandosVarios } from './daemon/comandos-varios.js';
 import { createComandosVigila } from './daemon/comandos-vigila.js';
 import { looksLikeFollowUp, parseCommand } from './daemon/command-parse.js';
-import {
-  abortLiveSubagent,
-  defaultDelegateParentTools,
-  delegatePool,
-  delegateTool,
-  listLiveSubagents,
-} from './daemon/delegate-tool.js';
+import { defaultDelegateParentTools, delegatePool, delegateTool } from './daemon/delegate-tool.js';
 import { failedReply } from './daemon/owner-notices.js';
 import { createRunTurn } from './daemon/run-turn.js';
+// Fase 1 del troceo de cli.ts: la cola pura y los helpers previos a
+// serveCommand viven en daemon/; aquí se importan para uso interno y se
+// reexportan para no cambiar ningún import existente (tests incluidos).
+import { crearStoresServe } from './daemon/serve-stores.js';
 import { lateSlot } from './daemon/shutdown-late.js';
 import { createSubsistemasFondo } from './daemon/subsistemas-fondo.js';
+import { crearExpertosServe, crearSuperficieServe } from './daemon/superficie-serve.js';
 import { createThreadTools, type Thread } from './daemon/thread-tools.js';
 import { runMemoryCommand, safeRemember, VIGILANTE_AGENDA_DAYS } from './daemon/turn-helpers.js';
-import { createVozWake } from './daemon/voz-wake.js';
+import { createBargeVadScorer, createWakeLifecycle } from './daemon/voz-wake.js';
 import { reminderButtons } from './daemon/watch-buttons.js';
 
 export {
@@ -890,6 +809,7 @@ export async function main(argv: string[]): Promise<number> {
       return (await import('./watch/overview-cli.js')).vigilanciasCommand(rest);
     case 'fiabilidad':
     case 'dispositivos':
+    case 'usuarios':
     case 'personal':
     case 'tareas-navegador':
       return huerfanosCommand(command, rest, paths.state);
@@ -989,644 +909,6 @@ export async function main(argv: string[]): Promise<number> {
  * loop needs the repo (it works in git worktrees), which a packaged container does not have.
  * Nothing it finds is merged: a promoted attempt is a branch and a patch for a normal PR.
  */
-async function evolveCommand(args: string[]): Promise<number> {
-  ensureDirs();
-  const i = args.indexOf('--idea');
-  const idea = i >= 0 ? args.slice(i + 1).join(' ') : '';
-  try {
-    if (idea.trim()) addHypothesis(paths.state, idea);
-    const out = await runEvolution({
-      stateDir: paths.state,
-      log: (m) => process.stderr.write(`${m}\n`),
-    });
-    process.stdout.write(`${out.text}\n`);
-    return out.report || !process.env.PA_EVOLVE_PROPOSER ? 0 : 1;
-  } catch (err) {
-    process.stderr.write(`evolve: ${(err as Error).message}\n`);
-    return 1;
-  }
-}
-
-async function openGymCommand(args: string[]): Promise<number> {
-  ensureDirs();
-  const [sub, a, b] = args;
-  try {
-    if (sub === 'pair') {
-      const code = b ?? a;
-      if (!code) {
-        process.stderr.write(`${OPENGYM_PAIR_USAGE}\n`);
-        return 2;
-      }
-      const host = await pairOpenGym(b ? a : undefined, code);
-      process.stdout.write(`${openGymPaired(host)}\n`);
-      return 0;
-    }
-    if (sub === 'status') {
-      const client = await makeOpenGymClient();
-      if (!client) {
-        process.stdout.write(`${NOT_CONFIGURED}\n`);
-        return 1;
-      }
-      const { state, rev } = await client.getState();
-      process.stdout.write(
-        state
-          ? `conectado a openGym (revisión ${rev})\n`
-          : 'conectado, pero sin datos sincronizados\n',
-      );
-      return 0;
-    }
-  } catch (err) {
-    process.stderr.write(`${openGymCliError(err)}\n`);
-    return 1;
-  }
-  process.stderr.write(`${OPENGYM_USAGE}\n`);
-  return 2;
-}
-
-/** pa conexiones [conectar github dueño/repo…]: conectar cuentas sin pegar secretos en el chat. */
-async function conexionesCli(args: string[]): Promise<number> {
-  ensureDirs();
-  const { readSecretStdin } = await import('./vault-stdin.js');
-  const { createInterface } = await import('node:readline/promises');
-  const registro = new RegistroConexiones({
-    tokens: vaultTokenStore({ vaultGet, vaultSet, vaultDelete }),
-    persistencia: persistenciaEnFichero(join(paths.state, 'conexiones.json')),
-    persistenciaUsos: persistenciaUsosEnFichero(join(paths.state, 'conexiones-usos.json')),
-  });
-  return comandoConexiones(args, {
-    registro,
-    leerToken: () => readSecretStdin(process.stdin),
-    preguntar: process.stdin.isTTY
-      ? async (texto) => {
-          const rl = createInterface({ input: process.stdin, output: process.stderr });
-          try {
-            return /^(s|sí|si|y|yes)$/i.test((await rl.question(`${texto} [s/N] `)).trim());
-          } finally {
-            rl.close();
-          }
-        }
-      : null,
-    out: (t) => void process.stdout.write(t),
-    err: (t) => void process.stderr.write(t),
-  });
-}
-
-async function vaultCommand(args: string[]): Promise<number> {
-  if (args[0] === 'set-stdin') {
-    const { setVaultFromStdin } = await import('./vault-stdin.js');
-    await setVaultFromStdin(args.slice(1), process.stdin, async (key, value) => {
-      ensureDirs();
-      await vaultSet(key, value);
-    });
-    process.stdout.write('Secreto guardado. No se muestra su valor.\n');
-    return 0;
-  }
-  ensureDirs();
-  const [sub, key, value] = args;
-
-  if (sub === 'init') {
-    await initVault();
-    process.stdout.write(`Caja fuerte creada en ${paths.vault}\n`);
-    return 0;
-  }
-  if (sub === 'set') {
-    if (!key || value === undefined) {
-      process.stderr.write(
-        'Uso: pa vault set <nombre> <valor>  (mejor: pa vault set-stdin <nombre>, así el valor no queda en el historial)\n',
-      );
-      return 2;
-    }
-    if (args.length > 3) {
-      // Sin comillas, «pa vault set <nombre> abcd efgh ijkl mnop» llegaba en
-      // trozos y se guardaba solo «abcd», sin avisar. Mejor no guardar nada.
-      process.stderr.write(vaultSplitValueText(args.length - 2));
-      return 2;
-    }
-    if (!value.trim()) {
-      // «pa vault set <nombre> %VAR%» con la variable vacía guardaba una clave vacía.
-      process.stderr.write(vaultEmptyValueText());
-      return 2;
-    }
-    await vaultSet(key, value);
-    process.stdout.write(`Guardado: ${key}\n`);
-    return 0;
-  }
-  if (sub === 'get') {
-    if (!key) {
-      process.stderr.write('Uso: pa vault get <nombre>\n');
-      return 2;
-    }
-    const v = await vaultGet(key);
-    if (v === undefined) {
-      process.stderr.write(vaultMissingText(key));
-      return 1;
-    }
-    process.stdout.write(`${v}\n`);
-    return 0;
-  }
-  if (sub === 'list') {
-    process.stdout.write(vaultListText(await vaultList()));
-    return 0;
-  }
-  if (sub === 'rm') {
-    if (!key) {
-      process.stderr.write('Uso: pa vault rm <nombre>\n');
-      return 2;
-    }
-    const removed = await vaultDelete(key);
-    process.stdout.write(removed ? `Borrado: ${key}\n` : vaultMissingText(key));
-    return removed ? 0 : 1;
-  }
-  process.stderr.write(vaultUsageText(sub));
-  return 2;
-}
-
-/**
- * Foto real para onboarding/doctor/auditoría: de la caja fuerte solo
- * nombres y conteos, del token del panel solo su veredicto. Ningún
- * secreto entra en el snapshot ni sale en los textos.
- */
-function snapshotDepsIntegracion() {
-  return {
-    vaultKeys: () => vaultList(),
-    allowlistCount: async () =>
-      ((await vaultGet('telegram:allowedUserIds')) ?? '')
-        .split(',')
-        .map((x) => Number(x.trim()))
-        .filter((n) => Number.isInteger(n) && n > 0).length,
-    duenoIdentificado: async () =>
-      Boolean((await vaultGet('vigilante:ownerUserId'))?.trim()) ||
-      Boolean((await vaultGet('telegram:allowedUserIds'))?.trim()),
-    panelToken: () => readPanelToken(paths.state),
-    daemonCorriendo: () => {
-      try {
-        return existsSync(paths.pidFile);
-      } catch {
-        return false;
-      }
-    },
-  };
-}
-
-async function doctorCommand(): Promise<number> {
-  ensureDirs();
-  const lines: string[] = [];
-  lines.push(...installDoctorLines());
-  lines.push(`state dir       ${paths.state}`);
-  lines.push(
-    `vault           ${vaultExists() ? 'creado' : 'FALTA (doble clic en instalar.bat, o pa vault init)'}`,
-  );
-
-  const keySrc = await providerKeySource(loadConfig().baseUrl);
-  lines.push(
-    `provider key    ${keySrc.source === 'unset' ? `sin poner (${keySrc.hint})` : keySrc.source === 'vault' ? 'guardada en tus claves' : 'puesta en el .env'}`,
-  );
-  if (vaultExists()) lines.push(...(await telegramDoctorLines(vaultGet, doctorFetch())));
-  lines.push(timeZoneDoctorLine());
-  {
-    const { asistentaInstances, instanceChecksEnabled, instancesDoctorLine, listProcesses } =
-      await import('./instancias.js');
-    if (instanceChecksEnabled()) {
-      const extra = instancesDoctorLine(asistentaInstances(await listProcesses()).daemons.length);
-      if (extra) lines.push(extra);
-    }
-  }
-  if (desktopEnabled()) {
-    lines.push(
-      `shell           ${hasPwsh() ? 'PowerShell 7' : 'PowerShell 5.1 (funciona; con PowerShell 7 va mejor)'}`,
-    );
-
-    const screen = new WindowsScreen();
-    try {
-      const size = await screen.screenSize();
-      lines.push(`screen          ${size.width}x${size.height}`);
-      const shot = await screen.screenshot();
-      lines.push(`screenshot      funciona (${shot.width}x${shot.height})`);
-    } catch (err) {
-      lines.push(
-        `screenshot      FALLA: no pude capturar la pantalla${(err as NodeJS.ErrnoException | undefined)?.code ? ` (${(err as NodeJS.ErrnoException).code})` : ''}`,
-      );
-    } finally {
-      await screen.dispose();
-    }
-
-    // Screen recording is what makes /watch work, and its absence is invisible until
-    // someone asks for a video of their screen.
-    lines.push(
-      `screen video    ${ffmpegAvailable() ? 'funciona' : 'FALTA ffmpeg-static (/watch no funcionará)'}`,
-    );
-
-    // Voice is opt-in at the point of use, so the only useful question is whether the
-    // model is already cached. A cold cache means the first voice note pays a download.
-    const sttModel = sttModelFromEnv();
-    const sttName = sttModel === SMALL_STT_MODEL ? 'whisper-small' : 'whisper-large-v3-turbo';
-    lines.push(
-      `voice stt       ${sttName}: ${whisperCached(sttModel) ? 'modelo descargado' : 'modelo aún sin descargar (lo baja la primera nota de voz, necesita internet)'}`,
-    );
-    lines.push(`voice tts       ${voiceTtsDoctorValue()}`);
-
-    // Camera and microphone, because "no encuentro ninguna cámara" at the moment the
-    // user asks to be filmed is a much worse answer than this line.
-    const devices = await listCaptureDevices().catch(() => ({ video: null, audio: null }));
-    lines.push(`camera          ${devices.video ?? 'NO ENCONTRADA (/camera no funcionará)'}`);
-    lines.push(
-      `microphone      ${devices.audio ?? 'NO ENCONTRADO (/mic y la palabra de activación no funcionarán)'}`,
-    );
-    lines.push(
-      `wake word       «${(await vaultGet('agent:wakeWord'))?.trim() || 'asistenta'}» (${
-        (await vaultGet('agent:wake')) === 'off' ? 'apagada' : 'encendida'
-      })`,
-    );
-  } else {
-    lines.push(
-      'desktop         off (modo servidor, PA_DESKTOP=off): no miro pantalla, cámara ni micrófono',
-    );
-  }
-
-  lines.push(...(await sandboxDoctorLines()));
-  lines.push(...panelDoctorLines());
-  lines.push(...(await mcpHttpDoctorLines()));
-  lines.push(...mcpResourcesDoctorLines());
-
-  const chromiumDir = join(process.env.LOCALAPPDATA ?? '', 'ms-playwright');
-  lines.push(
-    `browser         ${existsSync(chromiumDir) ? 'chromium instalado' : 'FALTA (ejecuta: npx playwright install chromium)'}`,
-  );
-  lines.push(`cron            ${loadConfig().cron.length} tarea(s) programada(s) en PA_CRON`);
-  if (process.platform === 'win32') {
-    // Docker/OpenCode local encendido yendo por la nube: RAM gastada para nada (docker-local.ts).
-    const { localLlmContainerRunning, unusedLocalLlmDoctorLine } = await import(
-      './docker-local.js'
-    );
-    const docker = unusedLocalLlmDoctorLine(
-      loadConfig().providerPreset ?? 'opencode',
-      await localLlmContainerRunning(),
-    );
-    if (docker) lines.push(docker);
-  }
-  lines.push(
-    `verify actions  ${loadConfig().verifyActions ? 'activado (2 capturas extra por cada acción de teclado o ratón)' : 'desactivado'}`,
-  );
-  // La hora real del resumen: si el dueño dijo «no me escribas antes de las 10», sale a las 10.
-  lines.push(
-    briefingDoctorLine(
-      process.env,
-      new MemorySnapshot({ dir: paths.perfil }).load().split(ENTRY_SEPARATOR),
-    ),
-  );
-  const switchesLine = envSwitchesDoctorLine();
-  if (switchesLine) lines.push(switchesLine);
-  const numbersLine = envNumbersDoctorLine();
-  if (numbersLine) lines.push(numbersLine);
-  const hashLine = envHashDoctorLine();
-  if (hashLine) lines.push(hashLine);
-  const unknownKeysLine = envUnknownKeysDoctorLine();
-  if (unknownKeysLine) lines.push(unknownKeysLine);
-  const envLinesLine = envLinesDoctorLine();
-  if (envLinesLine) lines.push(envLinesLine);
-  lines.push(
-    (await import('./dictado/doctor.js')).dictadoDoctorLine(
-      process.env,
-      process.platform,
-      desktopEnabled(),
-    ),
-  );
-
-  if (desktopEnabled()) {
-    const windows = await listWindows().catch(() => []);
-    lines.push(
-      `open windows    ${windows.length ? windows.map((w) => w.title).join(' | ') : 'ninguna detectada'}`,
-    );
-  }
-
-  process.stdout.write(`${doctorLinesEs(lines).join('\n')}\n`);
-  // Doctor + auditoría de seguridad sobre la foto real (onboarding).
-  const { doctorSeccionIntegracion } = await import('./integracion/index.js');
-  process.stdout.write(await doctorSeccionIntegracion(snapshotDepsIntegracion()));
-  return 0;
-}
-
-function hasPwsh(): boolean {
-  return (
-    existsSync(`${process.env.USERPROFILE}\\.local\\pwsh\\pwsh.exe`) ||
-    existsSync('C:\\Program Files\\PowerShell\\7\\pwsh.exe')
-  );
-}
-
-/**
- * Freno de presupuesto diario (F2) para `pa` local (REPL y `pa run`): la misma
- * decisión que el daemon, leyendo el mismo `<estado>/budget-brake.json`. Sin
- * esto, un `pa run` gastaría con el modelo principal aunque el freno estuviera activo.
- */
-function localBudgetBrake(config: Config): () => BudgetBrakeRun | null {
-  const store = new BudgetBrakeStore(join(paths.state, 'budget-brake.json'));
-  return () => {
-    const decision = budgetBrakeDecision({
-      mode: config.budgetMode,
-      budgetEur: config.dailyBudgetEur,
-      todayCostEur: usageToday().costEur,
-      overrideDay: store.overrideDay(),
-      today: localDay(),
-    });
-    if (!decision.active) return null;
-    const cheap = cheapModelFor(config, config.model);
-    return cheap ? { model: cheap, reason: decision.reason } : null;
-  };
-}
-
-/**
- * The vertical slice: one agent, console input, gate armed, tools registered.
- * Everything else (channels, scheduler) plugs in behind this same shape.
- */
-async function chatCommand(control?: ControlStartup): Promise<number> {
-  // Windows: onnxruntime-node primero, antes que sherpa o whisper (ver sherpa.ts).
-  precargarOnnxRuntime();
-  ensureDirs();
-  const config = loadConfig();
-
-  if (!vaultExists()) {
-    process.stderr.write(`${missingPieceMessage('vault')}\n`);
-    return 1;
-  }
-  await unlock();
-
-  // Refuse to run twice: a second instance sharing channel credentials gets logged out.
-  assertNotRunning(paths.state, 'agent');
-
-  // Sin clave del modelo, fallar YA: antes de beginResources no hay nada abierto y
-  // la consola queda libre al momento (antes, 15 s de retención fail-closed).
-  await checkProviderKey(config);
-  control?.beginResources();
-  const store = new Store();
-  store.sweepExpired();
-
-  const gate = new Gate({
-    allow: ['read', 'list', 'fetch', 'done', 'delegate'],
-    // Reading the screen and reading a public web page are not changes to the world, so
-    // approval. Acting on it does.
-    allowActions: ['computer:screenshot', 'computer:move'],
-    protectedPaths: protectedPaths(),
-    secretPaths: secretStatePaths(),
-    secretFiles: secretFilePaths(),
-    maxAmountCents: 30_000,
-    // Reads the same standing grants the daemon writes, and nothing more: the console
-    // has no scope buttons, so it never records one. They apply here because "always"
-    // is a statement about the tool, not about the process that happened to ask.
-    dbPath: approvalsDbPath(),
-    // Console mode has a human at the keyboard, so asking is always possible.
-    approver: async (call, reason) => {
-      const answer = await askYesNo(`allow ${call.tool}? (${reason})`);
-      return answer;
-    },
-  });
-
-  const screen = new WindowsScreen();
-  // The session every approval is scoped to. The computer tool's batch gate must
-  // use the SAME session the agent below is created with, or a batch's sub-actions
-  // would miss the approvals and grant windows the outer call already earned. With
-  // no gate at all the batch fails closed and runs nothing, which is exactly the
-  // bug this wiring prevents.
-  const sessionId = 'local';
-  let factorySyncLocal: () => Promise<void> = async () => {};
-  const tools = baseTools({
-    config,
-    screen,
-    computerGate: (call) => gate.check(sessionId, { ...call, actor: 'asistenta' }),
-    delegate: delegateTool(config),
-    onFactoryChange: () => void factorySyncLocal(),
-  });
-
-  // Mismo harness que el daemon: antes `pa chat`/`pa run` mandaban todos los
-  // esquemas eager en cada turno, también con modelo fuerte.
-  const harness = resolveHarness(process.env, config);
-  const toolOptions = harnessToolOptions(harness, process.env);
-  log.info('harness', {
-    mode: harness.mode,
-    requested: harness.requested,
-    reason: harness.reason,
-    deferTools: toolOptions.deferTools,
-    autoLoadTools: toolOptions.autoLoadTools,
-  });
-  const agent = await PersonalAgent.create(config, tools, gate, 'local', {
-    sessionId,
-    ...toolOptions,
-    // Freno de presupuesto diario (F2): como en el daemon.
-    budgetBrake: localBudgetBrake(config),
-  });
-  factorySyncLocal = createFactorySync(
-    (t) => agent.registerFactoryTool(t),
-    (n) => agent.unregisterFactoryTool(n),
-  );
-  await factorySyncLocal();
-
-  const rl = createInterface({ input: process.stdin, output: process.stdout, prompt: '> ' });
-  let activeTurn: Promise<unknown> | undefined;
-  const lifecycle = installLifecycle({
-    name: 'agent',
-    onShutdown: async () => {
-      agent.abort('external');
-      rl.close();
-      await activeTurn?.catch(() => {});
-      await screen.dispose();
-      store.close();
-      log.info('shutdown complete');
-    },
-  });
-
-  control?.attach(lifecycle);
-  control?.ready();
-  rl.prompt();
-
-  for await (const line of rl) {
-    const text = line.trim();
-    if (text === '/quit' || text === '/exit') break;
-    if (!text) {
-      rl.prompt();
-      continue;
-    }
-    try {
-      const pending = agent.run(text);
-      activeTurn = pending;
-      const result = await pending;
-      activeTurn = undefined;
-      log.info('turn done', {
-        tools: result.toolCalls,
-        blocked: result.blocked,
-        stopReason: result.stopReason,
-        error: result.error,
-      });
-    } catch (err) {
-      log.error('turn threw', { err });
-    }
-    rl.prompt();
-  }
-
-  rl.close();
-  lifecycle.stop('stdin-closed');
-  await lifecycle.done;
-  return 0;
-}
-
-async function askYesNo(question: string): Promise<boolean> {
-  const { createInterface } = await import('node:readline');
-  process.stdout.write(`${question} [y/N] `);
-  const rl = createInterface({ input: process.stdin, output: process.stdout });
-  const answer = await new Promise<string>((r) => rl.question('', r));
-  rl.close();
-  return /^y(es)?$/i.test(answer.trim());
-}
-
-async function runCommand(prompt: string): Promise<number> {
-  if (!prompt.trim()) {
-    process.stderr.write('usage: pa run "<prompt>"\n');
-    return 2;
-  }
-  ensureDirs();
-  const config = loadConfig();
-  if (!vaultExists()) {
-    process.stderr.write(`${missingPieceMessage('vault')}\n`);
-    return 1;
-  }
-  await unlock();
-
-  const store = new Store();
-  const gate = new Gate({
-    allow: ['read', 'list', 'fetch', 'done', 'delegate'],
-    // Reading the screen and reading a public web page are not changes to the world, so
-    // approval. Acting on it does.
-    allowActions: ['computer:screenshot', 'computer:move'],
-    protectedPaths: protectedPaths(),
-    secretPaths: secretStatePaths(),
-    secretFiles: secretFilePaths(),
-    maxAmountCents: 30_000,
-    // Unattended one-shot run: there is no human at the keyboard, so anything that
-    // would need approval is refused rather than guessed at. Screenshot and read
-    // stay available, which is enough for reconnaissance without letting the agent
-    // change anything.
-    //
-    // No dbPath on purpose. `pa run` is documented as unattended and read-only: it has
-    // no approver, so a standing `always` for `shell` granted over Telegram would turn
-    // a deliberate refusal here into silent command execution. The standing grants
-    // belong to the modes where a human is present to make them.
-    approver: undefined,
-  });
-  const screen = new WindowsScreen();
-  // Same wiring as chatCommand: the batch gate has to share the agent's session so
-  // sub-actions see the same decisions, and an unwired gate blocks every batch.
-  const sessionId = 'run';
-  let factorySyncRun: () => Promise<void> = async () => {};
-  const tools = baseTools({
-    config,
-    screen,
-    computerGate: (call) => gate.check(sessionId, { ...call, actor: 'asistenta' }),
-    delegate: delegateTool(config),
-    onFactoryChange: () => void factorySyncRun(),
-  });
-
-  // Mismo harness que el daemon: antes `pa chat`/`pa run` mandaban todos los
-  // esquemas eager en cada turno, también con modelo fuerte.
-  const harness = resolveHarness(process.env, config);
-  const toolOptions = harnessToolOptions(harness, process.env);
-  log.info('harness', {
-    mode: harness.mode,
-    requested: harness.requested,
-    reason: harness.reason,
-    deferTools: toolOptions.deferTools,
-    autoLoadTools: toolOptions.autoLoadTools,
-  });
-  const agent = await PersonalAgent.create(config, tools, gate, 'local', {
-    sessionId,
-    ...toolOptions,
-    // Freno de presupuesto diario (F2): como en el daemon.
-    budgetBrake: localBudgetBrake(config),
-  });
-  factorySyncRun = createFactorySync(
-    (t) => agent.registerFactoryTool(t),
-    (n) => agent.unregisterFactoryTool(n),
-  );
-  await factorySyncRun();
-  const result = await agent.run(prompt);
-
-  // The final answer goes to stdout as plain text so `pa run` is usable in a
-  // pipeline; the JSON log lines above it are the machine-readable channel.
-  if (result.text.trim()) process.stdout.write(`${result.text.trim()}\n`);
-  if (result.error) {
-    process.stderr.write(`run failed: ${result.error}\n`);
-  }
-
-  await screen.dispose();
-  store.close();
-  return result.error ? 1 : 0;
-}
-
-/**
- * The daemon.
- *
- * One agent per authorised chat, kept in a map keyed by chat. That matters for two
- * reasons: each chat has its own conversation history, and the gate's "approved
- * once" memo is scoped per session, so approving a click in one chat never carries
- * over to another.
- *
- * Serialised per chat. Two turns running concurrently in the same conversation
- * would interleave tool calls against the same desktop cursor, which is exactly how
- * an agent ends up clicking something it did not mean to.
- */
-
-/**
- * The daemon.
- *
- * Conversations are threads, not chats. The user can drop several independent
- * requests and each is answered in its own context, quoting the message it answers,
- * which is the whole point: a chat-scoped agent can only ever hold one conversation,
- * so a second request either contaminates the first or waits behind it.
- *
- * Two ordering rules, and the difference matters:
- *
- * - Turns inside one thread are serialised, so a conversation never talks over
- *   itself.
- * - Turns in *different* threads run concurrently, but every tool that touches the
- *   machine (mouse, keyboard, shell, browser, writes) runs under one mutex. There is
- *   exactly one cursor and one screen, so two conversations may think at the same
- *   time but may never act at the same time.
- */
-
-// «🔄 Buscar actualización ahora», /actualizar y la herramienta «actualizarme»: uno por
-// daemon (recuerda la búsqueda en marcha, así dos toques no lanzan dos actualizadores).
-let updateButtonPress:
-  | ReturnType<typeof import('./autoupdate-boton.js').createUpdateButton>
-  | undefined;
-
-async function pressUpdateButton(
-  data: string,
-  isOwner: boolean,
-): Promise<import('./autoupdate-boton.js').UpdateButtonReply> {
-  const { createUpdateButton } = await import('./autoupdate-boton.js');
-  const { autostartRepo } = await import('./autostart.js');
-  updateButtonPress ??= createUpdateButton({
-    stateDir: paths.state,
-    platform: process.platform,
-    env: process.env,
-    now: Date.now,
-    // Aparte y desligado: espera a que acabe el turno, para este daemon, instala y lo
-    // vuelve a arrancar (y vuelve atrás si algo falla).
-    launch: (onExit, expectedCommit) => {
-      const child = spawn(
-        process.execPath,
-        [
-          join(autostartRepo(), 'dist', 'cli.js'),
-          'autoupdate',
-          'boton',
-          ...(expectedCommit ? [expectedCommit] : []),
-        ],
-        { detached: true, stdio: 'ignore', windowsHide: true },
-      );
-      child.once('exit', onExit);
-      child.once('error', onExit);
-      child.unref();
-    },
-  });
-  return updateButtonPress({ data, isOwner });
-}
 
 /**
  * The daemon.
@@ -1677,26 +959,8 @@ async function serveCommand(control?: ControlStartup): Promise<number> {
     return 1;
   }
 
-  // PC en pausa (⏸️ de Telegram, pausa-pc.ts): solo Telegram para el dueño, hasta «Levantar».
-  // Va antes del modelo: en pausa no se carga nada más, ni siquiera el proveedor.
-  {
-    const { readPausa } = await import('./pausa-pc.js');
-    if (readPausa(paths.state) && process.env.PA_QA_CHANNEL !== '1') {
-      const { servePausa } = await import('./pausa-cli.js');
-      const ownerSet = Number((await vaultGet('vigilante:ownerUserId').catch(() => ''))?.trim());
-      return servePausa({
-        stateDir: paths.state,
-        token,
-        allowed,
-        ownerId: resolveOwnerUserId(
-          allowed,
-          Number.isSafeInteger(ownerSet) && ownerSet > 0 ? ownerSet : null,
-        ),
-        control,
-        timeZone: localTimeZone(),
-      });
-    }
-  }
+  const pausa = await serveSiPausa({ token, allowed, control });
+  if (pausa !== null) return pausa;
 
   // Resolve credentials before announcing readiness or creating a thread.
   // Provider construction does not issue a billable model request.
@@ -1745,382 +1009,72 @@ async function serveCommand(control?: ControlStartup): Promise<number> {
     if (other) throw new Error(other);
   }
   control?.beginResources();
-  const store = new Store();
-  store.sweepExpired();
-  void arranqueRecuperacion(paths.state); // PA_RECUPERACION: retoma lo abierto, sin re-ejecutar
-  /** Cuándo se creó la rutina que hoy lleva ese nombre (el historial no enseña lo de antes). */
-  const routineBornAt = (scope: string, name: string): string | undefined =>
-    store.getRoutine(scope, name)?.createdAt;
-  // Notas por tema (memoria/notas/<tema>.md); lo escrito a mano sin chat es del dueño.
-  const memory = abrirMemoriaPrincipal(
-    allowed.length === 1 ? `telegram:dm:${String(allowed[0])}#main` : null,
-    // indice.md con los temas y sus cuentas al momento de cada escritura.
-    () => safeRemember(() => escribirIndiceMemoria(paths.memoria)),
-  );
-  // La carpeta de memoria legible existe desde el primer arranque (src/memory/carpeta.ts).
-  safeRemember(() => asegurarCarpetaMemoria(paths.memoria));
-  const docMemory = new DocMemory({
-    dbPath: join(paths.docs, 'docs.sqlite'),
-    directory: join(paths.docs, 'mirror'),
-  });
-  /**
-   * The one file the gates of every conversation read their standing approvals from.
-   *
-   * Computed once and shared: the point is that it is the same path for all of them.
-   * A per-thread file would make "Siempre" survive a restart while still asking again
-   * on the next message, which is exactly the behaviour that made the button useless.
-   */
-  const approvalsDb = approvalsDbPath();
-  /**
-   * Episodic memory, instincts, workstreams and follow-ups share one SQLite file,
-   * separate from the transcript `Store` owns.
-   *
-   * Separate because both `Store` and `SessionStore` define a table called
-   * `sessions` with different columns and neither can be edited here: on one
-   * connection the second `CREATE TABLE IF NOT EXISTS` silently no-ops and every
-   * write then fails on a missing column. Two files, two schemas, no collision.
-   * WAL so the four stores can share the one connection without locking each
-   * other out mid-turn.
-   */
-  setUndoDir(join(paths.state, 'undo'));
-  // Las tres bases con espera si otro proceso las tiene cogidas (backup, pa mcp…).
-  const memoryDb = openSqlite(join(paths.state, 'memory.db'), { wal: true });
-  // Grafo ligero persona/proyecto/fecha sobre los hechos (src/memory/entity-graph.ts):
-  // la consolidación nocturna lo alimenta con el modelo barato y el recall lo lee.
-  const entityGraph = new EntityGraphStore(memoryDb);
-  // Que olvidar un hecho borre también sus derivados del grafo, desde todas
-  // las superficies (tool, /memoria olvidar, panel, reglas): el camino común
-  // de borrado es el propio almacén.
-  memory.attachEntityGraph(entityGraph);
-  const goalsDb = openSqlite(join(paths.state, 'goals.db'), { wal: true });
-  const sessions = new SessionStore({ db: memoryDb });
-  const instincts = new InstinctStore({ db: memoryDb });
-  const workstreams = new WorkstreamStore({ db: memoryDb });
-  const decisionLedger = new DecisionLedger(memoryDb, workstreams);
-  const followups = new FollowupTracker({ db: memoryDb });
-  const pageWatches = new PageWatchStore(memoryDb);
-  // Páginas vivas del panel (tarjeta «Páginas»): las crea el agente y las rehace una rutina.
-  const paginasVivas = new PaginasVivas(memoryDb);
-  // Copia de las gráficas/Excel/PDF que genero, para bajarlas otra vez desde «Páginas».
-  const creados = new CreadosStore(join(paths.state, 'creados'));
-  // Adjuntos de «correo»: lo de «creados» y Documentos/Escritorio/Descargas (src/mail/adjuntos.ts).
-  configurarAdjuntos({
-    creadosDir: join(paths.state, 'creados'),
-    stateDir: paths.state,
-    roots: raicesPorDefecto(),
-    // La carpeta del programa no sale aunque esté en Documentos (config/, scripts).
-    excluir: [REPO_DIR, process.cwd()],
-  });
-  // Config de avisos de GitHub del .env; la vigilancia arranca más abajo (o al pedirla en el chat).
-  const githubAvisosConf = githubAvisosConfig();
+  const {
+    store,
+    routineBornAt,
+    memory,
+    docMemory,
+    approvalsDb,
+    memoryDb,
+    entityGraph,
+    goalsDb,
+    sessions,
+    instincts,
+    workstreams,
+    decisionLedger,
+    followups,
+    pageWatches,
+    paginasVivas,
+    creados,
+    githubAvisosConf,
+    projectContexts,
+    latency,
+    lastTurns,
+    autoRetries,
+    autoRetryOn,
+    weeklyState,
+    proactividadStore,
+    bargeStats,
+    snapshot,
+    temasResumidor,
+    temasStore,
+    temasDeNico,
+    noticiasDeTemas,
+    ownerQuiet,
+    arbitroAvisos,
+    semanticRecall,
+    recallTelemetry,
+    nudgeTracker,
+    skills,
+    skillUsage,
+    skillRepeats,
+    learnedRoutes,
+    playbooks,
+    adoptedServices,
+    actions,
+    getOwnerIdActividad,
+    setOwnerIdActividad,
+  } = crearStoresServe({ allowed, config });
   let ensureGithubAvisos: () => void = () => {};
-  const projectContexts = new ProjectContextStore(join(paths.state, 'proyectos.json'));
-  // Lo que tarda en contestar en Telegram (/estado), acotado a las últimas 100.
-  const latency = new LatencyStats(100);
-  const lastTurns = new LastTurns<unknown, NonNullable<Inbound['images']>[number]>();
-  // Sin red o con el modelo caído: el mensaje se reintenta solo (PA_AUTO_RETRY=0 lo apaga).
-  const autoRetries = new AutoRetries();
-  const autoRetryOn = envSwitchOn('PA_AUTO_RETRY');
-  const weeklyState = new WeeklyState(memoryDb);
-  // Proactividad programada (src/proactividad.ts): briefings tarde/noche, feed y
-  // seguimiento tras conversación, con su config persistida (/briefings, /feed).
-  const proactividadStore = new ProactividadStore(memoryDb);
-  const voiceDb = openSqlite(join(paths.state, 'voice.db'), { wal: true });
-  const bargeStats = new BargeStats(voiceDb);
-  // One sweep at boot: patterns the user stopped showing lose their weight and
-  // the ones that hit zero go, so old accidents cannot steer the daemon forever.
-  instincts.decay(90);
 
-  /**
-   * The durable memory the model is shown at the start of every turn.
-   *
-   * Frozen on disk rather than assembled per message: a person should not have to
-   * re-explain who they are every morning, and a snapshot costs one read instead of
-   * rebuilding the same context from scattered rows each time.
-   */
-  const snapshot = new MemorySnapshot({ dir: paths.perfil });
-  /** El modelo barato (PA_UTILITY_MODEL) para resumir «Tus temas»; sin él, undefined. */
-  const temasResumidor = async (): Promise<Resumidor | undefined> => {
-    if (!config.utilityModel?.trim()) return undefined;
-    try {
-      const handle = await createProviderHandle(config);
-      const model = handle.utilityFor?.('pa-temas');
-      if (!model) return undefined;
-      return async (prompt, signal) => {
-        const reply = await handle.models.completeSimple(
-          model,
-          {
-            systemPrompt: 'Resumes titulares de noticias en una frase, fiel y sin añadir nada.',
-            messages: [
-              { role: 'user', content: [{ type: 'text', text: prompt }], timestamp: Date.now() },
-            ],
-          },
-          { maxTokens: 200, sessionId: 'pa-temas', signal },
-        );
-        return reply.content
-          .map((b) => (b.type === 'text' ? b.text : ''))
-          .join('')
-          .trim();
-      };
-    } catch (err) {
-      log.warn('temas: sin modelo barato, van los titulares', { err: String(err) });
-      return undefined;
-    }
-  };
-  // «Tus temas» (noticias-temas.ts): lo que sigue y los titulares que ya vio.
-  const temasStore = new TemasStore(join(paths.state, 'temas.json'));
-  const temasDeNico = (): string[] => {
-    const all = [...temasStore.list()];
-    for (const t of temasDelPerfil(snapshot.load().split(ENTRY_SEPARATOR))) {
-      if (!all.some((x) => x.toLowerCase() === t.toLowerCase())) all.push(t);
-    }
-    return all;
-  };
-  const noticiasDeTemas = () =>
-    tarjetasDeTemas(
-      temasDeNico(),
-      async (url) => {
-        const res = await fetch(url, {
-          signal: AbortSignal.timeout(10_000),
-          headers: { 'user-agent': 'Mozilla/5.0 (Asistenta)' },
-        });
-        if (!res.ok) throw new Error(`HTTP ${res.status}`);
-        return (await res.text()).slice(0, 1_000_000);
-      },
-      temasStore,
-      Date.now(),
-    );
-  // Las horas en que el dueño dijo que no le escriban («no me escribas antes de las 9»).
-  const ownerQuiet = (): QuietHours => ownerQuietHours(snapshot.load().split(ENTRY_SEPARATOR));
-  // Hasta resolver el dueño, Actividad y el aprendizaje solo ven lo local.
-  let ownerIdActividad: number | undefined;
-  // Árbitro global de avisos: presupuesto, cooldown, silencio y dedup compartidos
-  // entre vigilante (con ahorro dentro), ojo, briefing, metas, latidos y watch.
-  // Cada carril conserva sus topes propios; este ve el total (src/arbitro-avisos.ts).
-  const arbitroAvisos = new ArbitroAvisos({
-    db: memoryDb,
-    ownerId: () => ownerIdActividad,
-    pace: () => getPace(memoryDb),
-    quiet: ownerQuiet,
-    timeZone: () => localTimeZone(),
-    // Entrevista consentida: mínima/solo-urgente/silencio declarado
-    // estrechan el árbitro; revocar la categoría lo deshace solo.
-    politica: () => politicaProactividadTurno(paths.state),
+  const {
+    gateOwnerId,
+    telegram,
+    TelegramChannel,
+    sendDefinitelyFailed,
+    gymDeps,
+    registry,
+    whatsAppSetup,
+    nodosDaemon,
+  } = await registrarCanalesServe({ allowed, token, actions });
+
+  const { screen, tts, calentarVoz, machine, brakeStore, budgetBrakeActive, budgetBrakeRun } =
+    crearSuperficieServe({ config });
+
+  const { fullControl, ocrAvailability, baseExpertos, voiceDefault } = await crearExpertosServe({
+    desktop,
+    semanticRecall,
   });
-  // S5 (encendido; PA_SEMANTIC_RECALL=0 lo apaga): embeddings locales para recall híbrido.
-  // El modelo se descarga en segundo plano al arrancar; hasta entonces el recall es léxico.
-  const semanticRecall = semanticFromEnv(paths.models);
-  semanticRecall?.warm?.();
-  // Telemetría de recall en producción (#2459): un evento por recall en
-  // `<estado>/recall-metrics/`, sin la consulta ni el contenido; el volcado
-  // semanal lo agrega (recallWeeklyIfDue, en el tick de 10 minutos).
-  const recallTelemetry = new RecallTelemetry(join(paths.state, 'recall-metrics'));
-  // Modelo de usuario que se enriquece solo: cuenta repeticiones de nudges.
-  const nudgeTracker = new NudgeTracker(join(paths.state, 'snapshot'));
-  const skills = new SkillStore({ dir: paths.procedimientos });
-  // Usos de cada habilidad aprendida (/funciones uso, archivar las que no se usan).
-  const skillUsage = new SkillUsage(join(paths.state, 'skills', '.uso.json'));
-  // «Esto ya lo he hecho 3 veces, ¿lo guardo como habilidad?» (src/skills/repeats.ts).
-  const skillRepeats = new RepeatTracker(join(paths.state, 'habilidades-repetidas.json'));
-  // Rutas aprendidas (core/rutas.ts): una tarea de navegador que salió bien se repite sola.
-  const learnedRoutes = new RouteStore(join(paths.state, 'rutas-aprendidas.json'));
-  // Skills de ingeniería incluidas (diagnosticar bugs, TDD): solo las que falten.
-  seedBuiltinSkills(skills);
-  seedGeneralSkills(skills);
-  const playbooks = new PlaybookStore({ dir: join(paths.state, 'playbooks') });
-  const adoptedServices = new ServiceStore({ dir: join(paths.state, 'services') });
-  const actions = new ActionLog({ file: join(paths.state, 'actions.jsonl') });
-
-  // El dueño, como en el vigilante: allowlist de un solo usuario o `vigilante:ownerUserId`.
-  const gateOwnerConfigured = Number((await vaultGet('vigilante:ownerUserId'))?.trim());
-  const gateOwnerId = resolveOwnerUserId(
-    allowed,
-    Number.isSafeInteger(gateOwnerConfigured) && gateOwnerConfigured > 0
-      ? gateOwnerConfigured
-      : null,
-  );
-
-  // Canal de QA solo en la sandbox (PA_QA_CHANNEL=1): mismo pipeline, entrada y salida por ficheros.
-  // grammY (~35 módulos) solo se carga aquí, al arrancar el canal: `pa ayuda` y las
-  // demás órdenes que no abren Telegram no lo pagan (ver channels/telegram-shared.ts).
-  const { TelegramChannel, sendDefinitelyFailed } = await import('./channels/telegram.js');
-  const telegram =
-    process.env.PA_QA_CHANNEL === '1'
-      ? new (await import('./channels/qa.js')).QaChannel({
-          token,
-          allowedUserIds: allowed,
-          dir: join(paths.state, 'qa'),
-        })
-      : new TelegramChannel({
-          token,
-          allowedUserIds: allowed,
-          ...(gateOwnerId !== null ? { ownerUserId: gateOwnerId } : {}),
-          // Reacciones (👎/🤔) a respuestas de antes de un reinicio: telegram-enviados.ts.
-          sentTextsFile: join(paths.state, 'telegram-respuestas-recientes.json'),
-        });
-
-  /** Estado de openGym (solo lectura). Lanza OpenGymError con el motivo si no se puede. */
-  const gymDeps = {
-    load: async () => {
-      const client = await makeOpenGymClient();
-      if (!client) throw new OpenGymError('config', NOT_CONFIGURED);
-      return (await client.getState()).state;
-    },
-  };
-  // Journal multicanal: dedup de entrantes que reentregan (correo/WhatsApp/
-  // Signal) y registro de mensajes sin guardar el texto. Ver docs/mensajeria.md.
-  const registry = new ChannelRegistry({
-    journal: new MessageJournal(join(paths.state, 'mensajes-journal.jsonl')),
-  });
-  registry.register(telegram);
-  // F10: correo como canal (apagado salvo PA_CORREO_CANAL=1; solo remitentes de la lista con dkim=pass).
-  const emailSetup = await setupEmailChannel({
-    stateDir: paths.state,
-    loadRead: () => loadReadMailAccount(),
-    loadSend: () => loadSendMailAccount(),
-    send: (account, req) => sendMail(account, req),
-    poll: (account, cursorFile) => pollGmailCommandMail(account, cursorFile),
-    audit: (e) => {
-      if (e.accepted) {
-        log.info('correo canal: aceptado', e);
-        return;
-      }
-      log.warn('correo canal: ignorado', e);
-      actions.record(emailAuditRecord(e));
-    },
-  });
-  if (emailSetup.channel) registry.register(emailSetup.channel);
-  else if (process.env.PA_CORREO_CANAL === '1')
-    log.warn('correo canal sin arrancar', { reason: emailSetup.reason });
-  // WhatsApp/Signal: adaptadores completos tras flag apagado; sin flag no se
-  // registra nada ni se toca ninguna cuenta (docs/mensajeria.md).
-  const whatsAppSetup = setupWhatsAppChannel();
-  if (whatsAppSetup.channel) registry.register(whatsAppSetup.channel);
-  else if (process.env.PA_WHATSAPP_CANAL === '1')
-    log.warn('whatsapp canal sin arrancar', { reason: whatsAppSetup.reason });
-  const signalSetup = setupSignalChannel();
-  if (signalSetup.channel) registry.register(signalSetup.channel);
-  else if (process.env.PA_SIGNAL_CANAL === '1')
-    log.warn('signal canal sin arrancar', { reason: signalSetup.reason });
-  // Slack/Discord/Matrix/WebChat: API oficial o protocolo estándar, cada
-  // uno tras su flag apagado y por la puerta del manifiesto. Con flag y
-  // sin cuenta del dueño, el motivo queda en el log (docs/mensajeria.md).
-  for (const estado of await registrarCanalesExternos(registry)) {
-    if (estado.registrado) log.info('canal externo registrado', { canal: estado.canal });
-    else if (estado.reason)
-      log.warn('canal externo sin arrancar', { canal: estado.canal, reason: estado.reason });
-  }
-  // Nodos emparejados por WebSocket loopback/Tailscale (PA_NODOS_WS=1):
-  // identidad unificada con el registro de dispositivos y Gate al dueño
-  // en cada comando sensible, sin alcance reutilizable.
-  const nodosDaemon = await arrancarNodosDaemon({
-    stateDir: paths.state,
-    preguntar:
-      gateOwnerId !== null
-        ? async (pregunta) => {
-            const choice = await telegram.offerApproval(
-              randomUUID(),
-              String(gateOwnerId),
-              pregunta,
-              { askScope: false, thumbOk: false },
-            );
-            return choice.approved;
-          }
-        : undefined,
-  });
-  if (!nodosDaemon.nodos && process.env.PA_NODOS_WS === '1')
-    log.warn('nodos sin arrancar', { reason: nodosDaemon.reason });
-
-  const screen = new WindowsScreen();
-  // Voz local (sherpa-onnx) primero; mientras se descarga o si falla, la de siempre.
-  const tts = createTtsConVozLocal(process.env, {
-    respaldo: createDefaultTts(process.env, {
-      onFallback: (err) => log.warn('tts fallback', { err }),
-    }),
-    onFallback: (err) => log.warn('voz local: fallback', { err }),
-  });
-  // Al arrancar (también tras autoactualizar) baja la voz si falta o cambió; no bloquea.
-  void tts.precargar();
-  /** Última vez que se precargó whisper y la voz (al arrancar o al abrir /voz). */
-  let vozCalentadaEn = 0;
-  /**
-   * Whisper y la voz cargados ya (como mucho una vez cada 5 min), para que la primera
-   * nota no espere a cargarlos. La voz nueva se descarga si falta; mientras, habla la de
-   * siempre (createTtsConVozLocal).
-   */
-  const calentarVoz = (por: string): void => {
-    // Whisper siempre (si ya está cargado no cuesta nada y aplaza soltarlo: con /voz
-    // abierta el grande no se descarga de memoria; recargarlo tardaba hasta 2 min).
-    void precalentarWhisper().then(
-      (modelo) => log.debug('voz: whisper listo', { modelo, por }),
-      (err: unknown) => log.warn('voz: no pude precargar whisper', { err: String(err), por }),
-    );
-    const ahora = Date.now();
-    if (ahora - vozCalentadaEn < 5 * 60_000) return;
-    vozCalentadaEn = ahora;
-    // Con la voz local ya bajada, una frase de prueba deja el motor cargado (en frío,
-    // la primera frase tardaba ~8 s con 4 núcleos).
-    void tts.precargar().then((lista) =>
-      lista
-        ? tts.speak('Vale.').then(
-            () => undefined,
-            () => undefined,
-          )
-        : undefined,
-    );
-  };
-  // Al arrancar (Nico, 7 nov: «tarda muchísimo en contestarme al hablar»), no en la
-  // primera nota. Tras 20 s para no frenar el arranque; PA_VOZ_PRECALENTAR=0 lo apaga.
-  if ((process.env.PA_VOZ_PRECALENTAR ?? '').trim() !== '0') {
-    setTimeout(() => calentarVoz('arranque'), 20_000).unref?.();
-  }
-
-  /**
-   * One mutex for everything that moves the machine. Reasoning runs outside it;
-   * acting does not. A 90-second browser task therefore no longer blocks the user
-   * from asking a second question that only needs a sentence.
-   */
-  const machine = new Mutex();
-  /**
-   * Freno de presupuesto diario (F2): override del dueño («seguir igual hoy»)
-   * y trabajo de fondo aplazado, en `<estado>/budget-brake.json`. Solo el
-   * daemon lo escribe; `pa run` y la REPL leen el mismo fichero.
-   */
-  const brakeStore = new BudgetBrakeStore(join(paths.state, 'budget-brake.json'));
-  /** ¿Está el freno activo ahora? Se lee en cada consulta: el gasto de hoy crece. */
-  const budgetBrakeActive = (): boolean =>
-    budgetBrakeDecision({
-      mode: config.budgetMode,
-      budgetEur: config.dailyBudgetEur,
-      todayCostEur: usageToday().costEur,
-      overrideDay: brakeStore.overrideDay(),
-      today: localDay(),
-    }).active;
-  /** Lo que el agente necesita para degradar un turno, o null si no toca. */
-  const budgetBrakeRun = (): BudgetBrakeRun | null => {
-    if (!budgetBrakeActive()) return null;
-    const cheap = cheapModelFor(config, config.model);
-    return cheap ? { model: cheap, reason: 'presupuesto diario superado' } : null;
-  };
-
-  const fullControl = (await vaultGet('agent:fullControl')) === 'true';
-  const ocrAvailability = desktop ? await ocrAvailable().catch(() => false) : false;
-  // Apuntes por tema («modo experto»): una carpeta por tema con sus PDF, Word, textos y
-  // fotos; se busca en ellos antes de contestar y se cita archivo y página.
-  const baseExpertos = new BaseExpertos({
-    root: process.env.PA_EXPERTOS_DIR?.trim() || join(paths.state, 'expertos'),
-    dbPath: join(paths.docs, 'expertos.sqlite'),
-    embedder: semanticRecall,
-    ocr: async (bytes, ext) => {
-      const out = await ocrImageBytes(bytes, `image/${ext === 'jpg' ? 'jpeg' : ext}`, {
-        ocrAvailable: async () => ocrAvailability,
-        ocrImage,
-      });
-      return out.status === 'ok' ? out.text : null;
-    },
-  });
-  // Voz solo si Nico la pide (o activa /voz on): por defecto, texto.
-  const voiceDefault = (await vaultGet('agent:voice')) === 'on';
   /** Mensajes en los que Nico pidió la respuesta en voz o dijo que conduce. */
   const voiceAsked = new Set<string>();
   /** Turnos que fallaron sin reintento automático: su respuesta lleva «🔄 Reintentar». */
@@ -2191,11 +1145,17 @@ async function serveCommand(control?: ControlStartup): Promise<number> {
 
   let wakeWanted = desktop && (await vaultGet('agent:wake')) !== 'off';
   const wakeWord = (await vaultGet('agent:wakeWord'))?.trim() || 'asistenta';
-
-  let vozWake: Awaited<ReturnType<typeof createVozWake>> | undefined;
-  const currentWake = () => vozWake?.currentWake() ?? null;
-  const withMicrophone = <T>(fn: () => Promise<T>): Promise<T> =>
-    vozWake ? vozWake.withMicrophone(fn) : fn();
+  const { currentWake, withMicrophone, startWake, stopWake } = createWakeLifecycle({
+    desktop,
+    wakeWord,
+    modelDir: paths.models,
+    config: () => loadConfig().voiceWake,
+    audio: (pcm) => session?.feed(pcm),
+    score: (samples) => bargeVadScorer(samples),
+    handleWake: (heard) => handleWake(heard),
+    endSession: (reason, detail) => endSession(reason, detail),
+    notifyStopped: (text) => notifyLastChat(text, WAKE_ON_ASK),
+  });
 
   /**
    * Browser sessions are per thread, because a persistent profile carries cookies.
@@ -2605,6 +1565,20 @@ async function serveCommand(control?: ControlStartup): Promise<number> {
             modelosDisponibles: MODELOS_PANEL,
             threads: threads.size,
             uptimeSeconds: Math.round(process.uptime()),
+            // Seguridad visible en la tarjeta Estado (y en `pa doctor` /
+            // `pa security audit`): sandbox de la shell y sesión web por
+            // cookie, sin ningún secreto.
+            seguridad: {
+              sandboxShell: (() => {
+                const modo = sandboxMode(process.env);
+                return modo.ok
+                  ? modo.mode === 'docker'
+                    ? 'docker (shell aislada en contenedor sin red)'
+                    : 'off (la shell corre en el PC; PA_SHELL_SANDBOX=docker para aislarla)'
+                  : 'INVÁLIDO: revisa PA_SHELL_SANDBOX (off o docker)';
+              })(),
+              sesionWeb: 'cookie HttpOnly (el token no se guarda en el navegador)',
+            },
             // Próximo recordatorio y rutina del dueño (las rutinas arrancan más abajo:
             // antes de eso, o si algo falla, la tarjeta simplemente no los muestra).
             ...(() => {
@@ -2664,12 +1638,22 @@ async function serveCommand(control?: ControlStartup): Promise<number> {
           // Vista Actividad: lo que hizo el agente, leído del registro encadenado de llamadas.
           actividad: (q) =>
             panelActividadAsync(undefined, { ...q, acciones: actions.recent(2000) }),
-          subagentes: () => listLiveSubagents(),
-          cortarSubagente: (id) => abortLiveSubagent(id),
+          // Dashboard multimodal: failover real del proceso y latencias del
+          // loop medidas en este proceso; sin evals corridas aquí, nota null
+          // (el dashboard lo dice, no se inventa una nota).
+          multimodal: () =>
+            construirDashboardMultimodal({
+              latencias: latenciasMultimodalCompartidas,
+              failover: sharedCircuitBreaker.snapshot(),
+            }),
           // Compartimos el corte, no el hilo ni los permisos del DM.
           registrarTurno: (corte) => panelStop.registrar(corte),
           gatewayExtensions: integracion.gatewayHooks(),
           gatewayAgents: () => integracion.agentesGateway(),
+          canvas: {
+            estado: (sessionKey: string) => integracion.canvasEstado(sessionKey),
+            accion: (body: Record<string, unknown>) => integracion.canvasAccion(body),
+          },
           chat: chatPanel,
           // Atajos del iPhone (/api/atajo): una respuesta que tarda más de lo que espera
           // Atajos llega luego al chat privado del dueño.
@@ -2792,7 +1776,6 @@ async function serveCommand(control?: ControlStartup): Promise<number> {
             speakWithin(tts, trimForSpeech(text), REPLY_TTS_BUDGET_MS, (reason) =>
               log.warn('voz movil: sin audio del PC', { reason }),
             ),
-          ttsLabel: () => tts.estado(),
           // Mini App (/panel desde Telegram): entra sin token si Telegram firma que es el dueño.
           miniApp: async (initData: string) => {
             const { verifyInitData } = await import('./webui/miniapp.js');
@@ -3660,6 +2643,10 @@ async function serveCommand(control?: ControlStartup): Promise<number> {
   const lateDownloadsCtl = lateSlot<ReturnType<typeof createDownloadsController>>();
   const lateRoutineRunner = lateSlot<RoutineRunner>();
   const lateGoalDeliveryTimer = lateSlot<ReturnType<typeof setInterval>>();
+  const lateCompromisosTimer = lateSlot<ReturnType<typeof setInterval>>();
+  const lateStopCalendarTriggers = lateSlot<() => void>();
+  const lateStopGithubLoop = lateSlot<() => void>();
+  const lateStopSubsistemas = lateSlot<() => void>();
   const lateStopConversation = lateSlot<() => void>();
   const lateStopWake = lateSlot<() => Promise<void>>();
   const lateStopTvButton = lateSlot<(strict?: boolean) => Promise<void>>();
@@ -3722,6 +2709,11 @@ async function serveCommand(control?: ControlStartup): Promise<number> {
       await drainThreadTails([...pending, ...backgroundDrain]);
       const goalTimer = lateGoalDeliveryTimer.get();
       if (goalTimer) clearInterval(goalTimer);
+      const compromisosTimer = lateCompromisosTimer.get();
+      if (compromisosTimer) clearInterval(compromisosTimer);
+      lateStopCalendarTriggers.get()?.();
+      lateStopGithubLoop.get()?.();
+      lateStopSubsistemas.get()?.();
       lateRoutineRunner.get()?.stop();
       // Release the microphone before anything else slow: an ffmpeg that is still
       // holding the capture device would keep the next app (or the next start) from
@@ -3755,6 +2747,12 @@ async function serveCommand(control?: ControlStartup): Promise<number> {
       goalsDb.close();
       docMemory.close();
       baseExpertos.close();
+      if (!process.stdin.isTTY) {
+        try {
+          process.stdin.pause();
+          (process.stdin as { unref?: () => void }).unref?.();
+        } catch {}
+      }
       log.info('daemon stopped', { threads: threads.size });
     },
   });
@@ -3795,14 +2793,16 @@ async function serveCommand(control?: ControlStartup): Promise<number> {
   void goalNotifier.flushAll().catch(() => {}); // a reboot delivers at once
   // Avisos de compromisos: tras PA_COMPROMISOS_AVISOS, árbitro global aprobando.
   const compromisoStore = new CompromisoStore({ db: goalsDb });
-  arrancaAvisosCompromisos({
-    store: compromisoStore,
-    arbitro: arbitroAvisos,
-    targetOf: goalNotifyTarget,
-    telegram,
-    messageThread,
-    onError: (err) => log.warn('compromisos avisos failed', { err }),
-  });
+  lateCompromisosTimer.set(
+    arrancaAvisosCompromisos({
+      store: compromisoStore,
+      arbitro: arbitroAvisos,
+      targetOf: goalNotifyTarget,
+      telegram,
+      messageThread,
+      onError: (err) => log.warn('compromisos avisos failed', { err }),
+    }),
+  );
   // Tick de objetivo y tarea de rutina: src/daemon/goal-tick.ts y routine-task.ts.
   const threadTickDeps = {
     threadFor: getOrCreateThread,
@@ -3985,7 +2985,7 @@ async function serveCommand(control?: ControlStartup): Promise<number> {
     // Scripts del usuario: rutina.ps1 al terminar una rutina, recordatorio-*.ps1 al sonar.
     onDone: (d) => {
       // Queda en el registro de acciones (Actividad del panel): nombre o texto corto, nunca la salida.
-      const accion = accionDeDisparo(d, ownerIdActividad);
+      const accion = accionDeDisparo(d, getOwnerIdActividad());
       if (accion) actions.record(accion);
       if (d.reminder) fireScripts('recordatorio', d.text);
       else
@@ -4048,7 +3048,14 @@ async function serveCommand(control?: ControlStartup): Promise<number> {
       ? vigilanteOwnerConfigured
       : null,
   );
-  ownerIdActividad = vigilanteOwnerId ?? undefined;
+  setOwnerIdActividad(vigilanteOwnerId ?? undefined);
+  // Autoformación diaria (src/autoformacion.ts): rutinas del sistema 08:00 y
+  // examen domingo 20:00 en PA_TIMEZONE, en el chat del dueño. Sin dueño
+  // resuelto no se siembra nada (fail-closed); PA_AUTOFORMACION=0 las apaga.
+  if (vigilanteOwnerId !== null) {
+    seedAutoformacion(store, `telegram:dm:${vigilanteOwnerId}`, envSwitchOn('PA_AUTOFORMACION'));
+    routineRunner.sync();
+  }
   // Chat privado del dueño (DM de Telegram verificado). Vigilante y resumen diario se
   // mandan ahí, así que solo leen los seguimientos de ese chat, no los de los grupos.
   const ownerDmFollowupKey = (): string | undefined => {
@@ -4152,33 +3159,35 @@ async function serveCommand(control?: ControlStartup): Promise<number> {
   });
   // Disparador «evento» (token-cero): un evento del calendario a punto de empezar dispara
   // una rutina guardada. Sin disparadores «evento» no se lee el calendario.
-  startCalendarTriggers(
-    createCalendarTriggerTick({
-      leads: () =>
-        store
-          .listTriggers()
-          .filter((t) => t.enabled && t.event === 'evento')
-          .flatMap((t) => {
-            const m = parseEventoMatch(t.match);
-            return m.ok ? [m.leadMin] : [];
-          }),
-      load: async () =>
-        (
-          await loadCalendar({
-            readLocal: () => readLocalCalendar(join(paths.state, 'calendar', 'local.ics')),
-            getUrl: () => vaultGet('calendar:icsUrl'),
-            fetchText: (url) => fetchIcsText(url),
-            readGoogle: googleCalendarReader(),
-            days: 2,
-          })
-        ).events,
-      emit: (event) => triggerEngine.emit(event),
-      seen: kvSeenIds(
-        { get: (k) => store.kvGet(k), set: (k, v) => store.kvSet(k, v) },
-        'trigger:evento:seen',
-      ),
-      onError: (err) => log.warn('trigger evento falló', { err: String(err) }),
-    }),
+  lateStopCalendarTriggers.set(
+    startCalendarTriggers(
+      createCalendarTriggerTick({
+        leads: () =>
+          store
+            .listTriggers()
+            .filter((t) => t.enabled && t.event === 'evento')
+            .flatMap((t) => {
+              const m = parseEventoMatch(t.match);
+              return m.ok ? [m.leadMin] : [];
+            }),
+        load: async () =>
+          (
+            await loadCalendar({
+              readLocal: () => readLocalCalendar(join(paths.state, 'calendar', 'local.ics')),
+              getUrl: () => vaultGet('calendar:icsUrl'),
+              fetchText: (url) => fetchIcsText(url),
+              readGoogle: googleCalendarReader(),
+              days: 2,
+            })
+          ).events,
+        emit: (event) => triggerEngine.emit(event),
+        seen: kvSeenIds(
+          { get: (k) => store.kvGet(k), set: (k, v) => store.kvSet(k, v) },
+          'trigger:evento:seen',
+        ),
+        onError: (err) => log.warn('trigger evento falló', { err: String(err) }),
+      }),
+    ).stop,
   );
   /**
    * Las invitaciones de calendario de verdad (METHOD:REQUEST, futuras) que llegan al correo:
@@ -4694,6 +3703,7 @@ async function serveCommand(control?: ControlStartup): Promise<number> {
     isEvolving,
     proactividad,
     runEvolveCycle,
+    stop: stopSubsistemas,
   } = createSubsistemasFondo({
     allowed,
     arbitroAvisos,
@@ -4734,6 +3744,7 @@ async function serveCommand(control?: ControlStartup): Promise<number> {
     weeklyState,
     weeklyText,
   });
+  lateStopSubsistemas.set(stopSubsistemas);
   // 📥 La bandeja (src/bandeja, cableado en daemon/bandeja-daemon.ts): lo que
   // Nico guarda a secas se procesa en segundo plano y a las 21:30 le llega
   // el resumen con botones.
@@ -4859,6 +3870,7 @@ async function serveCommand(control?: ControlStartup): Promise<number> {
     extraRepos: () => chatRepos(githubKv),
   });
   let githubLoop: { stop(): void } | null = null;
+  lateStopGithubLoop.set(() => githubLoop?.stop());
   ensureGithubAvisos = () => {
     if (!githubLoop && githubAvisos.repos().length > 0)
       githubLoop = startGithubAvisos(githubAvisos);
@@ -5741,9 +4753,9 @@ async function serveCommand(control?: ControlStartup): Promise<number> {
       altavozPlayer.clear(chatKey_) +
       stopSpokenReply({
         chatKey: chatKey_,
-        sessionChatKey: vozWake?.sessionChatKey() ?? null,
-        speech: vozWake?.activeSpeech() ?? null,
-        playback: vozWake?.sessionPlayback() ?? null,
+        sessionChatKey,
+        speech: activeSpeech,
+        playback: sessionPlayback,
       }) +
       stopBriefingVoice(inbound.chatId);
     log.info('stop requested', {
@@ -5878,54 +4890,635 @@ async function serveCommand(control?: ControlStartup): Promise<number> {
   const runTurn: typeof runTurnInner = (thread, inbound, text, opts) =>
     withCheckpoint(text, () => runTurnInner(thread, inbound, text, opts));
 
-  // Subsistema de voz, wake, botón TV, alertas y /permisos en
-  // daemon/voz-wake.ts (troceo fase 10); cli.ts solo lo cablea.
-  vozWake = await createVozWake({
-    say,
-    telegram,
-    desktop,
-    wakeWord,
-    getLastChat: () => lastChat,
-    setWakeWanted: (next) => {
-      wakeWanted = next;
-    },
-    getOrCreateThread,
-    messageThread,
-    voiceOn,
-    enqueue,
-    runTurn,
-    preguntas,
-    briefingOwner,
-    pcSpeaker,
-    tts,
-    threads,
-    cmdStop,
-    bargeStats,
-    vigilanteOwnerId,
-    memory,
-    workstreams,
-    approvalsDb,
-    askFirst,
-    nombreDeChat,
+  // ---- wake word -----------------------------------------------------------
+
+  /** Monotonic id so every wake turn is traceable in the log and in /topics. */
+  let wakeCount = 0;
+
+  /**
+   * Answer a wake word.
+   *
+   * It runs through `runTurn` like any other message, with three deliberate
+   * differences: it goes to the main conversation of whoever talked last, it is
+   * marked as spoken rather than typed, and it forces a spoken answer. Everything
+   * else - the gate, the mutex, the threading, the machine lock - is the same code
+   * path, because a second way into the agent is a second thing that can skip the
+   * safety checks.
+   */
+  const handleWake = async (heard: string): Promise<void> => {
+    const chat = lastChat;
+    if (!chat) {
+      log.warn('wake word heard but nobody has talked yet', { heard });
+      return;
+    }
+    const request = stripWakeWord(heard, wakeWord);
+    // Motor oww: el detector solo sabe QUE sono la palabra, no lo que vino
+    // detras, asi que `heard` es siempre la palabra sola y request queda
+    // vacio. Sin abrir sesion aqui, cada wake seria un no-op silencioso.
+    if ((conversationOn || loadConfig().voiceWake.engine === 'oww') && !session) {
+      // Capability 6: the wake word opens a spoken session; the request that came with
+      // it is its first turn. The chat is fixed for the whole session.
+      const opened = openSession(chat);
+      if (opened) {
+        if (request) await opened.submit(request);
+        else await speakAloud('Dime.', opened);
+        return;
+      }
+    }
+    if (!request) {
+      // "Asistenta" on its own is a check that it is listening, not a task. Saying so
+      // would answer every cough that sounded like the word.
+      log.info('wake word heard with no request', { heard });
+      return;
+    }
+    const inbound: Inbound = {
+      channel: 'telegram',
+      account: telegram.account,
+      chatId: chat.chatId,
+      threadId: chat.threadId,
+      userId: String(chat.chatId),
+      displayName: 'palabra de activacion',
+      text: `[dicho en voz alta ante el microfono] ${request}`,
+      authorised: true,
+      messageId: `wake-${++wakeCount}`,
+      receivedAt: new Date().toISOString(),
+    };
+    log.info('wake word fired', { request, chatId: chat.chatId });
+    const thread = await getOrCreateThread(chat.key, 'main', 'principal');
+    messageThread.set(`${chat.key}:${inbound.messageId}`, thread.key);
+    // Spoken in, spoken out: nobody is looking at the chat to read a reply to a
+    // word they said to an empty room.
+    const wasVoice = voiceOn.get(chat.chatId);
+    voiceOn.set(chat.chatId, true);
+    try {
+      await enqueue(thread, () => runTurn(thread, inbound, inbound.text, {}));
+    } finally {
+      if (wasVoice === undefined) voiceOn.delete(chat.chatId);
+      else voiceOn.set(chat.chatId, wasVoice);
+    }
+  };
+
+  /**
+   * Tell the last chat something about the wake word, with no message to quote.
+   *
+   * Separate from `say` because the wake word arrives with no inbound message: there is
+   * nothing to attach this to, and a fabricated id would make it look like a reply to
+   * something the user never wrote.
+   */
+  /** Con `ask`, la respuesta «sí» en ese chat lanza el comando (sin escribirlo). */
+  const notifyLastChat = async (
+    text: string,
+    ask?: { command: string; args: string },
+  ): Promise<void> => {
+    const chat = lastChat;
+    if (!chat) return;
+    const to: Inbound = {
+      channel: 'telegram',
+      account: telegram.account,
+      chatId: chat.chatId,
+      threadId: chat.threadId,
+      userId: String(chat.chatId),
+      text: '',
+      authorised: true,
+      messageId: 'wake-notice',
+      receivedAt: new Date().toISOString(),
+    };
+    if (ask) {
+      preguntas.ask(chatKey(to), ask.command, {
+        answer: (t) => (SI_RESPUESTA.test(t) ? ask.args : null),
+      });
+    }
+    await say(to, text, { quote: false });
+  };
+  // Google/Spotify retiran el permiso (invalid_grant): un aviso al chat en vez de fallar en
+  // silencio dentro de una rutina (src/conexion-caida.ts).
+  // Al chat privado del dueño si se sabe; si no, al último chat. Sin ninguno (recién
+  // arrancado), se guarda y sale con el siguiente mensaje (entregarAvisosPendientes).
+  alCaerConexion((_servicio, texto) => {
+    const owner = briefingOwner();
+    // Se devuelve el envío: si Telegram falla, el aviso queda pendiente (no se pierde).
+    if (owner)
+      return telegram
+        .send({ channel: 'telegram', account: telegram.account, chatId: owner, text: texto })
+        .then(
+          () => true,
+          () => false,
+        );
+    if (!lastChat) return false;
+    return notifyLastChat(texto).then(
+      () => true,
+      () => false,
+    );
   });
-  const {
-    currentTvButton,
-    notifyLastChat,
-    startWake,
-    stopWake,
-    stopConversation,
-    startTvButton,
-    stopTvButton,
-    startAlerts,
-    stopAlerts,
-    cmdPermisos,
-    cmdConversacion,
-    cmdWake,
-  } = vozWake;
-  lateStopConversation.set(stopConversation);
+  /** «sí» tras un aviso del micrófono: vuelve a encender la escucha. */
+  const WAKE_ON_ASK = { command: 'wake', args: 'on' };
+
+  // ---- spoken conversation (capability 6, V1) --------------------------------
+
+  /** Opt-in and off at every boot: it is the switch that lets the wake word open a session. */
+  let conversationOn = false;
+  let session: ConversationSession | null = null;
+  let sessionPlayback: Playback | null = null;
+  let activeSpeech: { abort(): void } | null = null;
+  /** Chat dueño de la conversación por voz abierta (para que /stop solo corte la suya). */
+  let sessionChatKey: string | null = null;
+  /** How easily talking over the agent cuts it off. Not persisted. */
+  let bargeLevel: BargeInLevel = 'altavoces';
+  let conversationCount = 0;
+  let lastConversationEnd = '';
+  const speaker = pcSpeaker;
+  // Confirmación por forma (Silero VAD) de los cortes: perezoso, se descarga y
+  // carga en el primer candidato ruidoso, y se comparte entre sesiones. Con el
+  // corte apagado nunca llega a usarse.
+  const bargeVadScorer = createBargeVadScorer({ modelDir: paths.models });
+
+  // Verificación de hablante (brecha 3b): SOLO con PA_SPEAKER_VERIFY=1 y con al
+  // menos una voz enrolada (`pa voice enroll`). Sin perfiles la puerta queda
+  // desactivada (avisado): una puerta que rechaza todo dejaría la voz muerta.
+  let speakerGate: ((samples: Float32Array) => Promise<boolean>) | undefined;
+  let speakerRejected = 0;
+  if (process.env.PA_SPEAKER_VERIFY === '1') {
+    const verifier = await SpeakerVerifier.load(speakerProfilesFile(), speakerGateConfigFromEnv());
+    if (verifier.list().length === 0) {
+      log.warn('PA_SPEAKER_VERIFY=1 pero no hay voces enroladas; la puerta queda desactivada');
+    } else {
+      speakerGate = async (samples) => (await verifier.verify(samples)).accepted;
+    }
+  }
+
+  /**
+   * Read an answer out loud on this machine's speakers, phrase by phrase, interruptible.
+   * Never touches the system volume. Runs inside the session's `speak`, so the agent's
+   * own voice is not taken for a request and the user talking over it stops the sound.
+   */
+  const speakAloud = async (text: string, owner: ConversationSession): Promise<void> => {
+    const phrases = splitPhrases(trimForSpeech(text));
+    if (phrases.length === 0 || session !== owner) return;
+    const aloud = createAloudSpeaker(phrases, {
+      tts,
+      speaker,
+      directory: paths.voice,
+      isOwnerCurrent: () => session === owner,
+      setPlayback: (playback) => {
+        sessionPlayback = playback;
+      },
+    });
+    activeSpeech = aloud;
+    try {
+      await owner.speak((ctl) => aloud.run(ctl), {
+        stop: () => aloud.abort(),
+        text: phrases.join(' '),
+      });
+    } finally {
+      activeSpeech = null;
+    }
+  };
+
+  const closeSessionText = (reason: string, detail?: string): string =>
+    reason === 'inactividad'
+      ? 'Conversación por voz cerrada por inactividad. Di "asistenta" para abrir otra.'
+      : reason === 'cierre'
+        ? 'Conversación por voz cerrada. Di "asistenta" para abrir otra.'
+        : reason === 'apagado'
+          ? 'Conversación por voz cerrada.'
+          : `Conversación por voz cerrada por un fallo${detail ? `: ${detail}` : ''}.`;
+
+  const endSession = (
+    reason: 'apagado' | 'fallo' | 'cierre' | 'inactividad',
+    detail?: string,
+  ): void => {
+    const current = session;
+    if (!current) return;
+    current.close(reason, detail);
+    // The close hook (below) does the rest; this keeps /off and shutdown synchronous.
+  };
+
+  lateStopConversation.set(() => {
+    conversationOn = false;
+    endSession('apagado');
+  });
+
+  const openSession = (
+    chat: {
+      key: string;
+      chatId: string;
+      threadId?: string;
+    },
+    opts: { force?: boolean } = {},
+  ): ConversationSession | null => {
+    const listener = currentWake();
+    // force: the TV remote button is an activation of its own — pressing a
+    // physical button IS the intent — so it opens a session even with
+    // conversation mode off (it resets at every boot, which used to make the
+    // button a silent no-op; audit, "botón TV").
+    if ((!conversationOn && !opts.force) || !listener || session) return session;
+    const levelAtOpen = bargeLevel;
+    const created = new ConversationSession({
+      bargeIn: levelAtOpen,
+      bargeVad: levelAtOpen === 'off' ? undefined : bargeVadScorer,
+      speakerGate,
+      onSpeakerRejected: () => {
+        speakerRejected++;
+        log.info('voz no enrolada rechazada en la conversación', { total: speakerRejected });
+      },
+      prepareTranscriber: prepareConversationTranscriber,
+      transcriber: (samples) => defaultTranscriber(samples),
+      // Hablar mientras piensa: corrige el turno en curso (como /steer) o, con una
+      // orden exacta de parar, lo aborta (como /stop). Nada en marcha: se descarta.
+      onSteer: (heard): boolean => {
+        const side = voiceSideInbound(telegram.account, chat, heard);
+        return steerChat(threads.values(), side.chatKey, side.text).sent > 0;
+      },
+      onStop: (): Promise<void> =>
+        cmdStop(voiceSideInbound(telegram.account, chat, '/stop').inbound),
+      onUtterance: (heard): Promise<void> =>
+        voiceUtteranceTurn(chat, heard, {
+          account: telegram.account,
+          nextN: () => ++wakeCount,
+          getThread: (key) => getOrCreateThread(key, 'main', 'principal'),
+          linkMessage: (dedupKey, threadKey) => messageThread.set(dedupKey, threadKey),
+          logUtterance: (fields) => log.info('voice session utterance', fields),
+          enqueue,
+          runTurn,
+          speak: (answer: string): Promise<void> => speakAloud(answer, created),
+        }),
+      onClose: (reason, detail) => {
+        if (session === created) {
+          session = null;
+          sessionChatKey = null;
+        }
+        sessionPlayback?.stop();
+        activeSpeech?.abort();
+        currentWake()?.hold(false);
+        lastConversationEnd =
+          reason === 'inactividad'
+            ? 'porque dejaste de hablar'
+            : reason === 'fallo'
+              ? 'porque no conseguía entenderte'
+              : reason === 'apagado'
+                ? 'al apagar la voz'
+                : 'porque la cerraste';
+        const closeStats = created.stats();
+        bargeStats.record({
+          endedAt: Date.now(),
+          level: levelAtOpen,
+          bargeIns: closeStats.bargeIns,
+          trueIns: closeStats.bargeTrue,
+          falseNoise: closeStats.bargeFalseNoise,
+          falseEcho: closeStats.bargeFalseEcho,
+          unclassified: closeStats.bargeUnclassified,
+          utterances: closeStats.utterances,
+        });
+        log.info('voice session closed', { reason, detail });
+        void notifyLastChat(closeSessionText(reason, detail)).catch(() => {});
+      },
+    });
+    session = created;
+    sessionChatKey = chat.key;
+    conversationCount++;
+    void pcSpeaker.warmUp().catch(() => {});
+    listener.hold(true);
+    log.info('voice session opened', { chatId: chat.chatId, n: conversationCount });
+    return created;
+  };
+
   lateStopWake.set(stopWake);
+
+  /**
+   * El boton del mando: una via de activacion propia, no un alias de la
+   * palabra de activacion. handleWake('') con la conversacion apagada (cada
+   * reinicio la apaga) caia en el log "wake word heard with no request" y no
+   * hacia NADA — el no-op silencioso de la auditoria, contradiciendo el
+   * comentario de abajo. La decision vive en tvButtonAction (exportada, pura)
+   * para que el canario la corra sin daemon.
+   */
+  const handleButton = async (source: string): Promise<void> => {
+    const chat = lastChat;
+    const action = tvButtonAction({
+      hasChat: Boolean(chat),
+      hasListener: Boolean(currentWake()),
+      sessionOpen: Boolean(session),
+    });
+    if (action === 'no-chat') {
+      log.warn('tv button pressed but nobody has talked yet', { source });
+      return;
+    }
+    if (action === 'need-mic') {
+      // Sin listener no hay audio que darle a la sesion: se dice, no se calla.
+      log.info('tv button pressed with the mic off', { source });
+      void notifyLastChat(MIC_OFF_TEXT, WAKE_ON_ASK).catch(() => {});
+      return;
+    }
+    if (action === 'already-open') {
+      log.info('tv button pressed with a session already open', { source });
+      return;
+    }
+    const opened = openSession(chat as NonNullable<typeof chat>, { force: true });
+    if (opened) {
+      log.info('tv button opened a voice session', {
+        source,
+        chatId: (chat as { chatId: string }).chatId,
+      });
+      // speakAloud directo: envolverlo en opened.speak() anidaria dos speak y
+      // el interior volveria 'fin' sin sonar (conversation.ts: guarda de estado).
+      await speakAloud('Dime.', opened);
+    }
+  };
+
+  /**
+   * Listener HTTP del boton del mando (:8765).
+   *
+   * Vive fuera de `wake` a proposito: el boton es una via de activacion mas,
+   * no una variante del microfono. Con la palabra de activacion apagada el
+   * boton sigue teniendo que funcionar, asi que arrancarlo y apagarlo aqui
+   * (y no dentro de startWake/stopWake) lo mantiene independiente del micro.
+   *
+   * Null hasta que arranca, otra vez tras un fallo de listen: un daemon al que
+   * le ocupa el puerto 8765 no es un daemon roto, y las tres referencias lo
+   * tratan como opcional.
+   */
+  let tvButton: TvButtonListener | null = null;
+
+  /**
+   * El listener vivo, o null.
+   *
+   * Mismo motivo que `currentWake`: solo se asigna desde dentro de closures y
+   * el analisis de flujo lo reduce a `null` en todos los puntos de
+   * `serveCommand` que se ejecutan antes de que existan.
+   */
+  const currentTvButton = (): TvButtonListener | null => tvButton;
+
+  const startTvButton = async (): Promise<void> => {
+    if (tvButton) return;
+    const listener = startTvButtonListener({
+      token: await vaultGet('tv:buttonToken'),
+      onButton: (source) => handleButton(source).then(() => log.info('tv button wake', { source })),
+    });
+    tvButton = listener;
+    try {
+      await listener.ready;
+      log.info('tv button listener ready', { port: listener.port });
+    } catch (err) {
+      // Puerto ocupado o bind imposible: el boton no funcionara, pero el resto
+      // del daemon sigue. Se dice claro en el log en vez de caer en silencio.
+      tvButton = null;
+      log.warn('tv button listener no arranco; el boton del mando no funcionara', { err });
+    }
+  };
+
+  /**
+   * Canal de entrada de alertas (CavaAI -> dueno). Sin `alerts:token` en el vault no
+   * arranca. Entrega solo texto plano al DM del dueno; nunca pasa por el agente.
+   * Ver docs/alerts-inbox.md.
+   */
+  let alertInbox: AlertInbox | null = null;
+  const startAlerts = async (): Promise<void> => {
+    if (alertInbox) return;
+    const token = await vaultGet('alerts:token');
+    const portRaw = Number((await vaultGet('alerts:port'))?.trim());
+    const listener = startAlertInbox({
+      token,
+      dedupeFile: join(paths.state, 'alerts-seen.json'),
+      host: (await vaultGet('alerts:host'))?.trim() || undefined,
+      port: Number.isInteger(portRaw) && portRaw > 0 && portRaw < 65536 ? portRaw : undefined,
+      send: async (text) => {
+        const chatId = resolveOwnerDmChatId(
+          [...threads.values()].map((t) => t.chatKey),
+          vigilanteOwnerId,
+        );
+        if (!chatId) return false;
+        const id = await telegram.send({
+          channel: 'telegram',
+          account: telegram.account,
+          chatId,
+          text,
+        });
+        return Boolean(id);
+      },
+      // Alerta entregada: además de reenviarla, queda apuntada en memoria
+      // (tema gerarai) y, si es crítica, en el frente de trabajo. Sin dueño
+      // resuelto no hay ámbito al que apuntarla: solo se reenvía.
+      onDelivered:
+        vigilanteOwnerId === null
+          ? undefined
+          : (alert) => {
+              recordIncomingAlert(
+                { memory, workstreams, scope: panelMemoryScopeDefault(vigilanteOwnerId) },
+                {
+                  id: alert.id,
+                  titulo: alert.title,
+                  severidad: alert.severity,
+                  texto: alert.text,
+                  url: alert.url,
+                },
+              );
+            },
+    });
+    if (!listener) return;
+    alertInbox = listener;
+    try {
+      await listener.ready;
+      log.info('alert inbox ready', { port: listener.port });
+    } catch (err) {
+      alertInbox = null;
+      log.warn('alert inbox no arranco; las alertas de CavaAI no llegaran', { err });
+    }
+  };
+  const stopAlerts = async (): Promise<void> => {
+    const listener = alertInbox;
+    alertInbox = null;
+    await listener?.close().catch(() => undefined);
+  };
   lateStopAlerts.set(stopAlerts);
+
+  const stopTvButton = async (strict = false): Promise<void> => {
+    const listener = tvButton;
+    if (!listener) return;
+    tvButton = null;
+    await listener.close().catch((error: unknown) => {
+      if (strict) throw error;
+    });
+    log.info('tv button listener stopped');
+  };
   lateStopTvButton.set(stopTvButton);
+
+  /**
+   * `/permisos [revocar <herramienta>|todo]`: los permisos "siempre" viven en
+   * approvals.db y los cachea cada gate en memoria; revocar limpia AMBOS (la
+   * lógica y sus límites en runPermisosCommand). Solo el dueño: cambia la
+   * postura de seguridad del daemon entero.
+   */
+  const cmdPermisos = async (inbound: Inbound, args: string): Promise<void> => {
+    if (!isOwnerDm(inbound, vigilanteOwnerId)) {
+      await say(inbound, 'Este comando solo funciona en el chat privado del dueño.', {
+        quote: true,
+      });
+      return;
+    }
+    const gates = [...threads.values()].map((thread) => thread.gate);
+    // «/permisos preguntar …»: reglas «pregúntame antes de …» (Grok Bot, solo más estrictas).
+    const permisosSub = (args.trim().split(/\s+/)[0] ?? '').toLowerCase();
+    if (permisosSub === 'preguntar') {
+      const rest = args.trim().slice(permisosSub.length).trim();
+      await say(
+        inbound,
+        runAskFirstCommand(askFirst, rest, {
+          chat: chatKey(inbound),
+          group: false,
+          nombreDe: nombreDeChat,
+        }),
+        { quote: true },
+      );
+      return;
+    }
+    if ((args.trim().split(/\s+/)[0] ?? '').toLowerCase() === 'lista') {
+      // Solo lectura: herramienta, dónde vale y desde cuándo; sin botones.
+      await say(inbound, permisosListaReply(gates, approvalsDb, chatKey(inbound)), { quote: true });
+      return;
+    }
+    await say(inbound, runPermisosCommand(gates, approvalsDb, args, chatKey(inbound)), {
+      quote: true,
+    });
+  };
+
+  /** Tras una pregunta de /conversacion, la respuesta normal completa el comando. */
+  const askConversacion = (inbound: Inbound, answer: (t: string) => string | null): void =>
+    preguntas.ask(chatKey(inbound), 'conversacion', { answer });
+  const micOpenAnswer = (t: string): string | null => (SI_RESPUESTA.test(t) ? 'on' : null);
+
+  const cmdConversacion = async (inbound: Inbound, args: string): Promise<void> => {
+    const want = args.trim().split(/\s+/)[0]?.toLowerCase() ?? '';
+    if (want === 'estado' || want === '') {
+      if (!currentWake()?.isRunning()) askConversacion(inbound, micOpenAnswer);
+      const st = session?.stats();
+      const bargeHist = bargeStats.totals();
+      const bargeRate = bargeFalseRate(bargeHist);
+      await say(
+        inbound,
+        `Conversación por voz: ${conversationOn ? 'activada' : 'apagada'}. ` +
+          (st
+            ? `Ahora estamos hablando: ${st.utterances} ${st.utterances === 1 ? 'frase' : 'frases'}${
+                st.bargeIns > 0
+                  ? `; me has cortado ${st.bargeIns} ${st.bargeIns === 1 ? 'vez' : 'veces'}${
+                      st.bargeFalseNoise + st.bargeFalseEcho > 0
+                        ? `, ${st.bargeFalseNoise + st.bargeFalseEcho} sin querer (ruido o eco)`
+                        : ''
+                    }`
+                  : ''
+              }.${st.lastHeard ? ` Lo último que te oí: «${st.lastHeard}».` : ''}${
+                st.lastError ? ' La última vez algo falló al oírte.' : ''
+              }`
+            : `Ahora no estamos hablando${lastConversationEnd ? ` (la última conversación acabó ${lastConversationEnd})` : ''}.`) +
+          (currentWake()?.isRunning() ? '' : MIC_CLOSED_ASK) +
+          (bargeHist.bargeIns > 0
+            ? ` En total me has cortado ${bargeHist.bargeIns} ${bargeHist.bargeIns === 1 ? 'vez' : 'veces'}${
+                bargeRate !== null
+                  ? `; calculo que un ${Math.round(bargeRate * 100)}% sin querer`
+                  : ''
+              }.`
+            : ''),
+        { quote: true },
+      );
+      return;
+    }
+    if (want === 'corte') {
+      const level = args.trim().split(/\s+/)[1]?.toLowerCase() ?? '';
+      if (level !== 'off' && level !== 'altavoces' && level !== 'auriculares') {
+        askConversacion(inbound, corteAnswer);
+        await say(inbound, corteAsk(bargeLevel), { quote: true });
+        return;
+      }
+      bargeLevel = level;
+      const hist = bargeStats.totals();
+      const histRate = bargeFalseRate(hist);
+      const histLine =
+        hist.bargeIns >= 20
+          ? ` Hasta ahora me has cortado ${hist.bargeIns} veces${
+              histRate !== null ? `; calculo que un ${Math.round(histRate * 100)}% sin querer` : ''
+            }.`
+          : '';
+      await say(
+        inbound,
+        (level === 'off'
+          ? 'No me cortaré si hablas encima: te escucho cuando termine. Vale desde la próxima sesión.'
+          : `Si hablas encima me callo (${level}). Con altavoces es aproximado y puede cortar de más o de menos; con auriculares es fiable. Vale desde la próxima sesión.`) +
+          histLine,
+        { quote: true },
+      );
+      return;
+    }
+    if (want !== 'on' && want !== 'off') {
+      await say(
+        inbound,
+        'No te he pillado. ¿Activo la conversación por voz, la apago o te digo cómo está?',
+        { quote: true },
+      );
+      return;
+    }
+    if (want === 'off') {
+      conversationOn = false;
+      endSession('apagado');
+      await say(
+        inbound,
+        'Conversación por voz apagada. La palabra de activación sigue como estaba.',
+        { quote: true },
+      );
+      return;
+    }
+    if (!desktop) {
+      await say(inbound, 'Sin micrófono en modo servidor.', { quote: true });
+      return;
+    }
+    try {
+      if (!currentWake()?.isRunning()) await startWake();
+    } catch (err) {
+      await say(inbound, failedReply('No he podido abrir el micrófono', err), { quote: true });
+      return;
+    }
+    conversationOn = true;
+    preguntas.ask(chatKey(inbound), 'conversacion', { answer: conversacionOffAnswer });
+    await say(
+      inbound,
+      `Conversación por voz activada hasta el próximo reinicio. Di "${wakeWord}" y habla; se cierra tras 45 s en silencio o con "adiós"/"nada más". ${CONVERSACION_OFF_HINT} Las confirmaciones y compras siguen pidiéndose aquí, nunca por voz.`,
+      { quote: true },
+    );
+  };
+
+  const cmdWake = async (inbound: Inbound, args: string): Promise<void> => {
+    const want = args.trim().split(/\s+/)[0]?.toLowerCase() ?? '';
+    const listening = currentWake()?.isRunning() ?? false;
+    const next = want === 'on' ? true : want === 'off' ? false : !listening;
+    try {
+      if (next) await startWake();
+      else await stopWake();
+    } catch (err) {
+      await say(
+        inbound,
+        failedReply(`No he podido ${next ? 'activar' : 'desactivar'} la palabra`, err),
+        { quote: true },
+      );
+      return;
+    }
+    wakeWanted = next;
+    // Persisted, so "stop listening" survives a restart. Without this the daemon would
+    // grab the microphone again on the next boot and the user would have to remember
+    // to switch it off a second time.
+    await vaultSet('agent:wake', next ? 'on' : 'off').catch((err: unknown) => {
+      log.warn('wake preference not saved', { err });
+    });
+    const stats = currentWake()?.stats();
+    await say(
+      inbound,
+      next
+        ? `Escuchando "${wakeWord}" en el micrófono. Dime "${wakeWord}, ..." y te hago caso.` +
+            (stats
+              ? ` (ventanas oidas: ${stats.checks}, avisos: ${stats.wakeCount}` +
+                `${stats.lastHeard ? `, lo ultimo que he oido: "${stats.lastHeard}"` : ''})`
+              : '')
+        : `Dejo de escuchar "${wakeWord}".`,
+      { quote: true },
+    );
+  };
 
   // Comandos de Telegram: cada uno es una entrada (nombre y alias → handler).
   // Un comando nuevo se añade aquí con una línea; un nombre repetido hace fallar
@@ -6058,8 +5651,8 @@ async function serveCommand(control?: ControlStartup): Promise<number> {
     { names: ['proyecto'], run: (inbound, args) => cmdProyecto(inbound, args) },
     { names: ['altavoz'], run: (inbound, args) => cmdAltavoz(inbound, args) },
     { names: ['tailscale'], run: (inbound) => cmdTailscale(inbound, 'estado') },
+    { names: ['llamar'], run: (inbound) => cmdTailscale(inbound, 'llamar') },
     { names: ['panel'], run: (inbound) => cmdTailscale(inbound, 'panel') },
-    { names: ['llamar', 'llamada', 'call'], run: (inbound) => cmdTailscale(inbound, 'llamar') },
     { names: ['atajos', 'atajo', 'siri'], run: (inbound) => cmdAtajos(inbound) },
     { names: ['obsidian', 'boveda'], run: (inbound) => cmdObsidian(inbound) },
     { names: ['iphone'], run: (inbound) => cmdIphone(inbound) },
@@ -6232,7 +5825,6 @@ async function serveCommand(control?: ControlStartup): Promise<number> {
     // «/ayuda»: la palabra que escribe quien usa el bot en español; mismo handler.
     { names: ['help', 'ayuda'], run: (inbound, args) => cmdHelp(inbound, args) },
   ]);
-
   const strangerHint = makeStrangerHint();
   await registry.startAll({
     // Un canal caido avisa una vez por caida y reintenta solo (antes: una linea

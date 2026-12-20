@@ -59,19 +59,10 @@ export interface SubagentLimits {
   maxQueued: number;
 }
 
-/** Limite por defecto y permitido para concurrencia de subagentes (`PA_SUBAGENT_MAX_CONCURRENT`). */
-export function parseSubagentMaxConcurrent(env: NodeJS.ProcessEnv = process.env): number {
-  const raw = (env.PA_SUBAGENT_MAX_CONCURRENT ?? '').trim();
-  if (!raw) return 4;
-  const parsed = Number(raw);
-  if (!Number.isFinite(parsed) || !Number.isInteger(parsed)) return 4;
-  return Math.min(6, Math.max(1, parsed));
-}
-
-/** Valores por defecto: dos niveles, cuatro en paralelo, 25 llamadas y 8 en cola. */
+/** Valores por defecto: dos niveles, dos en paralelo, 25 llamadas y 8 en cola. */
 export const SUBAGENT_DEFAULT_LIMITS: Readonly<SubagentLimits> = Object.freeze({
   maxDepth: 2,
-  maxConcurrent: 4,
+  maxConcurrent: 2,
   maxToolCalls: 25,
   maxQueued: 8,
 });
@@ -138,10 +129,6 @@ export interface SubagentRequest {
   maxToolCalls?: number;
   /** Timeout de ESTE hijo; nunca por encima del timeout del pool. */
   timeoutMs?: number;
-  /** Modelo resuelto para este hijo (informativo para `list`/`get`). */
-  model?: string;
-  /** true si corre en segundo plano fuera del turno que lo pidió. */
-  background?: boolean;
   /**
    * Señal del turno que delega (el /stop del hilo). Abortada, el hijo se corta igual
    * que con el timeout: no empieza si aún estaba en la cola y no ejecuta nada más.
@@ -166,8 +153,6 @@ export interface SubagentRunRequest {
   context?: unknown;
   /** Extracto acotado para el prompt (ver SubagentRequest.contexto). */
   contexto?: string;
-  model?: string;
-  background?: boolean;
   depth: number;
   budget: unknown;
 }
@@ -230,8 +215,6 @@ export interface SubagentInfo {
   role?: string;
   specialist?: string;
   owner?: string;
-  model?: string;
-  background?: boolean;
   /** Presupuesto de llamadas con el que salio este hijo. */
   maxToolCalls: number;
   queuedAt: number;
@@ -263,8 +246,6 @@ export interface SubagentBudget {
    * descarta y `send` ya lo habia avisado como encolada, no entregada.
    */
   registerSteer(fn: (message: string) => void): void;
-  /** Permite al ejecutor informar el modelo real con el que arranca el hijo. */
-  setModel?(model: string): void;
 }
 
 /** El segundo argumento tambien admite `timeoutMs` para no esperar 5 minutos en tests. */
@@ -328,16 +309,6 @@ function contextOwner(context: unknown): string | undefined {
   return c && typeof c.owner === 'string' && c.owner !== '' ? c.owner : undefined;
 }
 
-function contextModel(context: unknown): string | undefined {
-  const c = context as { model?: unknown } | null | undefined;
-  return c && typeof c.model === 'string' && c.model.trim() !== '' ? c.model.trim() : undefined;
-}
-
-function contextBackground(context: unknown): boolean | undefined {
-  const c = context as { background?: unknown } | null | undefined;
-  return c && typeof c.background === 'boolean' ? c.background : undefined;
-}
-
 const CALLER_ID = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
 
 export class SubagentPool {
@@ -365,7 +336,7 @@ export class SubagentPool {
       maxDepth: readLimit(options.maxDepth, SUBAGENT_DEFAULT_LIMITS.maxDepth, 0, 'maxDepth'),
       maxConcurrent: readLimit(
         options.maxConcurrent,
-        parseSubagentMaxConcurrent(),
+        SUBAGENT_DEFAULT_LIMITS.maxConcurrent,
         1,
         'maxConcurrent',
       ),
@@ -408,8 +379,6 @@ export class SubagentPool {
   spawn(request: SubagentRequest): { id: string; result: Promise<SubagentResult> } {
     const depth = normalizeParentDepth(request.parentDepth) + 1;
     const owner = request.owner ?? contextOwner(request.context);
-    const model = request.model?.trim() || contextModel(request.context);
-    const background = request.background ?? contextBackground(request.context);
     const maxToolCalls = Math.min(
       this.#limits.maxToolCalls,
       request.maxToolCalls === undefined ? this.#limits.maxToolCalls : request.maxToolCalls,
@@ -433,8 +402,6 @@ export class SubagentPool {
           ? { specialist: request.specialist }
           : {}),
         ...(owner ? { owner } : {}),
-        ...(model ? { model } : {}),
-        ...(background !== undefined ? { background } : {}),
         maxToolCalls: Number.isInteger(maxToolCalls) && maxToolCalls >= 0 ? maxToolCalls : 0,
         queuedAt: this.#now(),
       },
@@ -660,8 +627,6 @@ export class SubagentPool {
         specialist,
         context,
         contexto,
-        ...(entry.info.model ? { model: entry.info.model } : {}),
-        ...(entry.info.background !== undefined ? { background: entry.info.background } : {}),
         parent,
         maxToolCalls,
         timeoutMs: remainingMs,
@@ -813,8 +778,6 @@ export class SubagentPool {
       specialist?: string;
       context?: unknown;
       contexto?: string;
-      model?: string;
-      background?: boolean;
       parent?: AbortSignal;
       maxToolCalls: number;
       timeoutMs: number;
@@ -842,10 +805,6 @@ export class SubagentPool {
             // Canal roto al entregar lo encolado: el hijo sigue con su tarea.
           }
         }
-      },
-      setModel: (model: string) => {
-        const clean = model.trim();
-        if (clean) entry.info.model = clean;
       },
     });
     const expired = new Error(timeoutMessage(opts.timeoutMs));
@@ -887,8 +846,6 @@ export class SubagentPool {
         ...(opts.specialist ? { specialist: opts.specialist } : {}),
         ...(opts.context !== undefined ? { context: opts.context } : {}),
         ...(opts.contexto ? { contexto: opts.contexto } : {}),
-        ...(opts.model ? { model: opts.model } : {}),
-        ...(opts.background !== undefined ? { background: opts.background } : {}),
         ...(opts.tools ? { tools: Object.freeze([...opts.tools]) } : {}),
       });
       const markWorkerSettled = () => {

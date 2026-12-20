@@ -349,7 +349,10 @@ describe('conexiones_leer: puerta y exfiltración', () => {
   });
 
   it('guarda textual: el daemon registra la herramienta con el mismo registro que el panel', () => {
-    const cli = readFileSync(join(import.meta.dirname, '..', 'src', 'cli.ts'), 'utf8');
+    // Troceo PR5: RegistroConexiones nace en cli.ts (daemon) y en comandos-locales (CLI de una vez).
+    const cli =
+      readFileSync(join(import.meta.dirname, '..', 'src', 'cli.ts'), 'utf8') +
+      readFileSync(join(import.meta.dirname, '..', 'src', 'daemon', 'comandos-locales.ts'), 'utf8');
     const comandosDirectoSrc = readFileSync(
       join(import.meta.dirname, '..', 'src', 'daemon', 'comandos-directo.ts'),
       'utf8',
@@ -364,7 +367,7 @@ describe('conexiones_leer: puerta y exfiltración', () => {
     // Fichas vinculadas OAuth: la bóveda Google se inyecta para resolver el token.
     expect(tools).toContain('googleVault: { get: vaultGet, set: vaultSet, delete: vaultDelete }');
     expect(cli.match(/new RegistroConexiones\(/g)).toHaveLength(2); // CLI de una vez + daemon
-    // El registro nace en cli.ts y se inyecta al registro de herramientas.
+    // El registro del daemon nace en cli.ts (primera aparición) y se inyecta al registro de herramientas.
     expect(cli.indexOf('const conexiones = new RegistroConexiones(')).toBeLessThan(
       cli.indexOf('const threadTools = createThreadTools({'),
     );

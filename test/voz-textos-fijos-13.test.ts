@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest';
 // Nico (31 oct): que Asistenta hable como en un chat, en castellano bien escrito.
 // Varias respuestas que llegan al chat iban sin tildes («camara», «microfono»,
 // «esta desactivada», «conexion»).
-const cli = readFileSync('src/cli.ts', 'utf8') + readFileSync('src/daemon/voz-wake.ts', 'utf8');
+const cli = readFileSync('src/cli.ts', 'utf8');
 const comandosDirectoSrc = readFileSync('src/daemon/comandos-directo.ts', 'utf8');
 const comandosVigilaSrc = readFileSync('src/daemon/comandos-vigila.ts', 'utf8');
 const media = readFileSync('src/screen/media.ts', 'utf8');

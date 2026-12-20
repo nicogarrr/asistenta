@@ -94,7 +94,7 @@ describe('«pregúntame antes de …» (Grok Bot: reglas propias «Ask first»)'
   });
 
   it('cli: la regla entra en el guardia de cada hilo y /permisos preguntar existe', () => {
-    const cli = readFileSync('src/cli.ts', 'utf8') + readFileSync('src/daemon/voz-wake.ts', 'utf8');
+    const cli = readFileSync('src/cli.ts', 'utf8');
     // gaps-13: con el chat del hilo (reglas solo para un chat).
     expect(cli).toContain('askFirst.reasonFor(call, chatKey_)');
     expect(cli).toContain("if (permisosSub === 'preguntar')");

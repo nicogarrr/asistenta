@@ -100,10 +100,10 @@ interfaz en PC y móvil; ver [app-ui.md](app-ui.md).
 - **Telegram Mini App:** desde el panel abierto en Telegram, el enlace a
   voz lleva la firma de Telegram en el fragmento (`#tgWebAppData=…`, que no
   viaja al servidor) y `/voz` la canjea en `/api/miniapp` igual que el
-  panel, renovando también un token guardado viejo; el enlace no lleva el
-  token del panel en la URL. Riesgo conocido del patrón actual del panel:
-  tras el canje recarga con `?token=` en la URL, que puede quedar en el
-  historial del WebView.
+  panel por una cookie de sesión HttpOnly (el token del panel ya no viaja
+  al WebView, no se guarda en localStorage y no aparece en la URL; ver
+  `src/webui/sesion.ts`). La sesión caduca a los 30 días sin uso y se
+  renueva con el uso; reiniciar Asistenta la cierra.
 - **Segundo plano honesto:** /voz detecta el entorno (Telegram, app
   Capacitor, PWA instalada o pestaña) y avisa en pantalla: en todos, la
   llamada vive mientras la pantalla esté abierta; si se cierra o se cambia

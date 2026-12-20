@@ -1,13 +1,14 @@
 import { createHash, timingSafeEqual } from 'node:crypto';
 import type { IncomingMessage, ServerResponse } from 'node:http';
+import { createConnection } from 'node:net';
 import { join } from 'node:path';
-import type { Duplex } from 'node:stream';
 import { gzipSync } from 'node:zlib';
 import { approvals } from '../approvals/broker.js';
 import { esReciboPanel } from '../daemon/reintento-panel.js';
 import { leerLugar } from '../iphone/atajos.js';
 import { log } from '../log.js';
 import { idMemoriaValido } from '../memoria-panel.js';
+import { PuenteMovil, puenteActivo } from '../movil/puente.js';
 import { ServicioPushNativo } from '../movil/push-nativo.js';
 import { createServer } from '../node-http.js';
 import { paths, REPO_DIR } from '../paths.js';
@@ -39,24 +40,22 @@ import {
   readAppStaticFile,
   resolveAppStaticFile,
 } from './openclaw-gateway.js';
-import {
-  buildOrbitPanelSnapshot,
-  type OrbitPanelDeps,
-  renderOrbitPanelPage,
-} from './orbit-panel.js';
 import { renderManifest, renderPage } from './page.js';
 import type { PanelEditResultado } from './panel-edit.js';
 import { conectarPushAprobaciones, ServicioPush } from './push.js';
 import { iconoPng, RUTAS_ICONO, renderServiceWorkerPwa } from './pwa.js';
 import type { LecturaSeguimiento, VistaSeguimiento } from './seguimiento.js';
-import { buildSubagentesSnapshot, type SubagenteVista } from './subagentes.js';
-import { resumenTareasPanel } from './tareas.js';
 import {
-  attachVozLiveWs,
-  isVozLiveUpgradePath,
-  type VozLiveApprovalItem,
-  type VozLiveDeps,
-} from './voz-live.js';
+  CABECERA_PANEL,
+  cookieSesion,
+  cookieSesionBorrada,
+  ipDe,
+  LimiteFallos,
+  peticionSegura,
+  SesionesWeb,
+} from './sesion.js';
+import { resumenTareasPanel } from './tareas.js';
+import { attachVozLive, FLAG_VOZ_LIVE, SesionesVozLive } from './voz-live-server.js';
 import { renderVozPage } from './voz-page.js';
 import { liberarTrasResto, tomarResto } from './voz-rapida.js';
 import {
@@ -162,6 +161,8 @@ export interface WebUiDeps {
     verdict?: 'allow' | 'deny';
     limit?: number;
   }): unknown | Promise<unknown>;
+  /** Dashboard multimodal (evals/latencias/failover, solo lectura). Si falta, 503. */
+  multimodal?(): unknown | Promise<unknown>;
   /** Paquetes en camino según los correos de envío (solo lectura). Si falta o devuelve null, 503. */
   repartos?(): unknown | Promise<unknown>;
   /** Tarjeta «Páginas»: páginas vivas y salidas de rutinas (paginas-vivas.ts). Si falta, 503. */
@@ -264,7 +265,8 @@ export interface WebUiDeps {
   setClave?(clave: string): Promise<unknown>;
   /**
    * Mini App de Telegram (miniapp.ts): ¿este `initData` está firmado por el bot y es del
-   * dueño? Si dice que sí, /api/miniapp devuelve el token del panel. Si falta, 503.
+   * dueño? Si dice que sí, /api/miniapp entrega una cookie de sesión (sesion.ts),
+   * nunca el token del panel. Si falta, 503.
    */
   miniApp?(initData: string): boolean | Promise<boolean>;
   /**
@@ -315,29 +317,28 @@ export interface WebUiDeps {
   gatewayExtensions?: GatewayExtensionHooks;
   /** Agentes reales para `agents.list`/health del gateway de /app. */
   gatewayAgents?: () => { defaultId: string; agents: GatewayAgentInfo[] };
-  /** Subagentes en vivo y recientes para la tarjeta «Subagentes en vivo». */
-  subagentes?: () => SubagenteVista[] | Promise<SubagenteVista[]>;
-  /** Corta un subagente vivo por id desde el panel web. */
-  cortarSubagente?: (id: string) => boolean | Promise<boolean>;
-  /** Etiqueta del motor TTS activo para `/api/voz/live`. */
-  ttsLabel?: () => string;
-  /** Configuración opcional de Soniox streaming para `/api/voz/live`. */
-  soniox?: VozLiveDeps['soniox'];
-  /** Overrides opcionales para el WebSocket `/api/voz/live`. */
-  vozLive?: Partial<VozLiveDeps>;
-  /** Overrides opcionales para el snapshot de `/api/orbit`. */
-  orbit?: OrbitPanelDeps;
+  /**
+   * Canvas A2UI en el panel (GET /api/canvas, POST /api/canvas/action): el
+   * mismo CanvasStore del gateway de /app. Sin inyectar, 503 honesto.
+   */
+  canvas?: {
+    estado(sessionKey: string): unknown;
+    accion(body: Record<string, unknown>): Promise<unknown>;
+  };
+  /**
+   * Voz en vivo (/api/voz/live + POST /api/voz/live/sesion). Apagada por
+   * defecto: solo PA_VOZ_LIVE=1 exacto o esta inyección en tests la montan.
+   */
+  vozLive?: boolean;
+  /** Estado de Stardive y Orbit (GET /api/stardive). La inyección es para tests. */
+  stardiveStatus?: (signal?: AbortSignal) => unknown | Promise<unknown>;
 }
 
-export interface WebUiOptions {
-  port?: number;
-  host?: string;
-  allowedHosts?: readonly string[];
-  appUiDist?: string;
-  gatewayTickMs?: number;
-  gatewayExtensions?: GatewayExtensionHooks;
-  vozLive?: Partial<VozLiveDeps>;
-  orbit?: OrbitPanelDeps;
+/** Sesiones de voz en vivo del proceso (tokens de un solo uso, en memoria). */
+const sesionesVozLive = new SesionesVozLive();
+
+export function vozLiveActivo(deps: Pick<WebUiDeps, 'vozLive'>): boolean {
+  return deps.vozLive === true || process.env[FLAG_VOZ_LIVE] === '1';
 }
 
 /** Control de datos por defecto (uno por proceso); la inyección es para tests. */
@@ -486,9 +487,18 @@ export function pageCsp(telegramFrame: boolean): string {
   );
 }
 
-function setPageFrameHeaders(req: IncomingMessage, res: ServerResponse): void {
+function setPageFrameHeaders(req: IncomingMessage, res: ServerResponse, vozLive = false): void {
   const telegram = isTelegramFrame(req.headers);
-  res.setHeader('Content-Security-Policy', pageCsp(telegram));
+  let csp = pageCsp(telegram);
+  // Safari no siempre incluye WebSocket en 'self'. Solo el host exacto del
+  // panel (ya verificado por handleRequest); HTTP local, WSS fuera del PC.
+  const host = req.headers.host;
+  if (vozLive && host && /^[a-z0-9.:[\]-]+$/i.test(host)) {
+    const local = /^(localhost|127\.0\.0\.1|\[::1\])(?::\d+)?$/i.test(host);
+    const socket = local ? `ws://${host} wss://${host}` : `wss://${host}`;
+    csp = csp.replace("connect-src 'self'", `connect-src 'self' ${socket}`);
+  }
+  res.setHeader('Content-Security-Policy', csp);
   // X-Frame-Options no admite listas: con Telegram se quita y manda frame-ancestors.
   if (telegram) res.removeHeader('X-Frame-Options');
 }
@@ -501,6 +511,7 @@ type ApiRoute =
   | { method: 'GET'; kind: 'seguimiento' }
   | { method: 'POST'; kind: 'reciboLocal' }
   | { method: 'GET'; kind: 'actividad' }
+  | { method: 'GET'; kind: 'multimodal' }
   | { method: 'GET'; kind: 'repartos' }
   | { method: 'GET'; kind: 'paginas' }
   | { method: 'GET'; kind: 'pagina'; id: string }
@@ -517,6 +528,8 @@ type ApiRoute =
   | { method: 'GET'; kind: 'audit' }
   | { method: 'GET'; kind: 'approvals' }
   | { method: 'POST'; kind: 'chat' }
+  | { method: 'POST'; kind: 'chatStream' }
+  | { method: 'GET'; kind: 'stardive' }
   | { method: 'POST'; kind: 'atajo' }
   | { method: 'POST'; kind: 'atajoResultado' }
   | { method: 'GET'; kind: 'atajoOrdenes' }
@@ -527,7 +540,12 @@ type ApiRoute =
   | { method: 'POST'; kind: 'modelo' }
   | { method: 'POST'; kind: 'clave' }
   | { method: 'POST'; kind: 'miniapp' }
+  | { method: 'POST'; kind: 'sesion' }
+  | { method: 'DELETE'; kind: 'sesionCerrar' }
   | { method: 'POST'; kind: 'voz' }
+  | { method: 'POST'; kind: 'vozLiveSesion' }
+  | { method: 'GET'; kind: 'canvas' }
+  | { method: 'POST'; kind: 'canvasAccion' }
   | { method: 'POST'; kind: 'fijarCreado' }
   | { method: 'POST'; kind: 'memoryForget' }
   | { method: 'POST'; kind: 'memoryEdit' }
@@ -553,9 +571,6 @@ type ApiRoute =
   | { method: 'POST'; kind: 'pushNativoBaja' }
   | { method: 'GET'; kind: 'privacidadInventario' }
   | { method: 'GET'; kind: 'privacidadSalidas' }
-  | { method: 'GET'; kind: 'orbit' }
-  | { method: 'GET'; kind: 'subagentes' }
-  | { method: 'POST'; kind: 'subagenteCortar'; id: string }
   | { method: 'POST'; kind: 'privacidadExportar' }
   | { method: 'POST'; kind: 'privacidadBorrarConfirmar' }
   | { method: 'POST'; kind: 'privacidadBorrar' }
@@ -673,9 +688,65 @@ function tokenMatches(received: string, expected: string): boolean {
   return timingSafeEqual(a, b);
 }
 
-function authorized(req: IncomingMessage, token: string): boolean {
-  const received = extractBearer(req);
-  return received !== null && tokenMatches(received, token);
+/** Estado de seguridad de una instancia del panel (sesion.ts). */
+interface EstadoSeguridad {
+  sesiones: SesionesWeb;
+  /** Fallos del intercambio (token o firma de Telegram) por IP. */
+  limiteIntercambio: LimiteFallos;
+  /** Bearer/gateway rechazados por IP: cubo aparte del intercambio. */
+  limiteBearer: LimiteFallos;
+  /** Última auditoría por IP+ruta+estado, para no inundar el ledger. */
+  ultimoAudit: Map<string, number>;
+}
+
+function crearEstadoSeguridad(): EstadoSeguridad {
+  return {
+    sesiones: new SesionesWeb(),
+    limiteIntercambio: new LimiteFallos(),
+    limiteBearer: new LimiteFallos(),
+    ultimoAudit: new Map(),
+  };
+}
+
+/**
+ * Cada 401/429 del panel queda en el ledger (actor panel, vía panelAudit):
+ * ruta sin query, IP y método; nunca el token ni la cookie. Un polling con
+ * la sesión caducada no escribe más de una línea por minuto y ruta.
+ */
+function auditarRechazo(
+  deps: WebUiDeps,
+  estado: EstadoSeguridad,
+  req: IncomingMessage,
+  pathname: string,
+  status: 401 | 403 | 429,
+): void {
+  const ip = ipDe(req);
+  const clave = `${ip}|${pathname}|${status}`;
+  const now = Date.now();
+  if (now - (estado.ultimoAudit.get(clave) ?? 0) < 60_000) return;
+  estado.ultimoAudit.set(clave, now);
+  try {
+    deps.panelAudit?.(`webui:${status}`, pathname, `ip=${ip} metodo=${req.method ?? 'GET'}`);
+  } catch {
+    // El registro nunca tira la respuesta.
+  }
+  log.warn('webui: acceso rechazado', { status, ruta: pathname, ip });
+}
+
+/** 429 con Retry-After, auditado. El mensaje dice cuánto esperar, en llano. */
+function responder429(
+  req: IncomingMessage,
+  res: ServerResponse,
+  deps: WebUiDeps,
+  estado: EstadoSeguridad,
+  pathname: string,
+  retryAfterS: number,
+): void {
+  auditarRechazo(deps, estado, req, pathname, 429);
+  res.setHeader('Retry-After', String(retryAfterS));
+  sendJson(res, 429, {
+    error: `Demasiados intentos fallidos. Espera ${retryAfterS} segundos y vuelve a intentarlo.`,
+  });
 }
 
 function queryParam(url: URL, name: string): string | undefined {
@@ -701,6 +772,8 @@ function matchApiRoute(pathname: string): ApiRoute | null {
       return { method: 'GET', kind: 'programado' };
     case '/api/actividad':
       return { method: 'GET', kind: 'actividad' };
+    case '/api/multimodal':
+      return { method: 'GET', kind: 'multimodal' };
     case '/api/encargos/recibo':
       return { method: 'POST', kind: 'reciboLocal' };
     case '/api/seguimiento':
@@ -735,6 +808,10 @@ function matchApiRoute(pathname: string): ApiRoute | null {
       return { method: 'GET', kind: 'approvals' };
     case '/api/chat':
       return { method: 'POST', kind: 'chat' };
+    case '/api/chat/stream':
+      return { method: 'POST', kind: 'chatStream' };
+    case '/api/stardive':
+      return { method: 'GET', kind: 'stardive' };
     case '/api/atajo':
       return { method: 'POST', kind: 'atajo' };
     case '/api/atajo/resultado':
@@ -755,8 +832,18 @@ function matchApiRoute(pathname: string): ApiRoute | null {
       return { method: 'POST', kind: 'clave' };
     case '/api/miniapp':
       return { method: 'POST', kind: 'miniapp' };
+    case '/api/sesion':
+      // POST canjea el token por cookie; DELETE cierra la sesión. El método
+      // exacto se comprueba en handleRequest (la ruta admite los dos).
+      return { method: 'POST', kind: 'sesion' };
     case '/api/voz':
       return { method: 'POST', kind: 'voz' };
+    case '/api/voz/live/sesion':
+      return { method: 'POST', kind: 'vozLiveSesion' };
+    case '/api/canvas':
+      return { method: 'GET', kind: 'canvas' };
+    case '/api/canvas/action':
+      return { method: 'POST', kind: 'canvasAccion' };
     case '/api/voz/resto':
       return { method: 'GET', kind: 'vozResto' };
     case '/api/creados/fijar':
@@ -801,17 +888,8 @@ function matchApiRoute(pathname: string): ApiRoute | null {
       return { method: 'POST', kind: 'privacidadVoz' };
     case '/api/avatar':
       return { method: 'POST', kind: 'avatar' };
-    case '/api/orbit':
-      return { method: 'GET', kind: 'orbit' };
-    case '/api/subagentes':
-      return { method: 'GET', kind: 'subagentes' };
     default:
       break;
-  }
-  const subagenteCortar = /^\/api\/subagentes\/([^/]+)\/cortar$/.exec(pathname);
-  if (subagenteCortar?.[1]) {
-    const id = safeDecode(subagenteCortar[1]);
-    return id ? { method: 'POST', kind: 'subagenteCortar', id } : null;
   }
   const creado = /^\/api\/creados\/([^/]+)$/.exec(pathname);
   if (creado?.[1]) {
@@ -916,16 +994,24 @@ async function respondApi(
   deps: WebUiDeps,
   route: ApiRoute,
   url: URL,
-  orbitOpts?: OrbitPanelDeps,
+  estado: EstadoSeguridad,
 ): Promise<void> {
   // Antes de leer el cuerpo: /stop puede llegar en plena subida de la nota.
   const corte =
     route.kind === 'voz' || route.kind === 'reciboLocal'
       ? corteDeVoz(res)
-      : deps.registrarTurno && (route.kind === 'chat' || route.kind === 'chatRetry')
+      : deps.registrarTurno &&
+          (route.kind === 'chat' || route.kind === 'chatRetry' || route.kind === 'chatStream')
         ? new AbortController()
-        : undefined;
+        : route.kind === 'chatStream'
+          ? corteDeVoz(res)
+          : undefined;
   const liberar = corte && deps.registrarTurno?.(corte);
+  if (route.kind === 'chatStream' && deps.registrarTurno && corte) {
+    res.once('close', () => {
+      if (!res.writableEnded) corte.abort();
+    });
+  }
   // Solo los tres recursos del panel que componen este intercambio.
   const valor = req.headers['x-asistenta-vista'];
   const pestana = typeof valor === 'string' && /^[a-f0-9]{32}$/.test(valor) ? valor : undefined;
@@ -972,6 +1058,13 @@ async function respondApi(
           ...(verdict ? { verdict } : {}),
           ...(limitRaw ? { limit: Number(limitRaw) } : {}),
         });
+        break;
+      }
+      case 'multimodal': {
+        if (!deps.multimodal) throw new HttpError(503, 'Dashboard multimodal aún no disponible');
+        payload = await deps.multimodal();
+        if (payload === null || payload === undefined)
+          throw new HttpError(503, 'Dashboard multimodal aún no disponible');
         break;
       }
       case 'tareas':
@@ -1108,6 +1201,99 @@ async function respondApi(
         payload = panelReply(answer);
         break;
       }
+      case 'chatStream': {
+        const text = body.text;
+        if (typeof text !== 'string' || text.trim().length === 0) {
+          throw new HttpError(400, 'Falta el texto del mensaje');
+        }
+        if (!deps.chat) throw new HttpError(503, 'Chat no disponible');
+        const sessionKey =
+          typeof body.sessionKey === 'string' && body.sessionKey.trim().length > 0
+            ? body.sessionKey.trim()
+            : undefined;
+        res.writeHead(200, {
+          'content-type': 'application/x-ndjson; charset=utf-8',
+          'cache-control': 'no-store',
+          'x-content-type-options': 'nosniff',
+        });
+        res.flushHeaders?.();
+        const tChat = Date.now();
+        const escribir = (obj: Record<string, unknown>): void => {
+          if (!res.destroyed && !res.writableEnded) {
+            res.write(`${JSON.stringify(obj)}\n`);
+          }
+        };
+        try {
+          const opts = {
+            ...(pestana ? { pestana } : {}),
+            ...(sessionKey ? { sessionKey } : {}),
+            ...(corte ? { signal: corte.signal } : {}),
+            onDelta: (delta: string) => {
+              if (delta && !corte?.signal.aborted) {
+                escribir({ type: 'delta', delta });
+              }
+            },
+          };
+          const call = deps.chat(text, opts);
+          const answer = corte ? await hastaCorte(call, corte.signal) : await call;
+          log.info('panel chat stream: tiempos', { ms: Date.now() - tChat });
+          if (corte?.signal.aborted) {
+            escribir({ type: 'done', ...DETENIDO });
+          } else if (!isRecord(answer) || typeof answer.text !== 'string') {
+            escribir({ type: 'error', error: 'deps.chat devolvio una respuesta invalida' });
+          } else {
+            escribir({ type: 'done', ...panelReply(answer) });
+          }
+        } catch (error) {
+          log.warn('panel chat stream: falló', {
+            ms: Date.now() - tChat,
+            error: describeError(error),
+          });
+          escribir({
+            type: 'error',
+            error:
+              error instanceof HttpError ? error.message : describeError(error) || 'Error interno',
+          });
+        } finally {
+          if (!res.destroyed && !res.writableEnded) {
+            res.end();
+          }
+        }
+        return;
+      }
+      case 'stardive': {
+        payload = deps.stardiveStatus
+          ? await deps.stardiveStatus(corte?.signal)
+          : await probeStardiveStatus(corte?.signal);
+        break;
+      }
+      case 'vozLiveSesion': {
+        if (!vozLiveActivo(deps) || !deps.chat) {
+          throw new HttpError(
+            503,
+            'La voz en vivo está apagada (PA_VOZ_LIVE=1 en el PC y reinicia Asistenta).',
+          );
+        }
+        payload = sesionesVozLive.emitir();
+        break;
+      }
+      case 'canvas': {
+        if (!deps.canvas) throw new HttpError(503, 'Canvas aún no disponible en el panel');
+        payload = { state: deps.canvas.estado(queryParam(url, 'sessionKey') ?? 'agent:main:main') };
+        break;
+      }
+      case 'canvasAccion': {
+        if (!deps.canvas) throw new HttpError(503, 'Canvas aún no disponible en el panel');
+        try {
+          payload = await deps.canvas.accion(body);
+        } catch (error) {
+          throw new HttpError(
+            400,
+            error instanceof Error ? error.message : 'Acción Canvas no válida',
+          );
+        }
+        break;
+      }
       case 'vozCalentar': {
         // Con /voz abierta, la página lo pide cada 2 min: whisper no se suelta de memoria.
         try {
@@ -1236,16 +1422,73 @@ async function respondApi(
         payload = respuesta;
         break;
       }
+      case 'sesion': {
+        // Intercambio: el token maestro se presenta una vez (en el cuerpo,
+        // desde el fragmento/formulario, o como Bearer) y sale una cookie de
+        // sesión HttpOnly. El token no vuelve en la respuesta ni se guarda
+        // en el navegador. El bloqueo por IP ya se comprobó en handleRequest.
+        const presentado =
+          typeof body.token === 'string' && body.token.trim() !== ''
+            ? body.token.trim()
+            : extractBearer(req);
+        if (!presentado || !tokenMatches(presentado, deps.token)) {
+          const retry = estado.limiteIntercambio.registrarFallo(ipDe(req));
+          if (retry !== null) {
+            res.setHeader('Retry-After', String(retry));
+            auditarRechazo(deps, estado, req, '/api/sesion', 429);
+            throw new HttpError(
+              429,
+              `Demasiados intentos fallidos. Espera ${retry} segundos y vuelve a intentarlo.`,
+            );
+          }
+          auditarRechazo(deps, estado, req, '/api/sesion', 401);
+          throw new HttpError(401, 'El token no coincide con el del panel (PA_WEB_TOKEN).');
+        }
+        estado.limiteIntercambio.limpiar(ipDe(req));
+        res.setHeader(
+          'Set-Cookie',
+          cookieSesion(estado.sesiones.crear(), { secure: peticionSegura(req) }),
+        );
+        payload = { ok: true };
+        break;
+      }
+      case 'sesionCerrar': {
+        estado.sesiones.revocar(req.headers.cookie);
+        res.setHeader('Set-Cookie', cookieSesionBorrada({ secure: peticionSegura(req) }));
+        payload = { ok: true };
+        break;
+      }
       case 'miniapp': {
         if (!deps.miniApp) throw new HttpError(503, 'La Mini App no está disponible');
         const initData = body.initData;
         if (typeof initData !== 'string' || !(await deps.miniApp(initData))) {
+          const retry = estado.limiteIntercambio.registrarFallo(ipDe(req));
+          if (retry !== null) {
+            res.setHeader('Retry-After', String(retry));
+            auditarRechazo(deps, estado, req, '/api/miniapp', 429);
+            throw new HttpError(
+              429,
+              `Demasiados intentos fallidos. Espera ${retry} segundos y vuelve a intentarlo.`,
+            );
+          }
+          auditarRechazo(deps, estado, req, '/api/miniapp', 401);
           throw new HttpError(
             401,
             'Telegram no ha confirmado que seas tú. Ábrelo desde tu chat con el bot.',
           );
         }
-        payload = { token: deps.token };
+        estado.limiteIntercambio.limpiar(ipDe(req));
+        // Cookie de sesión, nunca el token. Enmarcada por Telegram Web
+        // (cross-site) Strict no viajaría: None+Secure, con la cabecera
+        // anti-CSRF como defensa en las mutaciones (ver sesion.ts).
+        res.setHeader(
+          'Set-Cookie',
+          cookieSesion(estado.sesiones.crear(), {
+            secure: peticionSegura(req),
+            crossSite: body.enmarcado === true && peticionSegura(req),
+          }),
+        );
+        payload = { ok: true };
         break;
       }
       case 'chatRetry': {
@@ -1582,63 +1825,6 @@ async function respondApi(
         payload = { ok: true };
         break;
       }
-      case 'orbit': {
-        const orbitOverrides = { ...deps.orbit, ...orbitOpts };
-        payload = await buildOrbitPanelSnapshot({
-          estado:
-            orbitOverrides.estado ??
-            (async () => {
-              const raw = await deps.status();
-              return isRecord(raw) ? raw : {};
-            }),
-          tareas:
-            orbitOverrides.tareas ??
-            (async () => {
-              const raw = await deps.tareas?.();
-              if (Array.isArray(raw)) return raw;
-              if (isRecord(raw)) {
-                const atrasadas = Array.isArray(raw.atrasadas) ? raw.atrasadas : [];
-                const tareas = Array.isArray(raw.tareas) ? raw.tareas : [];
-                return [...atrasadas, ...tareas];
-              }
-              return [];
-            }),
-          subagentes:
-            orbitOverrides.subagentes ??
-            (async () => {
-              const raw = await deps.subagentes?.();
-              return Array.isArray(raw) ? raw : [];
-            }),
-          approvals:
-            orbitOverrides.approvals ??
-            (async () => {
-              const raw = await deps.approvals?.();
-              return Array.isArray(raw) ? raw : [];
-            }),
-        });
-        break;
-      }
-      case 'subagentes': {
-        const entries = (await deps.subagentes?.()) ?? [];
-        payload = buildSubagentesSnapshot(entries);
-        break;
-      }
-      case 'subagenteCortar': {
-        if (!deps.cortarSubagente) {
-          sendJson(res, 501, { ok: false, error: 'Cortar subagente no disponible' });
-          return;
-        }
-        const cortado = await deps.cortarSubagente(route.id);
-        if (!cortado) {
-          sendJson(res, 404, {
-            ok: false,
-            error: 'Subagente no encontrado o ya terminado',
-          });
-          return;
-        }
-        payload = { ok: true, id: route.id };
-        break;
-      }
     }
   } catch (error) {
     if (error instanceof HttpError) {
@@ -1868,7 +2054,7 @@ async function handleRequest(
   deps: WebUiDeps,
   allowedHosts: readonly string[] = [],
   appUiDist: string = defaultAppUiDist(deps),
-  orbitOpts?: OrbitPanelDeps,
+  estado: EstadoSeguridad = crearEstadoSeguridad(),
 ): Promise<void> {
   setBaseHeaders(res);
   const method = req.method ?? 'GET';
@@ -1885,23 +2071,66 @@ async function handleRequest(
 
   if (apiPath) {
     res.setHeader('Cache-Control', 'no-store');
-    const route = matchApiRoute(pathname);
-    if (!route) {
+    const matched = matchApiRoute(pathname);
+    if (!matched) {
       sendJson(res, 404, { error: 'No encontrado' });
       return;
     }
+    // /api/sesion admite POST (canje) y DELETE (cerrar sesión).
+    const route: ApiRoute =
+      matched.kind === 'sesion' && method === 'DELETE'
+        ? { method: 'DELETE', kind: 'sesionCerrar' }
+        : matched;
     if (method !== route.method) {
-      res.setHeader('Allow', route.method);
+      res.setHeader('Allow', route.kind === 'sesion' ? 'POST, DELETE' : route.method);
       sendJson(res, 405, { error: 'Método no permitido' });
       return;
     }
-    // /api/miniapp es la puerta para entrar SIN token: su prueba es la firma de Telegram.
-    if (route.kind !== 'miniapp' && !authorized(req, deps.token)) {
-      res.setHeader('WWW-Authenticate', 'Bearer realm="asistenta"');
-      // El atajo lee en voz alta lo que recibe: una frase, no JSON.
-      if (esRutaAtajo(route.kind)) send(res, 401, ATAJO_SIN_TOKEN, 'text/plain; charset=utf-8');
-      else sendJson(res, 401, { error: 'No autorizado' });
-      return;
+    const ip = ipDe(req);
+    // Puertas de entrada sin sesión previa: la firma de Telegram (miniapp) y
+    // el canje del token (sesion). Ambas con rate-limit anti fuerza bruta.
+    if (route.kind === 'miniapp' || route.kind === 'sesion') {
+      const retry = estado.limiteIntercambio.bloqueada(ip);
+      if (retry !== null) {
+        responder429(req, res, deps, estado, pathname, retry);
+        return;
+      }
+    } else {
+      // Navegador: cookie de sesión HttpOnly. Sin navegador (atajos,
+      // scripts): Bearer presentado a propósito. El token en la URL
+      // (?token=) nunca es una credencial.
+      const bearer = extractBearer(req);
+      const bearerOk = bearer !== null && tokenMatches(bearer, deps.token);
+      const cookieOk = !bearerOk && estado.sesiones.valida(req.headers.cookie);
+      if (!bearerOk && !cookieOk) {
+        if (bearer !== null) {
+          const retry = estado.limiteBearer.registrarFallo(ip);
+          if (retry !== null) {
+            responder429(req, res, deps, estado, pathname, retry);
+            return;
+          }
+        }
+        auditarRechazo(deps, estado, req, pathname, 401);
+        res.setHeader('WWW-Authenticate', 'Bearer realm="asistenta"');
+        // El atajo lee en voz alta lo que recibe: una frase, no JSON.
+        if (esRutaAtajo(route.kind)) send(res, 401, ATAJO_SIN_TOKEN, 'text/plain; charset=utf-8');
+        else sendJson(res, 401, { error: 'No autorizado' });
+        return;
+      }
+      // CSRF: una mutación autenticada solo por cookie exige la cabecera
+      // propia, que un formulario de otra web no puede poner (SameSite
+      // Strict ya corta casi todo; esto cubre la Mini App enmarcada).
+      const metodo: string = method;
+      if (
+        cookieOk &&
+        metodo !== 'GET' &&
+        metodo !== 'HEAD' &&
+        req.headers[CABECERA_PANEL] !== '1'
+      ) {
+        auditarRechazo(deps, estado, req, pathname, 403);
+        sendJson(res, 403, { error: 'Falta la cabecera del panel' });
+        return;
+      }
     }
     if (route.kind === 'atajo') {
       await respondAtajo(req, res, deps);
@@ -1935,7 +2164,7 @@ async function handleRequest(
       await respondAtajoExtra(req, res, deps, route.kind);
       return;
     }
-    await respondApi(req, res, deps, route, url, orbitOpts);
+    await respondApi(req, res, deps, route, url, estado);
     return;
   }
 
@@ -1973,8 +2202,9 @@ async function handleRequest(
       );
       return;
     }
-    case '/voz':
-      setPageFrameHeaders(req, res);
+    case '/voz': {
+      const llamada = vozLiveActivo(deps) && Boolean(deps.chat && deps.transcribe);
+      setPageFrameHeaders(req, res, llamada && url.searchParams.get('llamar') === '1');
       res.setHeader('Cache-Control', 'no-store');
       // Mientras Nico pulsa «Hablar», el PC ya carga whisper y la voz.
       try {
@@ -1982,18 +2212,14 @@ async function handleRequest(
       } catch {
         // Calentar es opcional: nunca rompe la página.
       }
-      sendPage(req, res, renderVozPage(avatarDe(deps).servidor()), 'text/html; charset=utf-8');
-      return;
-    case '/orbit':
-      setPageFrameHeaders(req, res);
-      res.setHeader('Cache-Control', 'no-store');
       sendPage(
         req,
         res,
-        renderOrbitPanelPage(avatarDe(deps).servidor()),
+        renderVozPage(avatarDe(deps).servidor(), llamada),
         'text/html; charset=utf-8',
       );
       return;
+    }
     case '/manifest.webmanifest':
       res.setHeader('Cache-Control', 'no-cache');
       send(
@@ -2136,7 +2362,14 @@ function listen(
 
 export async function startWebUi(
   deps: WebUiDeps,
-  opts?: WebUiOptions,
+  opts?: {
+    port?: number;
+    host?: string;
+    allowedHosts?: readonly string[];
+    appUiDist?: string;
+    gatewayTickMs?: number;
+    gatewayExtensions?: GatewayExtensionHooks;
+  },
 ): Promise<{ url: string; close(): Promise<void> }> {
   if (deps.token.trim().length === 0) {
     throw new Error('startWebUi: falta el token del panel');
@@ -2153,23 +2386,23 @@ export async function startWebUi(
   const allowedHosts = (opts?.allowedHosts ?? []).map((h) => hostHeaderName(h)).filter(Boolean);
   const appUiDist = opts?.appUiDist || defaultAppUiDist(deps);
 
+  const estado = crearEstadoSeguridad();
   const server = createServer((req, res) => {
-    void handleRequest(req, res, deps, allowedHosts, appUiDist, opts?.orbit).catch(
-      (error: unknown) => {
-        log.warn('webui: error no controlado', { error: describeError(error) });
-        if (res.headersSent) {
-          res.destroy();
-          return;
-        }
-        setBaseHeaders(res);
-        res.setHeader('Cache-Control', 'no-store');
-        sendJson(res, 500, { error: 'Error interno' });
-      },
-    );
+    void handleRequest(req, res, deps, allowedHosts, appUiDist, estado).catch((error: unknown) => {
+      log.warn('webui: error no controlado', { error: describeError(error) });
+      if (res.headersSent) {
+        res.destroy();
+        return;
+      }
+      setBaseHeaders(res);
+      res.setHeader('Cache-Control', 'no-store');
+      sendJson(res, 500, { error: 'Error interno' });
+    });
   });
   server.keepAliveTimeout = 5_000;
   // Gateway WS de /app en el mismo servidor y puerto que el panel: la UI
-  // conecta a ws(s)://<host>/app y se autentica con el token del panel.
+  // conecta a ws(s)://<host>/app y se autentica con la cookie de sesión del
+  // panel o, si la presenta, con el token (clientes sin navegador).
   const chatDep = deps.chat;
   const approvalsDep = deps.approvals;
   const approveDep = deps.approve;
@@ -2178,6 +2411,21 @@ export async function startWebUi(
     server,
     {
       token: deps.token,
+      sesionValida: (cookie) => estado.sesiones.valida(cookie),
+      authBloqueado: (ip) => estado.limiteBearer.bloqueada(ip),
+      onAuthFailure: (ip, reason) => {
+        const retry = estado.limiteBearer.registrarFallo(ip);
+        try {
+          deps.panelAudit?.(
+            retry !== null ? 'webui:429' : 'webui:401',
+            '/app/ws',
+            `ip=${ip} metodo=WS ${reason}`,
+          );
+        } catch {
+          // El registro nunca tira el gateway.
+        }
+        return retry;
+      },
       status: () => deps.status(),
       sessions: (query) => deps.sessions(query),
       ...(chatDep ? { chat: (text, chatOpts) => chatDep(text, chatOpts) } : {}),
@@ -2192,83 +2440,22 @@ export async function startWebUi(
       ...(opts?.gatewayTickMs ? { tickIntervalMs: opts.gatewayTickMs } : {}),
     },
   );
-  // Captura el listener 'upgrade' del gateway para multiplexarlo limpiamente con /api/voz/live.
-  const gwUpgrade = server.rawListeners('upgrade')[0] as
-    | ((req: IncomingMessage, socket: Duplex, head: Buffer) => void)
-    | undefined;
-  if (gwUpgrade) server.off('upgrade', gwUpgrade);
-
-  const liveTranscribe = opts?.vozLive?.transcribe ?? deps.vozLive?.transcribe ?? deps.transcribe;
-  const liveChat =
-    opts?.vozLive?.chat ??
-    deps.vozLive?.chat ??
-    (chatDep
-      ? (text: string, chatOpts: Parameters<VozLiveDeps['chat']>[1]) =>
-          chatDep(text, { ...chatOpts, voz: true })
-      : undefined);
-  const liveMiniApp =
-    opts?.vozLive?.miniApp ??
-    deps.vozLive?.miniApp ??
-    (deps.miniApp
-      ? async (initData: string) =>
-          typeof initData === 'string' && Boolean(await deps.miniApp?.(initData))
-      : undefined);
-  const liveSpeak = opts?.vozLive?.speak ?? deps.vozLive?.speak ?? deps.speak;
-  const livePrewarm = opts?.vozLive?.prewarm ?? deps.vozLive?.prewarm ?? deps.prewarm;
-  const liveRegistrarTurno =
-    opts?.vozLive?.registrarTurno ?? deps.vozLive?.registrarTurno ?? deps.registrarTurno;
-  const liveApprovals =
-    opts?.vozLive?.approvals ??
-    deps.vozLive?.approvals ??
-    (approvalsDep
-      ? async () => {
-          const list = await approvalsDep();
-          return Array.isArray(list) ? (list as VozLiveApprovalItem[]) : [];
-        }
-      : undefined);
-  const liveApprove =
-    opts?.vozLive?.approve ??
-    deps.vozLive?.approve ??
-    (approveDep ? (id: string, decision: ApprovalDecision) => approveDep(id, decision) : undefined);
-  const liveTtsLabel = opts?.vozLive?.ttsLabel ?? deps.vozLive?.ttsLabel ?? deps.ttsLabel;
-  const liveSoniox = opts?.vozLive?.soniox ?? deps.vozLive?.soniox ?? deps.soniox;
 
   const vozLive =
-    liveChat && liveTranscribe
-      ? attachVozLiveWs(
-          server,
-          {
-            token: opts?.vozLive?.token ?? deps.vozLive?.token ?? deps.token,
-            allowedHosts: opts?.vozLive?.allowedHosts ?? deps.vozLive?.allowedHosts ?? allowedHosts,
-            transcribe: liveTranscribe,
-            chat: liveChat,
-            ...(liveMiniApp ? { miniApp: liveMiniApp } : {}),
-            ...(liveSpeak ? { speak: liveSpeak } : {}),
-            ...(livePrewarm ? { prewarm: livePrewarm } : {}),
-            ...(liveRegistrarTurno ? { registrarTurno: liveRegistrarTurno } : {}),
-            ...(liveApprovals ? { approvals: liveApprovals } : {}),
-            ...(liveApprove ? { approve: liveApprove } : {}),
-            ...(liveTtsLabel ? { ttsLabel: liveTtsLabel } : {}),
-            ...(liveSoniox ? { soniox: liveSoniox } : {}),
-          },
-          { attachUpgradeListener: false, handleOtherRoutes: false },
-        )
+    vozLiveActivo(deps) && chatDep
+      ? attachVozLive(server, {
+          sesiones: sesionesVozLive,
+          ...(deps.registrarTurno ? { registrarTurno: deps.registrarTurno } : {}),
+          chat: (text, chatOpts) => chatDep(text, chatOpts),
+          ...(deps.transcribe ? { transcribe: deps.transcribe } : {}),
+          ...(deps.speak ? { speak: deps.speak } : {}),
+        })
       : null;
-
-  const onUpgrade = (req: IncomingMessage, socket: Duplex, head: Buffer): void => {
-    if (vozLive && isVozLiveUpgradePath(req)) {
-      vozLive.handleUpgrade(req, socket, head);
-      return;
-    }
-    gwUpgrade?.(req, socket, head);
-  };
-  server.on('upgrade', onUpgrade);
 
   try {
     await listen(server, port, host);
   } catch (error) {
-    server.off('upgrade', onUpgrade);
-    await vozLive?.close();
+    vozLive?.close();
     gateway.close();
     server.close();
     throw error;
@@ -2281,9 +2468,6 @@ export async function startWebUi(
 
   const address = server.address();
   if (address === null || typeof address === 'string') {
-    server.off('upgrade', onUpgrade);
-    await vozLive?.close();
-    gateway.close();
     await new Promise<void>((resolve) => {
       server.close(() => resolve());
     });
@@ -2295,29 +2479,118 @@ export async function startWebUi(
   let closing: Promise<void> | null = null;
   const close = (): Promise<void> => {
     if (closing) return closing;
-    closing = (async () => {
-      server.off('upgrade', onUpgrade);
-      await vozLive?.close();
+    closing = new Promise<void>((resolve, reject) => {
+      vozLive?.close();
       gateway.close();
-      if (!server.listening) return;
-      await new Promise<void>((resolve, reject) => {
-        let timer: ReturnType<typeof setTimeout> | undefined;
-        server.close((error) => {
-          if (timer !== undefined) clearTimeout(timer);
-          if (error) reject(error);
-          else resolve();
-        });
-        // Los keep-alive inactivos se cierran ya; una petición en vuelo tiene un
-        // margen corto antes de que se destruyan sus sockets.
-        server.closeIdleConnections();
-        timer = setTimeout(() => server.closeAllConnections(), 500);
-        timer.unref?.();
+      if (!server.listening) {
+        resolve();
+        return;
+      }
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      server.close((error) => {
+        if (timer !== undefined) clearTimeout(timer);
+        if (error) reject(error);
+        else resolve();
       });
-    })();
+      // Los keep-alive inactivos se cierran ya; una petición en vuelo tiene un
+      // margen corto antes de que se destruyan sus sockets.
+      server.closeIdleConnections();
+      timer = setTimeout(() => server.closeAllConnections(), 500);
+      timer.unref?.();
+    });
     return closing;
   };
 
   return { url, close };
+}
+
+const ORBIT_DEFAULT_PORT = 8791;
+
+/** Comprueba si un puerto TCP en 127.0.0.1 acepta conexión sin enviar datos. */
+function probeTcpLocal(port: number, timeoutMs = 400): Promise<boolean> {
+  return new Promise<boolean>((resolve) => {
+    let settled = false;
+    const socket = createConnection({ host: '127.0.0.1', port });
+    const finish = (ok: boolean): void => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      socket.removeAllListeners();
+      socket.destroy();
+      resolve(ok);
+    };
+    const timer = setTimeout(() => finish(false), timeoutMs);
+    timer.unref?.();
+    socket.once('connect', () => finish(true));
+    socket.once('error', () => finish(false));
+  });
+}
+
+/** Sonda de solo estado para el puente Stardive y Orbit local; nunca expone secretos. */
+async function probeStardiveStatus(signal?: AbortSignal): Promise<Record<string, unknown>> {
+  const puertoRaw = Number(process.env.PA_ORBIT_PORT);
+  const puerto =
+    Number.isInteger(puertoRaw) && puertoRaw > 0 && puertoRaw <= 65_535
+      ? puertoRaw
+      : ORBIT_DEFAULT_PORT;
+  const activo = puenteActivo(process.env);
+  const orbitPromise = probeTcpLocal(puerto, 400);
+
+  let stardive: Record<string, unknown>;
+  if (!activo) {
+    stardive = { activo: false, conectado: false };
+  } else {
+    try {
+      const puente = PuenteMovil.desdeEnv(process.env);
+      const plazo = AbortSignal.timeout(2000);
+      const sig = signal ? AbortSignal.any([signal, plazo]) : plazo;
+      const salud = await puente.salud(sig);
+      if (!salud.ok) {
+        stardive = {
+          activo: true,
+          conectado: false,
+          salud: { ok: false, backends: salud.backends, ocupado: salud.ocupado },
+          ...(salud.error ? { error: salud.error } : {}),
+        };
+      } else {
+        const dispositivos: Record<string, { ok: boolean; texto?: string }> = {};
+        if (salud.backends.length > 0) {
+          await Promise.all(
+            salud.backends.map(async (plataforma) => {
+              try {
+                const est = await puente.llamar(
+                  { plataforma, accion: 'estado' },
+                  AbortSignal.timeout(2000),
+                );
+                dispositivos[plataforma] = { ok: est.ok, texto: est.texto };
+              } catch (err) {
+                dispositivos[plataforma] = { ok: false, texto: describeError(err) };
+              }
+            }),
+          );
+        }
+        stardive = {
+          activo: true,
+          conectado: true,
+          salud: { ok: true, backends: salud.backends, ocupado: salud.ocupado },
+          ...(Object.keys(dispositivos).length > 0 ? { dispositivos } : {}),
+        };
+      }
+    } catch (err) {
+      stardive = {
+        activo: true,
+        conectado: false,
+        error: describeError(err),
+      };
+    }
+  }
+
+  const orbitActivo = await orbitPromise;
+  return {
+    ok: true,
+    stardive,
+    orbit: { activo: orbitActivo, puerto },
+  };
 }
 
 /** Respuesta de un turno del panel (chat o «Reintentar»): texto, capturas y archivos filtrados. */

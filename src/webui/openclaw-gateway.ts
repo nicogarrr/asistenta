@@ -12,8 +12,9 @@
  * `src/integracion/` y se enchufan con `GatewayExtensionHooks`; sin hook
  * inyectado sus métodos no existen ni se anuncian.
  *
- * Autenticación: el token del panel (`auth.token` o `auth.password` en el
- * `connect`, como hace la UI). La identidad de dispositivo que la UI firma
+ * Autenticación: la cookie de sesión del panel si el navegador ya entró, o
+ * el token del panel (`auth.token` o `auth.password` en el `connect`, como
+ * hace la UI), con rate-limit y auditoría de los rechazos (sesion.ts). La identidad de dispositivo que la UI firma
  * se acepta pero no se usa como credencial ni se emite `deviceToken`: no
  * hay emparejamiento en Asistenta, el token manda.
  */
@@ -245,6 +246,12 @@ export interface GatewayAgentInfo {
 
 export interface GatewayDeps {
   token: string;
+  /** Cookie de sesión del panel (sesion.ts): /app entra sin teclear el token. */
+  sesionValida?(cookieHeader: string | undefined): boolean;
+  /** Rate-limit anti fuerza bruta: segundos de bloqueo para esta IP, o null. */
+  authBloqueado?(ip: string): number | null;
+  /** Registra un fallo de auth (y su auditoría); devuelve Retry-After si bloquea. */
+  onAuthFailure?(ip: string, reason: string): number | null;
   status(): unknown | Promise<unknown>;
   sessions(query?: string): unknown | Promise<unknown>;
   /**
@@ -545,6 +552,9 @@ interface Connection {
   id: string;
   socket: WebSocket;
   authed: boolean;
+  /** IP y cookie del upgrade, para sesión web y rate-limit. */
+  ip: string;
+  cookie: string | undefined;
   scopes: Set<string>;
   clientId: string;
   mode: string;
@@ -1154,7 +1164,25 @@ export function attachOpenClawGateway(
     }
     const auth = isRecord(params.auth) ? params.auth : {};
     const presented = str(auth.token) || str(auth.password);
-    if (!presented) {
+    // Sin token presentado vale la cookie de sesión del panel: el navegador
+    // ya entró en / y /app no le pide el token maestro otra vez. El
+    // rate-limit solo castiga adivinar el token: con cookie se entra igual.
+    const porCookie = !presented && (deps.sesionValida?.(conn.cookie) ?? false);
+    const bloqueo = presented ? (deps.authBloqueado?.(conn.ip) ?? null) : null;
+    if (bloqueo !== null) {
+      sendError(
+        conn,
+        id,
+        new GatewayError('FORBIDDEN', `Demasiados intentos fallidos. Espera ${bloqueo} segundos.`, {
+          code: 'AUTH_RATE_LIMITED',
+          reason: 'rate_limited',
+          retryAfterSeconds: bloqueo,
+        }),
+      );
+      conn.socket.close(1008, 'rate limited');
+      return false;
+    }
+    if (!presented && !porCookie) {
       sendError(
         conn,
         id,
@@ -1166,7 +1194,8 @@ export function attachOpenClawGateway(
       conn.socket.close(1008, 'token missing');
       return false;
     }
-    if (!tokenMatches(presented, deps.token)) {
+    if (!porCookie && !tokenMatches(presented, deps.token)) {
+      deps.onAuthFailure?.(conn.ip, 'token_mismatch');
       sendError(
         conn,
         id,
@@ -1211,11 +1240,13 @@ export function attachOpenClawGateway(
     return true;
   }
 
-  function onConnection(socket: WebSocket): void {
+  function onConnection(socket: WebSocket, req?: IncomingMessage): void {
     const conn: Connection = {
       id: newId(),
       socket,
       authed: false,
+      ip: req?.socket?.remoteAddress ?? 'desconocida',
+      cookie: req?.headers.cookie,
       scopes: new Set(),
       clientId: '',
       mode: '',
@@ -1346,6 +1377,9 @@ export function attachOpenClawGateway(
     } catch {
       pathname = '/';
     }
+    // La voz en vivo comparte servidor y puerto: su upgrade lo atiende
+    // voz-live-server.ts, no este gateway.
+    if (pathname === '/api/voz/live') return;
     const isGatewayPath =
       pathname === APP_BASE_PATH ||
       pathname === `${APP_BASE_PATH}/` ||

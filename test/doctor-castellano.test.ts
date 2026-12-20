@@ -81,7 +81,7 @@ describe('pa doctor en castellano', () => {
   });
 
   it('pa doctor usa la traducción', () => {
-    const src = readFileSync(join(__dirname, '..', 'src', 'cli.ts'), 'utf8');
+    const src = readFileSync(join(__dirname, '..', 'src', 'daemon', 'comandos-locales.ts'), 'utf8');
     expect(src).toContain('process.stdout.write(`${doctorLinesEs(lines).join');
   });
 

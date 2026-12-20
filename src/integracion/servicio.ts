@@ -294,6 +294,30 @@ export class IntegracionOpenClaw {
     return sessionKey;
   }
 
+  /** Estado Canvas para el panel web (misma sesión y store que el gateway). */
+  canvasEstado(sessionKey: string): unknown {
+    const sesion = this.#exigirSesion(sessionKey);
+    return this.canvas.get(sesion) ?? null;
+  }
+
+  /**
+   * Acción Canvas desde el panel web: mismo camino que `canvas.action` del
+   * gateway (declarada, idempotente y turno real del core con su Gate).
+   */
+  async canvasAccion(body: Record<string, unknown>): Promise<unknown> {
+    const hook = this.#hooksCanvas().find((h) => h.method === 'canvas.action');
+    if (!hook) throw invalido('Canvas no disponible');
+    return hook.handle(body, {
+      connectionId: 'panel-web',
+      clientId: 'panel',
+      mode: 'operator',
+      scopes: ['operator.write'],
+      emit: () => {},
+      broadcast: () => {},
+      onClose: () => {},
+    });
+  }
+
   /** Métodos del gateway, agrupados. Solo lo que este servicio atiende. */
   gatewayHooks(): GatewayExtensionHooks {
     return {

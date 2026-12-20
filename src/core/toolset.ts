@@ -294,13 +294,15 @@ export class ToolLoadout {
     const matches: string[] = [];
     // Una captura del teléfono no necesita los esquemas del PC y de tres
     // controladores de iPhone. Conserva los destinos explícitos y el cargador.
+    const stardive = /\b(?:stardive|ictrl|movil_control)\b/i.test(text);
     const mobile =
-      this.#deferred.has('movil_control') &&
-      /\b(?:iphone|android|m[óo]vil|tel[ée]fono)\b/i.test(text);
+      stardive ||
+      (this.#deferred.has('movil_control') &&
+        /\b(?:iphone|android|m[óo]vil|tel[ée]fono)\b/i.test(text));
     const remoteScreen = mobile || /\b(?:tele|tv|televisi[óo]n|webos)\b/i.test(text);
     const desktop =
       /\b(?:pc|windows|ordenador|port[áa]til|escritorio|monitor|rat[óo]n|teclado)\b/i.test(text);
-    const alternate = /\b(?:wda|webdriveragent|ble|bluetooth|esp32|airplay|hidagent)\b/i.test(text);
+    const wda = /\b(?:wda|webdriveragent)\b/i.test(text);
     for (const [name, { spec }] of this.#deferred) {
       if (spec.pattern.global || spec.pattern.sticky) spec.pattern.lastIndex = 0;
       const matchesIntent =
@@ -313,7 +315,8 @@ export class ToolLoadout {
       )
         continue;
       if (remoteScreen && !desktop && name === 'computer') continue;
-      if (mobile && !alternate && (name === 'iphone' || name === 'iphone_pantalla')) continue;
+      if (mobile && name === 'iphone_pantalla' && (stardive || !wda)) continue;
+      if (stardive && name === 'iphone_orden') continue;
       matches.push(name);
     }
     return this.#activate(matches).added;

@@ -15,10 +15,8 @@ const KNOWN_UNWIRED: Record<string, string> = {
   'src/evolve/battery-case-env.ts':
     'lector del caso de la batería: scripts/evolve-battery-case.mjs lo carga antes que el asistente',
   'src/evals/battery.ts': 'solo evals (scripts/run-evals.mjs), no es del daemon',
-  'src/evals/harness.ts': 'solo evals (scripts/run-evals.mjs), no es del daemon',
   'src/evals/live.ts': 'solo evals (scripts/run-evals.mjs), no es del daemon',
   'src/evals/benchmark.ts': 'solo evals: nota benchmark reproducible del EvalReport',
-  'src/evals/nota.ts': 'solo evals: nota comparable en la puerta local (scripts/run-evals.mjs)',
   'src/evals/memoria-bucle.ts':
     'solo evals: puerta aprender→aplicar (test/memoria-bucle-evals.test.ts)',
   'src/tv/diagnostics.ts': 'rescate telnet de la tele (#145), solo manual; no se toca la TV',

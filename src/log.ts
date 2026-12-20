@@ -41,83 +41,38 @@ export function consoleThreshold(raw: string | undefined, fileThreshold: number)
     : Math.max(fileThreshold, LEVEL_ORDER[parsed.level]);
 }
 
-const STREAM_GUARD_SYM = Symbol.for('pa.log.streamErrorGuard');
-
-type GuardedWriteStream = NodeJS.WriteStream & {
-  [STREAM_GUARD_SYM]?: (err: unknown) => void;
-};
-
-let stdoutClosed = false;
-let stderrClosed = false;
-
-function isBrokenPipeError(err: unknown): boolean {
-  const code = (err as { code?: unknown } | null)?.code;
-  return code === 'EPIPE' || code === 'ERR_STREAM_DESTROYED';
-}
-
-function attachStreamErrorGuard(stream: GuardedWriteStream, markClosed: () => void): void {
-  const prev = stream[STREAM_GUARD_SYM];
-  if (prev) stream.off('error', prev);
-  const listener = (err: unknown): void => {
-    if (isBrokenPipeError(err)) {
-      markClosed();
-      return;
-    }
-    if (stream.listenerCount('error') <= 1) {
-      throw err;
-    }
-  };
-  stream[STREAM_GUARD_SYM] = listener;
-  stream.on('error', listener);
-}
-
-/** Registra listeners seguros una sola vez para EPIPE/ERR_STREAM_DESTROYED en consola. */
-export function ensureConsoleStreamGuards(): void {
-  attachStreamErrorGuard(process.stdout as GuardedWriteStream, () => {
-    stdoutClosed = true;
-  });
-  attachStreamErrorGuard(process.stderr as GuardedWriteStream, () => {
-    stderrClosed = true;
-  });
-}
-
-/** Para pruebas: reinicia el estado de cierre de stdout/stderr y reengancha los listeners. */
-export function resetLogConsoleForTest(): void {
-  stdoutClosed = false;
-  stderrClosed = false;
-  ensureConsoleStreamGuards();
-}
-
-function safeStreamWrite(
-  stream: NodeJS.WriteStream,
-  isClosed: () => boolean,
-  markClosed: () => void,
-  text: string,
-): void {
-  if (isClosed() || stream.destroyed || stream.writableEnded) return;
-  try {
-    stream.write(text);
-  } catch (err) {
-    if (isBrokenPipeError(err)) {
-      markClosed();
-      return;
-    }
-    throw err;
-  }
-}
-
-ensureConsoleStreamGuards();
-
 const consoleLevel = consoleThreshold(process.env.PA_LOG_CONSOLE, threshold);
-if (parsedLevel.invalid !== undefined) {
-  safeStreamWrite(
-    process.stderr,
-    () => stderrClosed,
-    () => {
-      stderrClosed = true;
-    },
-    `PA_LOG_LEVEL=${JSON.stringify(parsedLevel.invalid)} no es válido (debug | info | warn | error); uso info.\n`,
-  );
+
+/**
+ * stderr también puede romperse (tubería cerrada al redirigir la salida, p. ej.
+ * `pa doctor 2>&1 | head`): sin oyente, un EPIPE asíncrono en stderr tumbaba el
+ * proceso igual que antes en stdout. Se marca roto y se deja de escribir ahí;
+ * un error distinto de EPIPE/ERR_STREAM_DESTROYED no se oculta si nadie más
+ * escucha.
+ */
+let stderrBroken = false;
+if (typeof process.stderr?.on === 'function') {
+  process.stderr.on('error', (err: NodeJS.ErrnoException) => {
+    if (err?.code === 'EPIPE' || err?.code === 'ERR_STREAM_DESTROYED') {
+      stderrBroken = true;
+      return;
+    }
+    if (process.stderr.listenerCount('error') <= 1) throw err;
+  });
+}
+
+if (parsedLevel.invalid !== undefined && !stderrBroken) {
+  try {
+    process.stderr.write(
+      `PA_LOG_LEVEL=${JSON.stringify(parsedLevel.invalid)} no es válido (debug | info | warn | error); uso info.\n`,
+    );
+  } catch (err) {
+    const code = (err as NodeJS.ErrnoException)?.code;
+    if (code === 'EPIPE' || code === 'ERR_STREAM_DESTROYED') {
+      stderrBroken = true;
+    }
+    // El aviso de arranque nunca debe tumbar el proceso.
+  }
 }
 
 /**
@@ -276,6 +231,21 @@ function dedupeDecision(
 /** Las líneas fatales se escriben aunque el log del día esté lleno. */
 const FATAL = /^(uncaught exception|shutdown|startup failed)/;
 
+let stdoutBroken = false;
+if (typeof process.stdout?.on === 'function') {
+  process.stdout.on('error', (err: NodeJS.ErrnoException) => {
+    if (err?.code === 'EPIPE' || err?.code === 'ERR_STREAM_DESTROYED') {
+      stdoutBroken = true;
+    }
+  });
+}
+
+/** Para pruebas: vuelve a permitir escribir en stdout/stderr tras un EPIPE. */
+export function resetLogConsoleForTest(): void {
+  stdoutBroken = false;
+  stderrBroken = false;
+}
+
 function write(
   level: LogLevel,
   msg: string,
@@ -313,15 +283,15 @@ function write(
   // como launcher.stdout.log en Windows) tampoco recibe más: si no, el tope del día
   // no servía de nada y un bucle de errores llenaba el disco por la consola.
   const capped = room === 'skip' && !process.stdout.isTTY && !FATAL.test(msg);
-  if (toConsole && LEVEL_ORDER[level] >= consoleLevel && !capped) {
-    safeStreamWrite(
-      process.stdout,
-      () => stdoutClosed,
-      () => {
-        stdoutClosed = true;
-      },
-      `${line}\n`,
-    );
+  if (toConsole && LEVEL_ORDER[level] >= consoleLevel && !capped && !stdoutBroken) {
+    try {
+      process.stdout.write(`${line}\n`);
+    } catch (err) {
+      const code = (err as NodeJS.ErrnoException)?.code;
+      if (code === 'EPIPE' || code === 'ERR_STREAM_DESTROYED') {
+        stdoutBroken = true;
+      }
+    }
   }
 }
 
@@ -391,16 +361,24 @@ export function scrubLogText(text: string): string {
         /\b(?:sk-[A-Za-z0-9_-]+|gh[pousr]_[A-Za-z0-9_]+|github_pat_[A-Za-z0-9_]+|xox[baprs]-[A-Za-z0-9-]+)\b/g,
         '[redacted]',
       )
-      // Token de bot de Telegram (`123456789:AA…`, 35 caracteres tras los dos puntos) y
-      // clave de Google/Gemini (`AIza…`): fuera de una URL no los tapaba nada.
-      .replace(/\b\d{6,12}:[A-Za-z0-9_-]{35}(?![A-Za-z0-9_-])/g, '[redacted]')
-      .replace(/\bAIza[0-9A-Za-z_-]{35}(?![A-Za-z0-9_-])/g, '[redacted]')
+      // JWTs (header.payload.signature).
+      .replace(/\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{5,}\b/g, '[redacted]')
+      // Token de bot de Telegram (`123456789:AA…`, 30+ caracteres tras los dos puntos) y
+      // clave de Google/Gemini (`AIza…`, 30+ caracteres): fuera de una URL no los tapaba nada.
+      .replace(/\b\d{6,12}:[A-Za-z0-9_-]{30,}(?![A-Za-z0-9_-])/g, '[redacted]')
+      .replace(/\bAIza[0-9A-Za-z_-]{30,}(?![A-Za-z0-9_-])/g, '[redacted]')
+      // Parámetros secretos de PowerShell (`-Password …`, `-Token "…"`).
+      .replace(
+        /(\B-(?:Password|Pass|Token|ApiKey|Secret|Credential)(?:\s*:\s*|\s+))(?:"(?:\x60[^\r\n]|""|[^"\x60\r\n])*"|'(?:''|[^'\r\n])*'|[^\s;&|<>]+)/gi,
+        '$1[redacted]',
+      )
       // También en castellano: «contraseña: …», «clave=…».
       .replace(/\b(Bearer|Basic)\s+[A-Za-z0-9+/_=.:-]+/gi, '$1 [redacted]')
       .replace(
         /\b(password|passwd|passphrase|pwd|token|secret|api[_-]?key|authorization|cookie|set-cookie|contrase(?:ñ|n)a|clave)\s*[:=]\s*(?:"[^"\r\n]*"|'[^'\r\n]*'|[^\s,;]+)/gi,
         '$1=[redacted]',
       )
+
   );
 }
 

@@ -122,6 +122,53 @@ describe('orquestación multiagente', () => {
     expect(result.synthesis).toContain('repetido de «a»');
   });
 
+  it.each([
+    [undefined, 2],
+    [1, 1],
+    [4, 4],
+    [6, 6],
+    [8, 6],
+  ])('mantiene el límite efectivo del plan (pool %s, pico %s)', async (maxConcurrent, peak) => {
+    let entered = 0;
+    let active = 0;
+    let observedPeak = 0;
+    let release = () => {};
+    const barrier = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const pool = new SubagentPool(
+      {
+        run: async () => {
+          entered++;
+          observedPeak = Math.max(observedPeak, ++active);
+          await barrier;
+          active--;
+          return { text: 'Hallazgo', toolCalls: 1 };
+        },
+      },
+      maxConcurrent === undefined ? {} : { maxConcurrent },
+    );
+    const tool = createDelegateTool(pool, () => 0);
+    const pending = tool.execute('d1', {
+      task: 'Informe completo',
+      plan: Array.from({ length: 8 }, (_, i) => ({
+        id: `t${i}`,
+        title: `Tarea ${i}`,
+        task: `Investiga ${i}`,
+        budgetToolCalls: 1,
+      })),
+      budgetToolCalls: 8,
+    } as never);
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    const firstWave = entered;
+    release();
+    const res = await pending;
+    expect(tool.description).toContain(`hasta ${peak} simultáneas`);
+    expect(firstWave).toBe(peak);
+    expect(observedPeak).toBe(peak);
+    expect(res.details.orchestration).toMatchObject({ status: 'done', subtasks: 8, done: 8 });
+  });
+
   it('la tool delegate ejecuta un plan sobre el pool y devuelve síntesis y recibos', async () => {
     const pool = new SubagentPool(
       {

@@ -17,7 +17,7 @@ import { DESKTOP_ONLY_TOOLS } from '../src/platform.js';
 // Si cambias el catálogo a propósito, actualiza esto en la misma PR: es el contrato.
 const BEFORE = {
   machine: ['computer', 'shell', 'browser', 'checkout', 'write', 'media'],
-  desktop: ['computer', 'windows', 'ocr', 'system', 'shell', 'media', 'tv', 'iphone'],
+  desktop: ['computer', 'windows', 'ocr', 'system', 'shell', 'media', 'tv'],
   threadAllow: [
     'read',
     'list',

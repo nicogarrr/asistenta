@@ -87,3 +87,12 @@ export function redactSecrets(text: string): string {
     )
     .replace(/(password|passwd|pwd|token|secret|api[_-]?key)\s*[:=]\s*\S+/gi, '$1: [redactado]');
 }
+
+/** Lo mínimo de ImapFlow que usa el escaneo (los tests pasan uno falso). */
+export interface ImapLike {
+  connect(): Promise<unknown>;
+  mailboxOpen(path: string, opts: { readOnly: boolean }): Promise<unknown>;
+  search(query: Record<string, unknown>, opts: { uid: true }): Promise<number[] | false>;
+  fetchOne(uid: string, query: Record<string, unknown>, opts: { uid: true }): Promise<unknown>;
+  logout(): Promise<unknown>;
+}

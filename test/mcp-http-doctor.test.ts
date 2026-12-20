@@ -23,7 +23,7 @@ const doctor = () =>
 describe('pa doctor: servidores MCP por HTTP', () => {
   it('existe mcpHttpDoctorLines y pa doctor la usa', () => {
     expect(typeof doctor()).toBe('function');
-    const cli = readFileSync(new URL('../src/cli.ts', import.meta.url), 'utf8');
+    const cli = readFileSync(new URL('../src/daemon/comandos-locales.ts', import.meta.url), 'utf8'); // troceo PR5: doctorCommand vive ahí;
     const body = cli.slice(cli.indexOf('async function doctorCommand'));
     expect(body.slice(0, body.indexOf('\nfunction '))).toMatch(/await mcpHttpDoctorLines\(\)/);
   });

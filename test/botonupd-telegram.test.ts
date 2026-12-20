@@ -273,7 +273,11 @@ describe('botón Buscar actualización en Telegram', () => {
 });
 
 describe('dónde sale el botón (cableado en el daemon)', () => {
-  const cli = readFileSync(new URL('../src/cli.ts', import.meta.url), 'utf8');
+  // Troceo PR5: pressUpdateButton (spawn autoupdate) vive en comandos-locales;
+  // el cableado del botón sigue en cli.ts. Se lee el conjunto.
+  const cli =
+    readFileSync(new URL('../src/cli.ts', import.meta.url), 'utf8') +
+    readFileSync(new URL('../src/daemon/comandos-locales.ts', import.meta.url), 'utf8');
 
   it('el daemon atiende el botón con la misma comprobación de dueño que los demás', () => {
     // Botón, /actualizar y la herramienta «actualizarme» comparten pressUpdateButton.

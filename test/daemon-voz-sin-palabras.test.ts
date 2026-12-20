@@ -484,3 +484,60 @@ describe('ciclo de la nota de progreso', () => {
     expect(f.telegram.deleteMessage).toHaveBeenCalledOnce();
   });
 });
+
+describe('estado Stardive en Telegram, sin modelo', () => {
+  it('resuelve la misma pregunta del incidente mediante un único RPC de lectura', async () => {
+    const f = fixture();
+    vi.stubEnv('PA_MOVIL_PUENTE', '1');
+    vi.stubEnv('PA_MOVIL_PUENTE_TOKEN', 'fixture');
+    const rpc = vi.fn(async () => new Response('{"ok":true,"texto":"iPhone conectado"}'));
+    vi.stubGlobal('fetch', rpc);
+    try {
+      const m = { ...f.nota, audioFileId: undefined, text: 'Estas conectada a mi iphone?' };
+      await f.recibir(m);
+      expect(rpc).toHaveBeenCalledOnce();
+      expect(rpc).toHaveBeenCalledWith(
+        expect.stringMatching(/\/rpc$/u),
+        expect.objectContaining({ body: '{"plataforma":"iphone","accion":"estado"}' }),
+      );
+      expect(f.agentRun).not.toHaveBeenCalled();
+      expect(f.visible).toEqual(['Tu iPhone está conectado por Stardive.']);
+    } finally {
+      vi.unstubAllEnvs();
+      vi.unstubAllGlobals();
+    }
+  });
+});
+
+describe('Telegram: saludo literal del dueño', () => {
+  it.each(['Hola', '¡Hola!', 'BUENAS', 'Buenas tardes.'])(
+    'contesta a %s directamente, sin modelo ni acuse de progreso',
+    async (text) => {
+      const f = fixture();
+      const mensaje = { ...f.nota, audioFileId: undefined, text };
+      await f.recibir(mensaje);
+      expect(f.deps.say).toHaveBeenCalledOnce();
+      expect(f.deps.say).toHaveBeenCalledWith(mensaje, '¡Hola! ¿En qué te ayudo?', { quote: true });
+      expect(f.agentRun).not.toHaveBeenCalled();
+      expect(f.telegram.send).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each([
+    { text: 'Hola, mira esto' },
+    { text: 'hola?', replyToMessageId: 'anterior' },
+    { text: 'Hola', replyToMessageId: 'anterior' },
+    { text: 'Hola', forwardedFrom: 'otro chat' },
+    { text: 'Hola', linkUrls: ['https://example.test/'] },
+    { text: 'Hola', isGroup: true },
+    { text: 'Hola', userId: '8' },
+    { text: 'Hola', agenteId: 'especialista' },
+    { text: 'Sí' },
+    { text: 'No' },
+  ])('mantiene el turno de $text cuando tiene otro contexto o significado', async (cambio) => {
+    const f = fixture();
+    await f.recibir({ ...f.nota, audioFileId: undefined, ...cambio });
+    expect(f.visible).not.toContain('¡Hola! ¿En qué te ayudo?');
+    expect(f.agentRun).toHaveBeenCalledOnce();
+  });
+});

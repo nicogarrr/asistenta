@@ -2,19 +2,21 @@ import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSy
 import { dirname } from 'node:path';
 import { setAsideCorrupt, uniqueTmpPath } from '../fs-tmp.js';
 import { log } from '../log.js';
-import { CONECTORES, type Estado, type Ficha, USO_MAX, type UsoRegistro } from './ficha.js';
+import {
+  CONECTORES,
+  type Estado,
+  type Ficha,
+  fechaValida as fecha,
+  ID_VALIDO,
+  type PersistenciaFichas,
+  type PersistenciaUsos,
+  USO_MAX,
+  type UsoRegistro,
+  usoValido,
+} from './ficha.js';
 
-/**
- * Persistencia de las fichas de /conexiones. Guarda SOLO metadatos (id, conector, cuenta,
- * estado, alcances, recursos, fechas): jamás un token, que vive únicamente en el vault.
- * Sin esto, un reinicio borraba las fichas y dejaba tokens huérfanos en el vault.
- */
-export interface PersistenciaFichas {
-  /** Fichas guardadas, ya validadas. Un fichero ilegible se aparta y se arranca vacío. */
-  cargar(): Ficha[];
-  /** Escribe todas las fichas de forma atómica. Puede lanzar: quien llama decide. */
-  guardar(fichas: readonly Ficha[]): void;
-}
+export type { PersistenciaFichas, PersistenciaUsos } from './ficha.js';
+export { usoValido } from './ficha.js';
 
 const ESTADOS: readonly Estado[] = [
   'no_conectada',
@@ -23,10 +25,6 @@ const ESTADOS: readonly Estado[] = [
   'caducada',
   'revocada',
 ];
-const ID_VALIDO = /^[a-z0-9-]{1,40}$/;
-
-const fecha = (v: unknown): number | null =>
-  typeof v === 'number' && Number.isFinite(v) && v >= 0 ? v : null;
 
 /** Una ficha del disco, o null si no vale. Nunca concede más de lo que v1 permite (solo leer). */
 export function fichaValida(raw: unknown): Ficha | null {
@@ -116,55 +114,6 @@ export function persistenciaEnFichero(file: string): PersistenciaFichas {
       }
       renameSync(tmp, file);
     },
-  };
-}
-
-/** Dónde se guarda el historial de usos (sin tokens ni contenido de terceros). */
-export interface PersistenciaUsos {
-  cargar(): UsoRegistro[];
-  guardar(usos: readonly UsoRegistro[]): void;
-}
-
-const RECURSO_VALIDO = /^[A-Za-z0-9_.-]{1,100}\/[A-Za-z0-9_.-]{1,100}$/;
-const MOTIVO_MAX = 120;
-
-function sinControl(v: string): string {
-  let out = '';
-  for (const ch of v) {
-    const c = ch.codePointAt(0) ?? 0;
-    const raro =
-      c <= 0x1f ||
-      (c >= 0x7f && c <= 0x9f) ||
-      (c >= 0x200b && c <= 0x200f) ||
-      (c >= 0x2028 && c <= 0x202e) ||
-      (c >= 0x2066 && c <= 0x2069);
-    out += raro ? ' ' : ch;
-  }
-  return out.replace(/\s+/g, ' ').trim();
-}
-
-/**
- * Un uso listo para guardar o mostrar: ficha con id válido, acción conocida, recurso solo si
- * tiene forma de «dueño/repo» (si no, se descarta), motivo en una línea y con tope. Devuelve
- * null si no vale. Nunca lleva un token ni texto largo de terceros.
- */
-export function usoValido(raw: unknown): UsoRegistro | null {
-  if (typeof raw !== 'object' || raw === null) return null;
-  const r = raw as Record<string, unknown>;
-  const at = fecha(r.at);
-  if (at === null) return null;
-  if (typeof r.ficha !== 'string' || !ID_VALIDO.test(r.ficha)) return null;
-  if (r.accion !== 'leer' && r.accion !== 'escribir') return null;
-  if (typeof r.motivo !== 'string' || typeof r.ok !== 'boolean') return null;
-  const recurso =
-    typeof r.recurso === 'string' && RECURSO_VALIDO.test(r.recurso) ? r.recurso : null;
-  return {
-    at,
-    ficha: r.ficha,
-    accion: r.accion,
-    recurso,
-    motivo: sinControl(r.motivo).slice(0, MOTIVO_MAX),
-    ok: r.ok,
   };
 }
 

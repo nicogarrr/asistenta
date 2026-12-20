@@ -84,6 +84,7 @@ import {
 import type { NudgeTracker } from '../memory/usermodel.js';
 import type { WorkstreamStore } from '../memory/workstreams.js';
 import { looksLikeCredential, type MemoryStore, memoryScopesFor } from '../memory.js';
+import { RecibosFinalesMovil } from '../movil/recibos.js';
 import { runOcrJob } from '../ocrdoc/job.js';
 import { windowsDeps } from '../ocrdoc/windows.js';
 import { paths } from '../paths.js';
@@ -99,7 +100,7 @@ import type { ProjectContextStore } from '../project-context.js';
 import type { Encargos } from '../recuperacion/encargos.js';
 import type { LastTurns } from '../retry-turn.js';
 import { ocrAvailable, ocrImage } from '../screen/ocr.js';
-import type { RepeatTracker } from '../skills/repeats.js';
+import { conversationRepeatId, type RepeatTracker } from '../skills/repeats.js';
 import type { SkillStore } from '../skills/store.js';
 import { conVistaPrincipal, parDeTareas } from '../tasks/vista-principal.js';
 import { sliceSafe } from '../text.js';
@@ -131,6 +132,12 @@ import { type TurnOutput, withSpecialistNote } from './panel-chat.js';
 import { ProgressMilestones } from './progress-milestone.js';
 import type { PurchaseApprovals } from './purchase-approvals.js';
 import type { DurableMessageThread } from './reply-threads.js';
+import {
+  estadoStardive,
+  HERRAMIENTAS_STARDIVE,
+  stardiveParaTurno,
+  tipoTurnoStardive,
+} from './stardive-turn.js';
 import { DraftStream } from './telegram-stream.js';
 import type { ThreadOutputs } from './thread-context.js';
 import type { Thread } from './thread-tools.js';
@@ -397,8 +404,19 @@ export function createRunTurn(deps: RunTurnDeps) {
      * screenshot actions) but it can no longer forget the first one, and the user gets
      * to see the machine while the agent is still working on it.
      */
+    let herramientaStardive = false;
+    const candidataStardive =
+      !opts.external &&
+      !opts.panel &&
+      !opts.backgroundReceipt &&
+      opts.autoRetry === undefined &&
+      !inbound.agenteId &&
+      inbound.account === telegram.account;
+    const tipoStardive = candidataStardive ? tipoTurnoStardive(inbound, vigilanteOwnerId) : null;
+    const sigueActivo = () =>
+      thread.active && thread.generation === generation && !out?.signal?.aborted;
     // Una nota de subtarea puede mencionar la pantalla sin pedir una foto.
-    if (!out && !opts.backgroundReceipt && wantsScreenshot(inbound.text)) {
+    if (!tipoStardive && !out && !opts.backgroundReceipt && wantsScreenshot(inbound.text)) {
       if (wantsTvScreenshot(inbound.text)) {
         // «enséñame la pantalla de la tele» (o «ponme un vídeo»): la captura es de la
         // TELE por SSAP, no del escritorio del PC.
@@ -500,6 +518,50 @@ export function createRunTurn(deps: RunTurnDeps) {
     let draftStream: DraftStream | null = null;
     let discardDraft: () => Promise<void> = async () => {};
     try {
+      if (tipoStardive === 'estado') {
+        const texto = await estadoStardive();
+        if (sigueActivo()) {
+          log.info('stardive: consulta de estado sin modelo');
+          await tell(inbound, texto, { quote: true });
+        }
+        return;
+      }
+
+      // Un saludo literal en el DM del dueño no necesita modelo: evita que
+      // devuelva una nota de actividad en vez de hablarle a la persona.
+      // No tratar «sí/no», citas, agentes vinculados o mensajes con contenido
+      // adicional como cortesías: pueden ser respuestas o turnos de trabajo.
+      if (
+        inbound.authorised &&
+        !inbound.isGroup &&
+        !inbound.agenteId &&
+        !inbound.replyToMessageId &&
+        !inbound.replyQuote &&
+        !inbound.replyQuotePart &&
+        !inbound.forwardedFrom &&
+        !inbound.linkUrls?.length &&
+        !inbound.images?.length &&
+        !inbound.albumMessageIds?.length &&
+        !kind &&
+        !opts.images?.length &&
+        !opts.external &&
+        !opts.out &&
+        !opts.panel &&
+        !opts.spoken &&
+        opts.autoRetry === undefined &&
+        generation === thread.generation &&
+        isOwnerDm(inbound, vigilanteOwnerId) &&
+        text === inbound.text &&
+        /^¡?(?:hola|buenas|buenos días|buenas tardes|buenas noches)[!.]*$/iu.test(text.trim())
+      ) {
+        const saludo = '¡Hola! ¿En qué te ayudo?';
+        if (await tell(inbound, saludo, { quote: true })) {
+          safeRemember(() => {
+            if (sessionId) sessions.addTurn(sessionId, 'assistant', saludo);
+          });
+        }
+        return;
+      }
       let images = opts.images;
       let photoDownloadNote = '';
       if (!images?.length && inbound.photoFileId) {
@@ -1012,9 +1074,11 @@ export function createRunTurn(deps: RunTurnDeps) {
         !out && !opts.external && isOwnerDm(inbound, vigilanteOwnerId)
           ? new DraftStream({
               stream: (text) =>
-                telegram.streamDraft(Number(inbound.chatId), inbound.threadId, text, {
-                  session: inbound.messageId,
-                }),
+                sigueActivo()
+                  ? telegram.streamDraft(Number(inbound.chatId), inbound.threadId, text, {
+                      session: inbound.messageId,
+                    })
+                  : Promise.resolve(null),
               clean: (text) => cleanForTelegram(stripVoicePrefix(text)),
               onError: (err) =>
                 log.warn('telegram draft stream failed, final will send normally', {
@@ -1024,7 +1088,7 @@ export function createRunTurn(deps: RunTurnDeps) {
           : null;
       /** Borra el borrador si el turno no llega a responder (stop, reintento). */
       discardDraft = async (): Promise<void> => {
-        const draftId = await draftStream?.settle().catch(() => null);
+        const draftId = await draftStream?.discard().catch(() => null);
         if (draftId) await telegram.deleteMessage(inbound.chatId, draftId).catch(() => {});
       };
       /** Especialistas que hicieron algo en este turno (Telegram los dice al final). */
@@ -1033,6 +1097,7 @@ export function createRunTurn(deps: RunTurnDeps) {
       // Ruta aprendida: solo el dueño, solo texto escrito tal cual (sin voz, fotos ni citas).
       const routeAsked =
         routesOn() &&
+        !tipoStardive &&
         !opts.external &&
         prompt === text &&
         !images?.length &&
@@ -1048,6 +1113,7 @@ export function createRunTurn(deps: RunTurnDeps) {
         afirmacionTvSinPrueba(f, pendientesTv, recibosTv),
       );
       const runHooks: RunHooks = {
+        ...(tipoStardive === 'control' ? { toolScope: HERRAMIENTAS_STARDIVE } : {}),
         ...(out?.signal ? { signal: out.signal } : {}),
         ...(routeMatch ? { route: routeMatch } : {}),
         // /voz: el texto según llega, para empezar a hablar con la primera
@@ -1055,6 +1121,7 @@ export function createRunTurn(deps: RunTurnDeps) {
         ...(out?.delta || draftStream
           ? {
               onTextDelta: (raw: string) => {
+                if (!sigueActivo()) return;
                 const delta = revisorTv.delta(envio.delta(filterDelta(raw)));
                 if (!delta) return;
                 out?.delta?.(delta);
@@ -1095,6 +1162,38 @@ export function createRunTurn(deps: RunTurnDeps) {
       // Preparar el turno puede haber esperado apuntes u otros datos: ni una
       // petición de voz interrumpida ni una generación antigua arrancan el agente.
       if (out?.signal?.aborted || thread.generation !== generation) return;
+      if (
+        candidataStardive &&
+        /\b(?:iphone|android|stardive|ictrl|movil_control)\b/iu.test(inbound.text)
+      ) {
+        const tool = stardiveParaTurno({
+          chatKey: thread.chatKey,
+          cuenta: telegram.account,
+          ownerId: vigilanteOwnerId,
+          inbound,
+          sigueActivo,
+          plataforma:
+            tipoStardive === 'control' && /\biphone\b/iu.test(inbound.text) ? 'iphone' : undefined,
+          recibos: () =>
+            new RecibosFinalesMovil(
+              join(paths.state, 'movil', 'recibos.sqlite3'),
+              (process.env.PA_MOVIL_PUENTE_TOKEN ?? '').trim(),
+            ),
+        });
+        if (tool) {
+          thread.agent.registerFactoryTool(tool);
+          herramientaStardive = true;
+        }
+      }
+      if (tipoStardive === 'control' && !herramientaStardive) {
+        await discardDraft();
+        await tell(
+          inbound,
+          'Stardive no está disponible en este turno. No he probado el ordenador.',
+          { quote: true },
+        );
+        return;
+      }
       result = await measureQaTurn(
         opts.panel || opts.out || opts.external || opts.autoRetry !== undefined
           ? undefined
@@ -1197,12 +1296,6 @@ export function createRunTurn(deps: RunTurnDeps) {
       const { learned, refined } = learnFromRun(skills, result, learnDay);
       if (learned.length) log.info('lessons saved', { thread: thread.name, ids: learned });
       if (refined.length) log.info('skills refined in use', { thread: thread.name, ids: refined });
-      // Receta repetida: solo al dueño, una línea al final; dice sí con skills accept.
-      if (result.error === null && isOwnerDm(inboundFor(thread), vigilanteOwnerId)) {
-        const offer = skillRepeats.observe(result.steps, skills.list());
-        if (offer) result = { ...result, text: `${result.text}\n\n${offer.line}`.trim() };
-      }
-
       // Velocidad para /estado: desde que llegó el mensaje hasta la respuesta.
       const doneAt = Date.now();
       const receivedMs = Date.parse(inbound.receivedAt);
@@ -1350,6 +1443,23 @@ export function createRunTurn(deps: RunTurnDeps) {
       }
       // The answer itself joins the session record: it is what /buscar reads back
       // when the user asks "what did you tell me about that?".
+      // La automatización observa turnos terminados, no citas, tareas de fondo ni reintentos fallidos.
+      const completedResult = result;
+      if (text2 && !doneNote && !out?.signal?.aborted && thread.generation === generation) {
+        safeRemember(() => {
+          const id = conversationRepeatId({
+            stateDir: paths.state,
+            inbound,
+            ownerId: vigilanteOwnerId,
+            external: Boolean(opts.external || opts.backgroundReceipt),
+            tainted: thread.gate.taintOf(thread.key) !== null,
+            panel: Boolean(opts.panel || out),
+          });
+          if (!id) return;
+          const draft = skillRepeats.observeConversation(id, completedResult, skills.list());
+          if (draft) log.info('repeated skill draft saved', { id: draft });
+        });
+      }
       const finalText = result.text;
       safeRemember(() => sessions.addTurn(sessionId, 'assistant', finalText));
       // Y una línea en el diario del día (memoria/episodios/AAAA-MM-DD.md), al momento.
@@ -1536,6 +1646,7 @@ export function createRunTurn(deps: RunTurnDeps) {
       });
     } finally {
       finished = true;
+      if (herramientaStardive) thread.agent.unregisterFactoryTool('movil_control');
       thread.active = false;
       turnWatchdog.end(thread.key);
       clearInterval(typing);

@@ -337,8 +337,8 @@ export const HELP_SECTIONS: HelpSection[] = [
       },
       { command: 'tailscale', description: 'si el panel y la voz van desde el móvil' },
       { command: 'panel', description: 'el panel dentro de Telegram (con Tailscale)' },
+      { command: 'llamar', description: 'abrir la llamada de voz en el móvil' },
       { command: 'voz', description: 'hablar conmigo desde el móvil (con Tailscale)' },
-      { command: 'llamar', description: 'llamada en vivo conmigo desde el móvil (con Tailscale)' },
       { command: 'atajos', description: 'Siri, botón de acción y Compartir en el iPhone' },
       {
         command: 'iphone',

@@ -10,6 +10,7 @@ import type {
   ApprovalRequest,
   ChannelAdapter,
   ChannelHandlers,
+  ChannelRegistryLike,
   Inbound,
   Outbound,
 } from './types.js';
@@ -39,7 +40,7 @@ const JOURNAL_DEDUP_CHANNELS = new Set([
  * answerable from Telegram, and vice versa. Keyed by request id, and every pending
  * request is cleared on expiry so nothing can await forever.
  */
-export class ChannelRegistry {
+export class ChannelRegistry implements ChannelRegistryLike {
   readonly #adapters = new Map<string, ChannelAdapter>();
   readonly #pending = new Map<string, ApprovalRequest>();
   readonly #events = new EventEmitter();

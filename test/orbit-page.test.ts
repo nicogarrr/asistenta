@@ -400,3 +400,68 @@ describe('Orbit: la captura es optativa y solo en la vista activa', () => {
     expect(ui.camara).not.toHaveBeenCalled();
   });
 });
+
+describe('Orbit: entrada al asistente de cuentas', () => {
+  it('ofrece Gmail y GitHub incluso sin conectores, sin formularios de credenciales', () => {
+    const { document } = parseHTML(orbitPage());
+    const cuentas = document.querySelector('#cuentas');
+    expect(cuentas?.querySelector('summary')?.textContent).toBe('Conectar cuentas');
+    expect(
+      Array.from(cuentas?.querySelectorAll('.cuentas-app > summary') ?? []).map(
+        (s) => s.textContent,
+      ),
+    ).toEqual(['Gmail', 'GitHub', 'Calendario, Drive y Telegram']);
+    expect(cuentas?.textContent).toContain('/conexiones → Conectar una app → Gmail');
+    expect(cuentas?.textContent).toContain('/conexiones → Conectar una app → GitHub');
+    expect(cuentas?.querySelectorAll('input, form')).toHaveLength(0);
+    for (const link of Array.from(cuentas?.querySelectorAll('a') ?? [])) {
+      expect(link.getAttribute('href')).toMatch(/^https:\/\/github\.com\/nicogarrr\/asistenta\//);
+      expect(link.getAttribute('rel')).toBe('noopener noreferrer');
+      expect(link.getAttribute('href')).not.toContain('t=');
+    }
+  });
+});
+
+describe('Orbit: panel de correo legible', () => {
+  it('abre Correo sin escribir ni activar el micro y pinta asunto, remitente y estado separados', async () => {
+    const ui = montar();
+    ui.porId('accesos').querySelector<HTMLButtonElement>('[data-orden="correo"]')?.click();
+    expect(ui.peticiones).toHaveLength(1);
+    expect(ui.camara).not.toHaveBeenCalled();
+    ui.peticiones[0]?.responder({
+      cerrarTodo: false,
+      resumen: 'Correo: 2 correos recientes',
+      paneles: [
+        {
+          intent: 'correo',
+          titulo: 'Correo',
+          lineas: ['2 correos recientes', 'Texto alternativo que no se repite'],
+          correo: [
+            {
+              asunto: 'Re: presupuesto <img src=x>',
+              remitente: 'Ana',
+              fecha: '18 dic',
+              leido: false,
+            },
+            { asunto: 'Sin asunto', remitente: 'RSS', fecha: null, leido: true },
+          ],
+        },
+      ],
+    });
+    await tick();
+    const filas = ui.paneles.querySelectorAll('.correo-fila');
+    expect(filas).toHaveLength(2);
+    expect(filas[0]?.querySelector('.correo-asunto')?.textContent).toBe(
+      'Re: presupuesto <img src=x>',
+    );
+    expect(filas[0]?.querySelector('.correo-meta')?.textContent).toBe('Ana · 18 dic');
+    expect(filas[0]?.querySelector('.correo-estado')?.textContent).toBe('Sin leer');
+    expect(filas[1]?.querySelector('.correo-estado')).toBeNull();
+    expect(ui.paneles.querySelector('img')).toBeNull();
+    expect(ui.paneles.textContent).not.toContain('2 correos recientes');
+    expect(ui.paneles.querySelector('a')?.getAttribute('href')).toBe(
+      'https://mail.google.com/mail/',
+    );
+    expect(ui.porId('cam').hasAttribute('hidden')).toBe(true);
+  });
+});

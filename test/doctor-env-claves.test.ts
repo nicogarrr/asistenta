@@ -63,7 +63,10 @@ describe('pa doctor: claves del .env que Asistenta no conoce', () => {
   });
 
   it('pa doctor la muestra', () => {
-    const cli = readFileSync(join(import.meta.dirname, '..', 'src', 'cli.ts'), 'utf8');
+    const cli = readFileSync(
+      join(import.meta.dirname, '..', 'src', 'daemon', 'comandos-locales.ts'),
+      'utf8',
+    ); // troceo PR5: doctorCommand vive ahí;
     expect(cli).toMatch(/envUnknownKeysDoctorLine\(\)/);
   });
 });

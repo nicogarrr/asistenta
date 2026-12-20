@@ -112,10 +112,11 @@ describe('recetas repetidas', () => {
     expect(Object.keys(saved.entries).length).toBe(MAX_TRACKED);
   });
 
-  it('cli.ts añade la oferta solo en el chat del dueño', () => {
-    expect(runTurnSrc).toContain('skillRepeats.observe(result.steps');
-    expect(runTurnSrc).toMatch(
-      /isOwnerDm\(inboundFor\(thread\), vigilanteOwnerId\)\) \{\s+const offer = skillRepeats/,
+  it('el turno usa el modo aislado, no crea ofertas activables', () => {
+    expect(runTurnSrc).toContain('conversationRepeatId({');
+    expect(runTurnSrc).toContain(
+      'skillRepeats.observeConversation(id, completedResult, skills.list())',
     );
+    expect(runTurnSrc).not.toContain('skillRepeats.observe(result.steps');
   });
 });

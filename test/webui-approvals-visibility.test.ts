@@ -16,13 +16,13 @@ function montar(token: string) {
   const fuente = `var ocultaDesde = 0;\n${funcion(html, 'alCambiarVisibilidad')}\nreturn alCambiarVisibilidad;`;
   const cambiar = new Function(
     'document',
-    'token',
+    'sesionEstado',
     'cargarAprobacionesEnSilencio',
     'cargarRutinas',
     fuente,
   )(
     documento,
-    token,
+    token ? 'ok' : 'sin',
     () => {
       cargas += 1;
     },

@@ -2,8 +2,9 @@ import { type AvatarConfig, avatarConfig, escapeHtml, renderAvatarScript } from 
 import { renderBargeInScript } from './barge-in.js';
 import { renderEntornoLlamadaScript } from './entorno-llamada.js';
 import { renderMiniAppReadyScript } from './miniapp.js';
+import { renderSesionScript } from './sesion-cliente.js';
 import { VOZ_ENCARGO_JS } from './voz-encargo.js';
-import { renderVozLiveClientScript } from './voz-live-client.js';
+import { VOZ_LLAMADA_JS } from './voz-llamada.js';
 import { VOZ_WAV_JS } from './voz-wav.js';
 /**
  * /voz: hablar con Asistenta desde el móvil (Mini App de Telegram con /voz, o el
@@ -14,7 +15,7 @@ import { VOZ_WAV_JS } from './voz-wav.js';
  * mientras habla interrumpe al instante (barge-in) y vuelve a escuchar.
  * Página estática sin CDN, como el panel; el micrófono exige https (Tailscale Serve).
  */
-export function renderVozPage(cfg: AvatarConfig = avatarConfig()): string {
+export function renderVozPage(cfg: AvatarConfig = avatarConfig(), vozLive = false): string {
   const nombre = escapeHtml(cfg.nombre);
   return `<!doctype html>
 <html lang="es">
@@ -32,23 +33,30 @@ export function renderVozPage(cfg: AvatarConfig = avatarConfig()): string {
 <style>
   :root {
     color-scheme: dark;
-    --bg: #0b1118;
-    --surface: #131d28;
-    --surface-2: #1a2a3a;
-    --border: #223447;
-    --text: #e8eef3;
-    --muted: #93a7b9;
-    --accent: #38bdf8;
-    --rec: #ef4444;
+    --bg: #050a12;
+    --surface: #0b1522;
+    --surface-2: #102033;
+    --border: #1b3147;
+    --text: #e9f3fb;
+    --muted: #92adc4;
+    --accent: #38f2e6;
+    --rec: #fb7185;
     --speak: #34d399;
-    --think: #f59e0b;
+    --think: #fbbf24;
     --nivel: 0;
   }
   * { box-sizing: border-box; }
   body {
     margin: 0;
     font: 17px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
-    background: radial-gradient(900px 460px at 50% 100%, #10253a 0%, var(--bg) 65%);
+    background-color: var(--bg);
+    background-image:
+      radial-gradient(920px 520px at 50% 104%, rgba(56, 242, 230, 0.14) 0%, transparent 62%),
+      radial-gradient(840px 440px at 14% -8%, rgba(56, 189, 248, 0.13) 0%, transparent 60%),
+      linear-gradient(to right, rgba(56, 242, 230, 0.035) 1px, transparent 1px),
+      linear-gradient(to bottom, rgba(56, 242, 230, 0.035) 1px, transparent 1px);
+    background-size: auto, auto, 32px 32px, 32px 32px;
+    background-attachment: fixed;
     color: var(--text);
     display: flex;
     flex-direction: column;
@@ -56,42 +64,155 @@ export function renderVozPage(cfg: AvatarConfig = avatarConfig()): string {
     min-height: 100dvh;
   }
   .cabecera-voz {
-    display: flex; align-items: center; gap: 10px;
-    padding: calc(10px + env(safe-area-inset-top, 0px)) 16px 6px;
+    position: sticky;
+    top: 0;
+    z-index: 10;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 10px;
+    padding: calc(10px + env(safe-area-inset-top, 0px)) 16px 10px;
     font-weight: 700;
+    background: rgba(11, 21, 34, 0.72);
+    backdrop-filter: blur(14px);
+    -webkit-backdrop-filter: blur(14px);
+    border-bottom: 1px solid rgba(56, 242, 230, 0.18);
+    box-shadow: 0 4px 24px rgba(0, 0, 0, 0.35);
   }
   .cabecera-voz img { border-radius: 10px; }
-  .cabecera-voz a { margin-left: auto; color: var(--accent); text-decoration: none; font-weight: 400; }
   .avatar-voz {
     width: 40px; height: 40px; border-radius: 13px; flex: none;
     display: grid; place-items: center;
     font-size: 20px; font-weight: 700;
     color: var(--avatar-color, var(--accent));
-    border: 1px solid var(--avatar-color, var(--border));
-    background: var(--surface);
+    border: 1px solid var(--avatar-color, rgba(56, 242, 230, 0.35));
+    background: linear-gradient(145deg, var(--surface-2), var(--surface));
+    box-shadow: inset 0 0 12px rgba(56, 242, 230, 0.12);
   }
-  .cabecera-voz .nombre { font-weight: 700; }
-  .cabecera-voz a { margin-left: auto; color: var(--accent); font-size: 15px; }
-  .continuidad-voz { margin: 0 16px; }
-  .continuidad-voz button {
-    min-height: 44px; padding: 6px 12px; border-radius: 10px; border: 1px solid var(--border);
-    font: inherit; font-size: 15px; background: var(--surface); color: var(--accent);
+  .cabecera-voz .nombre { font-weight: 700; letter-spacing: 0.01em; }
+  .cabecera-voz a {
+    color: var(--accent);
+    text-decoration: none;
+    font-size: 14px;
+    font-weight: 600;
+    padding: 6px 12px;
+    border-radius: 999px;
+    border: 1px solid rgba(56, 242, 230, 0.24);
+    background: rgba(16, 32, 51, 0.72);
+    transition: background-color 160ms ease, border-color 160ms ease, box-shadow 160ms ease;
+  }
+  .cabecera-voz a:first-of-type { margin-left: auto; }
+  .cabecera-voz a:hover, .cabecera-voz a:focus-visible {
+    background: rgba(56, 242, 230, 0.14);
+    border-color: rgba(56, 242, 230, 0.55);
+    box-shadow: 0 0 12px rgba(56, 242, 230, 0.2);
+    outline: none;
+  }
+  .chip-modo {
+    display: inline-flex;
+    align-items: center;
+    padding: 4px 10px;
+    border-radius: 999px;
+    border: 1px solid rgba(56, 242, 230, 0.34);
+    background: rgba(8, 24, 38, 0.85);
+    color: var(--accent);
+    font-size: 13px;
+    font-weight: 600;
+    letter-spacing: 0.04em;
+    white-space: nowrap;
+  }
+  .btn-cabecera {
+    min-height: 36px;
+    padding: 6px 12px;
+    border-radius: 999px;
+    border: 1px solid var(--border);
+    background: rgba(11, 21, 34, 0.86);
+    color: var(--text);
+    font: inherit;
+    font-size: 13px;
+    font-weight: 600;
     cursor: pointer;
+    transition: background-color 160ms ease, border-color 160ms ease, box-shadow 160ms ease, color 160ms ease;
+  }
+  .btn-cabecera:hover, .btn-cabecera:focus-visible {
+    border-color: rgba(56, 242, 230, 0.55);
+    background: rgba(56, 242, 230, 0.12);
+    color: var(--accent);
+    box-shadow: 0 0 12px rgba(56, 242, 230, 0.18);
+    outline: none;
+  }
+  .continuidad-voz { margin: 10px 16px 0; }
+  .continuidad-voz button {
+    min-height: 44px; padding: 8px 14px; border-radius: 999px;
+    border: 1px solid rgba(56, 242, 230, 0.26);
+    font: inherit; font-size: 14px; font-weight: 500;
+    background: rgba(11, 21, 34, 0.78);
+    backdrop-filter: blur(10px);
+    -webkit-backdrop-filter: blur(10px);
+    color: var(--accent);
+    cursor: pointer;
+    transition: background-color 160ms ease, border-color 160ms ease, box-shadow 160ms ease;
+  }
+  .continuidad-voz button:hover:not(:disabled), .continuidad-voz button:focus-visible {
+    background: rgba(56, 242, 230, 0.12);
+    border-color: rgba(56, 242, 230, 0.55);
+    box-shadow: 0 0 14px rgba(56, 242, 230, 0.16);
+    outline: none;
   }
   .continuidad-voz button:disabled { opacity: .65; cursor: progress; }
   #estado-ultimo-encargo { color: var(--muted); font-size: 15px; overflow-wrap: anywhere; max-width: 62ch; }
   #estado-ultimo-encargo:not(:empty) { margin-top: 6px; }
-  main { flex: 1; padding: 16px; overflow-y: auto; display: flex; flex-direction: column; gap: 8px; }
-  .yo, .ella { margin: 0; padding: 10px 14px; border-radius: 14px; max-width: 88%; white-space: pre-wrap; word-break: break-word; }
-  .yo { background: #1c3a54; border: 1px solid #2a5579; margin-left: auto; }
-  .ella { background: var(--surface); border: 1px solid var(--border); }
+  main { flex: 1; padding: 16px; overflow-y: auto; display: flex; flex-direction: column; gap: 10px; }
+  .yo, .ella {
+    margin: 0; padding: 11px 15px; border-radius: 16px; max-width: 88%;
+    white-space: pre-wrap; word-break: break-word;
+    backdrop-filter: blur(8px);
+    -webkit-backdrop-filter: blur(8px);
+    box-shadow: 0 4px 16px rgba(0, 0, 0, 0.25);
+  }
+  .yo {
+    background: linear-gradient(135deg, rgba(16, 48, 72, 0.84), rgba(11, 29, 46, 0.88));
+    border: 1px solid rgba(56, 242, 230, 0.28);
+    margin-left: auto;
+  }
+  .ella {
+    background: rgba(11, 21, 34, 0.78);
+    border: 1px solid var(--border);
+  }
+  .ella .texto-voz {
+    display: block;
+  }
+  .btn-copiar-voz {
+    display: inline-flex;
+    align-items: center;
+    margin-top: 8px;
+    padding: 4px 10px;
+    border-radius: 999px;
+    border: 1px solid rgba(56, 242, 230, 0.28);
+    background: rgba(16, 32, 51, 0.85);
+    color: var(--accent);
+    font: inherit;
+    font-size: 13px;
+    font-weight: 600;
+    line-height: 1.3;
+    cursor: pointer;
+    transition: background-color 160ms ease, border-color 160ms ease, box-shadow 160ms ease;
+  }
+  .btn-copiar-voz:hover, .btn-copiar-voz:focus-visible {
+    background: rgba(56, 242, 230, 0.14);
+    border-color: rgba(56, 242, 230, 0.65);
+    box-shadow: 0 0 0 3px rgba(56, 242, 230, 0.16);
+    outline: none;
+  }
   footer {
     padding: 16px 16px calc(16px + env(safe-area-inset-bottom, 0px));
     display: grid;
     gap: 10px;
     justify-items: center;
-    border-top: 1px solid var(--border);
-    background: rgba(11, 17, 24, 0.85);
+    border-top: 1px solid rgba(56, 242, 230, 0.16);
+    background: rgba(5, 10, 18, 0.82);
+    backdrop-filter: blur(14px);
+    -webkit-backdrop-filter: blur(14px);
   }
   .estado-fila { display: inline-flex; align-items: center; gap: 8px; min-height: 1.5em; }
   .estado-punto {
@@ -104,69 +225,139 @@ export function renderVozPage(cfg: AvatarConfig = avatarConfig()): string {
   .estado-punto[data-fase="hablando"] { background: var(--speak); box-shadow: 0 0 10px var(--speak); }
   .orbe-caja {
     position: relative;
-    width: 156px;
-    height: 156px;
+    width: 172px;
+    height: 172px;
     display: grid;
     place-items: center;
   }
   .orbe-halo {
     position: absolute;
-    inset: 10px;
+    inset: 8px;
     border-radius: 50%;
     pointer-events: none;
-    background: radial-gradient(circle, rgba(56, 189, 248, 0.34) 0%, transparent 70%);
-    transform: scale(calc(1 + var(--nivel, 0) * 0.42));
-    opacity: 0.45;
+    background: radial-gradient(circle, rgba(56, 242, 230, 0.34) 0%, transparent 70%);
+    transform: scale(calc(1 + var(--nivel, 0) * 0.44));
+    opacity: 0.48;
     transition: transform 90ms linear, opacity 180ms ease, background 200ms ease;
   }
+  .orbe-anillo {
+    position: absolute;
+    border-radius: 50%;
+    pointer-events: none;
+    transition: border-color 200ms ease, box-shadow 200ms ease, opacity 200ms ease, scale 90ms linear;
+  }
+  .orbe-anillo-ext {
+    inset: 4px;
+    border: 1.5px dashed rgba(56, 242, 230, 0.36);
+    border-top-color: rgba(56, 242, 230, 0.85);
+    border-right-color: rgba(56, 242, 230, 0.14);
+    box-shadow: 0 0 18px rgba(56, 242, 230, 0.12);
+    opacity: 0.72;
+    animation: girar-anillo 18s linear infinite;
+  }
+  .orbe-anillo-int {
+    inset: 14px;
+    border: 1.5px solid transparent;
+    border-top-color: rgba(56, 242, 230, 0.75);
+    border-bottom-color: rgba(56, 242, 230, 0.34);
+    opacity: 0.78;
+    animation: girar-anillo-inv 12s linear infinite;
+  }
   .orbe-caja[data-fase="grabando"] .orbe-halo {
-    background: radial-gradient(circle, rgba(239, 68, 68, 0.48) 0%, transparent 72%);
-    opacity: 0.95;
+    background: radial-gradient(circle, rgba(251, 113, 133, 0.48) 0%, transparent 72%);
+    opacity: 0.96;
+  }
+  .orbe-caja[data-fase="grabando"] .orbe-anillo-ext {
+    border-color: rgba(251, 113, 133, 0.42);
+    border-top-color: rgba(251, 113, 133, 0.95);
+    box-shadow: 0 0 22px rgba(251, 113, 133, 0.28);
+    opacity: 0.96;
+    scale: calc(1 + var(--nivel, 0) * 0.22);
+    animation: girar-anillo 5s linear infinite;
+  }
+  .orbe-caja[data-fase="grabando"] .orbe-anillo-int {
+    border-top-color: rgba(251, 113, 133, 0.92);
+    border-bottom-color: rgba(251, 113, 133, 0.46);
+    opacity: 0.94;
+    scale: calc(1 + var(--nivel, 0) * 0.14);
+    animation: girar-anillo-inv 3.5s linear infinite;
   }
   .orbe-caja[data-fase="pensando"] .orbe-halo {
-    background: radial-gradient(circle, rgba(245, 158, 11, 0.42) 0%, transparent 72%);
+    background: radial-gradient(circle, rgba(251, 191, 36, 0.42) 0%, transparent 72%);
     animation: pulso-pensar 1.3s ease-in-out infinite;
+  }
+  .orbe-caja[data-fase="pensando"] .orbe-anillo-ext {
+    border-color: rgba(251, 191, 36, 0.36);
+    border-top-color: rgba(251, 191, 36, 0.94);
+    box-shadow: 0 0 20px rgba(251, 191, 36, 0.24);
+    opacity: 0.92;
+    animation: girar-anillo 2.6s linear infinite;
+  }
+  .orbe-caja[data-fase="pensando"] .orbe-anillo-int {
+    border-top-color: rgba(251, 191, 36, 0.9);
+    border-bottom-color: rgba(251, 191, 36, 0.42);
+    opacity: 0.9;
+    animation: girar-anillo-inv 1.8s linear infinite;
   }
   .orbe-caja[data-fase="hablando"] .orbe-halo {
     background: radial-gradient(circle, rgba(52, 211, 153, 0.45) 0%, transparent 72%);
     animation: pulso-hablar 1.1s ease-in-out infinite;
   }
+  .orbe-caja[data-fase="hablando"] .orbe-anillo-ext {
+    border-color: rgba(52, 211, 153, 0.38);
+    border-top-color: rgba(52, 211, 153, 0.94);
+    box-shadow: 0 0 22px rgba(52, 211, 153, 0.26);
+    opacity: 0.94;
+    animation: girar-anillo 7s linear infinite;
+  }
+  .orbe-caja[data-fase="hablando"] .orbe-anillo-int {
+    border-top-color: rgba(52, 211, 153, 0.92);
+    border-bottom-color: rgba(52, 211, 153, 0.45);
+    opacity: 0.92;
+    animation: girar-anillo-inv 4.5s linear infinite;
+  }
   #boton {
     position: relative;
     z-index: 1;
-    width: 132px;
-    height: 132px;
+    width: 128px;
+    height: 128px;
     border-radius: 50%;
-    border: 2px solid rgba(255, 255, 255, 0.14);
+    border: 1.5px solid rgba(56, 242, 230, 0.55);
     font: inherit;
     font-weight: 600;
-    background: radial-gradient(circle at 35% 30%, #3b9ad9, #1f5f94);
-    color: #fff;
+    background: radial-gradient(circle at 38% 30%, rgba(56, 242, 230, 0.32), #0f2c44 58%, #071422 100%);
+    color: var(--text);
+    text-shadow: 0 1px 8px rgba(5, 10, 18, 0.7);
     cursor: pointer;
-    box-shadow: 0 10px 28px rgba(0, 0, 0, 0.45);
-    transition: transform 120ms ease, background 180ms ease, box-shadow 180ms ease;
+    box-shadow: inset 0 0 22px rgba(56, 242, 230, 0.26), 0 0 26px rgba(56, 242, 230, 0.2), 0 10px 28px rgba(0, 0, 0, 0.55);
+    transition: transform 120ms ease, background 180ms ease, border-color 180ms ease, box-shadow 180ms ease;
   }
   #boton:active { transform: scale(0.96); }
   #boton.grabando {
-    background: radial-gradient(circle at 35% 30%, #ef4444, #b91c1c);
-    box-shadow: 0 0 0 6px rgba(239, 68, 68, 0.22), 0 10px 28px rgba(0, 0, 0, 0.5);
+    border-color: rgba(251, 113, 133, 0.75);
+    background: radial-gradient(circle at 35% 30%, #fb7185, #be123c 72%, #7f1d1d 100%);
+    box-shadow: inset 0 0 20px rgba(255, 228, 230, 0.25), 0 0 0 6px rgba(251, 113, 133, 0.2), 0 10px 28px rgba(0, 0, 0, 0.55);
   }
   #boton.pensando {
-    background: radial-gradient(circle at 35% 30%, #f59e0b, #b45309);
+    border-color: rgba(251, 191, 36, 0.75);
+    background: radial-gradient(circle at 35% 30%, #fbbf24, #b45309 75%, #78350f 100%);
+    box-shadow: inset 0 0 20px rgba(254, 243, 199, 0.22), 0 0 24px rgba(251, 191, 36, 0.24), 0 10px 28px rgba(0, 0, 0, 0.55);
   }
   #boton.hablando {
-    background: radial-gradient(circle at 35% 30%, #34d399, #059669);
-    box-shadow: 0 0 0 6px rgba(52, 211, 153, 0.22), 0 10px 28px rgba(0, 0, 0, 0.5);
+    border-color: rgba(52, 211, 153, 0.75);
+    background: radial-gradient(circle at 35% 30%, #34d399, #059669 72%, #064e3b 100%);
+    box-shadow: inset 0 0 20px rgba(209, 250, 229, 0.24), 0 0 0 6px rgba(52, 211, 153, 0.2), 0 10px 28px rgba(0, 0, 0, 0.55);
   }
   #boton:disabled { opacity: .55; cursor: progress; }
   #reintentar {
     padding: 8px 16px;
-    border-radius: 10px;
-    border: 1px solid var(--border);
+    border-radius: 999px;
+    border: 1px solid rgba(56, 242, 230, 0.26);
     background: var(--surface-2);
-    color: var(--text);
+    color: var(--accent);
     font: inherit;
-    font-size: 15px;
+    font-size: 14px;
+    font-weight: 500;
     cursor: pointer;
   }
   #estado { min-height: 1.4em; font-size: 15px; color: var(--muted); text-align: center; }
@@ -174,84 +365,40 @@ export function renderVozPage(cfg: AvatarConfig = avatarConfig()): string {
   /* Dictado con teclado (Hex): texto ya transcrito en el iPhone, gratis y en
      local; entra por /api/chat. Hex solo dicta: no toca la pantalla. */
   .dictado { display: flex; gap: 8px; width: 100%; max-width: 560px; }
-  .dictado textarea { flex: 1; min-height: 48px; max-height: 120px; resize: vertical;
-    border-radius: 12px; border: 1px solid var(--border); background: var(--surface);
-    color: var(--text); font: inherit; padding: 10px 12px; }
-  .dictado button { padding: 10px 16px; border-radius: 12px; border: 1px solid var(--border);
-    background: var(--surface-2); color: var(--text); font: inherit; cursor: pointer; }
+  .dictado textarea {
+    flex: 1; min-height: 48px; max-height: 120px; resize: vertical;
+    border-radius: 14px; border: 1px solid var(--border);
+    background: rgba(11, 21, 34, 0.86);
+    color: var(--text); font: inherit; padding: 10px 12px;
+    transition: border-color 160ms ease, box-shadow 160ms ease;
+  }
+  .dictado textarea:focus {
+    outline: none;
+    border-color: rgba(56, 242, 230, 0.6);
+    box-shadow: 0 0 0 3px rgba(56, 242, 230, 0.12);
+  }
+  .dictado button {
+    padding: 10px 18px; border-radius: 14px;
+    border: 1px solid rgba(56, 242, 230, 0.35);
+    background: linear-gradient(135deg, rgba(56, 242, 230, 0.18), rgba(16, 32, 51, 0.92));
+    color: var(--accent); font: inherit; font-weight: 600; cursor: pointer;
+    transition: background-color 160ms ease, border-color 160ms ease, box-shadow 160ms ease;
+  }
+  .dictado button:hover:not(:disabled), .dictado button:focus-visible {
+    border-color: rgba(56, 242, 230, 0.65);
+    box-shadow: 0 0 14px rgba(56, 242, 230, 0.18);
+    outline: none;
+  }
   .dictado button:disabled { opacity: .55; cursor: progress; }
   label { font-size: 15px; display: inline-flex; align-items: center; gap: 6px; }
   #tiempos { min-height: 1em; font-size: 13px; color: var(--muted); font-variant-numeric: tabular-nums; }
-  .voz-live-hud {
-    width: 100%;
-    max-width: 560px;
-    display: grid;
-    gap: 8px;
-    justify-items: center;
+  @keyframes girar-anillo {
+    from { transform: rotate(0deg); }
+    to { transform: rotate(360deg); }
   }
-  .voz-live-fila {
-    display: flex;
-    flex-wrap: wrap;
-    justify-content: center;
-    gap: 8px;
-  }
-  .voz-live-btn {
-    min-height: 44px;
-    padding: 8px 14px;
-    border-radius: 12px;
-    border: 1px solid var(--border);
-    background: var(--surface-2);
-    color: var(--text);
-    font: inherit;
-    font-size: 15px;
-    cursor: pointer;
-  }
-  .voz-live-btn.voz-live-principal {
-    border-color: rgba(56, 189, 248, 0.45);
-    color: var(--accent);
-    font-weight: 600;
-  }
-  .voz-live-btn.voz-live-colgar {
-    border-color: rgba(239, 68, 68, 0.5);
-    color: #fca5a5;
-  }
-  .voz-live-estado {
-    font-size: 14px;
-    color: var(--accent);
-    text-align: center;
-  }
-  .voz-live-parcial {
-    width: 100%;
-    padding: 8px 12px;
-    border-radius: 10px;
-    border: 1px dashed var(--border);
-    background: var(--surface);
-    color: var(--muted);
-    font-size: 14px;
-    white-space: pre-wrap;
-    word-break: break-word;
-  }
-  .voz-live-aprobacion {
-    width: 100%;
-    padding: 10px 12px;
-    border-radius: 12px;
-    border: 1px solid var(--think);
-    background: rgba(245, 158, 11, 0.1);
-    display: grid;
-    gap: 8px;
-  }
-  .voz-live-aprobacion-texto { margin: 0; font-size: 14px; color: var(--text); }
-  .voz-live-aprobacion-acciones { display: flex; flex-wrap: wrap; gap: 6px; }
-  .voz-live-aprobacion-acciones button {
-    min-height: 38px;
-    padding: 6px 10px;
-    border-radius: 8px;
-    border: 1px solid var(--border);
-    background: var(--surface);
-    color: var(--text);
-    font: inherit;
-    font-size: 13px;
-    cursor: pointer;
+  @keyframes girar-anillo-inv {
+    from { transform: rotate(360deg); }
+    to { transform: rotate(0deg); }
   }
   @keyframes pulso-pensar {
     0%, 100% { transform: scale(0.95); opacity: 0.45; }
@@ -262,7 +409,7 @@ export function renderVozPage(cfg: AvatarConfig = avatarConfig()): string {
     50% { transform: scale(1.28); opacity: 0.95; }
   }
   @media (prefers-reduced-motion: reduce) {
-    .orbe-halo, #boton, .estado-punto { animation: none !important; transition: none !important; }
+    .orbe-halo, .orbe-anillo, #boton, .estado-punto, .btn-cabecera, .btn-copiar-voz { animation: none !important; transition: none !important; }
   }
 </style>
 </head>
@@ -270,8 +417,10 @@ export function renderVozPage(cfg: AvatarConfig = avatarConfig()): string {
 <header class="cabecera-voz">
   <span class="avatar-voz" data-avatar aria-hidden="true">${escapeHtml(cfg.inicial)}</span>
   <span class="nombre" data-avatar-nombre>${nombre}</span>
+  <span id="modo-voz-chip" class="chip-modo" aria-live="polite">VOZ · PC</span>
   <a href="/">Panel</a>
-  <a href="/#tarjeta-chat" style="margin-left:0">Chat</a>
+  <a href="/#tarjeta-chat">Chat</a>
+  <button id="limpiar-chat" type="button" class="btn-cabecera" title="Limpiar conversación visible">Limpiar</button>
 </header>
 <section class="continuidad-voz" aria-label="Continuidad entre dispositivos">
   <button id="ver-ultimo-encargo" type="button" aria-controls="estado-ultimo-encargo">Ver último encargo</button>
@@ -286,29 +435,11 @@ export function renderVozPage(cfg: AvatarConfig = avatarConfig()): string {
   <div id="tiempos" hidden></div>
   <div id="orbe-caja" class="orbe-caja" data-fase="reposo">
     <span class="orbe-halo" aria-hidden="true"></span>
-    <button id="boton" type="button">🎙️ Hablar</button>
+    <span class="orbe-anillo orbe-anillo-ext" aria-hidden="true"></span>
+    <span class="orbe-anillo orbe-anillo-int" aria-hidden="true"></span>
+    <button id="boton" type="button" aria-keyshortcuts="Space">🎙️ Hablar</button>
   </div>
   <button id="reintentar" type="button" hidden>Reintentar</button>
-  <section id="voz-live-hud" class="voz-live-hud" aria-label="Llamada en vivo">
-    <div class="voz-live-fila">
-      <button id="voz-live-llamar" type="button" class="voz-live-btn voz-live-principal">📞 Llamar en vivo</button>
-      <button id="voz-live-enviar" type="button" class="voz-live-btn" hidden>⏹ Enviar turno</button>
-      <button id="voz-live-interrumpir" type="button" class="voz-live-btn" hidden>✋ Interrumpir</button>
-      <button id="voz-live-silenciar" type="button" class="voz-live-btn" aria-pressed="false" hidden>🔇 Silenciar</button>
-      <button id="voz-live-colgar" type="button" class="voz-live-btn voz-live-colgar" hidden>📵 Colgar</button>
-    </div>
-    <div id="voz-live-estado" class="voz-live-estado" role="status" aria-live="polite" hidden></div>
-    <div id="voz-live-parcial" class="voz-live-parcial" aria-live="polite" hidden></div>
-    <div id="voz-live-aprobacion" class="voz-live-aprobacion" role="region" aria-label="Aprobación en llamada" hidden>
-      <p id="voz-live-aprobacion-texto" class="voz-live-aprobacion-texto"></p>
-      <div class="voz-live-aprobacion-acciones">
-        <button id="voz-live-aprobar-once" type="button" data-decision="once">Permitir una vez</button>
-        <button id="voz-live-aprobar-session" type="button" data-decision="session">Esta sesión</button>
-        <button id="voz-live-aprobar-always" type="button" data-decision="always">Siempre</button>
-        <button id="voz-live-aprobar-deny" type="button" data-decision="deny">Denegar</button>
-      </div>
-    </div>
-  </section>
   <small id="aviso-entorno" role="note" hidden></small>
   <small id="ayuda-dictado">Toca el cuadro y usa el micrófono del teclado (iPhone, Hex o Gboard). Asistenta recibe solo el texto al enviar.</small>
   <form class="dictado" id="dictado">
@@ -323,6 +454,9 @@ export function renderVozPage(cfg: AvatarConfig = avatarConfig()): string {
   </div>
 </footer>
 <script>
+${renderSesionScript()}
+</script>
+<script>
 ${renderMiniAppReadyScript()}
 </script>
 <script>
@@ -334,26 +468,16 @@ ${renderBargeInScript()}
 </script>
 <script>
 (function () {
-  var CLAVE = 'asistenta.webui.token';
-  // «Llamar a Asistenta» (bandeja de Windows) abre /voz#paToken=… igual que
-  // «Abrir panel» abre el panel: el fragmento no viaja al servidor, el token
-  // se guarda una vez y desaparece de la barra de direcciones. El ?token=
-  // antiguo sigue valiendo y un ancla ajena (Telegram) se conserva. Sin esto,
-  // la primera llamada en un navegador nuevo pedía abrir antes el panel.
-  var parametros = new URLSearchParams(location.search);
-  var ancla = location.hash || '';
-  var desdeLanzador = ancla.indexOf('#paToken=') === 0;
-  var tokenDeLanzador = desdeLanzador ? new URLSearchParams(ancla.slice(1)).get('paToken') : '';
-  var token = (tokenDeLanzador || parametros.get('token') || '').trim();
-  if (desdeLanzador || parametros.has('token')) {
-    if (token) { try { localStorage.setItem(CLAVE, token); } catch (e) {} }
-    parametros.delete('token');
-    var resto = parametros.toString();
-    try {
-      history.replaceState(null, '', location.pathname + (resto ? '?' + resto : '') + (desdeLanzador ? '' : ancla));
-    } catch (e) {}
-  }
-  if (!token) { try { token = (localStorage.getItem(CLAVE) || '').trim(); } catch (e) {} }
+  // Sesión por cookie HttpOnly (sesion-cliente.ts): «Llamar a Asistenta»
+  // abre /voz#paToken=… y el token se canjea una vez; no se guarda en
+  // localStorage ni viaja en la URL. 'desconocida' = puede haber cookie de
+  // otra visita (panel o Mini App) y se comprueba llamando.
+  var sesion = window.asistentaSesion;
+  var sesionEstado = 'desconocida';
+  if (sesion) sesion.listo.then(function (estado) { sesionEstado = estado; });
+  document.addEventListener('asistenta:sesion', function () { sesionEstado = 'ok'; });
+  function cabeceras(extra) { return sesion ? sesion.cabeceras(extra) : Object.assign({ 'X-Asistenta-Panel': '1' }, extra || {}); }
+  function sinSesion() { return sesionEstado === 'sin'; }
   var chat = document.getElementById('chat');
   var estado = document.getElementById('estado');
   var estadoPunto = document.getElementById('estado-punto');
@@ -423,25 +547,70 @@ ${renderBargeInScript()}
   window.addEventListener('offline', function () { decir(SIN_CONEXION); });
   window.addEventListener('online', function () { decir('Conexión de vuelta. Pulsa el botón y habla.'); });
   function linea(clase, t) {
-    var p = document.createElement('p'); p.className = clase; p.textContent = t;
+    var p = document.createElement('p'); p.className = clase;
+    if (clase === 'ella' && typeof t === 'string' && t.trim()) {
+      var cuerpo = document.createElement('span');
+      cuerpo.className = 'texto-voz';
+      cuerpo.textContent = t;
+      p.appendChild(cuerpo);
+      var copiar = document.createElement('button');
+      copiar.type = 'button';
+      copiar.className = 'btn-copiar-voz';
+      copiar.setAttribute('aria-label', 'Copiar respuesta');
+      copiar.textContent = 'Copiar';
+      var timerCopiar = null;
+      copiar.addEventListener('click', function () {
+        var clip = typeof navigator !== 'undefined' && navigator.clipboard;
+        if (!clip || typeof clip.writeText !== 'function') return;
+        try {
+          Promise.resolve(clip.writeText(t)).then(function () {
+            copiar.textContent = 'Copiado';
+            if (timerCopiar !== null) clearTimeout(timerCopiar);
+            timerCopiar = setTimeout(function () {
+              copiar.textContent = 'Copiar';
+              timerCopiar = null;
+            }, 1400);
+          }, function () {});
+        } catch (e) {}
+      });
+      p.appendChild(copiar);
+    } else {
+      p.textContent = t;
+    }
     chat.appendChild(p); chat.scrollTop = chat.scrollHeight;
   }
 
   var datos = new URLSearchParams((location.hash || '').slice(1)).get('tgWebAppData');
   if (datos) {
-    // Como en el panel: la firma de Telegram renueva también un token guardado
-    // viejo (PA_WEB_TOKEN cambiado); si el canje falla pero había token, se
-    // sigue con él en vez de asustar con un rechazo.
-    var habiaToken = !!token;
-    fetch('/api/miniapp', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ initData: datos }) })
-      .then(function (r) { return r.ok ? r.json() : null; })
-      .then(function (d) {
-        if (d && d.token) { token = d.token; try { localStorage.setItem(CLAVE, token); } catch (e) {} decir('Listo. Pulsa el botón y habla.'); }
-        else if (!habiaToken) decir('Telegram no ha confirmado que seas tú. Ábrelo desde tu chat con el bot (/voz).');
+    // La firma de Telegram crea la cookie de sesión (sin token en el
+    // WebView). Si el canje falla pero ya había sesión, se sigue con ella
+    // en vez de asustar con un rechazo.
+    fetch('/api/miniapp', {
+      method: 'POST',
+      headers: cabeceras({ 'Content-Type': 'application/json' }),
+      credentials: 'same-origin',
+      body: JSON.stringify({ initData: datos, enmarcado: window.self !== window.top })
+    })
+      .then(function (r) { return r.ok; })
+      .then(function (ok) {
+        if (ok) {
+          sesionEstado = 'ok';
+          try { localStorage.removeItem('asistenta.webui.token'); } catch (e) {}
+          if (sesion) sesion.marcar();
+          decir('Listo. Pulsa el botón y habla.');
+        } else if (sesionEstado !== 'ok') {
+          decir('Telegram no ha confirmado que seas tú. Ábrelo desde tu chat con el bot (/voz).');
+        }
       })
-      .catch(function () { if (!habiaToken) decir(sinRed()); });
-  } else if (!token) {
-    decir('Abre esto desde Telegram con /voz, o abre antes el panel con tu token en este navegador.');
+      .catch(function () { if (sesionEstado !== 'ok') decir(sinRed()); });
+  } else if (sesion) {
+    sesion.listo.then(function (estado) {
+      var marca = '';
+      try { marca = localStorage.getItem('asistenta.webui.sesion') || ''; } catch (e) {}
+      if (estado !== 'ok' && !marca) {
+        decir('Abre esto desde Telegram con /voz, o abre antes el panel en este navegador.');
+      }
+    });
   }
 
 ${VOZ_ENCARGO_JS}
@@ -679,7 +848,7 @@ ${VOZ_ENCARGO_JS}
   }
   function pedirResto(id, corte) {
     if (!id) return null;
-    return fetch('/api/voz/resto?id=' + encodeURIComponent(id), { headers: { Authorization: 'Bearer ' + token }, signal: corte ? corte.signal : undefined })
+    return fetch('/api/voz/resto?id=' + encodeURIComponent(id), { headers: cabeceras(), credentials: 'same-origin', signal: corte ? corte.signal : undefined })
       .then(function (r) { return r.ok ? r.json() : null; })
       .catch(function () { return null; });
   }
@@ -732,7 +901,7 @@ ${VOZ_ENCARGO_JS}
       if (dictadoEnviar.disabled) return;
       var texto = (dictadoTexto.value || '').trim();
       if (!texto) { dictadoTexto.focus(); return; }
-      if (!token) { decir('Abre esto desde Telegram con /voz, o abre antes el panel con tu token en este navegador.'); return; }
+      if (sinSesion()) { decir('Abre esto desde Telegram con /voz, o abre antes el panel en este navegador.'); return; }
       descartarReintento();
       dictadoTexto.value = '';
       dictadoEnviar.disabled = true;
@@ -740,7 +909,8 @@ ${VOZ_ENCARGO_JS}
       fijarFase('pensando'); decir('Pensando…');
       var gen = generacion;
       fetch('/api/chat', { method: 'POST',
-        headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token },
+        headers: cabeceras({ 'Content-Type': 'application/json' }),
+        credentials: 'same-origin',
         body: JSON.stringify({ text: texto })
       }).then(function (r) {
         return r.json().catch(function () { return null; }).then(function (d) {
@@ -845,9 +1015,9 @@ ${VOZ_ENCARGO_JS}
     apertura = null; fijarFase('reposo'); decir('Grabación cancelada.');
   }
   function empezar(automatica) {
-    if (!token || apertura || captura || document.visibilityState === 'hidden') return;
+    if (sinSesion() || apertura || captura || document.visibilityState === 'hidden') return;
     if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia || !window.MediaRecorder) { decir('Este navegador no deja grabar. Prueba en Chrome o Safari.'); return; }
-    var solicitud = { automatica: !!automatica || manos.checked, contexto: null }; apertura = solicitud;
+    var solicitud = { automatica: !!automatica || manos.checked, contexto: null, envioSolicitado: false }; apertura = solicitud;
     fijarFase('pensando'); boton.textContent = '✕ Cancelar'; decir('Abriendo el micrófono…');
     navigator.mediaDevices.getUserMedia({
       audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true }
@@ -860,7 +1030,11 @@ ${VOZ_ENCARGO_JS}
         var actual = new MediaRecorder(s);
         grabador = actual;
         actual.ondataavailable = function (e) { if (grabador === actual && e.data && e.data.size) trozos.push(e.data); };
-        actual.onstop = function () { if (grabador === actual) enviar(); };
+        actual.onstop = function () {
+          if (grabador !== actual) return;
+          if (solicitud.envioSolicitado) enviar();
+          else cancelarCaptura('El micrófono se desconectó. No he enviado la grabación.');
+        };
         actual.onerror = function () { if (grabador === actual) falloGrabador(); };
         actual.start();
       } catch (e) { falloGrabador(); return; }
@@ -875,11 +1049,25 @@ ${VOZ_ENCARGO_JS}
   }
 
   ${VOZ_WAV_JS}
+  ${VOZ_LLAMADA_JS}
+  var enlaceLlamada = new URLSearchParams(location.search).get('llamar') === '1';
+  var usarLlamada = ${vozLive} && enlaceLlamada;
+  var modoVozChip = document.getElementById('modo-voz-chip');
+  if (modoVozChip) modoVozChip.textContent = usarLlamada ? 'VOZ · EN VIVO' : 'VOZ · PC';
 
   function parar(sinVoz, aMano) {
     if (sinVoz) { cancelarCaptura('No he detectado voz. Pulsa para hablar.'); return; }
     if (aMano && captura) captura.automatica = false; // El toque «Enviar» es explícito.
-    try { if (grabador && grabador.state !== 'inactive') grabador.stop(); }
+    try {
+      if (grabador && grabador.state !== 'inactive') {
+        if (flujo && flujo.getTracks().every(function (t) { return t.readyState === 'ended'; })) {
+          cancelarCaptura('El micrófono se desconectó. No he enviado la grabación.');
+          return;
+        }
+        if (captura) captura.envioSolicitado = true;
+        grabador.stop();
+      }
+    }
     catch (e) { falloGrabador(); return; }
     liberarEntrada();
     fijarFase('reposo');
@@ -949,12 +1137,15 @@ ${VOZ_ENCARGO_JS}
     var corte = typeof AbortController === 'function' ? new AbortController() : null;
     peticionActiva = corte;
     var reloj = null, acabado = false, porTiempo = false, entendido = false;
+    // La actividad real renueva el plazo de inactividad, no el límite total de la llamada.
+    var limiteLlamada = usarLlamada ? performance.now() + 2 * TOPE_VOZ_MS : Infinity;
     var SIN_CONFIRMAR = 'No he podido confirmar el resultado. Comprueba qué pasó antes de repetir la orden.';
     // El tope cuenta desde la última noticia del PC: mientras va diciendo frases, no corta.
     function vigilar() {
       if (!corte) return;
       if (reloj) clearTimeout(reloj);
-      reloj = setTimeout(function () { porTiempo = true; corte.abort(); }, TOPE_VOZ_MS);
+      var espera = usarLlamada ? Math.min(TOPE_VOZ_MS, limiteLlamada - performance.now()) : TOPE_VOZ_MS;
+      reloj = setTimeout(function () { porTiempo = true; corte.abort(); }, Math.max(0, espera));
     }
     vigilar();
     function cortarIntento() {
@@ -1021,7 +1212,15 @@ ${VOZ_ENCARGO_JS}
       }
     }
     if (navigator.onLine === false) { fallo(SIN_CONEXION, 'Sin conexión en el móvil.', true); return; }
-    fetch('/api/voz', { method: 'POST', headers: { 'Content-Type': mime, Accept: 'application/x-ndjson', Authorization: 'Bearer ' + token }, body: audio, signal: corte ? corte.signal : undefined })
+    if (usarLlamada && corte) {
+      enviarLlamadaV1(audio, mime, cabeceras(), corte.signal, alEvento)
+        .catch(function (e) {
+          if (gen !== generacion || acabado || (corte.signal.aborted && !porTiempo)) return;
+          sinConfirmacion(porTiempo ? 'Se agotó el tiempo de la llamada.' : e.message);
+        });
+      return;
+    }
+    fetch('/api/voz', { method: 'POST', headers: cabeceras({ 'Content-Type': mime, Accept: 'application/x-ndjson' }), credentials: 'same-origin', body: audio, signal: corte ? corte.signal : undefined })
       .then(function (r) {
         var tipo = r.headers.get('content-type') || '';
         if (r.ok && tipo.indexOf('ndjson') >= 0 && r.body && r.body.getReader && window.TextDecoder) {
@@ -1064,8 +1263,8 @@ ${VOZ_ENCARGO_JS}
   // Con la página abierta, el PC mantiene whisper y la voz cargados (recargar el
   // whisper grande tardaba hasta 2 min: la primera nota se quedaba sin respuesta).
   setInterval(function () {
-    if (!token || document.visibilityState === 'hidden') return;
-    fetch('/api/voz/calentar', { headers: { Authorization: 'Bearer ' + token } }).catch(function () {});
+    if (sinSesion() || document.visibilityState === 'hidden') return;
+    fetch('/api/voz/calentar', { headers: cabeceras(), credentials: 'same-origin' }).catch(function () {});
   }, 120000);
 
   // Puerta de llamada (?llamar=1: atajo PWA, push, Mini App, protocolo
@@ -1083,7 +1282,9 @@ ${VOZ_ENCARGO_JS}
       dictadoTexto.value = compartido;
       decir('Te han compartido esto: envíalo con el botón o pulsa Hablar y dímelo por voz.');
     } else if (q.get('llamar') === '1') {
-      decir('Toca Hablar para empezar la llamada: el micrófono no se abre solo.');
+      decir(usarLlamada
+        ? 'Toca Hablar para empezar la llamada: el micrófono no se abre solo. Mantén esta pantalla abierta.'
+        : 'La llamada no está disponible. Puedes usar la voz por turnos con Hablar.');
     }
     if (q.get('llamar') === '1' && boton.focus) boton.focus();
   })();
@@ -1102,10 +1303,48 @@ ${VOZ_ENCARGO_JS}
     else if (estaHablando() || peticionActiva || convirtiendo) interrumpir();
     else empezar();
   });
+
+  var limpiarChat = document.getElementById('limpiar-chat');
+  if (limpiarChat) {
+    limpiarChat.addEventListener('click', function () {
+      chat.replaceChildren();
+      estado.textContent = 'Conversación limpiada. Pulsa el botón o Espacio para hablar.';
+    });
+  }
+
+  function esEntradaTexto(el) {
+    if (!el) return false;
+    var tag = (el.tagName || '').toUpperCase();
+    return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || !!el.isContentEditable;
+  }
+  document.addEventListener('keydown', function (ev) {
+    if (ev.ctrlKey || ev.altKey || ev.metaKey) return;
+    if ((ev.code === 'Space' || ev.key === ' ') && !ev.repeat) {
+      if (esEntradaTexto(ev.target) || esEntradaTexto(document.activeElement)) return;
+      if (ev.target && ev.target.closest && ev.target.closest('button')) return;
+      ev.preventDefault();
+      if (!boton.disabled) boton.click();
+      return;
+    }
+    // Escape también para desde una casilla, sin tomar el control del dictado.
+    if (ev.key === 'Escape' && !ev.defaultPrevented && !ev.isComposing) {
+      var capturaTexto = function (el) { return esEntradaTexto(el) && el.type !== 'checkbox'; };
+      if (capturaTexto(ev.target) || capturaTexto(document.activeElement)) return;
+      if (apertura) {
+        ev.preventDefault();
+        cancelarApertura();
+      } else if (captura) {
+        ev.preventDefault();
+        cancelarCaptura('Grabación cancelada.');
+        if (estaHablando() || peticionActiva) interrumpir(true);
+      } else if (estaHablando() || peticionActiva || convirtiendo) {
+        ev.preventDefault();
+        interrumpir(true);
+        decir('Turno cancelado.');
+      }
+    }
+  });
 })();
-</script>
-<script>
-${renderVozLiveClientScript()}
 </script>
 </body>
 </html>`;

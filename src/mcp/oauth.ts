@@ -20,7 +20,7 @@
 import { createHash, randomBytes } from 'node:crypto';
 import type { AddressInfo } from 'node:net';
 import { createServer } from '../node-http.js';
-import { checkMcpUrl } from './http-client.js';
+import { checkMcpUrl } from './url.js';
 
 export interface McpOAuthVault {
   get: (key: string) => Promise<string | null | undefined>;

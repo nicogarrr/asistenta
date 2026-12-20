@@ -2,6 +2,21 @@ import type { AgentTool } from '@earendil-works/pi-agent-core';
 import type { Config } from '../config.js';
 import { lazySchema, Type } from '../core/lazy-schema.js';
 import { desktopSignupBlock } from '../credentials/signup-guard.js';
+import {
+  type ScreenBackend,
+  type ScreenShot,
+  TypePartialCancel,
+  UiaOutcomeUnknown,
+  VerifiedTypeTargetLost,
+} from '../screen/backend.js';
+
+export type { ScreenBackend, ScreenShot } from '../screen/backend.js';
+export {
+  TypePartialCancel,
+  UiaOutcomeUnknown,
+  VerifiedTypeTargetLost,
+} from '../screen/backend.js';
+
 import { log } from '../log.js';
 import type { Decision, ToolCall } from '../permissions.js';
 import { expand, type Region, scaleRegion } from '../screen/regions.js';
@@ -10,7 +25,6 @@ import {
   describeElement,
   type ElementLookup,
   formatMap,
-  type MarkBox,
   marksOf,
   shareMap,
   shareView,
@@ -37,20 +51,6 @@ import {
 
 function errorText(err: unknown): string {
   return err instanceof Error ? err.message : String(err);
-}
-
-/** There is no acknowledgement, but the control may already have acted. */
-export class UiaOutcomeUnknown extends Error {}
-
-/** Authenticated by the in-script guard: this fragment sent no input. */
-export class VerifiedTypeTargetLost extends Error {
-  readonly done: number;
-  constructor(done: number) {
-    super(
-      `El campo ya no tiene el foco verificado. No se escribió este fragmento; ${done} caracteres anteriores enviados. Comprueba el estado antes de continuar.`,
-    );
-    this.done = done;
-  }
 }
 
 /** `verified` in details: true/false only when a comparison really ran. */
@@ -150,21 +150,6 @@ class UiaFallbackPartial extends Error {}
 class TakeoverStop extends Error {}
 
 /**
- * Un type se paró por /stop entre trozos: `done` caracteres ya escritos de `total`.
- * El lote lo cuenta como «a medias», no como «sin ejecutar».
- */
-export class TypePartialCancel extends Error {
-  readonly done: number;
-  readonly total: number;
-  constructor(message: string, done: number, total: number) {
-    super(message);
-    this.done = done;
-    this.total = total;
-    this.name = 'TypePartialCancel';
-  }
-}
-
-/**
  * Cortafuegos del despacho real: `before` corre justo antes de tocar ratón o
  * teclado (después de TODAS las lecturas del paso) y `after` registra el
  * despacho y dónde quedó el cursor (null si no lo movió).
@@ -172,57 +157,6 @@ export class TypePartialCancel extends Error {
 interface DispatchGuard {
   before(): Promise<void>;
   after(cursorEnd: { x: number; y: number } | null): void;
-}
-
-export interface ScreenShot {
-  image: Buffer;
-  mimeType: string;
-  /** Size of the image handed to the model. All coordinates live in this space. */
-  width: number;
-  height: number;
-  nativeWidth: number;
-  nativeHeight: number;
-  /** Optional virtual-desktop origin (can be negative on multi-monitor setups). */
-  originX?: number;
-  originY?: number;
-}
-
-export interface ScreenBackend {
-  /** `marks`: cajas numeradas que dibujar sobre la imagen (Set-of-Mark). */
-  screenshot(opts?: { marks?: readonly MarkBox[] }): Promise<ScreenShot>;
-  click(x: number, y: number, opts?: { button?: string; clicks?: number }): Promise<void>;
-  move(x: number, y: number): Promise<void>;
-  drag(x: number, y: number, toX: number, toY: number): Promise<void>;
-  /**
-   * `signal` se mira ENTRE trozos de texto, nunca a mitad de un SendKeys: la
-   * parada no deja teclas a medias y el error lleva el recuento parcial.
-   */
-  type(
-    text: string,
-    opts?: { signal?: AbortSignal; target?: { mapId: string; n: number } },
-  ): Promise<void>;
-  key(key: string): Promise<void>;
-  /** Rueda del ratón en un punto real: positivo baja, negativo sube (muescas). */
-  scroll?(x: number, y: number, notches: number): Promise<void>;
-  /**
-   * Dónde está el cursor físico ahora (píxeles físicos del escritorio virtual, el
-   * mismo espacio que SetCursorPos). Lo usa la toma de control del lote; null si
-   * no se puede leer. Opcional: sin él el lote no vigila la toma de control.
-   */
-  cursorPos?(): Promise<{ x: number; y: number } | null>;
-  screenSize(): Promise<{ width: number; height: number; originX?: number; originY?: number }>;
-  /** Mapa numerado de la ventana activa (solo Windows). */
-  uiMap?(mapId: string, limit: number): Promise<UiMap>;
-  /** Vuelve a mirar el elemento `n` del mapa justo antes de usarlo. */
-  elementLookup?(mapId: string, n: number, op: 'point' | 'focus'): Promise<ElementLookup>;
-  /** Revalida identidad en vivo para un fallback de Control Pattern. */
-  strictElementLookup?(mapId: string, n: number, op: 'point' | 'focus'): Promise<ElementLookup>;
-  /** Ejecuta un Control Pattern nativo de UIA sobre el elemento `n` del mapa (solo Windows). */
-  controlPattern?(
-    mapId: string,
-    n: number,
-    action: UiaControlPatternAction,
-  ): Promise<UiaPatternResult>;
 }
 
 /**
@@ -1155,12 +1089,9 @@ export function createComputerTool(
         log.warn('verification post-action capture failed', { err });
         return notCompared(`la captura posterior ha fallado (${errorText(err)})`);
       }
-      if (signal?.aborted) {
-        baseline.clear();
-        lastAfter = null;
-        return notCompared('parada solicitada después de la acción');
+      if (!signal?.aborted) {
+        diff = await compareFrames(before, shot.image, at ? { at, radius: 48 } : {});
       }
-      diff = await compareFrames(before, shot.image, at ? { at, radius: 48 } : {});
       if (signal?.aborted) {
         baseline.clear();
         lastAfter = null;
@@ -1170,7 +1101,7 @@ export function createComputerTool(
       baseline.remember(shot);
       // A change (or an unanswerable comparison) is the answer. Only an inert
       // frame keeps polling, and never past the configured ceiling.
-      if (diff.changed || diff.failed) break;
+      if (diff?.changed || diff?.failed) break;
       if (Date.now() - startedAt >= budgetMs) break;
     }
     return diff;
@@ -2263,13 +2194,15 @@ export function createComputerTool(
             return [
               ...content,
               {
-                type: 'text' as const,
+                type: 'text',
                 text: 'RESULTADO SOLICITADO: no confirmado por esta acción. Comprueba en la vista actual la señal concreta de éxito (o haz solo una lectura si falta). Si no hay evidencia, di que no se ha podido confirmar; no repitas la acción por esta duda.',
               },
             ];
           };
           const despues = () =>
-            record.mapOnly === true ? controlsAfter(signal) : lookAfter(record.map === true, signal);
+            record.mapOnly === true
+              ? controlsAfter(signal)
+              : lookAfter(record.map === true, signal);
           if (args.action === 'batch') {
             const out = await runBatch(record, signal);
             if (!wantsLook || signal?.aborted)

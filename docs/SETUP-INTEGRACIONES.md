@@ -17,6 +17,7 @@ Sirve para abrir el panel dentro de Telegram (`/panel`) y hablar con Asistenta d
    Pégala en el `.env` de Asistenta y reinicia Asistenta (en una terminal: `pa restart`).
 6. Vuelve a escribir `/tailscale`: todo debe salir con ✅. Ahora `/panel` te da el botón «📱 Abrir panel».
 7. **Voz desde el móvil**: escribe `/voz` y pulsa «🎙️ Hablar». La primera vez el móvil pide permiso para el micrófono (acéptalo para Telegram). Pulsas, hablas, pulsas otra vez y te contesta en voz alta. Con «Manos libres» corta sola cuando te callas y vuelve a escucharte tras responder. Si Telegram no deja usar el micro en tu móvil, abre `https://tu-pc.tu-red.ts.net/voz` en Chrome o Safari (antes abre el panel una vez allí con tu token).
+8. **Llamada en primer plano**: con `PA_VOZ_LIVE=1` en el PC y Asistenta reiniciada, escribe `/llamar` en tu chat privado. Abre la llamada y toca «Hablar». Con «Manos libres» el silencio marca el fin de turno. Mantén Telegram o el navegador en primer plano: no es una llamada del sistema, no mantiene el micrófono con la pantalla bloqueada y no vuelve a enviar una orden al perder conexión. `/voz` queda disponible por HTTP.
 
 Atajo (opcional): en vez de los pasos 5 y 6 puedes poner en `.env` la dirección que te dio `tailscale serve`, por ejemplo
 `PA_PANEL_PUBLIC_URL=https://tu-pc.tu-red.ts.net/`

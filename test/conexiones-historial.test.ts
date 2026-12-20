@@ -420,7 +420,10 @@ describe('C4: pa conexiones historial', () => {
 
 describe('C4: cableado (guarda textual)', () => {
   it('cli.ts guarda el historial junto a las fichas y /conexiones historial llega al panel', () => {
-    const cli = readFileSync(join(import.meta.dirname, '..', 'src', 'cli.ts'), 'utf8');
+    // Troceo PR5: una persistenciaUsos en cli.ts (daemon) y otra en comandos-locales (CLI).
+    const cli =
+      readFileSync(join(import.meta.dirname, '..', 'src', 'cli.ts'), 'utf8') +
+      readFileSync(join(import.meta.dirname, '..', 'src', 'daemon', 'comandos-locales.ts'), 'utf8');
     const comandosDirectoSrc = readFileSync(
       join(import.meta.dirname, '..', 'src', 'daemon', 'comandos-directo.ts'),
       'utf8',

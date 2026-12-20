@@ -47,9 +47,9 @@ import * as review from './review.js';
 import type { Embedder } from './semantic.js';
 import { cosine } from './semantic.js';
 import { ENTRY_SEPARATOR, looksLikeSecret, type MemorySnapshot } from './snapshot.js';
-import { foldText, tokenJaccard } from './text.js';
+import { foldText, tokenJaccard } from './texto.js';
 
-export { foldText, tokenJaccard } from './text.js';
+export { foldText, tokenJaccard } from './texto.js';
 
 /** Etiqueta que llevan las balas creadas por una fusion. */
 export const CONSOLIDATE_TAG = 'consolidada';

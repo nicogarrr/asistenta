@@ -61,6 +61,13 @@ export interface RespuestaMovil {
   problemaLectura?: 'sin-controles' | 'sin-captura' | 'captura-invalida';
 }
 
+export interface SaludPuenteMovil {
+  ok: boolean;
+  backends: PlataformaMovil[];
+  ocupado: Record<string, boolean>;
+  error?: string;
+}
+
 export type PuenteFetch = (
   input: string,
   init?: {
@@ -168,6 +175,75 @@ export class PuenteMovil {
 
   static desdeEnv(env: NodeJS.ProcessEnv = process.env): PuenteMovil {
     return new PuenteMovil(puenteUrl(env), (env.PA_MOVIL_PUENTE_TOKEN ?? '').trim());
+  }
+
+  /** Comprueba si el puente responde y qué backends están activos sin invocar ADB/iCTRL. */
+  async salud(signal?: AbortSignal): Promise<SaludPuenteMovil> {
+    if (signal?.aborted) {
+      return { ok: false, backends: [], ocupado: {}, error: 'Cancelado antes de enviar.' };
+    }
+    const plazo = AbortSignal.timeout(Math.min(this.timeoutMs, 2500));
+    try {
+      const respuesta = await this.fetchFn(`${this.url}/health`, {
+        method: 'GET',
+        headers: { Authorization: `Bearer ${this.token}` },
+        redirect: 'error',
+        signal: signal ? AbortSignal.any([signal, plazo]) : plazo,
+      });
+      if (respuesta.status === 404 || respuesta.status === 405) {
+        return { ok: true, backends: [], ocupado: {} };
+      }
+      if (respuesta.status === 401 || respuesta.status === 403) {
+        return { ok: false, backends: [], ocupado: {}, error: 'Token del puente incorrecto.' };
+      }
+      if (respuesta.status !== 200) {
+        return {
+          ok: false,
+          backends: [],
+          ocupado: {},
+          error: `El puente Stardive respondió ${respuesta.status} en /health.`,
+        };
+      }
+      const datos = JSON.parse(await respuesta.text()) as Record<string, unknown> | null;
+      if (!datos || typeof datos !== 'object' || datos.ok !== true) {
+        return {
+          ok: false,
+          backends: [],
+          ocupado: {},
+          error:
+            typeof datos?.texto === 'string' && datos.texto
+              ? datos.texto
+              : 'Respuesta /health inválida del puente Stardive.',
+        };
+      }
+      const backends: PlataformaMovil[] = Array.isArray(datos.backends)
+        ? datos.backends.filter((b): b is PlataformaMovil => b === 'iphone' || b === 'android')
+        : [];
+      const ocupado: Record<string, boolean> = {};
+      if (datos.ocupado && typeof datos.ocupado === 'object' && !Array.isArray(datos.ocupado)) {
+        for (const [clave, valor] of Object.entries(datos.ocupado)) {
+          if (
+            clave !== '__proto__' &&
+            clave !== 'constructor' &&
+            clave !== 'prototype' &&
+            typeof valor === 'boolean'
+          ) {
+            ocupado[clave] = valor;
+          }
+        }
+      }
+      return { ok: true, backends, ocupado };
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      return {
+        ok: false,
+        backends: [],
+        ocupado: {},
+        error: esRechazo(err)
+          ? `El puente Stardive no responde en ${this.url}.`
+          : `Sin respuesta válida de /health: ${msg}`,
+      };
+    }
   }
 
   /** Observación optativa de iCTRL, fuera del protocolo de entrega y de los gestos. */

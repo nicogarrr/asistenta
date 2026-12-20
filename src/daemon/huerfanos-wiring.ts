@@ -42,6 +42,8 @@ import {
 
 export { createBrowserTaskTool } from '../tools/tarea-navegador.js';
 
+import { esRol, openRegistroUsuarios, ROLES } from '../usuarios/roles.js';
+
 // Un solo registro en disco: el mismo fichero que delega `pa fiabilidad
 // dispositivos` (duplicados ronda 3). Dos superficies, un dueño. La
 // constante vive en dispositivos/registro.ts y aquí solo se reexporta.
@@ -61,6 +63,13 @@ export const HUERFANOS_USAGE = [
   '  pa tareas-navegador confirmar <id> ejecutado|no-ejecutado',
   '                                              tu respuesta sobre el paso en vuelo',
   '  pa personal entrevista|feedback|evals  onboarding personal, feedback y evals (local)',
+  '  pa usuarios lista                      usuarios y roles (PA_MULTIUSUARIO=1)',
+  '  pa usuarios dueno <nombre>             crear el primer dueño (solo registro vacío)',
+  '  pa usuarios invitar <actorId> <rol>    invitación de un solo uso (72 h)',
+  '  pa usuarios canjear <codigo> <nombre>  aceptar invitación; enseña el token una vez',
+  '  pa usuarios rol <actorId> <id> <rol>   cambiar rol (solo un dueño)',
+  '  pa usuarios revocar <actorId> <id>     revocar un usuario y sus dispositivos',
+  `  roles: ${ROLES.join(', ')}`,
 ].join('\n');
 
 export interface HuerfanosDeps {
@@ -99,6 +108,7 @@ function dispositivosCommand(
       for (const d of devices) {
         print(
           `- ${d.id} · ${d.name} (${d.kind}) · ${d.capabilities.join(', ') || 'sin capacidades'}` +
+            (d.usuarioId ? ` · usuario ${d.usuarioId}` : '') +
             (d.revokedAt ? ' · REVOCADO' : ''),
         );
       }
@@ -161,6 +171,127 @@ function dispositivosCommand(
       registry.cancelPairing();
       print('Emparejamiento pendiente cancelado.');
       return 0;
+    default:
+      print(HUERFANOS_USAGE);
+      return 2;
+  }
+}
+
+export const USUARIOS_FILE = 'usuarios.json';
+
+/**
+ * Superficie CLI del multiusuario (usuarios/roles.ts), tras
+ * PA_MULTIUSUARIO=1 exacto. Quien teclea esto en su PC es el dueño: por
+ * eso `dueno` solo funciona con el registro vacío y el resto exige el
+ * id de un actor con permiso, que el registro comprueba siempre.
+ */
+function usuariosCommand(rest: readonly string[], stateDir: string, deps: HuerfanosDeps): number {
+  const print = deps.print ?? ((line: string) => console.log(line));
+  const registro = openRegistroUsuarios(join(stateDir, USUARIOS_FILE), deps.env ?? process.env);
+  if (!registro) {
+    print(
+      'El multiusuario está apagado. Enciéndelo con PA_MULTIUSUARIO=1 exacto en el .env ' +
+        '(docs/multiusuario-roles.md). Sin eso sigue habiendo un solo dueño.',
+    );
+    return 0;
+  }
+  const [sub, arg1, arg2, arg3] = rest;
+  switch (sub) {
+    case undefined:
+    case 'lista': {
+      const usuarios = registro.list();
+      if (!usuarios.length) print('Sin usuarios. Crea el primero: pa usuarios dueno <nombre>');
+      for (const u of usuarios) {
+        print(
+          `- ${u.id} · ${u.nombre} (${u.rol}) · ${u.scopes.join(', ')}` +
+            (u.dispositivos.length ? ` · dispositivos: ${u.dispositivos.join(', ')}` : '') +
+            (u.revocadoEn ? ' · REVOCADO' : ''),
+        );
+      }
+      return 0;
+    }
+    case 'dueno': {
+      if (!arg1) {
+        print(HUERFANOS_USAGE);
+        return 2;
+      }
+      const creado = registro.crearDueno(arg1);
+      if (!creado) {
+        print('Ya hay usuarios: entrar exige invitación (pa usuarios invitar <actorId> <rol>).');
+        return 1;
+      }
+      print(`Dueño «${creado.usuario.nombre}» creado (${creado.usuario.id}).`);
+      print(`Token del dueño (se enseña UNA vez, guárdalo): ${creado.token}`);
+      return 0;
+    }
+    case 'invitar': {
+      if (!arg1 || !esRol(arg2)) {
+        print(HUERFANOS_USAGE);
+        return 2;
+      }
+      const invitacion = registro.invitar(arg1, arg2);
+      if (!invitacion) {
+        print('Ese actor no puede invitar con ese rol (admin solo invita miembro/invitado).');
+        return 1;
+      }
+      print(
+        `Invitación ${invitacion.rol}: ${invitacion.codigo} ` +
+          `(vale hasta ${new Date(invitacion.caducaEn).toLocaleString('es-ES')}, un solo uso).`,
+      );
+      return 0;
+    }
+    case 'canjear': {
+      if (!arg1 || !arg2) {
+        print(HUERFANOS_USAGE);
+        return 2;
+      }
+      const resultado = registro.canjear(arg1, arg2);
+      if (!resultado.ok) {
+        print(`No se pudo canjear: ${resultado.reason}.`);
+        return 1;
+      }
+      print(
+        `Usuario «${resultado.usuario.nombre}» creado (${resultado.usuario.id}, ` +
+          `${resultado.usuario.rol}).`,
+      );
+      print(`Token del usuario (se enseña UNA vez, guárdalo): ${resultado.token}`);
+      return 0;
+    }
+    case 'rol': {
+      if (!arg1 || !arg2 || !esRol(arg3)) {
+        print(HUERFANOS_USAGE);
+        return 2;
+      }
+      const ok = registro.cambiarRol(arg1, arg2, arg3);
+      print(
+        ok
+          ? `Usuario ${arg2} ahora es ${arg3}.`
+          : 'No se pudo: solo un dueño cambia roles y la casa no puede quedarse sin dueño.',
+      );
+      return ok ? 0 : 1;
+    }
+    case 'revocar': {
+      if (!arg1 || !arg2) {
+        print(HUERFANOS_USAGE);
+        return 2;
+      }
+      const ok = registro.revocar(arg1, arg2);
+      print(
+        ok
+          ? `Usuario ${arg2} revocado: ya no autentica ni autorizan sus dispositivos.`
+          : 'No se pudo revocar (permiso, último dueño o usuario desconocido).',
+      );
+      return ok ? 0 : 1;
+    }
+    case 'vincular': {
+      if (!arg1 || !arg2 || !arg3) {
+        print(HUERFANOS_USAGE);
+        return 2;
+      }
+      const ok = registro.vincularDispositivo(arg1, arg2, arg3);
+      print(ok ? `Dispositivo ${arg3} vinculado a ${arg2}.` : 'No se pudo vincular.');
+      return ok ? 0 : 1;
+    }
     default:
       print(HUERFANOS_USAGE);
       return 2;
@@ -243,6 +374,7 @@ export async function huerfanosCommand(
 ): Promise<number> {
   if (command === 'personal') return personalCommand(rest, stateDir, { print: deps.print });
   if (command === 'dispositivos') return dispositivosCommand(rest, stateDir, deps);
+  if (command === 'usuarios') return usuariosCommand(rest, stateDir, deps);
   if (command === 'tareas-navegador') return tareasNavegadorCommand(rest, stateDir, deps);
   return fiabilidadCommand(rest, { stateDir, env: deps.env, print: deps.print });
 }

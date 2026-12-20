@@ -82,3 +82,11 @@ Sale `var/Asistenta-Instalador-<versión>.exe`. El script baja el Node portable 
 - Dictado: mientras exista `dictado.grabando` en la carpeta de datos, el punto se pone naranja (lo escribe el dictado por voz, `PA_DICTADO=1`, mientras graba). La bandeja solo lo mira cada segundo si el dictado está encendido (`dictado.activo`); si no, no se despierta cada segundo.
 
 `instalar.bat` y `levantar.bat` siguen funcionando igual para quien prefiera la carpeta con Node propio.
+
+## Firma y MSIX/Inno (preparado, sin firmar)
+
+El instalador sigue sin firmar. El camino a firma Authenticode, MSIX e
+Inno Setup está preparado en `scripts/windows-app/firmar.mjs`
+(`npm run firmar:plan` dice qué falta) y bloqueado en el certificado,
+que es cuenta y pago del dueño: ver
+[packaging-firmado-tiendas.md](packaging-firmado-tiendas.md).

@@ -44,7 +44,6 @@ import type { panelStartPlan } from '../panel-doctor.js';
 import { paths } from '../paths.js';
 import { DESKTOP_OFF_MESSAGE } from '../platform.js';
 import type { RoutineRunner } from '../routines.js';
-import type { TailscaleKind } from '../tailscale.js';
 import { createGoalTool } from '../tools/goal.js';
 import {
   type FiredReminders,
@@ -605,8 +604,11 @@ export function createComandosVarios(deps: ComandosVariosDeps) {
     });
     await say(inbound, r.text, { quote: true, buttons: r.buttons });
   };
-  /** /tailscale, /panel, /voz y /llamar: estado de Tailscale y botón de la Mini App (docs/SETUP-INTEGRACIONES.md). */
-  const cmdTailscale = async (inbound: Inbound, kind: TailscaleKind): Promise<void> => {
+  /** /tailscale y /panel: estado de Tailscale y botón de la Mini App (docs/SETUP-INTEGRACIONES.md). */
+  const cmdTailscale = async (
+    inbound: Inbound,
+    kind: 'estado' | 'panel' | 'voz' | 'llamar',
+  ): Promise<void> => {
     if (!isOwnerDm(inbound, vigilanteOwnerId)) {
       await say(inbound, 'Este comando solo funciona en el chat privado del dueño.', {
         quote: true,
