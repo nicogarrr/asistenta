@@ -1318,6 +1318,7 @@ ${VOZ_ENCARGO_JS}
     if (ev.ctrlKey || ev.altKey || ev.metaKey) return;
     if (esEntradaTexto(ev.target) || esEntradaTexto(document.activeElement)) return;
     if ((ev.code === 'Space' || ev.key === ' ') && !ev.repeat) {
+      if (ev.target && ev.target.closest && ev.target.closest('button')) return;
       ev.preventDefault();
       if (!boton.disabled) boton.click();
       return;
