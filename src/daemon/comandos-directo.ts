@@ -7,6 +7,7 @@
  */
 
 import { rmSync } from 'node:fs';
+import { join } from 'node:path';
 import type { TelegramChannel } from '../channels/telegram.js';
 import { helpReply, startText, startWelcomeDue } from '../channels/telegram-help.js';
 import { chatKey, type Inbound } from '../channels/types.js';
@@ -17,6 +18,7 @@ import type { BaseExpertos } from '../expertos/base.js';
 import { findArea, funcionesButtons, funcionesText, TOOL_ABILITIES } from '../funciones.js';
 import { log } from '../log.js';
 import type { AudioRecall } from '../media/recall.js';
+import { paths } from '../paths.js';
 import {
   captureCameraFrame,
   consumeRecording,
@@ -27,6 +29,8 @@ import {
 } from '../screen/media.js';
 import type { WindowsScreen } from '../screen/windows.js';
 import type { SkillStore } from '../skills/store.js';
+import { VIDEO_EDITING_PACK } from '../skills/tutorial-video.js';
+import { TutorialSkills } from '../skills/tutorials.js';
 import { foldAccents } from '../text.js';
 import { textoTemas } from '../tools/expertos.js';
 import { playAudioFile, playbackRestoreText } from '../tools/system.js';
@@ -51,6 +55,37 @@ import type { WakeWordListener } from '../voice/wake.js';
 import type { SayFn } from './comandos-correo-ojo.js';
 import { failedReply, ownerFailNote } from './owner-notices.js';
 import type { Thread } from './thread-tools.js';
+
+export async function tutorialCommand(
+  inbound: Inbound,
+  ownerId: number | null,
+  action: string,
+  args: string[],
+  tutorials: Pick<TutorialSkills, 'study' | 'activate' | 'discard'>,
+): Promise<string | null> {
+  if (!['estudiar', 'activar-tutorial', 'descartar-tutorial'].includes(action)) return null;
+  if (
+    !inbound.authorised ||
+    inbound.isGroup ||
+    inbound.forwardedFrom ||
+    inbound.replyToMessageId ||
+    inbound.replyQuote ||
+    inbound.replyQuotePart ||
+    !isOwnerDm(inbound, ownerId)
+  )
+    return 'Estudia o activa tutoriales desde un mensaje propio en el chat privado del dueño.';
+  const [first, ...rest] = args;
+  try {
+    if (action === 'estudiar')
+      return first
+        ? await tutorials.study(first, rest)
+        : 'Usa /funciones estudiar video <enlace de YouTube> [otros enlaces].';
+    if (!first || rest.length) return 'Indica solo el código exacto de la vista previa.';
+    return action === 'activar-tutorial' ? tutorials.activate(first) : tutorials.discard(first);
+  } catch {
+    return 'No pude completar la operación de tutorial. No he activado contenido nuevo por esta vía.';
+  }
+}
 
 export interface ComandosDirectoDeps {
   say: SayFn;
@@ -380,12 +415,28 @@ export function createComandosDirecto(deps: ComandosDirectoDeps) {
     await say(inbound, view.text, { quote: true, buttons: view.buttons });
   };
 
+  const tutorials = new TutorialSkills({
+    directory: join(paths.state, '.tutoriales-habilidades'),
+    store: skills,
+    packs: [VIDEO_EDITING_PACK],
+  });
   /** /funciones [área]: lo que sé hacer por áreas; el dueño en privado lo ve todo. */
   const cmdFunciones = async (inbound: Inbound, args: string): Promise<void> => {
     const view = { owner: isOwnerDm(inbound, vigilanteOwnerId) };
     // «/funciones uso» y «/funciones archivar [sí]»: lo que más usas y lo que no (dueño).
     const [sub = '', ...restWords] = args.trim().split(/\s+/);
     const subFold = foldAccents(sub.toLowerCase());
+    const tutorial = await tutorialCommand(
+      inbound,
+      vigilanteOwnerId,
+      subFold,
+      restWords,
+      tutorials,
+    );
+    if (tutorial !== null) {
+      await say(inbound, tutorial, { quote: true });
+      return;
+    }
     // «/funciones fijar <nombre>» / «/funciones soltar <nombre>»: nunca se archiva (Hermes lock).
     const pin = view.owner ? pinSubcommand(subFold) : null;
     if (pin !== null) {

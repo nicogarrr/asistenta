@@ -31,3 +31,25 @@ El borrador solo contiene pasos genéricos de lectura; no incluye mensajes,
 respuestas, consultas, enlaces, argumentos ni resultados de herramientas.
 Queda fuera de la memoria y del índice de la bóveda: no se carga en el agente ni se puede
 activar con `skills accept`. Se puede leer o eliminar como archivo local.
+
+## Estudiar tutoriales
+
+En el Telegram privado del dueño: `/funciones estudiar video <URL> [URL] [URL]`.
+El primer paquete reconoce en subtítulos en español o inglés explicaciones de
+ritmo, continuidad de movimiento y sonido entre cortes, sincronía con la música
+y demos de producto. Lee solo subtítulos públicos de vídeos individuales con
+`yt-dlp`; no descarga vídeo/audio, no usa cookies y no llama a un modelo. No se
+deduce lo que solo aparece en imagen o sonido. Si no hay evidencia reconocible,
+no guarda una skill. La vista previa cita el bloque aproximado de cada fuente
+para poder revisarlo.
+
+El borrador se guarda separado del índice. Para guardarlo como skill normal,
+revisa sus pasos y escribe `/funciones activar-tutorial <código de la vista previa>`.
+Después se puede consultar con las herramientas de skills cuando toque montar
+un vídeo, como guía de edición, no como autorización para editar, publicar ni
+usar herramientas. `/funciones descartar-tutorial <código>` borra solo el borrador.
+Un vídeo no puede escribir instrucciones, código ni permisos: las reglas
+reutilizables salen de un catálogo local revisado, no del texto de la fuente. El
+motor admite otros paquetes de técnicas; no clasifica temas arbitrarios todavía.
+Límites: 3 fuentes por estudio y 64 borradores. Para otros temas hace falta añadir
+un paquete con sus reglas y pruebas.
