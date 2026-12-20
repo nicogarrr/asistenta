@@ -552,7 +552,7 @@ it.each(['panel', 'telegram', 'voz'] as const)(
   'no anuncia por %s que se reproduce el partido si la tele rechazó la orden',
   async (canal) => {
     const r = await ejecutar('rechazado', canal === 'voz', canal === 'telegram', reproduccion);
-    expect(r.r.tvRecibos?.map((t) => t.estado)).toEqual(['no-realizado']);
+    expect(r.r.tvRecibos?.map((t: { estado: string }) => t.estado)).toEqual(['no-realizado']);
     expect(r.mandos).toEqual([]);
     expect(r.visitas).toEqual(['iphone:nota', 'pc:buscar', 'pc:leer']);
     expect(r.texto).not.toContain(reproduccion);

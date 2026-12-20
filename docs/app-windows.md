@@ -8,7 +8,7 @@ Asistenta se instala como cualquier programa (siguiente, siguiente, listo), corr
 2. Antes de abrir el `.exe`, [comprueba su SHA-256](#descargar-el-exe-ya-hecho). El instalador no está firmado, así que SmartScreen puede avisar con «Windows protegió su PC»: no elijas «Ejecutar de todas formas». Si la huella no coincide, el nombre no aparece en el fichero o Windows bloquea la ejecución, no continúes ni desactives la protección. La huella confirma que el archivo coincide con el publicado; no sustituye una firma digital.
 3. Elige la carpeta (de serie `%LOCALAPPDATA%\Asistenta`, sin pedir permisos de administrador).
 4. Deja marcada «Arrancar Asistenta al encender el PC» si quieres que se encienda sola (usa el mismo arranque automático de siempre: tarea programada y vigilante).
-5. Al terminar, «Configurar Asistenta ahora» te pide el token de Telegram y la clave del modelo, igual que `instalar.bat`. Después Asistenta se queda en segundo plano.
+5. Al terminar, «Configurar Asistenta ahora» abre el mismo asistente único que `instalar.bat`: pide el token de Telegram, la clave del modelo, tu nombre y el perfil (Esencial por defecto o Avanzado), guarda tu zona horaria y activa el control del escritorio. Después Asistenta se queda en segundo plano.
 
 En el menú Inicio quedan «Asistenta», «Configurar Asistenta» y «Desinstalar Asistenta». También sale en «Agregar o quitar programas».
 

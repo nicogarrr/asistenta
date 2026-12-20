@@ -2,6 +2,8 @@
 
 Se activa solo con una instalación explícita, bajo el usuario actual, sin SYSTEM ni elevación por defecto. No hay auto-instalación al ejecutar `serve` ni botón que cambie tareas sin confirmación.
 
+El asistente de primera configuración (`instalar.bat` o «Configurar Asistenta») ya instala el arranque automático y enciende Asistenta por defecto; los comandos de esta guía sirven para reinstalar, reparar o hacerlo a mano. La superficie de producto está en [`producto.md`](producto.md).
+
 Después de `git pull`, `npm ci` y `npm run build`, un comando:
 
 ```powershell

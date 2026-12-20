@@ -37,6 +37,31 @@ export function presetFromEnv(text, env = {}) {
   return v.toLowerCase() || 'opencode';
 }
 
+/** Perfil de producto elegido en el asistente. Enter o cualquier valor raro = esencial. */
+export function perfilElegido(respuesta) {
+  const r = String(respuesta ?? '')
+    .trim()
+    .toLowerCase();
+  return r === '2' || r === 'avanzado' || r === 'advanced' ? 'avanzado' : 'esencial';
+}
+
+/** Zona horaria del sistema, o Europe/Madrid si el navegador/Node no la sabe. */
+export function zonaHorariaSistema() {
+  try {
+    return Intl.DateTimeFormat().resolvedOptions().timeZone || 'Europe/Madrid';
+  } catch {
+    return 'Europe/Madrid';
+  }
+}
+
+/** Enter o «s» activa el arranque automático; solo «n»/«no» lo deja apagado. */
+export function quiereArranqueAutomatico(respuesta) {
+  const r = String(respuesta ?? '')
+    .trim()
+    .toLowerCase();
+  return r === '' || r.startsWith('s') || r.startsWith('y') || r === '1';
+}
+
 /**
  * Texto del .env como lo lee Asistenta (src/env-text.ts): el Bloc de notas guarda a
  * menudo con BOM o en UTF-16. Vacío si no existe o no se puede leer.
@@ -220,7 +245,9 @@ export async function instalar(d) {
     say(`✗ ${s}`);
     return 1;
   };
+  const plataforma = d.platform ?? process.platform;
   const parar = ordenPa('stop', d.env ?? {}, d.execPath);
+  say('Asistente de primera configuración de Asistenta');
 
   if (nodeMajor(d.nodeVersion) < NODE_MIN)
     return fail(
@@ -461,10 +488,92 @@ export async function instalar(d) {
     }
   }
 
+  // Perfil, zona horaria y escritorio: el asistente deja una instalación de Windows
+  // lista para usar, sin obligar a editar .env a mano.
+  if (d.setEnv) {
+    let actual = {};
+    try {
+      actual = parseEnv(d.readEnv() ?? '');
+    } catch {}
+    const perfilYa = String(d.env?.PA_PRODUCT_PROFILE ?? actual.PA_PRODUCT_PROFILE ?? '')
+      .trim()
+      .toLowerCase();
+    if (perfilYa === 'esencial' || perfilYa === 'avanzado') say(`✓ Perfil ${perfilYa}`);
+    else {
+      const perfil = perfilElegido(
+        await d.ask(
+          'Perfil de Asistenta: [1] Esencial (recomendado)  [2] Avanzado (control del PC y complementos): ',
+        ),
+      );
+      try {
+        d.setEnv('PA_PRODUCT_PROFILE', perfil);
+        say(`✓ Perfil ${perfil}`);
+      } catch {
+        say('⚠ No he podido guardar el perfil; puedes cambiarlo luego en .env.');
+      }
+    }
+    const tzYa = String(d.env?.PA_TIMEZONE ?? actual.PA_TIMEZONE ?? '').trim();
+    if (tzYa) say(`✓ Zona horaria ${tzYa}`);
+    else {
+      const tz = zonaHorariaSistema();
+      try {
+        d.setEnv('PA_TIMEZONE', tz);
+        say(`✓ Zona horaria ${tz}`);
+      } catch {
+        say('⚠ No he podido guardar la zona horaria; puedes cambiarla luego en .env.');
+      }
+    }
+    if (plataforma === 'win32') {
+      const desktopEnv = String(d.env?.PA_DESKTOP ?? '')
+        .trim()
+        .toLowerCase();
+      const desktop = String(actual.PA_DESKTOP ?? '')
+        .trim()
+        .toLowerCase();
+      if (desktopEnv !== 'off' && desktop !== 'on') {
+        try {
+          d.setEnv('PA_DESKTOP', 'on');
+          say('✓ Control del escritorio activado');
+        } catch {
+          say('⚠ No he podido activar el control del escritorio; revisa PA_DESKTOP en .env.');
+        }
+      }
+    }
+  }
+
+  // Arranque automático: por defecto sí, para que instalar sea «ya funciona».
+  let autoArranque = false;
+  if (!d.instalado && plataforma === 'win32') {
+    const respuesta = (
+      await d.ask('¿Arrancar Asistenta automáticamente con Windows? [s/n] (s): ')
+    ).trim();
+    if (quiereArranqueAutomatico(respuesta)) {
+      const code = await d.cli(['autostart', 'install', '--start']);
+      if (code === 0) {
+        autoArranque = true;
+        say('✓ Arranque automático instalado y Asistenta encendida');
+      } else {
+        const orden = ordenPa('autostart install --start', d.env ?? {}, d.execPath);
+        say(`⚠ No he podido activar el arranque automático. Prueba luego con: ${orden}`);
+      }
+    } else {
+      const orden = ordenPa('autostart install --start', d.env ?? {}, d.execPath);
+      say(`Puedes activarlo luego con: ${orden}`);
+    }
+  }
+
   say('');
   if (d.instalado) return 0; // «Configurar Asistenta» la deja encendida junto al reloj.
-  say('Listo. Para encender Asistenta: doble clic en levantar.bat.');
-  say('Para que arranque sola con Windows: node dist\\cli.js autostart install --start');
+  say('Listo. Ya puedes escribir a tu bot en Telegram.');
+  if (autoArranque) {
+    say('Arranca sola con Windows y ya está encendida. Abre el panel con: node dist\\cli.js panel');
+  } else if (plataforma === 'win32') {
+    say('Para encenderla: doble clic en levantar.bat.');
+    say('Para que arranque sola con Windows: node dist\\cli.js autostart install --start');
+  } else {
+    say('Para encenderla: doble clic en levantar.bat.');
+  }
+  say('También puedes encenderla con levantar.bat cuando quieras.');
   return 0;
 }
 

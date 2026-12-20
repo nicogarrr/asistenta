@@ -36,7 +36,7 @@ describe('Orbit: fallos del dictado en Manos libres', () => {
   for (const error of ['not-allowed', 'service-not-allowed']) {
     it(`desactiva el modo sin reintentar tras ${error}`, () => {
       const d = setup();
-      d.recognitions[0].onerror({ error });
+      d.recognitions[0]?.onerror({ error });
       expect(d.button?.getAttribute('aria-pressed')).toBe('false');
       expect(d.timers).toHaveLength(0);
     });
@@ -50,10 +50,10 @@ describe('Orbit: fallos del dictado en Manos libres', () => {
 
   it('conserva el reintento tras no detectar voz', () => {
     const d = setup();
-    d.recognitions[0].onerror({ error: 'no-speech' });
+    d.recognitions[0]?.onerror({ error: 'no-speech' });
     expect(d.button?.getAttribute('aria-pressed')).toBe('true');
     expect(d.timers).toHaveLength(1);
-    d.timers[0]();
+    d.timers[0]?.();
     expect(d.recognitions).toHaveLength(2);
   });
 });

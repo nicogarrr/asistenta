@@ -526,6 +526,7 @@ Uso:
   pa restart              no disponible: para y vuelve a abrir levantar.bat (o pa iniciar)
   pa doctor               revisar la configuración del PC
   pa onboard [--check]    asistente de configuración paso a paso (sin pedir secretos)
+  pa producto [--json]    qué es esencial, complemento o experimental en Asistenta
   pa security audit       auditoría de seguridad de la configuración (sin imprimir secretos)
   pa usuarios             personas y roles con acceso (dueño, familia, solo lectura)
   pa panel                abrir el panel web en el navegador (ya con su token)
@@ -830,6 +831,10 @@ export async function main(argv: string[]): Promise<number> {
     case 'onboard': {
       const { onboardCommand } = await import('./integracion/index.js');
       return onboardCommand(rest, snapshotDepsIntegracion());
+    }
+    case 'producto': {
+      const { productoCommand } = await import('./producto/superficie.js');
+      return productoCommand(rest, { write: (text) => process.stdout.write(text) });
     }
     case 'security': {
       const { securityAuditCommand } = await import('./integracion/index.js');

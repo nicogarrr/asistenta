@@ -7,8 +7,10 @@ fichero. Las guías de usuario están en español; las notas `-qa` son notas de
 verificación (qué se comprobó, cómo y con qué límites), no guías de uso.
 
 Para empezar: el [README](../README.md) (inglés) y [README.es.md](../README.es.md)
-(español). El [ROADMAP](../ROADMAP.md) recoge las decisiones tomadas, las
-recomendaciones del equipo y lo descartado.
+(español). La [superficie de producto y la primera configuración](producto.md)
+resume qué es esencial, qué es complemento y qué sigue experimental. El
+[ROADMAP](../ROADMAP.md) recoge las decisiones tomadas, las recomendaciones del
+equipo y lo descartado.
 
 ## Uso diario
 
@@ -140,6 +142,14 @@ Ver [«Solapes conocidos»](#solapes-conocidos) más abajo.
 - [Móvil: PWA, voz, avatar y primer uso](movil-pwa-voz.md)
 - [Memoria entre superficies, objetivos y compromisos](memoria-objetivos-compromisos.md)
 - [Dispositivos emparejados, recuperación y nota de evals](dispositivos-y-recuperacion.md)
+- [Multiusuario: roles, scopes y dispositivos por persona](multiusuario-roles.md)
+- [OpenClaw: integración sobre el core](openclaw-integracion.md)
+- [Protocolo de llamada de voz en vivo (v1)](voz-live-protocolo.md)
+- [Loop continuo tipo Skydive (Windows)](loop-skydive.md)
+- [Sesión multimodal única (loop + voz + móvil)](multimodal-loop.md)
+- [Memoria: vigencia, atribución y coste de lectura](memoria-vigencia.md)
+- [Túnel de viento local de Asistenta](tunel-viento.md)
+- [Packaging firmado y tiendas: preparado, bloqueado en cuentas](packaging-firmado-tiendas.md)
 
 - [Onboarding, dispositivos y salud](fiabilidad.md) —
   `pa fiabilidad`: guía de primeros pasos, emparejamiento de dispositivos

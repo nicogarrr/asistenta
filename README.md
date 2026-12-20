@@ -30,7 +30,7 @@
 
 ## What's new (16 Dec 2026)
 
-- **Orbit, a Jarvis-style spatial interface (`pa orbit`).** Floating panels over your webcam: say "tasks, email, scores and music" and they open in parallel; pinch to click, sweep your hand to close everything. Free: your camera, MediaPipe hand tracking in your browser, image never leaves your PC. Music opens Spotify search; tasks/email/scores panels say plainly they are not wired live yet instead of inventing your data. Guide (Spanish): [docs/orbit.md](docs/orbit.md).
+- **Orbit, a Jarvis-style spatial interface (`pa orbit`).** Floating panels over your webcam: say "tasks, email, scores and music" and they open in parallel; pinch to click, sweep your hand to close everything. Free: your camera, MediaPipe hand tracking in your browser, image never leaves your PC. Music opens Spotify search; with `PA_ORBIT_CONECTORES=1` (or `--conectores`) tasks, email, calendar and Spotify are read in read-only mode, and without a connected account each panel says which step is missing. Guide (Spanish): [docs/orbit.md](docs/orbit.md).
 - **Stardive inside Asistenta: phone control from Windows.** Android over ADB and iPhone through the iCTRL runner, behind `PA_MOVIL_PUENTE=1` with a local token, every tap approved by you, one run per device and final actions (send/pay/delete) never repeated by accident. Voice without another paid API: Hex/Gboard dictation or local Whisper. The bridge is in `deploy/stardive/`; the iOS runner is signed and installed separately, and a real-phone session is still pending physical validation. Guide (Spanish): [docs/iphone-stardive.md](docs/iphone-stardive.md).
 - **Sharper memory and tools.** The agent bench went to 86/86 turn decisions and exact tool loading, with local recall and recovery that avoids repeating actions after a cut.
 
@@ -133,10 +133,10 @@ In this guide `pa` means `node dist\cli.js`, run from the Asistenta folder.
 3. In Telegram, talk to @BotFather, create your bot with `/newbot` and copy the token it gives you.
 4. Get the model key from your provider's website (OpenCode by default). This is the only paid part.
 5. With internet access, double-click `instalar.bat`. It checks Node and npm, downloads the pieces, installs, compiles and asks for the token and the key (they are not shown as you paste them). If you see "Windows protected your PC", stop there: do not click "Run anyway". Check the folder came from the official repository (github.com/nicogarrr/asistenta); if in doubt, do not use that copy and, if you need a fresh one, clone the official repository into another folder (the old one stays as it is). Only consider the `.exe` installer if the same official release publishes both the `.exe` and its `Asistenta-Instalador.sha256`, the hash matches and Windows does not warn or block again; if any is missing or Windows blocks it, do not install.
-6. When asked, send "hola" to your bot and confirm on the PC that it is you. That way only you can talk to it.
-7. Double-click `levantar.bat`. If something is missing, you will see a green/red list with the fix for each failure.
-8. Write to your bot. Done.
-9. Optional: to start it automatically with Windows, `node dist\cli.js autostart install --start` ([details](docs/windows-startup.md)).
+6. When asked, send "hola" to your bot and confirm on the PC that it is you. That way only you can talk to it. The same wizard asks your name and profile (Esencial by default, Avanzado optional), saves your timezone and, on Windows, enables desktop control.
+7. The wizard installs Windows autostart and starts Asistenta by default; you can also open it by hand with `levantar.bat`. Opening the panel is `node dist\cli.js panel`.
+8. Write to your bot or open the panel. Done.
+9. Check what is essential, a complement or experimental with `node dist\cli.js producto` ([product guide](docs/producto.md)); start/update details are in [docs/windows-startup.md](docs/windows-startup.md).
 
 If something goes wrong, `node dist\cli.js iniciar --solo-comprobar` tells you what is missing without starting anything.
 

@@ -81,10 +81,10 @@ describe('primer arranque desde el instalador .exe', () => {
     a.d.readEnv = () => 'PA_OWNER_NAME=Luis\n';
     expect(await instalar(a.d)).toBe(0);
     expect(a.d.ask).not.toHaveBeenCalledWith(expect.stringContaining('¿Cómo te llamas?'));
-    expect(a.d.setEnv).not.toHaveBeenCalled();
+    expect(a.d.setEnv).not.toHaveBeenCalledWith('PA_OWNER_NAME', expect.anything());
     const b = deps([TOKEN, 'k', 's', '']);
     expect(await instalar(b.d)).toBe(0);
-    expect(b.d.setEnv).not.toHaveBeenCalled();
+    expect(b.d.setEnv).not.toHaveBeenCalledWith('PA_OWNER_NAME', expect.anything());
   });
 });
 

@@ -95,7 +95,9 @@ describe('Interrumpir en el cliente de /voz', () => {
     const control = document.getElementById(id);
     expect(control).not.toBeNull();
     function pulsarEscape({ composing = false, consumed = false } = {}) {
-      const ev = new document.defaultView.Event('keydown', { bubbles: true, cancelable: true });
+      const ventana = document.defaultView;
+      if (!ventana) throw new Error('sin window en la página de prueba');
+      const ev = new ventana.Event('keydown', { bubbles: true, cancelable: true });
       Object.defineProperties(ev, { key: { value: 'Escape' }, isComposing: { value: composing } });
       if (consumed) ev.preventDefault();
       control?.dispatchEvent(ev);

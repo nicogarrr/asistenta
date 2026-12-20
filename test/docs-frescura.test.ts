@@ -131,10 +131,20 @@ describe('índice y enlaces de docs', () => {
     const md: string[] = [];
     const anda = (dir: string) => {
       for (const nombre of readdirSync(dir)) {
-        if (nombre === '.git' || nombre === 'node_modules') continue;
+        if (
+          nombre === '.git' ||
+          nombre === '.venv' ||
+          nombre === 'node_modules' ||
+          nombre === 'vendor'
+        )
+          continue;
         const p = join(dir, nombre);
-        if (statSync(p).isDirectory()) anda(p);
-        else if (nombre.endsWith('.md')) md.push(p);
+        try {
+          if (statSync(p).isDirectory()) anda(p);
+          else if (nombre.endsWith('.md')) md.push(p);
+        } catch {
+          // En Windows algunos enlaces del árbol vendor no se pueden recorrer.
+        }
       }
     };
     anda(root);

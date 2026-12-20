@@ -131,10 +131,10 @@ En esta guía `pa` es lo mismo que `node dist\cli.js`, dentro de la carpeta de A
 3. En Telegram habla con @BotFather, crea tu bot con `/newbot` y copia el token que te da.
 4. Saca la clave del modelo en la web de tu proveedor (por defecto OpenCode). Es lo único de pago.
 5. Con internet, haz doble clic en `instalar.bat`. Comprueba Node y npm, descarga las piezas, instala, compila y te pide el token y la clave (no se ven al pegarlos). Si sale «Windows protegió su PC», para ahí: no pulses «Ejecutar de todas formas». Confirma que la carpeta viene del repositorio oficial (github.com/nicogarrr/asistenta); si lo dudas, no uses esa copia y, si necesitas una nueva, clona el repositorio oficial en otra carpeta (la vieja se queda como está). Solo plantéate el instalador `.exe` si la misma versión oficial publica a la vez el `.exe` y su `Asistenta-Instalador.sha256`, la huella coincide y Windows ya no avisa ni bloquea; si falta alguno o Windows bloquea, no instales.
-6. Cuando te lo pida, mándale «hola» a tu bot y confirma en el PC que eres tú. Así solo tú podrás hablarle.
-7. Haz doble clic en `levantar.bat`. Si falta algo, verás una lista en verde y rojo con el arreglo de cada fallo.
-8. Escríbele a tu bot. Ya está.
-9. Opcional: para que arranque sola con Windows, `node dist\cli.js autostart install --start` ([detalles](docs/windows-startup.md)).
+6. Cuando te lo pida, mándale «hola» a tu bot y confirma en el PC que eres tú. Así solo tú podrás hablarle. El mismo asistente pregunta tu nombre y el perfil (Esencial por defecto, Avanzado opcional), guarda tu zona horaria y, en Windows, activa el control del escritorio.
+7. El asistente instala el arranque automático con Windows y enciende Asistenta por defecto; también puedes abrirla a mano con `levantar.bat`. Para abrir el panel: `node dist\cli.js panel`.
+8. Escríbele a tu bot o abre el panel. Ya está.
+9. Consulta qué es esencial, complemento o experimental con `node dist\cli.js producto` ([guía de producto](docs/producto.md)); el arranque y las actualizaciones están en [docs/windows-startup.md](docs/windows-startup.md).
 
 Si algo se tuerce, `node dist\cli.js iniciar --solo-comprobar` dice qué falta sin arrancar nada.
 
