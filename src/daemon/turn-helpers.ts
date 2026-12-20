@@ -123,7 +123,8 @@ function withoutPrivateProgress(summary: string): string {
   const privateTags: string[] = [];
   let from = 0;
   for (const match of summary.matchAll(PRIVATE_XML_TAGS)) {
-    const tag = match[2].toLowerCase();
+    const tag = match[2]?.toLowerCase();
+    if (!tag) continue;
     if (privateTags.length === 0) visible.push(summary.slice(from, match.index), ' ');
     if (match[1]) {
       if (privateTags.at(-1) === tag) privateTags.pop();

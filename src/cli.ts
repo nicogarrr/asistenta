@@ -423,10 +423,8 @@ import {
 } from './vigilante.js';
 import { createAloudSpeaker } from './voice/aloud.js';
 import { bargeFalseRate } from './voice/barge-stats.js';
-import { createBargeVadScorer } from './voice/barge-vad.js';
 import { type BargeInLevel, ConversationSession } from './voice/conversation.js';
 import { splitPhrases } from './voice/phrases.js';
-import { plainVoiceError } from './voice/plain-error.js';
 import { precargarOnnxRuntime } from './voice/sherpa.js';
 import { createPersistentMciSpeaker, type Playback } from './voice/speaker.js';
 import { SpeakerVerifier, speakerGateConfigFromEnv } from './voice/speaker-verify.js';
@@ -434,13 +432,7 @@ import { stopSpokenReply } from './voice/stop-speech.js';
 import { transcribeVoiceNote } from './voice/stt.js';
 import { REPLY_TTS_BUDGET_MS, speakWithin } from './voice/tts.js';
 import { speakerProfilesFile } from './voice/voice-cli.js';
-import {
-  defaultTranscriber,
-  prepareConversationTranscriber,
-  stripWakeWord,
-  WakeWordListener,
-  wakeVadEnabled,
-} from './voice/wake.js';
+import { defaultTranscriber, prepareConversationTranscriber, stripWakeWord } from './voice/wake.js';
 import {
   CONVERSACION_OFF_HINT,
   conversacionOffAnswer,
@@ -448,7 +440,6 @@ import {
   corteAsk,
   MIC_CLOSED_ASK,
   MIC_OFF_TEXT,
-  WAKE_AGAIN_ASK,
 } from './wake-texts.js';
 
 /**
@@ -636,6 +627,7 @@ import { createSubsistemasFondo } from './daemon/subsistemas-fondo.js';
 import { crearExpertosServe, crearSuperficieServe } from './daemon/superficie-serve.js';
 import { createThreadTools, type Thread } from './daemon/thread-tools.js';
 import { runMemoryCommand, safeRemember, VIGILANTE_AGENDA_DAYS } from './daemon/turn-helpers.js';
+import { createBargeVadScorer, createWakeLifecycle } from './daemon/voz-wake.js';
 import { reminderButtons } from './daemon/watch-buttons.js';
 
 export {
@@ -1151,50 +1143,19 @@ async function serveCommand(control?: ControlStartup): Promise<number> {
    */
   let lastChat: { key: string; chatId: string; threadId?: string } | null = null;
 
-  /**
-   * Wake word listener. Null until it is built (it is created after the turn
-   * machinery it calls exists) and again after `/wake off`.
-   */
-  let wake: WakeWordListener | null = null;
   let wakeWanted = desktop && (await vaultGet('agent:wake')) !== 'off';
   const wakeWord = (await vaultGet('agent:wakeWord'))?.trim() || 'asistenta';
-
-  /**
-   * The live listener, or null.
-   *
-   * A function rather than the variable because the listener is only ever assigned
-   * from inside the closures that start and stop it, and the compiler's flow analysis
-   * would narrow the variable to `null` at every point in `serveCommand` that runs
-   * before those closures exist. Reading it through a call keeps the type honest
-   * instead of `as`-ing it away.
-   */
-  const currentWake = (): WakeWordListener | null => wake;
-
-  /**
-   * Run a body with the microphone handed over.
-   *
-   * The wake listener holds the capture device open continuously, which is the whole
-   * point of it and also exactly what stops a second recorder from opening. Anything
-   * that wants the microphone is given a turn: the listener is stopped, the body runs,
-   * and it comes back afterwards. Stopping rather than merely suppressing matters,
-   * because suppression drops audio but keeps the device claimed.
-   */
-  const withMicrophone = async <T>(fn: () => Promise<T>): Promise<T> => {
-    const listener = wake;
-    const wasRunning = listener?.isRunning() ?? false;
-    // A spoken session cannot survive its microphone being taken away.
-    if (wasRunning) endSession('apagado');
-    if (wasRunning) await listener?.stop().catch(() => {});
-    try {
-      return await fn();
-    } finally {
-      if (wasRunning) {
-        await listener
-          ?.start()
-          .catch((err: unknown) => log.warn('wake listener did not restart', { err }));
-      }
-    }
-  };
+  const { currentWake, withMicrophone, startWake, stopWake } = createWakeLifecycle({
+    desktop,
+    wakeWord,
+    modelDir: paths.models,
+    config: () => loadConfig().voiceWake,
+    audio: (pcm) => session?.feed(pcm),
+    score: (samples) => bargeVadScorer(samples),
+    handleWake: (heard) => handleWake(heard),
+    endSession: (reason, detail) => endSession(reason, detail),
+    notifyStopped: (text) => notifyLastChat(text, WAKE_ON_ASK),
+  });
 
   /**
    * Browser sessions are per thread, because a persistent profile carries cookies.
@@ -5221,66 +5182,6 @@ async function serveCommand(control?: ControlStartup): Promise<number> {
     return created;
   };
 
-  const startWake = async (): Promise<void> => {
-    if (!desktop) throw new Error('sin micrófono en modo servidor');
-    let told = false;
-    const wakeCfg = loadConfig().voiceWake;
-    const listener = new WakeWordListener({
-      word: wakeWord,
-      engine: wakeCfg.engine,
-      ...(wakeCfg.engine === 'oww'
-        ? {
-            oww: {
-              modelDir: join(paths.models, 'oww'),
-              wordModelFile: wakeCfg.owwModel,
-              threshold: wakeCfg.owwThreshold,
-            },
-          }
-        : {}),
-      // Whisper has no vocabulary for a custom word: "Chochi" came back as
-      // "Choci", "Chuchis", "Chocchi" or dropped entirely. The initial prompt
-      // gives it a spelling to copy instead of one to invent.
-      initialPrompt: wakeWord,
-      // Consumo: la música sin voz y los ventiladores ya no llegan a whisper (PA_WAKE_VAD=0 lo quita).
-      ...(wakeVadEnabled() ? { speechScore: bargeVadScorer } : {}),
-      onAudio: (pcm) => session?.feed(pcm),
-      onWake: (heard) => {
-        // Deliberately not awaited: a wake starts a whole turn, and the listener's
-        // job is done the moment it has handed the text over.
-        void handleWake(heard).catch((err: unknown) => log.error('wake turn failed', { err }));
-      },
-      onError: (err) => {
-        log.warn('wake listener error', { err });
-        // Capture failure ends any spoken session too: its audio is gone.
-        endSession('fallo', plainVoiceError(err));
-        // The listener stops itself when capture or transcription fails, and from the
-        // user's side a listener that stopped listening is indistinguishable from one
-        // that never started. Said once: the failure repeats until it is fixed.
-        if (told) return;
-        told = true;
-        void notifyLastChat(
-          `${failedReply(`He dejado de escuchar "${wakeWord}"`, err).replace(/\.?$/, '.')} ${WAKE_AGAIN_ASK}`,
-          WAKE_ON_ASK,
-        ).catch(() => {});
-      },
-    });
-    await listener.start();
-    wake = listener;
-    log.info('wake word listening', {
-      word: wakeWord,
-      engine: wakeCfg.engine,
-      ...listener.stats(),
-    });
-  };
-
-  const stopWake = async (): Promise<void> => {
-    const listener = wake;
-    if (!listener) return;
-    wake = null;
-    endSession('apagado');
-    await listener.stop();
-    log.info('wake word stopped', listener.stats());
-  };
   lateStopWake.set(stopWake);
 
   /**
