@@ -398,6 +398,7 @@ function atender(ws: WebSocket, deps: VozLiveDeps, ahora: () => number): void {
           turno?.abort('corte-voz-live');
           sesion = crearEstadoSesionVozLive(mensaje.llamadaId, ahora());
           audio = [];
+          binarioPendiente = null;
           estado('escuchando');
           return;
         default:

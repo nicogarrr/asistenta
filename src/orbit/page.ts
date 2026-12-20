@@ -1780,9 +1780,9 @@ export function orbitPage(
         var texto = (e.results?.[resIdx]?.[0]?.transcript || '').trim();
         if (!continuo) {
           terminarEscucha(false);
-          if (!texto) { estado.textContent = 'No se detectó voz.'; return; }
+          if (!texto) { estado.textContent = 'No se detectó voz.'; rearmarManosLibres(); return; }
           entrada.value = texto;
-          ordenar(texto);
+          ordenar(texto).then(rearmarManosLibres, rearmarManosLibres);
           return;
         }
         if (!texto) return;
@@ -1808,7 +1808,7 @@ export function orbitPage(
           estado.textContent = 'Micrófono no disponible. Escribe la orden o revisa los permisos.';
           return;
         }
-        if (continuo && manosLibres && !document.hidden && !sesionRevocada) {
+        if (manosLibres && !document.hidden && !sesionRevocada) {
           rearmarManosLibres();
           return;
         }
@@ -1817,7 +1817,7 @@ export function orbitPage(
       rec.onend = function(){
         if (escucha !== rec) return;
         terminarEscucha(false);
-        if (continuo && manosLibres && !document.hidden && !sesionRevocada) {
+        if (manosLibres && !document.hidden && !sesionRevocada) {
           rearmarManosLibres();
           return;
         }

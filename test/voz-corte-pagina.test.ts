@@ -1,4 +1,4 @@
-import { runInNewContext } from 'node:vm';
+import { createContext, runInContext } from 'node:vm';
 import { parseHTML } from 'linkedom';
 import { describe, expect, it, vi } from 'vitest';
 import { renderVozPage } from '../src/webui/voz-page.js';
@@ -6,8 +6,14 @@ import { renderVozPage } from '../src/webui/voz-page.js';
 // Ejecutamos el script de la página y pulsamos su botón real. MediaRecorder,
 // micrófono, reloj de seguridad y transporte son locales y simulados.
 const tick = () => new Promise<void>((resolve) => setImmediate(resolve));
-function pagina(fetch: typeof globalThis.fetch, audioContext?: unknown) {
-  const { document } = parseHTML(renderVozPage());
+function pagina(
+  fetch: typeof globalThis.fetch,
+  audioContext?: unknown,
+  tracks = [{ readyState: 'live', stop() {} }],
+  live = false,
+  instalar = '',
+) {
+  const { document } = parseHTML(renderVozPage(undefined, live));
   const script = Array.from(document.querySelectorAll('script')).find((s) =>
     s.textContent?.includes('function mandar('),
   )?.textContent;
@@ -42,7 +48,7 @@ function pagina(fetch: typeof globalThis.fetch, audioContext?: unknown) {
     addEventListener: () => {},
     TextDecoder,
   };
-  runInNewContext(script, {
+  const contexto = createContext({
     document,
     window,
     speechSynthesis,
@@ -64,23 +70,21 @@ function pagina(fetch: typeof globalThis.fetch, audioContext?: unknown) {
       removeAttribute() {}
       load() {}
     },
-    location: { hash: '' },
+    location: { hash: '', search: live ? '?llamar=1' : '' },
     localStorage: { getItem: (k: string) => (k.endsWith('token') ? 'prueba' : '0') },
-    navigator: {
-      mediaDevices: {
-        getUserMedia: async () => ({ getTracks: () => [{ readyState: 'live', stop() {} }] }),
-      },
-    },
+    navigator: { mediaDevices: { getUserMedia: async () => ({ getTracks: () => tracks }) } },
     setInterval: () => 1,
     clearInterval: () => {},
-    setTimeout: () => 1,
-    clearTimeout: () => {},
+    setTimeout: live ? setTimeout : () => 1,
+    clearTimeout: live ? clearTimeout : () => {},
+    ...(live ? { performance } : {}),
   });
+  runInContext(instalar ? script.replace(/\}\)\(\);\s*$/, instalar + '})();') : script, contexto);
   const click = async () => {
     document.getElementById('boton')?.click();
     await tick();
   };
-  return { document, click, pronunciadas };
+  return { document, click, pronunciadas, contexto };
 }
 
 describe('Interrumpir en el cliente de /voz', () => {
@@ -315,4 +319,53 @@ describe('Interrumpir en el cliente de /voz', () => {
       expect(pronunciadas).toEqual([...(decir === undefined ? [] : [primera]), ...esperado]);
     },
   );
+});
+
+it.each([[{ readyState: 'ended', stop() {} }], []].map((tracks) => ({ tracks })))(
+  'no envía al faltar una pista viva ($tracks.length pistas)',
+  async ({ tracks }) => {
+    const peticiones = vi.fn<typeof fetch>();
+    const { click, document } = pagina(peticiones, undefined, tracks);
+    await click();
+    await click();
+    expect(peticiones).not.toHaveBeenCalled();
+    expect(document.body.textContent).toContain('No he enviado la grabación.');
+  },
+);
+
+it('Voz Live conserva el límite total aunque sigan llegando fragmentos', async () => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] });
+  try {
+    const peticiones = vi.fn<typeof fetch>();
+    // Sustituye solo el transporte: ejecuta el watchdog real montado en /voz.
+    const { contexto, document } = pagina(
+      peticiones,
+      undefined,
+      undefined,
+      true,
+      `
+      globalThis.señalPrueba = null; globalThis.eventoPrueba = null;
+      enviarLlamadaV1 = function (_audio, _mime, _headers, signal, evento) {
+        globalThis.señalPrueba = signal; globalThis.eventoPrueba = evento;
+        return new Promise(function (_resolve, reject) {
+          signal.addEventListener('abort', function () { reject(new Error('abortada')); });
+        });
+      };
+      mandar(new Blob(['prueba']), 'audio/wav');
+    `,
+    );
+    for (const ms of [50_000, 50_000, 19_999]) {
+      await vi.advanceTimersByTimeAsync(ms);
+      expect(runInContext('señalPrueba.aborted', contexto)).toBe(false);
+      runInContext("eventoPrueba({ tipo: 'actividad' })", contexto);
+    }
+    await vi.advanceTimersByTimeAsync(1);
+    expect(runInContext('señalPrueba.aborted', contexto)).toBe(true);
+    expect(document.getElementById('chat')?.textContent).toContain(
+      'Se agotó el tiempo de la llamada.',
+    );
+    expect(peticiones).not.toHaveBeenCalled();
+  } finally {
+    vi.useRealTimers();
+  }
 });
