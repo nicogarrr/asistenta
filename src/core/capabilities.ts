@@ -744,7 +744,7 @@ export const CAPABILITIES: readonly Capability[] = [
     deferred: {
       group: 'organizacion',
       pattern:
-        /\bskills?\b|habilidad(?:es)?|procedimiento|receta|guarda(?:r)? (?:esto )?como (?:skill|habilidad)|aprende/i,
+        /\bskills?\b|habilidad(?:es)?|procedimiento|receta|guarda(?:r)? (?:esto )?como (?:skill|habilidad)|aprende|\b(?:montaje|edici[oó]n) (?:de |del )?v[ií]deo\b|\bedita(?:r)? (?:un |el )?v[ií]deo\b|\bdemo(?:straci[oó]n)? de producto\b/i,
       purpose: 'leer, buscar y guardar skills procedimentales',
     },
     note: 'lee y guarda skills procedimentales del modelo.',
