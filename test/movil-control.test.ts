@@ -198,3 +198,19 @@ it.each(['iphone', 'android'])(
     expect((await desatendido.check('s', llamada)).verdict).toBe('deny');
   },
 );
+
+it('turbo permite navegar con control total y mantiene las confirmaciones sensibles', async () => {
+  const gate = new Gate({ fullControl: true, turboIphone: true });
+  const check = async (args: Record<string, unknown>, g = gate) =>
+    (await g.check('turbo', { tool: 'movil_control', actor: 'local',
+      args: { plataforma: 'iphone', x: 100, y: 500, x2: 100, y2: 200, ...args } })).verdict;
+  const scroll = { action: 'deslizar' };
+  expect(await check(scroll)).toBe('allow');
+  expect(await check(scroll)).toBe('allow');
+  expect(await check({ action: 'tocar', etiqueta: 'Inicio' })).toBe('allow');
+  expect(await check(scroll, new Gate({ turboIphone: true }))).toBe('deny');
+  expect(await check({ ...scroll, plataforma: 'android' })).toBe('deny');
+  expect(await check({ ...scroll, finalidad: 'borrar' })).toBe('deny');
+  expect(await check({ action: 'tocar', etiqueta: 'Enviar' })).toBe('deny');
+  expect(await check({ action: 'escribir', texto: 'hola' })).toBe('deny');
+});

@@ -15,7 +15,7 @@ import { PersonalAgent } from '../src/core/agent.js';
 import { ToolLoadout } from '../src/core/toolset.js';
 import { createDaemonGate } from '../src/daemon/gate.js';
 import { createRunTurn, type RunTurnDeps } from '../src/daemon/run-turn.js';
-import { HERRAMIENTAS_STARDIVE, stardiveParaTurno } from '../src/daemon/stardive-turn.js';
+import { HERRAMIENTAS_STARDIVE, stardiveParaTurno, tipoTurnoStardive } from '../src/daemon/stardive-turn.js';
 import type { DraftStreamDeps } from '../src/daemon/telegram-stream.js';
 import type { Thread } from '../src/daemon/thread-tools.js';
 import { buildNowNote, localDay } from '../src/datecontext.js';
@@ -706,7 +706,13 @@ it.each(['incierto', 'stardive', 'atajo'] as const)(
   },
 );
 
-it('un agente ya creado no expone PC, navegador o shell en el turno explícito de Stardive', async () => {
+it.each([
+  ['telegram', 'Quiero que entres en x en mi Iphone y scrolles solo eso'],
+  ['panel', 'Entra en mi iPhone y empieza a scrollar en X.'],
+  ['voz', 'Entra en mi iPhone y empieza a scrollar en X.'],
+])('Stardive por %s solo expone el móvil y retira la herramienta al acabar', async (canal, texto) => {
+  const panel = canal !== 'telegram';
+  const account = panel ? 'dm' : 'fake';
   const modelo = new ScriptedModel();
   const fakePc = vi.fn(async () => ({
     content: [{ type: 'text' as const, text: 'PC' }],
@@ -722,7 +728,7 @@ it('un agente ya creado no expone PC, navegador o shell en el turno explícito d
   const key = threadKey();
   const gate = createDaemonGate({
     threadKey: key,
-    dbPath: join(root, 'stardive-scope.db'),
+    dbPath: join(root, 'stardive-scope-' + canal + '.db'),
     ownerChat: true,
     ask: async (_id, tool) => ({ approved: tool === 'movil_control', scope: 'once' }),
   });
@@ -737,20 +743,23 @@ it('un agente ya creado no expone PC, navegador o shell en el turno explícito d
     status: 200,
     text: async () => '{"ok":true,"texto":"iPhone conectado"}',
   }));
+  const inbound: Inbound = {
+    channel: 'telegram',
+    account,
+    chatId: '7',
+    userId: panel ? '' : '7',
+    authorised: true,
+    receivedAt: clock.toISOString(),
+    messageId: panel ? 'telegram:dm:7#main#panel' : '1',
+    text: texto,
+  };
+  expect(tipoTurnoStardive(inbound, 7, panel)).toBe('control');
   const movil = stardiveParaTurno({
-    chatKey: 'telegram:fake:7',
+    chatKey: 'telegram:' + account + ':7',
     cuenta: 'fake',
+    panel,
     ownerId: 7,
-    inbound: {
-      channel: 'telegram',
-      account: 'fake',
-      chatId: '7',
-      userId: '7',
-      authorised: true,
-      receivedAt: clock.toISOString(),
-      messageId: '1',
-      text: 'usa Stardive',
-    },
+    inbound,
     sigueActivo: () => true,
     env: { PA_MOVIL_PUENTE: '1', PA_MOVIL_PUENTE_TOKEN: 'fixture' },
     recibos: () => new RecibosFinalesMovil(join(root, 'stardive-scope-receipts.db'), 'fixture'),
@@ -765,7 +774,7 @@ it('un agente ya creado no expone PC, navegador o shell en el turno explícito d
     return call('movil_control', { plataforma: 'iphone', action: 'estado' });
   }, say('Conectado'));
   expect(
-    await agente.run('usa Stardive', undefined, { toolScope: HERRAMIENTAS_STARDIVE }),
+    await agente.run(canal === 'voz' ? '[Por voz desde /voz] ' + texto : texto, undefined, { toolScope: HERRAMIENTAS_STARDIVE }),
   ).toMatchObject({ text: 'Conectado', error: null });
   agente.unregisterFactoryTool('movil_control');
   modelo.script(say('Siguiente'));

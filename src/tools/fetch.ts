@@ -493,7 +493,7 @@ export async function fetchPage(
 
 export interface FetchToolDeps {
   /** Subtítulos de un vídeo de YouTube; por defecto yt-dlp (inyectable en tests). */
-  transcript?: (url: string) => Promise<TranscriptResult>;
+  transcript?: typeof fetchYoutubeTranscript;
   /** Resumen de una PR, commit, comparación o issue de GitHub; por defecto la API pública (inyectable en tests). */
   github?: typeof githubReviewText;
 }
@@ -516,7 +516,9 @@ export function createFetchTool(
         throw new DOMException('Lectura web cancelada.', 'AbortError');
       }
       const url = args.url.trim();
-      if (!(await isFetchableResolved(url))) {
+      const allowed = await isFetchableResolved(url);
+      signal?.throwIfAborted();
+      if (!allowed) {
         throw new Error(
           `refusing to fetch ${url}: only public http(s) URLs are allowed, not local or private addresses`,
         );
@@ -525,9 +527,10 @@ export function createFetchTool(
         isYoutubeVideoUrl(url) &&
         isHostAllowed(new URL(url).hostname, parseAllowedHosts(process.env.PA_FETCH_ALLOWED_HOSTS))
       ) {
-        const subs = await (deps.transcript ?? fetchYoutubeTranscript)(url).catch(
+        const subs = await (deps.transcript ?? fetchYoutubeTranscript)(url, { signal }).catch(
           (): TranscriptResult => ({ ok: false, reason: 'error leyendo subtítulos' }),
         );
+        signal?.throwIfAborted();
         if (subs.ok) {
           const limit = args.maxChars ?? defaultMaxChars;
           const text =
@@ -556,8 +559,10 @@ export function createFetchTool(
         try {
           const text = await (deps.github ?? githubReviewText)(gh, {
             token: process.env.GITHUB_TOKEN || undefined,
+            signal,
             maxChars: args.maxChars ?? defaultMaxChars,
           });
+          signal?.throwIfAborted();
           return {
             content: [
               {
@@ -568,6 +573,7 @@ export function createFetchTool(
             details: { url, github: gh.kind, chars: text.length },
           };
         } catch (err) {
+          signal?.throwIfAborted();
           log.info('github api unavailable, reading the page', { reason: String(err) });
         }
       }

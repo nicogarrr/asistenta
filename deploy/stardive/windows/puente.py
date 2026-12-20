@@ -52,7 +52,7 @@ import zlib
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-MUTANTES = {"tocar", "escribir", "deslizar", "abrir", "inicio", "atras"}
+MUTANTES = {"scroll_x", "tocar", "escribir", "deslizar", "abrir", "inicio", "atras"}
 MAX_LEER = 12000
 
 
@@ -477,6 +477,23 @@ def _backend_para(backends: dict, plataforma: object):
 
 def despachar(backends: dict, peticion: dict) -> dict:
     accion = peticion.get("accion")
+    if accion == "scroll_x":
+        backend = _backend_para(backends, peticion.get("plataforma"))
+        if peticion.get("plataforma") != "iphone" or not isinstance(backend, IphoneIctrl):
+            raise Fallo("Este desplazamiento requiere iCTRL.")
+        info = backend._call("device_info", timeout=4)
+        if info.get("system", {}).get("screen_locked") is not False:
+            raise Fallo("El iPhone está bloqueado o no pude verificar el bloqueo.")
+        w, h = info.get("point_width"), info.get("point_height")
+        if not all(type(n) in (float, int) and 100 <= n <= 4096 for n in (w, h)):
+            raise Fallo("No pude comprobar las dimensiones del iPhone.")
+        # El contenido cambia al desplazar. Verificar la app, no el hash del feed.
+        view = backend._call("page_source", {"visible_only": True}, timeout=5)
+        if view.get("bundle_id") != "com.atebits.Tweetie2":
+            raise Fallo("X ya no está en primer plano.")
+        if any(view.get(k) for k in ("system_alert", "blocked_by", "overlay_suspected", "login_wall")):
+            raise Fallo("Hay una ventana superpuesta en X.")
+        return backend.deslizar(round(w * .5), round(h * .74), round(w * .5), round(h * .29))
     if accion == "localizar":
         backend = _backend_para(backends, peticion.get("plataforma"))
         nombre, solicitud = peticion.get("nombre"), peticion.get("solicitud")

@@ -1,5 +1,17 @@
 # Control de Android y iPhone desde Asistenta
 
+## Órdenes directas
+
+Con control total y `PA_ORDEN_DIRECTA=1`, el mensaje del dueño en su chat privado de Telegram o en el panel principal autenticado autoriza los pasos del turno. Esto incluye acciones que pueden tener efectos permanentes, como enviar o borrar. Antes de actuar, el asistente debe aclarar los datos esenciales que falten. La interpretación de la intención depende del modelo.
+
+La autorización termina al cancelar o cerrar el turno. No se aplica a reenvíos, mensajes citados de terceros, agentes secundarios o trabajos de fondo. Los pagos detectados piden confirmación cada vez. Siguen vigentes los bloqueos y las comprobaciones independientes de contenido externo y datos privados. Para desactivarla, configura `PA_ORDEN_DIRECTA=0` y reinicia Asistenta.
+
+## Navegación del iPhone desde el panel y Telegram
+
+El chat y la voz del panel autenticado y el chat privado del dueño en Telegram reconocen órdenes como «Entra en mi iPhone y empieza a scrollar en X». Para iniciar el puente local junto con Asistenta, configura `PA_STARDIVE_AUTO=1` y `STARDIVE_IPHONE=IP:8200` con la dirección emparejada. Mantén activado el puente y configurado su token.
+
+Con control total del dueño, `PA_TURBO_IPHONE=1` permite deslizar, ir al inicio y tocar controles de navegación reconocidos sin aprobar cada paso. Los gestos se ejecutan en la pantalla actual, que puede cambiar. La etiqueta declarada por el modelo no garantiza qué hay bajo las coordenadas. Las operaciones finales y la escritura mantienen sus controles. Para volver a confirmar cada gesto, usa `PA_TURBO_IPHONE=0` y reinicia Asistenta.
+
 En Asistenta, Stardive usa `movil_control` y no necesita ESP32. La antigua herramienta `iphone` solo se conserva en [`archive/iphone-esp32`](https://github.com/nicogarrr/asistenta/tree/archive/iphone-esp32).
 
 

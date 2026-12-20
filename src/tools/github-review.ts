@@ -239,9 +239,16 @@ async function issueText(
  */
 export async function githubReviewText(
   target: GithubTarget,
-  opts: { fetchFn?: GithubFetch; token?: string; maxChars?: number } = {},
+  opts: { fetchFn?: GithubFetch; signal?: AbortSignal; token?: string; maxChars?: number } = {},
 ): Promise<string> {
-  const fetchFn = opts.fetchFn ?? (fetch as GithubFetch);
+  const request = opts.fetchFn ?? (fetch as GithubFetch);
+  const fetchFn: GithubFetch = (url, init) => {
+    opts.signal?.throwIfAborted();
+    return request(url, {
+      ...init,
+      signal: opts.signal ? AbortSignal.any([opts.signal, init.signal]) : init.signal,
+    });
+  };
   const base = `https://api.github.com/repos/${target.owner}/${target.repo}`;
   const limit = opts.maxChars ?? 20_000;
   const head: string[] = [];

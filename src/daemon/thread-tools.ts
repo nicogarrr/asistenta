@@ -956,7 +956,9 @@ export function createThreadTools(deps: ThreadToolsDeps): (thread: Thread) => Ag
           // Como las compras: marca «esperando aprobación» y la señal del turno retira
           // la pregunta con /stop o el turno cortado (solo deniega antes).
           requireApproval: (_action, summary, signal) =>
-            askOncePerTurn(thread, `¿${summary}?`, signal),
+            thread.gate.ownerRequestActive(thread.key) && !signal?.aborted
+              ? Promise.resolve(true)
+              : askOncePerTurn(thread, `¿${summary}?`, signal),
         },
       }),
       createDownloadTool({

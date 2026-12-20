@@ -287,10 +287,10 @@ export class PuenteMovil {
     }
   }
 
-  async llamar(peticion: PeticionMovil, signal?: AbortSignal): Promise<RespuestaMovil> {
+  async llamar(peticion: PeticionMovil | { plataforma: 'iphone'; accion: 'scroll_x' }, signal?: AbortSignal): Promise<RespuestaMovil> {
     if (signal?.aborted)
       return { ok: false, entrega: 'no-enviado', texto: 'Cancelado antes de enviar.' };
-    const mutante = ACCIONES_MOVIL_MUTANTES.has(peticion.accion);
+    const mutante = peticion.accion === 'scroll_x' || ACCIONES_MOVIL_MUTANTES.has(peticion.accion);
     let respuesta: { ok: boolean; status: number; text: () => Promise<string> };
     try {
       respuesta = await this.fetchFn(`${this.url}/rpc`, {

@@ -9,7 +9,7 @@
  * proceso. Cada repetición corre en un hijo (child.mjs, grupo de procesos propio en
  * POSIX) y, si se pasa de tiempo:
  *   1. SIGTERM al GRUPO (margen para que el caso recoja: el harness de QA mata ahí
- *      sus daemons; en Windows taskkill /T /F es directo, no hay aviso),
+ *      sus daemons; en Windows se avisa por IPC antes de taskkill /T /F),
  *   2. SIGKILL al grupo si algo sigue vivo tras el margen,
  *   3. la repetición solo se declara cuando el GRUPO está muerto de verdad: un
  *      nieto que ignore SIGTERM no sobrevive ni escribe después del resultado.
@@ -59,8 +59,14 @@ export function validateBattery(cases) {
 /** Mata el proceso y todo su árbol: grupo en POSIX, taskkill /T en Windows. */
 function killTree(child, signal) {
   if (process.platform === 'win32') {
-    const killer = spawn('taskkill', ['/pid', String(child.pid), '/T', '/F'], { stdio: 'ignore' });
-    killer.unref?.();
+    // taskkill /T no encuentra a los huérfanos si su padre ya salió.
+    const roots = child.exitCode === null && child.signalCode === null
+      ? [child.pid] : windowsChildren(child.pid) ?? [];
+    for (const pid of roots) {
+      spawnSync('taskkill', ['/pid', String(pid), '/T', '/F'], {
+        stdio: 'ignore', windowsHide: true, timeout: 3000,
+      });
+    }
     return;
   }
   try {
@@ -74,7 +80,7 @@ function killTree(child, signal) {
   }
 }
 
-/** ¿Queda algo vivo del árbol del hijo? POSIX: el grupo. Windows: descendientes por PowerShell. */
+/** ¿Queda algo vivo del árbol del hijo? POSIX: el grupo. Windows: hijos por WMI. */
 function treeAlive(pid) {
   if (process.platform !== 'win32') {
     try {
@@ -84,15 +90,28 @@ function treeAlive(pid) {
       return e?.code === 'EPERM';
     }
   }
-  // Sin Job Objects: se enumeran los procesos cuya cadena de padres llega a pid.
-  // Si PowerShell falla, no se puede afirmar nada: se asume vivo (la batería lo declara).
-  const script = `$r=${pid};$ps=Get-CimInstance Win32_Process;$m=@{};foreach($p in $ps){$m[[int]$p.ProcessId]=[int]$p.ParentProcessId};$a=0;foreach($p in $ps){$x=[int]$p.ProcessId;while($m.ContainsKey($x)){$x=$m[$x];if($x -eq $r){$a++;break}}};Write-Output $a`;
-  const r = spawnSync('powershell', ['-NoProfile', '-Command', script], {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    if (error.code !== 'ESRCH') return true;
+  }
+  const children = windowsChildren(pid);
+  return children === null || children.length > 0;
+}
+
+// WMI conserva el padre incluso cuando ya se ha cerrado. No recorremos
+// cadenas de PID reciclados ni arrancamos PowerShell en cada sondeo.
+function windowsChildren(pid) {
+  const script = fileURLToPath(new URL('./windows-children.js', import.meta.url));
+  const result = spawnSync('cscript.exe', ['//E:JScript', '//nologo', script, String(pid)], {
     encoding: 'utf8',
-    timeout: 10_000,
+    windowsHide: true,
+    timeout: 5000,
   });
-  if (r.error || r.status !== 0) return true;
-  return Number((r.stdout ?? '').trim()) > 0;
+  if (result.error || result.status !== 0) return null;
+  const ids = result.stdout.trim().split(/\s+/).filter(Boolean).map(Number);
+  return ids.every((id) => Number.isSafeInteger(id) && id > 0) ? ids : null;
 }
 
 /** Llama cb(true) cuando el árbol muere o cb(false) si se llega al deadline antes. */
@@ -142,7 +161,7 @@ function runOneChild(modulePath, c, run, repeats, opts) {
         ],
         {
           detached: process.platform !== 'win32',
-          stdio: ['ignore', 'pipe', 'pipe'],
+          stdio: process.platform === 'win32' ? ['ignore', 'pipe', 'pipe', 'ipc'] : ['ignore', 'pipe', 'pipe'],
           env: process.env,
         },
       );
@@ -185,8 +204,12 @@ function runOneChild(modulePath, c, run, repeats, opts) {
       ms: elapsed(),
       error: `el caso superó ${timeoutMs} ms`,
     });
-    const onTimeout = () => {
+    const onTimeout = async () => {
       timedOut = true;
+      if (process.platform === 'win32' && child.connected) {
+        child.send('terminate', () => {});
+        await new Promise((resolve) => setTimeout(resolve, Math.min(150, graceMs)));
+      }
       killTree(child, 'SIGTERM');
       // El close del hijo directo NO basta: el resultado solo se declara con el
       // grupo muerto; si algo sigue vivo tras el margen, cae el SIGKILL de rescate.

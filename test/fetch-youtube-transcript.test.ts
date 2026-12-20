@@ -138,3 +138,26 @@ describe('herramienta fetch con un enlace de YouTube', () => {
     expect(transcript).not.toHaveBeenCalled();
   });
 });
+
+it.each([
+  'https://www.youtube.com/watch?v=dQw4w9WgXcQ',
+  'https://github.com/example/project/pull/42',
+])('descarta el resultado si se cancela durante la lectura de %s', async (url) => {
+  const controller = new AbortController();
+  const page = vi.fn();
+  vi.stubGlobal('fetch', page);
+  const tool = createFetchTool(20_000, {
+    transcript: async () => {
+      controller.abort();
+      return { ok: true, title: 'Charla', lang: 'es', text: 'hola' };
+    },
+    github: async () => {
+      controller.abort();
+      return 'diff';
+    },
+  });
+  await expect(tool.execute('t1', { url } as never, controller.signal)).rejects.toMatchObject({
+    name: 'AbortError',
+  });
+  expect(page).not.toHaveBeenCalled();
+});

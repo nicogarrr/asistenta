@@ -18,7 +18,7 @@ import { normalizeHostname } from '../text.js';
 import { ytdlpProxyArgs } from './ytdlp-guard.js';
 
 export type RunResult = { stdout: string; stderr: string; code: number | 'ENOENT' };
-export type Runner = (file: string, args: string[], timeoutMs: number) => Promise<RunResult>;
+export type Runner = (file: string, args: string[], timeoutMs: number, signal?: AbortSignal) => Promise<RunResult>;
 
 export type TranscriptResult =
   | { ok: true; title: string; lang: string; text: string }
@@ -74,12 +74,12 @@ function pickSubtitle(files: string[]): { file: string; lang: string } | null {
   return any ? { file: any, lang: any.split('.').slice(-2, -1)[0] ?? '?' } : null;
 }
 
-function run(file: string, args: string[], timeoutMs: number): Promise<RunResult> {
+function run(file: string, args: string[], timeoutMs: number, signal?: AbortSignal): Promise<RunResult> {
   return new Promise((resolve) => {
     execFile(
       file,
       args,
-      { timeout: timeoutMs, maxBuffer: 1024 * 1024, windowsHide: true, env: childEnv() },
+      { signal, timeout: timeoutMs, maxBuffer: 1024 * 1024, windowsHide: true, env: childEnv() },
       (err, stdout, stderr) => {
         if (!err) return resolve({ stdout, stderr, code: 0 });
         const e = err as NodeJS.ErrnoException & { code?: string | number };
@@ -92,13 +92,14 @@ function run(file: string, args: string[], timeoutMs: number): Promise<RunResult
 
 export async function fetchYoutubeTranscript(
   url: string,
-  opts: { ytdlp?: string; runImpl?: Runner } = {},
+  opts: { ytdlp?: string; runImpl?: Runner; signal?: AbortSignal } = {},
 ): Promise<TranscriptResult> {
   if (!isYoutubeVideoUrl(url)) return { ok: false, reason: 'no es un vídeo de YouTube' };
   const ytdlp = opts.ytdlp ?? (process.env.ASISTENTA_YTDLP || 'yt-dlp');
   const dir = await mkdtemp(join(tmpdir(), 'asistenta-subs-'));
   try {
     const proxyArgs = await ytdlpProxyArgs();
+    opts.signal?.throwIfAborted();
     const res = await (opts.runImpl ?? run)(
       ytdlp,
       [
@@ -124,7 +125,9 @@ export async function fetchYoutubeTranscript(
         url,
       ],
       TIMEOUT_MS,
+      opts.signal,
     );
+    opts.signal?.throwIfAborted();
     if (res.code === 'ENOENT') return { ok: false, reason: 'no tengo yt-dlp instalado' };
     if (res.code !== 0) return { ok: false, reason: 'yt-dlp no pudo leer el vídeo' };
     const picked = pickSubtitle(await readdir(dir));

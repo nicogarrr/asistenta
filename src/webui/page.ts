@@ -736,7 +736,7 @@ export function renderPage(cfg: AvatarConfig = avatarConfig()): string {
         <input id="campo-token" type="password" autocomplete="off" spellcheck="false" required />
         <button type="submit">Guardar y cargar</button>
       </div>
-      <p class="muted">Se guarda solo en este navegador.</p>
+      <p class="muted">En el PC usa «Abrir panel» en la bandeja o ejecuta <code>pa panel</code>. Si no configuraste PA_WEB_TOKEN, copia el contenido de <code>~/.local/share/personal-agent/panel-token</code>. Solo se guarda la sesión en este navegador.</p>
     </form>
     <noscript>
       <p class="aviso">Este panel necesita JavaScript para consultar el estado local.</p>
@@ -1047,7 +1047,7 @@ ${renderMiniAppScript()}
         document.getElementById('form-token').hidden = true;
         mostrarAviso('');
         // La Mini App entra después de la primera carga: recargar tarjetas.
-        if (arranqueHecho) refrescarTodo();
+        if (arranqueHecho && listoEsperado) refrescarTodo();
       });
       function nuevaVista() {
         try {
@@ -1192,8 +1192,10 @@ ${renderMiniAppScript()}
         // Solo la primera vez: después mandan el canje manual y la Mini App,
         // y listo seguiría diciendo el estado del arranque.
         if (sesion && !listoEsperado) {
+          // Todas las tarjetas deben esperar la cookie, incluso si arrancan a la vez.
+          var inicial = await sesion.listo;
+          if (!listoEsperado) sesionEstado = inicial;
           listoEsperado = true;
-          sesionEstado = await sesion.listo;
         }
         if (sesionEstado === 'sin') throw errorSinToken();
         // Sin respuesta en 30 s (un proceso viejo que dejó el panel abierto sin Asistenta
@@ -1258,7 +1260,7 @@ ${renderMiniAppScript()}
         if (corte && corte.signal.aborted) throw opciones.tope ? errorTope() : errorNoEnMarcha();
         if (respuesta.status === 401) {
           sesionEstado = 'sin';
-          pedirToken('Sesión caducada o token rechazado: pega el token correcto (PA_WEB_TOKEN).');
+          pedirToken('Sesión caducada o token rechazado. Vuelve a abrir el panel desde la bandeja del PC o con «pa panel».');
           var rechazo = new Error(formato.mensajeDeError(401, datos));
           rechazo.sinToken = true;
           throw rechazo;
@@ -1278,6 +1280,14 @@ ${renderMiniAppScript()}
       }
 
       function enviar(ruta, cuerpo, tope, streamOpts) {
+        if (cuerpo && typeof cuerpo.text === 'string' && /iphone/i.test(cuerpo.text) &&
+          /scroll|desliz/i.test(cuerpo.text)) {
+          var duracion = cuerpo.text.match(/([0-9]+|dos|un) *(minutos?|min|m|segundos?|seg|s)[.]? *$/i);
+          if (duracion) {
+            var n = Number(duracion[1]) || (duracion[1].toLowerCase() === 'dos' ? 2 : 1);
+            tope = (tope || 90000) + Math.min(3600000, n * (/^m/i.test(duracion[2]) ? 60000 : 1000));
+          }
+        }
         if (streamOpts && typeof enviarStream === 'function') {
           return enviarStream(ruta, cuerpo, tope, streamOpts);
         }

@@ -176,6 +176,7 @@ export function createDaemonGate(options: DaemonGateOptions): Gate {
     allowUntilPayment: true,
     stageOf: checkoutStageOf,
     fullControl: options.fullControl ?? false,
+    turboIphone: options.ownerChat === true && process.env.PA_TURBO_IPHONE === '1',
     autoApproveReads: (options.ownerChat ?? false) && aprobarSiempreOn(),
     protectedPaths: protectedPaths(),
     secretPaths: secretStatePaths(),

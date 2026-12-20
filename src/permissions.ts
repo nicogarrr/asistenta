@@ -22,6 +22,7 @@ import type { EffectClass } from './gestor/effects.js';
 import { log, redact } from './log.js';
 import { reaAskReason } from './mcp/rea.js';
 import { openSqlite } from './sqlite.js';
+import { RIESGO_FINAL_MOVIL } from './movil/run-guard.js';
 import type { PurchaseStage, ToolCall } from './tool-call.js';
 import { stableStringify } from './utils.js';
 
@@ -167,6 +168,8 @@ export interface GateOptions {
    * Every call still passes through the audit trail.
    */
   fullControl?: boolean;
+  /** Solo navegación del iPhone del dueño con control total. */
+  turboIphone?: boolean;
   /** Required to also auto-approve payment and credential calls in full control. */
   allowPayments?: boolean;
   /**
@@ -1116,6 +1119,7 @@ export class Gate {
   readonly #maxAmountCents: number;
   readonly #approver: Approver | undefined;
   readonly #fullControl: boolean;
+  readonly #turboIphone: boolean;
   readonly #allowPayments: boolean;
   readonly #allowUntilPayment: boolean;
   readonly #stageResolver: ((call: ToolCall) => PurchaseStage | undefined) | undefined;
@@ -1148,6 +1152,19 @@ export class Gate {
   readonly #denied = new Map<string, Set<string>>();
   /** Sesiones de un turno que nadie supervisa (rutina, tarea pasada al agente). */
   readonly #autonomous = new Set<string>();
+  readonly #ownerRequests = new Map<string, () => boolean>();
+
+  // Solo run-turn conoce la identidad y la generación de la petición.
+  authorizeOwnerRequest(sessionId: string, active: () => boolean): boolean {
+    if (!this.#fullControl || this.#autonomous.has(sessionId)) return false;
+    this.#ownerRequests.set(sessionId, active);
+    return true;
+  }
+
+  ownerRequestActive(sessionId: string): boolean {
+    return !this.#autonomous.has(sessionId) && this.#ownerRequests.get(sessionId)?.() === true;
+  }
+
   /** sessionId -> last outside content read in this session (taint gate). */
   readonly #taint = new Map<string, { source: string; at: number }>();
   #taintGate = true;
@@ -1181,6 +1198,7 @@ export class Gate {
     this.#maxAmountCents = options.maxAmountCents ?? 30_000;
     this.#approver = options.approver;
     this.#fullControl = options.fullControl ?? false;
+    this.#turboIphone = options.turboIphone === true;
     this.#allowPayments = options.allowPayments ?? false;
     this.#allowUntilPayment = options.allowUntilPayment ?? false;
     this.#stageResolver = options.stageOf;
@@ -1456,7 +1474,7 @@ export class Gate {
     );
   }
 
-  #isPaymentish(c: ToolCall): boolean {
+  #isPaymentish(c: ToolCall, direct = false): boolean {
     if (c.tool === 'purchase') return true;
     // Leer una página o buscar en la web no mueve dinero. Antes, el id de 19 cifras
     // de un post de X (`/status/1985…`) pasaba por número de tarjeta y un `fetch` de
@@ -1464,7 +1482,8 @@ export class Gate {
     // «Siempre». Para estas lecturas solo cuenta una tarjeta de verdad (Luhn) en la
     // consulta o en lo buscado; la ruta de una URL y las palabras de pago, no.
     if (isReadLookup(c)) return lookupCarriesCard(c);
-    const blob = blobOf(c);
+    // «send» es también el nombre de la acción de enviar un mensaje.
+    const blob = direct ? blobOf(c).replace(/\bsend\b/gi, '') : blobOf(c);
     // Card-shaped numbers, with spaces and dashes removed from *inside* a digit run
     // first, so `4111 1111 1111 1111` is the same number as `4111111111111111`.
     //
@@ -1697,6 +1716,18 @@ export class Gate {
       c.tool === 'movil_control' &&
       MOVIL_CONTROL_NUNCA_REUTILIZABLE.has(argString(c.args, 'action'))
     );
+  }
+
+  #navegacionIphone(c: ToolCall): boolean {
+    if (!this.#turboIphone || c.tool !== 'movil_control' || c.args.plataforma !== 'iphone')
+      return false;
+    const { action, finalidad, campo, texto } = c.args;
+    if ((finalidad !== undefined && finalidad !== 'otra') || campo !== undefined || texto !== undefined)
+      return false;
+    const etiqueta = argString(c.args, 'etiqueta').trim();
+    if (RIESGO_FINAL_MOVIL.test(etiqueta + ' ' + argString(c.args, 'objetivo'))) return false;
+    if (action === 'deslizar' || action === 'inicio') return true;
+    return action === 'tocar' && /^(?:inicio|atrás|volver|buscar|explorar|para ti|siguiendo|home|back|search|for you|following)$/iu.test(etiqueta);
   }
 
   #isGoalActivate(c: ToolCall): boolean {
@@ -2182,6 +2213,7 @@ export class Gate {
         pendingScopes.delete(pending);
       }
     }
+    this.#ownerRequests.delete(sessionId);
     this.#autonomous.delete(sessionId);
     this.#approved.delete(sessionId);
     this.#denied.delete(sessionId);
@@ -2893,7 +2925,14 @@ export class Gate {
     // The charge is decided once, here, and every automatic allowance below refuses
     // it. Read it early so the memo cannot resurrect an approval given for an earlier
     // purchase of the same thing.
-    const confirmation = this.#isPaymentConfirmation(call);
+    const ownerRequest = this.ownerRequestActive(sessionId);
+    // El paso de cobro también necesita un sí nuevo tras una aprobación previa.
+    const payment = ownerRequest && !this.#isPreflight(call) &&
+      this.classifyEffect(call) !== 'lee' &&
+      (call.tool === 'purchase' || explicitAmountCents(call.args) !== null ||
+        /\b(?:pag[ao]r?|pagos|pague|abonar|comprar|compra|cobrar|bizum|transferir|transferencia|checkout|pay|payment|purchase|buy|charge|transfer|withdraw|subscribe|suscribirme|donar)\b/u.test(fold(blobOf(call))) ||
+        this.#isPaymentish(call, true));
+    const confirmation = this.#isPaymentConfirmation(call) || payment;
     const factoryInstall =
       this.#isFactoryInstall(call) ||
       (call.tool === 'servicio' && argString(call.args, 'action') === 'instalar');
@@ -2963,6 +3002,11 @@ export class Gate {
     const unapprovable = unapprovableOperation(call);
     if (unapprovable) {
       return this.#record(call, { verdict: 'deny', reason: unapprovable });
+    }
+
+    if (ownerRequest && !confirmation && !noStanding &&
+        !this.#denied.get(sessionId)?.has(fp) && !this.#isUnsettled(sessionId, fp)) {
+      return this.#record(call, { verdict: 'allow', reason: 'direct owner request' });
     }
 
     // Rule `allow-preflight-stage`: a purchase gets to its own payment screen without
@@ -3036,16 +3080,17 @@ export class Gate {
         !goalActivate &&
         !gestionEjecutar &&
         !mailSend &&
-        !movilMutante &&
+        (!movilMutante || this.#navegacionIphone(call)) &&
         !browserPerAction &&
         !noStanding
       ) {
-        return this.#record(call, { verdict: 'allow', reason: 'full control' });
+        return this.#record(call, { verdict: 'allow', reason: movilMutante ? 'turbo iphone' : 'full control' });
       }
     }
 
     // A fresh grant from an earlier approval covers the rest of this task.
     if (
+      !confirmation &&
       !factoryInstall &&
       !goalActivate &&
       !gestionEjecutar &&
@@ -3076,7 +3121,8 @@ export class Gate {
           reason: 'not on the allow list',
           match: () => true,
         });
-    const askReason = tainted ? `${tainted}: ${askRule.reason}` : askRule.reason;
+    const askReason = payment ? 'Posible pago: confirma el importe y el destinatario'
+      : tainted ? `${tainted}: ${askRule.reason}` : askRule.reason;
 
     // Solo `ask-shell` (la regla genérica): si otra regla de pregunta casó antes
     // (destructivo, credenciales, dinero), esa manda y se pregunta.
@@ -3084,6 +3130,7 @@ export class Gate {
     // garantizar que PA_APROBAR_SIEMPRE nunca auto-aprueba en una sesión contaminada.
     if (
       this.#autoApproveReads &&
+      !confirmation &&
       !forced &&
       !tainted &&
       !this.taintOf(sessionId) &&

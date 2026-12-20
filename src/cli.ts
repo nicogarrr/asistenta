@@ -6437,6 +6437,10 @@ async function serveCommand(control?: ControlStartup): Promise<number> {
     log: (nivel, msg, campos) => log[nivel](msg, campos ?? {}),
   });
 
+  if (desktop && process.env.PA_STARDIVE_AUTO === '1') {
+    const { iniciarPuenteLocal } = await import('./movil/iniciar.js');
+    await iniciarPuenteLocal().catch(() => log.warn('Stardive: no se pudo iniciar el puente local'));
+  }
   log.info('daemon ready', { allowed, threads: threads.size });
 
   // Arranque: una sola línea clara en la consola. A Telegram no va nada si todo está
