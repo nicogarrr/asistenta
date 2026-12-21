@@ -1,5 +1,6 @@
 import { chromium, errors, type Page } from 'playwright';
 import { renderVozPage } from '../../src/webui/voz-page.js';
+import { cancelPage, measureCancellations } from './controlled-cancel.js';
 // @ts-expect-error TS7016: contrato de runner .mjs sin declaraciones.
 import * as contract from './report.mjs';
 
@@ -137,6 +138,8 @@ try {
       });
     if (target.pathname === '/action' && request.method() === 'GET')
       return route.fulfill({ contentType: 'text/html; charset=utf-8', body: actionPage });
+    if (target.pathname === '/cancel' && request.method() === 'GET')
+      return route.fulfill({ contentType: 'text/html; charset=utf-8', body: cancelPage });
     if (target.pathname === '/api/chat' && request.method() === 'POST') {
       chatPosts++;
       wrongPrompt ||= (request.postDataJSON() as { text?: string }).text !== PROMPT;
@@ -168,18 +171,14 @@ try {
     await page.waitForFunction(() => window.cuaObserved.length === 1);
     return await page.evaluate(() => window.cuaObserved[0]?.at_ms ?? null);
   });
+  const cancellations = await measureCancellations(page, `${ORIGIN}/cancel`);
   if (outside) throw new Error('Se bloqueó una petición fuera de la fixture.');
   console.log(
     `PA_CUA_EVIDENCE ${JSON.stringify({
       browser_version: browser.version(),
       resolution: VIEWPORT,
       device_scale_factor: 1,
-      rows: [
-        firstText,
-        firstAction,
-        contract.skipped('cancel_stop', 'no_controlled_cancel_adapter'),
-        contract.skipped('cancel_takeover', 'no_controlled_cancel_adapter'),
-      ],
+      rows: [firstText, firstAction, ...cancellations],
     })}`,
   );
 } finally {

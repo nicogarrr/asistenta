@@ -34,7 +34,16 @@ si falta cobertura y 0 solo si todo lo declarado pasó.
   despacha un clic real de navegador (no un script `click()` ni ratón Windows):
   el marcador solo cambia si el evento es confiable y el oráculo confirma su
   efecto visible. Se bloquea todo acceso fuera de la fixture y no se abre el
-  micrófono. Las dos cancelaciones controladas aún no tienen adaptador.
+  micrófono. Para cancelación, el `batch` real usa un backend de Chrome con tres
+  botones y un oráculo independiente de su resultado. Un control sin parada
+  confirma los tres cambios. En cada prueba, la barrera se suelta tras observar
+  el primer cambio y pasar un `/stop` de un titular ficticio a `PanelStop`, o
+  mover el puntero de Chrome por fuera del backend para activar takeover. No hay
+  transporte Telegram, ratón físico ni sesión Windows. Se registra el despacho
+  y su efecto por separado, se espera el resultado real de la cola y la fixture
+  muestra un acuse visible solo si ese resultado confirma la parada. El acuse
+  de la fixture no es un mensaje del producto. Se observan al menos dos segundos
+  más sin nuevos despachos ni efectos sin despacho registrado.
   `qa/bench-tareas` sigue siendo un banco independiente; no se importa su total.
 - `windows_real`: no ejecutable en este runner; ver guion inferior. Se informa
   `skipped: no_windows_interactive_host`, incluso en Windows si se limita a
