@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 // @ts-expect-error TS7016: benchmark standalone .mjs, no declaraciones.
-import {
+import * as reportContract from '../qa/cua-evidence/report.mjs';
+
+const {
   CASES,
   checkCancellation,
   emptyTimes,
@@ -8,7 +10,7 @@ import {
   makeReport,
   skipped,
   summarizeGroup,
-} from '../qa/cua-evidence/report.mjs';
+} = reportContract;
 
 const environment = {
   sha: 'a'.repeat(40),
