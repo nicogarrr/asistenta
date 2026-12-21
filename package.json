@@ -47,7 +47,7 @@
     "croner": "10.0.1",
     "ffmpeg-static": "5.3.0",
     "grammy": "1.48.0",
-    "imapflow": "2.12.4",
+    "imapflow": "2.15.0",
     "lamejs": "1.2.1",
     "linkedom": "0.18.15",
     "node-ical": "0.27.7",
@@ -56,14 +56,14 @@
     "onnxruntime-node": "1.31.1",
     "pdf-lib": "1.17.1",
     "pdfjs-dist": "6.5.438",
-    "playwright": "1.66.0",
+    "playwright": "1.66.1",
     "sherpa-onnx-node": "1.13.8",
     "teleproto": "1.237.0",
-    "typebox": "1.4.9",
-    "ws": "8.23.2"
+    "typebox": "1.4.10",
+    "ws": "8.23.3"
   },
   "devDependencies": {
-    "@biomejs/biome": "2.3.5",
+    "@biomejs/biome": "2.6.11",
     "@types/node": "24.10.1",
     "@types/ws": "8.18.2",
     "@vitest/coverage-v8": "3.2.7",
