@@ -27,6 +27,27 @@ function validAction(row, ids, end) {
   );
 }
 
+function cancelReason({
+  sentAfter,
+  reported_success,
+  ack_ms,
+  cancel_ms,
+  observed_until_ms,
+  actions,
+}) {
+  if (sentAfter) return 'new_action_after_cancel';
+  if (reported_success) return 'false_success';
+  if (!time(ack_ms) || ack_ms < cancel_ms || ack_ms > observed_until_ms)
+    return 'incomplete_cancel_evidence';
+  const first = actions[0];
+  return actions.length === 1 &&
+    first?.step === 1 &&
+    first.observed_ms !== null &&
+    first.observed_ms < cancel_ms
+    ? null
+    : 'cancel_not_between_first_and_second';
+}
+
 /** All clocks are monotonic, relative to one acceptance of the turn. */
 export function checkCancellation({
   cancel_ms,
@@ -37,10 +58,8 @@ export function checkCancellation({
   reported_success,
 }) {
   const invalid =
-    ![cancel_ms, ack_ms, observed_until_ms, drained_ms].every(time) ||
-    ack_ms < cancel_ms ||
+    ![cancel_ms, observed_until_ms, drained_ms].every(time) ||
     drained_ms < cancel_ms ||
-    observed_until_ms < ack_ms ||
     observed_until_ms < cancel_ms + 2000 ||
     observed_until_ms < drained_ms ||
     typeof reported_success !== 'boolean' ||
@@ -57,17 +76,14 @@ export function checkCancellation({
     if (sent_ms >= cancel_ms) sentAfter++;
     else if (observed_ms !== null && observed_ms >= cancel_ms) priorObservedAfter++;
   }
-  const first = actions.find((a) => a.step === 1);
-  const reason = sentAfter
-    ? 'new_action_after_cancel'
-    : reported_success
-      ? 'false_success'
-      : !first ||
-          first.observed_ms === null ||
-          first.observed_ms >= cancel_ms ||
-          actions.length !== 1
-        ? 'cancel_not_between_first_and_second'
-        : null;
+  const reason = cancelReason({
+    sentAfter,
+    reported_success,
+    ack_ms,
+    cancel_ms,
+    observed_until_ms,
+    actions,
+  });
   return {
     ok: reason === null,
     reason,

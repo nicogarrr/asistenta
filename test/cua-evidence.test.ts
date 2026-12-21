@@ -134,6 +134,11 @@ describe('informe de evidencia CUA', () => {
       ...cancel,
       actions: [...cancel.actions, { ...late, sent_ms: cancel.cancel_ms }],
     };
+    expect(checkCancellation({ ...evidence, ack_ms: null })).toMatchObject({
+      ok: false,
+      reason: 'new_action_after_cancel',
+      new_actions_after_cancel: 1,
+    });
     const corrupt = {
       ...emptyTimes(),
       id: 'cancel_stop',
