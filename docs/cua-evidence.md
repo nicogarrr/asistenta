@@ -6,6 +6,7 @@ limpio con Node 24+ y sus dependencias ya disponibles:
 
 ```sh
 node scripts/cua-evidence.mjs > /tmp/cua-evidence.json
+node scripts/cua-evidence.mjs --controlled-fixture > /tmp/cua-evidence-fixture.json
 node scripts/tunel-viento.mjs --solo=turno > /tmp/tunel-turno.json
 ```
 
@@ -24,10 +25,17 @@ si falta cobertura y 0 solo si todo lo declarado pasó.
   señal de aborto equivalente al efecto de `/stop`, no su comando completo,
   y cursor simulado con takeover activo. El acuse es el resultado del lote en
   la simulación, no un mensaje visible. El primer texto se omite: no hay UI.
-- `controlled_fixture`: requiere una app/página local, primitiva de entrada
-  real y un oráculo aparte; indicar si el modelo fue guionizado. Este corte no
-  incorpora el adaptador. `qa/bench-tareas` sigue siendo un banco independiente,
-  con casos de navegador de distinto alcance y no se importa su total.
+- `controlled_fixture` (solo con `--controlled-fixture`): Chrome instalado y
+  Playwright local, perfil efímero, sin servicio ni navegador personal. La página
+  real `/voz` en modo texto recibe una respuesta HTTP fija; el oráculo observa
+  un texto no vacío dentro de la respuesta del asistente, con tamaño y visibilidad
+  en pantalla, dos frames después del cambio. El reloj empieza en el submit del
+  turno; no mide inferencia ni primer token en streaming. En otro caso Chrome
+  despacha un clic real de navegador (no un script `click()` ni ratón Windows):
+  el marcador solo cambia si el evento es confiable y el oráculo confirma su
+  efecto visible. Se bloquea todo acceso fuera de la fixture y no se abre el
+  micrófono. Las dos cancelaciones controladas aún no tienen adaptador.
+  `qa/bench-tareas` sigue siendo un banco independiente; no se importa su total.
 - `windows_real`: no ejecutable en este runner; ver guion inferior. Se informa
   `skipped: no_windows_interactive_host`, incluso en Windows si se limita a
   correr este script, que no toma control de ningún escritorio.

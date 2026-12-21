@@ -148,6 +148,8 @@ export function summarizeGroup({
   oracle,
   dpi,
   resolution,
+  browser_version = null,
+  device_scale_factor = null,
   rows,
 }) {
   if (
@@ -206,6 +208,8 @@ export function summarizeGroup({
     oracle,
     dpi,
     resolution,
+    browser_version,
+    device_scale_factor,
     planned: rows.length,
     attempted: attempted.length,
     successes: successes.length,
