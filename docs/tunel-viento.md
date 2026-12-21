@@ -61,3 +61,7 @@ ruta indicados en su fichero de `qa/`. El runner no copia su stderr o trazas al
 informe JSON. La [puerta local](puerta-local.md) y el
 [benchmark del agente](benchmark-agente.md) mantienen sus ámbitos originales:
 el túnel no sustituye los tests completos.
+
+Para computer use, consulta el [informe hermano por evidencia](cua-evidence.md).
+No mezcla medidas de simulación, fixture controlada y Windows nativo ni cambia
+este JSON.
