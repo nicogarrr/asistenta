@@ -21,13 +21,24 @@ function failedRows(status, reason) {
   return CASES.map((id) => ({ id, status, reason, ...emptyTimes() }));
 }
 
-async function simulation(temp) {
-  if (Number(process.versions.node.split('.')[0]) < 24) return skippedRows('node_24_required');
+function validRows(rows) {
+  return (
+    Array.isArray(rows) &&
+    rows.length === CASES.length &&
+    CASES.every((id) => rows.filter((row) => row?.id === id).length === 1)
+  );
+}
+
+async function worker(temp, name) {
+  if (Number(process.versions.node.split('.')[0]) < 24)
+    return { rows: skippedRows('node_24_required') };
   if (!existsSync(join(root, 'node_modules/tsx/package.json')))
-    return skippedRows('tsx_dependency_missing');
+    return { rows: skippedRows('tsx_dependency_missing') };
+  if (name === 'controlled' && !existsSync(join(root, 'node_modules/playwright/package.json')))
+    return { rows: skippedRows('playwright_dependency_missing') };
   const run = await lanzarProceso(
     process.execPath,
-    ['--import', 'tsx', 'qa/cua-evidence/simulation.ts'],
+    ['--import', 'tsx', `qa/cua-evidence/${name}.ts`],
     {
       cwd: root,
       env: entornoAislado(process.env, temp),
@@ -35,33 +46,45 @@ async function simulation(temp) {
     },
   );
   if (run.status !== 0 || run.error)
-    return failedRows(
-      /timeout|tiempo agotado/i.test(run.error ?? '') ? 'timeout' : 'fail',
-      'simulation_worker_did_not_complete',
-    );
+    return {
+      rows: failedRows(
+        /timeout|tiempo agotado/i.test(run.error ?? '') ? 'timeout' : 'fail',
+        `${name}_worker_did_not_complete`,
+      ),
+    };
   const records = (run.stdout ?? '').split('\n').filter((line) => line.startsWith(PREFIX));
-  if (records.length !== 1) return failedRows('fail', 'simulation_worker_output_invalid');
+  if (records.length !== 1) return { rows: failedRows('fail', `${name}_worker_output_invalid`) };
   try {
-    const rows = JSON.parse(records[0].slice(PREFIX.length));
+    const data = JSON.parse(records[0].slice(PREFIX.length));
+    if (name === 'simulation' && validRows(data)) return { rows: data };
     if (
-      !Array.isArray(rows) ||
-      rows.length !== CASES.length ||
-      CASES.some((id) => rows.filter((row) => row?.id === id).length !== 1)
+      name === 'controlled' &&
+      validRows(data?.rows) &&
+      /^\d+(?:\.\d+){3}$/.test(data.browser_version) &&
+      Number.isInteger(data.resolution?.width) &&
+      data.resolution.width > 0 &&
+      Number.isInteger(data.resolution?.height) &&
+      data.resolution.height > 0 &&
+      Number.isFinite(data.device_scale_factor) &&
+      data.device_scale_factor > 0
     )
-      return failedRows('fail', 'simulation_worker_output_invalid');
-    return rows;
+      return data;
   } catch {
-    return failedRows('fail', 'simulation_worker_output_invalid');
+    /* Fall through with a bounded diagnostic. */
   }
+  return { rows: failedRows('fail', `${name}_worker_output_invalid`) };
 }
 
-export async function runReport() {
+export async function runReport({ controlled = false } = {}) {
   const sha = git('rev-parse', 'HEAD');
   if (git('status', '--porcelain', '--untracked-files=all'))
     throw new Error('Se requiere un checkout limpio; no se atribuyen medidas al SHA incorrecto.');
   const temp = mkdtempSync(join(tmpdir(), 'pa-cua-evidence-'));
   try {
-    const rows = await simulation(temp);
+    const { rows } = await worker(mkdtempSync(join(temp, 'mock-')), 'simulation');
+    const browser = controlled
+      ? await worker(mkdtempSync(join(temp, 'fixture-')), 'controlled')
+      : { rows: skippedRows('controlled_fixture_not_requested') };
     if (git('rev-parse', 'HEAD') !== sha || git('status', '--porcelain', '--untracked-files=all'))
       throw new Error('El checkout cambió durante la medición.');
     const environment = {
@@ -85,14 +108,16 @@ export async function runReport() {
       },
       {
         kind: 'controlled_fixture',
-        variant: 'local_app',
+        variant: 'chrome_local_ui',
         cache: 'cold',
-        model_mode: 'not_run',
-        input_driver: 'not_run',
-        oracle: 'not_run',
+        model_mode: controlled ? 'scripted:fixed_http_response' : 'not_run',
+        input_driver: controlled ? 'playwright_chromium' : 'not_run',
+        oracle: controlled ? 'browser_visible_dom_and_trusted_effect' : 'not_run',
         dpi: null,
-        resolution: null,
-        rows: skippedRows('no_controlled_fixture_adapter'),
+        resolution: browser.resolution ?? null,
+        browser_version: browser.browser_version ?? null,
+        device_scale_factor: browser.device_scale_factor ?? null,
+        rows: browser.rows,
       },
       ...[100, 150].map((scale) => ({
         kind: 'windows_real',
@@ -113,9 +138,10 @@ export async function runReport() {
 
 if (process.argv[1] && fileURLToPath(import.meta.url) === resolve(process.argv[1])) {
   try {
-    if (process.argv.length > 2)
-      throw new Error('Uso: node scripts/cua-evidence.mjs > informe.json');
-    const report = await runReport();
+    const [flag, ...rest] = process.argv.slice(2);
+    if (rest.length || (flag !== undefined && flag !== '--controlled-fixture'))
+      throw new Error('Uso: node scripts/cua-evidence.mjs [--controlled-fixture] > informe.json');
+    const report = await runReport({ controlled: flag === '--controlled-fixture' });
     console.log(JSON.stringify(report, null, 2));
     process.exitCode = report.gate === 'fail' ? 1 : report.gate === 'partial' ? 3 : 0;
   } catch (error) {
