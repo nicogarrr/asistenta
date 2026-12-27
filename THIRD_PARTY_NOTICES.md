@@ -189,3 +189,16 @@ SOFTWARE.
   escrito contra su contrato público de frames y métodos.
 - Licencia: MIT, Copyright (c) 2026 OpenClaw Foundation. Texto completo en
   `vendor/openclaw-ui/LICENSE`.
+
+## tinyasr
+
+- Origen: https://github.com/dkaraush/tinyasr (evaluado y probado el 27 dic 2026, commit
+  `39021c5372df3d311c9968583c60331e03ab097b`).
+- Qué se usa: su `.wasm` precompilado y sus modelos INT4 se descargan en tiempo de
+  ejecución desde ese repositorio, fijados por commit y comprobados con SHA-256
+  (`src/voice/tinyasr.ts`). No se copia código ni se distribuye ningún fichero suyo con
+  Asistenta: lo baja cada instalación a su carpeta de modelos.
+- Licencia: GNU GPL v3.0 o posterior, modelos incluidos. Texto completo en
+  https://www.gnu.org/licenses/gpl-3.0.txt y en el `LICENSE` del repositorio original.
+- Ojo: si algún día se empaquetara el `.wasm` o un modelo dentro de un instalador, ese
+  paquete pasaría a ser GPL-3.0 entero. Ver `docs/voz-tinyasr.md`.

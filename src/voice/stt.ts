@@ -22,9 +22,13 @@ import {
   openRouterSttModelo,
 } from './openrouter-stt.js';
 import { createSonioxStt, sonioxHabilitado } from './soniox.js';
-import type { Stt, SttResult } from './stt-tipos.js';
+import { type Stt, SttError, type SttResult, SttSilence } from './stt-tipos.js';
+import { createTinyasrStt, tinyasrHabilitado } from './tinyasr.js';
 
 export type { Stt, SttResult } from './stt-tipos.js';
+// Los errores viven en stt-tipos.ts (hoja del contrato) para que tinyasr.ts y los demás
+// motores puedan lanzarlos sin ciclo; se reexportan desde aquí por compatibilidad.
+export { SttError, SttSilence } from './stt-tipos.js';
 
 export interface UtteranceGapOptions {
   /** Silencio que separa dos frases. Por defecto 300 ms. */
@@ -557,20 +561,6 @@ export function motivoStt(detail: string): string {
 const OFFLINE_DOWNLOAD =
   /\b(?:fetch failed|ENOTFOUND|EAI_AGAIN|ECONNREFUSED|ECONNRESET|ETIMEDOUT|ENETUNREACH|EHOSTUNREACH|getaddrinfo)\b|Could not locate file|huggingface\.co/i;
 
-export class SttError extends Error {
-  constructor(message: string) {
-    super(message);
-    this.name = 'SttError';
-  }
-}
-
-/** Decoded audio below the existing silence threshold; not a decoder/model failure. */
-export class SttSilence extends SttError {
-  constructor() {
-    super('la nota de voz está vacía o en silencio');
-  }
-}
-
 /** Modelos ya cargados en memoria en este proceso. */
 const readyModels = new Set<string>();
 /** Última descarga del modelo grande que falló: no se reintenta antes de 10 min. */
@@ -807,7 +797,36 @@ async function transcribeVoiceNoteNow(
       };
     }
   }
+  // TinyASR: oído local pequeño (32 MB, ~40 MB de RAM, ~9x tiempo real) para la nota
+  // rápida y para cuando el PC va justo. Apagado salvo PA_STT_TINYASR=1, y cualquier
+  // fallo suyo cae a whisper: el oído de siempre no se toca.
+  const porTinyasr = await intentarTinyasr(input, opts, env, deps);
+  if (porTinyasr) return porTinyasr;
   return transcribeVoiceNoteWhisper(input, opts, deps);
+}
+
+/** TinyASR si está encendido; si falla, la nota la hace whisper con un aviso. */
+async function intentarTinyasr(
+  input: Buffer,
+  opts: { mimeType?: string },
+  env: NodeJS.ProcessEnv,
+  deps: SttDeps,
+): Promise<SttResult | null> {
+  if (!tinyasrHabilitado(env)) return null;
+  try {
+    return await createTinyasrStt({ env }).transcribe(input, opts);
+  } catch (err) {
+    // El silencio no es un fallo del motor: se dice tal cual, no se reintenta con otro.
+    if (err instanceof SttSilence) throw err;
+    log.warn('tinyasr stt failed; whisper local de respaldo', { error: String(err) });
+    const result = await transcribeVoiceNoteWhisper(input, opts, deps);
+    return {
+      ...result,
+      notice:
+        result.notice ??
+        'El oído pequeño (TinyASR) no pudo con esta nota; la transcribió Whisper en tu PC.',
+    };
+  }
 }
 
 async function transcribeVoiceNoteWhisper(
