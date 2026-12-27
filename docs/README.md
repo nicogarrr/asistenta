@@ -26,6 +26,7 @@ equipo y lo descartado.
 - [Atajos del iPhone: «Oye Siri, pregunta a Asistenta»](atajos-iphone.md)
 - [Dictado por voz en cualquier app](dictado.md)
 - [Voz local (sherpa-onnx) y Piper](voz-piper.md)
+- [Oído pequeño (TinyASR) para las notas de voz](voz-tinyasr.md)
 - [Motor de palabra de activación openWakeWord (oww)](wakeword-oww.md)
 - [Audio de Telegram por los altavoces del PC o la tele](audio-altavoz.md)
 - [Brecha 3: barge-in fiable y verificación de hablante](voice-barge-speaker.md)
